@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_ACCOUNTS = 50  # accounts a server takes when its config doesn't say (one small machine)
+DEFAULT_SIGNUPS = 20  # new accounts a day, from everywhere together
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Google:
 class Settings:
     signup: bool = True
     max_accounts: int = DEFAULT_ACCOUNTS  # 0: no limit
+    signups_per_day: int = DEFAULT_SIGNUPS
     new_account_tools: bool = False  # may a new account's cloud chats run commands and edit files
     notice: str = ""  # a text file shown on the sign-in page: what is kept and who can read it
     mail: Mail | None = None
@@ -106,6 +108,10 @@ def load(root: Path) -> Settings:
     if not isinstance(most, int) or isinstance(most, bool) or most < 0:
         problems.append(f"[server] max_accounts must be a whole number; using {DEFAULT_ACCOUNTS}")
         most = DEFAULT_ACCOUNTS
+    daily = t.get("signups_per_day", DEFAULT_SIGNUPS)
+    if not isinstance(daily, int) or isinstance(daily, bool) or daily < 1:
+        problems.append(f"[server] signups_per_day must be a whole number from 1; using {DEFAULT_SIGNUPS}")
+        daily = DEFAULT_SIGNUPS
     parts: dict[str, Any] = {}
     for name, make in (("mail", _mail), ("google", _google)):
         if isinstance(t.get(name), dict):
@@ -119,6 +125,6 @@ def load(root: Path) -> Settings:
             notice = Path(str(t["notice"])).read_text(encoding="utf-8")[:20_000]
         except (OSError, UnicodeDecodeError) as e:
             problems.append(f"[server] notice can't be read: {e}")
-    return Settings(signup=t.get("signup", True) is not False, max_accounts=most,
+    return Settings(signup=t.get("signup", True) is not False, max_accounts=most, signups_per_day=daily,
                     new_account_tools=t.get("new_account_tools", False) is True, notice=notice,
                     problems=tuple(problems), **parts)

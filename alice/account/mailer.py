@@ -49,6 +49,16 @@ def clean_address(text: object) -> str:
     return f"{local}@{domain}".lower()
 
 
+def mailbox(address: str) -> str:
+    """The mailbox an address most likely stands for, for the limits only: "ada+1@…" and "ada+2@…" are one, and Gmail
+    reads past dots. Who has an account is always decided by the address as it was typed."""
+    local, _, domain = address.partition("@")
+    local = local.partition("+")[0] or local
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", "") or local, "gmail.com"
+    return f"{local}@{domain}"
+
+
 def hint(address: str) -> str:
     """What the owner is shown of an address: enough to know it, too little to write to it."""
     local, _, domain = address.partition("@")

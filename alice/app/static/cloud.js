@@ -140,7 +140,7 @@ async function openCloud(id) {
   closeSideOnMobile();
 }
 async function newCloudChat() {
-  if (!CLOUD.on) { await refreshCloudSessions(true); if (!CLOUD.on) return showSettings("account"); }
+  if (CLOUD.state !== "approved") { await refreshCloudSessions(true); if (CLOUD.state !== "approved") return showSettings("account"); }
   if (S.proj) closeProject();
   markSection("chat");
   const r = await api("/api/cloud/new", { detached: true });

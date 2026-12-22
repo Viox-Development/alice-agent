@@ -305,8 +305,8 @@ def test_failures_never_lock_the_owner_out_and_addresses_are_limited(owner):
     owner.finish(auth.reply(owner.begin()))
     owner.server._clock.now += store.ADDRESS_WINDOW + 1
     for _ in range(store.ADDRESS_LIMIT):
-        owner.finish({}, 401)  # failures from one address ...
-    owner.call(BASE + "/login/begin", owner.device(), 429)  # ... close the door on it
+        owner.finish({}, 401)  # failures from one address, someone else's behind the same router ...
+    owner.call(BASE + "/login/begin", owner.device())  # ... don't keep the others there from their passkeys
     for _ in range(passkeys.REQUESTS_PER_MINUTE):
         owner.call(BASE + "/login/begin", owner.device(), address="192.0.2.2")
     owner.call(BASE + "/login/begin", owner.device(), 429, address="192.0.2.2")  # and a flood from another is cut

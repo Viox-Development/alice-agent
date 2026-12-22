@@ -1,0 +1,4 @@
+# What builds the packages that have no wheel for the server (ALICE itself, evdev): scripts/deploy_oracle.sh installs it
+# by hash and builds without fetching anything else. The version is pyproject.toml's build-constraint-dependencies.
+setuptools==80.9.0 \
+    --hash=sha256:062d34222ad13e0cc312a4c02d73f059e86a4acbfbdea8f8f76b28c99f306922

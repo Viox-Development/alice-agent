@@ -566,7 +566,7 @@ SX_DRAW.account = async () => {
   const page = sxPage(_("Cloud and phone"), _("ALICE on a server that goes on while this PC is off, and ALICE on your phone."));
   // the account asks its server for devices and codes: not while the search index is built off screen, and never from the phone
   if (SX.indexing) sxSection(page, _("ALICE in the cloud"));
-  else if (!SX_PHONE) { await sxAccount(page); }  // settings-cloud.js, on the computer only
+  else if (!SX_PHONE) { await sxAccountIn(page); }  // settings-cloud.js, on the computer only; a slow server doesn't hold up the rest
   const phone = el("div");
   page.appendChild(phone);
   // On the phone the bridge is the line it talks through: turning it off or making a new key there would cut it off.

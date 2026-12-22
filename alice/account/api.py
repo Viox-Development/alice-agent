@@ -10,12 +10,18 @@ threading HTTP server that only listens on the loopback address unless it is giv
 from __future__ import annotations
 
 import hashlib
+import io
+import ipaddress
 import json
 import secrets
+import socket
 import ssl
+import sys
 import threading
 import time
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -36,6 +42,14 @@ MAX_GET_ITEMS = 64  # items per /v1/vaults/get
 MAX_GET_BYTES = 3 * 1024 * 1024  # sealed bytes per /v1/vaults/get: their base64 stays under MAX_BODY
 CLOCK_SKEW = 60  # seconds a signed request may be early or late
 SIGNUPS_PER_HOUR = 5  # per address
+SMALL_BODY = 64 * 1024  # what a request without a session may send: a passkey's answer is the largest
+MAX_VALUES = 200_000  # lists, objects and values in one request: JSON takes many times its size in memory
+# How long a whole request may take to arrive: this long, and longer for a large one at a slow phone's pace.
+REQUEST_TIME, REQUEST_PACE = 30.0, 32 * 1024
+MAX_CONNECTIONS = 512  # at once; a device that waits for messages or follows a chat holds one
+MAX_FROM_ADDRESS = 100  # of them from one address (many people can share one)
+BODIES = 32 * 1024 * 1024  # bytes of large requests in memory at once, all together
+BODY_WAIT = 10.0  # seconds a large request waits for its turn
 INVITE_TTL = 300.0  # seconds a QR code for a new device stays good
 MAX_ITEMS_ANSWER = 3 * 1024 * 1024  # sealed bytes /v1/vaults/items sends at once
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -58,6 +72,36 @@ class _Fail(Exception):
 
 def _refused(status: int, error: Exception, code: str = "") -> Response:
     return Response(status, {"error": str(error), **({"code": code} if code else {})})
+
+
+def load_json(body: bytes) -> Any:
+    """The value in a request. ValueError for everything that isn't plain JSON of a sane shape: too many values, too
+    deep, a number of thousands of digits, text that isn't Unicode (half a surrogate pair can't be stored or hashed)."""
+    text = body.decode("utf-8") or "{}"
+    if text.count(",") + text.count("[") + text.count("{") > MAX_VALUES:
+        raise ValueError("too many values")
+    try:
+        value = json.loads(text)
+        if "\\u" in text:
+            json.dumps(value, ensure_ascii=False).encode()
+    except RecursionError:
+        raise ValueError("too deep") from None
+    return value
+
+
+def network(address: str) -> str:
+    """Whom an address stands for in every limit and in the sign-in list: itself, or the /64 of an IPv6 address, since
+    everyone with IPv6 has at least that many addresses to choose from."""
+    try:
+        ip = ipaddress.ip_address(address.partition("%")[0])
+    except ValueError:
+        return address[:64]
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        if not ip.is_loopback:
+            return str(ipaddress.ip_network((int(ip) >> 64 << 64, 64)))
+    return str(ip)
 
 
 def request_message(method: str, path: str, stamp: str, nonce: str, body: bytes) -> bytes:
@@ -134,11 +178,14 @@ class AccountAPI:
     def __init__(self, accounts: store.AccountStore, server_keys: crypto.PublicKeys,
                  clock: Callable[[], float] = time.time, on_signup: Callable[[str], Any] | None = None,
                  gateway: gw.Gateway | None = None, settings: Settings | None = None,
-                 on_remove: Callable[[str], Any] | None = None):
+                 on_remove: Callable[[str], Any] | None = None, on_empty: Callable[[str], bool] | None = None,
+                 on_emptied: Callable[[str], Any] | None = None):
         self.store = accounts
         self.settings = settings or Settings(max_accounts=0)  # serve.build() gives the server's own
         self.max_accounts = self.settings.max_accounts  # 0 means no limit
         self._on_remove = on_remove  # before an account's rows go: its folder, core and workspace
+        self._on_empty = on_empty  # the same for one that starts over: True once they are gone (cloud.empty_account)
+        self._on_emptied = on_emptied  # ... and after its rows are gone too: it may be used again
         self.gateway = gateway or gw.Gateway(clock)
         self.server_keys = server_keys
         self._on_signup = on_signup
@@ -154,8 +201,8 @@ class AccountAPI:
     def handle(self, method: str, path: str, headers: dict[str, str], body: bytes, address: str) -> Response:
         headers = {k.lower(): v for k, v in headers.items()}
         try:
-            if len(body) > MAX_BODY:
-                raise _Fail(413, "The request is too large.")
+            if len(body) > SMALL_BODY:
+                self.check_size(headers, len(body))
             if path.startswith("/v1/app/"):
                 account, device = self._approved(method, path, headers, body)
                 from alice.account.cloud_app import dispatch
@@ -169,7 +216,7 @@ class AccountAPI:
             route = self._routes().get((method.upper(), path))
             if route is None:
                 raise _Fail(404, "Not found.")
-            data = json.loads(body or b"{}") if method.upper() != "GET" else {}
+            data = load_json(body) if method.upper() != "GET" else {}
             if not isinstance(data, dict):
                 raise _Fail(400, "Bad request.")
             answer = route(method.upper(), path, headers, body, data, address)
@@ -190,8 +237,20 @@ class AccountAPI:
             return _refused(400, e, "name")
         except (store.AccountError, vault.VaultError, passwords.PasswordError, gw.GatewayError) as e:
             return Response(400, {"error": str(e)})
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except ValueError:  # what load_json refuses
             return Response(400, {"error": "Bad request."})
+        except Exception as e:  # noqa: BLE001 - a bug answers 500, never a dropped connection
+            print(f"{method.upper()} {path.partition('?')[0][:80]!r} failed: {type(e).__name__}", file=sys.stderr, flush=True)
+            return Response(500, {"error": "Something went wrong on the server.", "code": "internal"})
+
+    def check_size(self, headers: dict[str, str], size: int) -> None:
+        """May a request with these headers (lower-case names) bring size bytes? Only a signed-in device sends much, and
+        that is known before any of it is read."""
+        auth = headers.get("authorization", "")
+        if size > MAX_BODY or (size > SMALL_BODY and not auth.startswith("Bearer ")):
+            raise _Fail(413, "The request is too large.")
+        if size > SMALL_BODY and self.store.check_access(auth[7:]) is None:
+            raise _Fail(401, "Sign in again.")
 
     def _routes(self) -> dict[tuple[str, str], Callable[..., dict[str, Any]]]:
         from alice.account import passkeys
@@ -239,7 +298,7 @@ class AccountAPI:
     def _check_proof(self, keys: crypto.PublicKeys, method: str, path: str, headers: dict, body: bytes) -> None:
         stamp = headers.get("x-alice-time", "")
         nonce = headers.get("x-alice-nonce", "")
-        if headers.get("x-alice-device") != keys.device_id or not stamp.isdigit() or not 16 <= len(nonce) <= 64:
+        if headers.get("x-alice-device") != keys.device_id or not (stamp.isascii() and stamp.isdigit()) or len(stamp) > 12 or not 16 <= len(nonce) <= 64:
             raise _Fail(401, "The request isn't signed by this device.")
         now = self._clock()
         if abs(int(stamp) - now) > CLOCK_SKEW:
@@ -343,12 +402,15 @@ class AccountAPI:
         if self.store.signups_from(address, self._clock() - 3600) >= SIGNUPS_PER_HOUR or \
                 not self.store.attempt("signup", address, SIGNUPS_PER_HOUR, 3600, count=count):
             raise _Fail(429, "Too many new accounts from here; try again later.", "limit")
+        if not self.store.attempt("signup-all", "", self.settings.signups_per_day, 24 * 3600, count=False):
+            raise _Fail(429, "Too many new accounts were made today; try again tomorrow.", "limit")
 
     def make_account(self, keys: crypto.PublicKeys, device_name: str, kind: str, address: str, *, account: str = "",
                      name: str = "", password: store.Password | None = None, passkey: store.Passkey | None = None,
                      identity: store.Identity | None = None) -> tuple[str, store.Tokens]:
         made, tokens = self.store.create(keys, device_name, kind, address, name=name, account=account, password=password,
                                          identity=identity, passkey=passkey, most=self.max_accounts)
+        self.store.attempt("signup-all", "", self.settings.signups_per_day, 24 * 3600)
         if self._on_signup:
             self._on_signup(made)
         return made, tokens
@@ -411,7 +473,7 @@ class AccountAPI:
         try:
             device, tokens = self.store.join(found[1], found[2], keys, name, kind, address[:64])
         except store._ForeignDevice:
-            raise _Fail(400, "This device's keys can't be used for this account. Reset the device's keys.") from None
+            raise _Fail(400, store._KEYS_USED_UP) from None
         code = self.store.request_approval(found[1], device.id) if device.state == "pending" else ""
         return {"account": found[1], "device": _device(device), "tokens": _tokens(tokens), "code": code}
 
@@ -423,7 +485,7 @@ class AccountAPI:
     # The account itself ------------------------------------------------------------------------------------------
     def _account(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._auth(method, path, headers, body)
-        asked = self.store.reset_asked(account)
+        asked = self.store.reset_asked(account, device.id)
         out: dict[str, Any] = {"state": device.state, "vaults": bool(self.store.vault_generations(account)),
                                "reset": {"device": asked[0], "at": asked[1]} if asked else None}
         if device.state == "approved":
@@ -460,13 +522,29 @@ class AccountAPI:
         account, _device_ = self._fresh_owner(method, path, headers, body)
         if data.get("sure") is not True:
             raise _Fail(400, "Bad request.")
+        self.drop_account(account)
+        return {}
+
+    def drop_account(self, account: str) -> None:
         devices = [d.id for d in self.store.devices(account)]
         if self._on_remove:
             self._on_remove(account)
         self.store.remove_account(account)
         for d in devices:
             self.gateway.forget(account, d)
-        return {}
+
+    def empty_account(self, account: str, device: str) -> bool:
+        """The second half of starting over (store.begin_start_over): first everything the account keeps outside the
+        database, then its rows. False while the first part is still going on; asked again, it goes on from there."""
+        gone = [d.id for d in self.store.devices(account) if d.id != device]
+        if self._on_empty is not None and not self._on_empty(account):
+            return False
+        self.store.start_over(account, device)
+        if self._on_emptied is not None:
+            self._on_emptied(account)
+        for d in gone:
+            self.gateway.forget(account, d)
+        return True
 
     def _reset(self, method, path, headers, body, data, address) -> dict[str, Any]:
         """Starting over for someone who lost every device and the recovery code (store.ask_reset)."""
@@ -478,10 +556,9 @@ class AccountAPI:
             self.store.stop_reset(account, device.id)
             return {}
         if action == "start":
-            gone = [d.id for d in self.store.devices(account) if d.id != device.id]
-            self.store.start_over(account, device.id)
-            for d in gone:
-                self.gateway.forget(account, d)
+            self.store.begin_start_over(account, device.id)
+            if not self.empty_account(account, device.id):
+                raise _Fail(503, "What the account kept is still being deleted. Try again in a minute.", "wait")
             return {"state": "approved"}
         raise _Fail(400, "Bad request.")
 
@@ -490,14 +567,17 @@ class AccountAPI:
         return {"code": self.store.request_approval(account, device.id)}
 
     def _approve(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        account, device = self._auth(method, path, headers, body)
+        account, device = self._fresh_owner(method, path, headers, body)
         new = self.store.approve(account, device.id, _text(data, "device", 64), _text(data, "code", 32),
                                  data.get("record"))
         return {"device": _device(new)}
 
     def _revoke(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        account, device = self._auth(method, path, headers, body)
+        account, device = self._approved(method, path, headers, body)
         removed = _text(data, "device", 64)
+        target = self.store.device(account, removed)
+        if target is not None and target.state == "approved":  # saying no to one that waits needs no second look
+            self.links.need_fresh(account, device)
         self.store.revoke(account, device.id, removed, data.get("record"))
         self.gateway.forget(account, removed)
         return {}
@@ -624,7 +704,7 @@ class AccountAPI:
         return {"vaults": {n: {"generation": g, "recovery": crypto.b64(w)} for n, (g, w) in held.items()}}
 
     def _replace_recovery(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        account, device = self._auth(method, path, headers, body)
+        account, device = self._fresh_owner(method, path, headers, body)
         self.store.replace_recovery(account, device.id, _blobs(data.get("recovery")), _blob(data.get("verifier")),
                                     data.get("record"))
         return {}
@@ -632,26 +712,154 @@ class AccountAPI:
 
 # ------------------------------------------------------------------------------------------------------- serving
 
+class _Timed(io.RawIOBase):
+    """A connection to read a request from that has only so long to arrive whole. A timeout for each read alone would let
+    a client that sends one byte a minute keep a thread, and its request's memory, for days."""
+
+    def __init__(self, sock: socket.socket, seconds: float, after: float):
+        self._sock, self._after = sock, after
+        self._ends = time.monotonic() + seconds
+
+    def more(self, size: int) -> None:
+        self._ends += size / REQUEST_PACE
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        left = self._ends - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the request took too long to arrive")
+        self._sock.settimeout(left)
+        try:
+            return self._sock.recv_into(buffer)
+        finally:
+            self._sock.settimeout(self._after)
+
+
+class _Crowd:
+    """How many requests are here at once, from whom, and how much of them is in memory."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._from: Counter[str] = Counter()
+        self._bytes = 0
+
+    @contextmanager
+    def place(self, address: str) -> Iterator[bool]:
+        with self._cond:
+            free = self._from[address] < MAX_FROM_ADDRESS
+            self._from[address] += 1
+        try:
+            yield free
+        finally:
+            with self._cond:
+                self._from[address] -= 1
+                if not self._from[address]:
+                    del self._from[address]
+
+    @contextmanager
+    def body(self, size: int) -> Iterator[bool]:
+        if size <= SMALL_BODY:
+            yield True
+            return
+        with self._cond:
+            free = self._cond.wait_for(lambda: self._bytes + size <= BODIES, BODY_WAIT)
+            if free:
+                self._bytes += size
+        try:
+            yield free
+        finally:
+            if free:
+                with self._cond:
+                    self._bytes -= size
+                    self._cond.notify_all()
+
+
+class _Server(LocalThreadingHTTPServer):
+    """One thread for each connection, but never more than MAX_CONNECTIONS: past that a new one is closed at once."""
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        self._places = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._places.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._places.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._places.release()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        error = sys.exc_info()[1]
+        if not isinstance(error, OSError):  # a client that went away is nothing to write down
+            print(f"a connection failed: {type(error).__name__}", file=sys.stderr, flush=True)
+
+
 def _handler(api: AccountAPI, trust_proxy: bool) -> type[BaseHTTPRequestHandler]:
+    crowd = _Crowd()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "ALICE"
-        timeout = 60  # a client that stops sending doesn't keep a thread
+        timeout = 60  # an answer nobody takes doesn't keep a thread
         sys_version = ""
+
+        def setup(self) -> None:
+            super().setup()
+            self.rfile.close()
+            self._timed = _Timed(self.connection, REQUEST_TIME, self.timeout)
+            self.rfile = io.BufferedReader(self._timed)
 
         def _run(self) -> None:
             address = self.client_address[0]
             if trust_proxy and address in LOOPBACK:
                 address = (self.headers.get("X-Forwarded-For") or address).split(",")[-1].strip()
-            if self.command == "GET" and pages.serve(self, api, address):
-                return
-            given = self.headers.get("Content-Length") or "0"
-            length = int(given) if given.isascii() and given.isdigit() else MAX_BODY + 1
-            if length > MAX_BODY or self.headers.get("Transfer-Encoding"):
-                self.close_connection = True
-                self._send(Response(413, {"error": "The request is too large."}))
-                return
-            body = self.rfile.read(length) if length else b""
-            self._send(api.handle(self.command, self.path, dict(self.headers.items()), body, address))
+            address = network(address)
+            busy = Response(503, {"error": "The server is busy. Try again in a minute.", "code": "busy"})
+            with crowd.place(address) as free:
+                if not free:
+                    self.close_connection = True
+                    self._send(busy)
+                    return
+                if self.command == "GET" and pages.serve(self, api, address):
+                    return
+                given = self.headers.get("Content-Length") or "0"
+                length = int(given) if given.isascii() and given.isdigit() and len(given) < 12 else MAX_BODY + 1
+                headers = {k.lower(): v for k, v in self.headers.items()}
+                try:
+                    if self.headers.get("Transfer-Encoding"):
+                        raise _Fail(413, "The request is too large.")
+                    api.check_size(headers, length)
+                except _Fail as e:
+                    self.close_connection = True
+                    if e.status == 401:  # the app signs in again and sends it once more: let it finish sending first
+                        self._timed.more(length)
+                        while length > 0 and (part := self.rfile.read(min(length, SMALL_BODY))):
+                            length -= len(part)
+                    self._send(_refused(e.status, e))
+                    return
+                with crowd.body(length) as free:
+                    if not free:
+                        self.close_connection = True
+                        self._send(busy)
+                        return
+                    self._timed.more(length)
+                    body = self.rfile.read(length) if length else b""
+                    if len(body) < length:
+                        self.close_connection = True
+                        return
+                    answer = api.handle(self.command, self.path, headers, body, address)
+                    del body
+                self._send(answer)
 
         def _send(self, response: Response) -> None:
             if self.path.startswith("/v1/app/"):
@@ -685,10 +893,11 @@ def make_server(api: AccountAPI, host: str = "127.0.0.1", port: int = 8445, cert
     that adds TLS in front of it (then trust_proxy takes the client's address from X-Forwarded-For)."""
     if not cert and host not in LOOPBACK:
         raise ValueError("the account server only listens beyond this machine with TLS (give a certificate)")
-    server = LocalThreadingHTTPServer((host, port), _handler(api, trust_proxy))
+    server = _Server((host, port), _handler(api, trust_proxy))
     if cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key or None)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.socket = context.wrap_socket(server.socket, server_side=True,
+                                            do_handshake_on_connect=False)  # in the connection's own thread
     return server

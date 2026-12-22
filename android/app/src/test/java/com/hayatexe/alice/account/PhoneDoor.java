@@ -1,8 +1,13 @@
 package com.hayatexe.alice.account;
 
 import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -31,13 +36,30 @@ public final class PhoneDoor {
         while ((line = in.readLine()) != null) {
             JSONObject job = new JSONObject(line), out = new JSONObject();
             try {
-                step(new AccountClient(job.getString("url"), keys, "phone", "Test phone", store, null), job, out);
+                if (job.getString("do").equals("new_keys")) keys = AccountCrypto.DeviceKeys.generate();
+                else if (job.getString("do").equals("saved")) out.put("saved", saved[0]);
+                else step(new AccountClient(job.getString("url"), keys, "phone", "Test phone", store, PhoneDoor::http), job, out);
             } catch (AccountError e) {
                 out.put("error", e.getMessage()).put("code", e.code).put("status", e.status);
             }
             System.out.println(out);
             System.out.flush();
         }
+    }
+
+    /** AccountClient.http without its streamed body: with one, the desktop's Java (not Android's) hides a 401's text. */
+    private static AccountClient.Answer http(String method, String url, Map<String, String> headers, byte[] body, int timeoutMs)
+            throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setReadTimeout(timeoutMs);
+        c.setRequestMethod(method);
+        for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+        if (body.length > 0) {
+            c.setDoOutput(true);
+            c.getOutputStream().write(body);
+        }
+        InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
+        return new AccountClient.Answer(c.getResponseCode(), in == null ? new byte[0] : AccountClient.readAll(in, 8 << 20));
     }
 
     private static void step(AccountClient a, JSONObject job, JSONObject out) throws Exception {
@@ -66,6 +88,7 @@ public final class PhoneDoor {
             }
             case "recover": a.recover(job.getString("recovery")); out.put("state", a.state()); break;
             case "new_recovery": out.put("recovery", a.newRecoveryCode()); break;
+            case "give_again": a.giveAgain(); break;
             case "info": out.put("info", a.accountInfo()); break;
             case "remove_way": a.removeWay(job.getString("kind"), job.getString("id")); break;
             case "ask_reset": out.put("at", a.askReset()); break;

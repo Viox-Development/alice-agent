@@ -296,10 +296,12 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .acct-list { max-height: calc(var(--vh) * 44); overflow-y: auto; }
 .acct-tick { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--at-line); cursor: pointer; }
 .acct-tick:last-child { border-bottom: 0; }
-.acct-tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--at-blue); }
+.acct-tick input { flex: none; width: 18px; height: 18px; margin: 0; }
+.acct-tick input:not(:checked) { border-color: var(--at-text-2); background: transparent; }
 .acct-tick-w { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .acct-tick b { font-weight: 500; font-size: var(--at-fs-row); }
 .acct-tick small { margin-top: 2px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+.acct-letin > .sx-field + .sx-field { margin-top: 10px; }
 .acct-invite { text-align: center; }
 .acct-invite > .sx-qr { display: block; width: min(240px, 100%); height: auto; aspect-ratio: 1; margin: 16px auto; }
 .acct-invite > .row { justify-content: center; }

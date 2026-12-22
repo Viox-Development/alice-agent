@@ -22,6 +22,9 @@ import org.json.JSONObject;
  * before it is saved.
  */
 public class SetupActivity extends Activity {
+    /** A pairing address from outside the app (MainActivity.handleLink): used only after a yes. */
+    static final String OFFERED = "offered";
+
     private Views v;
     private Scanner scanner;
     private EditText field;
@@ -60,6 +63,21 @@ public class SetupActivity extends Activity {
         });
         if (change && !Prefs.lanUrl(this).isEmpty() && !in) more[0].performClick();
         CrashLog.showIfAny(this);
+        String offered = getIntent().getStringExtra(OFFERED);
+        if (offered != null) {
+            getIntent().removeExtra(OFFERED);
+            offer(offered);
+        }
+    }
+
+    /** A web page or another app asks the phone to use this computer: name it, and what it would replace. */
+    private void offer(String raw) {
+        String now = Prefs.lan(this);
+        String text = getString(R.string.offer_text, Prefs.hostOf(raw));
+        if (!now.isEmpty()) text += "\n\n" + getString(R.string.offer_replaces, Prefs.hostOf(Prefs.lanUrl(this)));
+        Views.ask(this, getString(R.string.offer_title), text, R.string.setup_connect, () -> tryConnect(raw), () -> {
+            if (Prefs.configured(this)) finish();
+        });
     }
 
     /** The same Wi-Fi without an account: the address "alice phone" shows. */

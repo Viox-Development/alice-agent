@@ -229,7 +229,10 @@ def test_continue_with_your_account_from_nothing_to_a_recovery_code(browser):
     assert view["signed_in"] and view["state"] == "approved" and not view["own_server"] and view["recovery_unseen"]
     p.action("recovery_seen", {})
     assert not p.view()["recovery_unseen"]
-    assert not come_back(p, out)  # the address in the browser's history does nothing
+    calls = len(browser.seen) if hasattr(browser, "seen") else 0
+    assert come_back(p, out)  # the page's button and its own timer both come back: the same answer, nothing done twice
+    assert not hasattr(browser, "seen") or len(browser.seen) == calls
+    assert p.action("connect_state", {})["state"] == "none"
 
 
 def cl_default():
@@ -324,3 +327,211 @@ def test_the_phone_and_the_pc_use_the_same_server_by_default():
     java = Path(__file__).parent.parent / "android/app/src/main/java/com/hayatexe/alice/Prefs.java"
     found = re.search(r'DEFAULT_SERVER = "([^"]+)"', java.read_text(encoding="utf-8"))
     assert found and found.group(1) == client.DEFAULT_SERVER
+
+
+# What the app does when a step is cut off, the server is slow or old, or this PC was taken out ------------------------
+from alice.account import client as cl_  # noqa: E402
+
+
+def signed_in(browser, address="ada@example.com"):
+    p = link_panel(browser, [])
+    out = prove(browser, p.action("connect", {})["url"], address)
+    assert come_back(p, out)
+    p.action("connect_state", {})
+    return p
+
+
+def other_pc(browser, tmp_path, p, name="Laptop", kind="pc"):
+    """Another device of the same account, let in by this PC."""
+    from alice.account import crypto
+
+    c = cl_.AccountClient(cl_default(), crypto.DeviceKeys.generate(), kind, name, clock=browser.clock,
+                          transport=browser.transport, path=tmp_path / f"{name}.json")
+    lk.by_mail(browser, c)
+    shown = c.approval_text()
+    assert p.action("approve", {"device": c.keys.device_id, "code": shown["code"], "fingerprint": shown["fingerprint"]})["ok"]
+    assert c.refresh_state() == "approved"
+    return c
+
+
+def test_the_browser_coming_back_while_the_server_is_away_is_tried_again(browser):
+    down = {"on": False}
+
+    def transport(method, path, headers, body):
+        if down["on"]:
+            raise cl_.AccountClientError("Can't reach the account server: refused")
+        return browser.transport(method, path, headers, body)
+
+    p = ap_.AccountPanel(transport=lambda url: transport, clock=browser.clock)
+    p.port, p.open_url = 5123, lambda url: None
+    out = prove(browser, p.action("connect", {})["url"])
+    down["on"] = True
+    assert come_back(p, out)  # the browser shows no error: this app goes on with the code it brought
+    asked = p.action("connect_state", {})
+    assert not asked["ok"] and asked["code"] == "unreachable" and not p.view()["signed_in"]
+    down["on"] = False
+    assert come_back(p, out)
+    done = p.action("connect_state", {})
+    assert done["state"] == "finished" and done["result"]["ok"] and p.view()["signed_in"]
+
+
+def test_a_code_typed_too_early_does_not_end_the_sign_in(browser):
+    p = link_panel(browser, [])
+    url = p.action("connect", {})["url"]
+    early = p.action("connect_code", {"code": "ABCD-EFGH"})
+    assert not early["ok"] and early["code"] in ("not_yet", "code")
+    out = prove(browser, url)
+    assert p.action("connect_code", {"code": out["code"]})["result"]["ok"]
+
+
+def test_a_set_up_that_was_cut_off_is_finished_when_the_page_asks_about_the_account(browser, monkeypatch):
+    real = cl_.AccountClient.set_up
+    monkeypatch.setattr(cl_.AccountClient, "set_up", lambda self: (_ for _ in ()).throw(cl_.AccountClientError("x", 503)))
+    p = signed_in(browser)
+    assert p.view()["signed_in"] and p.view()["state"] == "approved"
+    monkeypatch.setattr(cl_.AccountClient, "set_up", real)
+    about = p.action("about", {})
+    assert about["ok"] and about["recovery_code"] and p.view()["recovery_unseen"]
+    assert "recovery_code" not in p.action("about", {})
+
+
+def test_a_slow_server_holds_up_nothing_that_does_not_ask_it(browser):
+    import threading
+
+    p = signed_in(browser)
+    asked, answer = threading.Event(), threading.Event()
+    c = p._h.client
+    real = c._call
+
+    def slow(method, path, headers, body):
+        if path == "/v1/account/reset":
+            asked.set()
+            assert answer.wait(20)
+        return real(method, path, headers, body)
+
+    c._call = slow
+    t = threading.Thread(target=p.action, args=("reset_stop", {}))
+    t.start()
+    try:
+        assert asked.wait(10)
+        done = []
+
+        def rest():
+            done.extend([p.view()["signed_in"], p.client() is c, p.action("connect_cancel", {})["ok"], p.action("check", {})["ok"],
+                         p.action("devices", {})["ok"]])
+
+        r = threading.Thread(target=rest)
+        r.start()
+        r.join(10)
+        assert done == [True] * 5
+    finally:
+        answer.set()
+        t.join(20)
+
+
+def test_a_pc_that_was_removed_gets_new_keys_and_can_ask_to_be_let_in_again(browser, tmp_path):
+    p = signed_in(browser)
+    before = p.view()["device"]
+    laptop = other_pc(browser, tmp_path, p)
+    laptop.revoke(before)
+    browser.clock.now += 3600  # only so many mailed codes an hour
+    assert not p.action("devices", {})["ok"]
+    r = p.action("connect", {})
+    come_back(p, prove(browser, r["url"], create=False))
+    first = p.action("connect_state", {})["result"]
+    assert not first["ok"] and first["code"] == "again" and p.view()["device"] != before
+    come_back(p, prove(browser, p.action("connect", {})["url"], create=False))
+    assert p.action("connect_state", {})["result"]["state"] == "pending"
+    view = p.view()
+    assert view["signed_in"] and view["state"] == "pending" and view["device"] not in ("", before)
+
+
+def test_both_screens_show_the_same_account_fingerprint_after_an_approval(browser, tmp_path):
+    from alice.account import crypto
+
+    p = signed_in(browser)
+    c = cl_.AccountClient(cl_default(), crypto.DeviceKeys.generate(), "phone", "Pixel", clock=browser.clock,
+                          transport=browser.transport, path=tmp_path / "p.json")
+    lk.by_mail(browser, c)
+    shown = c.approval_text()
+    a = p.action("approve", {"device": c.keys.device_id, "code": shown["code"], "fingerprint": shown["fingerprint"]})
+    c.refresh_state()
+    assert a["account_fingerprint"] and a["account_fingerprint"] == c.account_fingerprint()
+    assert p.action("check", {})["account_fingerprint"] == a["account_fingerprint"]
+
+
+def test_a_known_phone_scans_the_code_and_is_simply_back(browser, tmp_path):
+    p = signed_in(browser)
+    phone = other_pc(browser, tmp_path, p, "Pixel", "phone")
+    phone.sign_out()
+    texts = []
+    c = p._h.client
+    c.invite, real = (lambda: texts.append(real()) or texts[-1]), c.invite
+    p.action("invite", {})
+    assert p.action("invite_state", {})["found"] is None
+    assert phone.join(texts[0]["text"]) == "approved"
+    assert p.action("invite_state", {})["found"] == {"name": "Pixel", "kind": "phone", "known": True}
+    assert not p.action("invite_accept", {})["ok"]
+
+
+def test_a_removal_that_stopped_halfway_is_shown_and_finished(browser, tmp_path):
+    p = signed_in(browser)
+    laptop = other_pc(browser, tmp_path, p)
+    c = p._h.client
+    real, stop = c._call, {"on": True}
+    c._call = lambda m, path, h, b: (503, {"error": "busy"}) if stop["on"] and path == "/v1/vaults/rotate" else real(m, path, h, b)
+    cut = p.action("revoke", {"device": laptop.keys.device_id})
+    assert not cut["ok"] and cut["recovery_code"]
+    stop["on"] = False
+    listed = p.action("devices", {})
+    assert listed["rotate"] is True
+    done = p.action("rotate", {})
+    assert done["ok"] and done["recovery_code"] != cut["recovery_code"]
+    assert p.action("devices", {})["rotate"] is False
+
+
+def test_an_old_server_answers_about_without_an_error(browser):
+    p = signed_in(browser)
+    c = p._h.client
+    real = c._call
+    c._call = lambda m, path, h, b: (404, {"error": "Not found."}) if path == "/v1/account" else real(m, path, h, b)
+    assert p.action("about", {}) == {"ok": True, "old": True, "info": {}}
+
+
+def test_an_old_server_keeps_the_address_that_was_asked_for(browser):
+    def old(method, path, headers, body):
+        return (404, {"error": "Not found."}) if path.startswith("/v1/link") else browser.transport(method, path, headers, body)
+
+    p = ap_.AccountPanel(transport=lambda url: old, clock=browser.clock)
+    p.open_url = lambda url: None
+    asked = p.action("connect", {"url": "https://mine.example"})
+    assert asked["code"] == "old" and asked["server"] == "https://mine.example"
+    assert p.action("connect", {})["server"] == cl_default()
+
+
+@pytest.mark.parametrize("how", ["give", "give_memory"])
+def test_the_notes_in_the_cloud_go_when_the_user_asks_for_it(browser, how):
+    from alice.config import alice_home
+    from alice.sync import items, migration
+    from alice.sync import memory as mem
+
+    p = signed_in(browser)
+    io = items.ClientIO(p._h.client, "cloud")
+    assert p.action("give", {"logins": [], "keys": [], "memory": True})["ok"]
+    assert migration.FORGET not in io.list()
+    notes = alice_home() / "kasa"
+    notes.mkdir(parents=True, exist_ok=True)
+    (notes / "a.md").write_text("tea", encoding="utf-8")
+    from alice import hosts
+
+    sync = mem.MemorySync(notes, alice_home() / "sync", hosts.this_host())
+    sync.run(io), sync.run(io)
+    assert migration.cloud_notes(io.list()) == 1
+    if how == "give":
+        out = p.action("give", {"logins": [], "keys": [], "memory": False, "forget": True})
+    else:
+        out = p.action("give_memory", {"on": False, "forget": True})
+    assert out["ok"] and "kept_by" not in out
+    assert migration.FORGET in io.list() and migration.cloud_notes(io.list()) == 0
+    assert (notes / "a.md").read_text(encoding="utf-8") == "tea"
+    assert not migration.choices(alice_home() / "sync", p._h.client.account)["memory"]

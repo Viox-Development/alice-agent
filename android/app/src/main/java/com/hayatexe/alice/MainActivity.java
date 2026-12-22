@@ -76,9 +76,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         CrashLog.install(this);  // if it crashes, the details are shown at the next launch (CrashLog)
-        if (handleLink(getIntent())) { /* yeni adres kaydedildi */ }
+        boolean asked = handleLink(getIntent());
         if (!Prefs.configured(this)) {
-            startActivity(new Intent(this, SetupActivity.class));
+            if (!asked) startActivity(new Intent(this, SetupActivity.class));
             finish();
             return;
         }
@@ -93,15 +93,20 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (handleLink(intent) || web == null) { recreate(); return; }
+        if (handleLink(intent)) return;
+        if (web == null) { recreate(); return; }
         load(intent);
     }
 
-    /** If opened from the QR code's http://ip:port/m?t=... or an alice://connect link, save the address. */
+    /** Opened from the QR code's http://ip:port/m?t=... or an alice://connect link. Any web page or app can open those, so
+     *  the address is only offered: SetupActivity names the computer and asks. true: it is asking. */
     private boolean handleLink(Intent i) {
         if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return false;
-        String before = Prefs.lanUrl(this);
-        return Prefs.saveFromUrl(this, i.getData().toString()) && !before.equals(Prefs.lanUrl(this));
+        String raw = i.getData().toString();
+        i.setData(null);  // once: not again when the screen is made anew
+        if (Prefs.hostOf(raw).isEmpty() || Prefs.isPaired(this, raw)) return false;
+        startActivity(new Intent(this, SetupActivity.class).putExtra("change", Prefs.configured(this)).putExtra(SetupActivity.OFFERED, raw));
+        return true;
     }
 
     private void load(Intent i) {

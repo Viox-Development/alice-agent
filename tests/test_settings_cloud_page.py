@@ -142,6 +142,7 @@ def test_the_steps_lead_to_a_model_and_nothing_goes_up_unticked():
         | {
             "upload": [{"ok": True, "state": "ask"}, {"ok": True, "state": "ask", "preview": PREVIEW}, {"ok": True, "state": "on", "memory": False, "new_logins": "devices"}],
             "give": {"ok": True},
+            "secrets": [HOME["secrets"], {"ok": True, "logins": [{"name": "claude-ada.json", "provider": "claude", "where": "local", "moving_to": "cloud"}], "env": []}],
             "/api/cloud/state": [{"ok": True, "model_ready": False}, {"ok": True, "model_ready": False}, {"ok": True, "model_ready": True, "model": "claude:claude-sonnet"}],
         },
         """
@@ -154,7 +155,7 @@ def test_the_steps_lead_to_a_model_and_nothing_goes_up_unticked():
         boxes[1].checked = false;
         boxes[0].checked = true;
         await press(dialog, "Let the cloud use these");
-        eq(sent("give"), [{ action: "give", logins: ["claude-ada.json"], keys: [], memory: false }]);
+        eq(sent("give"), [{ action: "give", logins: ["claude-ada.json"], keys: [], memory: false, forget: false }]);
         has(page.textContent, "Getting its model");
         await tick(6000);
         has(page.textContent, "Ready", "claude-sonnet");
@@ -224,6 +225,297 @@ def test_someone_elses_ask_to_empty_the_account_can_be_stopped_and_an_unreachabl
         eq(sent("reset_stop").length, 1);
         """,
     )
+
+
+ON = {"upload": {"ok": True, "state": "on", "memory": True, "new_logins": "devices"}}
+
+
+@node
+def test_someone_who_ticks_nothing_the_cloud_can_answer_with_is_not_told_to_wait_for_a_model():
+    run(HOME | ON, 'const s = await draw(); has(s, "It has no model yet", "Choose"); hasNot(s, "Getting its model");')
+
+
+@node
+def test_everything_can_be_taken_back_and_the_notes_deleted():
+    notes = {"on": True, "files": 42, "bytes": 318000, "in_cloud": 40}
+    run(
+        HOME | {"upload": {**ON["upload"], "preview": PREVIEW | {"memory": notes}}, "give": {"ok": True, "state": "on"}},
+        """
+        await draw();
+        await press(page, "Choose again");
+        const list = [...dialog.all()].find((n) => n.classList.contains("acct-list"));
+        const box = (words) => [...list.children].find((l) => l.textContent.includes(words));
+        const tick = (words, on) => { const i = box(words).children[0]; i.checked = on; i.fire("change"); };
+        eq(box("Delete the notes that are in the cloud").hidden, true);  // the notes stay ticked: nothing to delete
+        tick("What ALICE remembers about you", false);
+        eq(box("Delete the notes that are in the cloud").hidden, false);
+        has(box("Delete the notes").textContent, "40 are there from before");
+        tick("Claude", false);
+        tick("GROQ_API_KEY", false);
+        tick("Delete the notes", true);
+        const go = button(dialog, "Take everything back");
+        eq(go.disabled, false);
+        await press(dialog, "Take everything back");
+        eq(sent("give"), [{ action: "give", logins: [], keys: [], memory: false, forget: true }]);
+        has(toasts.join(), "deletes the notes within a minute");
+        """,
+    )
+
+
+@node
+def test_the_first_yes_needs_something_ticked():
+    run(
+        HOME | {"upload": {"ok": True, "state": "ask", "preview": {"memory": {"on": False}, "logins": PREVIEW["logins"], "keys": [], "keys_left": []}}},
+        """
+        await draw();
+        await press(page, "Choose");
+        eq(button(dialog, "Let the cloud use these").disabled, true);
+        """,
+    )
+
+
+@node
+@pytest.mark.parametrize("words,forget", [("Leave them there", False), ("Delete them", True), ("", None)])
+def test_turning_the_notes_off_says_what_stays_and_asks(words, forget):
+    run(
+        HOME | ON | {"give_memory": {"ok": True, "kept_by": ["Laptop"]}},
+        """
+        await draw();
+        const line = [...page.all()].filter((n) => n.classList.contains("sx-line") && n.textContent.includes("Your memory notes")).pop();
+        const sw = [...line.all()].find((n) => n.tagName === "BUTTON" || n.tagName === "INPUT");
+        sw.click();
+        await flush();
+        has(dialog.textContent, "Delete the notes in the cloud too?", "the server can go on reading it, until you delete it");
+        const words = %s, forget = %s;
+        if (words) await press(dialog, words); else { ctx.closeDialog(); await flush(); }
+        eq(sent("give_memory"), words ? [{ action: "give_memory", on: false, forget }] : []);
+        eq(toasts.filter((t) => t.includes("Laptop still sends its own")).length, forget ? 1 : 0);
+        """
+        % (json.dumps(words), json.dumps(forget)),
+    )
+
+
+@node
+def test_a_removal_that_was_cut_off_can_be_finished():
+    run(
+        HOME | {
+            "devices": [HOME["devices"] | {"rotate": True}, HOME["devices"]],
+            "rotate": [{"ok": False, "code": "confirm", "error": "x"}, {"ok": True, "recovery_code": "NEW-CODE"}],
+            "connect": {"ok": True},
+            "connect_state": {"ok": True, "state": "finished", "result": {"ok": True, "confirmed": True}},
+        },
+        """
+        const s = await draw();
+        has(s, "Removing a device isn't finished", "nothing new goes in until they change");
+        button(page, "Finish").click();
+        await tick(1000);
+        eq(sent("connect")[0].mode, "confirm");
+        eq(sent("rotate").length, 2);
+        has(dialog.textContent, "NEW-CODE");
+        hasNot(page.textContent, "isn't finished");
+        """,
+    )
+
+
+@node
+def test_approving_asks_who_is_there_keeps_what_was_typed_and_shows_the_account_fingerprint():
+    run(
+        HOME | {
+            "approve": [{"ok": False, "code": "confirm", "error": "x"}, {"ok": False, "code": "", "error": "wrong code"}, {"ok": True, "account_fingerprint": "5F2A-91C0"}],
+            "connect": {"ok": True},
+            "connect_state": {"ok": True, "state": "finished", "result": {"ok": True, "confirmed": True}},
+        },
+        """
+        await draw();
+        await press(page, "Approve");
+        const inputs = () => [...dialog.all()].filter((n) => n.tagName === "INPUT");
+        inputs()[0].value = "K7MP"; inputs()[1].value = "77E1";
+        button(dialog, "Approve").click();
+        await tick(1000);
+        eq(sent("approve").length, 2);
+        eq(sent("approve")[1], { action: "approve", device: "d2", code: "K7MP", fingerprint: "77E1" });
+        has(toasts.join(), "wrong code");
+        eq(inputs().map((i) => i.value), ["K7MP", "77E1"]);  // the browser's window took its place: what was typed is back
+        await press(dialog, "Approve");
+        await flush();
+        has(dialog.textContent, "Pixel is in", "5F2A-91C0", "shows the same account fingerprint");
+        await press(dialog, "It is the same");
+        eq(overlay.hidden, true);
+        """,
+    )
+
+
+@node
+@pytest.mark.parametrize("words,action", [("Remove", "revoke"), ("New recovery code", "new_recovery")])
+def test_what_changes_who_can_get_in_goes_on_after_a_fresh_proof(words, action):
+    run(
+        HOME | {
+            action: [{"ok": False, "code": "confirm", "error": "x"}, {"ok": True, "recovery_code": "NEW-CODE"}],
+            "connect": {"ok": True},
+            "connect_state": {"ok": True, "state": "finished", "result": {"ok": True, "confirmed": True}},
+        },
+        """
+        await draw();
+        button(page, %s).click();
+        await tick(1000);
+        eq(sent(%s).length, 2);
+        eq(sent("connect").map((c) => c.mode), ["confirm"]);
+        has(dialog.textContent, "NEW-CODE");
+        """
+        % (json.dumps(words), json.dumps(action)),
+    )
+
+
+@node
+def test_a_window_that_shows_a_code_once_is_kept_and_the_next_one_is_not():
+    run(
+        HOME | {"new_recovery": {"ok": True, "recovery_code": "NEW-CODE"}, "recovery_seen": {"ok": True}},
+        """
+        await draw();
+        await press(page, "New recovery code");
+        eq(dialog.classList.contains("is-kept"), true);
+        await press(dialog, "I wrote it down");
+        ctx.showDialog(() => {});
+        eq(dialog.classList.contains("is-kept"), false);
+        """,
+    )
+
+
+@node
+def test_a_new_code_takes_the_old_ones_place_without_wiping_the_recovery_code_being_typed():
+    run(
+        HOME | {
+            "/api/account": SIGNED | {"state": "pending"},
+            "approval_code": [{"ok": True, "code": "111111", "fingerprint": "AB12", "qr": "<svg/>"}, {"ok": True, "code": "222222", "fingerprint": "AB12", "qr": "<svg/>"}],
+            "check": {"ok": True, "state": "pending"},
+        },
+        """
+        await draw();
+        const field = [...page.all()].find((n) => n.tagName === "INPUT");
+        field.value = "7KQP-M2";
+        await tick(65 * 4000 + 1000);
+        has(page.textContent, "222222");
+        hasNot(page.textContent, "111111");
+        eq(field.value, "7KQP-M2");
+        eq(field.isConnected, true);
+        eq(opened, 1);
+        """,
+    )
+
+
+@node
+def test_a_pc_that_was_let_in_shows_the_account_fingerprint_to_compare():
+    run(
+        HOME | {
+            "/api/account": [SIGNED | {"state": "pending"}, SIGNED],
+            "approval_code": {"ok": True, "code": "123456", "fingerprint": "AB12", "qr": "<svg/>"},
+            "check": {"ok": True, "state": "approved", "account_fingerprint": "5F2A-91C0"},
+        },
+        """
+        await draw();
+        await tick(4500);
+        has(dialog.textContent, "This PC is in", "5F2A-91C0", "it shows the same account fingerprint");
+        """,
+    )
+
+
+@node
+def test_signed_in_to_a_server_from_before_says_what_is_missing_and_shows_no_error():
+    run(
+        HOME | {"about": {"ok": True, "old": True, "info": {}}},
+        """
+        const s = await draw();
+        has(s, "This server is older than your ALICE", "Sign in on the phone with your name and password", "New recovery code");
+        hasNot(s, "Show the code", "Delete the account", "How you sign in");
+        eq(toasts, []);
+        """,
+    )
+
+
+@node
+def test_the_form_for_an_old_server_stands_alone_and_leads_back():
+    run(
+        {"/api/account": {"ok": True, "signed_in": False, "url": "", "own_server": False}, "connect": {"ok": False, "code": "old", "error": "x", "server": "https://default.example"},
+         "sign_in": {"ok": False, "error": "no"}},
+        """
+        await draw();
+        await press(page, "Continue with your account");
+        hasNot(page.textContent, "Continue with your account");
+        [...page.all()].filter((n) => n.tagName === "BUTTON" && n.textContent === "Sign in").pop().click();
+        await flush();
+        eq(sent("sign_in")[0].url, "https://default.example");
+        await press(page, "Back");
+        has(page.textContent, "Continue with your account");
+        """,
+    )
+
+
+@node
+def test_a_slow_account_server_does_not_hold_up_the_rest_of_the_page():
+    run(
+        HOME,
+        """
+        let answer;
+        const api = ctx.api;
+        ctx.api = (url, sent) => (sent && sent.action === "about" ? new Promise((r) => { answer = () => r(api(url, sent)); }) : api(url, sent));
+        page = new Node_("article");
+        body.append(page);
+        let went = false;
+        ctx.sxAccountIn(page).then(() => { went = true; page.append(ctx.el("p", "", "the Wi-Fi phone")); });
+        await tick(1000);
+        eq(went, false);
+        await tick(600);
+        eq(went, true);
+        has(page.textContent, "Asking the account server", "the Wi-Fi phone");
+        answer();
+        await flush();
+        hasNot(page.textContent, "Asking the account server");
+        const s = page.textContent;
+        if (!(s.indexOf("Your devices") > -1 && s.indexOf("Your devices") < s.indexOf("the Wi-Fi phone"))) throw new Error("the account left its place: " + s);
+        """,
+    )
+
+
+@node
+def test_letting_a_phone_in_asks_for_a_fresh_proof_when_the_last_one_ran_out_meanwhile():
+    run(
+        HOME | {
+            "invite": {"ok": True, "qr": "<svg/>", "ends": 99999999999},
+            "invite_state": {"ok": True, "found": {"name": "Pixel", "kind": "phone"}},
+            "invite_accept": [{"ok": False, "code": "confirm", "error": "x"}, {"ok": True}],
+            "connect": {"ok": True},
+            "connect_state": {"ok": True, "state": "finished", "result": {"ok": True, "confirmed": True}},
+        },
+        """
+        await draw();
+        await press(page, "Show the code");
+        await tick(1600);
+        button(dialog, "Let it in").click();
+        await tick(1000);
+        eq(sent("invite_accept").length, 2);
+        has(toasts.join(), "Your phone is in");
+        """,
+    )
+
+
+@node
+def test_a_known_phone_that_scans_the_code_again_is_simply_back():
+    run(
+        HOME | {"invite": {"ok": True, "qr": "<svg/>", "ends": 99999999999}, "invite_state": {"ok": True, "found": {"name": "Pixel", "kind": "phone", "known": True}}},
+        """
+        await draw();
+        await press(page, "Show the code");
+        await tick(1600);
+        has(toasts.join(), "Pixel is back in");
+        eq(overlay.hidden, true);
+        eq(sent("invite_accept").length, 0);
+        """,
+    )
+
+
+@node
+def test_a_new_account_whose_set_up_was_cut_off_gets_its_recovery_code_when_the_page_is_drawn():
+    run(HOME | {"about": {"ok": True, "info": INFO, "recovery_code": "AAAA-BBBB"}}, 'await draw(); await tick(10); has(dialog.textContent, "AAAA-BBBB");')
 
 
 # --------------------------------------------------------------------------------------- the rest of the window (cloud.js)
@@ -312,5 +604,18 @@ def test_a_waiting_pc_is_said_in_the_sidebar():
         """
         await ctx.refreshCloudSessions(true);
         has(body.querySelector("#cloudRow").textContent, "waiting");
+        """,
+    )
+
+
+@node
+def test_a_new_cloud_chat_on_a_pc_that_still_waits_opens_the_page_that_says_so():
+    cloud(
+        {"/api/cloud/status": {"ok": True, "signed_in": True, "state": "pending"}},
+        """
+        await ctx.refreshCloudSessions(true);
+        await ctx.newCloudChat();
+        eq(shown, ["account"]);
+        eq(calls.filter((c) => c[0] === "/api/cloud/new").length, 0);
         """,
     )

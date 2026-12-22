@@ -23,12 +23,15 @@ import hmac
 import json
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
+from contextlib import contextmanager
 from typing import Any
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -47,12 +50,23 @@ ADDRESS_WINDOW = 15 * 60
 ADDRESS_LIMIT = 20  # wrong sign-ins from one address in the window
 NAME_LIMIT = 5  # wrong passwords for one name from one address in the window
 PASSWORD_STOP = 100  # wrong passwords in a row, from anywhere, before the password alone stops working (NIST 800-63B)
+STOPPED_TRIES = 3  # tries a day that one network still gets after that, so the stop isn't for ever
+STOPPED_TRIES_ALL = 20  # ... and all networks together
 SIGNINS_KEPT = 90 * 24 * 3600
-STRONG = ("password", "passkey", "email", "google", "sign-up")  # what counts as having just proven who you are
+STRONG = ("password", "passkey", "email", "google", "sign-up", "recovery")  # counts as having just proven who you are
 NO_PASSWORD = "none"  # accounts.password of an account made with e-mail, Google or a passkey: no password matches it
 IDENTITIES = ("email", "google")
 MAX_IDENTITIES = 8
 RESET_WAIT = 7 * 24 * 3600  # an account whose owner lost every device and the recovery code starts over after this
+MAX_DEVICES = 20  # approved devices of one account
+MAX_WAITING = 10  # devices waiting for approval; one more takes the place of the one that was away longest
+WAITING_KEPT = 30 * 24 * 3600  # a device that waits and never comes back is forgotten after this
+UNUSED_KEPT = 7 * 24 * 3600  # so is an account nobody finished setting up
+MAX_LOG = 1000  # entries of one account's device log; removing a device still works up to twice as many
+LOG_WRITES = 30  # device log entries one account may add in an hour
+MAX_WRAPPED = 1024  # bytes of one wrapped vault key: it holds 32
+DISK_FLOOR = 1_000_000_000  # free bytes on the server's disk under which the vaults and new accounts take nothing more
+DISK_AGE = 5.0  # seconds a look at the free space is used again
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 KINDS = dl.KINDS
 APPROVAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to misread
@@ -79,6 +93,11 @@ class QuotaError(AccountError):
     """A write the account's vault limits don't allow (VaultLimits)."""
 
 
+class ServerFull(QuotaError):
+    def __init__(self) -> None:
+        super().__init__("The server is full right now. Nothing is lost; try again later.")
+
+
 class ConflictError(AccountError):
     """A conditional vault write (expect) whose item changed since the writer read it (#1284)."""
 
@@ -93,6 +112,10 @@ def _check_expect(db: Any, account: str, name: str, item: str, expect: str | Non
     have = hashlib.sha256(row[0]).hexdigest() if row is not None else ""
     if have != expect:
         raise ConflictError("The item changed since it was read.")
+
+
+KNOWN_DEVICE = ("This device already belongs to an ALICE account. Sign in the way you did before; you can add this way"
+                " afterwards.")
 
 
 @dataclass(frozen=True)
@@ -110,6 +133,14 @@ class VaultLimits:
     vault_writes_per_minute: int = 1200
     # Sealed bytes written per hour through the API: a first full memory upload fits in it.
     vault_write_bytes_per_hour: int = 1024 * 1024 * 1024
+    # The same two for an account that signed up by itself (hosts.is_limited), where they are lower: the server's owner
+    # doesn't know who that is.
+    new_account_vault_max_bytes: int = 256 * 1024 * 1024
+    new_account_vault_max_items: int = 20_000
+
+    def for_new_account(self) -> "VaultLimits":
+        return replace(self, vault_max_bytes=min(self.vault_max_bytes, self.new_account_vault_max_bytes),
+                       vault_max_items=min(self.vault_max_items, self.new_account_vault_max_items))
 
     @classmethod
     def from_table(cls, table: dict[str, Any]) -> "VaultLimits":
@@ -222,6 +253,19 @@ def _hash_code(code: str) -> bytes:
 
 _HASHING = threading.BoundedSemaphore(2)  # password hashes at once, in this process
 HASH_WAIT = 10.0  # seconds a sign-in waits for its turn
+# The first sentence is what an app looks for: it makes new keys then and has its user sign in once more.
+_KEYS_USED_UP = "This device's keys can't be used for this account. Update ALICE and sign in again: it makes new keys."
+
+
+@contextmanager
+def _hashing():
+    """One of the few password hashes at a time: each takes 64 MiB and a core, so a flood waits here, not in memory."""
+    if not _HASHING.acquire(timeout=HASH_WAIT):
+        raise LimitError("The server is busy. Try again in a minute.")
+    try:
+        yield
+    finally:
+        _HASHING.release()
 
 
 def check_name(name: str) -> str:
@@ -242,6 +286,9 @@ class AccountStore:
         if len(secret) != 32:
             raise ValueError("the server secret must be 32 bytes")
         self.limits = limits or VaultLimits()
+        self.limits_for: Callable[[str], VaultLimits] = lambda _account: self.limits  # serve.build(): less for some
+        self._disk = (-DISK_AGE, 0)  # (when, free bytes) of the last look
+        self._logs: OrderedDict[str, tuple[str, dl.State]] = OrderedDict()  # {account: (last entry, state after it)}
         self._pepper = _derive(secret, b"password-pepper")
         self._totp_key = _derive(secret, b"totp-at-rest")
         self._clock = clock
@@ -303,7 +350,8 @@ class AccountStore:
         step = passwords.check_totp(totp_secret, totp_code, now=self._clock())
         if step is None:
             raise AccountError("The authenticator code is wrong; check the time on the phone and try again.")
-        return Password(passwords.hash_password(password, self._pepper), totp_secret, step)
+        with _hashing():
+            return Password(passwords.hash_password(password, self._pepper), totp_secret, step)
 
     @staticmethod
     def new_account_id() -> str:
@@ -323,12 +371,13 @@ class AccountStore:
         name = check_name(name) if name else "u-" + secrets.token_hex(8)
         now = self._clock()
         with self._tx() as db:
-            if most and db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] >= most:
+            if (most and db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] >= most) or self.disk_full():
                 raise FullError()
             if db.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
                 raise NameTaken()
-            if db.execute("SELECT 1 FROM devices WHERE id = ?", (device.device_id,)).fetchone():
-                raise AccountError("This device's keys are already in use. Reset the device's keys.")
+            known = db.execute("SELECT state FROM devices WHERE id = ?", (device.device_id,)).fetchone()
+            if known is not None:
+                raise AccountError(_KEYS_USED_UP if known[0] == "revoked" else KNOWN_DEVICE)
             totp = crypto.encrypt(self._totp_key, password.totp_secret, "totp", aad=account.encode()) if password else b""
             db.execute(
                 "INSERT INTO accounts (id, name, password, totp, totp_last, created) VALUES (?, ?, ?, ?, ?, ?)",
@@ -425,8 +474,18 @@ class AccountStore:
 
     def usage(self, account: str) -> dict[str, int]:
         row = self._row("SELECT COALESCE(SUM(items), 0), COALESCE(SUM(bytes), 0) FROM vaults WHERE account = ?", (account,))
-        return {"items": row[0], "bytes": row[1], "most_items": self.limits.vault_max_items,
-                "most_bytes": self.limits.vault_max_bytes}
+        limits = self.limits_for(account)
+        return {"items": row[0], "bytes": row[1], "most_items": limits.vault_max_items, "most_bytes": limits.vault_max_bytes}
+
+    def disk_full(self) -> bool:
+        """Is so little space left on the disk that every account shares that nothing more may be written?"""
+        now = time.monotonic()
+        if now - self._disk[0] >= DISK_AGE:
+            try:
+                self._disk = (now, shutil.disk_usage(self._path.parent).free)
+            except OSError:
+                return False
+        return self._disk[1] < DISK_FLOOR
 
     # A new device joining by invitation -------------------------------------------------------------------------
 
@@ -500,7 +559,7 @@ class AccountStore:
                 db.execute("UPDATE accounts SET failures = 0 WHERE id = ?", (account,))
                 return self._admit(db, account, device, device_name, kind, address, now, method)
         except _ForeignDevice:
-            raise SignInError("This device's keys can't be used for this account. Reset the device's keys.") from None
+            raise SignInError(_KEYS_USED_UP) from None
 
     def fresh(self, device: str, within: float) -> bool:
         """Did this device's user prove who they are in the last `within` seconds?"""
@@ -514,15 +573,18 @@ class AccountStore:
     def attempt(self, scope: str, key: str, most: int, window: float, *, count: bool = True) -> bool:
         """Count a try of `key` (an address, a name, an e-mail) and say whether it is still within `most` per window.
         The key is stored hashed. A refused try isn't counted, so asking again never makes the wait longer."""
+        with self._tx() as db:
+            return self._attempt(db, scope, key, most, window, count)
+
+    def _attempt(self, db, scope: str, key: str, most: int, window: float, count: bool = True) -> bool:
         now = self._clock()
         digest = hmac.new(self._subject_key, f"attempt\0{scope}\0{key}".encode(), hashlib.sha256).digest()
-        with self._tx() as db:
-            seen = db.execute("SELECT COUNT(*) FROM attempts WHERE scope = ? AND key = ? AND at > ?",
-                              (scope, digest, now - window)).fetchone()[0]
-            if seen >= most:
-                return False
-            if count:
-                db.execute("INSERT INTO attempts (scope, key, at) VALUES (?, ?, ?)", (scope, digest, now))
+        seen = db.execute("SELECT COUNT(*) FROM attempts WHERE scope = ? AND key = ? AND at > ?",
+                          (scope, digest, now - window)).fetchone()[0]
+        if seen >= most:
+            return False
+        if count:
+            db.execute("INSERT INTO attempts (scope, key, at) VALUES (?, ?, ?)", (scope, digest, now))
         return True
 
     def forget_attempts(self, scope: str, key: str) -> None:
@@ -539,6 +601,7 @@ class AccountStore:
             db.execute("DELETE FROM tokens WHERE expires < ?", (now,))
             db.execute("DELETE FROM approvals WHERE expires < ?", (now,))
             db.execute("DELETE FROM vault_next WHERE at < ?", (now - 24 * 3600,))
+            db.execute("DELETE FROM devices WHERE state = 'pending' AND last_seen < ?", (now - WAITING_KEPT,))
         for copy in self._path.parent.glob(self._path.name + ".v*.bak"):
             try:
                 if time.time() - copy.stat().st_mtime > 14 * 24 * 3600:  # the copies kept before a schema change
@@ -564,6 +627,14 @@ class AccountStore:
                         (address[:64], since))
         return int(row[0])
 
+    def unused_accounts(self) -> list[str]:
+        """Accounts nobody finished setting up: no vaults were ever made, and no device came back for UNUSED_KEPT.
+        Without this, sign-ups that go no further would use up the server's places for good."""
+        before = self._clock() - UNUSED_KEPT
+        return [r[0] for r in self._rows(
+            "SELECT id FROM accounts a WHERE created < ? AND NOT EXISTS (SELECT 1 FROM vaults WHERE account = a.id)"
+            " AND NOT EXISTS (SELECT 1 FROM devices WHERE account = a.id AND last_seen >= ?)", (before, before))]
+
     def remove_account(self, account: str) -> bool:
         """Delete every row of the account: its devices and their tokens, the vaults and their items, the device log,
         the recovery key, its sign-ins (they hold addresses) and its passkeys. Returns False when there was no such
@@ -577,44 +648,88 @@ class AccountStore:
 
     # Starting over ----------------------------------------------------------------------------------------------
 
+    def _reset_ends(self, db, account: str, device: str) -> tuple[float, float, float] | None:
+        """(when the device may start over, when it asked, when it began to), or None when it didn't ask. The wait counts
+        from the last time any approved device was used: a device in use says its owner has it, so nothing was lost."""
+        row = db.execute("SELECT at, started FROM resets WHERE account = ? AND device = ?", (account, device)).fetchone()
+        if row is None:
+            return None
+        seen = db.execute("SELECT MAX(last_seen) FROM devices WHERE account = ? AND state = 'approved'",
+                          (account,)).fetchone()[0]
+        return max(row[0], seen or 0.0) + RESET_WAIT, row[0], row[1]
+
     def ask_reset(self, account: str, device: str) -> float:
         """A signed-in but pending device says its user lost every device and the recovery code. Returns when the
-        account may start over: until then any approved device can stop it, so a stolen mailbox alone can't wipe an
-        account whose owner is still there."""
+        account may start over: until then any approved device can stop it, and using one puts it off, so a stolen
+        mailbox alone can't wipe an account whose owner is still there."""
         now = self._clock()
         with self._tx() as db:
             d = self.device(account, device)
             if d is None or d.state != "pending":
                 raise AccountError("Only a device waiting for approval can ask to start over.")
-            row = db.execute("SELECT device, at FROM resets WHERE account = ?", (account,)).fetchone()
-            if row is None or row[0] != device:
-                db.execute("INSERT OR REPLACE INTO resets (account, device, at) VALUES (?, ?, ?)", (account, device, now))
+            if db.execute("INSERT OR IGNORE INTO resets (account, device, at) VALUES (?, ?, ?)",
+                          (account, device, now)).rowcount:
                 self._log(db, now, account, device, "start-over-asked", True, "")
-                return now + RESET_WAIT
-            return row[1] + RESET_WAIT
+            return self._reset_ends(db, account, device)[0]  # type: ignore[index]
 
-    def reset_asked(self, account: str) -> tuple[str, float] | None:
-        """(the device that asked, when the account may start over), or None."""
-        row = self._row("SELECT device, at FROM resets WHERE account = ?", (account,))
-        return (row[0], row[1] + RESET_WAIT) if row else None
+    def reset_asked(self, account: str, device: str = "") -> tuple[str, float] | None:
+        """(the device that asked, when the account may start over), or None: device's own request when it has one, else
+        the one that comes first."""
+        with self._lock:
+            asked = [r[0] for r in self._rows("SELECT device FROM resets WHERE account = ? ORDER BY at", (account,))]
+            if not asked:
+                return None
+            who = device if device in asked else asked[0]
+            ends = self._reset_ends(self._db, account, who)
+        return (who, ends[0]) if ends else None
 
     def stop_reset(self, account: str, device: str) -> None:
+        """An approved device stops every request to start over; a device that waits takes back its own."""
         now = self._clock()
         with self._tx() as db:
             d = self.device(account, device)
-            asked = db.execute("SELECT device FROM resets WHERE account = ?", (account,)).fetchone()
-            if d is None or asked is None or not (d.state == "approved" or asked[0] == device):
+            if d is None or d.state == "revoked" or db.execute(
+                    "SELECT 1 FROM resets WHERE account = ? AND started > 0", (account,)).fetchone():
                 raise AccountError("There is nothing to stop.")
-            db.execute("DELETE FROM resets WHERE account = ?", (account,))
+            if not (db.execute("DELETE FROM resets WHERE account = ?", (account,)) if d.state == "approved" else
+                    db.execute("DELETE FROM resets WHERE account = ? AND device = ?", (account, device))).rowcount:
+                raise AccountError("There is nothing to stop.")
             self._log(db, now, account, device, "start-over-stopped", True, "")
 
+    def begin_start_over(self, account: str, device: str) -> None:
+        """The first half of starting over, once the wait is over: from here it can't be stopped any more and every other
+        device is signed out. The caller then deletes what the account keeps outside this database, and only after that
+        calls start_over(): whoever starts over never gets to see what the account held. Asked again after something
+        went wrong in between, it goes on."""
+        now = self._clock()
+        with self._tx() as db:
+            d = self.device(account, device)
+            if d is None or d.state != "pending":
+                raise AccountError("Only a device waiting for approval can ask to start over.")
+            found = self._reset_ends(db, account, device)
+            if found is None or (not found[2] and found[0] > now):
+                if found is not None and found[1] + RESET_WAIT <= now:
+                    raise AccountError("One of your devices used this account after you asked, so the wait began again."
+                                       " Approve this device there.")
+                raise AccountError("It isn't time to start over yet.")
+            other = db.execute("SELECT 1 FROM resets WHERE account = ? AND started > 0 AND device != ?",
+                               (account, device)).fetchone()
+            if other:
+                raise AccountError("Another device is starting this account over right now.")
+            db.execute("UPDATE resets SET started = ? WHERE account = ? AND device = ?", (now, account, device))
+            db.execute("DELETE FROM tokens WHERE account = ? AND device != ?", (account, device))
+
+    def resets_begun(self) -> list[tuple[str, str, float]]:
+        """(account, device, when) of every start over between begin_start_over() and start_over()."""
+        return [tuple(r) for r in self._rows("SELECT account, device, started FROM resets WHERE started > 0")]
+
     def start_over(self, account: str, device: str) -> None:
-        """Empty the account for the device that asked, once the wait is over: its vaults, device log, recovery key
+        """Empty the account for the device that asked (after begin_start_over): its vaults, device log, recovery key
         and every other device go; how its owner signs in stays."""
         now = self._clock()
         with self._tx() as db:
-            asked = db.execute("SELECT device, at FROM resets WHERE account = ?", (account,)).fetchone()
-            if asked is None or asked[0] != device or asked[1] + RESET_WAIT > now:
+            if not db.execute("SELECT 1 FROM resets r JOIN devices d ON d.id = r.device WHERE r.account = ? AND r.device = ?"
+                              " AND r.started > 0 AND d.state = 'pending'", (account, device)).fetchone():
                 raise AccountError("It isn't time to start over yet.")
             for table in ("resets", "vaults", "vault_keys", "vault_items", "vault_next", "recovery", "device_log",
                           "approvals"):
@@ -623,6 +738,7 @@ class AccountStore:
             db.execute("UPDATE devices SET state = 'approved', approved_by = 'start-over' WHERE id = ?", (device,))
             self._log(db, now, account, device, "started-over", True, "")
         with self._lock:
+            self._logs.pop(account, None)
             self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
 
     def sign_in(
@@ -643,15 +759,17 @@ class AccountStore:
             # A device key belongs to one account for good; a revoked one has to make new keys.
             with self._tx() as db:
                 self._log(db, now, account, device.device_id, "password", False, address)
-            raise SignInError("This device's keys can't be used for this account. Reset the device's keys.") from None
+            raise SignInError(_KEYS_USED_UP) from None
 
-    def _hold(self, name: str, address: str) -> None:
+    def _hold(self, name: str, address: str, known: bool) -> None:
         """Stop guessing without giving anyone a way to keep the owner out. An address that was wrong too often waits,
         for every name or for this one, and is told so before any password is hashed; what it is told doesn't depend
-        on whether the name exists. Tries from other addresses never count against it."""
+        on whether the name exists. Tries from other addresses never count against it. Many people can share one address
+        (a school, a mobile network), so a device the account already has (known) waits only for its own name."""
         now = self._clock()
-        wrong = self._row("SELECT COUNT(*) FROM signins WHERE address = ? AND ok = 0 AND at > ?",
-                          (address[:64], now - ADDRESS_WINDOW))[0]
+        wrong = 0 if known else self._row(
+            "SELECT COUNT(*) FROM signins WHERE address = ? AND ok = 0 AND method = 'password' AND at > ?",
+            (address[:64], now - ADDRESS_WINDOW))[0]
         if wrong >= ADDRESS_LIMIT or not self.attempt("password", f"{name}\0{address}", NAME_LIMIT, ADDRESS_WINDOW,
                                                       count=False):
             raise LimitError()
@@ -659,23 +777,23 @@ class AccountStore:
     def check_password(self, name: str, password: str, totp_code: str, device: crypto.PublicKeys | None,
                        address: str) -> tuple[str, int, str | None]:
         """(account, TOTP step, a new hash when the old one is outdated) for a right name, password and code; nothing
-        is signed in yet. After PASSWORD_STOP wrong ones in a row the password only works on a device the account has
-        already approved, until its owner signs in in another way."""
+        is signed in yet. After PASSWORD_STOP wrong ones in a row the password works on a device the account has already
+        approved, and elsewhere only for a few tries a day, until its owner signs in once: nobody can keep them out for
+        good by typing wrong passwords, and guessing gets nowhere."""
         now = self._clock()
         name = name.strip().lower()
-        self._hold(name, address)
         row = self._row("SELECT id, password, totp, totp_last, failures FROM accounts WHERE name = ?", (name,))
         who = device.device_id if device is not None else ""
-        if not _HASHING.acquire(timeout=HASH_WAIT):  # hashing takes 64 MiB and a core: a flood waits here, not in RAM
-            raise LimitError("The server is busy. Try again in a minute.")
-        try:
+        known = row is not None and device is not None and (self.device(row[0], who) or _NOBODY).state == "approved"
+        self._hold(name, address, known)
+        with _hashing():
             # The hash runs even when the account doesn't exist, so the time taken doesn't tell either.
             good = passwords.verify_password(password, row[1] if row else None, self._pepper)
-        finally:
-            _HASHING.release()
-        known = row is not None and device is not None and (self.device(row[0], who) or _NOBODY).state == "approved"
         step = None
-        if row is not None and good and (row[4] < PASSWORD_STOP or known):
+        if row is not None and row[4] >= PASSWORD_STOP and not known:
+            good = (self.attempt("stopped", f"{row[0]}\0{address}", STOPPED_TRIES, 24 * 3600)
+                    and self.attempt("stopped", row[0], STOPPED_TRIES_ALL, 24 * 3600)) and good
+        if row is not None and good:
             secret = crypto.decrypt(self._totp_key, row[2], "totp", aad=row[0].encode())
             step = passwords.check_totp(secret, totp_code, last_step=row[3], now=now)
         if row is None or step is None:
@@ -683,7 +801,10 @@ class AccountStore:
             self._failed(row[0] if row else None, who, address, now)
             raise SignInError()
         self.forget_attempts("password", f"{name}\0{address}")
-        rehash = passwords.hash_password(password, self._pepper) if passwords.needs_rehash(row[1]) else None
+        rehash = None
+        if passwords.needs_rehash(row[1]):
+            with _hashing():
+                rehash = passwords.hash_password(password, self._pepper)
         return row[0], step, rehash
 
     def use_step(self, account: str, step: int, rehash: str | None) -> None:
@@ -709,6 +830,7 @@ class AccountStore:
         """Both strong sign-in methods enter here, inside the transaction that accepted the factor."""
         known = db.execute("SELECT account, state, sign, box FROM devices WHERE id = ?", (device.device_id,)).fetchone()
         if known is None:
+            self._make_room(db, account)
             self._insert_device(db, account, device, device_name, kind, "pending", None, now)
         elif known[0] != account or known[1] == "revoked" or known[2:] != (device.sign, device.box):
             raise _ForeignDevice
@@ -800,6 +922,18 @@ class AccountStore:
 
     # Devices ----------------------------------------------------------------------------------------------------
 
+    @staticmethod
+    def _make_room(db, account: str) -> None:
+        """Only so many devices wait for approval: the one that was away longest goes, unless it waits to start over."""
+        waiting = db.execute("SELECT id, id IN (SELECT device FROM resets WHERE account = ?) FROM devices"
+                             " WHERE account = ? AND state = 'pending' ORDER BY last_seen", (account, account)).fetchall()
+        if len(waiting) < MAX_WAITING:
+            return
+        gone = next((d for d, asked in waiting if not asked), None)
+        if gone is None:
+            raise AccountError("Too many devices are waiting for this account.")
+        db.execute("DELETE FROM devices WHERE id = ?", (gone,))
+
     def _insert_device(self, db, account, keys: crypto.PublicKeys, name, kind, state, by, now) -> None:
         if kind not in KINDS:
             raise AccountError("Unknown kind of device.")
@@ -860,13 +994,19 @@ class AccountStore:
             if not hmac.compare_digest(row[0], _hash_code(normalize_code(code))):
                 db.execute("UPDATE approvals SET tries = tries + 1 WHERE device = ?", (device,))
                 raise _Refuse(AccountError("The code is wrong."))
+            if db.execute("SELECT COUNT(*) FROM devices WHERE account = ? AND state = 'approved'",
+                          (account,)).fetchone()[0] >= MAX_DEVICES:
+                raise AccountError("This account has as many devices as it can. Remove one first.")
             try:
                 self._append(db, account, record, "add", device, approver, new)
+            except (LimitError, QuotaError):
+                raise
             except AccountError:
                 db.execute("UPDATE approvals SET tries = tries + 1 WHERE device = ?", (device,))
                 raise _Refuse(AccountError("The approval signature is wrong.")) from None
             db.execute("DELETE FROM approvals WHERE device = ?", (device,))
             db.execute("UPDATE devices SET state = 'approved', approved_by = ? WHERE id = ?", (approver, device))
+            db.execute("DELETE FROM resets WHERE account = ?", (account,))  # an approved device is there: nothing is lost
             self._log(db, now, account, device, "approved", True, "")
         return self._device(device)
 
@@ -884,6 +1024,7 @@ class AccountStore:
             db.execute("UPDATE devices SET state = 'revoked', revoked = ? WHERE id = ?", (now, device))
             db.execute("DELETE FROM tokens WHERE device = ?", (device,))
             db.execute("DELETE FROM approvals WHERE device = ?", (device,))
+            db.execute("DELETE FROM resets WHERE device = ?", (device,))
             db.execute("DELETE FROM vault_keys WHERE account = ? AND device = ?", (account, device))
             if target.state == "approved":
                 # The removed device may have kept the keys it held: they change before anything new is written.
@@ -897,10 +1038,19 @@ class AccountStore:
         return [json.loads(r[0]) for r in rows]
 
     def _log_state(self, db, account: str) -> dl.State:
-        rows = db.execute("SELECT record FROM device_log WHERE account = ? ORDER BY seq", (account,)).fetchall()
-        state = dl.State(account)
-        for r in rows:
-            state = dl.check(state, json.loads(r[0]))
+        """The log as checked so far. What was checked before is remembered, by its last entry, so one more entry costs
+        one check however long the log is: every other account waits for the database meanwhile."""
+        last, state = self._logs.pop(account, ("", dl.State(account)))
+        if state.seq and db.execute("SELECT record FROM device_log WHERE account = ? AND seq = ?",
+                                    (account, state.seq - 1)).fetchone() != (last,):
+            last, state = "", dl.State(account)  # started over, or a change that was taken back
+        for (record,) in db.execute("SELECT record FROM device_log WHERE account = ? AND seq >= ? ORDER BY seq",
+                                    (account, state.seq)).fetchall():
+            last, state = record, dl.check(state, json.loads(record))
+        if state.seq:
+            self._logs[account] = (last, state)
+            while len(self._logs) > 256:
+                self._logs.popitem(last=False)
         return state
 
     def _append(self, db, account: str, record: object, action: str, device: str, by: str,
@@ -910,6 +1060,10 @@ class AccountStore:
         state = self._log_state(db, account)
         if state.seq == 0:
             raise AccountError("The account's device log hasn't started; update ALICE on the first device.")
+        if state.seq >= (2 * MAX_LOG if action == "revoke" else MAX_LOG):
+            raise QuotaError("This account's list of devices is full: it changed too many times.")
+        if action != "revoke" and not self._attempt(db, "log", account, LOG_WRITES, 3600):
+            raise LimitError("The account's devices changed too often. Wait an hour and try again.")
         try:
             new = dl.check(state, record)
             entry = json.loads(record["e"])  # type: ignore[index]
@@ -977,6 +1131,7 @@ class AccountStore:
                 self._check_holders(db, account, name, keys.get(name, {}))
                 if not recovery.get(name):
                     raise AccountError("Every vault needs the recovery key.")
+                self._check_size(recovery[name])
                 db.execute("INSERT INTO vaults (account, vault, generation, recovery) VALUES (?, ?, 1, ?)",
                            (account, name, recovery[name]))
                 self._put_keys(db, account, name, 1, keys[name], by, (proofs or {}).get(name))
@@ -986,12 +1141,18 @@ class AccountStore:
         if set(wrapped) != self._holders(db, account, name):
             raise AccountError(f"The {name} vault key must be wrapped for exactly the devices that may hold it.")
 
+    @staticmethod
+    def _check_size(*wrapped: bytes) -> None:
+        if any(len(w) > MAX_WRAPPED for w in wrapped):  # not counted in any quota, so nothing big goes in
+            raise AccountError("That isn't a wrapped vault key.")
+
     def _put_keys(self, db, account: str, name: str, generation: int, wrapped: dict[str, bytes], by: str,
                   proofs: dict[str, bytes] | None = None) -> None:
         """Store wrapped keys with the signature of the device that wrapped them (vault.wrap_message). The devices
         check it themselves; checking it here too only keeps a broken client from storing keys nobody will accept.
         A device from before the signatures sends none."""
         proofs = proofs or {}
+        self._check_size(*wrapped.values())
         signer = self.device(account, by) if by != SERVER else None
         for device, blob in wrapped.items():
             proof = proofs.get(device)
@@ -1018,17 +1179,35 @@ class AccountStore:
 
     def add_vault_keys(self, account: str, by: str, device: str, wrapped: dict[str, bytes],
                        proofs: dict[str, bytes] | None = None) -> None:
-        """An approved device gives another approved device (usually one it just approved) the current vault keys."""
-        self._approved(account, by)
+        """An approved device gives another approved device (usually one it just approved) the current vault keys. It may
+        also send them again: that heals a device whose keys came without a signature, from before there were any. Keys
+        that are signed already, by a device that is still approved, stay as they are, except that a device may always
+        replace its own."""
+        giver = self._approved(account, by)
         target = self._approved(account, device)
         with self._tx() as db:
             current = self.vault_generations(account)
             for name, blob in wrapped.items():
-                if name not in current or not vault.may_hold(name, target.kind):
+                if name not in current or not vault.may_hold(name, target.kind) or not vault.may_hold(name, giver.kind):
                     raise AccountError("That device can't hold this vault.")
+                if by != device and self._signed(db, account, name, current[name][0], device):
+                    continue
                 proof = (proofs or {}).get(name)
                 self._put_keys(db, account, name, current[name][0], {device: blob}, by,
                                {device: proof} if proof is not None else None)
+
+    def _signed(self, db, account: str, name: str, generation: int, device: str) -> bool:
+        """Does device hold this key with a good signature of a device that is approved now?"""
+        row = db.execute("SELECT wrapped, by, proof FROM vault_keys WHERE account = ? AND vault = ? AND generation = ?"
+                         " AND device = ?", (account, name, generation, device)).fetchone()
+        signer = self.device(account, row[1]) if row is not None and row[2] else None
+        if signer is None or signer.state != "approved":
+            return False
+        try:
+            crypto.verify(signer.keys, "vault-wrap", vault.wrap_message(account, name, generation, device, row[0]), row[2])
+        except crypto.CryptoError:
+            return False
+        return True
 
     def vault_keys(self, account: str, device: str) -> dict[str, tuple[int, bytes]]:
         """{vault: (generation, wrapped key)} for a device at the current generations; nothing for a pending one."""
@@ -1062,6 +1241,9 @@ class AccountStore:
             raise AccountError("That device can't write this vault.")
         if len(data) > vault.MAX_ITEM + 64:
             raise AccountError("The item is too large.")
+        if self.disk_full():
+            raise ServerFull()
+        limits = self.limits_for(account)
         with self._tx() as db:
             row = db.execute("SELECT generation, rotate FROM vaults WHERE account = ? AND vault = ?",
                              (account, name)).fetchone()
@@ -1081,7 +1263,7 @@ class AccountStore:
                              (account, name, item)).fetchone()
             if old is not None:
                 items, size = items - 1, size - old[0]
-            if items + 1 > self.limits.vault_max_items or size + len(data) > self.limits.vault_max_bytes:
+            if items + 1 > limits.vault_max_items or size + len(data) > limits.vault_max_bytes:
                 raise QuotaError("The account's vaults are full; delete something from them first.")
             db.execute(
                 "INSERT INTO vault_items (account, vault, name, data, updated, by) VALUES (?, ?, ?, ?, ?, ?)"
@@ -1142,6 +1324,8 @@ class AccountStore:
         vault of any size changes its key without one huge request."""
         if by == SERVER or not vault.may_hold(name, self._approved(account, by).kind):
             raise AccountError("That device can't hold this vault.")
+        if self.disk_full():
+            raise ServerFull()
         with self._tx() as db:
             row = db.execute("SELECT generation, rotate FROM vaults WHERE account = ? AND vault = ?",
                              (account, name)).fetchone()
@@ -1194,6 +1378,7 @@ class AccountStore:
                 if set(items) != stored or any(vault.item_generation(d) != generation for d in items.values()):
                     raise AccountError("Every item has to be sealed again with the new key.")
             self._put_keys(db, account, name, generation, keys, by, proofs)
+            self._check_size(recovery)
             db.execute("DELETE FROM vault_keys WHERE account = ? AND vault = ? AND generation < ?",
                        (account, name, generation))
             db.executemany("UPDATE vault_items SET data = ?, updated = ?, by = ? WHERE account = ? AND vault = ?"
@@ -1218,8 +1403,10 @@ class AccountStore:
             if d is None or d.state != "pending":
                 raise AccountError("Only a device waiting for approval can use the recovery key.")
             row = db.execute("SELECT verifier FROM recovery WHERE account = ?", (account,)).fetchone()
-            tries = db.execute("SELECT COUNT(*) FROM signins WHERE account = ? AND method = 'recovery' AND ok = 0"
-                               " AND at > ?", (account, now - 24 * 3600)).fetchone()[0]
+            # Per device: another one that waits, a thief's, can't use up the owner's tries. The code is random and far
+            # too long to guess, from however many devices.
+            tries = db.execute("SELECT COUNT(*) FROM signins WHERE account = ? AND device = ? AND method = 'recovery'"
+                               " AND ok = 0 AND at > ?", (account, device, now - 24 * 3600)).fetchone()[0]
             if row is None or tries >= APPROVAL_TRIES:
                 raise AccountError("The recovery key can't be used now. Try again tomorrow.")
             if not hmac.compare_digest(row[0], hashlib.sha256(verifier).digest()):
@@ -1227,10 +1414,13 @@ class AccountStore:
                 raise _Refuse(AccountError("The recovery key is wrong."))
             try:
                 self._append(db, account, record, "add", device, dl.RECOVERY, d)
+            except (LimitError, QuotaError):
+                raise
             except AccountError:
                 self._log(db, now, account, device, "recovery", False, "")
                 raise _Refuse(AccountError("The recovery key is wrong.")) from None
             db.execute("UPDATE devices SET state = 'approved', approved_by = 'recovery' WHERE id = ?", (device,))
+            db.execute("DELETE FROM resets WHERE account = ?", (account,))
             self._log(db, now, account, device, "recovery", True, "")
             rows = db.execute("SELECT vault, generation, recovery FROM vaults WHERE account = ?", (account,)).fetchall()
         return {r[0]: (r[1], r[2]) for r in rows if vault.may_hold(r[0], d.kind)}
@@ -1245,6 +1435,7 @@ class AccountStore:
             current = {r[0] for r in db.execute("SELECT vault FROM vaults WHERE account = ?", (account,))}
             if set(recovery) != current:
                 raise AccountError("Every vault needs the new recovery key.")
+            self._check_size(*recovery.values())
             db.executemany("UPDATE vaults SET recovery = ? WHERE account = ? AND vault = ?",
                            [(w, account, n) for n, w in recovery.items()])
             self._set_verifier(db, account, verifier)
@@ -1256,13 +1447,21 @@ class _Transaction:
 
     def __enter__(self) -> sqlite3.Connection:
         self._lock.acquire()
-        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._db.execute("BEGIN IMMEDIATE")
+        except BaseException:  # the database is busy or closed: __exit__ never runs, and the lock must not stay taken
+            self._lock.release()
+            raise
         return self._db
 
     def __exit__(self, kind, value, tb) -> None:
         keep = kind is None or isinstance(value, _Refuse)
         try:
             self._db.execute("COMMIT" if keep else "ROLLBACK")
+        except sqlite3.Error:
+            if self._db.in_transaction:  # a full disk, say: an open transaction would refuse every later one
+                self._db.execute("ROLLBACK")
+            raise
         finally:
             self._lock.release()
         if isinstance(value, _Refuse):

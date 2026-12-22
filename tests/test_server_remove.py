@@ -128,7 +128,8 @@ def test_remove_ends_the_core_and_deletes_the_folder_rows_and_workspace(tmp_path
     db.close()
 
 
-def test_remove_says_what_it_couldnt_do(tmp_path):
+def test_remove_says_what_it_couldnt_do(tmp_path, monkeypatch):
+    monkeypatch.setattr(cloud, "_has_workspaces", lambda: True)
     home = cloud.add_account("alpha", tmp_path)
 
     def no_helper(account):

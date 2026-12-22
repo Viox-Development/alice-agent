@@ -37,6 +37,8 @@ public final class AccountClient {
     static final int SESSION = 1;
     public static final int POLL_WAIT = 20;
     private static final int TIMEOUT_MS = 30_000;
+    /** How the server says that this device's keys are spent: a removed device never comes back with them (store.py). */
+    private static final String OLD_KEYS = "This device's keys can't be used for this account.";
 
     /** Where the session is kept between runs. */
     public interface Store {
@@ -124,6 +126,7 @@ public final class AccountClient {
     /** {vault: [generation, SHA-256 of its key]} as this phone opened them; null for a session from before the vault keys
      *  were signed, whose keys are taken as they are once (client._vault_pins). */
     private JSONObject vaultPins = new JSONObject();
+    private String given = "";  // which keys, for which devices, this phone has signed over already (giveAgain)
 
     public AccountClient(String url, AccountCrypto.DeviceKeys keys, String kind, String name, Store store,
                          Transport transport) throws AccountError {
@@ -152,15 +155,14 @@ public final class AccountClient {
 
     private synchronized void load() {
         JSONObject d = store.load();
-        if (d == null || d.optInt("version") != SESSION || !url.equals(d.optString("url"))
-                || !keys.deviceId.equals(d.optString("device"))) {
-            return;
-        }
+        if (d == null || d.optInt("version") != SESSION || !url.equals(d.optString("url"))) return;
+        // Signed in with other keys (the phone made new ones after it was removed): only what it knows of the server stays.
+        boolean mine = keys.deviceId.equals(d.optString("device"));
         try {
             Object s = d.opt("server");
             server = s instanceof JSONObject ? AccountCrypto.PublicKeys.fromJson(s) : null;
             account = d.optString("account");
-            state = d.optString("state");
+            state = mine ? d.optString("state") : "";
             JSONObject pin = d.optJSONObject("log");
             if (pin != null && pin.opt("head") instanceof String) {
                 pinSeq = pin.optLong("seq");
@@ -168,8 +170,10 @@ public final class AccountClient {
             }
             vaultPins = d.optJSONObject("vaults");
             if (vaultPins == null && !(state.equals("approved") && !account.isEmpty())) vaultPins = new JSONObject();
+            if (vaultPins == null && !mine) vaultPins = new JSONObject();
+            given = mine ? d.optString("given") : "";
             String t = d.optString("tokens");
-            if (!t.isEmpty()) {
+            if (mine && !t.isEmpty()) {
                 tokens = new JSONObject(new String(keys.open(unb64(t), "account-session", aad()), StandardCharsets.UTF_8));
             }
         } catch (AccountError | JSONException e) {
@@ -188,6 +192,7 @@ public final class AccountClient {
             d.put("server", server == null ? JSONObject.NULL : server.toJson());
             if (pinHead != null) d.put("log", new JSONObject().put("seq", pinSeq).put("head", pinHead));
             if (vaultPins != null) d.put("vaults", vaultPins);
+            if (!given.isEmpty()) d.put("given", given);
             d.put("tokens", tokens.length() == 0 ? ""
                     : b64(AccountCrypto.seal(keys.publicKeys, utf8(tokens.toString()), "account-session", aad())));
         } catch (JSONException | AccountError e) {
@@ -340,8 +345,9 @@ public final class AccountClient {
             if (status[0] == 401 && auth && attempt == 1 && refresh(access)) continue;
             if (status[0] != 200) {
                 String error = answer.opt("error") instanceof String ? answer.optString("error") : "";
-                throw new AccountError(error.isEmpty() ? "The account server answered " + status[0] + "." : error, status[0],
-                        answer.opt("code") instanceof String ? answer.optString("code") : status[0] == 401 && auth ? "signed_out" : "");
+                String code = answer.opt("code") instanceof String ? answer.optString("code") : status[0] == 401 && auth ? "signed_out" : "";
+                if (code.isEmpty() && error.startsWith(OLD_KEYS)) code = "device_keys";
+                throw new AccountError(error.isEmpty() ? "The account server answered " + status[0] + "." : error, status[0], code);
             }
             return answer;
         }
@@ -395,8 +401,8 @@ public final class AccountClient {
         }
         synchronized (this) {
             if (server == null) {
-                server = got;
-                save();
+                server = got;  // kept for good once a sign-in there is done (enter)
+                if (!tokens.optString("access").isEmpty()) save();
             } else if (!server.same(got)) {
                 throw new AccountError("The account server's keys changed since this device first met it. "
                         + "Don't sign in until you know why.", 0, "server_changed");
@@ -456,6 +462,7 @@ public final class AccountClient {
         pinHead = null;
         pinSeq = -1;
         vaultPins = new JSONObject();
+        given = "";
         log = null;
     }
 
@@ -627,6 +634,27 @@ public final class AccountClient {
         }
     }
 
+    /**
+     * Sign the vault keys over to every device of the account once more, once for each set of keys and devices. A device let
+     * in by an ALICE from before the keys were signed, or through a server from then, holds unsigned ones and can't take
+     * them; the server keeps the newest, so this heals it (client.give_again). Only for a server that keeps signatures.
+     */
+    public void giveAgain() throws AccountError {
+        if (!state().equals("approved")) return;
+        DeviceLog.State s = logState();
+        List<Vault.Key> held = vaultKeys();
+        StringBuilder all = new StringBuilder(s.head);
+        for (Vault.Key k : held) all.append(' ').append(k.vault).append(k.generation);
+        synchronized (this) {
+            if (all.toString().equals(given)) return;
+        }
+        for (Map.Entry<String, DeviceLog.Device> d : s.approved.entrySet()) giveKeys(d.getKey(), d.getValue().keys, d.getValue().kind, held);
+        synchronized (this) {
+            given = all.toString();
+            save();
+        }
+    }
+
     private JSONObject entry(String action, String device, AccountCrypto.PublicKeys of, String ofKind) throws AccountError {
         return DeviceLog.make(logState(), keys, keys.deviceId, action, device, of, ofKind, now());
     }
@@ -667,19 +695,34 @@ public final class AccountClient {
 
     /** Let it in: sign it into the device log, then give it the vault keys (client.approve). */
     public void approve(Waiting w, String approvalCode) throws AccountError {
+        List<Vault.Key> held = vaultKeys();  // first: a device let in without keys could never be let in again
         JSONObject record = entry("add", w.id, w.keys, w.kind);
         request("POST", "/v1/devices/approve", json("device", w.id, "code", approvalCode, "record", record));
-        giveKeys(w.id, w.keys, w.kind, vaultKeys());
+        giveKeys(w.id, w.keys, w.kind, held);
     }
 
     /** Sign in with the QR code an approved device shows (client.join). "pending" until its owner says yes there; the note
-     *  that lets them only say yes is sealed with the key in the code, which the server never sees. */
+     *  that lets them only say yes is sealed with the key in the code, which the server never sees. The account must be the
+     *  one the code names. */
     public String join(AliceLink code) throws AccountError {
         if (!code.server.equals(url)) throw new AccountError("That isn't a code from ALICE.", 0, "bad_code");
         serverKeys();
         synchronized (codes) {
             JSONObject a = request("POST", "/v1/devices/join", withDevice("invite", code.invite), false, true, TIMEOUT_MS);
             String now = enter(a);
+            // The code names the account by the first entry of its device log, so the server can't lead the phone into another.
+            try {
+                if (!logState().root.equals(code.root)) throw new AccountError("");
+            } catch (AccountError e) {
+                signOut();
+                synchronized (this) {
+                    account = "";
+                    forgetPins();
+                    save();
+                }
+                if (e.status != 0 || "unreachable".equals(e.code)) throw e;  // not known: the code is shown once more
+                throw new AccountError("The server led to another account than the code. Don't trust this server.", 0, "other_account");
+            }
             joinCode = a.optString("code");
             joinCodeEnds = now() + JOIN_CODE_TTL;
             if (!joinCode.isEmpty()) {
@@ -738,8 +781,16 @@ public final class AccountClient {
     }
 
     // --------------------------------------------------------------------------------------------- the account itself
-    /** The account as its owner sees it: {state, reset, ways, usage, limited, fresh}; a waiting phone gets the first two. */
-    public JSONObject accountInfo() throws AccountError { return request("GET", "/v1/account", null); }
+    /** The account as its owner sees it: {state, vaults, reset, ways, usage, limited, fresh}; a waiting phone gets the first
+     *  three. {old: true} from a server before all this, which has no ways to add, no starting over and no deleting. */
+    public JSONObject accountInfo() throws AccountError {
+        try {
+            return request("GET", "/v1/account", null);
+        } catch (AccountError e) {
+            if (e.status == 404) return json("old", true);
+            throw e;
+        }
+    }
 
     public void removeWay(String wayKind, String id) throws AccountError {
         request("POST", "/v1/account/ways/remove", json("kind", wayKind, "id", id));

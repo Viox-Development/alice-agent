@@ -8,6 +8,8 @@ session hanging. The server must be reachable as an ssh alias with passwordless 
   scripts/deploy_oracle.ps1 [-Server alice-oracle] [-Ref main] [-PublicHost alice.example.com] [-Email you@x]
                              [-MaxAccounts 50]
 
+Where Windows doesn't run scripts yet: powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 ...
+
 -PublicHost is needed only the first time or to change the name; the server keeps it. -MaxAccounts sets how many
 accounts the server takes; without it the setting stays as it is.
 #>
@@ -17,7 +19,7 @@ param(
     [string]$PublicHost = "",
     [string]$Email = "",
     [int]$MaxAccounts = 0,
-    [int]$TimeoutMinutes = 30
+    [int]$TimeoutMinutes = 45
 )
 $ErrorActionPreference = "Stop"
 $script = Join-Path $PSScriptRoot "deploy_oracle.sh"
@@ -32,21 +34,31 @@ function Remote([string]$cmd) {
     return $out
 }
 
-& scp -q -o BatchMode=yes $script "${Server}:/tmp/alice-deploy.sh"
+# Into the login's own folder, not /tmp, where another user of the server could get at it before root runs it.
+& scp -q -o BatchMode=yes $script "${Server}:alice-deploy.sh"
 if ($LASTEXITCODE -ne 0) { throw "scp failed" }
 $opts = "--ref '$Ref'"
 if ($PublicHost) { $opts += " --host '$PublicHost'" }
 if ($Email) { $opts += " --email '$Email'" }
 if ($MaxAccounts -gt 0) { $opts += " --max-accounts $MaxAccounts" }
-Remote "sudo install -m 0700 /tmp/alice-deploy.sh /root/alice-deploy.sh && sudo systemd-run --unit=$unit --collect --property=StandardInput=null --property=StandardOutput=append:$log --property=StandardError=append:$log --property=RuntimeMaxSec=$($TimeoutMinutes*60) bash /root/alice-deploy.sh $opts" | Out-Null
+Remote "sudo install -m 0700 -o root -g root alice-deploy.sh /root/alice-deploy.sh && rm -f alice-deploy.sh && sudo systemd-run --unit=$unit --collect --property=StandardInput=null --property=StandardOutput=append:$log --property=StandardError=append:$log --property=RuntimeMaxSec=$($TimeoutMinutes*60) --property=TimeoutStopSec=300 bash /root/alice-deploy.sh $opts" | Out-Null
 Write-Host "deploy started on ${Server}: unit $unit, log $log"
 
 $shown = 0
+$missed = 0
 $deadline = (Get-Date).AddMinutes($TimeoutMinutes + 1)
 while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
-    $state = (Remote "systemctl show -p ActiveState --value $unit 2>/dev/null || echo gone") -join ""
-    $lines = @(Remote "sudo cat $log 2>/dev/null || true")
+    # The deploy goes on without this connection: one that drops for a moment is no failed deploy.
+    try {
+        $state = (Remote "systemctl show -p ActiveState --value $unit 2>/dev/null || echo gone") -join ""
+        $lines = @(Remote "sudo cat $log 2>/dev/null || true")
+        $missed = 0
+    } catch {
+        $missed++
+        if ($missed -ge 12) { throw "lost the connection; the deploy goes on by itself: ssh $Server sudo cat $log" }
+        continue
+    }
     if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)] | ForEach-Object { Write-Host $_ }; $shown = $lines.Count }
     if ($state -notin @("active", "activating", "reloading")) {
         $result = (Remote "sudo journalctl -u $unit -n 5 --no-pager -o cat 2>/dev/null | tail -n 3") -join "`n"

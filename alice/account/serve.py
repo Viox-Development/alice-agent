@@ -60,6 +60,7 @@ def vault_limits(root: Path) -> store.VaultLimits:
 
 
 TIDY = 3600.0
+HALFWAY = 600.0  # seconds after which a start over that its device didn't finish is finished here
 
 
 def new_account(account: str, root: Path, conf: settings.Settings) -> None:
@@ -78,21 +79,42 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     for problem in conf.problems:
         print(problem, file=sys.stderr, flush=True)
     accounts = store.AccountStore(database(root), server_secret(keys), limits=vault_limits(root))
+    small = accounts.limits.for_new_account()
+    accounts.limits_for = lambda account: small if hosts.is_limited(account, root) else accounts.limits
     account_api = api.AccountAPI(accounts, device.this_device(keys).public, settings=conf,
                                  on_signup=lambda account: new_account(account, root, conf),
-                                 on_remove=lambda account: cloud.mark_removed(account, root))
+                                 on_remove=lambda account: cloud.mark_removed(account, root),
+                                 on_empty=lambda account: cloud.empty_account(account, root),
+                                 on_emptied=lambda account: cloud.reopen_account(account, root))
     passkeys.enable(account_api, root)  # when [server] public_host is set
     account_api.links = link.Links(account_api, conf, account_api.passkeys.host if account_api.passkeys else "")
     account_api.app_root = root
     return account_api
 
 
+def tidy(account_api: api.AccountAPI) -> None:
+    """What nobody needs any more: old rows (store.tidy), accounts nobody finished setting up, and accounts whose start
+    over stopped halfway, because the server was restarted or the device didn't ask again."""
+    accounts, root = account_api.store, account_api.app_root
+    accounts.tidy()
+    for account in accounts.unused_accounts():
+        if root is None or not any((hosts.account_home(account, root) / "sessions").glob("*")):  # it may have chats
+            account_api.drop_account(account)
+    begun = accounts.resets_begun()
+    for account, device_id, at in begun:
+        if accounts._clock() - at > HALFWAY:
+            account_api.empty_account(account, device_id)
+    if root is not None:
+        for account in set(cloud.emptied_accounts(root)) - {a for a, _d, _at in begun}:
+            cloud.reopen_account(account, root)
+
+
 def keep_tidy(account_api: api.AccountAPI, stop: threading.Event, every: float = TIDY) -> threading.Thread:
-    """Clear out what nobody needs any more (store.tidy) at the start and once an hour."""
+    """tidy() at the start and once an hour."""
     def run() -> None:
         while True:
             try:
-                account_api.store.tidy()
+                tidy(account_api)
             except Exception as e:  # noqa: BLE001 - tried again in an hour
                 print(f"tidying the account database failed: {type(e).__name__}", file=sys.stderr, flush=True)
             if stop.wait(every):

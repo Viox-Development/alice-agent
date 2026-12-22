@@ -221,7 +221,8 @@ def test_mails_are_limited_per_mailbox_per_asker_and_per_day(server, tmp_path):
 
     for _ in range(link.MAIL_SOON):
         ask("ada@example.com")
-    assert ask("ada@example.com", 429, "5.5.5.5")["code"] == "limit"  # from anywhere: the mailbox is what's protected
+    assert ask("Ada+again@example.com", 429)["code"] == "limit"  # the same mailbox under another name
+    ask("ada@example.com", asker="5.5.5.5")  # someone who asks for codes can't use up the owner's
     ask("eve@example.com", asker="5.5.5.5")
     for n in range(link.MAIL_FROM_ADDRESS):
         ask(f"m{n}@example.com", asker="7.7.7.7")
@@ -229,12 +230,23 @@ def test_mails_are_limited_per_mailbox_per_asker_and_per_day(server, tmp_path):
 
 
 def test_the_server_sends_no_more_than_its_mails_a_day(tmp_path):
-    server = Server(tmp_path, per_day=2)
-    page = Page(server, device(server, tmp_path, "d").begin_link())
+    server = Server(tmp_path, per_day=4)
+    owner = device(server, tmp_path, "owner")
+    by_mail(server, owner)  # 1 of the 2 that are for everyone
+    page = Page(server, device(server, tmp_path, "d").begin_link(), "9.9.9.9")
     page.call("open")
-    page.call("email", email="a@example.com")
-    page.call("email", email="b@example.com")
-    assert page.call("email", 503, email="c@example.com")["code"] == "limit"
+    assert "note" not in page.call("email", email="a@example.com")
+    server.post.code("a@example.com")
+    server.post.sent.clear()
+    # The rest is kept for people who have an account, and the answer doesn't say who that is.
+    stranger, known = (page.call("email", email=x) for x in ("b@example.com", "ada@example.com"))
+    assert stranger == {"next": "code", "hint": "b•••@example.com", "note": link.MAIL_FEW}
+    assert known == {"next": "code", "hint": "a•••@example.com", "note": link.MAIL_FEW}
+    server.post.code("ada@example.com")
+    assert [to for to, _ in server.post.sent] == ["ada@example.com"]
+    page.call("email", email="ada@example.com")
+    for address in ("b@example.com", "ada@example.com"):
+        assert page.call("email", 503, email=address)["code"] == "limit"
     server.store.close()
 
 
@@ -595,6 +607,179 @@ def test_starting_over_waits_a_week_and_any_approved_device_can_stop_it(server, 
     late.put("devices", "new", b"1")
     with pytest.raises(cl.AccountClientError):
         pc.devices()
+
+
+def week_over(server, app):
+    server.clock.now += st.RESET_WAIT + 1
+    by_mail(server, app)
+
+
+def test_a_device_in_use_puts_starting_over_off(server, tmp_path):
+    pc, late = device(server, tmp_path, "pc", "pc"), device(server, tmp_path, "late", "pc")
+    by_mail(server, pc)
+    pc.set_up()
+    by_mail(server, late)
+    asked = late.ask_reset()
+    server.clock.now += st.RESET_WAIT - 3600
+    pc.devices()  # its user has it: nothing is lost
+    server.clock.now += 7200
+    by_mail(server, late)
+    with pytest.raises(cl.AccountClientError, match="used this account after you asked"):
+        late.start_over()
+    assert late.account_info()["reset"]["at"] == asked + st.RESET_WAIT - 3600
+    week_over(server, late)
+    assert late.start_over()
+
+
+def test_each_waiting_device_has_its_own_request_and_an_approval_ends_them(server, tmp_path):
+    pc, one, two = (device(server, tmp_path, n, "pc") for n in ("pc", "one", "two"))
+    by_mail(server, pc)
+    pc.set_up()
+    by_mail(server, one)
+    at = one.ask_reset()
+    server.clock.now += 6 * 24 * 3600
+    by_mail(server, two)
+    two.ask_reset()  # a thief with the mailbox, say: the owner's wait goes on
+    assert one.account_info()["reset"] == {"device": one.keys.device_id, "at": at}
+    two.stop_reset()
+    assert one.account_info()["reset"]["at"] == at
+    by_mail(server, pc)
+    shown = one.approval_text()
+    pc.approve(one.keys.device_id, shown["code"], shown["fingerprint"])
+    assert pc.account_info()["reset"] is None
+    week_over(server, one)
+    one.refresh_state()
+    with pytest.raises(cl.AccountClientError):  # an approved device has nothing to start over
+        one.start_over()
+    assert pc.get("devices", "missing") is None
+
+
+def test_what_the_account_kept_is_gone_before_whoever_starts_over_gets_in(server, tmp_path):
+    pc, late = device(server, tmp_path, "pc", "pc"), device(server, tmp_path, "late", "pc")
+    by_mail(server, pc)
+    pc.set_up()
+    by_mail(server, late)
+    late.ask_reset()
+    week_over(server, late)
+    account, order, ready = pc.account, [], [False]
+
+    def empty(a):
+        order.append(("empty", a, server.store.device(a, late.keys.device_id).state))
+        return ready[0]
+
+    server.api._on_empty = empty
+    server.api._on_emptied = lambda a: order.append(("emptied", a, server.store.device(a, late.keys.device_id).state))
+    with pytest.raises(cl.AccountClientError) as wait:
+        late.start_over()
+    assert wait.value.code == "wait" and late.refresh_state() == "pending"
+    with pytest.raises(cl.AccountClientError):
+        pc.devices()  # signed out at once ...
+    by_mail(server, pc)
+    with pytest.raises(cl.AccountClientError):
+        pc.stop_reset()  # ... and too late to stop: half of it is gone
+    ready[0] = True
+    assert late.start_over()
+    assert order == [("empty", account, "pending"), ("empty", account, "pending"), ("emptied", account, "approved")]
+
+
+def stale(server):
+    server.clock.now += link.FRESH + passkeys.TTL + 1
+
+
+def test_what_lets_others_in_or_keeps_them_out_needs_a_fresh_proof(server, tmp_path):
+    pc, new, third = (device(server, tmp_path, n, "pc") for n in ("pc", "new", "third"))
+    by_mail(server, pc)
+    pc.set_up()
+    by_mail(server, new)
+    stale(server)
+    shown = new.approval_text()
+
+    def refused(act):
+        with pytest.raises(cl.AccountClientError) as e:
+            act()
+        assert e.value.code == "confirm" and str(e.value) == link.CONFIRM and "update" in str(e.value)
+
+    refused(lambda: pc.approve(new.keys.device_id, shown["code"], shown["fingerprint"]))
+    refused(pc.new_recovery_code)
+    keys = server.api.passkeys
+
+    def passkey(action, data, status):
+        body = json.dumps(data).encode()
+        head = {**ap.sign_request(pc.keys, "POST", "/v1/passkeys/" + action, body, now=server.clock.now), "Host": HOST,
+                "Origin": f"https://{HOST}", "Authorization": "Bearer " + pc._tokens["access"]}
+        r = server.api.handle("POST", "/v1/passkeys/" + action, head, body, "5.5.5.5")
+        assert r.status == status, r.body
+        return r.body
+
+    pc.devices()
+    for action in ("register/begin", "register/finish", "remove"):
+        assert passkey(action, {"id": "x"}, 403)["code"] == "confirm"
+    by_mail(server, pc, mode="confirm")
+    asked = passkey("register/begin", {}, 200)
+    server.clock.now += link.FRESH - 1
+    pc.devices()
+    server.clock.now += 2  # the question came in time, so its answer counts
+    keys._pending = {k: (v[0] + 3600, *v[1:]) for k, v in keys._pending.items()}
+    passkey("register/finish", Authenticator().reply(asked["publicKey"], origin=f"https://{HOST}", rp=HOST), 200)
+    by_mail(server, pc, mode="confirm")
+    pc.approve(new.keys.device_id, new.approval_text()["code"], shown["fingerprint"])
+    by_mail(server, third)
+    stale(server)
+    refused(lambda: pc.revoke(new.keys.device_id))
+    pc.revoke(third.keys.device_id)  # saying no to a device that waits is never held up
+
+
+def test_a_device_the_server_knows_is_not_offered_a_new_account(server, tmp_path):
+    pc = device(server, tmp_path, "pc", "pc")
+    by_mail(server, pc)
+    pc.set_up()
+    pc.sign_out()
+
+    def page():
+        p = Page(server, pc.begin_link())
+        p.call("open")
+        return p
+
+    p = page()
+    p.call("email", email="other@example.com")
+    said = p.call("email/code", 400, code=server.post.code("other@example.com"))
+    assert said == {"error": st.KNOWN_DEVICE, "code": "known"}
+    p.call("totp", name="other")
+    assert p.call("passkey/new", 400, name="x")["code"] == p.call("password/new", 400, name="other")["code"] == "known"
+    server.google.person = {"sub": "g-9", "email": "nine@gmail.com", "email_verified": True}
+    p.google()
+    assert p.call("open")["error"] == st.KNOWN_DEVICE
+    server.post.sent.clear()
+    assert by_mail(server, pc)["state"] == "approved"  # the way it did before still works
+
+
+def test_a_removed_device_is_told_that_it_needs_new_keys(server, tmp_path):
+    pc, old = device(server, tmp_path, "pc", "pc"), device(server, tmp_path, "old", "pc")
+    by_mail(server, pc)
+    pc.set_up()
+    by_mail(server, old)
+    pc.revoke(old.keys.device_id)
+    for address in ("ada@example.com", "fresh@example.com"):  # its old account, and a new one
+        with pytest.raises(cl.AccountClientError, match="This device's keys can't be used for this account."):
+            by_mail(server, old, address)
+    server.clock.now += 3600
+    old.keys = crypto.DeviceKeys.generate()
+    assert by_mail(server, old)["state"] == "pending"
+
+
+def test_new_accounts_are_limited_for_the_whole_server(tmp_path):
+    server = Server(tmp_path, signups_per_day=2)
+    for n in range(2):
+        by_mail(server, device(server, tmp_path, f"d{n}"), f"a{n}@example.com")
+    page = Page(server, device(server, tmp_path, "d").begin_link(), "8.8.8.8")
+    page.call("open")
+    page.call("email", email="late@example.com")
+    page.call("email/code", code=server.post.code("late@example.com"))
+    assert "today" in page.call("create", 429)["error"]
+    server.clock.now += 24 * 3600
+    server.post.sent.clear()
+    by_mail(server, device(server, tmp_path, "e"), "late@example.com")
+    server.store.close()
 
 
 def test_an_old_server_is_told_apart(server, tmp_path):

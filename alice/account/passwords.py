@@ -193,7 +193,7 @@ def check_totp(secret: bytes, code: str, last_step: int = -1, now: float | None 
     the step of the last code accepted for this account. Store the returned step as the new last_step; None means
     refuse."""
     code = "".join(str(code).split())
-    if len(code) != TOTP_DIGITS or not code.isdigit():
+    if len(code) != TOTP_DIGITS or not (code.isascii() and code.isdigit()):
         return None
     step = int((time.time() if now is None else now) // TOTP_STEP)
     found = None

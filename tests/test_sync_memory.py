@@ -768,3 +768,97 @@ def test_the_client_io_keeps_who_wrote_each_item():
     io = items.ClientIO(Client(), "cloud")
     assert io.list() == {"mem.m.pc:aaaaaaaaaaaa": 10, "mem.b.x": 3}
     assert io.by == {"mem.m.pc:aaaaaaaaaaaa": "dev-a", "mem.b.x": ""}
+
+
+# On the server (private=True), which reads every account's vault in one process --------------------------------------
+def server_side(tmp_path):
+    io = items.MemoryIO("cloud")
+    side = mem.MemorySync(tmp_path / "cloud" / "kasa", tmp_path / "cloud" / "sync", "cloud", private=True)
+    side.run(io)
+    return io, side
+
+
+def pc_side(n):
+    return f"pc:{n:012x}"
+
+
+def test_manifests_are_opened_one_at_a_time_and_only_so_much_of_them(tmp_path, monkeypatch):
+    io, side = server_side(tmp_path)
+    sha = mem._sha(b"x")
+    items.write(io, mem.BLOB + sha, b"x")
+    for n in range(6):
+        hostile(io, {f"n{n}.md": [sha, 1, 1]}, side=pc_side(n))
+    reads = []
+    real = items.read_many
+
+    def read_many(io_, names, *a, **kw):
+        if any(n.startswith(mem.MANIFEST) for n in names):
+            reads.append(len(names))
+        return real(io_, names, *a, **kw)
+
+    monkeypatch.setattr(items, "read_many", read_many)
+    one = len(real(io, [mem.MANIFEST + pc_side(0)])[mem.MANIFEST + pc_side(0)])
+    monkeypatch.setattr(mem, "SERVER_MANIFESTS", 4 * one)
+    assert side.run(io).taken == ["n0.md", "n1.md", "n2.md", "n3.md"] and set(reads) == {1}
+    monkeypatch.setattr(mem, "SERVER_MANIFESTS", 100 * one)
+    monkeypatch.setattr(mem, "SERVER_ENTRIES", 5)
+    assert side.run(io).taken == ["n4.md"]
+    monkeypatch.setattr(mem, "SERVER_ENTRIES", 100)
+    monkeypatch.setattr(mem, "SERVER_MANIFEST", one - 1)
+    assert side.run(io).taken == []
+    assert set(side.state["bases"]) == {pc_side(n) for n in range(5)}
+    io.delete(mem.MANIFEST + pc_side(0))
+    side.run(io)
+    assert pc_side(0) not in side.state["bases"]
+
+
+def test_a_manifest_that_would_fill_the_memory_isnt_opened(tmp_path, monkeypatch):
+    io = items.MemoryIO("cloud")
+    names = []
+    for n, raw in enumerate((b"[" * 90_000 + b"]" * 90_000, b"[" + b"[]," * (mem.MAX_LISTS + 1) + b"1]",
+                             b"[" + b"1," * (mem.MAX_COMMAS + 1) + b"1]", b"[1]")):
+        names.append(mem.MANIFEST + pc_side(n))
+        items.write(io, names[-1], raw)
+    assert [v for _n, v in mem.each_manifest(io, names, io.list(), True)] == [None, None, None, [1]]
+
+
+def test_collecting_blobs_is_bounded_and_junk_names_nothing(tmp_path, monkeypatch):
+    io, _ = server_side(tmp_path)
+    sha, kept = mem._sha(b"x"), mem._sha(b"y")
+    for s, data in ((sha, b"x"), (kept, b"y")):
+        items.write(io, mem.BLOB + s, data)
+    hostile(io, {"a.md": [kept, 1, 1]}, side=pc_side(1))
+    items.write_json(io, mem.MANIFEST + "junk", {"v": 1, "side": "junk", "files": {"a.md": [sha, 1, 1]}})
+    old = {n: 0.0 for n in io.list()}
+    monkeypatch.setattr(mem, "MAX_SIDES", 0)
+    hostile(io, {"a.md": [kept, 1, 1]}, side=pc_side(2))
+    assert mem.collect_garbage(io, old, 1e9) == 0  # more sides than are ever read: nothing is guessed
+    monkeypatch.setattr(mem, "MAX_SIDES", 32)
+    assert mem.collect_garbage(io, old, 1e9) == 1
+    assert mem.BLOB + kept in io.data and mem.BLOB + sha not in io.data
+
+
+def test_the_servers_log_names_no_note_and_no_login(tmp_path, caplog, monkeypatch):
+    import logging
+
+    from alice.sync import server
+
+    io, side = server_side(tmp_path)
+    sha = mem._sha(b"x")
+    items.write(io, mem.BLOB + sha, b"x")
+    hostile(io, {"Divorce/plan.md": [sha, 1, 1]})
+    monkeypatch.setattr(side, "_put_local", lambda *a: (_ for _ in ()).throw(OSError(28, "No space", "Divorce/plan.md")))
+    caplog.set_level("DEBUG")
+    side.run(io)
+    logger = logging.getLogger("alice.sync.logins")
+    started = []
+    monkeypatch.setattr(server.ServerSync, "start", lambda self: started.append(self))
+    before = list(logger.filters)
+    try:
+        server.start(type("A", (), {"store": object()}), tmp_path, crypto.DeviceKeys.generate())
+        logger.warning("login sync (%s): %s: %s", "cloud", "claude-ada@example.com.json", OSError(13, "x", "/ada@example.com"))
+    finally:
+        logger.filters[:] = before
+    assert started and "can't write a note: OSError" in caplog.text and "a login wasn't synced (PermissionError 13)" in caplog.text
+    assert "Divorce" not in caplog.text and "ada@" not in caplog.text
+    assert server._what(OSError(28, "No space", "Divorce/plan.md")) == "OSError 28"

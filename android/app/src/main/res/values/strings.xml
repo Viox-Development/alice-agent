@@ -172,7 +172,7 @@
     <string name="kind_computer">computer</string>
     <string name="letin_looking">Looking for the device…</string>
     <string name="letin_title" formatted="true">Let %1$s in?</string>
-    <string name="letin_text" formatted="true">It is a %1$s, fingerprint %2$s. It will see your account\'s chats and what your devices share. Only say yes to a device you are holding.</string>
+    <string name="letin_text" formatted="true">It is a %1$s, fingerprint %2$s. It will see your account\'s chats and what your devices share. Only say yes to a device you are holding, and only if the account fingerprint it shows is %3$s.</string>
     <string name="letin_yes">Let it in</string>
     <string name="letin_doing">Letting it in…</string>
     <string name="letin_done" formatted="true">%1$s is in.</string>
@@ -211,4 +211,12 @@
     <string name="err_bad_qr">That isn\'t a code from ALICE.</string>
     <string name="err_bad_url">The address must look like https://example.com.</string>
     <string name="err_sign_in_first">Sign in on this phone first, then scan the other device\'s code.</string>
+    <string name="offer_title">Use this computer?</string>
+    <string name="offer_text" formatted="true">A link wants ALICE on this phone to use the computer at %1$s. What you say and type then goes there. Only go on if you just opened the link or scanned the code yourself.</string>
+    <string name="offer_replaces" formatted="true">It takes the place of %1$s, which the phone uses now.</string>
+    <string name="waiting_account_help">The device that lets this phone in must show the same account fingerprint.</string>
+    <string name="server_old">The server is older than your ALICE. Chats work, but adding ways to sign in, starting over and deleting the account come when whoever runs it updates it.</string>
+    <string name="err_new_keys">This phone had been removed from the account, so it made itself new keys. Start once more.</string>
+    <string name="err_other_account">The server led to another account than the code shows. This phone didn\'t sign in. Don\'t trust this server.</string>
+    <string name="err_wait">What the account kept is still being deleted. Press once more in a minute.</string>
 </resources>

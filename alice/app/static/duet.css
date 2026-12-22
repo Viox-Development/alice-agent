@@ -197,6 +197,7 @@ body { color: var(--d-text); }
 .btn:hover { background: var(--d-ghost-hover); }
 .btn.primary, .btn.accent { background: var(--d-fill-primary); color: var(--d-on-primary); box-shadow: none; }
 .btn.primary:hover, .btn.accent:hover { background: var(--d-fill-primary-hover); filter: none; }
+.dialog .btn:disabled, .dialog .btn:disabled:hover { background: var(--d-ghost-sel); color: var(--d-text-2); box-shadow: none; cursor: default; }
 .switch.on { background: var(--d-blue); }
 
 /* --------------------------------------------- menus, dialogs, settings */

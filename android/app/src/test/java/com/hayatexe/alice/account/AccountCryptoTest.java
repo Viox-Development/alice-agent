@@ -91,7 +91,8 @@ public class AccountCryptoTest {
     @Test
     public void aliceLinksAreReadWholeOrNotAtAll() throws Exception {
         String key = AccountCrypto.b64(new byte[32]);
-        AliceLink join = AliceLink.parse("alice://join?s=https%3A%2F%2Falice.example&i=abcdefgh123&k=" + key);
+        AliceLink join = AliceLink.parse("alice://join?s=https%3A%2F%2Falice.example&i=abcdefgh123&k=" + key + "&r=" + key);
+        assertEquals("0".repeat(64), join.root);
         assertEquals("https://alice.example", join.server);
         assertEquals("abcdefgh123", join.invite);
         AliceLink again = AliceLink.parse(AliceLink.approve(phone.deviceId, "ABCD2345", AccountCrypto.fingerprint(phone.publicKeys)));
@@ -100,7 +101,9 @@ public class AccountCryptoTest {
         assertTrue(AccountCrypto.sameFingerprint(AccountCrypto.fingerprint(phone.publicKeys), again.fingerprint));
         assertEquals("abcdefgh123", AliceLink.parse("alice://linked?link=abcdefgh123&code=ABCD2345").link);
         for (String bad : new String[]{null, "", "https://alice.example/m?t=1", "alice://join", "alice://connect?url=x",
-                "alice://join?s=http%3A%2F%2Falice.example&i=abcdefgh123&k=" + key, "alice://join?s=https%3A%2F%2Fa.example&i=abcdefgh123&k=AAAA",
+                "alice://join?s=http%3A%2F%2Falice.example&i=abcdefgh123&k=" + key + "&r=" + key,
+                "alice://join?s=https%3A%2F%2Falice.example&i=abcdefgh123&k=" + key,  // it doesn't say which account
+                "alice://join?s=https%3A%2F%2Fa.example&i=abcdefgh123&k=AAAA&r=" + key,
                 "alice://approve?d=dev_1&c=ABCD2345&f=x", "alice://linked?link=../x&code=ABCD2345"}) {
             assertEquals(bad, null, AliceLink.parse(bad));
         }

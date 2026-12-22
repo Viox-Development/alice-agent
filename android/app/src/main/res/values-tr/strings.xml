@@ -172,7 +172,7 @@
     <string name="kind_computer">bilgisayar</string>
     <string name="letin_looking">Cihaz aranıyor…</string>
     <string name="letin_title" formatted="true">%1$s içeri alınsın mı?</string>
-    <string name="letin_text" formatted="true">Bu bir %1$s, parmak izi %2$s. Hesabının sohbetlerini ve cihazlarının paylaştıklarını görecek. Yalnız elindeki bir cihaza evet de.</string>
+    <string name="letin_text" formatted="true">Bu bir %1$s, parmak izi %2$s. Hesabının sohbetlerini ve cihazlarının paylaştıklarını görecek. Yalnız elindeki bir cihaza ve yalnız gösterdiği hesap parmak izi %3$s ise evet de.</string>
     <string name="letin_yes">İçeri al</string>
     <string name="letin_doing">İçeri alınıyor…</string>
     <string name="letin_done" formatted="true">%1$s içeride.</string>
@@ -211,4 +211,12 @@
     <string name="err_bad_qr">Bu ALICE\'in bir kodu değil.</string>
     <string name="err_bad_url">Adres https://example.com gibi olmalı.</string>
     <string name="err_sign_in_first">Önce bu telefonda giriş yap, sonra diğer cihazın kodunu tara.</string>
+    <string name="offer_title">Bu bilgisayar kullanılsın mı?</string>
+    <string name="offer_text" formatted="true">Bir bağlantı, bu telefondaki ALICE\'in %1$s adresindeki bilgisayarı kullanmasını istiyor. Söylediklerin ve yazdıkların oraya gider. Yalnız bağlantıyı az önce sen açtıysan ya da kodu sen taradıysan devam et.</string>
+    <string name="offer_replaces" formatted="true">Telefonun şu an kullandığı %1$s yerine geçer.</string>
+    <string name="waiting_account_help">Bu telefonu içeri alan cihaz aynı hesap parmak izini göstermeli.</string>
+    <string name="server_old">Sunucu ALICE\'inden eski. Sohbetler çalışır. Giriş yolu ekleme, baştan başlama ve hesap silme, sunucuyu çalıştıran kişi güncelleyince gelir.</string>
+    <string name="err_new_keys">Bu telefon hesaptan çıkarılmıştı, o yüzden kendine yeni anahtarlar yaptı. Bir kez daha başla.</string>
+    <string name="err_other_account">Sunucu, koddakinden başka bir hesaba götürdü. Bu telefonda giriş yapılmadı. Bu sunucuya güvenme.</string>
+    <string name="err_wait">Hesabın eski içeriği hâlâ siliniyor. Bir dakika sonra bir kez daha bas.</string>
 </resources>

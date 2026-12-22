@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 # Deploy or update the ALICE server (#1050 step 12) on a Linux VPS, e.g. the Oracle Cloud A1 host.
 #
-# Runs as root on the server, non-interactive and safe to run again: it updates /opt/alice to the given ref of
-# origin (main by default), installs what is missing and restarts the services. From a PC use
-# scripts/deploy_oracle.ps1, which copies this file over and runs it in the background with a log.
+# Runs as root on the server, non-interactive and safe to run again: it brings the server to the given ref of origin
+# (main by default). From a PC use scripts/deploy_oracle.ps1, which copies this file over and runs it in the background
+# with a log.
 #
 #   sudo bash deploy_oracle.sh [--ref main] [--host alice.example.com] [--email you@example.com]
 #                              [--max-accounts 50]
 #
+# How an update goes, so that a failure never takes the running server with it:
+#   1. a backup that opens, before anything on the machine changes
+#   2. the new version is made ready beside the running one: code and packages in /opt/alice-releases/<commit>, the new
+#      units and settings in a work folder
+#   3. the switch, a few seconds: services stop, the account database is copied, /opt/alice (a link) points to the new
+#      version, services start
+#   4. a health check. When it fails, the previous version, its units, settings and account database come back.
+# A run that is cut off (a lost machine too) is put right by the next one; until then the old version runs, or starts
+# with the machine.
+#
 # What it sets up:
-#   /opt/alice                 the code (root-owned git checkout) and its venv /opt/alice/venv, the exact package
-#                              versions and hashes of uv.lock (uv itself is in /opt/alice-uv)
+#   /opt/alice                 a link to the version in use in /opt/alice-releases (root-owned): the code and its venv,
+#                              the exact package versions and hashes of uv.lock. The previous version is kept.
 #   /var/lib/alice             ALICE_HOME of the server (user alice, 0700): accounts/<id>/ and server/accounts.sqlite3
 #   /etc/alice/device.key      32 random bytes that seal the server's device keys (ALICE_KEY_FILE), outside ALICE_HOME
 #   /etc/alice/backup.identity the age key of the daily encrypted backups
@@ -19,11 +29,14 @@
 #   alice-api.service          the account server on 127.0.0.1:8445 (sign-in, devices, vaults, gateway, cloud chats)
 #   alice-server.service       one headless core per account (`alice server run`)
 #   alice.slice                both services, with a higher CPU weight than the cloud workspaces
-#   caddy                      from Caddy's own package repository (updated daily with the system): HTTPS on 443 (Let's Encrypt) -> 127.0.0.1:8445; 80 only for the certificate and redirect
+#   alice-egress.service       what the alice user may reach on the network; without it the two services don't start
+#   caddy                      from Caddy's own package repository (updated daily with the system): HTTPS on 443 (Let's
+#                              Encrypt) -> 127.0.0.1:8445; 80 only for the certificate and redirect
 #   alice-backup.timer         daily encrypted, restore-checked backup of /var/lib/alice to /var/backups/alice, 7 days
 #                              kept; an off-box copy when /etc/alice/backup.conf names one
-#   scripts/server/workspace-setup.sh, when present: the cloud workspaces (#1052)
+#   scripts/server/workspace-setup.sh: the cloud workspaces (#1052)
 #   unattended-upgrades        daily security updates with an automatic reboot at 04:50 when one needs it; rpcbind off
+#   ufw                        incoming: ssh, 80 and 443, unless the machine brings a firewall of its own (Oracle's images)
 #
 # The public host name is a setting ([server] public_host in /var/lib/alice/config.toml); give --host once and it is
 # kept. Change it (a real domain later) by running this again with the new --host. --max-accounts writes [server]
@@ -37,31 +50,178 @@ HOST=""
 EMAIL=""
 MAX_ACCOUNTS=""
 CODE=/opt/alice
+RELEASES=/opt/alice-releases
+SWITCH=$RELEASES/.switch  # there while a switch is under way: what is needed to go back
 HOME_DIR=/var/lib/alice
 ETC=/etc/alice
 BACKUPS=/var/backups/alice
+UNITS=/etc/systemd/system
 UV_HOME=/opt/alice-uv
 API_PORT=8445
+CFG=$HOME_DIR/config.toml
+DB=$HOME_DIR/server/accounts.sqlite3
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ref) REF="$2"; shift 2 ;;
-    --host) HOST="$2"; shift 2 ;;
-    --email) EMAIL="$2"; shift 2 ;;
-    --max-accounts) MAX_ACCOUNTS="$2"; shift 2 ;;
+    --ref) REF="${2:-}" ;;
+    --host) HOST="${2:-}" ;;
+    --email) EMAIL="${2:-}" ;;
+    --max-accounts) MAX_ACCOUNTS="${2:-}" ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
+  [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
+  shift 2
 done
-[[ "$REF" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "bad --ref" >&2; exit 2; }
+[[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || { echo "bad --ref" >&2; exit 2; }
+[[ "$HOST" =~ ^([A-Za-z0-9][A-Za-z0-9.-]{0,252})?$ ]] || { echo "bad --host" >&2; exit 2; }
 [[ "$MAX_ACCOUNTS" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "bad --max-accounts" >&2; exit 2; }
 [[ "$EMAIL" =~ ^([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)?$ ]] || { echo "bad --email" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 2; }
+if [ -z "$HOST" ] && ! grep -qs '^[[:space:]]*public_host' "$CFG"; then
+  echo "no public host yet: run with --host <name>" >&2; exit 2
+fi
 
 step() { echo "== $(date '+%F %T') $*"; }
+apt_install() { apt-get install -y -qq -o=Dpkg::Use-Pty=0 "$@"; }
 
+exec 8>/run/alice-deploy.lock
+flock -n 8 || { echo "another deploy is running" >&2; exit 1; }
+
+# ------------------------------------------------------------------------------------- the switch, and the way back
+UNIT_FILES=(alice.slice alice-api.service alice-server.service alice-egress.service alice.slice.d/memory.conf
+            alice-api.service.d/memory.conf alice-server.service.d/memory.conf)
+
+# Make $CODE a link to $1. Until this deploy /opt/alice was a folder: then link and folder change places in one step
+# (renameat2), so /opt/alice is never missing, and the folder becomes $RELEASES/legacy.
+point_to() {
+  if [ -L "$CODE.next" ]; then rm -f -- "${CODE:?}.next"; fi
+  ln -s -- "$1" "$CODE.next"
+  if [ -d "$CODE" ] && [ ! -L "$CODE" ]; then
+    if [ -d "$RELEASES/legacy" ]; then rm -rf -- "${RELEASES:?}/legacy"; fi
+    swap "$CODE.next" "$CODE"
+    mv -T -- "$CODE.next" "$RELEASES/legacy"
+  else
+    mv -T -- "$CODE.next" "$CODE"
+  fi
+}
+swap() {
+  python3 -I - "$1" "$2" <<'PY' || { mv -T -- "$2" "$2.aside" && mv -T -- "$1" "$2" && mv -T -- "$2.aside" "$1"; }
+import ctypes, os, sys
+a, b = (os.fsencode(p) for p in sys.argv[1:])
+sys.exit(0 if ctypes.CDLL(None).renameat2(-100, a, -100, b, 2) == 0 else 1)  # AT_FDCWD, RENAME_EXCHANGE
+PY
+}
+
+api_answers() { curl -fsS -m 5 "http://127.0.0.1:$API_PORT/v1/server" >/dev/null 2>&1; }
+wait_for_api() {
+  for _ in $(seq 1 45); do
+    if api_answers; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+# Back to what ran before the switch: version, units, settings, and the account database when the new version was already
+# in place (before that nobody else touched it). What the failed version left of the database is set aside, not deleted.
+go_back() {
+  local f stamp prev
+  trap - EXIT TERM INT HUP
+  set +e
+  prev=$(cat "$SWITCH/previous" 2>/dev/null)
+  if [ -z "$prev" ]; then
+    rm -rf -- "${SWITCH:?}"
+    echo "there is no previous version to go back to" >&2
+    return 1
+  fi
+  echo "going back to the previous version" >&2
+  systemctl stop alice-server.service alice-api.service
+  if [ -e "$SWITCH/database-saved" ] && [ "$(readlink "$CODE")" = "$(cat "$SWITCH/next")" ]; then
+    stamp=$(date +%Y%m%d-%H%M%S)
+    for f in "$DB" "$DB-wal" "$DB-shm"; do
+      [ ! -e "$f" ] || mv -- "$f" "$f.failed-$stamp"
+    done
+    for f in "$SWITCH"/database/*; do cp -a -- "$f" "$HOME_DIR/server/"; done
+  fi
+  if [ "$prev" = legacy ]; then
+    if [ -L "$CODE" ] && [ -d "$RELEASES/legacy" ]; then
+      swap "$RELEASES/legacy" "$CODE"
+      if [ -L "$RELEASES/legacy" ]; then rm -f -- "${RELEASES:?}/legacy"; fi
+    fi
+  else
+    point_to "$prev"
+  fi
+  for f in "${UNIT_FILES[@]}"; do
+    if [ -e "$SWITCH/units/$f" ]; then cp -a -- "$SWITCH/units/$f" "$UNITS/$f"; else rm -f -- "${UNITS:?}/${f:?}"; fi
+  done
+  [ ! -e "$SWITCH/config.toml" ] || cp -a -- "$SWITCH/config.toml" "$CFG"
+  [ ! -e "$SWITCH/alice.env" ] || cp -a -- "$SWITCH/alice.env" "$ETC/alice.env"
+  systemctl daemon-reload
+  systemctl start alice-api.service alice-server.service
+  if wait_for_api; then
+    rm -rf -- "${SWITCH:?}" "${RELEASES:?}/.ready"
+    echo "the previous version runs again" >&2
+  else
+    echo "the previous version doesn't answer either: journalctl -u alice-api" >&2
+  fi
+  set -e
+}
+
+# The version that ran before the one in use stays, for a way back by hand (docs/SERVER.md): its folder's name is noted.
+keep_as_previous() {
+  local dir=$1
+  [ "$dir" != legacy ] || dir=$RELEASES/legacy
+  if [ -n "$dir" ] && [ "$dir" != "$(readlink "$CODE")" ]; then echo "$dir" > "$RELEASES/.previous"; fi
+}
+
+# A run that was cut off in the middle of its switch.
+if [ -L "$CODE.next" ]; then rm -f -- "${CODE:?}.next"; fi
+if [ -d "$CODE.next" ] && [ ! -e "$RELEASES/legacy" ]; then mv -T -- "$CODE.next" "$RELEASES/legacy"; fi
+if [ -d "$CODE.aside" ] && [ ! -L "$CODE.aside" ] && [ ! -e "$CODE" ]; then mv -T -- "$CODE.aside" "$CODE"; fi
+if [ -e "$SWITCH/previous" ]; then
+  step "an earlier deploy was cut off during its switch"
+  if [ "$(readlink "$CODE" || true)" = "$(cat "$SWITCH/next")" ] && api_answers; then
+    echo "its version is in place and answers: kept"
+    keep_as_previous "$(cat "$SWITCH/previous")"
+    rm -rf -- "${SWITCH:?}"
+  else
+    go_back || true
+    [ ! -e "$SWITCH" ] || { echo "nothing more is changed until the server answers" >&2; exit 1; }
+  fi
+fi
+
+# --------------------------------------------------------------------------------------------- 1. a backup, before all
+# With the backup script that is on the machine: an older one may end with an error after it made a good file (one damaged
+# database), or without one because a log grew while it was read; so what counts is a new file, and it tries three times.
+# If that brings none, the new version's script gets its turn before the switch.
+backed_up=""
+new_backup() { find "$BACKUPS" -maxdepth 1 -name 'alice-*.tar.zst.*' ! -name '*.part' -type f -newer "$1" 2>/dev/null | sort | tail -n 1; }
+if [ -s "$DB" ]; then
+  step "backup"
+  since=/run/alice-deploy.since
+  if [ -x /usr/local/sbin/alice-backup ] && ! grep -q 'backup\.identity' /usr/local/sbin/alice-backup; then
+    # The older script (before age) writes over the file of the same day: this morning's stays under another name.
+    today="$BACKUPS/alice-$(date +%F).tar.zst.enc"
+    if [ -f "$today" ]; then cp -p -- "$today" "${today%.tar.zst.enc}-$(date +%H%M%S).tar.zst.enc"; fi
+  fi
+  touch "$since"
+  sleep 1
+  if [ -x /usr/local/sbin/alice-backup ]; then
+    for _ in 1 2 3; do
+      if /usr/local/sbin/alice-backup; then break; fi
+      [ -z "$(new_backup "$since")" ] || break
+      sleep 5
+    done
+    backed_up=$(new_backup "$since")
+  fi
+  if [ -n "$backed_up" ]; then echo "made: $backed_up"; else echo "none yet: the new version's backup script tries before the switch"; fi
+fi
+
+# ------------------------------------------------------------------- 2. the new version, beside the one that is running
 step "packages"
+free_mb=$(df -Pm /opt | awk 'NR == 2 {print $4}')
+[ "$free_mb" -ge 2048 ] || { echo "only $free_mb MB free on /opt: a new version needs 2 GB beside the old one" >&2; exit 1; }
 apt-get update -qq
-apt-get install -y -qq -o=Dpkg::Use-Pty=0 git python3-venv python3-dev build-essential sqlite3 zstd age openssl gpg curl ca-certificates
+apt_install git python3-venv python3-dev build-essential sqlite3 zstd age openssl gpg curl ca-certificates
 
 step "user alice and folders"
 if ! id alice >/dev/null 2>&1; then
@@ -69,15 +229,17 @@ if ! id alice >/dev/null 2>&1; then
 fi
 install -d -m 0700 -o alice -g alice "$HOME_DIR"
 install -d -m 0750 -o root -g alice "$ETC"
-install -d -m 0700 -o root -g root "$BACKUPS"
+install -d -m 0711 -o root -g root "$BACKUPS"  # passable: the backup's checks run as alice in a folder in it
+install -d -m 0755 -o root -g root "$RELEASES"
 # The account cores' unit hides these two, so they have to exist before it starts.
 install -d -m 0700 -o alice -g alice "$HOME_DIR/server" "$HOME_DIR/device"
 if [ ! -s "$ETC/device.key" ]; then
-  head -c 32 /dev/urandom > "$ETC/device.key"
+  (umask 077; head -c 32 /dev/urandom > "$ETC/device.key.new")
+  mv -- "$ETC/device.key.new" "$ETC/device.key"
 fi
 chown alice:alice "$ETC/device.key"; chmod 0400 "$ETC/device.key"
 if [ ! -s "$ETC/backup.identity" ]; then
-  rm -f "$ETC/backup.identity"
+  rm -f -- "${ETC:?}/backup.identity"
   (umask 077; age-keygen -o "$ETC/backup.identity" 2>/dev/null)
 fi
 chown root:root "$ETC/backup.identity"; chmod 0400 "$ETC/backup.identity"
@@ -87,41 +249,48 @@ for f in mail.password google.secret; do
 done
 
 step "code: $REF"
-if [ ! -d "$CODE/.git" ]; then
-  git clone --quiet "$REPO" "$CODE"
-fi
-git -C "$CODE" fetch --quiet --prune origin
-if git -C "$CODE" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
-  git -C "$CODE" checkout --quiet --force --detach "origin/$REF"
-else
-  git -C "$CODE" checkout --quiet --force --detach "$REF"
-fi
-git -C "$CODE" clean -fdq -e venv
-chown -R root:root "$CODE"
-echo "at $(git -C "$CODE" rev-parse --short HEAD): $(git -C "$CODE" log -1 --format=%s)"
+SOURCE=$RELEASES/.source.git
+[ -d "$SOURCE" ] || git init --quiet --bare "$SOURCE"
+git -C "$SOURCE" fetch --quiet --prune --tags --force "$REPO" '+refs/heads/*:refs/remotes/origin/*'
+SHA=$(git -C "$SOURCE" rev-parse --verify --quiet "refs/remotes/origin/$REF^{commit}" ||
+      git -C "$SOURCE" rev-parse --verify --quiet "$REF^{commit}") || { echo "no branch, tag or commit $REF" >&2; exit 1; }
+NEW=$RELEASES/${SHA:0:12}
+git -C "$SOURCE" log -1 --format='%h: %s' "$SHA"
+if [ ! -e "$NEW/.complete" ]; then
+  rm -rf -- "${NEW:?}"  # half made by a run that was cut off
+  git clone --quiet --no-checkout "$SOURCE" "$NEW" 2>/dev/null  # it says the clone is empty: only branches count there
+  git -C "$NEW" checkout --quiet --detach "$SHA"
 
-step "python packages (uv.lock)"
-# Exactly the versions and hashes of uv.lock: --locked stops the deploy when the lock doesn't belong to this version.
-[ -x "$UV_HOME/bin/python" ] || python3 -m venv "$UV_HOME"
-"$UV_HOME/bin/pip" install --quiet --disable-pip-version-check --only-binary :all: --require-hashes \
-  -r "$CODE/scripts/server/uv-requirements.txt"
-(
-  cd "$CODE"
-  export UV_PROJECT_ENVIRONMENT="$CODE/venv" UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR=/var/cache/alice-uv UV_NO_CONFIG=1
-  "$UV_HOME/bin/uv" sync --quiet --locked --no-dev --python "$(command -v python3)" --compile-bytecode
-)
-chmod -R a+rX "$CODE"
+  step "python packages (uv.lock)"
+  # Exactly the versions and hashes of uv.lock (--locked: the deploy stops when the lock doesn't belong to this version).
+  # What has to be built here (ALICE itself, evdev) is built with the setuptools of build-requirements.txt, by hash too.
+  [ -x "$UV_HOME/bin/python" ] || python3 -m venv "$UV_HOME"
+  "$UV_HOME/bin/pip" install --quiet --disable-pip-version-check --only-binary :all: --require-hashes \
+    -r "$NEW/scripts/server/uv-requirements.txt"
+  (
+    cd "$NEW"
+    export UV_PROJECT_ENVIRONMENT="$NEW/venv" UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR=/var/cache/alice-uv UV_NO_CONFIG=1
+    "$UV_HOME/bin/uv" venv --quiet --python "$(command -v python3)" "$NEW/venv"
+    "$UV_HOME/bin/uv" pip install --quiet --python "$NEW/venv/bin/python" --only-binary :all: --require-hashes \
+      -r scripts/server/build-requirements.txt
+    "$UV_HOME/bin/uv" sync --quiet --locked --no-dev --inexact --no-build-isolation --compile-bytecode
+  )
+  chown -R root:root "$NEW"
+  chmod -R a+rX "$NEW"
+  "$NEW/venv/bin/python" -c "import alice.cloud, alice.account.serve"
+  touch "$NEW/.complete"
+fi
 
-step "settings"
+step "settings and services"
+# Everything the switch puts in place waits in this folder until then.
+READY=$RELEASES/.ready
+rm -rf -- "${READY:?}"
+install -d -m 0700 "$READY" "$READY/alice.slice.d" "$READY/alice-api.service.d" "$READY/alice-server.service.d"
 # [server] public_host: kept from the last run unless --host is given.
-CFG="$HOME_DIR/config.toml"
-if [ -n "$HOST" ]; then
-  [[ "$HOST" =~ ^[A-Za-z0-9.-]{1,253}$ ]] || { echo "bad --host" >&2; exit 2; }
-fi
-HOST="$(CFG="$CFG" NEW="$HOST" MOST="$MAX_ACCOUNTS" "$CODE/venv/bin/python" - <<'PY'
+HOST="$(NOW="$CFG" OUT="$READY/config.toml" WANT="$HOST" MOST="$MAX_ACCOUNTS" "$NEW/venv/bin/python" - <<'PY'
 import os, re, tomllib
 from pathlib import Path
-p, new = Path(os.environ["CFG"]), os.environ["NEW"]
+p, new = Path(os.environ["NOW"]), os.environ["WANT"]
 text = p.read_text(encoding="utf-8") if p.exists() else ""
 try:
     old = tomllib.loads(text).get("server", {}).get("public_host", "")
@@ -149,18 +318,17 @@ if new and new != old:
     changed = put(changed, "public_host", f'public_host = "{new}"')
 if os.environ["MOST"]:
     changed = put(changed, "max_accounts", f"max_accounts = {int(os.environ['MOST'])}")
-if changed != text:
-    tomllib.loads(changed)  # never leave a file that doesn't read
-    p.write_text(changed, encoding="utf-8")
+tomllib.loads(changed)  # never leave a file that doesn't read
+Path(os.environ["OUT"]).write_text(changed, encoding="utf-8")
 print(host)
 PY
 )"
 # The server's processes read their settings; only root changes them (a core must not be able to point the mail
 # password at another host).
-chown root:alice "$CFG"; chmod 0640 "$CFG"
+chown root:alice "$READY/config.toml"; chmod 0640 "$READY/config.toml"
 echo "public host: $HOST"
 
-cat > "$ETC/alice.env" <<EOF
+cat > "$READY/alice.env" <<EOF
 ALICE_HOME=$HOME_DIR
 ALICE_KEY_FILE=$ETC/device.key
 ALICE_SERVER_ROOT=$HOME_DIR
@@ -168,28 +336,17 @@ ALICE_PUBLIC_HOST=$HOST
 PYTHONUNBUFFERED=1
 LANG=C.UTF-8
 EOF
-chmod 0640 "$ETC/alice.env"; chown root:alice "$ETC/alice.env"
+chmod 0640 "$READY/alice.env"; chown root:alice "$READY/alice.env"
 
-step "slice and services"
-if [ -f "$CODE/scripts/server/alice.slice" ]; then
-  install -m 0644 "$CODE/scripts/server/alice.slice" /etc/systemd/system/alice.slice
-else
-  cat > /etc/systemd/system/alice.slice <<'EOF'
-[Unit]
-Description=ALICE server (API and account cores)
-Before=slices.target
+install -m 0644 "$NEW/scripts/server/alice.slice" "$READY/alice.slice"
 
-[Slice]
-CPUWeight=1000
-IOWeight=500
-EOF
-fi
-
-cat > /etc/systemd/system/alice-api.service <<EOF
+cat > "$READY"/alice-api.service <<EOF
 [Unit]
 Description=ALICE account server (sign-in, devices, vaults, gateway, cloud chats)
-After=network-online.target
+After=network-online.target alice-egress.service
 Wants=network-online.target
+# No start without the filter: what an account may reach on the network depends on it.
+Requires=alice-egress.service
 
 [Service]
 Type=simple
@@ -198,6 +355,7 @@ Group=alice
 Slice=alice.slice
 EnvironmentFile=$ETC/alice.env
 WorkingDirectory=$HOME_DIR
+TasksMax=1024
 ExecStart=$CODE/venv/bin/alice server api --host 127.0.0.1 --port $API_PORT --trust-proxy
 Restart=always
 RestartSec=3
@@ -240,11 +398,12 @@ EOF
 # in rootless containers. What it never needs is out of its sight: the server's keys and secrets, the account database
 # and the sealed device keys. It deletes removed accounts from accounts/ and accounts-removed/, which stay open.
 # OOMPolicy=continue: one core that runs out of memory doesn't take the others down.
-cat > /etc/systemd/system/alice-server.service <<EOF
+cat > "$READY"/alice-server.service <<EOF
 [Unit]
 Description=ALICE server: one headless core per account
-After=network-online.target alice-api.service
+After=network-online.target alice-egress.service alice-api.service
 Wants=network-online.target
+Requires=alice-egress.service
 
 [Service]
 Type=simple
@@ -267,96 +426,14 @@ OOMPolicy=continue
 WantedBy=multi-user.target
 EOF
 
-step "cloud workspaces"
-if [ -x "$CODE/scripts/server/workspace-setup.sh" ] || [ -f "$CODE/scripts/server/workspace-setup.sh" ]; then
-  bash "$CODE/scripts/server/workspace-setup.sh"
-else
-  echo "scripts/server/workspace-setup.sh not in this version yet: cloud chats have no workspace"
-fi
-
-step "memory limits"
-# What the workspaces may take (user-<uid>.slice, set by workspace-setup.sh) and 1 GB for the system stay free of the
-# server's own services; inside them the account cores leave 768 MB to the account API, so a crowd of cores can't push
-# it out. On a small machine the parts overlap and the limits only keep one of them from taking everything.
-total_mb=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
-ws_mb=0
-if id alice-ws >/dev/null 2>&1; then
-  ws=$(systemctl show -p MemoryMax --value "user-$(id -u alice-ws).slice" 2>/dev/null || true)
-  if [[ "$ws" =~ ^[0-9]+$ ]] && [ "${#ws}" -lt 16 ]; then ws_mb=$((ws / 1048576)); fi
-fi
-alice_mb=$((total_mb - ws_mb - 1024))
-if [ "$alice_mb" -lt $((total_mb * 2 / 5)) ]; then alice_mb=$((total_mb * 2 / 5)); fi
-if [ "$alice_mb" -lt 1536 ]; then alice_mb=1536; fi
-install -d -m 0755 /etc/systemd/system/alice.slice.d /etc/systemd/system/alice-server.service.d
-cat > /etc/systemd/system/alice.slice.d/memory.conf <<EOF
-# Written by deploy_oracle.sh from this machine's memory (${total_mb} MB).
-[Slice]
-MemoryMax=${alice_mb}M
-EOF
-cat > /etc/systemd/system/alice-server.service.d/memory.conf <<EOF
-[Service]
-MemoryMax=$((alice_mb - 768))M
-MemoryHigh=$(((alice_mb - 768) * 9 / 10))M
-TasksMax=8192
-EOF
-echo "of $total_mb MB: server $alice_mb MB, its account cores at most $((alice_mb - 768)) MB, workspaces $ws_mb MB"
-
-step "backups"
-# scripts/server/alice-backup (#1280): consistent SQLite copies of every database, encrypted with age, a restore check of each new backup,
-# and an off-box copy once /etc/alice/backup.conf names one.
-if [ -f "$CODE/scripts/server/alice-backup" ]; then
-  install -m 0700 -o root -g root "$CODE/scripts/server/alice-backup" /usr/local/sbin/alice-backup
-else
-  echo "scripts/server/alice-backup not in this version yet: the backup script is left as it is"
-fi
-if [ ! -e "$ETC/backup.conf" ]; then
-  cat > "$ETC/backup.conf" <<'EOF'
-# Off-box copy of each nightly backup (docs/SERVER.md, Backups). Off while rclone_remote is empty.
-# rclone_remote=NAME:PATH          an rclone remote, e.g. OCI Object Storage, S3 or SFTP on another machine
-# rclone_config=/etc/alice/rclone.conf
-# keep_days=14
-rclone_remote=
-EOF
-fi
-chown root:root "$ETC/backup.conf"; chmod 0600 "$ETC/backup.conf"
-cat > /etc/systemd/system/alice-backup.service <<'EOF'
-[Unit]
-Description=ALICE server data backup (encrypted)
-
-[Service]
-Type=oneshot
-Nice=10
-IOSchedulingClass=idle
-ExecStart=/usr/local/sbin/alice-backup
-EOF
-cat > /etc/systemd/system/alice-backup.timer <<'EOF'
-[Unit]
-Description=Daily ALICE server data backup
-
-[Timer]
-OnCalendar=*-*-* 04:30:00
-RandomizedDelaySec=15min
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-
-# Before the new version touches the data: a backup that opens, or no update. (The account database also keeps a copy
-# of itself when a new version changes its tables, server/accounts.sqlite3.v<old>.bak.)
-if [ -s "$HOME_DIR/server/accounts.sqlite3" ]; then
-  /usr/local/sbin/alice-backup || { echo "the backup before the update failed: nothing was restarted" >&2; exit 1; }
-fi
-
-step "egress filter for the alice user"
 # The API and the account cores (user alice) call model providers, git hosts and the like on the internet; they never
 # need the cloud metadata service or private networks. Blocking those in the kernel for that uid means no account
 # setting (a provider address, a connection URL) can make the server reach them, whatever a name resolves to later.
 # Loopback stays open: each account's own CLIProxyAPI and the account API listen there. Port 25 is closed for every
 # user but root, the workspaces' containers included: nothing here is a mail server (codes go out over 465 or 587).
-apt-get install -y -qq -o=Dpkg::Use-Pty=0 nftables >/dev/null
+apt_install nftables >/dev/null
 ALICE_UID=$(id -u alice)
-cat > /usr/local/sbin/alice-egress <<EOF
+cat > "$READY"/alice-egress <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 nft -f - <<'NFT'
@@ -375,8 +452,8 @@ table inet alice_srv {
 }
 NFT
 EOF
-chmod 0700 /usr/local/sbin/alice-egress
-cat > /etc/systemd/system/alice-egress.service <<'EOF'
+chmod 0700 "$READY"/alice-egress
+cat > "$READY"/alice-egress.service <<'EOF'
 [Unit]
 Description=ALICE server: no cloud metadata or private networks for the alice user, no outgoing port 25
 Wants=network-online.target
@@ -391,10 +468,138 @@ ExecStart=/usr/local/sbin/alice-egress
 [Install]
 WantedBy=multi-user.target
 EOF
+step "cloud workspaces"
+bash "$NEW/scripts/server/workspace-setup.sh"
+
+# Memory. What the workspaces may take (user-<uid>.slice, set by workspace-setup.sh) and 1 GB for the system stay free of
+# the server's own services. Inside them the account cores leave 1 GB to the account API, so a crowd of cores can't push it
+# out, and the API gets no more than that: a flood of requests ends the API alone, which starts again in seconds. On a
+# small machine the parts overlap and the limits only keep one of them from taking everything.
+total_mb=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+ws_mb=0
+if id alice-ws >/dev/null 2>&1; then
+  ws=$(systemctl show -p MemoryMax --value "user-$(id -u alice-ws).slice" 2>/dev/null || true)
+  if [[ "$ws" =~ ^[0-9]+$ ]] && [ "${#ws}" -lt 16 ]; then ws_mb=$((ws / 1048576)); fi
+fi
+alice_mb=$((total_mb - ws_mb - 1024))
+if [ "$alice_mb" -lt $((total_mb * 2 / 5)) ]; then alice_mb=$((total_mb * 2 / 5)); fi
+if [ "$alice_mb" -lt 2048 ]; then alice_mb=2048; fi
+cores_mb=$((alice_mb - 1024))
+printf '# Written by deploy_oracle.sh for this machine (%s MB).\n[Slice]\nMemoryMax=%sM\n' "$total_mb" "$alice_mb" \
+  > "$READY/alice.slice.d/memory.conf"
+printf '[Service]\nMemoryMax=1024M\nMemoryHigh=900M\n' > "$READY/alice-api.service.d/memory.conf"
+printf '[Service]\nMemoryMax=%sM\nMemoryHigh=%sM\nTasksMax=8192\n' "$cores_mb" "$((cores_mb * 9 / 10))" \
+  > "$READY/alice-server.service.d/memory.conf"
+echo "of $total_mb MB: account API 1024 MB, account cores together at most $cores_mb MB, workspaces $ws_mb MB"
+
+if [ -s "$DB" ] && [ -z "$backed_up" ]; then
+  step "backup (the new version's script)"
+  bash "$NEW/scripts/server/alice-backup" || [ -n "$(new_backup "$since")" ] || {
+    echo "no backup could be made: the switch doesn't happen, the old version goes on running" >&2; exit 1; }
+fi
+
+# ------------------------------------------------------------------------------------------------------ 3. the switch
+step "switch"
+previous=""
+if [ -L "$CODE" ]; then previous=$(readlink "$CODE"); elif [ -d "$CODE" ]; then previous=legacy; fi
+rm -rf -- "${SWITCH:?}" "${SWITCH:?}.new"
+install -d -m 0700 "$SWITCH.new" "$SWITCH.new/units" "$SWITCH.new/database"
+for f in "${UNIT_FILES[@]}"; do
+  if [ -e "$UNITS/$f" ]; then install -d "$(dirname "$SWITCH.new/units/$f")"; cp -a -- "$UNITS/$f" "$SWITCH.new/units/$f"; fi
+done
+if [ -e "$CFG" ]; then cp -a -- "$CFG" "$SWITCH.new/config.toml"; fi
+if [ -e "$ETC/alice.env" ]; then cp -a -- "$ETC/alice.env" "$SWITCH.new/alice.env"; fi
+echo "$NEW" > "$SWITCH.new/next"
+echo "$previous" > "$SWITCH.new/previous"
+mv -T -- "$SWITCH.new" "$SWITCH"
+trap 'exit 143' TERM INT HUP
+trap 'echo "the switch did not get through" >&2; go_back || true; exit 1' EXIT
+
+for u in alice-server.service alice-api.service; do
+  if [ -e "$UNITS/$u" ]; then systemctl stop "$u"; fi
+done
+if [ -s "$DB" ]; then
+  # Nobody writes now: file, WAL and index together are the database as it is.
+  for f in "$DB" "$DB-wal" "$DB-shm"; do
+    if [ -e "$f" ]; then cp -a -- "$f" "$SWITCH/database/"; fi
+  done
+  sync
+  touch "$SWITCH/database-saved"
+fi
+point_to "$NEW"
+install -m 0700 -o root -g root "$READY/alice-egress" /usr/local/sbin/alice-egress
+for f in "${UNIT_FILES[@]}"; do
+  install -d -m 0755 "$(dirname "$UNITS/$f")"
+  install -m 0644 "$READY/$f" "$UNITS/$f"
+done
+cp -a -- "$READY/config.toml" "$CFG.new"; mv -- "$CFG.new" "$CFG"
+cp -a -- "$READY/alice.env" "$ETC/alice.env.new"; mv -- "$ETC/alice.env.new" "$ETC/alice.env"
 systemctl daemon-reload
-systemctl enable --quiet alice-egress.service
+systemctl enable --quiet alice-egress.service alice-api.service alice-server.service
 systemctl restart alice-egress.service
 nft list table inet alice_srv >/dev/null
+systemctl start alice-api.service
+
+# ------------------------------------------------------------------------------------------------ 4. the health check
+wait_for_api || { echo "account API: not answering" >&2; journalctl -u alice-api -n 30 --no-pager >&2 || true; exit 1; }
+echo "account API: ok"
+systemctl start alice-server.service
+sleep 5
+if ! systemctl is-active --quiet alice-server.service || ! api_answers; then
+  echo "alice-server doesn't stay up" >&2; journalctl -u alice-server -n 30 --no-pager >&2 || true; exit 1
+fi
+echo "account cores: ok"
+trap - EXIT TERM INT HUP
+rm -rf -- "${SWITCH:?}" "${READY:?}"
+find "$HOME_DIR/server" -maxdepth 1 -name 'accounts.sqlite3*.failed-*' -type f -mtime +14 -delete
+keep_as_previous "$previous"
+previous=$(cat "$RELEASES/.previous" 2>/dev/null || true)
+for d in "$RELEASES"/*/; do
+  d=${d%/}
+  if [ -d "$d" ] && [ "$d" != "$NEW" ] && [ "$d" != "$previous" ]; then
+    name=${d##*/}
+    rm -rf -- "${RELEASES:?}/${name:?}"
+  fi
+done
+
+# ------------------------------------------------------------------------------------------------------ 5. the rest
+# The new version runs. What fails from here on ends the deploy with an error, but leaves the server up.
+step "backups"
+# scripts/server/alice-backup (#1280): consistent SQLite copies of every database, encrypted with age, a restore check of
+# each new backup, and an off-box copy once /etc/alice/backup.conf names one.
+install -m 0700 -o root -g root "$CODE/scripts/server/alice-backup" /usr/local/sbin/alice-backup
+if [ ! -e "$ETC/backup.conf" ]; then
+  cat > "$ETC/backup.conf" <<'EOF'
+# Off-box copy of each nightly backup (docs/SERVER.md, Backups). Off while rclone_remote is empty.
+# rclone_remote=NAME:PATH          an rclone remote, e.g. OCI Object Storage, S3 or SFTP on another machine
+# rclone_config=/etc/alice/rclone.conf
+# keep_days=14
+rclone_remote=
+EOF
+fi
+chown root:root "$ETC/backup.conf"; chmod 0600 "$ETC/backup.conf"
+cat > "$UNITS"/alice-backup.service <<'EOF'
+[Unit]
+Description=ALICE server data backup (encrypted)
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/sbin/alice-backup
+EOF
+cat > "$UNITS"/alice-backup.timer <<'EOF'
+[Unit]
+Description=Daily ALICE server data backup
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
 
 step "caddy (HTTPS)"
 # Caddy's own packages (https://caddyserver.com/docs/install): Ubuntu's stays on the version it was released with. Same
@@ -406,10 +611,12 @@ caddy_repo() {
   local work got
   work=$(mktemp -d)
   curl -fsSL -m 60 https://dl.cloudsmith.io/public/caddy/stable/gpg.key -o "$work/key.asc" || return 1
-  got=$(gpg --batch --homedir "$work" --show-keys --with-colons "$work/key.asc" 2>/dev/null |
-        awk -F: '$1 == "fpr" && !seen {print $10; seen = 1}')
-  [ "$got" = "$CADDY_KEY" ] || { echo "the key of Caddy's repository is another one ($got)" >&2; return 1; }
-  gpg --batch --homedir "$work" --dearmor <"$work/key.asc" >"$work/key.gpg" 2>/dev/null || return 1
+  # Only the one pinned key goes into the keyring, whatever else the download holds.
+  gpg --batch --quiet --homedir "$work" --import "$work/key.asc" 2>/dev/null || return 1
+  gpg --batch --homedir "$work" --export "$CADDY_KEY" >"$work/key.gpg" 2>/dev/null
+  got=$(gpg --batch --homedir "$work" --show-keys --with-colons "$work/key.gpg" 2>/dev/null |
+        awk -F: '$1 == "pub" {n++} $1 == "fpr" && !f {f = $10} END {print n ":" f}')
+  [ "$got" = "1:$CADDY_KEY" ] || { echo "the key of Caddy's repository is another one" >&2; return 1; }
   install -m 0644 "$work/key.gpg" "$CADDY_RING"
   echo "deb [signed-by=$CADDY_RING] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" >"$CADDY_LIST"
   chmod 0644 "$CADDY_LIST"
@@ -417,7 +624,7 @@ caddy_repo() {
     mv -- "$CADDY_LIST" "$CADDY_LIST.off"
     return 1
   fi
-  rm -rf -- "$work"
+  rm -rf -- "${work:?}"
 }
 if [ ! -s "$CADDY_LIST" ]; then
   if [ -d /var/lib/caddy ] && [ ! -e /var/lib/caddy.before-official ]; then
@@ -425,10 +632,12 @@ if [ ! -s "$CADDY_LIST" ]; then
   fi
   caddy_repo || echo "WARNING: Caddy's own repository can't be used now; Ubuntu's older package stays. Run the deploy again later." >&2
 fi
-apt-get install -y -qq -o=Dpkg::Use-Pty=0 -o=Dpkg::Options::=--force-confdef -o=Dpkg::Options::=--force-confold caddy
+apt_install -o=Dpkg::Options::=--force-confdef -o=Dpkg::Options::=--force-confold caddy
 caddy version
 # admin off: Caddy's control port (localhost:2019) would let any process on the server change what it serves. So a new
 # configuration takes a restart (a second), not a reload. Bodies: the account API takes at most 4 MiB.
+# read_body is for a whole upload: 4 MB in three minutes is 23 KB a second, a poor phone line. Answers that go on for
+# hours (the event streams) have no limit.
 {
   echo "{"
   if [ -n "$EMAIL" ]; then echo "	email $EMAIL"; fi
@@ -437,6 +646,7 @@ caddy version
 	servers {
 		timeouts {
 			read_header 10s
+			read_body 3m
 			idle 2m
 		}
 	}
@@ -468,15 +678,29 @@ $HOST {
 	}
 }
 EOF
-} > /etc/caddy/Caddyfile
-install -d -m 0755 /etc/systemd/system/caddy.service.d
-cat > /etc/systemd/system/caddy.service.d/alice.conf <<'EOF'
+} > /etc/caddy/Caddyfile.new
+if ! out=$(caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile 2>&1); then
+  echo "$out" >&2; echo "HTTPS keeps its old settings" >&2; exit 1
+fi
+if [ -e /etc/caddy/Caddyfile ]; then cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before; fi
+mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
+install -d -m 0755 "$UNITS/caddy.service.d"
+cat > "$UNITS/caddy.service.d/alice.conf" <<'EOF'
 # No reload without the admin port: systemctl restart caddy.
 [Service]
 ExecReload=
 EOF
-if ! out=$(caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1); then
-  echo "$out" >&2; exit 1
+systemctl daemon-reload
+systemctl enable --quiet caddy
+systemctl restart caddy || true
+sleep 2
+if ! systemctl is-active --quiet caddy; then
+  journalctl -u caddy -n 20 --no-pager >&2 || true
+  if [ -e /etc/caddy/Caddyfile.before ]; then
+    cp -p /etc/caddy/Caddyfile.before /etc/caddy/Caddyfile
+    systemctl restart caddy || true
+  fi
+  echo "caddy doesn't start with the new settings: back to the old ones" >&2; exit 1
 fi
 
 step "security updates and unused services"
@@ -485,7 +709,7 @@ step "security updates and unused services"
 # at 04:50, after the 04:30 backup; every ALICE unit, the workspace mount, the egress filters and the timers are enabled
 # and come back on their own (#1282). Our own file sorts after 50unattended-upgrades and 20auto-upgrades, so its
 # values win and those distro files stay untouched.
-apt-get install -y -qq -o=Dpkg::Use-Pty=0 unattended-upgrades >/dev/null
+apt_install unattended-upgrades >/dev/null
 cat > /etc/apt/apt.conf.d/52alice-unattended-upgrades <<'EOF'
 // Written by ALICE's deploy_oracle.sh (#1282): install security updates daily, reboot at 04:50 when one needs it.
 APT::Periodic::Update-Package-Lists "1";
@@ -514,47 +738,49 @@ if [ -f /var/run/reboot-required ]; then
 fi
 
 step "firewall"
-ufw allow 22/tcp >/dev/null
-ufw allow 80/tcp >/dev/null
-ufw allow 443/tcp >/dev/null
-ufw status | sed -n '1,12p'
-
-step "start"
-systemctl daemon-reload
-systemctl enable --quiet alice-api.service alice-server.service alice-backup.timer caddy
-systemctl restart alice-api.service
-sleep 2
-systemctl restart alice-server.service
-systemctl restart caddy
-systemctl start alice-backup.timer
-
-step "health"
-for _ in $(seq 1 30); do
-  if curl -fsS -m 5 "http://127.0.0.1:$API_PORT/v1/server" >/dev/null; then break; fi
-  sleep 1
-done
-if curl -fsS -m 5 "http://127.0.0.1:$API_PORT/v1/server" >/dev/null; then echo "account API: ok"; else
-  echo "account API: not answering"; journalctl -u alice-api -n 30 --no-pager; exit 1
+# Incoming: ssh on whatever port it listens on, 80 and 443. ufw is switched on only where nothing else guards the machine:
+# Oracle's images bring rules of their own (/etc/iptables/rules.v4), which their boot disk needs, and Oracle says not to use
+# ufw on them (https://docs.oracle.com/iaas/Content/Compute/known-issues.htm). There, those rules and the cloud's security
+# list decide.
+ssh_ports=$( { sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'
+               ss -Hltnp 2>/dev/null | awk '/"sshd"/ {n = split($4, a, ":"); print a[n]}'
+               systemctl show -p Listen --value ssh.socket 2>/dev/null | grep -oE ':[0-9]+' | tr -d ':'; } |
+             grep -E '^[0-9]{1,5}$' | sort -un || true)
+[ -n "$ssh_ports" ] || ssh_ports=22
+if command -v ufw >/dev/null && [[ "$(LC_ALL=C ufw status 2>/dev/null)" == "Status: active"* ]]; then
+  guard=ufw
+elif [ -s /etc/iptables/rules.v4 ] || [ -n "$(ls -A /sys/class/iscsi_session 2>/dev/null)" ]; then
+  guard=own
+else
+  apt_install ufw >/dev/null
+  guard=new
 fi
+if [ "$guard" = own ]; then
+  echo "the machine has firewall rules of its own (/etc/iptables/rules.v4): left as they are."
+  echo "ports 80 and 443 have to be open in them and in the cloud's security list"
+else
+  for port in $ssh_ports 80 443; do ufw allow "$port/tcp" >/dev/null; done
+  if [ "$guard" = new ]; then ufw --force enable >/dev/null; fi
+  ufw status | sed -n '1,12p'
+fi
+
+step "check"
+systemctl enable --quiet alice-backup.timer
+systemctl start alice-backup.timer
 # The cores must not see the keys: looked at from inside their unit.
 core_pid=$(systemctl show -p MainPID --value alice-server.service)
 if [ "${core_pid:-0}" -gt 0 ] && nsenter -t "$core_pid" -m -- test -e "$ETC/device.key"; then
   echo "alice-server can see $ETC: its sandbox isn't in force" >&2; exit 1
 fi
-systemctl is-active alice-server.service
 for _ in $(seq 1 60); do
   if curl -fsS -m 10 "https://$HOST/v1/server" >/dev/null 2>&1; then echo "https://$HOST: ok"; break; fi
   sleep 2
 done
 curl -fsS -m 10 "https://$HOST/v1/server" >/dev/null 2>&1 || echo "https://$HOST not answering yet (certificate still being issued?): journalctl -u caddy"
-# The restore test: the newest backup, decrypted and unpacked into a temp folder, every database PRAGMA integrity_check.
-if compgen -G "$BACKUPS/alice-*.tar.zst.age" >/dev/null; then
-  /usr/local/sbin/alice-backup verify || echo "backup restore check FAILED: sudo alice-backup verify"
-else
-  echo "no backup yet (the first runs at 04:30; now: sudo systemctl start alice-backup)"
-fi
+# A backup of the new version's data, opened and checked like a restore would (the first one encrypted with age, too).
+/usr/local/sbin/alice-backup || echo "WARNING: the backup after the update reports a problem: sudo alice-backup"
 if [ ! -e "$ETC/kit-shown" ]; then
   echo "SAVE THE RECOVERY KIT: without it no backup opens on another machine. Once, from your own PC:"
-  echo "  ssh <this server> sudo alice-backup kit > alice-server-kit.txt     (then keep that file off the server)"
+  echo "  ssh <this server> \"sudo alice-backup kit\" > alice-server-kit.txt     (then keep that file off the server)"
 fi
-step "done at $(git -C "$CODE" rev-parse --short HEAD)"
+step "done at ${SHA:0:8}"

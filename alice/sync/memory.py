@@ -56,7 +56,7 @@ import secrets
 import shutil
 import stat
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
@@ -78,6 +78,13 @@ MAX_PASS_DOWNLOAD = 64 * 1024 * 1024  # bytes of other sides' files one pass tak
 BATCH = 8 * 1024 * 1024  # bytes of blobs asked for at once
 MAX_MANIFEST = 16 * 1024 * 1024  # a manifest never opens to more than this
 MAX_SIDES = 32  # other sides' manifests one pass merges
+# On the server, which reads them for every account in one process, less: any device of an account can write what it
+# likes into the cloud vault, and JSON takes several times its size in memory.
+SERVER_MANIFEST = 4 * 1024 * 1024  # one manifest: several thousand notes with their history
+SERVER_MANIFESTS = 32 * 1024 * 1024  # all of them in one pass, opened one after the other
+SERVER_ENTRIES = 3 * MAX_FILES  # the files they name, all together
+MAX_LISTS = 100_000  # lists and objects in one manifest (one for each file, its history and each deleted file)
+MAX_COMMAS = 1_000_000  # and the values in them
 GARBAGE_AGE = 86400.0
 TRASH_DAYS = 30
 HIST = 16
@@ -264,6 +271,24 @@ def signed_by_pc(name: str, scope: str | None, value: Any, pcs: Mapping[str, Any
     return sig["device"]
 
 
+def each_manifest(io: items.VaultIO, names: list[str], listing: dict[str, int], server: bool) -> Iterator[tuple[str, Any]]:
+    """(item name, manifest) one at a time, so only one is ever open in memory; None for one that doesn't read or is too
+    large. server: with the server's own, lower limits; past the limit for all of them the rest is None."""
+    left = SERVER_MANIFESTS if server else MAX_SIDES * MAX_MANIFEST
+    for name in names:
+        value = None
+        limit = min(SERVER_MANIFEST if server else MAX_MANIFEST, left)
+        raw = items.read_many(io, [name], listing, limit).get(name) if limit > 0 else None
+        if raw is not None:
+            left -= len(raw)
+            if raw.count(b"[") + raw.count(b"{") <= MAX_LISTS and raw.count(b",") <= MAX_COMMAS:
+                try:
+                    value = json.loads(raw)
+                except (ValueError, RecursionError):
+                    pass
+        yield name, value
+
+
 def parse_hist(value: Any) -> dict[str, list[str]]:
     raw = value.get("hist") if isinstance(value, dict) else None
     if not isinstance(raw, dict):
@@ -384,6 +409,13 @@ class MemorySync:
                     "hist": {}, "own_hist": {}, "conflicts": []}
         data.setdefault("hist", {})
         return data
+
+    def _name(self, rel: str) -> str:
+        """A note's name for the log. The server's log is read by its owner, not by the note's: no names there."""
+        return "a note" if self.private else rel
+
+    def _why(self, e: Exception) -> str:
+        return type(e).__name__ if self.private else str(e)  # an OSError's text repeats the path
 
     def _hist(self, rel: str) -> list[str]:
         h = self.state["hist"].get(rel)
@@ -548,7 +580,7 @@ class MemorySync:
                     try:
                         self._trash(rel)
                     except (OSError, RuntimeError) as e:
-                        log.warning("memory sync: can't remove %s: %s", rel, e)
+                        log.warning("memory sync: can't remove %s: %s", self._name(rel), self._why(e))
                         continue
                     mine.pop(rel, None)
                     report.deleted.append(rel)
@@ -622,7 +654,7 @@ class MemorySync:
                 else:
                     mine.update(self._conflict(rel, m, t, side, data, their_hist.get(rel, []), report))
             except (OSError, RuntimeError, ValueError) as e:  # RuntimeError: a link loop in resolve()
-                log.warning("memory sync: can't write %s: %s", rel, e)
+                log.warning("memory sync: can't write %s: %s", self._name(rel), self._why(e))
                 continue
             self._set_base(new_base, rel, t)
 
@@ -655,7 +687,7 @@ class MemorySync:
         entry = {"path": rel, "kept": loser, "other": side, "at": now}
         self.state["conflicts"] = (self.state.get("conflicts") or [])[-199:] + [entry]
         log.warning("memory sync: %s changed on both %s and %s; the other version is kept as %s",
-                    rel, self.side, side, loser)
+                    self._name(rel), self.side, side, self._name(loser))
         return out
 
     # ------------------------------------------------------------------------------------------------ upload
@@ -739,11 +771,17 @@ class MemorySync:
         # only well-formed side names, at most MAX_SIDES of them, each at most MAX_MANIFEST once opened.
         names = sorted(n for n in listing if n.startswith(MANIFEST) and not items.is_part(n) and n != own_name
                        and safe_side(n[len(MANIFEST):]))[:MAX_SIDES]
-        for name, value in sorted(items.read_json(io, names, listing, limit=MAX_MANIFEST).items()):
+        if self.private:  # what this side remembers of a side whose manifest is gone would only pile up here
+            self.state["bases"] = {k: v for k, v in (self.state.get("bases") or {}).items() if MANIFEST + k in names}
+        entries = 0
+        for name, value in each_manifest(io, names, listing, self.private):
             theirs = parse_manifest(value)
             side = name[len(MANIFEST):]
             if theirs is None or value.get("side") != side:
                 continue
+            entries += len(theirs)
+            if self.private and entries > SERVER_ENTRIES:
+                break
             trusted = pcs is None or self._trusted(name, side, scope, value, pcs)
             self._merge(io, side, theirs, parse_hist(value), mine, listing, report, parse_gone(value), trusted)
         files = self._upload(io, mine, listing, report)
@@ -767,7 +805,7 @@ class MemorySync:
         held = sorted(set(report.held))
         if held and held != self.state.get("held"):  # once per change, not every minute
             log.warning("memory sync (%s): %d instruction notes changed by a side that isn't one of your PCs were "
-                        "not applied: %s", self.side, len(held), ", ".join(held[:20]))
+                        "not applied: %s", self.side, len(held), ", ".join(self._name(h) for h in held[:20]))
         self.state["held"] = held
         self._save()
         if report.changed():
@@ -815,7 +853,7 @@ class MemorySync:
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "memory-dry-run.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
         log.info("%s; the list is in %s, the sync starts on the next pass", lines[0], self.home / "memory-dry-run.txt")
-        for line in lines[1:201]:
+        for line in lines[1:201] if not self.private else ():
             log.info("%s", line)
         self.state["dry_run"] = self.clock()
 
@@ -836,13 +874,17 @@ class MemorySync:
 
 def collect_garbage(io: items.VaultIO, updated: dict[str, float], now: float) -> int:
     """Delete blobs no manifest names that were written more than GARBAGE_AGE ago (server side: it alone knows
-    when items were written). Returns how many."""
+    when items were written). Returns how many. An item that isn't a side's manifest (safe_side) names nothing."""
     listing = io.list()
-    names = [n for n in listing if n.startswith(MANIFEST) and not items.is_part(n)]
-    manifests = items.read_json(io, names, listing, limit=MAX_MANIFEST)
-    if len(manifests) != len(names):
-        return 0  # a manifest didn't read: don't guess what it names
-    used = {e[0] for v in manifests.values() for e in (parse_manifest(v) or {}).values()}
+    names = sorted(n for n in listing if n.startswith(MANIFEST) and not items.is_part(n) and safe_side(n[len(MANIFEST):]))
+    if len(names) > MAX_SIDES + 1:
+        return 0
+    used: set[str] = set()
+    for _name, value in each_manifest(io, names, listing, True):
+        files = parse_manifest(value)
+        if files is None:
+            return 0  # a manifest didn't read: don't guess what it names
+        used.update(e[0] for e in files.values())
     gone = 0
     for name in listing:
         if name.startswith(BLOB) and not items.is_part(name) and name[len(BLOB):] not in used \

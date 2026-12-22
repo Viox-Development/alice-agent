@@ -121,7 +121,10 @@ def test_a_phone_joins_with_the_computers_code_and_can_pass_the_keys_on(world):
     assert a("refresh") == {"state": "approved"}
     second = pc("second")
     by_mail(server, second)
-    assert a("let_in", text=second.approval_text()["text"])["name"] == "second"
+    shown = second.approval_text()["text"]
+    assert a("let_in", text=shown)["code"] == "confirm"  # it came in with a code: nobody proved yet who holds it
+    by_page(server, a, "ada@example.com", "confirm")
+    assert a("let_in", text=shown)["name"] == "second"
     assert second.refresh_state() == "approved"
     first.put("cloud", "k", b"v")
     assert second.get("cloud", "k") == b"v"
@@ -159,6 +162,7 @@ def test_another_way_starting_over_and_deleting(world):
     assert "error" in a("start_over")
     with server.store._tx() as db:
         db.execute("UPDATE resets SET at = at - ?", (8 * 24 * 3600,))  # the week goes by
+        db.execute("UPDATE devices SET last_seen = last_seen - ?", (8 * 24 * 3600,))  # and no other device is used in it
     done = a("start_over")
     assert done["state"] == "approved" and done["recovery"], done
     assert by_page(server, a, "work@example.com", "add")["added"] == "email"
@@ -167,3 +171,133 @@ def test_another_way_starting_over_and_deleting(world):
     assert a("remove_way", kind="email", id=ways[0]["id"]) == {}
     assert a("delete") == {"signed_in": False}
     assert server.store.account_count() == 0
+
+
+def joined(server, first, a):
+    """Phone a in the account of PC first, with first's code and yes."""
+    invite = first.invite()
+    a("join", text=invite["text"])
+    found = first.joined(invite["key"])
+    first.approve(found["id"], found["code"], found["fingerprint"])
+    assert a("refresh") == {"state": "approved"}
+
+
+def unsign(server):
+    with server.store._tx() as db:
+        db.execute("UPDATE vault_keys SET proof = NULL")  # as an ALICE or a server from before the signatures leaves them
+
+
+@java
+def test_keys_left_unsigned_are_signed_once_more(world):
+    server, phone, pc = world
+    first = pc()
+    by_mail(server, first)
+    first.set_up()
+    a = phone()
+    joined(server, first, a)
+    by_page(server, a, "ada@example.com", "confirm")
+    assert "recovery" in a("new_recovery")  # the phone has taken its keys
+    second = pc("second")
+    by_mail(server, second)
+    a("let_in", text=second.approval_text()["text"])
+    second.refresh_state()
+    unsign(server)
+    with pytest.raises(Exception, match="isn't signed"):
+        second.put("devices", "k", b"v")
+    assert a("give_again") == {}
+    second.put("devices", "k", b"v")
+    unsign(server)
+    a("give_again")  # once for the same keys and devices
+    with server.store._lock:
+        assert server.store._db.execute("SELECT COUNT(*) FROM vault_keys WHERE proof IS NOT NULL").fetchone()[0] == 0
+
+
+@java
+def test_a_phone_that_cant_open_the_vaults_lets_nobody_in(world):
+    server, phone, pc = world
+    first = pc()
+    by_mail(server, first)
+    first.set_up()
+    a = phone()
+    joined(server, first, a)
+    unsign(server)
+    second = pc("second")
+    by_mail(server, second)
+    assert "isn't signed" in a("let_in", text=second.approval_text()["text"])["error"]
+    assert second.refresh_state() == "pending"
+
+
+@java
+def test_signed_out_the_phone_remembers_the_server_and_the_account(world):
+    server, phone, pc = world
+    a = phone()
+    by_page(server, a, "ada@example.com")
+    a("set_up")
+    before = json.loads(a("saved")["saved"])
+    assert a("sign_out") == {"signed_in": False}
+    after = json.loads(a("saved")["saved"])
+    assert after["tokens"] == "" and after["log"] == before["log"] and after["vaults"] == before["vaults"] and after["server"]
+    assert by_page(server, a, "ada@example.com")["state"] == "approved"
+
+
+@java
+def test_a_removed_phone_comes_back_with_new_keys(world):
+    server, phone, pc = world
+    first = pc()
+    by_mail(server, first)
+    first.set_up()
+    a = phone()
+    joined(server, first, a)
+    old = json.loads(a("saved")["saved"])
+    first.revoke(old["device"])
+    assert by_page(server, a, "ada@example.com")["code"] == "device_keys"
+    a("new_keys")
+    assert by_page(server, a, "ada@example.com")["state"] == "pending"
+    now = json.loads(a("saved")["saved"])
+    assert now["device"] != old["device"] and now["server"] == old["server"]
+
+
+@java
+def test_a_code_that_names_another_account_or_none(world):
+    server, phone, pc = world
+    first, other = pc(), pc("other")
+    by_mail(server, first)
+    first.set_up()
+    by_mail(server, other, "eve@example.com")
+    other.set_up()
+    a = phone()
+    good, evil = first.invite(), other.invite()
+    root = re.search(r"&r=([\w-]+)", good["text"])[1]
+    assert a("join", text=re.sub(r"&r=[\w-]+", "&r=" + root, evil["text"]))["code"] == "other_account"  # the server swapped it
+    assert json.loads(a("saved")["saved"])["tokens"] == "" and other.joined(evil["key"]) is None
+    a("new_keys")  # its keys belong to the other account now
+    assert a("join", text=good["text"])["state"] == "pending"
+
+
+@java
+def test_a_server_from_before_the_account_page(world, monkeypatch):
+    server, phone, pc = world
+    a = phone()
+    by_page(server, a, "ada@example.com")
+    a("set_up")
+    routes = server.api._routes()
+    del routes[("GET", "/v1/account")]
+    monkeypatch.setattr(server.api, "_routes", lambda: routes)
+    assert a("info")["info"] == {"old": True}
+
+
+@java
+def test_letting_in_long_after_the_sign_in_asks_who_it_is_first(world):
+    server, phone, pc = world
+    a = phone()
+    by_page(server, a, "ada@example.com")
+    a("set_up")
+    second = pc("second")
+    by_mail(server, second)
+    with server.store._tx() as db:
+        db.execute("UPDATE signins SET at = at - 7200")
+    shown = second.approval_text()["text"]
+    assert a("let_in", text=shown)["code"] == "confirm" and a("new_recovery")["code"] == "confirm"
+    assert second.refresh_state() == "pending"
+    by_page(server, a, "ada@example.com", "confirm")
+    assert a("let_in", text=shown)["name"] == "second" and second.refresh_state() == "approved"

@@ -46,7 +46,7 @@ cevap veren ikinci bir ALICE.
 2. Gösterdiği kurtarma kodunu bir yere yaz. Bütün cihazlarını kaybedersen hesaptakilere dönmenin tek yolu o.
 3. **Seç**'e bas ve bulutun neleri kullanabileceğini işaretle: yapay zeka hesaplarından ya da anahtarlarından biri,
    istersen notların da. İşaretlediklerini sunucu okuyabilir, çünkü bilgisayarın olmadan cevap vermesi gerekiyor.
-   İşaretlemediğin hiçbir şey yukarı gitmez.
+   İşaretlemediklerinin hiçbirini okuyamaz.
 4. **Yeni bulut sohbeti**'ne bas. Yazı kutusunun üstündeki satır sohbetin bulutta olduğunu söyler. Bilgisayar kapalıyken
    de sürer, telefonunda da görünür.
 5. Telefon için **Telefonunu ekle** satırındaki **Kodu göster**'e bas. Uygulamada **Bilgisayarımdaki kodu tara**'yı seç,
@@ -59,7 +59,11 @@ Hesapla telefon bilgisayarına da her yerden, uçtan uca şifreli ulaşır: ayn�
 kullan**'ı aç. Bulut sohbetinde dosyalar ve internet vardır ama bilgisayarın yoktur. Komutları da yalnız sunucuyu
 çalıştıran kişi hesabın için açarsa çalıştırır.
 
-Yeni bir cihaz için her zaman kullandığın cihazlardan birinin onayı gerekir. Yanında yoksa kurtarma kodu içeri alır. İkisi
+Bir şeyi geri almak için o sayfada **Yeniden seç**'e bas ve işaretini kaldır. Daha önce gönderilen notlar, orada
+**Buluttaki notları sil**'i işaretleyene kadar sunucuda kalır. Bilgisayarındaki notlar durur.
+
+Yeni bir cihaz için her zaman kullandığın cihazlardan birinin onayı gerekir. Kodu okutmadan onayladıysan iki ekranda da
+hesabın parmak izi çıkar, aynı olduğuna bak. Yanında başka cihaz yoksa kurtarma kodu içeri alır. İkisi
 de yoksa bir hafta sonra hesabı boşaltıp baştan başlayabilirsin. Aynı sayfadaki **Hesabı sil** içindeki her şeyi siler.
 
 **Kendi aktarma sunucun.** Hesap olmadan, kendi ücretsiz Cloudflare hesabındaki küçük bir program mesajları aktarabilir.

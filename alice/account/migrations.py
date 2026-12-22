@@ -163,9 +163,10 @@ CREATE TABLE attempts (scope TEXT NOT NULL, key BLOB NOT NULL, at REAL NOT NULL)
 CREATE INDEX attempts_key ON attempts(scope, key, at);
 CREATE INDEX attempts_at ON attempts(at);
 CREATE TABLE resets (
-    account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-    device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, at REAL NOT NULL
+    account {_OWNER}, device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, at REAL NOT NULL,
+    started REAL NOT NULL DEFAULT 0
 ) STRICT;
+CREATE INDEX resets_account ON resets(account);
 """
 
 

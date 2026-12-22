@@ -145,7 +145,7 @@ def test_a_damaged_database_is_reported_but_backed_up(box):
     data[4096 + 3:4096 + 5] = b"\xff\xff"  # page 2 (the table's rows): a cell count far past the page
     db.write_bytes(bytes(data))
     r = box()
-    assert r.returncode == 1 and "integrity_check" in r.stderr
+    assert r.returncode == 3 and "integrity_check" in r.stderr
     assert (box.backups / "alice-2026-12-19.tar.zst.age").exists()  # one bad account doesn't stop the backups
 
 
@@ -216,7 +216,8 @@ def test_the_off_box_copy_is_off_unless_configured(box):
     r = box()
     assert r.returncode == 0, r.stderr
     calls = (box.tmp / "rclone").read_text(encoding="utf-8").splitlines()
-    assert calls[0] == f"--config {box.etc / 'rclone.conf'} copy {box.backups / 'alice-2026-12-19.tar.zst.age'} " \
+    second = next(p for p in box.backups.iterdir() if p.name.startswith("alice-2026-12-19-"))
+    assert calls[0] == f"--config {box.etc / 'rclone.conf'} copy {second} " \
                        "oci:alice-backups"
     assert calls[1].endswith("delete oci:alice-backups --min-age 21d --include alice-*.tar.zst.{age,enc}")
     r = box(RCLONE_FAIL="1")
@@ -231,3 +232,59 @@ def test_a_bad_config_line_stops_the_run(box, line):
     r = box()
     assert r.returncode == 2 and "backup.conf" in r.stderr
     assert not list(box.backups.iterdir())
+
+
+def test_a_second_backup_of_a_day_never_replaces_the_first(box):
+    live_db(box.home / "accounts" / "a" / "core.db", 10).close()
+    assert box().returncode == 0
+    first = (box.backups / "alice-2026-12-19.tar.zst.age").read_bytes()
+    assert box().returncode == 0
+    names = sorted(p.name for p in box.backups.iterdir())
+    assert len(names) == 2 and names[1] == "alice-2026-12-19.tar.zst.age" and names[0].startswith("alice-2026-12-19-")
+    assert (box.backups / names[1]).read_bytes() == first
+
+
+def test_files_being_written_dont_stop_the_backup(box):
+    log = box.home / "accounts" / "a" / "tools.log"
+    log.parent.mkdir(parents=True)
+    log.write_bytes(b"x" * 30_000_000)
+    (log.parent / "core.log").write_text("left out", encoding="utf-8")
+    writer = subprocess.Popen(["bash", "-c", f"while :; do printf xxxxxxxxxxxxxxxx >>'{log}'; done"])
+    try:
+        for _ in range(3):
+            r = box()
+            assert r.returncode == 0, r.stderr
+    finally:
+        writer.kill()
+        writer.wait()
+    out = unpack(box)
+    assert (out / "accounts" / "a" / "tools.log").stat().st_size >= 30_000_000
+    assert not (out / "accounts" / "a" / "core.log").exists()
+
+
+def test_an_attached_file_is_never_taken_for_a_database(box):
+    f = box.home / "accounts" / "a" / "attachments" / "x.db"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"SQLite format 3\0" + os.urandom(5000))
+    r = box()
+    assert r.returncode == 0, r.stderr
+    assert (unpack(box) / "accounts" / "a" / "attachments" / "x.db").read_bytes() == f.read_bytes()
+
+
+@pytest.mark.parametrize("how", ["utf-16", "utf-8-sig", "utf-16-be"])
+def test_a_kit_saved_by_windows_powershell_loads(box, how):
+    kit = box("kit").stdout.replace("\n", "\r\n")
+    key = (box.etc / "device.key").read_bytes()
+    (box.tmp / "kit.txt").write_bytes((b"\xfe\xff" if how == "utf-16-be" else b"") + kit.encode(how))
+    (box.etc / "device.key").chmod(0o600)
+    (box.etc / "device.key").write_bytes(os.urandom(32))
+    r = box("load-kit", str(box.tmp / "kit.txt"))
+    assert r.returncode == 0, r.stderr
+    assert (box.etc / "device.key").read_bytes() == key
+
+
+def test_what_a_cut_off_run_left_goes_and_nothing_stays_behind(box):
+    (box.backups / ".work-old").mkdir()
+    (box.backups / ".work-old" / "data.tar").write_bytes(b"x")
+    assert box().returncode == 0
+    assert [p.name for p in box.backups.iterdir()] == ["alice-2026-12-19.tar.zst.age"]

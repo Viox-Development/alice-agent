@@ -353,3 +353,50 @@ def test_from_nothing_to_an_answer_with_the_first_pc_off_and_back_to_nothing(wor
     db.close()
     assert account not in dump
     assert re.search(r"deleted from the app", "\n".join(world.lines))
+
+
+def test_whoever_starts_an_account_over_finds_nothing_of_what_it_held(world):
+    """A mailbox opens the account's sign-in, not its content: after the week the folder, the core and the chats are gone
+    before the device that asked gets in, and the account works again, empty."""
+    from alice.sync import items, logins
+
+    owner, other = Pc(world, "owner"), Pc(world, "other")
+    owner.continue_with_account(lambda b: b.by_mail("ada@example.com"))
+    account = owner.view()["account"]
+    home = hosts.account_home(account, world.root)
+    cloud.wake(home)
+    world.sup.sync()
+    core = world.sup.cores[account].proc
+    sid = owner.cloud("POST", "new", {})["sid"]
+    owner.cloud("POST", "send", {"sid": sid, "text": "my diagnosis", "client_message_id": str(uuid.uuid4())})
+    with owner:
+        io = items.ClientIO(owner.panel.client(), "cloud")
+        items.write_json(io, logins.ENV + "OPENAI_API_KEY",
+                         {"v": 1, "name": "OPENAI_API_KEY", "value": "sk-of-the-owner", "at": time.time(), "by": "pc"})
+    with world.server():
+        world.sync.run_once()
+    assert "sk-of-the-owner" in (home / ".env").read_text()
+
+    other.continue_with_account(lambda b: b.by_mail("ada@example.com"))
+    other.do("reset_ask")
+    assert not other.do("reset_start", _ok=False)["ok"]
+    world.api.store._db.execute("UPDATE resets SET at = at - ?", (8 * 24 * 3600,))
+    world.api.store._db.execute("UPDATE devices SET last_seen = last_seen - ? WHERE state = 'approved'", (8 * 24 * 3600,))
+    supervisor = threading.Thread(target=world.sup.run_forever, daemon=True)
+    supervisor.start()
+    try:
+        assert other.do("reset_start")["recovery_code"]
+        assert core.poll() is not None
+        assert other.cloud("GET", "sessions") == [] or sid not in json.dumps(other.cloud("GET", "sessions"))
+        with other:
+            status, _ = other.panel.client().app("GET", "history?sid=" + sid)
+        assert status == 404
+        with world.server():
+            assert "error" not in world.sync.run_once()[account]
+        kept = b"".join(p.read_bytes() for p in home.rglob("*") if p.is_file())
+        assert b"diagnosis" not in kept and b"sk-of-the-owner" not in kept
+        assert hosts.is_limited(account, world.root) and not hosts.is_closed(account, world.root)
+        assert owner.do("devices", _ok=False)["code"] == "signed_out"
+    finally:
+        world.sup.stop_event.set()
+        supervisor.join(20)

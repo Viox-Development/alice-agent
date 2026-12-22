@@ -9,13 +9,14 @@ import java.util.Map;
 /**
  * The alice:// addresses of the account, in a QR code or from the browser (alice/account/client.py):
  *
- * alice://join?s=server&amp;i=invitation&amp;k=key: a device of the account shows it, a new one signs in with it;
+ * alice://join?s=server&amp;i=invitation&amp;k=key&amp;r=root: a device of the account shows it, a new one signs in with it; root
+ * names the account by the first entry of its device log;
  * alice://approve?d=device&amp;c=code&amp;f=fingerprint: a waiting device shows it, one of the account's lets it in;
  * alice://linked?link=...&amp;code=...: the sign-in page in the browser is done.
  */
 public final class AliceLink {
     public final String what;
-    public String server = "", invite = "", device = "", code = "", fingerprint = "", link = "";
+    public String server = "", invite = "", device = "", code = "", fingerprint = "", link = "", root = "";
     byte[] key;
 
     private AliceLink(String what) { this.what = what; }
@@ -44,6 +45,7 @@ public final class AliceLink {
                     a.server = AccountCrypto.checkUrl(f.get("s"));
                     a.invite = field(f, "i", "[A-Za-z0-9_-]{8,64}");
                     a.key = AccountCrypto.key32(AccountCrypto.unb64(f.get("k")));
+                    a.root = AccountCrypto.hex(AccountCrypto.key32(AccountCrypto.unb64(f.get("r"))));
                     return a;
                 case "approve":
                     a.device = field(f, "d", "dev_[0-9a-f]{32}");

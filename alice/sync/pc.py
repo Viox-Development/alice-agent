@@ -2,9 +2,10 @@
 
 One job, at most one run at a time in a background thread: it writes the chat list (chats.py) when it changed, and
 every MEMORY_EVERY seconds syncs the memory (memory.py) when the beyin vault is on and the provider logins and marked
-.env keys (logins.py), once the user said yes to sending them (migration.py, #1050 step 13). It uses the account client the app's Settings → Connections → Cloud and phone page and the
-gateway bridge use (account_panel.shared()), so the PC refreshes its sign-in in one place only. Nothing runs when the PC
-isn't signed in and approved.
+.env keys (logins.py), once the user said yes to sending them (migration.py, #1050 step 13). It also sends the account's
+devices their vault keys again when a device was let in or removed (AccountClient.share_keys). It uses the account client
+the app's Settings → Connections → Cloud and phone page and the gateway bridge use (account_panel.shared()), so the PC
+refreshes its sign-in in one place only. Nothing runs when the PC isn't signed in and approved.
 """
 
 from __future__ import annotations
@@ -118,7 +119,7 @@ class PcSync:
         default = running is None and clock is time.time
         self.chats = PUSHER if default else chats.ChatListPusher(clock, running)
         self.memory = memory
-        self._memory_last = 0.0
+        self._memory_last = self._keys_last = 0.0
         self.logins = logins
         self._thread: threading.Thread | None = None
         self._last = 0.0
@@ -136,6 +137,14 @@ class PcSync:
             self._error("chats", e)
             out["chats"] = "error"
         now = self.clock()
+        share = getattr(c, "share_keys", None)
+        if share is not None and (not self._keys_last or not 0 <= now - self._keys_last < MEMORY_EVERY):
+            self._keys_last = now
+            try:
+                out["keys"] = share()
+            except Exception as e:  # noqa: BLE001
+                self._error("keys", e)
+                out["keys"] = "error"
         if not self.upload(c):  # the memory and the sign-ins wait for the user's yes (alice/sync/migration.py)
             out["memory"] = out["logins"] = "waiting"
             return out

@@ -50,12 +50,18 @@ TTL = 600.0
 MAX_LINKS = 2000
 MODES = ("signin", "confirm", "add")
 FRESH = 600.0  # seconds a proof counts for what needs one
+# An app from before there were such questions shows the message as it is, so it says what to do there.
+CONFIRM = "Confirm that it's you first. If ALICE doesn't ask you to, update it."
 CODE_TTL = 600.0
 CODE_TRIES = 5
 FINISH_TRIES = 5
-# Codes: per mailbox, so nobody's mailbox is flooded, and per address of the asker.
+# Codes: for one mailbox (mailer.mailbox) from one address, so a stranger who asks for codes can't use up its owner's;
+# for one mailbox from everywhere, so nobody's mailbox is flooded; and per address of the asker.
 MAIL_SOON, MAIL_SOON_WINDOW = 3, 900.0
 MAIL_DAY = 8
+MAIL_DAY_ALL = 20
+MAIL_KEPT = 0.3  # of a day's mails, the last part goes only to mailboxes that have an account
+MAIL_FEW = "Few codes can be sent today. If none comes, sign in another way, or try again tomorrow."
 MAIL_FROM_ADDRESS = 12  # an hour
 LINKS_FROM_ADDRESS = 60  # an hour
 DAY = 24 * 3600.0
@@ -184,7 +190,7 @@ class Links:
     def offered(self) -> dict[str, Any]:
         """What the app and the page may offer: which ways are set up, and whether new accounts are taken."""
         most = self.api.max_accounts
-        full = bool(most) and self.store.account_count() >= most
+        full = (bool(most) and self.store.account_count() >= most) or self.store.disk_full()
         return {"google": self.google is not None, "email": self.mail is not None,
                 "passkey": self.api.passkeys is not None,
                 "password": True, "signup": "closed" if not self.settings.signup else "full" if full else "open"}
@@ -217,13 +223,13 @@ class Links:
             self._links[link.id] = link
         return {"link": link.id, "path": PAGE, "ends": link.ends, **self.offered()}
 
-    def need_fresh(self, account: str, device: store.Device) -> None:
+    def need_fresh(self, account: str, device: store.Device, within: float = FRESH) -> None:
         """For what a left-open computer must not be enough for: an approved device whose user proved who they are in
         the last FRESH seconds. The app answers "confirm" by opening the page once more."""
         if device.state != "approved":
             raise self.fail(403, "Approve this device first.")
-        if not self.store.fresh(device.id, FRESH):
-            raise self.fail(403, "Confirm that it's you first.", "confirm")
+        if not self.store.fresh(device.id, within):
+            raise self.fail(403, CONFIRM, "confirm")
 
     def _state(self, method, path, headers, body, data, address) -> dict[str, Any]:
         keys = self._signed(method, path, headers, body, data)
@@ -321,12 +327,20 @@ class Links:
             if proof.account != link.account:
                 raise self.fail(400, "That is another account than the one this device is signed in to.")
         elif not proof.account:
+            self._new_here(link)
             self._room()
             if proof.passkey is None and proof.password is None:  # those two were made on a "create" button already
                 link.proven = proof
                 return {"next": "create", "hint": proof.identities[0].hint}
         link.done = proof
         return self._way_back(link)
+
+    def _new_here(self, link: Link) -> None:
+        """Before a new account is offered or made: a device belongs to one account for good, so the app couldn't finish
+        and the user wouldn't know why. (One that was removed from its account goes on: the app then gets new keys.)"""
+        row = self.store._row("SELECT state FROM devices WHERE id = ?", (link.keys.device_id,))
+        if row is not None and row[0] != "revoked":
+            raise self.fail(400, store.KNOWN_DEVICE, "known")
 
     def _room(self, address: str = "") -> None:
         signup = self.offered()["signup"]
@@ -341,27 +355,36 @@ class Links:
         with self._lock:
             if link.proven is None or link.mode != "signin":
                 raise self.fail(400, "Prove who you are first.")
+            self._new_here(link)
             self._room(address)
             link.done, link.proven = link.proven, None
             return self._way_back(link)
 
     # E-mail
-    def _send(self, link: Link, address: str, asker: str, lang: str) -> None:
-        """Mail a code to address. The answer never says whether the address has an account."""
+    def _send(self, link: Link, address: str, asker: str, lang: str) -> dict[str, Any]:
+        """Mail a code to address, and what the page is told. That never says whether the address has an account: when
+        the day's mails are nearly used up, a mailbox without one gets none, and every answer says that this may be."""
         assert self.mail is not None
+        box = mailer.mailbox(address)
         if not self.store.attempt("mail-from", asker, MAIL_FROM_ADDRESS, 3600) \
-                or not self.store.attempt("mail-soon", address, MAIL_SOON, MAIL_SOON_WINDOW) \
-                or not self.store.attempt("mail-day", address, MAIL_DAY, DAY):
+                or not self.store.attempt("mail-soon", f"{box}\0{asker}", MAIL_SOON, MAIL_SOON_WINDOW) \
+                or not self.store.attempt("mail-day", f"{box}\0{asker}", MAIL_DAY, DAY) \
+                or not self.store.attempt("mail-day-all", box, MAIL_DAY_ALL, DAY):
             raise self.fail(429, "Too many codes were asked for. Wait a while, or sign in another way.", "limit")
-        if not self.store.attempt("mail-all", "", self.mail.settings.per_day, DAY):
+        who = store.Identity("email", self.store.subject("email", address), mailer.hint(address))
+        known = self.store.identity_account(who) is not None
+        most = self.mail.settings.per_day
+        few = not self.store.attempt("mail-all", "", max(1, int(most * (1 - MAIL_KEPT))), DAY, count=False)
+        goes = known or not few
+        if not self.store.attempt("mail-all", "", most, DAY, count=goes):
             raise self.fail(503, "No more codes can be sent today. Sign in another way, or try again tomorrow.", "limit")
         code = f"{secrets.randbelow(10 ** 6):06d}"
         with self._lock:
-            link.mail = store.Identity("email", self.store.subject("email", address), mailer.hint(address))
-            link.mail_code, link.mail_tries = _hash(link.id + code), 0
+            link.mail, link.mail_code, link.mail_tries = who, _hash(link.id + code), 0
             link.mail_ends = self.api._clock() + CODE_TTL
-        if not self.mail.send(address, code, lang):
+        if goes and not self.mail.send(address, code, lang):
             raise self.fail(503, "Mail can't be sent right now. Sign in another way, or try again in a few minutes.")
+        return {"next": "code", "hint": who.hint, **({"note": MAIL_FEW} if few else {})}
 
     def _email(self, link: Link, data, headers, address) -> dict[str, Any]:
         if self.mail is None:
@@ -371,8 +394,7 @@ class Links:
             raise self.fail(400, "That doesn't look like an e-mail address.")
         with self._lock:
             link.waiting = None
-        self._send(link, to, address, str(data.get("lang") or "")[:2])
-        return {"next": "code", "hint": mailer.hint(to)}
+        return self._send(link, to, address, str(data.get("lang") or "")[:2])
 
     def _email_code(self, link: Link, data, headers, address) -> dict[str, Any]:
         code = "".join(str(data.get("code") or "").split())
@@ -483,6 +505,7 @@ class Links:
             return keys.begin_registration(link.account, shown, ("link-new", link.id))
         if link.mode != "signin":
             raise self.fail(400, "Bad request.")
+        self._new_here(link)
         self._room(address)
         name = " ".join(str(data.get("name") or "").split())[:40] or "ALICE"
         return keys.begin_registration(link.new_account, name, ("link-new", link.id))
@@ -524,6 +547,7 @@ class Links:
         if link.mode == "confirm":
             raise self.fail(400, "Bad request.")
         if link.mode == "signin":
+            self._new_here(link)
             self._room(address)
         if not link.totp:
             raise self.fail(400, "Set up the authenticator first.")

@@ -412,7 +412,7 @@ def read_many(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None
                 if not (head["ver"].isalnum() and len(head["ver"]) <= 64):
                     continue
                 want[name] = head
-        except (SyncError, ValueError):
+        except (SyncError, ValueError, RecursionError):
             continue
     if want:
         part_names = [f"{n}~{h['ver']}.{i}" for n, h in want.items() for i in range(h["n"])]
@@ -456,6 +456,6 @@ def read_json(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None
     for name, raw in read_many(io, names, sizes, limit).items():
         try:
             out[name] = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
     return out

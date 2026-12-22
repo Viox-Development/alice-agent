@@ -95,7 +95,7 @@ def test_names_are_unique_whatever_the_case(store, clock):
 
 def test_one_device_key_cant_start_two_accounts(store, clock):
     _, keys, _ = sign_up(store, clock)
-    with pytest.raises(st.AccountError, match="already in use"):
+    with pytest.raises(st.AccountError, match="already belongs to an ALICE account"):
         sign_up(store, clock, keys=keys, name="other")
 
 
@@ -170,16 +170,43 @@ def test_wrong_passwords_never_lock_the_owner_out(store, clock):
     sign_in(store, clock, keys, address="6.6.6.6")
 
 
-def test_after_a_hundred_wrong_passwords_only_an_approved_device_may_still_use_the_password(store, clock):
+def test_after_a_hundred_wrong_passwords_an_unknown_device_gets_a_few_tries_a_day(store, clock):
     account, keys, _ = sign_up(store, clock)
     for n in range(st.PASSWORD_STOP):
         with pytest.raises(st.SignInError):
             sign_in(store, clock, crypto.DeviceKeys.generate(), password="wrong password here", address=f"6.6.{n}.6")
-    with pytest.raises(st.SignInError):
+    for _ in range(st.STOPPED_TRIES):
+        with pytest.raises(st.SignInError):
+            sign_in(store, clock, crypto.DeviceKeys.generate(), password="wrong password here", address="7.7.7.7")
+    with pytest.raises(st.SignInError):  # right, but this network's tries for today are used up
         sign_in(store, clock, crypto.DeviceKeys.generate(), address="7.7.7.7")
-    sign_in(store, clock, keys, address="1.2.3.4")  # the owner's own device; that clears the count
-    sign_in(store, clock, crypto.DeviceKeys.generate(), address="7.7.7.7")
+    failures = store._row("SELECT failures FROM accounts")[0]
+    clock.tick(24 * 3600)
+    assert sign_in(store, clock, crypto.DeviceKeys.generate(), address="7.7.7.7")  # not for ever
+    assert failures > st.PASSWORD_STOP and store._row("SELECT failures FROM accounts")[0] == 0
     assert store.account_name(account) == "hayat"
+
+
+def test_a_stranger_cannot_stop_the_password_on_the_owners_own_device(store, clock):
+    _, keys, _ = sign_up(store, clock)
+    store._db.execute("UPDATE accounts SET failures = ?", (st.PASSWORD_STOP,))
+    for n in range(st.STOPPED_TRIES_ALL + 1):
+        with pytest.raises(st.SignInError):
+            sign_in(store, clock, crypto.DeviceKeys.generate(), password="wrong password here", address=f"6.6.{n}.6")
+    with pytest.raises(st.SignInError):  # guessing from ever more networks doesn't help either
+        sign_in(store, clock, crypto.DeviceKeys.generate(), address="8.8.8.8")
+    sign_in(store, clock, keys, address="1.2.3.4")
+    sign_in(store, clock, crypto.DeviceKeys.generate(), address="8.8.8.8")
+
+
+def test_neighbours_behind_one_address_dont_lock_out_a_device_that_is_known(store, clock):
+    _, keys, _ = sign_up(store, clock)
+    for i in range(st.ADDRESS_LIMIT):
+        with pytest.raises(st.SignInError):
+            sign_in(store, clock, crypto.DeviceKeys.generate(), name=f"guess{i}", address="9.9.9.9")
+    with pytest.raises(st.LimitError):
+        sign_in(store, clock, crypto.DeviceKeys.generate(), address="9.9.9.9")
+    sign_in(store, clock, keys, address="9.9.9.9")
 
 
 def test_one_address_is_limited_across_accounts(store, clock):

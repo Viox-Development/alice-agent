@@ -113,3 +113,103 @@ def test_the_preview_names_where_each_sign_in_and_key_goes():
     assert out["logins"] == [{"name": "claude-a.json", "provider": "claude", "where": "cloud"},
                              {"name": "codex-b.json", "provider": "codex", "where": "devices"}]
     assert out["keys"] == ["GROQ_API_KEY"] and out["keys_left"] == ["OPENAI_API_KEY"]
+
+
+# Taking the notes back out of the cloud -------------------------------------------------------------------------------
+from alice.sync import items  # noqa: E402
+from tests.test_account_client import add  # noqa: E402
+from tests.test_account_client import sign_up as sign_up_client  # noqa: E402
+
+
+def synced(server, tmp_path, name="pc"):  # noqa: F811
+    """A PC and the server's copy (as alice/sync/server.py keeps it) after a few passes with the same two notes."""
+    c, secret, _ = sign_up_client(server, tmp_path)
+    side = "pc:" + c.keys.device_id[4:16]
+    io = items.ClientIO(c, "cloud")
+    pc = mem.MemorySync(tmp_path / name / "kasa", tmp_path / name / "sync", side)
+    pc.folder.mkdir(parents=True)
+    (pc.folder / "people").mkdir()
+    (pc.folder / "people" / "ada.md").write_text("Ada likes tea.\n", encoding="utf-8")
+    (pc.folder / "plan.md").write_text("Week plan\n", encoding="utf-8")
+    home = tmp_path / "accounts" / c.account
+    cloud = mem.MemorySync(home / "kasa", home / "sync", "cloud")
+    for _ in range(3):
+        pc.run(io, scope=c.account, signer=c.keys), cloud.run(io, scope=c.account)
+    assert (home / "kasa" / "people" / "ada.md").exists() and migration.cloud_notes(io.list()) == 2
+    return SimpleNamespace(client=c, secret=secret, side=side, io=io, pc=pc, home=home, cloud=cloud)
+
+
+def test_the_notes_leave_the_cloud_and_stay_on_the_pc(server, tmp_path):  # noqa: F811
+    s = synced(server, tmp_path)
+    (s.home / "kasa" / "beyin.py").write_text("the server's own engine", encoding="utf-8")
+    items.write(s.io, "login.keep", b"x")
+    assert migration.forget_memory(s.client, s.pc.home, s.side) == []
+    assert migration.cloud_notes(s.io.list()) == 0  # said at once, though the server deletes them with its next pass
+    assert migration.clear_memory(s.io, s.home) >= 2
+    assert list(s.io.list()) == ["login.keep"]
+    kept = [p.name for p in (s.home / "kasa").rglob("*")]
+    assert kept == ["beyin.py"] and not (s.home / "sync" / "memory-trash").exists()
+    assert (s.pc.folder / "people" / "ada.md").exists()
+    assert migration.clear_memory(s.io, s.home) == 0
+    # the server's sync runs on, and the PC's notes come through a later yes unharmed
+    account = s.client.account
+    mem.MemorySync(s.home / "kasa", s.home / "sync", "cloud").run(s.io, scope=account)
+    again = mem.MemorySync(s.pc.folder, s.pc.home, s.side)
+    for _ in range(3):
+        again.run(s.io, scope=account, signer=s.client.keys)
+        mem.MemorySync(s.home / "kasa", s.home / "sync", "cloud").run(s.io, scope=account)
+    assert (s.pc.folder / "plan.md").read_text(encoding="utf-8") == "Week plan\n"
+    assert (s.home / "kasa" / "plan.md").read_text(encoding="utf-8") == "Week plan\n"
+
+
+def test_a_clearing_that_was_cut_off_goes_on(server, tmp_path, monkeypatch):  # noqa: F811
+    s = synced(server, tmp_path)
+    migration.forget_memory(s.client, s.pc.home, s.side)
+    real, calls = items.remove, []
+
+    def cut(io, name, listing):
+        calls.append(name)
+        if len(calls) == 2:
+            raise OSError("cut off")
+        return real(io, name, listing)
+
+    monkeypatch.setattr(items, "remove", cut)
+    try:
+        migration.clear_memory(s.io, s.home)
+    except OSError:
+        pass
+    monkeypatch.setattr(items, "remove", real)
+    assert migration.FORGET in s.io.list()
+    migration.clear_memory(s.io, s.home)
+    assert [n for n in s.io.list() if n.startswith("mem.")] == []
+
+
+def test_the_notes_stay_while_another_pc_sends_its_own(server, tmp_path):  # noqa: F811
+    s = synced(server, tmp_path)
+    laptop = add(server, tmp_path, s.client, s.secret, "laptop", "pc")
+    io = items.ClientIO(laptop, "cloud")
+    second = mem.MemorySync(tmp_path / "laptop" / "kasa", tmp_path / "laptop" / "sync", "pc:" + laptop.keys.device_id[4:16])
+    second.folder.mkdir(parents=True)
+    (second.folder / "own.md").write_text("mine", encoding="utf-8")
+    for _ in range(2):
+        second.run(io, scope=laptop.account, signer=laptop.keys)
+    others = migration.forget_memory(s.client, s.pc.home, s.side)
+    assert others == [laptop.keys.device_id]
+    listing = s.io.list()
+    assert migration.FORGET not in listing and mem.MANIFEST + s.side not in listing and migration.cloud_notes(listing) > 0
+    assert migration.clear_memory(s.io, s.home) == 0
+
+
+def test_the_sync_gives_the_devices_their_keys_again_also_before_the_yes():
+    calls, now = [], {"t": 1000.0}
+    client = SimpleNamespace(keys=SimpleNamespace(device_id="d"), account=ACCOUNT, state="approved",
+                             log_state=lambda: SimpleNamespace(approved={}), share_keys=lambda: calls.append("keys") or 2)
+    job = pcsync.PcSync(client=lambda: client, clock=lambda: now["t"], running=lambda: [], memory=lambda: None,
+                        logins=lambda: None, upload=lambda c: False)
+    job.chats = SimpleNamespace(tick=lambda io, device, name: True)
+    out = job.run_once()
+    assert out["keys"] == 2 and out["memory"] == "waiting"
+    assert "keys" not in job.run_once()  # not with every pass
+    now["t"] += pcsync.MEMORY_EVERY
+    client.share_keys = lambda: 1 / 0
+    assert job.run_once()["keys"] == "error"  # the rest goes on

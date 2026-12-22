@@ -1,9 +1,13 @@
 package com.hayatexe.alice;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.PersistableBundle;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.View;
@@ -80,6 +84,33 @@ final class Views {
         t.setPadding(0, dp(18), 0, dp(4));
         col.addView(t);
         return t;
+    }
+
+    /** A question before something happens. No other app may lay a window over the yes. no: null when there is nothing to do. */
+    static void ask(Activity a, String title, String text, int yes, Runnable go, Runnable no) {
+        AlertDialog d = new AlertDialog.Builder(a).setTitle(title).setMessage(text)
+                .setPositiveButton(yes, (x, w) -> go.run())
+                .setNegativeButton(R.string.cancel, no == null ? null : (x, w) -> no.run())
+                .setOnCancelListener(no == null ? null : x -> no.run())
+                .show();
+        Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (b != null) b.setFilterTouchesWhenObscured(true);
+    }
+
+    /** A secret code to write down. Copied only with its button, marked so that the clipboard doesn't show it. */
+    void secret(String code) {
+        TextView t = big(code);
+        t.setTextIsSelectable(false);
+        t.setPadding(0, dp(18), 0, dp(12));
+        button(R.string.copy, false, x -> {
+            ClipboardManager cm = a.getSystemService(ClipboardManager.class);
+            if (cm == null) return;
+            ClipData c = ClipData.newPlainText(a.getString(R.string.recovery_title), code);
+            PersistableBundle p = new PersistableBundle();
+            p.putBoolean("android.content.extra.IS_SENSITIVE", true);  // ClipDescription.EXTRA_IS_SENSITIVE, from Android 13
+            c.getDescription().setExtras(p);
+            cm.setPrimaryClip(c);
+        });
     }
 
     /** Something to read off the screen: a code, a fingerprint. */

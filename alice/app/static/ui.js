@@ -395,7 +395,8 @@ function closeDialog() {
   onDialogClose = null;
   if (f) f();
 }
-$("#overlay").addEventListener("mousedown", (e) => { if (e.target.id === "overlay") closeDialog(); });
+// A window that waits for something elsewhere (a sign-in in the browser), or shows a code once, closes by its buttons only.
+$("#overlay").addEventListener("mousedown", (e) => { if (e.target.id === "overlay" && !$("#dialog").classList.contains("is-kept")) closeDialog(); });
 function dialogClose(d, label) {
   const row = el("div", "row");
   const b = el("button", "btn primary", label || _("Close"));

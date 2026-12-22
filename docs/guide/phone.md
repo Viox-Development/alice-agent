@@ -47,7 +47,7 @@ computer is off.
    there, or make an account; it is the same page. ALICE goes on by herself.
 2. Write down the recovery code she shows. If you lose every device, it is the only way back to what is in the account.
 3. Press **Choose** and tick what the cloud may use: one of your AI accounts or keys, and your notes if you like. The
-   server can read what you tick, because it has to answer without your computer. Nothing goes up unticked.
+   server can read what you tick, because it has to answer without your computer. Nothing it can read goes up unticked.
 4. Press **New cloud chat**. A line over the text box says that this chat is in the cloud. It goes on with the computer
    off, and it is on your phone too.
 5. For the phone, press **Show the code** next to **Add your phone**. In the app choose **Scan the code on my computer**,
@@ -60,7 +60,11 @@ With the account the phone also reaches your computer itself from anywhere, encr
 PC from my other devices** on the same page. A cloud chat has files and the web, but not your computer, and commands only
 if whoever runs the server allows them for your account.
 
-A new device always needs a yes from one you already use. Without one, the recovery code lets it in. Without either, you
+To take something back, press **Choose again** on that page and untick it. Notes that went up before stay on the server
+until you tick **Delete the notes that are in the cloud** there. Your computer keeps its own.
+
+A new device always needs a yes from one you already use. If it wasn't scanned in, both screens then show the account's
+fingerprint: check that it is the same. Without a device at hand, the recovery code lets it in. Without either, you
 can empty the account and start over after a week. **Delete the account** on the same page deletes everything in it.
 
 **Your own relay.** Without an account, a small program on your own free Cloudflare account can pass the messages on. You

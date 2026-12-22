@@ -48,6 +48,9 @@ final class AccountHome {
     private static final String PREFS = "alice_account";
     private static final String KEY_ALIAS = "alice-account-device-keys";
     private static final int GCM_TAG_BITS = 128;
+    /** One saved session per server, "session " + its address: signed out, it still holds the server's keys, the account's
+     *  device list and vault keys as this phone last saw them, so nobody can slip others in at the next sign-in. */
+    private static final String SESSION = "session ";
 
     private static AccountClient client;
     private static Tunnel tunnel;
@@ -76,15 +79,27 @@ final class AccountHome {
         if (url.isEmpty()) throw new AccountError("No ALICE account on this phone.");
         if (client != null && client.url.equals(AccountCrypto.checkUrl(url))) return client;
         tunnel = null;
-        client = new AccountClient(url, keys(c), "phone", deviceName(), new PrefsStore(c), null);
+        url = AccountCrypto.checkUrl(url);
+        String old = sp(c).getString("session", "");  // from before each server had its own
+        if (!old.isEmpty()) {
+            SharedPreferences.Editor e = sp(c).edit().remove("session");
+            try {
+                e.putString(SESSION + new JSONObject(old).getString("url"), old);
+            } catch (JSONException ignored) {
+                // damaged: nothing to keep
+            }
+            e.apply();
+        }
+        client = new AccountClient(url, keys(c), "phone", deviceName(), new PrefsStore(c, url), null);
         return client;
     }
 
-    /** A new account client for a server being signed in to (Setup), with this phone's keys. Saved only on success. */
+    /** The account client for a server being signed in to, with this phone's keys. What the phone knows of another server
+     *  (its keys, the account's device list) stays kept with that one. */
     static synchronized AccountClient start(Context c, String url) throws AccountError {
         String checked = AccountCrypto.checkUrl(url);
         if (!checked.equals(server(c))) {
-            sp(c).edit().putString("server", checked).remove("pc").remove("session").apply();
+            sp(c).edit().putString("server", checked).remove("pc").apply();
             client = null;
             tunnel = null;
         }
@@ -146,7 +161,7 @@ final class AccountHome {
     }
 
     /** Sign out on the server and forget the account here, with the chats the phone kept (PhoneUi.forgetPageData).
-     *  The device keys stay: signing in again reuses them. */
+     *  The device keys stay, and what the phone knows of the server and the account (SESSION): signing in again reuses them. */
     static void signOut(Context c) {
         AccountClient a;
         synchronized (AccountHome.class) {
@@ -162,6 +177,14 @@ final class AccountHome {
         PhoneUi.forgetPageData();
     }
 
+    /** This phone was removed from the account, and its old keys never work again: make new ones. It signs in as a new
+     *  device, which another one has to let in. */
+    static synchronized void newKeys(Context c) {
+        sp(c).edit().remove("keys").apply();
+        client = null;
+        tunnel = null;
+    }
+
     static String deviceName() {
         String m = Build.MODEL == null ? "" : Build.MODEL.trim();
         String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
@@ -172,12 +195,16 @@ final class AccountHome {
     /* ---------------------------------------------------------------- the session between runs */
     private static final class PrefsStore implements AccountClient.Store {
         private final Context c;
+        private final String name;
 
-        PrefsStore(Context c) { this.c = c.getApplicationContext(); }
+        PrefsStore(Context c, String url) {
+            this.c = c.getApplicationContext();
+            this.name = SESSION + url;
+        }
 
         @Override
         public JSONObject load() {
-            String s = sp(c).getString("session", "");
+            String s = sp(c).getString(name, "");
             if (s.isEmpty()) return null;
             try {
                 return new JSONObject(s);
@@ -189,7 +216,7 @@ final class AccountHome {
         @Override
         public void save(JSONObject session) {
             // The tokens in it are already sealed to this phone's own key (AccountClient).
-            sp(c).edit().putString("session", session.toString()).apply();
+            sp(c).edit().putString(name, session.toString()).apply();
         }
     }
 
@@ -203,7 +230,7 @@ final class AccountHome {
                 return AccountCrypto.DeviceKeys.fromBytes(raw);
             } catch (GeneralSecurityException | IllegalArgumentException | AccountError e) {
                 // Restored from another phone, or the Keystore key is gone: start over as a new device.
-                sp(c).edit().remove("keys").remove("session").remove("pc").apply();
+                sp(c).edit().remove("keys").remove("pc").apply();
             } finally {
                 if (raw != null) Arrays.fill(raw, (byte) 0);
             }

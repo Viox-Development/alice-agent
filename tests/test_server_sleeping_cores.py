@@ -64,7 +64,7 @@ def test_an_account_that_runs_something_by_itself_keeps_its_core(tmp_path, what)
     home = cloud.add_account("busy", tmp_path)
     if what == "login":
         (home / "cliproxy" / "auths").mkdir(parents=True)
-        (home / "cliproxy" / "auths" / "codex-a@b.c.json").write_text("{}")
+        (home / "cliproxy" / "auths" / "codex-a@b.c.json").write_text(json.dumps({"type": "codex", "refresh_token": "r"}))
     elif what == "key":
         (home / ".env").write_text("# keys\nOPENAI_API_KEY=sk-1\n")
     elif what == "rules":

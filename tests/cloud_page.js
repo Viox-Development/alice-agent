@@ -31,6 +31,8 @@ class Node_ {
   fire(t, e = {}) { for (let n = this; n; n = n.parent) for (const f of n.listeners[t] || []) f({ type: t, target: this, preventDefault() {}, ...e }); }
   click() { if (!this.disabled) this.fire("click"); }
   matches() { return false; }
+  contains(n) { for (; n; n = n.parent) if (n === this) return true; return false; }
+  get lastChild() { return this.children[this.children.length - 1] || null; }
   focus() {}
   before(n) { const p = this.parent, i = p.children.indexOf(this); n.parent = p; p.children.splice(i, 0, n); }
   after(n) { const p = this.parent, i = p.children.indexOf(this); n.parent = p; p.children.splice(i + 1, 0, n); }
@@ -87,7 +89,7 @@ const read = (f) => fs.readFileSync(path.join(STATIC, f), "utf8");
 const ui = read("ui.js"), kit = read("settings.js");
 const part = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b));
 const run = (code, name) => vm.runInContext(code.replace(/^(const|let) /gm, "var "), ctx, { filename: name });
-run(part(ui, "let onDialogClose", '$("#overlay").addEventListener'), "ui.js");
+run(part(ui, "let onDialogClose", '$("#overlay").addEventListener') + ui.slice(ui.indexOf("function dialogClose("), ui.indexOf("\n}\n", ui.indexOf("function dialogClose(")) + 3), "ui.js");
 run(kit.slice(0, kit.indexOf("function sxNav(")), "settings.js");
 run(read("settings-cloud.js"), "settings-cloud.js");
 const flush = async () => { for (let i = 0; i < 60; i++) await null; };

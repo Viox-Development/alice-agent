@@ -34,7 +34,7 @@ from webauthn.helpers.structs import (
     ResidentKeyRequirement, UserVerificationRequirement,
 )
 
-from alice.account import api, crypto, store
+from alice.account import api, crypto, link, store
 
 ANDROID_PACKAGE = "com.hayatexe.alice"
 PREFIX = "/v1/passkeys"
@@ -149,10 +149,8 @@ class Passkeys:
             if len(self._requests) >= 8192 or sum(ip == address for _, ip in self._requests) >= REQUESTS_PER_MINUTE:
                 raise api._Fail(429, "Too many passkey requests. Try again later.")
             self._requests.append((now, address))
-        recent = self.store._row("SELECT COUNT(*) FROM signins WHERE address = ? AND ok = 0 AND at > ?",
-                                 (address, now - store.ADDRESS_WINDOW))[0]
-        if recent >= store.ADDRESS_LIMIT:
-            raise api._Fail(429, "Too many passkey requests. Try again later.")
+        # Nothing about failures: a passkey can't be guessed, and many people can share one address, so one of them
+        # must not be able to keep the others from signing in.
 
     def _begin(self, options: Any, binding: tuple) -> dict[str, Any]:
         now = self.api._clock()
@@ -216,6 +214,9 @@ class Passkeys:
             return {"rp_id": self.host, "passkeys": [
                 {"id": i, "created": c, "last_used": u, "transports": json.loads(t), "synced": bool(m)}
                 for i, c, u, t, m in rows]}
+        # Not without proof that it's the owner at this device: a passkey signs in from anywhere. An answer that comes
+        # within a challenge's life counts as fresh when its question was.
+        self.api.links.need_fresh(account, device, link.FRESH + (TTL if action == "/register/finish" else 0))
         if action == "/remove":
             with self.store._tx() as db:
                 self.store._approved(account, device.id)  # not revoked since the request came in

@@ -522,12 +522,23 @@ const accountAnswers = (qr) => ({
   invite_state: { ok: true, found: null },
   new_recovery: { ok: true, recovery_code: "7KQP-M2XW-94TD-RB6H-CVJ8-3FNY-A5ZE-KS1G" },
 });
-const ON = { upload: { ok: true, state: "on", memory: true, new_logins: "devices" } };
+const ON = { upload: (b) => ({ ok: true, state: "on", memory: true, new_logins: "devices", preview: b.preview ? { ...PREVIEW, memory: { ...PREVIEW.memory, in_cloud: 42 }, logins: PREVIEW.logins.map((x, i) => ({ ...x, where: i ? "devices" : "cloud" })) } : undefined }) };
+const PRINT = "5F2A-91C0-77D4-0B1E";
+const letIn = async (page) => {  // Approve, the two values from the other screen, Approve
+  await press("Approve")(page);
+  await page.evaluate(() => { const [code, print] = document.querySelectorAll("#dialog input"); code.value = "K7MP-3XQR"; print.value = "0C44-8E21-B7F0-6A19"; });
+  await press("Approve")(page);
+};
 const press = (words) => async (page) => {  // a button by its English words, in the page's language
   const ok = await page.evaluate((w) => { const t = _(w); const b = [...document.querySelectorAll("#dialog button, #setRows button")].filter((n) => n.offsetParent && n.textContent === t); if (b.length) b[0].click(); return b.length; }, words);
   if (!ok) throw new Error("no button: " + words);
 };
-// name: [what differs from accountAnswers, what is pressed on the page, true: shot over its whole length]
+// a PC that waits until its first "check", which says that it is in
+const justIn = () => {
+  let state = "pending";
+  return { "/api/account": () => ({ ...PC, state }), check: () => ({ ok: true, state: (state = "approved"), account_fingerprint: PRINT }) };
+};
+// name: [what differs from accountAnswers (or a function that makes it afresh), what is pressed on the page, true: shot over its whole length]
 const ACCOUNT_SCENES = {
   "signed-out": [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false } }, [], true],
   browser: [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false } }, [press("Continue with your account")]],
@@ -538,11 +549,18 @@ const ACCOUNT_SCENES = {
   "no-model": [{ "/api/account": { ...PC, recovery_unseen: true } }, [], true],
   choosing: [{}, [press("Choose")]],
   "getting-model": [ON, []],
+  "nothing-ticked": [{ upload: (b) => ({ ok: true, state: "ask", preview: b.preview ? { ...PREVIEW, memory: { on: false } } : undefined }) }, [press("Choose")]],
+  "take-back": [ON, [press("Choose again"), (page) => page.evaluate(() => { for (const i of document.querySelectorAll("#dialog .acct-tick input")) if (i.checked) i.click(); })]],
+  "memory-off": [ON, [(page) => page.evaluate(() => { const l = [...document.querySelectorAll("#setRows .sx-line")].find((n) => n.textContent.includes(_("What ALICE remembers about you"))); l.querySelector("button, input").click(); })]],
+  "old-server-in": [{ ...ON, about: { ok: true, old: true, info: {} } }, [], true],
+  "removal-unfinished": [{ ...ON, devices: { ...accountAnswers({}).devices, rotate: true } }, [], true],
   ready: [{ ...ON, "/api/cloud/state": { ok: true, model_ready: true, model: "claude:claude-sonnet" } }, [], true],
   "cloud-down": [{ ...ON, "/api/cloud/state": { ok: false, code: "unreachable", error: "" } }, []],
   invite: [ON, [press("Show the code")]],
   "let-in": [{ ...ON, invite_state: { ok: true, found: { name: "Pixel 8", kind: "phone" } } }, [press("Show the code"), (page) => page.waitForTimeout(1800)]],
   "approve-pc": [ON, [press("Approve")]],
+  "approved-there": [{ ...ON, approve: { ok: true, account_fingerprint: PRINT } }, [letIn]],
+  "approved-here": [justIn, [(page) => page.waitForTimeout(4600)]],
   recovery: [ON, [press("New recovery code"), press("Make a new one")]],
   "reset-asked": [{ ...ON, about: { ok: true, info: { ways: WAYS, usage: { bytes: 1900000, most_bytes: 50000000 }, limited: false, reset: { mine: false, at: 1798300000 }, fresh: true } } }, []],
   delete: [ON, [press("Delete")]],
@@ -581,9 +599,14 @@ async function accountShots() {
       const tag = `account-${lang}-${theme}`;
       await setTheme(page, theme);
       for (const [name, [differs, steps, whole]] of Object.entries(ACCOUNT_SCENES)) {
-        now = { ...accountAnswers(qr), ...differs };
+        now = { ...accountAnswers(qr), ...(typeof differs === "function" ? differs() : differs) };
         try {
-          await page.evaluate(async () => { SX_ACCOUNT.old = null; closeDialog(); await showSettings("account"); });
+          await page.evaluate(async () => {
+            SX_ACCOUNT.old = null;
+            closeDialog();
+            document.getElementById("toast").hidden = true;  // what the state before said
+            await showSettings("account");
+          });
           await page.waitForTimeout(250);
           for (const step of steps) { await step(page); await page.waitForTimeout(350); }
           if (await page.evaluate(() => { const r = document.getElementById("setRows"); return r.scrollWidth > r.clientWidth + 1; })) errors.push(`${tag} ${name}: the page is wider than its window`);
@@ -683,7 +706,7 @@ async function signInPage() {
             const bad = [];
             if (document.documentElement.scrollWidth > innerWidth) bad.push("wider than the screen");
             if (document.querySelectorAll("section:not([hidden])").length !== 1) bad.push("not one view");
-            for (const b of document.querySelectorAll("main button, main input, main a")) if (b.offsetParent && b.getBoundingClientRect().height < (b.closest(".ap-foot, .ap-links") || b.classList.contains("ap-link") ? 24 : 40)) bad.push(`small: ${b.id || b.textContent}`);
+            for (const b of document.querySelectorAll("main button, main input, main a")) if (b.offsetParent && b.getBoundingClientRect().height < 43.5) bad.push(`small: ${b.id || b.textContent}`);
             return bad;
           });
           if (wrong.length) errors.push(`${tag} ${name}: ${wrong.join(", ")}`);

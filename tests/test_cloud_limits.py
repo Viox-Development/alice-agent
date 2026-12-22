@@ -7,13 +7,14 @@ import base64
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from types import SimpleNamespace
 
 import pytest
 
 from alice import cloud, hosts
-from alice.account import cloud_chat, settings
+from alice.account import cloud_app, cloud_chat, settings
 from alice.config import alice_home, load_config
 from tests.test_cloud_app import (  # noqa: F401 (fixtures)
     PNG,
@@ -188,13 +189,15 @@ def test_only_so_many_cores_run_and_the_last_used_keep_theirs(tmp_path):
     assert any("middle: too many cores at once" in line for line in lines)
 
 
-def test_an_account_deleted_from_the_app_goes_with_its_folder_and_workspace(tmp_path):
+def test_an_account_deleted_from_the_app_goes_with_its_folder_and_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(cloud, "_has_workspaces", lambda: True)
     clock = SimpleNamespace(t=0.0)
     for account in ("alpha", "beta"):
         (cloud.add_account(account, tmp_path) / ".env").write_text("A_KEY=1\n")
     limited = hosts.limited_marker("alpha", tmp_path)
     limited.parent.mkdir()
     limited.touch()
+    cloud.wake(hosts.account_home("alpha", tmp_path))  # one that signed up by itself runs only when it is asked
     sup, procs, lines = _sup(tmp_path, idle=600.0, clock=lambda: clock.t)
     sup.sync()
     assert sup.running() == ["alpha", "beta"]
@@ -235,6 +238,115 @@ def test_the_core_of_a_deleted_account_ends_before_its_folder_goes(tmp_path):
     cloud.mark_removed("alpha", tmp_path)
     sup.sync()
     assert seen == [True]
+
+
+def _turn(home, state, created):
+    with sqlite3.connect(home / "cloud-chats.sqlite3") as db:
+        db.execute("CREATE TABLE IF NOT EXISTS turns (mid TEXT, sid TEXT, text TEXT, state TEXT, created REAL)")
+        db.execute("DELETE FROM turns")
+        db.execute("INSERT INTO turns VALUES ('m', 's', 't', ?, ?)", (state, created))
+    db.close()
+
+
+def test_a_core_that_is_answering_is_not_ended_for_another_or_for_being_idle(tmp_path):
+    now = [1_900_000_000.0]
+    _used(tmp_path, "one", now[0])
+    sup, procs, _ = _sup(tmp_path, idle=600.0, most=1, wall=lambda: now[0])
+    sup.sync()
+    _turn(hosts.account_home("one", tmp_path), "running", now[0])
+    now[0] += 5
+    _used(tmp_path, "two", now[0])
+    sup.sync()
+    assert sup.running() == ["one"] and not procs["one"][0].terminated
+    now[0] += 1000  # nobody asked for a while, and it still works
+    sup.sync()
+    assert sup.running() == ["one"]
+    _turn(hosts.account_home("one", tmp_path), "done", now[0])
+    _used(tmp_path, "two", now[0])
+    sup.sync()
+    sup.sync()
+    assert sup.running() == ["two"]
+    _turn(hosts.account_home("two", tmp_path), "running", now[0])
+    now[0] += cloud.MAX_TURN + 1  # a turn that never ends doesn't keep it for ever
+    sup.sync()
+    assert sup.running() == []
+
+
+def test_what_a_stranger_uploads_doesnt_keep_a_core_running(tmp_path):
+    home = cloud.add_account("someone", tmp_path)
+    auths = home / "cliproxy" / "auths"
+    auths.mkdir(parents=True)
+    for junk in ("{}", "[]", "not json", '{"type": "claude"}', '{"type": "", "refresh_token": "x"}', "[" * 100_000):
+        (auths / "junk.json").write_text(junk)
+        assert not cloud.runs_by_itself(home), junk[:40]
+    for junk in ("# only words", "NOTHING=", 'EMPTY=""', "no value here"):
+        (home / ".env").write_text(junk + "\n")
+        assert not cloud.runs_by_itself(home), junk
+    (auths / "real.json").write_text('{"type": "claude", "refresh_token": "x"}')  # anyone can write one that looks right
+    assert cloud.runs_by_itself(home)
+    sup, _, _ = _sup(tmp_path, idle=600.0)
+    assert sup._needed("someone")
+    marker = hosts.limited_marker("someone", tmp_path)
+    marker.parent.mkdir()
+    marker.touch()
+    assert not sup._needed("someone")
+    cloud.wake(home)
+    assert sup._needed("someone")
+
+
+def test_an_account_that_starts_over_is_closed_until_its_data_is_gone(tmp_path):
+    clock = SimpleNamespace(t=0.0)
+    home = cloud.add_account("alpha", tmp_path)
+    (home / "secret").write_text("x")
+    (home / ".env").write_text("A_KEY=1\n")
+    limited = hosts.limited_marker("alpha", tmp_path)
+    limited.parent.mkdir()
+    limited.touch()
+    cloud.wake(home)
+    sup, procs, _ = _sup(tmp_path, idle=600.0, clock=lambda: clock.t)
+    sup.sync()
+    assert not cloud.empty_account("alpha", tmp_path, wait=0)  # asked for; `alice server run` does it
+    assert hosts.is_closed("alpha", tmp_path) and hosts.accounts(tmp_path) == [] and sup._someone_waits()
+    with pytest.raises(OSError):
+        cloud_app.account_home(tmp_path, "alpha")
+    gone = []
+    seen = []
+    real = sup.finish_removals
+    sup.finish_removals = lambda *a: (seen.append(procs["alpha"][0].terminated), real(gone.append))
+    sup.sync()
+    assert seen == [True] and gone == ["alpha"] and not home.exists() and limited.exists()
+    assert cloud.empty_account("alpha", tmp_path, wait=0) and hosts.is_closed("alpha", tmp_path)
+    sup.sync()
+    assert gone == ["alpha"] and cloud.emptied_accounts(tmp_path) == ["alpha"] and not sup._someone_waits()
+    cloud.reopen_account("alpha", tmp_path)
+    assert hosts.accounts(tmp_path) == ["alpha"] and list(home.iterdir()) == [] and hosts.is_limited("alpha", tmp_path)
+
+
+def test_a_folder_that_comes_back_after_the_account_was_deleted_goes_again(tmp_path):
+    cloud.add_account("alpha", tmp_path)
+    cloud.mark_removed("alpha", tmp_path)
+    sup, _, _ = _sup(tmp_path, idle=600.0)
+    sup.finish_removals(lambda a: None)
+    cloud.add_account("alpha", tmp_path)  # another process was still writing
+    sup.finish_removals(lambda a: None)
+    assert not hosts.account_home("alpha", tmp_path).exists()
+
+
+def test_closing_an_account_waits_for_the_sync_that_is_writing(tmp_path, monkeypatch):
+    cloud.add_account("alpha", tmp_path)
+    lock = hosts.account_lock("alpha")
+    lock.acquire()
+    t = threading.Thread(target=cloud.mark_removed, args=("alpha", tmp_path))
+    t.start()
+    t.join(0.3)
+    assert t.is_alive() and not hosts.is_closed("alpha", tmp_path)
+    lock.release()
+    t.join(5)
+    assert hosts.is_closed("alpha", tmp_path)
+    cloud.add_account("beta", tmp_path)
+    monkeypatch.setattr(cloud, "CLOSE_WAIT", 0.05)
+    with hosts.account_lock("beta"):  # starting over never goes on beside one: what it writes would stay
+        assert not cloud.empty_account("beta", tmp_path, wait=0) and not hosts.is_closed("beta", tmp_path)
 
 
 def test_folder_size_follows_no_links(tmp_path):

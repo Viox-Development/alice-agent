@@ -19,10 +19,10 @@ You need Ubuntu 24.04 on a machine you reach over ssh with passwordless sudo. An
 enough. Point a domain name at it; without a domain, `<ip with dashes>.sslip.io` works too, but Google sign-in and codes
 by e-mail need a name of your own.
 
-From a Windows PC with the ALICE repository:
+From a Windows PC with the ALICE repository (`git pull` first: the script that runs is the one in your folder):
 
 ```powershell
-scripts/deploy_oracle.ps1 -Server my-server -PublicHost alice.example.com
+powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 -Server my-server -PublicHost alice.example.com
 ```
 
 On the server itself:
@@ -35,6 +35,11 @@ The script installs everything, gets a certificate, starts the services and make
 `/var/log/alice-deploy-*.log`. `--email` (`-Email`) sets the contact for Let's Encrypt, `--max-accounts` (`-MaxAccounts`)
 how many accounts the server takes.
 
+The firewall: where nothing guards the machine yet, the script installs ufw and lets in ssh (on the port it really listens
+on), 80 and 443. Oracle's images come with rules of their own that their boot disk needs, and
+[Oracle says](https://docs.oracle.com/iaas/Content/Compute/known-issues.htm) not to switch ufw on there; the script then
+leaves the rules alone, and you open 80 and 443 in `/etc/iptables/rules.v4` and in the cloud's security list.
+
 Then check it: `curl https://alice.example.com/v1/server`
 
 ### Changing the address
@@ -45,9 +50,26 @@ stop working.
 ## Update
 
 Run the same script again without options. It takes `main`; `-Ref` (`--ref`) takes a branch or tag. It is safe to run at
-any time: it first makes a backup and checks that it opens, and without one it stops with the old version still running.
-Packages are exactly those of `uv.lock`. When a new version changes the account database, a copy of the old one stays
-beside it for 14 days (`server/accounts.sqlite3.v<old>.bak`).
+any time, and a failure never takes the running server with it:
+
+1. It makes a backup and checks that it opens, before anything on the machine changes. Without one the update stops.
+2. It makes the new version ready beside the running one, in `/opt/alice-releases/<commit>`. Packages are exactly those of
+   `uv.lock`, by hash.
+3. It stops the services, copies the account database, points `/opt/alice` to the new version and starts them again. That
+   takes some seconds.
+4. It asks the new version whether it is well. If not, the version before it comes back with its settings and its account
+   database, and the script says so and ends with an error. What the failed version had written is kept for 14 days as
+   `server/accounts.sqlite3.failed-<time>`.
+
+A run that was cut off, by a restart for example, is put right by the next one. Until then the server runs, or starts with
+the machine.
+
+When a new version changes the tables of the account database, a copy from before stays beside it for 14 days
+(`server/accounts.sqlite3.v<old>.bak`). Like the backups, that copy still holds accounts that were deleted in the meantime.
+
+To go back by hand to the version before (its folder is in `/opt/alice-releases/.previous`), deploy its commit:
+`sudo bash scripts/deploy_oracle.sh --ref <commit>`. A version older than a change of the tables doesn't start on the new
+database; it needs the `.bak` copy, or a backup.
 
 The system's own security updates install themselves every day. If one needs a restart, the server restarts at 04:50. A
 command a cloud chat is running at that moment is cut off; everything else comes back by itself. To change the time, edit
@@ -57,14 +79,14 @@ the script, because it writes `/etc/apt/apt.conf.d/52alice-unattended-upgrades` 
 
 | What | Where |
 |---|---|
-| Code | `/opt/alice`, owned by root |
+| Code | `/opt/alice`, a link to the version in use in `/opt/alice-releases`, owned by root |
 | Data (`ALICE_HOME`) | `/var/lib/alice`: `server/accounts.sqlite3` and a folder per account in `accounts/<id>/` |
 | Settings | `/var/lib/alice/config.toml`, section `[server]` |
 | Keys | `/etc/alice/device.key`, `/etc/alice/backup.identity` |
 | Your secrets | `/etc/alice/mail.password`, `/etc/alice/google.secret`, when set up |
 | Services | `alice-api` (accounts, on 127.0.0.1:8445) and `alice-server` (one core per account) |
-| HTTPS | Caddy with Let's Encrypt, no admin port, bodies up to 5 MB; only ports 22, 80 and 443 are open |
-| Egress filter | `alice-egress.service`: the `alice` user can't reach private networks or the cloud's metadata service; port 25 is closed |
+| HTTPS | Caddy with Let's Encrypt, no admin port, uploads up to 5 MB and 3 minutes |
+| Egress filter | `alice-egress.service`: the `alice` user can't reach private networks or the cloud's metadata service; port 25 is closed. Without it `alice-api` and `alice-server` don't start |
 | Logs | `journalctl -u alice-api -u alice-server -u caddy` |
 
 ### What each service may see
@@ -79,9 +101,9 @@ What this doesn't do: the cores of different accounts are one Unix user, so a co
 another account's folder. A core runs only ALICE's own code; what a chat runs is in the account's container, as another
 user. A user of its own for each account is the next step ([ACCOUNT-SECURITY.md](ACCOUNT-SECURITY.md), Not there yet).
 
-Memory: `alice.slice` gets what the workspaces and 1 GB for the system leave of the machine, and the cores 768 MB less
-than that, so they can't push the account API out. The deploy works the numbers out from the machine and prints them.
-A core that runs out of memory ends alone and is started again.
+Memory: `alice.slice` gets what the workspaces and 1 GB for the system leave of the machine. Of that the account API has
+1 GB for itself and the cores share the rest, so neither can push the other out. The deploy works the numbers out from the
+machine and prints them. A core, or the API, that runs out of memory ends alone and is started again.
 
 An account in which nothing runs by itself (no sign-in, key, rule, task or feed) has no core most of the time. The core
 starts when the phone asks and ends `core_idle_minutes` after the last request. `0` keeps every core running.
@@ -116,9 +138,10 @@ sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server lis
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server remove <id>
 ```
 
-Anyone can also delete their own account in ALICE. Deleting takes everything: devices, vaults, chats, memory, the workspace. It asks for the ID again; `--yes` skips that. If
-a part couldn't be removed, it prints the command that finishes the job. `accounts-removed/<id>` stays, so that nothing
-brings the account back.
+Anyone can also delete their own account in ALICE. Deleting takes everything: devices, vaults, chats, memory, the
+workspace. The command asks for the ID again; `--yes` skips that. If a part couldn't be removed, it prints the command
+that finishes the job. `accounts-removed/<id>` stays, so that nothing brings the account back. Backups keep a deleted
+account until they are 7 days old, the copies an update makes up to 14 days.
 
 ### Codes by e-mail
 
@@ -242,6 +265,11 @@ instructions. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` never sync.
 A PC that signs in sends only its chat list, which the server can't read. Memory, sign-ins and keys follow after the user
 ticked them under **What may ALICE in the cloud use?**; what isn't ticked never reaches the cloud vault. Plugins, hooks, MCP servers and unmarked keys never go.
 
+Unticking a sign-in or a key takes it out of the cloud vault. Unticked notes stay until the user also asks for their deletion
+(**Delete the notes that are in the cloud**): then the next pass deletes the account's notes, what the sync kept of
+replaced ones, and the memory items of the vault. The PC says so when another PC of the account still sends its notes; they
+stay as long as it does. Encrypted backups keep what they have until they expire.
+
 Problems show in the log as `sync for account ... failed`.
 
 ## Passkeys
@@ -283,27 +311,31 @@ the cloud use. The devices vaults stay closed: the server never had their keys.
 ## Backups
 
 `alice-backup.timer` runs `/usr/local/sbin/alice-backup` (`scripts/server/alice-backup`) every night at 04:30: a copy
-of `/var/lib/alice` (caches left out), compressed and encrypted with [age](https://age-encryption.org) to the key in
-`/etc/alice/backup.identity`, as `/var/backups/alice/alice-YYYY-MM-DD.tar.zst.age`. age authenticates what it encrypts, so
-a damaged or changed file doesn't open. The last 7 days are kept. Run one now with `sudo systemctl start alice-backup`.
+of `/var/lib/alice` (caches and the cores' logs left out), compressed and encrypted with
+[age](https://age-encryption.org) to the key in `/etc/alice/backup.identity`, as
+`/var/backups/alice/alice-YYYY-MM-DD.tar.zst.age`. A second one on the same day gets the time in its name. age
+authenticates what it encrypts, so a damaged or changed file doesn't open. The last 7 days are kept. Run one now with
+`sudo systemctl start alice-backup`.
 
-**Save the recovery kit once**, from your own PC, and keep the file off the server (a password manager, a USB stick):
+**Save the recovery kit once**, from your own PC, and keep the file off the server (a password manager, a USB stick). The
+same line works in PowerShell and in bash:
 
 ```bash
-ssh my-server sudo alice-backup kit > alice-server-kit.txt
+ssh my-server "sudo alice-backup kit" > alice-server-kit.txt
 ```
 
 It holds the two keys a restore on another machine needs: the backups' key, and the server's device key, which is not in
 the backups on purpose, so that a backup never carries the key to what is sealed in it. Without the kit a lost machine is
-lost with its backups. Whoever has the kit and a backup can read what the server can read.
+lost with its backups. Whoever has the kit and a backup can read what the server can read. The mail password and the
+Google secret are in neither: put them back by hand, or make new ones.
 
 * Every SQLite database (each account's `core.db`, `cloud-chats.sqlite3`, `standing-tasks.db`, the server's
   `accounts.sqlite3`, ...) is copied with SQLite's online backup, a consistent snapshot while the cores write; their
   `-wal`/`-shm`/`-journal` files are not in the archive.
-* Each new backup is restore-checked before it replaces anything: decrypted, unpacked into a temp folder, and every
-  database must pass `PRAGMA integrity_check`. A file that can't be unpacked is thrown away and the older backups
-  stay; a damaged database is reported (the unit fails) but the backup is kept. `sudo alice-backup verify [FILE]` runs
-  the same check on the newest backup (or FILE), and the deploy runs it at the end.
+* Each new backup is checked before it counts: decrypted, unpacked into a work folder, and every database must pass
+  `PRAGMA integrity_check`. A file that can't be unpacked is thrown away and the older backups stay. A damaged database is
+  reported (exit 3, and the unit fails), but the backup is kept. `sudo alice-backup verify [FILE]` runs the same check on
+  the newest backup (or FILE).
 
 Backups from before age (`.tar.zst.enc`, `/etc/alice/backup.key`) are deleted after the same 7 days.
 
@@ -327,8 +359,17 @@ user needs access to the folder).
 
 ### Restore
 
-On a new machine, run the deploy first, then bring the keys back with `sudo alice-backup load-kit alice-server-kit.txt`
-(the keys the deploy made are set aside) and delete the kit file there. On the same machine skip that. Then:
+On a new machine, run the deploy first. Then copy the kit and the backup there, bring the keys back (the ones the deploy
+made are set aside) and delete the kit file on the server:
+
+```bash
+scp alice-server-kit.txt alice-2026-12-17.tar.zst.age my-server:
+ssh my-server
+sudo alice-backup load-kit alice-server-kit.txt && rm alice-server-kit.txt
+sudo mv alice-2026-12-17.tar.zst.age /var/backups/alice/
+```
+
+On the same machine skip that. Then:
 
 ```bash
 F=/var/backups/alice/alice-2026-12-17.tar.zst.age           # the backup to restore
@@ -346,6 +387,11 @@ Never unpack over the current data: SQLite would replay a leftover `-wal` onto t
 people had stay signed in, except that one whose token was renewed after the backup has to sign in again. A device added
 or removed after the backup is missing from it, and a device that had already seen that change refuses the older device
 list (its protection against a server that is rolled back): such an account has to start over.
+
+**A restore brings back accounts that were deleted after the backup was made.** Delete them again: compare
+`alice server list` with the folder names in `/var/lib/alice.before-restore-*/accounts-removed/`, if you still have it, and
+run `alice server remove <id>` for each. Backups older than 7 days are gone, so a deleted account is out of all of them a
+week later (`keep_days` where you keep copies elsewhere).
 
 Once the server works again, delete `/var/lib/alice.before-restore-*`. The cloud workspaces (`/srv/alice-ws`) are not
 in the backups: chat folders are temporary by design.
