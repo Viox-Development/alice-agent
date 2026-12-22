@@ -701,37 +701,59 @@ class WindowApi:
         self.screen = screen
         self.height = BAR_H
         self.previous = 0  # Windows: the window the user was in last, the bar and ALICE's own drawings aside
+        self._down = False  # what opens is below the bar
+        self._soft: bool | None = None  # Windows: is the window see-through where the page draws nothing? None = not tried
         self._rects: list[Any] = []  # the shapes the page drew last, in a window of self.height
         self._back: threading.Timer | None = None  # brings the bar back when it stepped aside
 
-    def fit(self, height: Any, menu: Any = False) -> bool:
-        """Grow or shrink the window upwards to `height`: the bar stays where it is, the card (or the menu) opens above
-        it, no higher than the screen has room (the page scrolls then)."""
+    TASKBAR = 48  # px at the bottom of the screen that a menu does not open over
+
+    def side(self, height: Any) -> str:
+        """Where a menu or a card that makes the window `height` opens: above the bar, or below it when the bar was moved up so
+        far that it has more room there. Asked while only the bar is there."""
+        try:
+            need, y = int(height), int(getattr(self._window, "y", 0) or 0)
+        except (TypeError, ValueError):
+            return "up"
+        above, below = y + BAR_H, self.screen[1] - y - self.TASKBAR
+        if self.height == BAR_H:
+            self._down = y >= 0 and above < need and below > above
+        return "down" if self._down else "up"
+
+    def fit(self, height: Any, menu: Any = False) -> int:
+        """Grow or shrink the window to `height`, away from the bar, which stays where it is; no further than the screen has
+        room (the page scrolls then). Gives the height it has now, 0 = there is no window."""
         if self._window is None:
-            return False
+            return 0
         try:
             h = max(BAR_H, min(MENU_H if menu else MAX_H, int(height)))
         except (TypeError, ValueError):
-            return False
+            return self.height
         y = int(getattr(self._window, "y", 0) or 0)
-        bottom = y + self.height
-        if y >= 0:  # (below 0: a screen above the main one)
-            h = max(BAR_H, min(h, bottom))
+        if self._down:
+            h = max(BAR_H, min(h, (self.screen[1] - y - self.TASKBAR) // 4 * 4))  # (in fours, as live.js asks: whole pixels)
+        elif y >= 0:  # (below 0: a screen above the main one)
+            h = max(BAR_H, min(h, (y + self.height) // 4 * 4))
         if h == self.height:
-            return True
+            return h
         from webview.window import FixPoint  # type: ignore[import-not-found]
 
-        # In one step, with the bottom edge where it is: resized and moved one after the other, the bar jumped each time.
-        self._window.resize(WIDTH, h, FixPoint.SOUTH | FixPoint.WEST)
-        by, self.height = h - self.height, h
-        if self._rects:  # what was drawn keeps its distance to the bottom; the page sends the new shapes a moment later
+        # In one step, with the bar's edge where it is: resized and moved one after the other, the bar jumped each time.
+        self._window.resize(WIDTH, h, (FixPoint.NORTH if self._down else FixPoint.SOUTH) | FixPoint.WEST)
+        by, self.height = 0 if self._down else h - self.height, h
+        if self._rects:  # what was drawn keeps its distance to the bar; the page sends the new shapes a moment later
             self.shape([[x, y + by, w, tall, r] for x, y, w, tall, r in self._rects])
-        return True
+        return h
 
-    def shape(self, rects: Any) -> bool:
-        """Windows: cut the window to the shapes the page draws (live.js sends them once the window has its height)."""
+    def shape(self, rects: Any) -> Any:
+        """Windows: cut the window to the shapes the page draws (live.js sends them once the window has its height). "soft": the
+        window is see-through around them, so nothing has to be cut."""
         if self._window is None or sys.platform != "win32":
-            return False
+            return "soft" if self._window is not None and sys.platform == "darwin" else False
+        if self._soft is None:
+            self._soft = _see_through(self._window)
+        if self._soft:
+            return "soft"
         try:
             hwnd = int(self._window.native.Handle.ToInt64())
             scale = ctypes_dpi_scale(hwnd)
@@ -815,6 +837,73 @@ class WindowApi:
         if self._window is not None:
             self._window.destroy()
         return True
+
+
+def _see_through(window: Any) -> bool:
+    """Windows: let the desktop be seen where the page draws nothing, so the bar has smooth round corners and a shadow. A window
+    cut to shape (`_shape_windows`) has corners in steps, as a pixel is in it or not.
+
+    pywebview's own `transparent` can't do it for a window like this one. Windows blends a window by its transparency once blur
+    behind is asked for with nothing to blur, and plain black, as the form paints it, counts as nothing there. WebView2 leaves
+    out what the page does not draw. False: it did not work here, and the window is cut to shape."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        from System import Action  # type: ignore[import-not-found]
+        from System.Drawing import Color  # type: ignore[import-not-found]
+
+        form = window.native
+        hwnd = int(form.Handle.ToInt64())
+
+        class Blur(ctypes.Structure):
+            _fields_ = [("flags", wintypes.DWORD), ("on", wintypes.BOOL), ("region", wintypes.HANDLE), ("maximized", wintypes.BOOL)]
+
+        gdi, user, dwm = ctypes.windll.gdi32, ctypes.windll.user32, ctypes.windll.dwmapi  # type: ignore[attr-defined]
+        gdi.CreateRectRgn.restype = wintypes.HANDLE
+        none = gdi.CreateRectRgn(0, 0, -1, -1)
+        try:
+            if dwm.DwmEnableBlurBehindWindow(wintypes.HWND(hwnd), ctypes.byref(Blur(3, True, none, False))):
+                return False
+        finally:
+            gdi.DeleteObject(wintypes.HANDLE(none))
+
+        def on_its_thread() -> None:
+            form.BackColor = Color.Black
+            form.webview.DefaultBackgroundColor = Color.Transparent
+            form.Refresh()
+
+        form.Invoke(Action(on_its_thread))
+        user.SetWindowRgn(wintypes.HWND(hwnd), None, True)
+        time.sleep(0.15)  # it is drawn
+        if _black_corners(hwnd):  # a black square round the bar, or a black desktop: then a cut window looks the same
+            form.Invoke(Action(lambda: _opaque(form)))
+            return False
+        return True
+    except Exception:  # noqa: BLE001 - another pywebview, an old Windows
+        return False
+
+
+def _opaque(form: Any) -> None:
+    from System.Drawing import Color  # type: ignore[import-not-found]
+
+    form.BackColor = form.webview.DefaultBackgroundColor = Color.White
+
+
+def _black_corners(hwnd: int) -> bool:
+    """Windows: are the four corners of this window plain black on the screen?"""
+    import ctypes
+    from ctypes import wintypes
+
+    user, gdi = ctypes.windll.user32, ctypes.windll.gdi32  # type: ignore[attr-defined]
+    r = wintypes.RECT()
+    user.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+    user.GetDC.restype = wintypes.HDC
+    dc = user.GetDC(None)
+    try:
+        return all(gdi.GetPixel(wintypes.HDC(dc), x, y) == 0 for x in (r.left + 1, r.right - 2) for y in (r.top + 1, r.bottom - 2))
+    finally:
+        user.ReleaseDC(None, wintypes.HDC(dc))
 
 
 def ctypes_dpi_scale(hwnd: int) -> float:

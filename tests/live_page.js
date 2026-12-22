@@ -12,7 +12,9 @@ class Node_ {
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(" "); }
   set innerHTML(v) { this.textContent = String(v).split("<").map((p, i) => (i ? p.slice(p.indexOf(">") + 1) : p)).join(""); }  // the words
-  append(...n) { this.children.push(...n); }
+  append(...n) { this.children.push(...n); for (const c of n) c.parent = this; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); }
+  cloneNode() { const n = new Node_(this.tagName); n.hidden = this.hidden; n.text = this.textContent; return n; }
   replaceChildren(...n) { this.text = ""; this.children = n; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
@@ -20,6 +22,7 @@ class Node_ {
   click() { if (!this.disabled) this.fire("click"); }
   contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
   matches() { return false; }
+  getBoundingClientRect() { return { height: parseFloat(this.style.height) || 0 }; }
   focus() { doc.activeElement = this; }
   blur() { doc.activeElement = null; }
 }
@@ -53,7 +56,8 @@ async function wait(ms) {
 const state = { ok: true, sid: "alice-live", mode: "drive", busy: false, privacy_seen: true, one: true, one_key: true };
 const posts = [], asked = [];  // what the page sent; what it asked of its window
 let reply = (_path, _body) => ({ ok: true }), down = false;
-const windowApi = new Proxy({}, { get: (_t, k) => (...a) => { asked.push([k, ...a]); } });
+const windowSays = {};  // what its window answers
+const windowApi = new Proxy({}, { get: (_t, k) => (...a) => { asked.push([k, ...a]); return windowSays[k] ? windowSays[k](...a) : undefined; } });
 Object.assign(win, { pywebview: { api: windowApi } });
 const ctx = {
   document: doc, window: win, console, performance: { now: () => now }, location: { search: "?win=1" }, Blob, btoa, URLSearchParams,
