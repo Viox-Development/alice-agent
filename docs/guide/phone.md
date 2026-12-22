@@ -3,7 +3,7 @@
 Written from the "Akıllı saat ve telefon" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and
 checked against `alice/app/phone.py`, `android/app/src/main/java/com/hayatexe/alice/Updater.java`, `alice/app/call.py`, `alice/core/rules.py`,
 `.github/workflows/android.yml`, `alice/app/apk_cert.py`, the phone interface (`alice/app/static/m.html`, `m*.js` and
-`dm*.js`) and the Settings → Connections → Phone and devices page. The phone interface uses ALICE's interface
+`dm*.js`) and the Settings → Connections → Cloud and phone page. The phone interface uses ALICE's interface
 language (`[ui] language`, English or Turkish; before the first connection, the phone's own); the Android app's own
 texts (notifications, setup) follow the phone's language.
 
@@ -31,7 +31,7 @@ With watch data:
 
 ## ALICE on the phone (Android app)
 
-1. On the computer, open **Settings → Connections → Phone and devices** and turn on **ALICE on your phone** (or run
+1. On the computer, open **Settings → Connections → Cloud and phone** and turn on **ALICE on your phone** (or run
    `alice phone`; `[phone] enabled = true` starts it with ALICE, on port `[phone] port = 8765`). A QR code and an
    address appear, with **New key** under them. Without the small `qrcode` package the page offers **Install the QR
    code package**; until then type the address on the phone.

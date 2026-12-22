@@ -821,7 +821,7 @@ class MemorySync:
 
     # ------------------------------------------------------------------------------------------------- status
     def status(self) -> dict[str, Any]:
-        """For Settings → Connections → Phone and devices: the conflict files still in the folder (the user merges and
+        """For Settings → Connections → Cloud and phone: the conflict files still in the folder (the user merges and
         deletes them)."""
         open_ = []
         for dirpath, dirnames, filenames in os.walk(self.folder):  # never into links

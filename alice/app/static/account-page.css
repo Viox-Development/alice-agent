@@ -1,0 +1,61 @@
+/* The sign-in page the account server sends (account.html): one narrow column under a lamp that gets lighter with
+   every step. It stands alone, without the app's shell, so it brings the few theme tokens atelier.css builds on. */
+@font-face { font-family: "Geist"; src: url("/account/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("/account/SourceSerif4-latin.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("/account/SourceSerif4-latin-ext.woff2") format("woff2"); font-weight: 200 900; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F; }
+:root { color-scheme: light; --font-sans-serif: "Geist", system-ui, sans-serif; --font-serif: "Source Serif 4", Georgia, serif; }
+:root[data-mode="dark"] { color-scheme: dark; --cds-text-primary: rgba(255, 255, 255, .93); --cds-text-secondary: rgba(255, 255, 255, .62);
+  --cds-surface-1: #191919; --cds-surface-0: #0b0b0b; --cds-surface-popover: #303030; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; color: var(--at-text); background: var(--at-surface); font: var(--at-fs-body)/1.5 var(--at-font);
+  -webkit-text-size-adjust: 100%; }
+a, button, input, output { font: inherit; }
+:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; }
+
+.ap { display: flex; flex-direction: column; width: 100%; max-width: 25rem; min-height: 100vh; margin: 0 auto; padding: 7vh 20px 20px; }
+.ap > * { flex: none; }
+.ap > .at-display { text-align: center; font-size: 28px; text-wrap: balance; }
+.ap-lead, .ap-device { margin: var(--at-s-2) 0 0; text-align: center; color: var(--at-text-2); text-wrap: pretty; }
+.ap-device b { font-weight: 500; color: var(--at-text); overflow-wrap: anywhere; }
+.ap-say { margin: var(--at-s-4) 0 0; padding: 10px 14px; border-radius: var(--at-r-md); color: var(--at-red);
+  background: color-mix(in srgb, var(--at-red) 9%, transparent); }
+
+/* the lamp: ALICE's picture in a light that grows from a glow to full with --lit (0 to 1) */
+.ap-lamp { --lit: .15; position: relative; width: 64px; height: 64px; margin: 0 auto var(--at-s-5); }
+.ap-lamp > img { position: relative; display: block; width: 64px; height: 64px; border-radius: var(--at-r-full); }
+.ap-lamp::before { content: ""; position: absolute; inset: -88px; border-radius: var(--at-r-full); pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--at-tint-yellow) 62%, transparent), color-mix(in srgb, var(--at-tint-orange) 20%, transparent) 46%, transparent);
+  opacity: var(--lit); transform: scale(calc(.6 + .4 * var(--lit))); transition: opacity var(--at-slow) var(--at-ease), transform var(--at-slow) var(--at-ease); }
+
+section { margin-top: var(--at-s-6); }
+form { display: grid; }
+.ap-label { margin: var(--at-s-3) 2px 6px; font-size: var(--at-fs-small); color: var(--at-text-2); }
+form > .ap-label:first-child { margin-top: 0; }
+.ap .at-field { height: 44px; font-size: 16px; color: var(--at-text); }
+.ap-digits { text-align: center; letter-spacing: .35em; text-indent: .35em; font-variant-numeric: tabular-nums; }
+.ap-wide { display: flex; width: 100%; min-height: 44px; height: auto; padding-block: 8px; font-size: var(--at-fs-row); text-align: center; text-decoration: none; }
+form > .ap-wide { margin-top: var(--at-s-4); }
+#google { margin-bottom: var(--at-s-5); }
+.ap-or { display: flex; align-items: center; gap: var(--at-s-3); margin: var(--at-s-5) 0; font-size: var(--at-fs-small); color: var(--at-text-2); }
+.ap-or::before, .ap-or::after { content: ""; flex: 1; height: 1px; background: var(--at-line); }
+.ap-more, #v-new { display: grid; gap: var(--at-s-2); }
+.ap-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 var(--at-s-5); margin-top: var(--at-s-3); }
+.ap-link { min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--at-text-2); font-size: var(--at-fs-small);
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.ap-link:disabled { text-decoration: none; cursor: default; }
+#v-ways > .ap-link { display: block; margin: var(--at-s-3) auto 0; }
+.ap-facts { display: grid; gap: var(--at-s-3); margin: 0 0 var(--at-s-5); padding: 0; list-style: none; }
+.ap-facts > li { padding-inline-start: 18px; position: relative; }
+.ap-facts > li::before { content: ""; position: absolute; inset-inline-start: 2px; top: .58em; width: 6px; height: 6px; border-radius: var(--at-r-full); background: var(--at-tint-yellow); }
+.ap-center { text-align: center; }
+.ap-qr { width: 208px; height: 208px; margin: 0 auto var(--at-s-3); padding: 8px; border-radius: var(--at-r-lg); background: white; }
+.ap-qr > svg { display: block; width: 100%; height: 100%; fill: black; }
+#typed { overflow-wrap: anywhere; user-select: all; }
+.ap-code { display: block; margin-top: var(--at-s-2); font-size: 24px; letter-spacing: .08em; text-align: center; user-select: all; }
+.ap-foot { margin-top: auto !important; padding-top: var(--at-s-6); text-align: center; font-size: var(--at-fs-small); color: var(--at-text-2); }
+.ap-foot a { color: inherit; }
+.ap-notice { max-width: 40rem; margin: 0 auto; padding: 7vh 20px; }
+.ap-notice p { white-space: pre-line; }
+@media (max-height: 640px) { .ap { padding-top: 28px; } }
+@media (prefers-reduced-motion: reduce) { .ap-lamp::before { transition: none; } }

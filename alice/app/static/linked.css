@@ -1,0 +1,8 @@
+/* What the browser shows after signing in on the account server's page (server.py _account_linked): one line under
+   ALICE's picture. The page stands alone, without the app's shell. */
+:root { color-scheme: light; }
+:root[data-mode="dark"] { color-scheme: dark; --cds-text-primary: rgba(255, 255, 255, .93); --cds-text-secondary: rgba(255, 255, 255, .62); --cds-surface-1: #191919; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; color: var(--at-text); background: var(--at-surface); font: var(--at-fs-row)/1.5 var(--at-font); }
+main { padding: 0 20px 12vh; text-align: center; }
+img { border-radius: var(--at-r-full); box-shadow: 0 0 72px 12px color-mix(in srgb, var(--at-tint-yellow) 45%, transparent); }
+main > .at-display { margin: var(--at-s-6) 0 var(--at-s-2); }

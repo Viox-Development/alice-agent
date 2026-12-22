@@ -410,6 +410,7 @@ class Chats:
         self.subs: dict[queue.Queue, str] = {}
         self.active: tuple[str, str, CloudChat] | None = None  # (sid, client_message_id, chat) of the running turn
         self.stopped: set[str] = set()  # client_message_ids whose turn was stopped
+        self._look = False  # the settings changed while no message was waiting
         self._size = (0.0, 0)  # (when, bytes) of the account's folder
         self.db = sqlite3.connect(home / "cloud-chats.sqlite3", check_same_thread=False)
         freed = False
@@ -546,6 +547,9 @@ class Chats:
         if op == "new":
             return 200, {"ok": True, **self.status(sid), "sid": sid}
         if op == "state":
+            if self._settings_stamp() != self._settings_sig:
+                self._look = True  # a sign-in or key arrived: the worker reads it, so the next look says the truth
+                self.wake.set()
             return 200, self.status(sid)
         if op == "history":
             return 200, self.history(sid, bool(args.get("brief")))
@@ -785,9 +789,15 @@ class Chats:
                                       "ORDER BY rowid LIMIT 1").fetchone()
                 if row is None:
                     self.wake.clear()
-                    continue
-                with self.db:
-                    self.db.execute("UPDATE turns SET state = 'running' WHERE rowid = ?", (row[0],))
+                    look, self._look = self._look, False
+                    if not look:
+                        continue
+                else:
+                    with self.db:
+                        self.db.execute("UPDATE turns SET state = 'running' WHERE rowid = ?", (row[0],))
+            if row is None:
+                self.refresh_settings()
+                continue
             n, mid, sid, text, pictures, given = row
             try:
                 images = [str(i) for i in json.loads(pictures or "[]")]

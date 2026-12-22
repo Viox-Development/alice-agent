@@ -3,7 +3,7 @@ word, and a way back.
 
 A PC that signs in to an ALICE account keeps everything it has and keeps working as before. Its chats stay PC chats.
 What the account sync would send (alice/sync/pc.py: the memory notes, the provider sign-ins and the .env keys the user
-marks for the cloud) goes up only after Settings → Connections → Phone and devices showed the list (preview) and the
+marks for the cloud) goes up only after Settings → Connections → Cloud and phone showed the list (preview) and the
 user chose Upload (start). Until then the sync only writes the PC's chat list, which the phone needs to see this PC's
 chats and which only the account's devices can read.
 
@@ -68,11 +68,23 @@ def _write(home: Path, data: dict[str, Any]) -> None:
     mem._write_atomic(_path(home), json.dumps({"v": VERSION, **data}).encode("utf-8"), private=True)
 
 
-def start(home: Path, account: str, now: float | None = None) -> None:
-    """The user's yes: the next sync pass sends the memory and the sign-ins."""
+def start(home: Path, account: str, now: float | None = None, memory: bool = True, new_logins: str = "cloud") -> None:
+    """The user's yes: the next sync pass sends the sign-ins and, with memory, the notes. new_logins: the vault for a
+    sign-in the user hasn't decided about ("devices": the server can't read it)."""
     if not account:
         raise ValueError("not signed in")
-    _write(home, {"account": account, "at": time.time() if now is None else now})
+    if new_logins not in ("cloud", "devices"):
+        raise ValueError("bad place")
+    _write(home, {"account": account, "at": time.time() if now is None else now, "memory": memory is True,
+                  "new_logins": new_logins})
+
+
+def choices(home: Path, account: str) -> dict[str, Any]:
+    """What the user's yes covers: {"memory": bool, "new_logins": vault}. A yes from before there was a choice covered
+    both, with new sign-ins in the cloud vault."""
+    data = _read(home) if approved(home, account) else {}
+    return {"memory": data.get("memory") is not False, "new_logins": "devices" if data.get("new_logins") == "devices"
+            else "cloud"}
 
 
 def stop(home: Path, account: str, now: float | None = None) -> None:

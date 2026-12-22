@@ -1,7 +1,7 @@
 "use strict";
 /* ALICE — the account's cloud chats on the desktop (#1050 step 11).
 
-   A PC signed in to an ALICE account (Settings → Connections → Phone and devices) lists its cloud chats in Sessions
+   A PC signed in to an ALICE account (Settings → Connections → Cloud and phone) lists its cloud chats in Sessions
    beside its own, marked with a cloud, and opens, writes to and stops them here. A cloud chat runs on the account's
    server, not on this PC: it goes on with the PC off, and the phone sees the same chat.
 
@@ -13,7 +13,7 @@
    - history, state, send and stop go to /api/cloud/...; the PC's folder, model, mode and commands don't apply to it.
    Opening any of the PC's chats (or a new one) leaves the cloud chat (leaveCloud). */
 
-const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0 };
+const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true };
 const CLOUD_IMAGE = 700 * 1024;  // bytes of one picture the cloud takes (alice/account/cloud_app.py MAX_IMAGE)
 const CLOUD_IMAGES = 4;  // pictures with one message (MAX_IMAGES)
 const CLOUD_LIST_EVERY = 20000;  // ms between two reads of the cloud's chat list, unless a turn just ended
@@ -23,6 +23,7 @@ const CLOUD_NOT_SHOWN = ["main", "version", "update", "update_mode", "user", "te
 function isCloud() { return !!CLOUD.sid; }
 function cloudStatus(s) {
   const out = { ...(s || {}) };
+  if ("model_ready" in out && out.model_ready !== CLOUD.model) { CLOUD.model = !!out.model_ready; drawCloudLine(); }
   for (const k of CLOUD_NOT_SHOWN) delete out[k];
   delete out.type;
   return out;
@@ -44,7 +45,7 @@ function refreshCloudSessions(force) {
   CLOUD.listing = (async () => {
     const acc = await api("/api/cloud/status");
     const on = !!(acc && acc.signed_in);
-    if (on !== CLOUD.on) { CLOUD.on = on; drawCloudButton(); }
+    if (acc && "signed_in" in acc && acc.state !== CLOUD.state) { CLOUD.on = on; CLOUD.state = acc.state || ""; drawCloudRow(); }
     const rows = on ? await api("/api/cloud/sessions") : [];
     const next = Array.isArray(rows) ? rows : CLOUD.rows;
     if (JSON.stringify(next) === JSON.stringify(CLOUD.rows)) return;
@@ -55,23 +56,66 @@ function refreshCloudSessions(force) {
   return CLOUD.listing;
 }
 
-// Sessions' header gets a second button beside New chat: New cloud chat, while this PC is signed in to an account.
+// Sessions' header gets a second button beside New chat, New cloud chat. It is there without an account too: then it
+// opens the page that says what the cloud is and signs in (newCloudChat).
 function drawCloudButton() {
-  let b = $("#newCloudChat");
-  if (!b) {
-    const plus = $("#newChat");
-    if (!plus) return;
-    b = plus.cloneNode(true);
-    b.id = "newCloudChat";
-    b.removeAttribute("aria-keyshortcuts");
-    b.removeAttribute("data-i18n-attr");
-    b.title = _("New cloud chat: runs on your ALICE account, even with this PC off");
-    b.setAttribute("aria-label", _("New cloud chat"));
-    setCdsIcon(b.querySelector('[data-cds="Icon"]'), "cloud");
-    b.addEventListener("click", newCloudChat);
-    plus.before(b);
+  const plus = $("#newChat");
+  if (!plus || $("#newCloudChat")) return;
+  const b = plus.cloneNode(true);
+  b.id = "newCloudChat";
+  b.removeAttribute("aria-keyshortcuts");
+  b.removeAttribute("data-i18n-attr");
+  b.title = _("New cloud chat: runs on your ALICE account, even with this PC off");
+  b.setAttribute("aria-label", _("New cloud chat"));
+  setCdsIcon(b.querySelector('[data-cds="Icon"]'), "cloud");
+  b.addEventListener("click", newCloudChat);
+  plus.before(b);
+}
+// The sidebar's last row, Cloud: the way in, with where it stands beside it. It opens Settings → Cloud and phone.
+function drawCloudRow() {
+  let a = $("#cloudRow");
+  if (!a) {
+    const from = $("#rail [data-sec=projects]");
+    if (!from) return;
+    const li = from.closest("li").cloneNode(true);
+    a = li.querySelector("a");
+    a.id = "cloudRow";
+    a.removeAttribute("data-sec");
+    a.classList.remove("rbtn", "on");
+    a.removeAttribute("aria-current");
+    li.querySelectorAll("[data-part=new-dot]").forEach((x) => x.remove());
+    setCdsIcon(a.querySelector('[data-cds="Icon"]'), "cloud");
+    const name = a.querySelector("[data-i18n]");
+    name.removeAttribute("data-i18n");
+    name.textContent = _("Cloud");
+    a.appendChild(el("span", "d-cloud-state"));
+    const open = () => showSettings("account");
+    a.addEventListener("click", open);
+    a.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    from.closest("li").after(li);
   }
-  b.hidden = !CLOUD.on;
+  a.querySelector(".d-cloud-state").textContent = CLOUD.state === "approved" ? "" : CLOUD.state === "pending" ? _("waiting") : _("sign in");
+}
+// Over the composer while a cloud chat is open: where this chat runs, and what it still needs.
+function drawCloudLine() {
+  let l = $("#cloudLine");
+  if (!CLOUD.sid) { if (l) l.remove(); return; }
+  if (!l) {
+    l = el("div", "d-cloud-line");
+    l.id = "cloudLine";
+    l.setAttribute("role", "status");
+    $("#composer").before(l);
+  }
+  const icon = el("span", "d-cloud-line-i");
+  setCdsIcon(icon, "cloud");
+  l.classList.toggle("is-warn", !CLOUD.model);
+  l.replaceChildren(icon, el("span", "", CLOUD.model ? _("In the cloud: this chat goes on with your PC off, and is on your phone too.") : _("ALICE in the cloud has no model yet, so it can't answer.")));
+  if (!CLOUD.model) {
+    const b = el("button", "d-cloud-line-b", _("Choose one"));
+    b.type = "button";
+    b.addEventListener("click", () => showSettings("account"));
+    l.appendChild(b);
+  }
 }
 function cloudMenu(anchor, s) {
   openMenu(anchor, (m) => {
@@ -96,6 +140,7 @@ async function openCloud(id) {
   closeSideOnMobile();
 }
 async function newCloudChat() {
+  if (!CLOUD.on) { await refreshCloudSessions(true); if (!CLOUD.on) return showSettings("account"); }
   if (S.proj) closeProject();
   markSection("chat");
   const r = await api("/api/cloud/new", { detached: true });
@@ -108,6 +153,7 @@ function enterCloud(sid, history, state) {
   leaveCloud();
   CLOUD.sid = sid;
   app.classList.add("cloud-chat");
+  drawCloudLine();
   if (typeof dFitComposer === "function") dFitComposer();  // the PC's folder / model / mode pills go (duet.css)
   renderHistory(history || []);
   applyStatus(cloudStatus(state));
@@ -121,6 +167,7 @@ function leaveCloud() {
   clearTimeout(CLOUD.retry);
   if (CLOUD.es) { CLOUD.es.close(); CLOUD.es = null; }
   app.classList.remove("cloud-chat");
+  drawCloudLine();
   if (typeof dFitComposer === "function") dFitComposer();
   drawChatTitle();  // the composer's placeholder goes back to the PC's
 }
@@ -215,3 +262,9 @@ async function cloudSubmit(text, images, files) {
   return true;
 }
 function cloudStop() { api("/api/cloud/stop", { sid: CLOUD.sid }); }
+drawCloudButton();
+drawCloudRow();
+if (sessionStorage.getItem("acctContinue")) {  // the setup changed the language and loaded the page again on the way to the account
+  sessionStorage.removeItem("acctContinue");
+  acctContinue();
+}

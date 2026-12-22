@@ -424,6 +424,15 @@ body { color: var(--d-text); }
 /* a cloud chat (cloud.js) runs on the account: this PC's working folder, model, thinking and permission mode don't
    apply to it, and their pills ran over the longer cloud placeholder */
 #composer .d-pills:is(#app.cloud-chat *) { display: none; }
+/* where a cloud chat runs, on the line over its composer; the yellow dot colour when it still needs a model */
+.d-cloud-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px 8px; color: var(--d-text-2); font-size: 13px; line-height: 1.4; }
+.d-cloud-line-i { flex: none; display: inline-flex; }
+.d-cloud-line-i svg { width: 16px; height: 16px; }
+.d-cloud-line.is-warn .d-cloud-line-i { color: var(--at-yellow); }
+.d-cloud-line-b { flex: none; min-height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--at-ghost); color: var(--d-text); font: inherit; cursor: pointer; }
+.d-cloud-line-b:hover { background: var(--d-ghost-hover); }
+/* the sidebar's Cloud row: where it stands, quietly at the end of the line */
+.d-cloud-state { flex: none; padding-inline-end: 8px; color: var(--d-text-2); font-size: 12px; }
 @media (max-width: 900px) { #composer .d-pill .d-pill-text { display: none; } }
 /* stacked (duet.js dTrailWidth, too narrow for one line): the text keeps the whole line, the + and the buttons go on
    the line under it; the buttons give up their names before they run past the box */

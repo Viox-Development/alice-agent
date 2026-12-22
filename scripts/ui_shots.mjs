@@ -479,7 +479,7 @@ async function desktopCloud() {
   await ctx.close();
 }
 
-// Settings → Phone and devices for a PC signed in to an account whose data hasn't gone up yet (#1050 step 13): what
+// Settings → Cloud and phone for a PC signed in to an account whose data hasn't gone up yet (#1050 step 13): what
 // Upload would send and what stays. The shots server has no account, so the page's account answers are made up here,
 // for this picture only; then the first run's last step, which offers the account.
 async function desktopAccountUpload() {

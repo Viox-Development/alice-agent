@@ -101,7 +101,7 @@ The first-run wizard and Manage features, which install voice, computer control,
 | Docs | [README.md#first-run](../README.md#first-run), [guide/desktop-app.md#getting-started](guide/desktop-app.md#getting-started) |
 | Code | [`alice/features.py`](../alice/features.py), [`alice/app/features_panel.py`](../alice/app/features_panel.py), [`alice/app/setup_panel.py`](../alice/app/setup_panel.py) |
 | Commands | `alice init` |
-| Settings | Connections → Phone and devices |
+| Settings | Connections → Cloud and phone |
 
 ### Terminal
 
@@ -375,7 +375,7 @@ The Android app and phone interface: chat, notifications, calls and remote contr
 | Code | [`alice/app/phone.py`](../alice/app/phone.py), [`alice/app/relay.py`](../alice/app/relay.py), [`android/`](../android/), [`relay/`](../relay/) |
 | Config | [`[phone]`](reference/config.md#phone) |
 | Commands | `alice phone`, `alice relay` |
-| Settings | Connections → Phone and devices |
+| Settings | Connections → Cloud and phone |
 | Install | `pip install "alice-harness[home]"` (or pick it in the setup wizard) |
 
 ### Smartwatch
@@ -492,4 +492,4 @@ A headless server that keeps every account's cloud chats, the ALICE account and 
 | Docs | [SERVER.md](SERVER.md) |
 | Code | [`alice/cloud.py`](../alice/cloud.py), [`alice/workspace.py`](../alice/workspace.py), [`alice/account/`](../alice/account/), [`alice/sync/`](../alice/sync/) |
 | Commands | `alice server` |
-| Settings | Connections → Phone and devices |
+| Settings | Connections → Cloud and phone |

@@ -1,7 +1,7 @@
 """The Settings window's new order (#1154, items of #1158): every setting on the one page it belongs to.
 
 ALICE: General, Models, Voice, Permissions and safety, KAIROS, Tools, Shortcuts. Automations: Rules and tasks,
-Notifications. Connections: Services, Model keys and accounts, Phone and devices. System: Health, Core, Usage, Activity.
+Notifications. Connections: Services, Model keys and accounts, Cloud and phone. System: Health, Core, Usage, Activity.
 Notes are on the Memory page and Setup is gone, each of its parts on the page it belongs to."""
 
 import re
@@ -41,7 +41,7 @@ def test_the_window_lists_the_new_order():
         ("ALICE", [("general", "General"), ("models", "Models"), ("voice", "Voice"), ("permissions", "Permissions and safety"),
                    ("computer", "Computer control"), ("kairos", "KAIROS"), ("tools", "Tools"), ("keys", "Shortcuts")]),
         ("Automations", [("auto", "Rules and tasks"), ("notify", "Notifications")]),
-        ("Connections", [("connect", "Services"), ("apikeys", "Model keys and accounts"), ("account", "Phone and devices")]),
+        ("Connections", [("connect", "Services"), ("apikeys", "Model keys and accounts"), ("account", "Cloud and phone")]),
         ("System", [("health", "Health"), ("system", "Core"), ("usage", "Usage"), ("activity", "Activity")]),
     ]
     for gone in ("assistant", "notes", "logs", "setup"):

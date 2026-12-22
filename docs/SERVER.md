@@ -95,7 +95,7 @@ days. Problems show in `journalctl -u alice-api` as `sync for account ... failed
 ### Bringing an existing PC in
 
 Signing an existing PC in to an account sends nothing of its own at first except its chat list, which only the
-account's devices can read (#1050 step 13, `alice/sync/migration.py`). Settings → Connections → Phone and devices
+account's devices can read (#1050 step 13, `alice/sync/migration.py`). Settings → Connections → Cloud and phone
 then shows what Upload would send (the memory notes by name and size, the provider sign-ins and where each goes, the
 API keys marked for the cloud) and what stays on the PC only (its chats, which stay PC chats; plugins, hooks and MCP
 servers; unmarked keys; notes too large to sync). The memory and the sign-ins sync only after Upload; Stop takes that

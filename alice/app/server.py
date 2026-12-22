@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import html
 import json
 import os
 import re
@@ -54,7 +55,7 @@ STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
-                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css",
+                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css", "linked.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript", "backend.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
@@ -3190,7 +3191,7 @@ class AppState:
 
     @property
     def account(self):
-        """Settings → Connections → Phone and devices: this PC's ALICE account, devices and recovery code."""
+        """Settings → Connections → Cloud and phone: this PC's ALICE account, devices and recovery code."""
         if self._account is None:
             from alice.app.account_panel import AccountPanel
 
@@ -5215,6 +5216,26 @@ def make_handler(state: AppState):
             except Exception:  # noqa: BLE001 - connection should not drop without a response
                 self._fail()
 
+        def _account_linked(self, q: dict[str, list[str]]) -> None:
+            """The browser comes back from the account server's sign-in page (alice/account/link.py). It has no app
+            token: the link's id and its one-time code, which only that page could hand over, take its place."""
+            if self.phone or self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self._deny()
+            ok = state.account.linked((q.get("link") or [""])[0][:64], (q.get("code") or [""])[0][:32])
+            title = _("You can go back to ALICE") if ok else _("This sign-in ran out")
+            text = _("This page can be closed.") if ok else _("Start again from ALICE.")
+            body = ("<!doctype html><html><head><meta charset='utf-8'><title>ALICE Lumière</title>"
+                    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<link rel='stylesheet' href='/static/atelier.css'><link rel='stylesheet' href='/static/linked.css'>"
+                    "<script src='/static/duet-mode.js'></script></head><body><main>"
+                    "<img src='/static/alice.png' alt='' width='64' height='64'>"
+                    f"<h1 class='at-display'>{html.escape(title)}</h1><p class='at-muted'>{html.escape(text)}</p>"
+                    "</main></body></html>")
+            self._send(200, body.encode("utf-8"), "text/html; charset=utf-8", {
+                "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; "
+                                           "font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+                "Referrer-Policy": "no-referrer"})
+
         def _get(self) -> None:
             u = urlparse(self.path)
             q = parse_qs(u.query)
@@ -5226,6 +5247,8 @@ def make_handler(state: AppState):
                 if not self._token_ok(q):
                     return self._deny()
                 return self._send_page("index.html", CSP)
+            if u.path == "/account/linked":
+                return self._account_linked(q)
             if u.path == "/quick":
                 if not self._token_ok(q):
                     return self._deny()
@@ -5551,7 +5574,7 @@ def make_handler(state: AppState):
                 if self.phone:  # the phone talks to the cloud itself, with its own keys
                     return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
                 return self._cloud_get(u.path.removeprefix("/api/cloud/"), {k: v[0] for k, v in q.items() if v})
-            if u.path == "/api/account":  # Settings → Connections → Phone and devices; never through the phone server
+            if u.path == "/api/account":  # Settings → Connections → Cloud and phone; never through the phone server
                 if self.phone:
                     return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
                 return self._json(state.account.view())
@@ -5864,6 +5887,7 @@ def make_handler(state: AppState):
                 if p == "/api/account/action":
                     if self.phone:
                         return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
+                    state.account.port = self.server.server_address[1]
                     r = state.account.action(str(d.get("action", "")), d)
                     return self._json(r, 200 if r.get("ok") else 400)
                 if p == "/api/features/action":

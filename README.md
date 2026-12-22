@@ -152,7 +152,7 @@ wizard:
    core (with start at sign-in) and the phone app. Only what you pick is downloaded; each card shows its size.
 
 You can add features later in Settings → System → Core → Manage features (or reopen the Setup wizard there). The
-Android APK is attached to the same release, and Settings → Connections → Phone and devices links to it.
+Android APK is attached to the same release, and Settings → Connections → Cloud and phone links to it.
 
 From source:
 

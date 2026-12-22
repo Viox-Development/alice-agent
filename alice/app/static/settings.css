@@ -297,6 +297,24 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 /* a QR code needs a light ground to scan in either theme */
 .sx-qr { flex: none; width: 150px; height: 150px; padding: 8px; border-radius: var(--at-r-xs); background: white; }
 .sx-totp > .sx-qr { margin-top: 10px; }
+
+/* ------------------------------------------------------------------ the account's windows (settings-connect.js) */
+.dialog.acct-go, .dialog.acct-give, .dialog.acct-invite { width: min(480px, 100%); }
+.acct-say { color: var(--at-red) !important; }
+.acct-say[hidden] { display: none; }
+.acct-typed { margin: 0 0 14px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+.acct-typed > summary { padding: 6px 0; border-radius: var(--at-r-xs); cursor: pointer; }
+.acct-typed > summary:focus-visible { outline: 2px solid var(--at-accent); outline-offset: 2px; }
+.acct-list { max-height: calc(var(--vh) * 44); overflow-y: auto; }
+.acct-tick { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--at-line); cursor: pointer; }
+.acct-tick:last-child { border-bottom: 0; }
+.acct-tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--at-accent); }
+.acct-tick-w { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.acct-tick b { font-weight: 500; font-size: var(--at-fs-row); }
+.acct-tick small { margin-top: 2px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+.acct-invite { text-align: center; }
+.acct-invite > .sx-qr { display: block; width: min(240px, 100%); height: auto; aspect-ratio: 1; margin: 16px auto; }
+.acct-invite > .row { justify-content: center; }
 .sx-report:empty { display: none; }
 
 /* voice enrollment: the sentence to read is set large in the serif */

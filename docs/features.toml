@@ -96,7 +96,7 @@ area = "Using ALICE"
 summary = "The first-run wizard and Manage features, which install voice, computer control, browser, core and phone."
 code = ["alice/features.py", "alice/app/features_panel.py", "alice/app/setup_panel.py"]
 commands = ["init"]
-settings = ["Connections → Phone and devices"]
+settings = ["Connections → Cloud and phone"]
 docs = ["README.md#first-run", "docs/guide/desktop-app.md#getting-started"]
 
 [[feature]]
@@ -323,7 +323,7 @@ summary = "The Android app and phone interface: chat, notifications, calls and r
 code = ["alice/app/phone.py", "alice/app/relay.py", "android/", "relay/"]
 config = ["phone"]
 commands = ["phone", "relay"]
-settings = ["Connections → Phone and devices"]
+settings = ["Connections → Cloud and phone"]
 extra = "home"
 docs = ["docs/guide/phone.md"]
 
@@ -437,7 +437,7 @@ area = "Server"
 summary = "A headless server that keeps every account's cloud chats, the ALICE account and end-to-end encrypted sync."
 code = ["alice/cloud.py", "alice/workspace.py", "alice/account/", "alice/sync/"]
 commands = ["server"]
-settings = ["Connections → Phone and devices"]
+settings = ["Connections → Cloud and phone"]
 docs = ["docs/SERVER.md"]
 
 [[feature]]

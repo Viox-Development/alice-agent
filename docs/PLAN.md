@@ -118,7 +118,7 @@ Since November, ALICE grew past the PC:
 
 * **Settings** was rebuilt as one window in four groups: ALICE (General, Models, Voice, Permissions and safety,
   KAIROS, Tools, Shortcuts), Automations (Rules and tasks, Notifications), Connections (Services, Model keys and
-  accounts, Phone and devices) and System (Health, Core, Usage, Activity). The phone shows the same pages in its More
+  accounts, Cloud and phone) and System (Health, Core, Usage, Activity). The phone shows the same pages in its More
   screen.
 * **The phone app** carries its own interface inside the Android app (#1214) and reaches the computer through the
   versioned API, at home or through the relay.

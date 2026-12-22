@@ -89,7 +89,7 @@ def test_the_account_page_shows_what_goes_up_then_uploads(server, tmp_path, monk
     assert shown["preview"]["logins"] == [] and shown["preview"]["keys"] == []
     assert "Ada likes tea" not in json.dumps(shown)  # names and sizes, never what the notes say
     on = p.action("upload_start", {})
-    assert on == {"ok": True, "state": "on"}
+    assert on == {"ok": True, "state": "on", "memory": True, "new_logins": "cloud"}
     assert pcsync.upload_ok(p.client())
     off = p.action("upload_stop", {})
     assert off == {"ok": True, "state": "stopped"} and not pcsync.upload_ok(p.client())

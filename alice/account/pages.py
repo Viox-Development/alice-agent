@@ -26,12 +26,15 @@ _PASSKEYS = {"/passkeys": "passkeys.html"} | {"/passkeys/" + name: name for name
     "account.js", "passkeys.js", "passkey-page.js", "i18n.js", "atelier.css", "passkeys.css",
 )}
 _ACCOUNT = {link.PAGE: "account.html"} | {link.PAGE + "/" + name: name for name in (
-    "account-page.js", "account-page.css", "i18n.js", "atelier.css",
+    "account-page.js", "account-page.css", "i18n.js", "atelier.css", "icon.png", "Geist.woff2",
+    "SourceSerif4-latin.woff2", "SourceSerif4-latin-ext.woff2",
 )}
 # The files whose strings each page needs from the catalog.
 _TEXT = {"passkeys.html": ("passkeys.html", "passkey-page.js"), "account.html": ("account.html", "account-page.js")}
-_TYPES = {".js": "text/javascript", ".html": "text/html", ".css": "text/css"}
-_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
+_TYPES = {".js": "text/javascript; charset=utf-8", ".html": "text/html; charset=utf-8",
+          ".css": "text/css; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2"}
+_KEPT = {".png", ".woff2"}  # may stay in the browser's cache
+_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 ASSETLINKS = "/.well-known/assetlinks.json"
 PRIVACY = "/privacy"
@@ -101,5 +104,6 @@ def serve(handler: BaseHTTPRequestHandler, api: AccountAPI, address: str) -> boo
     payload = file.read_bytes()
     if file.suffix == ".html" and handler.headers.get("Accept-Language", "").lower().startswith("tr"):
         payload = _translated(name, payload)
-    _send(handler, 200, payload, _TYPES[file.suffix] + "; charset=utf-8", {"Content-Security-Policy": _CSP})
+    extra = {"Cache-Control": "public, max-age=86400"} if file.suffix in _KEPT else {}
+    _send(handler, 200, payload, _TYPES[file.suffix], {"Content-Security-Policy": _CSP, **extra})
     return True

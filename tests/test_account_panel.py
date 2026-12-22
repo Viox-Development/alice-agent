@@ -173,3 +173,138 @@ def test_the_gateway_switch_is_off_until_turned_on(server, tmp_path, monkeypatch
     sign_up(server, p)
     signed_in = p.client()
     assert signed_in is not None
+
+
+# Signing in through the browser (#1054): the panel begins it, the browser comes back to /account/linked -------------
+
+from tests import test_account_link as lk  # noqa: E402
+
+
+@pytest.fixture
+def browser(tmp_path):
+    s = lk.Server(tmp_path)
+    yield s
+    s.store.close()
+
+
+def link_panel(server, opened):
+    p = ap_.AccountPanel(transport=lambda url: server.transport, clock=server.clock)
+    p.port, p.open_url = 5123, opened.append
+    return p
+
+
+def prove(server, url, address="ada@example.com", create=True):
+    """What a person does on the page; the way back it gives."""
+    page = lk.Page(server, {"link": url.split("#")[1]})
+    page.call("open")
+    page.call("email", email=address)
+    out = page.call("email/code", code=server.post.code(address))
+    if create and out["next"] == "create":
+        out = page.call("create")
+    server.post.sent.clear()
+    return out
+
+
+def come_back(p, out):
+    from urllib.parse import parse_qs, urlsplit
+
+    q = parse_qs(urlsplit(out["back"]).query)
+    return p.linked(q["link"][0], q["code"][0])
+
+
+def test_continue_with_your_account_from_nothing_to_a_recovery_code(browser):
+    opened = []
+    p = link_panel(browser, opened)
+    r = p.action("connect", {})
+    assert r["ok"] and opened == [r["url"]] and r["url"].startswith(cl_default() + "/account#")
+    assert p.action("connect_state", {})["state"] == "waiting"
+    out = prove(browser, r["url"])
+    assert p.action("connect_state", {})["state"] == "done"
+    assert not p.linked("another", "AAAA-AAAA") and not p.view()["signed_in"]
+    assert come_back(p, out)
+    done = p.action("connect_state", {})
+    assert done["state"] == "finished" and done["result"]["new"] and done["result"]["recovery_code"]
+    assert p.action("connect_state", {})["state"] == "none"  # said once
+    view = p.view()
+    assert view["signed_in"] and view["state"] == "approved" and not view["own_server"] and view["recovery_unseen"]
+    p.action("recovery_seen", {})
+    assert not p.view()["recovery_unseen"]
+    assert not come_back(p, out)  # the address in the browser's history does nothing
+
+
+def cl_default():
+    from alice.account import client
+
+    return client.DEFAULT_SERVER
+
+
+def test_the_code_can_be_typed_when_the_browser_cannot_come_back(browser):
+    p = link_panel(browser, [])
+    out = prove(browser, p.action("connect", {})["url"])
+    slip = p.action("connect_code", {"code": "ABCD-EFGH"})
+    assert not slip["ok"] and slip["code"] == "code"
+    done = p.action("connect_code", {"code": out["code"].lower().replace("-", " ")})
+    assert done["ok"] and done["result"]["recovery_code"]
+
+
+def test_a_phone_is_added_with_a_qr_code_and_one_yes(browser, tmp_path):
+    p = link_panel(browser, [])
+    come_back(p, prove(browser, p.action("connect", {})["url"]))
+    shown = p.action("invite", {})
+    assert shown["ok"] and shown["qr"].startswith("<svg") and "key" not in shown
+    assert p.action("invite_state", {})["found"] is None
+    assert not p.action("invite_accept", {})["ok"]
+    from alice.account import client, crypto
+
+    phone = client.AccountClient(cl_default(), crypto.DeviceKeys.generate(), "phone", "phone", clock=browser.clock,
+                                 transport=browser.transport, path=tmp_path / "phone.json")
+    texts = []
+    p._h.client.invite, real = (lambda: texts.append(real()) or texts[-1]), p._h.client.invite
+    p.action("invite", {})
+    phone.join(texts[0]["text"])
+    assert p.action("invite_state", {})["found"] == {"name": "phone", "kind": "phone"}
+    assert p.action("invite_accept", {})["ok"]
+    assert phone.refresh_state() == "approved"
+
+
+def test_an_important_step_says_confirm_and_deleting_leaves_a_working_pc(browser):
+    p = link_panel(browser, [])
+    come_back(p, prove(browser, p.action("connect", {})["url"]))
+    browser.clock.now += 3600
+    r = p.action("delete_account", {})
+    assert not r["ok"] and r["code"] == "confirm" and p.view()["signed_in"]
+    come_back(p, prove(browser, p.action("connect", {"mode": "confirm"})["url"], create=False))
+    assert p.action("delete_account", {})["ok"]
+    assert not p.view()["signed_in"] and browser.store.account_count() == 0
+
+
+def test_the_cloud_gets_only_the_sign_ins_and_keys_that_were_ticked(browser, monkeypatch):
+    from alice.app import cliproxy
+    from alice.config import alice_home
+    from alice.sync import logins, migration
+
+    folder = cliproxy.home() / "auths"
+    folder.mkdir(parents=True)
+    for name in ("claude-a.json", "codex-b.json"):
+        (folder / name).write_text('{"type": "x"}')
+    p = link_panel(browser, [])
+    come_back(p, prove(browser, p.action("connect", {})["url"]))
+    assert p.action("give", {"logins": ["claude-a.json"], "keys": ["GEMINI_API_KEY"], "memory": False})["ok"]
+    home = alice_home() / "sync"
+    prefs = logins.read_prefs(home)
+    assert {n: m["where"] for n, m in prefs["moves"].items()} == {"claude-a.json": "cloud", "codex-b.json": "devices"}
+    assert prefs["env"] == ["GEMINI_API_KEY"]
+    account = p._h.client.account
+    assert migration.state(home, account) == "on"
+    assert migration.choices(home, account) == {"memory": False, "new_logins": "devices"}
+
+
+def test_an_unreachable_server_is_told_apart_from_a_refusal(browser):
+    from alice.account import client
+
+    def down(*_args):
+        raise client.AccountClientError("Can't reach the account server: refused")
+
+    p = ap_.AccountPanel(transport=lambda url: down, clock=browser.clock)
+    p.open_url = lambda url: None
+    assert p.action("connect", {})["code"] == "unreachable"

@@ -2,7 +2,7 @@
 
 One job, at most one run at a time in a background thread: it writes the chat list (chats.py) when it changed, and
 every MEMORY_EVERY seconds syncs the memory (memory.py) when the beyin vault is on and the provider logins and marked
-.env keys (logins.py), once the user said yes to sending them (migration.py, #1050 step 13). It uses the account client the app's Settings → Connections → Phone and devices page and the
+.env keys (logins.py), once the user said yes to sending them (migration.py, #1050 step 13). It uses the account client the app's Settings → Connections → Cloud and phone page and the
 gateway bridge use (account_panel.shared()), so the PC refreshes its sign-in in one place only. Nothing runs when the PC
 isn't signed in and approved.
 """
@@ -23,6 +23,12 @@ log = logging.getLogger(__name__)
 
 EVERY = 15.0  # seconds between two looks; each part keeps its own pace
 MEMORY_EVERY = 60.0
+_HURRY = threading.Event()  # hurry(): the user just chose what goes up, so the next tick does everything at once
+
+
+def hurry() -> None:
+    """Run the next pass at once, the memory and the sign-ins included."""
+    _HURRY.set()
 
 
 def signed_in_client() -> Any:
@@ -54,8 +60,9 @@ def memory_sync() -> mem.MemorySync | None:
     return mem.MemorySync(kasa.vault_dir(), alice_home() / "sync", host)
 
 
-def login_sync() -> lg.LoginSync | None:
-    """The PC's sync of its provider logins (CLIProxyAPI auth files) and of the .env keys marked for the cloud."""
+def login_sync(new: str = "cloud") -> lg.LoginSync | None:
+    """The PC's sync of its provider logins (CLIProxyAPI auth files) and of the .env keys marked for the cloud. new: the
+    vault for a login the user hasn't decided about."""
     from alice import hosts
     from alice.app import cliproxy
     from alice.config import alice_home, read_env
@@ -63,7 +70,7 @@ def login_sync() -> lg.LoginSync | None:
     host = hosts.this_host()
     if not hosts.is_pc(host):
         return None
-    return lg.LoginSync(cliproxy.home() / "auths", alice_home() / "sync", host, env=read_env)
+    return lg.LoginSync(cliproxy.home() / "auths", alice_home() / "sync", host, env=read_env, new=new)
 
 
 def upload_ok(client: Any) -> bool:
@@ -72,6 +79,14 @@ def upload_ok(client: Any) -> bool:
     from alice.sync import migration
 
     return migration.approved(alice_home() / "sync", str(getattr(client, "account", "") or ""))
+
+
+def upload_choices(client: Any) -> dict[str, Any]:
+    """Which parts that yes covers (migration.choices)."""
+    from alice.config import alice_home
+    from alice.sync import migration
+
+    return migration.choices(alice_home() / "sync", str(getattr(client, "account", "") or ""))
 
 
 def _name() -> str:
@@ -92,10 +107,12 @@ class PcSync:
     def __init__(self, client: Callable[[], Any] = signed_in_client, clock: Callable[[], float] = time.time,
                  running: Callable[[], list[str]] | None = None,
                  memory: Callable[[], mem.MemorySync | None] = memory_sync,
-                 logins: Callable[[], lg.LoginSync | None] = login_sync,
-                 upload: Callable[[Any], bool] = upload_ok):
+                 logins: Callable[[], lg.LoginSync | None] | None = None,
+                 upload: Callable[[Any], bool] = upload_ok,
+                 choices: Callable[[Any], dict[str, Any]] = upload_choices):
         self.client = client
         self.upload = upload
+        self.choices = choices
         self.clock = clock
         # the core's job (no clock or running list given) uses the pusher forget() resets; tests get their own
         default = running is None and clock is time.time
@@ -122,10 +139,13 @@ class PcSync:
         if not self.upload(c):  # the memory and the sign-ins wait for the user's yes (alice/sync/migration.py)
             out["memory"] = out["logins"] = "waiting"
             return out
-        if not self._memory_last or not 0 <= now - self._memory_last < MEMORY_EVERY:
+        hurried = _HURRY.is_set()
+        _HURRY.clear()
+        if hurried or not self._memory_last or not 0 <= now - self._memory_last < MEMORY_EVERY:
             self._memory_last = now
+            chosen = self.choices(c)
             try:
-                sync = self.memory()
+                sync = self.memory() if chosen["memory"] else None
                 out["memory"] = (sync.run(_io(c, "cloud"), scope=getattr(c, "account", None),
                                           pcs=account_pcs(c), signer=getattr(c, "keys", None)).as_dict()
                                  if sync is not None else None)
@@ -133,7 +153,7 @@ class PcSync:
                 self._error("memory", e)
                 out["memory"] = "error"
             try:
-                ls = self.logins()
+                ls = self.logins() if self.logins is not None else login_sync(chosen["new_logins"])
                 out["logins"] = (ls.run({v: _io(c, v) for v in lg.VAULTS},
                                         scope=getattr(c, "account", None)).as_dict() if ls is not None else None)
             except Exception as e:  # noqa: BLE001
@@ -150,7 +170,8 @@ class PcSync:
     def maybe_start(self) -> bool:
         """From the core's tick: start a pass in the background if EVERY has passed and none is running."""
         now = time.monotonic()
-        if (self._thread is not None and self._thread.is_alive()) or 0 <= now - self._last < EVERY:
+        if (self._thread is not None and self._thread.is_alive()) or (0 <= now - self._last < EVERY
+                                                                              and not _HURRY.is_set()):
             return False
         self._last = now
         self._thread = threading.Thread(target=self._safe_run, daemon=True, name="alice-account-sync")

@@ -147,7 +147,7 @@ The Settings window has four groups:
 - **ALICE:** General (language, theme, text size, working folder, tool details, side panel, BUDDY, updates), Models,
   Voice, Permissions and safety, KAIROS, Tools and Shortcuts.
 - **Automations:** Rules and tasks, Notifications.
-- **Connections:** Services, Model keys and accounts ([keys.md](keys.md)), Phone and devices.
+- **Connections:** Services, Model keys and accounts ([keys.md](keys.md)), Cloud and phone.
 - **System:** Health, Core, Usage, Activity.
 
 On the phone, the same pages are under More.

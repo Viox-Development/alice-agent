@@ -81,7 +81,7 @@ def test_options_revert_when_the_save_fails_and_lazy_ones_move_focus_only():
 def test_search_reads_every_page_and_opens_a_result_at_its_line():
     kit = src("settings.js")
     assert "async function sxBuildIndex()" in kit and "for (const [tab, label] of SETTINGS_TABS)" in kit
-    assert "if (!SX_DRAW[tab]) continue;" in kit  # every page, Phone and devices too (#1154)
+    assert "if (!SX_DRAW[tab]) continue;" in kit  # every page, Cloud and phone too (#1154)
     acct = src("settings-connect.js")
     acct = acct[acct.index("SX_DRAW.account = async") :]
     # but the account asks its server nothing while the index is built: only its heading is found

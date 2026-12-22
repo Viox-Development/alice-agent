@@ -19,7 +19,7 @@ the side that changed it sends it (CLIProxyAPI rewrites the file when it refresh
 back by whichever side refreshed), the side that didn't takes it, and when both changed it the newer one wins (later
 expiry, then later mtime). A login deleted on a PC that hadn't changed elsewhere since becomes a tombstone; a
 tombstone deletes the file on the other sides unless the file there is newer than the delete (a new sign-in). Moving
-a login between the vaults (Settings → Connections → Phone and devices) is an intent the PC applies once: write it in
+a login between the vaults (Settings → Connections → Cloud and phone) is an intent the PC applies once: write it in
 the other vault, then delete it from the first; every side follows the item to where it lives.
 
 The server (alice/sync/server.py) only reads and writes the cloud vault: it writes the account's logins into
@@ -71,6 +71,12 @@ _EXPIRY_KEYS = ("expired", "expiry", "expires_at", "expire", "expiry_date", "exp
 # set on, and one that arrives in a vault item is dropped.
 ROUTING = frozenset({"proxy_url", "proxy-url", "proxyurl", "base_url", "base-url", "baseurl", "prefix", "endpoint",
                      "api_base", "api-base", "headers", "upstream", "url"})
+# Where a login's token is refreshed. Google's own auth files carry it, so it travels only when it is Google's address:
+# any other one would hand the refresh token to whoever wrote it.
+TOKEN_URLS = frozenset({"token_uri", "token_url", "tokenurl", "token-uri", "token-url", "token_endpoint", "auth_uri",
+                        "auth_url", "revoke_uri"})
+KNOWN_TOKEN_URLS = frozenset({"https://oauth2.googleapis.com/token", "https://accounts.google.com/o/oauth2/auth",
+                              "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/revoke"})
 SKEW = 300.0  # s: what another device's clock may be ahead by
 
 
@@ -191,6 +197,12 @@ def _json_object(data: bytes) -> bool:
         return False
 
 
+def _steers(key: str, value: Any) -> bool:
+    """Does this field of an auth file say where requests or tokens go?"""
+    key = key.lower()
+    return key in ROUTING or (key in TOKEN_URLS and value not in KNOWN_TOKEN_URLS)
+
+
 def _split(d: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """(d without its routing fields, only the routing fields), at any depth: an auth file can keep them inside an
     object too ({"attributes": {"base_url": ...}}), and one there sent a refreshed login to another device's proxy
@@ -198,7 +210,7 @@ def _split(d: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     clean: dict[str, Any] = {}
     routing: dict[str, Any] = {}
     for k, v in d.items():
-        if k.lower() in ROUTING:
+        if _steers(k, v):
             routing[k] = v
         elif isinstance(v, dict):
             clean[k], inner = _split(v)
@@ -216,7 +228,7 @@ def _routing(d: dict[str, Any]) -> dict[str, Any]:
 def _with_routing(d: dict[str, Any], keep: dict[str, Any]) -> dict[str, Any]:
     out = dict(d)
     for k, v in keep.items():
-        if k.lower() not in ROUTING and isinstance(v, dict) and isinstance(out.get(k), dict):
+        if not _steers(k, v) and isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = _with_routing(out[k], v)
         else:
             out[k] = v
@@ -347,7 +359,7 @@ def _save(path: Path, data: dict[str, Any], private: bool) -> None:
 
 
 def read_prefs(home: Path) -> dict[str, Any]:
-    """What the user chose on this PC (Settings → Connections → Phone and devices):
+    """What the user chose on this PC (Settings → Connections → Cloud and phone):
     {"moves": {name: {"where", "at"}}, "env": [NAME...]}. Written only by the page (set_where, set_env), read by the
     sync."""
     p = _load(home / "logins-prefs.json")
@@ -409,9 +421,11 @@ class LoginSync:
     """One side's sync of one auth folder. server=True: the server's copy (cloud vault only, never makes items)."""
 
     def __init__(self, folder: Path, home: Path, side: str, clock: Callable[[], float] = time.time,
-                 server: bool = False, env_file: Path | None = None, env: Callable[[], dict[str, str]] | None = None):
+                 server: bool = False, env_file: Path | None = None, env: Callable[[], dict[str, str]] | None = None,
+                 new: str = "cloud"):
         self.auths = AuthDir(folder, private=server)
         self.home, self.side, self.clock, self.server = Path(home), side, clock, server
+        self.new = new  # the vault a login goes to that the user has not decided about (migration.choices)
         self.env_file = env_file  # server: the account's .env it writes the marked keys into
         self.env = env  # PC: its .env keys (config.read_env)
         self.state_path = self.home / "logins.json"
@@ -491,7 +505,7 @@ class LoginSync:
                 synced.pop(name, None)
                 report.deleted_here.append(name)
                 return
-            where = move["where"] if move else (r.where if r is not None else "cloud")
+            where = move["where"] if move else (r.where if r is not None else self.new)
             if where not in ios:
                 where = "cloud"
             _put(ios[where], name, mine, self.side, now)
@@ -616,7 +630,7 @@ def write_env(path: Path, changes: dict[str, str]) -> None:
     mem._write_atomic(path, ("\n".join(out) + "\n").encode("utf-8"), private=True)
 
 
-# ------------------------------------------------------------------- for Settings → Connections → Phone and devices
+# ------------------------------------------------------------------- for Settings → Connections → Cloud and phone
 def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: dict[str, str]) -> dict[str, Any]:
     """Each provider login and where it lives ("cloud", "devices", or "local": on this PC, not synced yet), and the
     .env keys that may go to the cloud with whether they are marked / in the cloud. Never the secrets themselves."""

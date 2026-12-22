@@ -38,6 +38,9 @@ from alice.account import devicelog as dl
 from alice.account import envelope as ev
 from alice.config import alice_home
 
+# The server every ALICE uses unless its owner names another one (Settings, under "Your own server"). The Android app has
+# the same address (Prefs.java); tests/test_account_panel.py keeps the two together.
+DEFAULT_SERVER = "https://204-216-213-242.sslip.io"
 SESSION_VERSION = 1
 TIMEOUT = 30
 POLL_WAIT = 20  # seconds one gateway poll waits; under TIMEOUT
@@ -78,6 +81,11 @@ def _batches(sizes: dict[str, int]) -> list[list[str]]:
         out[-1].append(name)
         total += size
     return [b for b in out if b]
+
+
+def default_server() -> str:
+    """DEFAULT_SERVER, or ALICE_ACCOUNT_SERVER for a test or a company's own."""
+    return os.environ.get("ALICE_ACCOUNT_SERVER", "").strip() or DEFAULT_SERVER
 
 
 def folder() -> Path:

@@ -17,7 +17,7 @@ const SX_PAGES = [
   [_("ALICE"), [["general", _("General")], ["models", _("Models")], ["voice", _("Voice")], ["permissions", _("Permissions and safety")],
     ["computer", _("Computer control")], ["kairos", _("KAIROS")], ["tools", _("Tools")], ["keys", _("Shortcuts")]]],
   [_("Automations"), [["auto", _("Rules and tasks")], ["notify", _("Notifications")]]],
-  [_("Connections"), [["connect", _("Services")], ["apikeys", _("Model keys and accounts")], ["account", _("Phone and devices")]]],
+  [_("Connections"), [["connect", _("Services")], ["apikeys", _("Model keys and accounts")], ["account", _("Cloud and phone")]]],
   [_("System"), [["health", _("Health")], ["system", _("Core")], ["usage", _("Usage")], ["activity", _("Activity")]]],
 ];
 /* Pages that were split up or moved (#1154): an old name (a link, the palette's memory, a button somewhere else) opens the
