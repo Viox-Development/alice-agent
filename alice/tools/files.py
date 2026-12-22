@@ -361,11 +361,61 @@ def _find_symbol_range(lines: list[str], symbol: str) -> tuple[int, int]:
     return start_idx, max(start_idx, end_idx)
 
 
+SPEECH_MAX = 24_000_000  # bytes: what the speech services take in one request
+DOCUMENT_CHARS = 2_000_000
+
+
+def _speech(ctx: ToolContext, p: Path) -> ToolResult | None:
+    """What is said in a sound or video file, through the app's own speech recognition; None for any other file."""
+    from alice import docread
+
+    if p.suffix.lower() not in docread.AUDIO_EXT | docread.VIDEO_EXT:
+        return None
+    kind, size = docread.kind_of(p), p.stat().st_size
+    if size > SPEECH_MAX:
+        raise ToolError(f"{p} is a binary file ({kind}, {size} bytes), too large to listen to at once (at most "
+                        f"{SPEECH_MAX // 1_000_000} MB): take its sound out in shorter pieces with ffmpeg first")
+    from alice.tools.soundtool import engine
+    from alice.voice.stt import STTError, nothing_said
+
+    try:
+        text = engine(ctx.config, "").transcribe_file(p.read_bytes(), "sound" + p.suffix.lower())
+    except STTError as e:
+        raise ToolError(f"{p} is a binary file ({kind}, {size} bytes) and could not be turned into words: {e}") from e
+    if nothing_said(text):
+        return ToolResult(f"{p}: {kind} with no words in it (music or noise)")
+    return ToolResult(f"[what is said in {p.name}, a recording, not the user]\n{text}")
+
+
+def _document(p: Path) -> tuple[str, str, list[str]]:
+    """(text, note, pictures) of a file that isn't plain text, or a ToolError that says what the file is."""
+    from alice import docread
+
+    doc = docread.read(p, DOCUMENT_CHARS)
+    if not doc.text and not doc.images:
+        raise ToolError(f"{p} is a binary file ({doc.kind}, {p.stat().st_size} bytes)" + (f": {doc.note}" if doc.note else ""))
+    return doc.text, f"{doc.kind}{': ' + doc.note if doc.note else ''}", doc.images
+
+
+def _fence_attached(ctx: ToolContext, p: Path, result: ToolResult) -> ToolResult:
+    """A file attached to a chat is outside content each time it is read, also in a later turn (alice/app/attachments.py)."""
+    from alice import guard
+    from alice.config import alice_home
+
+    if not guard.enabled(ctx) or not p.is_relative_to((alice_home() / "attachments").resolve()):
+        return result
+    from dataclasses import replace
+
+    guard.mark(ctx, "attached file")
+    return replace(result, text=guard.wrap("attached file", result.text))
+
+
 class ReadFile(Tool):
     name = "read_file"
     parallel_safe = True
-    description = ("Reads a file's contents with line numbers; images come back as images, PDFs as text, .ipynb as "
-                   "cells.\n"
+    description = ("Reads a file's contents with line numbers; images come back as images, PDF, Word, Excel, PowerPoint, "
+                   "OpenDocument, EPUB and mail as text, .ipynb as cells, an archive as the list of what is in it, a sound "
+                   "or video file as what is said in it.\n"
                    "- Read a file before editing it; copy from here into edit_file exactly (without the line "
                    "numbers).\n"
                    "- In a big file, find the place with grep, then read with offset/limit or symbol.\n"
@@ -393,6 +443,10 @@ class ReadFile(Tool):
             raise ToolError(f"file not found: {p}")
         if p.is_dir():
             raise ToolError(f"{p} is a folder; use list_dir")
+        return _fence_attached(ctx, p, self._read(ctx, p, path, offset, limit, pages, symbol))
+
+    def _read(self, ctx: ToolContext, p: Path, path: str, offset: int, limit: int, pages: str | None,
+              symbol: str | None) -> ToolResult:
         if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):
             from alice.tools.imaging import file_to_png_b64
             mark_read(ctx, p)
@@ -401,9 +455,16 @@ class ReadFile(Tool):
             content = read_pdf(p, pages, int(ctx.config.agent.get("tool_output_chars", 12000)) * 4)
             mark_read(ctx, p)
             return ToolResult(content)
-        if _is_binary(p):
-            raise ToolError(f"{p} is a binary file ({p.stat().st_size} bytes)")
-        text = render_notebook(p) if p.suffix.lower() == ".ipynb" else _read_text(p)
+        document = p.suffix.lower() in (".rtf", ".eml") or _is_binary(p)
+        if document:
+            said = _speech(ctx, p)
+            if said is not None:
+                return said
+            text, note, images = _document(p)
+            if images:
+                return ToolResult(f"{p}: {note}\n{text}".rstrip(), images=images)
+        else:
+            text = render_notebook(p) if p.suffix.lower() == ".ipynb" else _read_text(p)
         lines = text.splitlines()
         header = ""
         if symbol:
@@ -422,8 +483,12 @@ class ReadFile(Tool):
         if more > 0:
             body += f"\n... ({more} more lines; continue with offset={start + len(chunk)})"
         # Count the file as "read" only once its content is actually delivered: if the symbol is not found, it must not be
-        # counted (otherwise edit_file would let an agent edit content it never saw).
-        mark_read(ctx, p)
+        # counted (otherwise edit_file would let an agent edit content it never saw). A document's text is not the
+        # file itself, so it opens no way to edit or overwrite it.
+        if not document:
+            mark_read(ctx, p)
+        elif note:
+            header += f"[{note}]\n"
         return ToolResult(header + (body or "(empty file)"))
 
 

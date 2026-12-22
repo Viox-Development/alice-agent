@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import re
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -158,13 +159,54 @@ def _col_index(ref: str) -> int:
     return max(n - 1, 0)
 
 
-def xlsx_html(z: zipfile.ZipFile) -> str:
+# The built-in number formats that are dates or times; a workbook's own formats start at 164.
+DATE_FORMATS = {*range(14, 23), *range(27, 37), *range(45, 48), *range(50, 59)}
+
+
+def is_date_format(code: str) -> bool:
+    # quoted text, escapes and [Red] or [$-41F] are not part of the pattern; [h]:mm is
+    code = re.sub(r'"[^"]*"|\\.|\[(?!h+\]|m+\]|s+\])[^\]]*\]', "", code, flags=re.I)
+    return bool(re.search(r"[ymdhs]", code.split(";")[0], re.I)) and "general" not in code.lower()
+
+
+def _date_styles(z: zipfile.ZipFile) -> set[int]:
+    """The cell styles (index into cellXfs) that show their number as a date or time: a date is stored as a day count."""
+    root = _part(z, "xl/styles.xml")
+    if root is None:
+        return set()
+    own = {}
+    for f in root.iter(S + "numFmt"):
+        own[f.get("numFmtId")] = is_date_format(f.get("formatCode") or "")
+    xfs = root.find(S + "cellXfs")
+    out = set()
+    for i, xf in enumerate(xfs if xfs is not None else []):
+        fmt = xf.get("numFmtId") or "0"
+        if own.get(fmt, fmt.isdigit() and int(fmt) in DATE_FORMATS):
+            out.add(i)
+    return out
+
+
+def as_date(value: str, epoch: datetime) -> str:
+    try:
+        n = float(value)
+        at = epoch + timedelta(seconds=round(n * 86400))
+    except (ValueError, OverflowError):
+        return value
+    if 0 <= n < 1:
+        return f"{at:%H:%M:%S}".removesuffix(":00")
+    return f"{at:%Y-%m-%d}" if n == int(n) else f"{at:%Y-%m-%d %H:%M}"
+
+
+def xlsx_html(z: zipfile.ZipFile, max_rows: int = MAX_ROWS, max_cols: int = MAX_COLS) -> str:
     shared: list[str] = []
     sst = _part(z, "xl/sharedStrings.xml")
     if sst is not None:
         shared = ["".join(t.text or "" for t in si.iter(S + "t")) for si in sst.findall(S + "si")]
     wb = _part(z, "xl/workbook.xml")
     rels = _part(z, "xl/_rels/workbook.xml.rels")
+    dates = _date_styles(z)
+    pr = wb.find(S + "workbookPr") if wb is not None else None
+    epoch = datetime(1904, 1, 1) if pr is not None and pr.get("date1904") in ("1", "true") else datetime(1899, 12, 30)
     targets = {r.get("Id"): r.get("Target", "") for r in (rels if rels is not None else [])}
     sheets = []
     for sh in (wb.iter(S + "sheet") if wb is not None else []):
@@ -178,7 +220,7 @@ def xlsx_html(z: zipfile.ZipFile) -> str:
             continue
         rows = []
         for row in root.iter(S + "row"):
-            if len(rows) >= MAX_ROWS:
+            if len(rows) >= max_rows:
                 break
             cells: dict[int, str] = {}
             col = -1
@@ -186,7 +228,7 @@ def xlsx_html(z: zipfile.ZipFile) -> str:
                 # "r" (e.g. "C7") is optional: a cell without it is the one after the previous cell
                 ref = c.get("r")
                 col = _col_index(ref) if ref else col + 1
-                if col >= MAX_COLS:
+                if col >= max_cols:
                     continue
                 t, v = c.get("t"), c.find(S + "v")
                 if t == "s" and v is not None and (v.text or "").isdigit() and int(v.text) < len(shared):
@@ -195,6 +237,10 @@ def xlsx_html(z: zipfile.ZipFile) -> str:
                     val = "".join(x.text or "" for x in c.iter(S + "t"))
                 else:
                     val = (v.text or "") if v is not None else ""
+                    if t == "b":
+                        val = {"1": "TRUE", "0": "FALSE"}.get(val, val)
+                    elif t in (None, "n") and val and (c.get("s") or "0").isdigit() and int(c.get("s") or 0) in dates:
+                        val = as_date(val, epoch)
                 cells[col] = val
             if cells:
                 width = max(cells) + 1

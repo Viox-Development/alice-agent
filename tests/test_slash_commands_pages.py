@@ -409,7 +409,7 @@ def test_the_quick_bar_says_where_page_commands_work(tmp_path, text, page):
     pc = re.search(r"^const PAGE_COMMANDS = .*?\];\n", src, re.M | re.S)
     assert pc
     code = (r"""
-let busy = false, session = "", image = null;
+let busy = false, session = "", image = null, files = [], waiting = false;
 const q = { value: "" };
 global.setStatus = rec("setStatus");
 global.addErr = rec("addErr");
@@ -432,7 +432,7 @@ def test_the_quick_bar_clear_empties_the_chat_in_front(tmp_path, ok, err):
     pc = re.search(r"^const PAGE_COMMANDS = .*?\];\n", src, re.M | re.S)
     assert pc
     code = (r"""
-let busy = false, session = "", image = null;
+let busy = false, session = "", image = null, files = [], waiting = false;
 const q = { value: "/clear" };
 const out = { innerHTML: "old answer", hidden: false };
 global.setStatus = rec("setStatus");

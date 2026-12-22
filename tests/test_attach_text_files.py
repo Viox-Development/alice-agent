@@ -1,4 +1,5 @@
-"""Text files (.txt, .md, .json, source code...) can be attached to a chat message (#1069).
+"""Text files (.txt, .md, .json, source code...) can be attached to a chat message (#1069). Every other kind of file:
+tests/test_attach_any_file.py.
 
 Every attach path used to know only images: the desktop + picker and the window's drop handler both ended in
 addImageFile, which returned at once for anything that wasn't image/*, so a .txt file vanished without a word, and
@@ -7,6 +8,7 @@ the phone's + opened the gallery only. The pages' code runs here in node with fa
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -67,7 +69,9 @@ def test_a_text_file_reaches_the_model_and_the_chat_shows_only_its_name(app):
     assert r.json()["ok"]
     t.join()
     prompt = _user_prompt(prov)
-    assert prompt.startswith("özetle\n\n") and '<file name="notlar.txt">\nsatır bir\nsatır iki\n</file>' in prompt
+    assert prompt.startswith("özetle\n\n")
+    assert re.search(r'<attached_file id="(\w+)" name="notlar.txt" kind="text">\nsatır bir\nsatır iki\n'
+                     r'</attached_file id="\1">', prompt)
     user = next(e for e in events if e["type"] == "user")
     assert user["text"] == "özetle\n\nAttached: notlar.txt" and "satır bir" not in user["text"]
     hist = client.get("/api/history").json()
@@ -80,7 +84,8 @@ def test_a_file_alone_is_a_message(app):
     events, t = _until_status(state)
     assert client.post("/api/send", json={"text": "", "files": [{"name": "a.json", "text": "{}"}]}).json()["ok"]
     t.join()
-    assert _user_prompt(prov).startswith("Look at the attached file.\n\n<file name=\"a.json\">")
+    prompt = _user_prompt(prov)
+    assert prompt.startswith("Look at the attached file.\n\n") and 'name="a.json"' in prompt
     assert next(e for e in events if e["type"] == "user")["text"] == "Attached: a.json"
 
 
@@ -148,11 +153,11 @@ def _node(js: str) -> dict:
 def _desktop(script: str) -> dict:
     ui = (STATIC / "ui.js").read_text(encoding="utf-8")
     attach = (STATIC / "attach.js").read_text(encoding="utf-8")
-    add_files = _part(ui, "function addFiles(files) {", "\n}\n")
+    add_files = _part(ui, "function dropFile(f) {", "}\n") + _part(ui, "function addFiles(files) {", "\n}\n")
     wiring = _part(ui, '$("#attachBtn").addEventListener', '\n});\n')  # + button, picker, drag counters and drop
     return _node(
         FAKES + attach.replace('"use strict";', "")
-        + "const S = {textFiles: []}; let drawn = 0; const drawAttachments = () => { drawn++; };"
+        + "const S = {textFiles: [], attachments: []}; let drawn = 0; const drawAttachments = () => { drawn++; };"
         + "const addImageFile = (f) => images.push(f.name);"
         + f"{add_files}\n{wiring}\n(async () => {{ {script} }})();"
     )
@@ -167,7 +172,7 @@ def test_desktop_picker_attaches_a_txt_file_and_keeps_images_working():
         "console.log(JSON.stringify({picked: inp.clicked, reset: inp.value, files: S.textFiles, images, toasts}));"
     )
     assert out["picked"] == 1 and out["reset"] == ""
-    assert out["files"] == [{"name": "notes.txt", "text": "merhaba"}] and out["images"] == ["p.png"] and not out["toasts"]
+    assert out["files"] == [{"name": "notes.txt", "size": 7, "text": "merhaba"}] and out["images"] == ["p.png"] and not out["toasts"]
 
 
 @needs_node
@@ -185,59 +190,42 @@ def test_desktop_drop_takes_text_files_even_with_an_empty_mime_type():
 
 
 @needs_node
-def test_desktop_unsupported_or_too_large_files_say_so_instead_of_vanishing():
-    out = _desktop(
-        "const big = new FakeFile('big.csv', 'text/csv', 'x'.repeat(ATTACH_TEXT_MAX + 1));"
-        "const files = [new FakeFile('film.mp4', 'video/mp4', ''), big, new FakeFile('bin.txt', 'text/plain', 'a\\u0000b')];"
-        "listeners['window:drop']({preventDefault() {}, dataTransfer: {files}}); await tick();"
-        "console.log(JSON.stringify({files: S.textFiles, toasts}));"
-    )
-    assert out["files"] == []
-    assert len(out["toasts"]) == 3
-    assert "film.mp4" in out["toasts"][0] and "can't be attached" in out["toasts"][0]
-    assert "big.csv" in out["toasts"][1] and "KB" in out["toasts"][1]
-    assert "bin.txt" in out["toasts"][2] and "not a text file" in out["toasts"][2]
-
-
-@needs_node
 def test_desktop_attach_limit_counts_files_already_attached():
     out = _desktop(
-        "S.textFiles = [1, 2, 3, 4].map((i) => ({name: i + '.txt', text: ''}));"
+        "S.textFiles = Array.from({length: ATTACH_FILES_MAX - 1}, (x, i) => i).map((i) => ({name: i + '.txt', text: ''}));"
         "const files = [new FakeFile('5.txt', 'text/plain', 'a'), new FakeFile('6.txt', 'text/plain', 'b')];"
         "listeners['window:drop']({preventDefault() {}, dataTransfer: {files}}); await tick();"
         "console.log(JSON.stringify({n: S.textFiles.length, toasts}));"
     )
-    assert out["n"] == 5 and len(out["toasts"]) == 1 and "at most 5" in out["toasts"][0]
+    assert out["n"] == attachments.MAX_FILES and len(out["toasts"]) == 1 and "at most 20" in out["toasts"][0]
 
 
-def test_desktop_picker_offers_text_files():
+def test_desktop_picker_hides_no_kind_of_file():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    accept = html.split('id="fileInput"')[0].rsplit("<input", 1)[1]
-    assert "image/*" in accept and ".txt" in accept and ".md" in accept and ".py" in accept
+    assert "accept" not in html.split('id="fileInput"')[0].rsplit("<input", 1)[1]
     assert html.index("/static/attach.js") < html.index("/static/ui.js")
 
 
 @needs_node
-def test_phone_plus_offers_a_text_file_and_sends_it():
+def test_phone_plus_offers_a_file_and_sends_it():
     m = (STATIC / "m.js").read_text(encoding="utf-8")
     attach = (STATIC / "attach.js").read_text(encoding="utf-8")
-    menu = _part(m, "async function attachMenu() {", '\n});\n')  # attachMenu, addTextFile and the filePick wiring
+    menu = _part(m, "async function attachMenu() {", '$("#imgPick").addEv').removesuffix('$("#imgPick").addEv')  # attachMenu, addFiles, paste, drop and the filePick wiring
     out = _node(
         FAKES + attach.replace('"use strict";', "")
         + "const S = {files: [], images: []}; const drawAttachments = () => {}; const updateComposer = () => {};"
-        + "const addImageBlob = (f) => images.push(f.name); let asked = null;"
+        + "const document = { addEventListener() {} }; const addImageBlob = (f) => images.push(f.name); let asked = null;"
         + "const pickSheet = async (title, sub, opts) => { asked = opts.map((o) => o[0]); return 'file'; };"
         + f"{menu}\n(async () => {{"
         "await attachMenu(); const inp = $('#filePick');"
-        "inp.files = [new FakeFile('liste.csv', '', 'a,b'), new FakeFile('foto.jpg', 'image/jpeg', '..'),"
-        " new FakeFile('arşiv.zip', 'application/zip', 'PK')];"
+        "inp.files = [new FakeFile('liste.csv', '', 'a,b'), new FakeFile('foto.jpg', 'image/jpeg', '..')];"
         "listeners['filePick:change']({target: inp}); await tick();"
         "console.log(JSON.stringify({asked, opened: inp.clicked, files: S.files, images, toasts}));"
         "})();"
     )
     assert out["asked"] == ["image", "file"] and out["opened"] == 1
-    assert out["files"] == [{"name": "liste.csv", "text": "a,b"}] and out["images"] == ["foto.jpg"]
-    assert len(out["toasts"]) == 1 and "arşiv.zip" in out["toasts"][0]
+    assert out["files"] == [{"name": "liste.csv", "size": 3, "text": "a,b"}] and out["images"] == ["foto.jpg"]
+    assert not out["toasts"]
     send = _part(m, "async function send() {", "\n}\n")
     assert "{ text, images, files, sid, " in send and "S.files = S.files.filter(" in send
 

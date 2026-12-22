@@ -1141,11 +1141,15 @@ closeProject = function () {  // eslint-disable-line no-func-assign
 const _submit = submit;
 submit = async function (textArg) {  // eslint-disable-line no-func-assign
   if (!(S.proj && S.proj.data && app.classList.contains("chan"))) return _submit(textArg);
+  const own = textArg === undefined;
+  if (own && !(await filesReady())) return;
   const text = (textArg ?? input.value).trim();
-  if (!text) return;
-  if (textArg === undefined) { input.value = ""; autosize(); }
+  // An agent gets the files by their path on the computer, pictures too (attachments.keep)
+  const files = own ? attachPayload(S.textFiles).concat(S.attachments.map((b64, i) => ({ name: `image-${i + 1}.png`, data: b64 }))) : [];
+  if (!text && !files.length) return;
+  if (own) { input.value = ""; autosize(); }
   const sel = S.proj.sel && !S.proj.sel.startsWith("__") ? S.proj.sel : "alice";
-  await projectAction("send", sel, text);
+  if (await projectAction("send", sel, text, undefined, files) && own && files.length) { S.textFiles = []; S.attachments = []; drawAttachments(); }
 };
 
 /* ================================================================== one pane, two tabs */

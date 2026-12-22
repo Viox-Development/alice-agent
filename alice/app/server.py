@@ -3822,7 +3822,7 @@ class AppState:
         return team.id
 
     def project_action(self, pid: str, action: str, name: str = "", text: str = "",
-                       agent: dict[str, Any] | None = None) -> str:
+                       agent: dict[str, Any] | None = None, files: Any = None) -> str:
         from alice.team import USER
         from alice.tools.base import ToolError
 
@@ -3836,6 +3836,13 @@ class AppState:
             team.resume()
             return _("resuming")
         if action == "send":
+            if files:
+                from alice.app import attachments
+
+                try:
+                    text = f"{text}\n\n{attachments.paths_note(files)}".strip()
+                except attachments.UploadError as e:
+                    raise ToolError(str(e)) from None
             return team.send(USER, name or "all", text)
         if action == "answer":
             team.answer(name, text)  # name: question ID
@@ -3877,11 +3884,11 @@ class AppState:
         raise ToolError(_("unknown action: {action}", action=action))
 
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
-             background: bool = False, files: list[dict[str, str]] | None = None,
+             background: bool = False, files: list[dict[str, Any]] | None = None,
              client: str = "", note: str = "", mid: str = "", first: str = "",
              timing: dict[str, Any] | None = None) -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed.
-        files: text files attached to the message ({name, text}, already checked by attachments.clean_files).
+        files: files attached to the message (already checked by attachments.clean_files).
         client: where the user wrote it ("phone" from the phone app, "" on this computer): ALICE is told, so it doesn't
         act as if the user could see this computer's screen.
         note: a line only the model reads with the message (FOCUS_NOTE); the chat shows the message as written.
@@ -3968,9 +3975,11 @@ class AppState:
                     self._drop_if_idle(chat)
                     return False, _("unknown command: {command}", command=text.split()[0])
         if files:
-            from alice.app.attachments import display_with_files, prompt_with_files
+            from alice.app.attachments import display_with_files, words_with_files
 
-            prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
+            # The files themselves are read in the turn's own thread (_start_turn), apart from the user's words: an
+            # "@path", a command or a budget written inside a file is not something the user wrote.
+            prompt, text = words_with_files(prompt, files), display_with_files(text, files)
         if chat.live and self.hey_alice is not None:
             self.hey_alice.step_aside()  # a voice conversation in this chat ends; what it did is in the chat by now
         if chat.live and not background:
@@ -3985,13 +3994,13 @@ class AppState:
                 clock.note("first", "voice" if first else "rules")
             elif chat.agent.pilot is None:
                 self._read_beside(chat, text)
-        elif chat.live and not background and len(prompt) <= self.live_voice.READS:
+        elif chat.live and not background and not files and len(prompt) <= self.live_voice.READS:
             # something attached, or a command of the user's own: the live model answers this as well
             self.live_voice.begin(chat, "", "")
             if chat.agent.pilot is not None:
                 clock.via = "one-model"
         chat.ctx.state["msg_client"] = "" if background else client
-        self._start_turn(chat, text, prompt, images or [], background=background, note=note)
+        self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files)
         return True, None
 
     @staticmethod
@@ -4006,7 +4015,7 @@ class AppState:
         return not chat.busy
 
     def send_once(self, mid: str, text: str, images: list[str] | None = None, sid: str = "",
-                  files: list[dict[str, str]] | None = None, client: str = "") -> tuple[int, dict[str, Any]]:
+                  files: list[dict[str, Any]] | None = None, client: str = "") -> tuple[int, dict[str, Any]]:
         """send() for a message carrying a client_message_id (the phone, #1273): the phone's outbox sends a message
         again with the same id when the answer got lost (a relay timeout, the app killed mid-send), so a second send of
         the same id and message is answered as done (duplicate) instead of running the turn twice; the same id with
@@ -4584,7 +4593,7 @@ class AppState:
         chat.agent.messages.extend(notes)
 
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False,
-                    note: str = "") -> None:
+                    note: str = "", files: list[dict[str, Any]] | None = None) -> None:
         agent, pub = chat.agent, chat.ui.publish
         # Background work's text is a task's result or a system note, never the user's message (#1219)
         kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else ""
@@ -4630,6 +4639,15 @@ class AppState:
                     chat.ctx.state["msg_note"] = lead
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
+                given = list(images)
+                if files:
+                    from alice.app import attachments
+
+                    # half of what this chat's model can hold, at about three characters a token
+                    room = min(attachments.MAX_TOTAL, max(20_000, int(agent.compact_at * 1.5)))
+                    chat.ctx.state["msg_attached"], pictures = attachments.render(
+                        files, room, attachments.MAX_IMAGES - len(given))
+                    given += pictures
                 chat.outcome, chat.last_final, chat.last_error = "", "", ""
                 # The chat's own model unavailable (key removed, server down): the default answers this turn, said in
                 # one line, and the chat keeps its choice (#1213).
@@ -4643,7 +4661,7 @@ class AppState:
                     agent.ui = _HeldTextUI(shown)
                 turn_started = time.time()
                 try:
-                    chat.last_final = agent.run_turn(prompt, images=images or None) or ""
+                    chat.last_final = agent.run_turn(prompt, images=given or None) or ""
                 finally:
                     agent.ui = shown
                 if chat.live and not quiet and not agent.cancel.is_set():
@@ -5756,6 +5774,13 @@ def make_handler(state: AppState):
                             live_now.agent.interjection.said(float(d["word_ms"]))
                     ok, err = state.send(text, images, sid, **kw)
                     return self._json({"ok": ok, "error": err}, 200 if ok else 409)
+                if p == "/api/upload":  # a file for a message, in pieces (attach.js, #1722)
+                    from alice.app import attachments
+
+                    try:
+                        return self._json({"ok": True, **attachments.upload(d)})
+                    except attachments.UploadError as e:
+                        return self._json({"ok": False, "error": str(e), **e.more}, e.code)
                 if p == "/api/remote/action":
                     from alice.app import remote
 
@@ -5986,7 +6011,7 @@ def make_handler(state: AppState):
                         name = str(d.get("name", ""))
                         note = state.project_action(pid, str(d.get("action", "")),
                                                     name if d.get("action") == "answer" else name.lower(),
-                                                    str(d.get("text", "")), agent)
+                                                    str(d.get("text", "")), agent, d.get("files"))
                     except ToolError as e:
                         return self._json({"ok": False, "error": str(e)}, 400)
                     team = state._teams().get(pid)

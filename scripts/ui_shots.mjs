@@ -106,6 +106,42 @@ async function shotFiles(page, name) {
   await page.waitForTimeout(300);
 }
 
+// Files attached to a message (#1722): kinds of every tint, a long name, one still going up, and a picture; then the
+// message as it was sent. The files are real ones and go to the server through /api/upload, all but the one held back.
+async function shotAttached(page, name, send) {
+  const hold = async (route) => {
+    const b = JSON.parse(route.request().postData() || "{}");
+    if (/^film/.test(b.name || "")) return route.fulfill({ json: { ok: true, id: "00000000000000ff", got: 1500000, done: false } });
+    if (b.id === "00000000000000ff") return;  // never answered: it stays at 40%
+    return route.continue();
+  };
+  await page.route("**/api/upload", hold);
+  await page.route("**/api/v1/upload", hold);
+  await page.evaluate(async () => {
+    const f = (n, size, type) => new File([new Uint8Array(size)], n, { type: type || "" });
+    const c = document.createElement("canvas"); c.width = 300; c.height = 200;
+    const x = c.getContext("2d"); x.fillStyle = "#6a8"; x.fillRect(0, 0, 300, 200);
+    const pic = await new Promise((r) => c.toBlob(r, "image/png"));
+    await addFiles([f("Fatura 2026-12.pdf", 184320, "application/pdf"), f("Proje teslim raporu son hali duzeltilmis kopya 3.docx", 48000), f("giderler.xlsx", 9800),
+      f("kaynak-kod.zip", 2400000), f("film.mp4", 3700000, "video/mp4"), new File(["a,b"], "liste.csv"), new File([pic], "ekran.png", { type: "image/png" })]);
+  });
+  await page.waitForFunction(() => document.querySelectorAll(".at-file.is-up").length === 1, null, { timeout: 20000 });
+  await page.waitForTimeout(400);
+  const r = await page.evaluate(() => [...document.querySelectorAll(".at-file")].map((n) => {
+    const b = n.getBoundingClientRect(), t = n.querySelector("b").getBoundingClientRect(), x = n.querySelector(".at-file-x").getBoundingClientRect();
+    return { in: b.left >= 0 && b.right <= innerWidth && t.right <= x.left + 1 && x.right <= b.right, sub: n.querySelector("small").textContent };
+  }));
+  if (r.length !== 6 || r.some((x) => !x.in) || !r.some((x) => x.sub.startsWith("40%"))) errors.push(`${name}: attached files are not drawn right: ${JSON.stringify(r)}`);
+  await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 82 });
+  await page.evaluate(() => [...document.querySelectorAll(".at-file")].find((n) => /film/.test(n.title)).querySelector(".at-file-x").click());
+  await send();
+  await page.waitForFunction(() => !document.querySelector(".at-file") && /Fatura 2026-12\.pdf/.test((document.querySelector(".turn-user:last-of-type, .turn-user") || {}).textContent || ""), null, { timeout: 20000 });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: join(out, `${name}-sent.jpg`), type: "jpeg", quality: 82 });
+  await page.unroute("**/api/upload", hold);
+  await page.unroute("**/api/v1/upload", hold);
+}
+
 async function desktop() {
   // bypassCSP: the pictures check the look, not the CSP; the page's script-src 'self' can refuse Playwright's polling
   // in waitForFunction and skip every desktop picture (#1173)
@@ -134,6 +170,8 @@ async function desktop() {
     }
     try { await page.evaluate(() => { if (typeof closeSettingsWindow === "function") closeSettingsWindow(); if (typeof showChat === "function") showChat(); }); await shotReacted(page, `desktop-${theme}-reactions`, false); }
     catch (e) { errors.push(`desktop ${theme} reactions: ${e.message}`); }
+    try { await shotAttached(page, `desktop-${theme}-attached`, async () => { await page.fill("#input", "Summarise these"); await page.press("#input", "Enter"); }); }
+    catch (e) { errors.push(`desktop ${theme} attached: ${e.message}`); }
     // the search across every page (#1146): typed on General, it lists the matches from the other pages
     try {
       await page.evaluate(() => showSettings("general"));
@@ -279,6 +317,17 @@ async function phone() {
       await shotReacted(page, `phone-${theme}-reactions`, true);
     } catch (e) { errors.push(`phone ${theme} reactions: ${e.message}`); }
     try { await shotFiles(page, `phone-${theme}-files`); } catch (e) { errors.push(`phone ${theme} files: ${e.message}`); }
+  }
+  for (const theme of THEMES) {
+    try {
+      await setTheme(page, theme);
+      await shotAttached(page, `phone-${theme}-attached`, async () => { await page.fill("#q", "Summarise these"); await page.click("#go"); });
+      await page.click("#plusBtn");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: join(out, `phone-${theme}-attach-menu.jpg`), type: "jpeg", quality: 80 });
+      await page.evaluate(() => closeSheet());
+      await page.waitForTimeout(300);
+    } catch (e) { errors.push(`phone ${theme} attached: ${e.message}`); }
   }
   // ALICE Live on the phone's Computer screen (#1538): ready to start a job, working with Stop, and the user's control
   try {

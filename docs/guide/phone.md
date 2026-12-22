@@ -45,7 +45,8 @@ With watch data:
 The screens:
 
 - **Chat / Tasks / Create** at the bottom, with the **Sessions and the computer** button beside them.
-- **Chat:** the conversation with ALICE: adding images and files, the steps ALICE takes, files it sends as cards.
+- **Chat:** the conversation with ALICE: adding images and files of any kind (the **+** button, or paste; a cloud
+  chat takes pictures only), the steps ALICE takes, files it sends as cards.
   Tapping the microphone (**Dictate**) turns on the phone's speech recognition; what you say is transcribed live and
   sent when you stop.
 - **Tasks:** **All** (what waits for your reply and the work ALICE runs for you, agent teams and their projects

@@ -1197,9 +1197,9 @@ function renderTeamLog(det, d) {
   say.append(sel, ta, go);
   det.append(viewHead(IC.chat, _("Team chat"), _("What the agents wrote to each other, to Alice and to you")), feed, say);
 }
-async function projectAction(action, name, text, agent) {
+async function projectAction(action, name, text, agent, files) {
   if (!S.proj) return false;
-  const r = await api("/api/project/action", { id: S.proj.id, action, name, text: text || "", agent });
+  const r = await api("/api/project/action", { id: S.proj.id, action, name, text: text || "", agent, files });
   if (!r.ok) { toast(r.error || _("Didn't work")); return false; }
   if (r.note && !["send", "answer"].includes(action)) toast(r.note);
   if (action !== "delete") refreshProject();

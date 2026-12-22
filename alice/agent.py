@@ -1137,6 +1137,14 @@ class Agent:
         if self.permissions.mode == "plan" and not self.is_child:
             content_text = PLAN_NOTE + content_text
         guess_text = strip_plan_note(content_text)
+        attached = str(self.ctx.state.pop("msg_attached", "") or "")
+        if attached:
+            # What the user's files hold (alice/app/attachments.py), after everything above looked at the user's own
+            # words only. It is outside content: this turn asks before it acts on it (alice/guard.py).
+            from alice import guard
+
+            content_text += "\n\n" + attached
+            guard.mark(self.ctx, "attached file")
         if not self.is_child and self.role == "brain" and self._ultracode(user_text):
             content_text += thinking.ULTRACODE_NOTE.format(models=self._worker_note())
             # Its definition is long, so it is not in every request: here it is needed for sure.
