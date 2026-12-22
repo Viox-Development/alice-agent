@@ -84,6 +84,60 @@ def test_screen_size_windows_metrics(monkeypatch):
     assert quick.screen_size() == (2560, 1440)
 
 
+def test_the_live_bar_is_on_a_macbooks_screen(monkeypatch):
+    """1920x1080 was assumed on macOS: the bar was placed below a MacBook's screen, and its process ended there."""
+    from alice.app import live
+
+    size = SimpleNamespace(width=1470.0, height=956.0)
+    screen = SimpleNamespace(frame=lambda: SimpleNamespace(size=size))
+    app_kit = SimpleNamespace(NSScreen=SimpleNamespace(mainScreen=lambda: screen))
+    monkeypatch.setattr(quick.sys, "platform", "darwin")
+    monkeypatch.setitem(quick.sys.modules, "AppKit", app_kit)
+    assert quick.screen_size() == (1470, 956)
+    x, y = live.window_position(*quick.screen_size())
+    assert 0 <= x <= 1470 - live.WIDTH and 0 <= y <= 956 - live.BAR_H
+    app_kit.NSScreen = SimpleNamespace(mainScreen=lambda: None)  # the lid is closed, no screen
+    assert quick.screen_size() == (1920, 1080)
+    monkeypatch.setitem(quick.sys.modules, "AppKit", None)  # pyobjc isn't installed
+    assert quick.screen_size() == (1920, 1080)
+
+
+def test_esc_closes_the_area_picker_on_macos(monkeypatch):
+    """A borderless Tk window gets no keys there: the picker asks for the key itself (#1650)."""
+    import ctypes
+
+    class Key:
+        states = [False, False, True]
+
+        def __call__(self, source, code):
+            assert (source, code) == (0, 53)
+            return self.states.pop(0)
+
+    class Root:
+        def __init__(self):
+            self.later, self.closed = [], 0
+
+        def after(self, ms, fn):
+            self.later.append(fn)
+
+        def destroy(self):
+            self.closed += 1
+
+    monkeypatch.setattr(ctypes, "CDLL", lambda path: SimpleNamespace(CGEventSourceKeyState=Key()))
+    root = Root()
+    quick._close_on_esc_mac(root)
+    while root.later:
+        assert not root.closed
+        root.later.pop()()
+    assert root.closed == 1 and Key.states == []
+
+    def missing(path):
+        raise OSError(path)
+
+    monkeypatch.setattr(ctypes, "CDLL", missing)
+    quick._close_on_esc_mac(Root())  # no such library: nothing to watch, nothing breaks
+
+
 def test_png_b64_keeps_small_and_converts_rgba():
     data = base64.b64decode(quick.png_b64(Image.new("RGBA", (300, 100), (1, 2, 3, 0))))
     img = Image.open(io.BytesIO(data))

@@ -80,7 +80,6 @@ const menu = {{
 }};
 const composer = {{ getBoundingClientRect: () => ({{ top: 500, bottom: 580, left: 200, right: 700 }}) }};
 const $ = (sel) => sel === "#menu" ? menu : composer;
-const uiZoom = () => 1;
 const window = {{ innerHeight: 600, innerWidth: 800 }};
 {fn_src}
 
@@ -185,7 +184,7 @@ const input = { value: "", focus: () => did.push("chat box") };
 const body = { tagName: "BODY" };
 const document = { activeElement: body, addEventListener: (_n, f) => { onKey = f; }, querySelector: () => null };
 const window = { addEventListener: (_n, f) => { onFocus = f; } };
-const S = {}, pendingPerm = () => card, newChat = () => did.push("new chat");
+const S = {}, winZoom = () => null, pendingPerm = () => card, newChat = () => did.push("new chat");
 const [toggleWide, setZoom, openPalette, closePalette, togglePanel, toggleVerbose, showSettings, closeFind, closeMenu, closeDialog, stop, toggleSide] =
   Array(12).fill(() => {});
 """ + covered.group(0) + keys.group(0) + back.group(0) + """
@@ -216,3 +215,44 @@ def test_the_phones_picture_viewer_has_white_buttons_in_both_themes():
     css = (STATIC / "dm-create.css").read_text(encoding="utf-8")
     page, viewer = css.index("body.dm .dmc-ib {"), css.index("body.dm .dmc-viewer .dmc-ib {")
     assert page < viewer and "color: #fff" in css[viewer:css.index("}", viewer)]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_zoom_is_the_windows_own_and_a_browser_keeps_its_own():
+    """#1609: the keys changed a number and nothing on the screen."""
+    ui_js = (STATIC / "ui.js").read_text(encoding="utf-8")
+    zoom = re.search(r"\nconst ZOOM_MIN = .*?\n\}, \{ passive: false \}\);\n", ui_js, re.S)
+    keys = re.search(r'\n(document\.addEventListener\("keydown", \(e\) => \{\n  const mod.*?)\n  if \(mod && !e\.shiftKey', ui_js, re.S)
+    assert zoom and keys
+    script = """
+const on = {}, asked = [], said = [];
+const window = { addEventListener: (n, f) => { on[n] = f; } };
+const document = { addEventListener: (_n, f) => { on.keydown = f; } };
+const toast = (t) => said.push(t), closeMenu = () => {}, toggleWide = () => {};
+const _ = (t, v) => v ? t.replace("{pct}", v.pct) : t;
+let ready;
+const winApi = () => window.pywebview ? window.pywebview.api : null, whenWinApi = (fn) => { ready = fn; };
+""" + zoom.group(0) + keys.group(1) + """
+});
+let kept = 0;
+const press = (key) => on.keydown({ key, code: "", ctrlKey: true, shiftKey: false, metaKey: false, altKey: false, preventDefault() { kept += 1; } });
+const wait = () => new Promise((r) => setTimeout(r, 0));
+(async () => {
+  press("+");  // a browser: its own zoom, not touched
+  on.wheel({ ctrlKey: true, deltaY: -1, timeStamp: 1000, preventDefault() { kept += 1; } });
+  if (kept || said.length) throw new Error("a browser's own zoom was taken over");
+  window.pywebview = { api: { zoom: (z) => { asked.push(z); setTimeout(() => zoomIs(z || 1.2, Boolean(z)), 0); return new Promise(() => {}); } } };
+  ready(); await wait();  // the choice from the last launch
+  press("+"); await wait(); press("-"); await wait(); press("-"); await wait();
+  on.wheel({ ctrlKey: true, deltaY: -1, timeStamp: 2000, preventDefault() { kept += 1; } }); await wait();
+  press("0"); await wait();
+  if (asked.join() !== "0,1.3,1.2,1.1,1.2,1" || kept !== 5) throw new Error(asked.join() + " " + kept);
+  if (said[0] !== "Zoom 130% · Ctrl+0 to reset" || said[4] !== "Zoom 100%") throw new Error(said.join("|"));
+  window.pywebview.api.zoom = () => { zoomIs(0, true); };
+  press("+"); await wait();
+  if (said[5] !== "this window can't zoom" || zoom !== 1) throw new Error("claimed a zoom that did not happen");
+  console.log("OK");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+    p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0 and p.stdout.strip() == "OK", p.stderr or p.stdout
