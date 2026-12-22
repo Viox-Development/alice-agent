@@ -76,6 +76,18 @@ def check_live(cfg, network: bool = True) -> Check:
     return Check(name, "ok", _("{model}: the key works", model=model) if network else _("key present (not tested)"))
 
 
+def check_keys() -> Check:
+    """Is every key saved in Settings the one in use? A refused provider with a good key on the page had no explanation."""
+    from alice.config import overridden_keys, read_env
+
+    name, other = _("Keys"), overridden_keys()
+    if other:
+        return Check(name, "warn", _("set in the system's environment variables too, and used in place of the ones saved in "
+                                     "Settings: {keys}", keys=", ".join(other)), _("remove those variables and restart ALICE"))
+    saved = len(read_env())
+    return Check(name, "ok" if saved else "off", _("{n} saved in Settings, all in use", n=saved) if saved else _("none saved"))
+
+
 def check_grounding(cfg, network: bool = True) -> Check:
     name = _("Google search")
     if not cfg.agent.get("search_grounding", True):
@@ -302,6 +314,7 @@ def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
         _safe(_("Computer use"), lambda: check_computer_use(cfg)),
         _safe(_("Update health"), lambda: check_update_health(cfg)),
         _safe(_("Live voice"), lambda: check_live(cfg, network)),
+        _safe(_("Keys"), check_keys),
     ]
 
 

@@ -949,6 +949,21 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
         return _ui_act(ctx, element_id, action, text)
 
 
+def _with_mouse(el: Any, how: str = "click_input") -> None:
+    """The real mouse on the middle of an element, where pywinauto clicks, with ALICE's own bar out of the way."""
+    from alice.modes import drive
+
+    at = None
+    if drive.bar_is_open():
+        try:
+            r = el.rectangle()
+            at = ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+        except Exception:  # noqa: BLE001 - the click itself says what is wrong with the element
+            pass
+    with drive.clear_of_bar(at):
+        getattr(el, how)()
+
+
 def _ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> str:
     from alice.reflex.verify import ActionOutcome, unverified, verify_change, verify_text
     from alice.tools.computer import as_number
@@ -987,11 +1002,11 @@ def _ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = N
         try:
             el.invoke()
         except Exception:  # noqa: BLE001 - elements without an invoke pattern
-            el.click_input()
+            _with_mouse(el)
     elif action == "double_click":
-        el.double_click_input()
+        _with_mouse(el, "double_click_input")
     elif action == "right_click":
-        el.right_click_input()
+        _with_mouse(el, "right_click_input")
     elif action == "focus":
         el.set_focus()
     elif action == "set_text":
@@ -1010,7 +1025,7 @@ def _ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = N
             from alice.tools.computer import press_keys, type_text
 
             try:
-                el.click_input()
+                _with_mouse(el)
             except Exception:  # noqa: BLE001
                 el.set_focus()
             press_keys("command+a" if IS_MAC and not IS_WIN else "ctrl+a")

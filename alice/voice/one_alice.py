@@ -25,6 +25,7 @@ import uuid
 from typing import Any, Callable
 
 from alice.i18n import _
+from alice.providers.router import NOT_ANSWERED
 from alice.tools.base import ToolResult
 from alice.voice.live import LiveUI
 
@@ -44,13 +45,18 @@ def on(cfg: Any) -> bool:
     return one_model.setting(cfg, "one_alice") and one_model.has_key(cfg)
 
 
+def words_of(m: dict[str, Any]) -> Any:
+    """What a message says to a live model. A provider's error is for the user's eyes, but that the request came to nothing
+    has to be known: without that line the next words were read as one more to an open one (router.clean_messages)."""
+    return NOT_ANSWERED if m.get("_error") and m.get("role") == "assistant" else m.get("_display") or m.get("content")
+
+
 def recent(messages: Any, limit: int = 6, width: int = 200) -> str:
     """The last few lines of a chat, for a live model that wasn't there."""
     rows = []
     for m in list(messages or [])[1:]:
-        text = m.get("_display") or m.get("content")
-        if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not (
-                    m.get("_nudge") or m.get("_error")):
+        text = words_of(m)
+        if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not m.get("_nudge"):
             rows.append(f"{'User' if m['role'] == 'user' else 'ALICE'}: {' '.join(text.split())[:width]}")
     return "\n".join(rows[-limit:])
 
@@ -250,7 +256,7 @@ class OneAlice:
         out: list[tuple[float, str, str]] = []
         now = time.time()
         for m in list(self.chat().agent.messages)[1:]:
-            text = m.get("_display") or m.get("content")
+            text = words_of(m)
             if not isinstance(text, str) or not text.strip() or m.get("_nudge"):
                 continue
             if m.get("role") == "user":

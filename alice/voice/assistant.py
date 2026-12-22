@@ -1042,6 +1042,10 @@ class VoiceAssistant:
 
     def _trouble(self, text: str) -> None:
         self.emit(text)
+        self._show(text)
+
+    def _show(self, text: str) -> None:
+        """In a notification of the desktop, without a sound."""
         if self.on_trouble is not None:
             try:
                 self.on_trouble(text)
@@ -1050,16 +1054,20 @@ class VoiceAssistant:
 
     def _announce(self, text: str) -> None:
         """Result of a job that finished after the live conversation closed: show it on the island and say it unless
-        hushed (after "Alice sus" (Alice, be quiet) the result went to the closed connection and was lost)."""
+        hushed (after "Alice sus" (Alice, be quiet) the result went to the closed connection and was lost). Hushed and
+        with no island it is a notification: else nobody would know of it."""
         voice_log(f"background result delivered outside the conversation: {text[:200]}")
+        shown = False
         try:
             from alice.hud import views
 
-            views.speech(text)
+            shown = views.speech(text)
         except Exception:  # noqa: BLE001
             pass
         if not self.muted:
             self.speaker.say(text, "calm")
+        elif not shown:
+            self._show(text)
 
     def _corrected(self, text: str) -> None:
         """The user corrected the last wake-up ("sana demedim" (I wasn't talking to you), "yanlış anladın" (you
@@ -1395,6 +1403,7 @@ class VoiceAssistant:
 
         def frames():
             given = None  # the conversation that got what was being said when it opened
+            deaf = False  # the bar or a call has the floor
             while not self.stop_event.is_set():
                 if stops.new():
                     self._stopped_elsewhere()
@@ -1427,6 +1436,11 @@ class VoiceAssistant:
                         voice_log(f"could not reopen the microphone: {e}")
                 if floor.taken():
                     frame = bytes(len(frame))  # said to the bar or in a call: it is not for "Hey Alice" as well (#1640)
+                    if not deaf:
+                        voice_log(f"\"Hey Alice\" hears nothing now: the {floor.holder() or 'bar'} listens")
+                    deaf = True
+                else:
+                    deaf = False
                 # Read it once: another thread can set it to None while Live closes; when that happened between the check
                 # and the put, the listening loop crashed and ALICE heard nothing until restarted (2026-11-02).
                 live_q = self._live_q
