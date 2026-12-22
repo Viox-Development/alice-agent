@@ -43,7 +43,7 @@ Coverage of one module: `python -m pytest tests/test_x.py --cov=alice.x --cov-re
   entry in [docs/features.toml](docs/features.toml) and its guide page updated, in English (`docs/guide/`) and in
   Turkish (`docs/guide/tr/`, same file name, headings and commands). Then run `python scripts/docs_check.py --write`.
   `tests/test_docs.py` fails on a section or command that belongs to no feature, a stale generated page, a broken link,
-  or two languages that don't match. How to write: [CONTRIBUTING.md](CONTRIBUTING.md#documentation). Internals go in
+  two languages that don't match, or a README that lost one of its fixed parts (badges, the name, Star History). How to write: [CONTRIBUTING.md](CONTRIBUTING.md#documentation). Internals go in
   `docs/dev/`, not in the guide.
 - **Security-sensitive files** (see [CONTRIBUTING.md](CONTRIBUTING.md#security-sensitive-areas)) get a stricter
   review: keep changes small and add tests for the failure paths.

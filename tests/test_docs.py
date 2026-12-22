@@ -77,6 +77,22 @@ def test_a_turkish_page_alone_is_reported(dc, tmp_path):
     assert dc.check_languages(guide) == ["docs/guide/tr/y.md has no English page: add docs/guide/y.md"]
 
 
+@pytest.mark.parametrize("name", ["README.md", "docs/README.tr.md"])
+def test_the_readme_keeps_its_fixed_parts(dc, name):
+    """CONTRIBUTING.md, What stays in the README: a rewrite once dropped the badges and Star History."""
+    text = (dc.ROOT / name).read_text(encoding="utf-8")
+    title, badges = text.split("\n")[0], text.split("\n")[2]
+    assert title == "# ALICE Lumière"
+    for part in ("ci.yml/badge.svg", "codeql.yml/badge.svg", "coverage-badge", "License-AGPL_v3", "badge/python-",
+                 "badge/platform-", "PRs-welcome"):
+        assert part in badges, f"{name}: the badge {part} is missing under the title"
+    assert "Artificial Logic and Intelligence Computation Engine" in text and "⭐" in text
+    star = text[text.index("## Star History"):]
+    assert star.count("\n## ") == 0, f"{name}: Star History is the last section"
+    assert "prefers-color-scheme: dark" in star and "prefers-color-scheme: light" in star
+    assert "https://www.star-history.com/?repos=viox-development%2Falice-agent" in star
+
+
 def _feature(**kw):
     base = {"id": "x", "name": "X", "area": "Extras", "summary": "s", "code": ["alice/cli.py"], "docs": []}
     base.update(kw)

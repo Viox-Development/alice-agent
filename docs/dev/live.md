@@ -43,7 +43,8 @@ changed. It says first how many sessions it needs, and starts with `--yes`.
 
 ## "Hey Alice"
 
-The wake word is found on the computer: speech detection, then a small Whisper model checks for the name. When a short
+The wake word is found on the computer: speech detection, then a small Whisper model checks for the name. A model of your
+own for [openWakeWord](https://github.com/dscripka/openWakeWord) can do it instead (`[voice] wake_model`). When a short
 sentence has no name in it, Groq is asked once. `[voice] live_backend` picks ChatGPT's realtime model (through the
 subscription proxy) or Gemini Live. When neither connects, the classic way (transcribe, model, speech) is used for five
 minutes, and after a limit for an hour.

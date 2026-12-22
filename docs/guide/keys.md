@@ -25,8 +25,9 @@ Claude Pro or Max, ChatGPT (Codex), Google Antigravity, Kimi and Grok can be use
 The account then shows its email, its state and how much of its limit is used. You can add several accounts of the same
 service; ALICE uses them in turn and moves on when one is full.
 
-The sign-in goes through CLIProxyAPI, a small program that runs only on your computer. ALICE downloads it on the first
-start, checks it and starts it together with herself. The sign-in data stays in `~/.alice/cliproxy/auths/`.
+The sign-in goes through [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), a small program that runs only on
+your computer. ALICE downloads it on the first start, checks it and starts it together with herself. The sign-in data
+stays in `~/.alice/cliproxy/auths/`.
 
 Background work leaves something for you: once 80% of a subscription is used, scheduled tasks and quick jobs skip it,
 and your own chats can use the rest. Change that number with `[agent] background_quota_limit`.

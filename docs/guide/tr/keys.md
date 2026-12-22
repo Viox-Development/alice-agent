@@ -25,8 +25,9 @@ Claude Pro ya da Max, ChatGPT (Codex), Google Antigravity, Kimi ve Grok elindeki
 Hesap sonra e-postasıyla, durumuyla ve limitinin ne kadarının dolduğuyla görünür. Aynı servisten birkaç hesap
 ekleyebilirsin; ALICE sırayla kullanır, dolanı atlar.
 
-Giriş CLIProxyAPI üzerinden olur; yalnız senin bilgisayarında çalışan küçük bir program. ALICE ilk açılışta indirir,
-doğrular ve kendisiyle birlikte başlatır. Giriş bilgileri `~/.alice/cliproxy/auths/` klasöründe kalır.
+Giriş [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) üzerinden olur; yalnız senin bilgisayarında çalışan
+küçük bir program. ALICE ilk açılışta indirir, doğrular ve kendisiyle birlikte başlatır. Giriş bilgileri
+`~/.alice/cliproxy/auths/` klasöründe kalır.
 
 Arka plan işleri sana pay bırakır: bir aboneliğin %80'i dolunca zamanlanmış görevler ve küçük işler onu atlar, kalanı
 senin sohbetlerine kalır. Bu sayıyı `[agent] background_quota_limit` değiştirir.

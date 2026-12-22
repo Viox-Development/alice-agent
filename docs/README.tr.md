@@ -1,5 +1,7 @@
 # ALICE Lumière
 
+[![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Viox-Development/alice-agent/coverage-badge/coverage.json)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml?query=branch%3Amain) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE) ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](../CONTRIBUTING.md)
+
 **Bilgisayarında iş yapan yapay zekâ ajanı: dinler, tıklar, yazar, kod yazar, hatırlar.**
 
 ![ALICE Microsoft Paint'te kedi çiziyor](media/alice-paint-cat.gif)
@@ -9,10 +11,10 @@
 [**Windows için indir**](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE-Setup.exe) ·
 [Linux ve macOS](#başla) · [Rehber](guide/tr/README.md) · [English](../README.md)
 
-ALICE Lumière uygulamanın adı, içinde konuştuğun ise ALICE. Ne istediğini yazarak ya da konuşarak söylersin, o da
-dosyalarınla, programlarınla, tarayıcınla ve farenle yapar. Zaten olan bir aboneliğinle (Claude, ChatGPT, Google
-Antigravity), ücretsiz API anahtarlarıyla ya da kendi bilgisayarındaki bir modelle çalışır. Bir modelin kotası biterse
-sıradaki devralır.
+ALICE Lumière uygulamanın adı, içinde konuştuğun ise ALICE: **Artificial Logic and Intelligence Computation Engine**. Ne
+istediğini yazarak ya da konuşarak söylersin, o da dosyalarınla, programlarınla, tarayıcınla ve farenle yapar. Zaten
+olan bir aboneliğinle (Claude, ChatGPT, Google Antigravity), ücretsiz API anahtarlarıyla ya da kendi bilgisayarındaki
+bir modelle çalışır. Bir modelin kotası biterse sıradaki devralır.
 
 ## Neye yarar
 
@@ -80,8 +82,18 @@ Fikirler [Discussions](https://github.com/Viox-Development/alice-agent/discussio
 [Issues](https://github.com/Viox-Development/alice-agent/issues/new/choose) sayfasına. Kod yazmak istersen
 [katkı sayfasından](../CONTRIBUTING.md) (İngilizce) başla. Güvenlik açıklarını [gizli olarak](../SECURITY.md) bildir.
 
-Yıldız verirsen başkaları da ALICE'i bulur.
+ALICE işine yarıyorsa GitHub'da bir ⭐ ver, başkaları da bulsun.
 
 ## Lisans
 
 [GNU AGPL v3.0](../LICENSE). Katkılar [katkı sözleşmesiyle](../CLA.md) kabul edilir.
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=viox-development%2Falice-agent&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&legend=top-left" />
+ </picture>
+</a>

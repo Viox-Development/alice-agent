@@ -82,6 +82,15 @@ call, a false "done" or too much memory fails. If the change is intended, refres
 Each fact has one place, and other pages link to it. Write what ALICE does now, in short sentences and simple words. Name
 buttons and pages the way the app shows them.
 
+### What stays in the README
+
+These are fixed parts of both READMEs. A rewrite keeps them, and `tests/test_docs.py` checks it:
+
+- the whole row of badges under the title
+- what the name stands for: Artificial Logic and Intelligence Computation Engine
+- the line that asks for a ⭐
+- the **Star History** section at the very end, with its dark and light picture
+
 ### When a feature changes
 
 1. Change its entry in [docs/features.toml](docs/features.toml), or add one. It lists each feature with its code,
