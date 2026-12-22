@@ -9,8 +9,10 @@ be seen whether something is being carried. Lines, sliders and windows that are 
 
 from __future__ import annotations
 
+import ctypes
 import sys
 import time
+from ctypes import wintypes
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,19 +22,19 @@ SHOWN = 0.05  # s over the place where it goes, after it was picked up: that pla
 LET_GO = 0.5  # s at most until it is put down, before the next one is taken
 
 
+class _Gui(ctypes.Structure):
+    """GUITHREADINFO"""
+
+    _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND), ("focus", wintypes.HWND),
+                ("capture", wintypes.HWND), ("menu", wintypes.HWND), ("moved", wintypes.HWND), ("caret", wintypes.HWND),
+                ("at", wintypes.RECT)]
+
+
 def carrying() -> bool | None:
     """Is something being carried by drag and drop right now? None where that can't be seen."""
     if sys.platform != "win32":
         return None
-    import ctypes
-    from ctypes import wintypes
-
-    class Gui(ctypes.Structure):
-        _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND), ("focus", wintypes.HWND),
-                    ("capture", wintypes.HWND), ("menu", wintypes.HWND), ("moved", wintypes.HWND), ("caret", wintypes.HWND),
-                    ("at", wintypes.RECT)]
-
-    user32, gui = ctypes.WinDLL("user32"), Gui()
+    user32, gui = ctypes.windll.user32, _Gui()
     gui.size = ctypes.sizeof(gui)
     if not user32.GetGUIThreadInfo(0, ctypes.byref(gui)):  # of the window in front
         return None
