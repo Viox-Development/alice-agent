@@ -53,7 +53,7 @@ def test_the_page_ends_the_recording_after_the_pause():
     assert "if (isVoice(lv, now))" in JS and "endOfSpeech(now)) { stopRec(); return; }" in JS
     # nothing heard yet: a held key waits, a press gives up after ten seconds and says so
     body = JS[JS.index("function endOfSpeech"):JS.index("async function startRec")]
-    assert "if (!voiceTimes.heard) return now - voiceTimes.start > (voiceTimes.held ? MAX_REC : NOBODY);" in body
+    assert "if (!voiceTimes.heard) return now - voiceTimes.start > (voiceTimes.held ? MAX_QUIET : NOBODY);" in body
     assert 'source: "live", tail_ms: tail' in JS
 
 
