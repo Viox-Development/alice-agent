@@ -44,6 +44,7 @@ MAX_KEYS = 16  # passkeys per account
 MAX_PENDING = 10_000  # challenges in memory, all accounts together
 REQUESTS_PER_MINUTE = 60  # passkey requests per address
 MAX_BODY = 64 * 1024  # an attestation is a few KB
+RP_NAME = "ALICE Lumière"
 FAILED = "Passkey verification failed. Try again."
 OFF = "Passkeys aren't available on this server: it has no public name ([server] public_host in its config.toml)."
 UV = UserVerificationRequirement.REQUIRED
@@ -51,21 +52,6 @@ ALGORITHMS = [COSEAlgorithmIdentifier.ECDSA_SHA_256, COSEAlgorithmIdentifier.EDD
               COSEAlgorithmIdentifier.RSASSA_PKCS1_v1_5_SHA_256]
 TRANSPORTS = {t.value for t in AuthenticatorTransport}
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS passkeys (
-    id TEXT PRIMARY KEY,
-    rp TEXT NOT NULL,
-    account TEXT NOT NULL REFERENCES accounts(id),
-    public_key BLOB NOT NULL,
-    sign_count INTEGER NOT NULL,
-    transports TEXT NOT NULL,
-    multi_device INTEGER NOT NULL,
-    added_by TEXT NOT NULL,
-    created REAL NOT NULL,
-    last_used REAL
-);
-CREATE INDEX IF NOT EXISTS passkeys_account ON passkeys(account, rp);
-"""
 
 
 # ------------------------------------------------------------------------------------------------------ settings
@@ -142,8 +128,6 @@ class Passkeys:
         self.origins = ["https://" + self.host]
         if android_cert:
             self.origins.append("android:apk-key-hash:" + crypto.b64(android_cert))
-        with self.store._lock:
-            self.store._db.executescript(_SCHEMA)
         self._pending: dict[str, tuple[float, tuple, bytes]] = {}
         self._requests: deque[tuple[float, str]] = deque()
         self._lock = threading.Lock()
@@ -219,8 +203,7 @@ class Passkeys:
             self.api._check_proof(keys, *request)
             binding = ("login", keys.sign, keys.box)
             if action == "/login/begin":
-                return self._begin(generate_authentication_options(
-                    rp_id=self.host, timeout=TTL * 1000, user_verification=UV), binding)
+                return self.begin_login(binding)
             return self._login(data, keys, binding, address)
 
         account, device = self.api._approved(*request)
@@ -240,26 +223,38 @@ class Passkeys:
                                   (*scope, api._text(data, "id", 1400))).rowcount
                 if not gone:
                     raise api._Fail(400, "No such passkey.")
+                if self.store._count_ways(db, account) < 1:
+                    raise api._Fail(400, "Add another way to sign in first: this is the only one.")
                 self.store._log(db, self.api._clock(), account, device.id, "passkey-remove", True, address)
             return {}
         binding = ("register", device.keys.sign, device.keys.box, account)
         if action == "/register/begin":
             name = self.store._row("SELECT name FROM accounts WHERE id = ?", (account,))[0]
-            rows = self.store._rows("SELECT id, transports FROM passkeys WHERE account = ? AND rp = ?", scope)
-            if len(rows) >= MAX_KEYS:
-                raise api._Fail(400, "Remove an old passkey first.")
-            return self._begin(generate_registration_options(
-                rp_id=self.host, rp_name="ALICE", user_id=account.encode(), user_name=name, user_display_name=name,
-                timeout=TTL * 1000, supported_pub_key_algs=ALGORITHMS,
-                authenticator_selection=AuthenticatorSelectionCriteria(
-                    resident_key=ResidentKeyRequirement.REQUIRED, user_verification=UV),
-                exclude_credentials=[PublicKeyCredentialDescriptor(
-                    id=crypto.unb64(i), transports=[AuthenticatorTransport(t) for t in json.loads(ts)])
-                    for i, ts in rows],
-            ), binding)
+            return self.begin_registration(account, name, binding)
         return self._register(data, binding, account, device.id, address)
 
-    def _register(self, data, binding, account, device, address) -> dict[str, Any]:
+    def begin_login(self, binding: tuple) -> dict[str, Any]:
+        return self._begin(generate_authentication_options(
+            rp_id=self.host, timeout=TTL * 1000, user_verification=UV), binding)
+
+    def begin_registration(self, account: str, name: str, binding: tuple) -> dict[str, Any]:
+        """Options for a new passkey of account (which may not exist yet: the sign-in page makes the account with it).
+        name: what the browser shows beside the passkey."""
+        rows = self.store._rows("SELECT id, transports FROM passkeys WHERE account = ? AND rp = ?", (account, self.host))
+        if len(rows) >= MAX_KEYS:
+            raise api._Fail(400, "Remove an old passkey first.")
+        return self._begin(generate_registration_options(
+            rp_id=self.host, rp_name=RP_NAME, user_id=account.encode(), user_name=name, user_display_name=name,
+            timeout=TTL * 1000, supported_pub_key_algs=ALGORITHMS,
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.REQUIRED, user_verification=UV),
+            exclude_credentials=[PublicKeyCredentialDescriptor(
+                id=crypto.unb64(i), transports=[AuthenticatorTransport(t) for t in json.loads(ts)])
+                for i, ts in rows],
+        ), binding)
+
+    def verify_registration(self, data: dict, binding: tuple) -> store.Passkey:
+        """The new passkey an authenticator made for begin_registration(). ValueError when it doesn't check out."""
         try:
             raw = self._credential(data)
             challenge = self._consume(raw, binding)
@@ -274,6 +269,15 @@ class Passkeys:
             given = raw["response"].get("transports") or []
             transports = sorted({t for t in given if t in TRANSPORTS}) if isinstance(given, list) else []
         except Exception:  # parsing errors from JSON, CBOR or COSE never cross the wire
+            raise ValueError(FAILED) from None
+        return store.Passkey(raw["id"], self.host, verified.credential_public_key, verified.sign_count,
+                             json.dumps(transports),
+                             verified.credential_device_type == CredentialDeviceType.MULTI_DEVICE)
+
+    def _register(self, data, binding, account, device, address) -> dict[str, Any]:
+        try:
+            key = self.verify_registration(data, binding)
+        except ValueError:
             with self.store._tx() as db:
                 self.store._log(db, self.api._clock(), account, device, "passkey-register", False, address)
             raise api._Fail(400, FAILED) from None
@@ -282,25 +286,25 @@ class Passkeys:
             now = self.api._clock()
             count = db.execute("SELECT COUNT(*) FROM passkeys WHERE account = ? AND rp = ?",
                                (account, self.host)).fetchone()[0]
-            if count >= MAX_KEYS or not db.execute(
-                "INSERT OR IGNORE INTO passkeys VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-                (raw["id"], self.host, account, verified.credential_public_key, verified.sign_count,
-                 json.dumps(transports), verified.credential_device_type == CredentialDeviceType.MULTI_DEVICE,
-                 device, now),
-            ).rowcount:
+            try:
+                if count >= MAX_KEYS:
+                    raise store.AccountError(FAILED)
+                self.store._add_passkey(db, account, device, key, now)
+            except store.AccountError:
                 self.store._log(db, now, account, device, "passkey-register", False, address)
-                raise store._Refuse(store.AccountError(FAILED))
+                raise store._Refuse(store.AccountError(FAILED)) from None
             self.store._log(db, now, account, device, "passkey-register", True, address)
-        return {"id": raw["id"]}
+        return {"id": key.id}
 
-    def _login(self, data, keys: crypto.PublicKeys, binding, address) -> dict[str, Any]:
+    def verify_login(self, data: dict, binding: tuple, device: str, address: str) -> str:
+        """The account a passkey signs in to. Its counter is spent here; a failure counts and raises SignInError."""
         account = None
         try:
             raw = self._credential(data)
             row = self.store._row("SELECT account, public_key, sign_count, multi_device FROM passkeys"
                                   " WHERE id = ? AND rp = ?", (raw["id"], self.host))
             if row is not None:
-                account = row[0]  # from here a failure counts against this account, like a wrong password
+                account = row[0]  # from here a failure is logged for this account, like a wrong password
             challenge = self._consume(raw, binding)
             if row is None:
                 raise ValueError(FAILED)
@@ -314,29 +318,28 @@ class Passkeys:
                 require_user_verification=True)
             if (verified.credential_device_type == CredentialDeviceType.MULTI_DEVICE) != bool(multi):
                 raise ValueError(FAILED)  # backup eligibility never changes for one credential
-            name, kind = data.get("device_name"), data.get("kind")
-            if not isinstance(name, str) or len(name) > 128 or kind not in ("phone", "desktop", "pc"):
-                raise ValueError(FAILED)
-        except Exception:
-            self.store._failed(account, keys.device_id, address, self.api._clock(), "passkey")
-            raise store.SignInError(FAILED) from None
-        # Inside one transaction: a removal, a newer counter, a lockout or a revoked device that came in meanwhile wins.
-        try:
+            new = verified.new_sign_count
+            # Inside one transaction: a removal or a newer counter that came in meanwhile wins.
             with self.store._tx() as db:
-                now = self.api._clock()
-                new = verified.new_sign_count
                 used = db.execute(
                     "UPDATE passkeys SET sign_count = ?, last_used = ? WHERE id = ? AND rp = ? AND account = ?"
                     " AND public_key = ? AND (sign_count < ? OR (sign_count = 0 AND ? = 0))",
-                    (new, now, raw["id"], self.host, account, public_key, new, new),
-                ).rowcount
-                if not used or not db.execute(
-                    "UPDATE accounts SET failures = 0, locked_until = 0 WHERE id = ? AND locked_until <= ?",
-                    (account, now),
-                ).rowcount:
-                    raise store.SignInError(FAILED)
-                _, device, tokens = self.store._admit(db, account, keys, name, kind, address, now, "passkey")
-        except (store._ForeignDevice, store.SignInError, store.AccountError):
+                    (new, self.api._clock(), raw["id"], self.host, account, public_key, new, new)).rowcount
+            if not used:
+                raise ValueError(FAILED)
+        except Exception:
+            self.store._failed(account, device, address, self.api._clock(), "passkey")
+            raise store.SignInError(FAILED) from None
+        return account
+
+    def _login(self, data, keys: crypto.PublicKeys, binding, address) -> dict[str, Any]:
+        name, kind = data.get("device_name"), data.get("kind")
+        if not isinstance(name, str) or len(name) > 128 or kind not in ("phone", "desktop", "pc"):
+            raise store.SignInError(FAILED)
+        account = self.verify_login(data, binding, keys.device_id, address)
+        try:
+            _, device, tokens = self.store.admit(account, "passkey", keys, name, kind, address)
+        except store.AccountError:  # a revoked device, or another account's
             self.store._failed(account, keys.device_id, address, self.api._clock(), "passkey")
             raise store.SignInError(FAILED) from None
         return {"account": account, "device": api._device(device), "tokens": api._tokens(tokens)}

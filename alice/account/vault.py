@@ -83,6 +83,14 @@ def unwrap(keys: crypto.DeviceKeys, account: str, vault: str, generation: int, w
         raise VaultError("this device can't open that key") from None
 
 
+def wrap_message(account: str, vault: str, generation: int, holder: str, wrapped: bytes) -> bytes:
+    """What the device that wrapped a vault key signs ("vault-wrap"). A sealed box says nothing about who made it, so
+    without this the server could hand a device a key of its own choosing and read what the device then encrypts.
+    holder: the device the key is wrapped for ("server" for the server)."""
+    parts = [account.encode(), vault.encode(), struct.pack(">I", generation), holder.encode(), wrapped]
+    return b"".join(struct.pack(">I", len(p)) + p for p in parts)
+
+
 def _item_aad(account: str, vault: str, generation: int, name: str) -> bytes:
     parts = [account.encode(), vault.encode(), struct.pack(">I", generation), name.encode()]
     return b"".join(struct.pack(">I", len(p)) + p for p in parts)

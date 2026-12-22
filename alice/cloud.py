@@ -2,7 +2,8 @@
 
 Usage:
   alice server run [--scan SECONDS]   start one headless core per account and keep them running
-  alice server list                   accounts on this server
+  alice server list                   accounts on this server, their size and whether they may run commands
+  alice server tools <account> on|off   let an account's cloud chats run commands and code here, or not
   alice server add <account>          make the folder of a new account (lower-case letters, digits, - and _)
   alice server remove <account> [--yes]   delete an account for good: its core, folder, rows and workspace
   alice server account <account> [--once]   run one account's core (the server starts this itself)
@@ -42,6 +43,8 @@ MAX_WAIT = 300.0  # restarts never wait longer than this
 HEALTHY = 120.0  # a core that stayed up this long counts as healthy again: the next wait is FIRST_WAIT
 SCAN = 10.0  # how often the account folders are looked at
 IDLE = 1800.0  # an account with nothing that runs by itself keeps its core this long after its last request (#1271)
+PENDING = "pending"  # in an accounts-removed marker: the folder and the workspace still have to go
+MAX_CORES = 60  # cores at once ([server] max_cores): an idle one takes about 60 MB
 WAKE_NAME = "wake"  # touched in the account folder by the account API on each cloud app request
 
 # The only variables a core inherits from the server. Keys, tokens and anything else the server was started with
@@ -138,19 +141,15 @@ def remove_account(account: str, root: Path | None = None,
     first the marker (hosts.removed_marker), so the supervisor and the sync leave the account alone; then its rows
     in the account database (its devices can't sign in or sync any more); then its core and that core's CLIProxyAPI
     are ended and waited for; then the folder goes, and last its cloud workspace."""
-    import shutil
-
     from alice.account import serve
     from alice.account import store as st
 
     if not account or account == hosts.LOCAL_ACCOUNT:
         raise ValueError(f"invalid account: {account!r}")
     root = root if root is not None else alice_home()
-    home = hosts.account_home(account, root)
     marker = hosts.removed_marker(account, root)
     marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     marker.touch()
-    left: list[str] = []
     db = serve.database(root)
     if db.exists():
         # The secret only matters for passwords and authenticators; deleting rows reads neither, so this needs no
@@ -160,11 +159,32 @@ def remove_account(account: str, root: Path | None = None,
             accounts.remove_account(account)
         finally:
             accounts.close()
+    left = _delete_data(account, root, remove_workspace)
+    marker.write_text("", encoding="utf-8")
+    return left
+
+
+def mark_removed(account: str, root: Path) -> None:
+    """An account was deleted from the app (alice/account/api.py): nothing may start its core or write into its folder
+    any more. `alice server run` ends the core and deletes the folder and the workspace (Supervisor.finish_removals);
+    the account API itself may not: it runs without the right to use the workspace helper."""
+    marker = hosts.removed_marker(account, root)
+    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    marker.write_text(PENDING, encoding="utf-8")
+
+
+def _delete_data(account: str, root: Path, remove_workspace: Callable[[str], None] | None) -> list[str]:
+    """End the account's core and CLIProxyAPI, delete its folder, then its workspace. What couldn't be done."""
+    import shutil
+
+    left: list[str] = []
+    home = hosts.account_home(account, root)
     _end_pid(home / "core.pid", f"server account {account}", 30)
     _end_pid(home / "cliproxy" / "cliproxy.pid", str(home / "cliproxy" / "config.yaml"), 10)
     shutil.rmtree(home, ignore_errors=True)
     if home.exists():
         left.append(_("The folder {path} is still there.", path=home))
+    hosts.limited_marker(account, root).unlink(missing_ok=True)
     try:
         if remove_workspace is None:
             from alice import workspace
@@ -183,6 +203,18 @@ def wake(home: Path) -> None:
         (home / WAKE_NAME).touch()
     except OSError:
         pass  # no folder: no such account here
+
+
+def folder_size(folder: Path) -> int:
+    """Bytes of the files under folder; links aren't followed."""
+    total = 0
+    for base, _dirs, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_size
+            except OSError:
+                pass  # gone meanwhile
+    return total
 
 
 def _lines(path: Path) -> bool:
@@ -246,18 +278,31 @@ def idle_seconds(root: Path) -> float:
     return max(0.0, minutes * 60)
 
 
+def max_cores(root: Path) -> int:
+    """[server] max_cores: how many accounts' cores run at once; the ones used last keep theirs."""
+    from alice.account import settings
+
+    try:
+        value = settings.table(root).get("max_cores", MAX_CORES)
+    except ValueError:
+        return MAX_CORES
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else MAX_CORES
+
+
 class Supervisor:
     """Keeps one core running for each account folder under root/accounts that needs one: an account with nothing
     that runs by itself (runs_by_itself) gets its core on a request and loses it after `idle` seconds without one."""
 
     def __init__(self, root: Path, spawn: Callable[[str, Path], Proc] = spawn,
                  clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] | None = None,
-                 idle: float | None = None, wall: Callable[[], float] = time.time):
+                 idle: float | None = None, wall: Callable[[], float] = time.time, most: int | None = None):
         self.root = root
         self.spawn = spawn
         self.clock = clock
         self.wall = wall  # the wake file's time is a wall-clock time
         self.idle = idle_seconds(root) if idle is None else idle
+        self.most = max_cores(root) if most is None else most
+        self._removals: dict[str, float] = {}  # account: when deleting its data is tried again
         self.log = log or (lambda line: print(line, flush=True))
         self.cores: dict[str, _Core] = {}
         self.stop_event = threading.Event()
@@ -273,6 +318,42 @@ class Supervisor:
             pass  # no wake file: no request since the folder was made
         return runs_by_itself(home)
 
+    def _last_used(self, account: str) -> float:
+        try:
+            return (hosts.account_home(account, self.root) / WAKE_NAME).stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def _chosen(self, wanted: set[str]) -> set[str]:
+        """The accounts that get a core now: those that need one, at most self.most, the last used first."""
+        need = [a for a in wanted if self._needed(a)]
+        if len(need) <= self.most:
+            return set(need)
+        return set(sorted(need, key=lambda a: (-self._last_used(a), a))[:self.most])
+
+    def finish_removals(self, remove_workspace: Callable[[str], None] | None = None) -> None:
+        """Delete what is left of accounts that were deleted from the app (mark_removed)."""
+        now = self.clock()
+        try:
+            markers = list((self.root / "accounts-removed").iterdir())
+        except OSError:
+            return
+        for marker in markers:
+            account = marker.name
+            try:
+                if now < self._removals.get(account, 0) or marker.read_text(encoding="utf-8") != PENDING:
+                    continue
+                left = _delete_data(account, self.root, remove_workspace)
+                if not left:
+                    marker.write_text("", encoding="utf-8")
+                    self._removals.pop(account, None)
+                    self.log(f"[server] {account}: deleted from the app, its data is gone")
+                    continue
+            except (OSError, ValueError) as e:
+                left = [type(e).__name__]
+            self._removals[account] = now + MAX_WAIT
+            self.log(f"[server] {account}: deleted from the app, still left: {'; '.join(left)}")
+
     def running(self) -> list[str]:
         return sorted(a for a, c in self.cores.items() if c.proc is not None and c.proc.poll() is None)
 
@@ -284,16 +365,19 @@ class Supervisor:
         for account in sorted(set(self.cores) - wanted):
             self._end(account, self.cores.pop(account))
             self.log(f"[server] {account}: folder or account removed, core stopped")
+        self.finish_removals()
+        chosen = self._chosen(wanted)
         for account in sorted(wanted):
             core = self.cores.setdefault(account, _Core())
-            needed = self._needed(account)
+            needed = account in chosen
             if core.proc is not None:
                 code = core.proc.poll()
                 if code is None:
                     if not needed:
                         self._end(account, core)
                         core.fails = 0
-                        self.log(f"[server] {account}: idle with nothing to run, core stopped until a request")
+                        why = "too many cores at once" if len(chosen) >= self.most else "idle with nothing to run"
+                        self.log(f"[server] {account}: {why}, core stopped until a request")
                     continue
                 if now - core.started >= HEALTHY:
                     core.fails = 0
@@ -460,8 +544,26 @@ def server_cmd(argv: list[str]) -> int:
     if sub == "account" and len(argv) >= 2:
         return run_account(argv[1], once="--once" in argv[2:])
     if sub == "list":
-        for account in hosts.accounts():
-            print(account)
+        root = alice_home()
+        for account in hosts.accounts(root):
+            size = folder_size(hosts.account_home(account, root)) / 1e6
+            print(f"{account}  {size:.0f} MB  " + (_("chat only") if hosts.is_limited(account, root) else _("may run commands")))
+        return 0
+    if sub == "tools" and len(argv) == 3 and argv[2] in ("on", "off"):
+        try:
+            if argv[1] not in hosts.accounts():
+                raise ValueError(argv[1])
+            marker = hosts.limited_marker(argv[1])
+        except ValueError:
+            print(_("No such account; see: alice server list"), file=sys.stderr)
+            return 2
+        if argv[2] == "on":
+            marker.unlink(missing_ok=True)
+            print(_("{account} may run commands and code in its cloud chats", account=argv[1]))
+        else:
+            marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            marker.touch(mode=0o600)
+            print(_("{account} can chat in the cloud, without commands or code", account=argv[1]))
         return 0
     if sub == "remove" and len(argv) >= 2 and set(argv[2:]) <= {"--yes"}:
         account = argv[1]

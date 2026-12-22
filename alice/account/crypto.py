@@ -243,12 +243,15 @@ def recovery_signer(code_key: bytes) -> DeviceKeys:
 
 
 # --------------------------------------------------------------------------------------------------------- base64
+MAX_B64 = 1_500_000  # a sealed vault item of vault.MAX_ITEM (1 MiB), as text
+
+
 def b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
 
 def unb64(text: str) -> bytes:
-    if not isinstance(text, str) or len(text) > 1_000_000:
+    if not isinstance(text, str) or len(text) > MAX_B64:
         raise ValueError("not base64")
     try:
         return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))

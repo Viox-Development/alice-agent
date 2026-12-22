@@ -8,10 +8,14 @@ The vault keys never leave the device unwrapped. They are fetched wrapped for th
 used to seal and open items here, so the server only ever stores ciphertext (and, for the cloud vault, holds its own
 wrapped copy of the key, as the user chose).
 
-Two checks keep a dishonest server or a copied session from getting in:
+Three checks keep a dishonest server or a copied session from getting in:
 * the server's keys are pinned at the first contact, and a server that later shows other keys is refused;
 * approving a new device needs its approval code and its fingerprint, which the user reads on the new device's own
-  screen, so the server can't slip other keys in under the name of the device being approved."""
+  screen, so the server can't slip other keys in under the name of the device being approved;
+* every vault key comes with the signature of the approved device that wrapped it, and a generation this device has
+  seen keeps its key, so the server can't hand out a vault key of its own and read what is sealed with it.
+
+Signing in goes through the server's page in the browser (begin_link, finish_link; alice/account/link.py)."""
 
 from __future__ import annotations
 
@@ -39,6 +43,8 @@ TIMEOUT = 30
 POLL_WAIT = 20  # seconds one gateway poll waits; under TIMEOUT
 MAX_ANSWER = 4 * api.MAX_BODY  # an answer may be larger than a request: a whole vault comes back from /items
 GET_BATCH = 2 * 1024 * 1024  # sealed bytes asked for in one /v1/vaults/get, well under the server's 3 MB
+GET_NAMES = 64
+ROTATE_AT_ONCE = 2 * 1024 * 1024  # sealed bytes of a vault that changes its key in one request
 KEY_TTL = 60.0  # seconds the opened vault keys are reused before they are fetched again
 LOOPBACK = api.LOOPBACK
 APP_PREFIX = "/v1/app/api/v1/"  # the account's cloud chats (alice/account/cloud_app.py)
@@ -50,10 +56,28 @@ Transport = Callable[[str, str, dict[str, str], bytes], tuple[int, dict[str, Any
 class AccountClientError(Exception):
     """A call the server refused, or a check here that failed. The message is fit to show the user."""
 
-    def __init__(self, message: str, status: int = 0, recovery_code: str = ""):
+    def __init__(self, message: str, status: int = 0, recovery_code: str = "", code: str = ""):
         super().__init__(message)
         self.status = status
+        self.code = code  # what kind of refusal, where the app does something about it ("confirm", "full", ...)
         self.recovery_code = recovery_code  # a new recovery code already in force when the call failed: show it
+
+
+def _key_digest(key: vault.VaultKey) -> str:
+    return hashlib.sha256(b"ALICE-account-v1 vault-key-pin\0" + key.key).hexdigest()
+
+
+def _batches(sizes: dict[str, int]) -> list[list[str]]:
+    """The items in lots of at most GET_NAMES and about GET_BATCH sealed bytes."""
+    out: list[list[str]] = [[]]
+    total = 0
+    for name, size in sizes.items():
+        if out[-1] and (len(out[-1]) >= GET_NAMES or total + size > GET_BATCH):
+            out.append([])
+            total = 0
+        out[-1].append(name)
+        total += size
+    return [b for b in out if b]
 
 
 def folder() -> Path:
@@ -143,11 +167,15 @@ class AccountClient:
         self._tokens: dict[str, Any] = {}
         self._registry: dict[str, ev.Sender] = {}
         self._pin: tuple[int, str] | None = None  # (seq, head) of the device log this device last checked
+        # {vault: (generation, SHA-256 of its key)} as this device opened them. None: a session from before the vault
+        # keys were signed, whose keys are taken as they are once.
+        self._vault_pins: dict[str, tuple[int, str]] | None = {}
         self._lock = threading.RLock()  # the PC's gateway bridge and its Account page share one client
         self._seen = ev.Seen()
         # {(vault, item): SHA-256 of the sealed bytes as last read}: what a conditional write expects (#1284)
         self.digests: dict[tuple[str, str], str] = {}
         self._held: tuple[float, dict[str, vault.VaultKey]] | None = None  # (when, keys) for put/get in a row
+        self._info: dict[str, Any] = {}  # /v1/server as last read
         self._load()
 
     # ------------------------------------------------------------------------------------------------ session file
@@ -166,6 +194,11 @@ class AccountClient:
             pin = data.get("log")
             if isinstance(pin, dict) and isinstance(pin.get("seq"), int) and isinstance(pin.get("head"), str):
                 self._pin = (pin["seq"], pin["head"])
+            pins = data.get("vaults")
+            if isinstance(pins, dict):
+                self._vault_pins = {str(n): (int(v[0]), str(v[1])) for n, v in pins.items()}
+            else:
+                self._vault_pins = None if self.account and self.state == "approved" else {}
             sealed = data.get("tokens")
             if sealed:
                 self._tokens = json.loads(self.keys.open(crypto.unb64(sealed), "account-session",
@@ -185,6 +218,8 @@ class AccountClient:
                                 "account": self.account, "state": self.state,
                                 "server": self._server.to_dict() if self._server else None, "tokens": None,
                                 "log": {"seq": self._pin[0], "head": self._pin[1]} if self._pin else None}
+        if self._vault_pins is not None:
+            data["vaults"] = {n: list(p) for n, p in self._vault_pins.items()}
         if self._tokens:
             sealed = crypto.seal(self.keys.public, json.dumps(self._tokens).encode(), "account-session",
                                  aad=self._session_aad())
@@ -217,7 +252,8 @@ class AccountClient:
                 continue
             if status != 200:
                 message = answer.get("error") if isinstance(answer.get("error"), str) else ""
-                raise AccountClientError(message or f"The account server answered {status}.", status)
+                raise AccountClientError(message or f"The account server answered {status}.", status,
+                                         code=str(answer.get("code") or ""))
             return answer
         raise AccountClientError("This device's sign-in ended; sign in again.", 401)
 
@@ -307,7 +343,7 @@ class AccountClient:
     # ------------------------------------------------------------------------------------------------- the server
     def server_keys(self) -> crypto.PublicKeys:
         """The server's keys, pinned the first time: a server that later shows other keys is refused."""
-        answer = self._request("GET", "/v1/server", auth=False, sign=False)
+        answer = self._info = self._request("GET", "/v1/server", auth=False, sign=False)
         try:
             keys = crypto.PublicKeys.from_dict(answer["keys"])
         except (KeyError, TypeError, ValueError):
@@ -333,24 +369,175 @@ class AccountClient:
         answer = self._request("POST", "/v1/signup", {
             "name": name, "password": password, "totp_secret": crypto.b64(totp_secret), "totp_code": totp_code,
             **self._device_fields()}, auth=False)
-        self.account, self.state, self._tokens = answer["account"], "approved", answer["tokens"]
-        self._pin = None
+        self._enter(answer["account"], "approved", answer["tokens"])
+        return self._set_up(server)
+
+    def _enter(self, account: str, state: str, tokens: dict[str, Any]) -> None:
+        if account != self.account:  # another account: its log and vault keys are checked afresh
+            self._pin, self._vault_pins, self._registry = None, {}, {}
+        self.account, self.state, self._tokens = account, state, tokens
+        self._held = None
         self._save()
-        root = dl.root(self.account, self.keys, self.kind, now=self._clock())
-        self._request("POST", "/v1/log/start", {"record": root})
+
+    def set_up(self) -> str:
+        """Finish a new account on its first device: the device log and the vaults. Returns the recovery code, or ""
+        when the vaults are there already. It goes on where an earlier try stopped."""
+        if self.state != "approved" or self._request("GET", "/v1/vaults")["vaults"]:
+            return ""
+        return self._set_up(self.server_keys())
+
+    def _set_up(self, server: crypto.PublicKeys) -> str:
+        if not self._request("GET", "/v1/log")["log"]:
+            root = dl.root(self.account, self.keys, self.kind, now=self._clock())
+            self._request("POST", "/v1/log/start", {"record": root})
         keys = {n: vault.new_key(n) for n in vault.VAULTS}
         recovery = crypto.new_key()
         record = self._entry("recovery", keys=crypto.recovery_signer(recovery).public)
         wrapped: dict[str, dict[str, str]] = {}
+        proofs: dict[str, dict[str, str]] = {}
         for n, k in keys.items():
-            wrapped[n] = {self.keys.device_id: crypto.b64(vault.wrap_for(k, self.account, self.keys.public, self.kind))}
-            if vault.may_hold(n, vault.SERVER_KIND):
-                wrapped[n][store.SERVER] = crypto.b64(vault.wrap_for(k, self.account, server, vault.SERVER_KIND))
+            holders = {self.keys.device_id: (self.keys.public, self.kind), store.SERVER: (server, vault.SERVER_KIND)}
+            wrapped[n], proofs[n] = self._wrap(k, holders)
         self._request("POST", "/v1/vaults/create", {
-            "keys": wrapped, "recovery": {n: crypto.b64(vault.recovery_wrap(k, self.account, recovery))
+            "keys": wrapped, "proofs": proofs, "recovery": {n: crypto.b64(vault.recovery_wrap(k, self.account, recovery))
                                           for n, k in keys.items()},
             "verifier": crypto.b64(vault.recovery_verifier(recovery)), "record": record})
+        self._pin_keys(keys)
         return crypto.recovery_code(recovery)
+
+    def _wrap(self, key: vault.VaultKey,
+              holders: dict[str, tuple[crypto.PublicKeys, str]]) -> tuple[dict[str, str], dict[str, str]]:
+        """key wrapped for each holder that may have it, and this device's signature over each ("vault-wrap")."""
+        wrapped, proofs = {}, {}
+        for holder, (public, kind) in holders.items():
+            if vault.may_hold(key.vault, kind):
+                blob = vault.wrap_for(key, self.account, public, kind)
+                message = vault.wrap_message(self.account, key.vault, key.generation, holder, blob)
+                wrapped[holder], proofs[holder] = crypto.b64(blob), crypto.b64(self.keys.sign("vault-wrap", message))
+        return wrapped, proofs
+
+    def _pin_keys(self, keys: dict[str, vault.VaultKey]) -> None:
+        pins = dict(self._vault_pins or {})
+        pins.update({n: (k.generation, _key_digest(k)) for n, k in keys.items()})
+        if pins != self._vault_pins:
+            self._vault_pins = pins
+            self._save()
+
+    # Signing in on the server's page in the browser (alice/account/link.py) --------------------------------------
+    def server_info(self) -> dict[str, Any]:
+        """What the server is and offers (its release, ways to sign in, whether it takes new accounts), its keys
+        checked like server_keys()."""
+        self.server_keys()
+        return self._info
+
+    def begin_link(self, back: str | int = "", mode: str = "signin") -> dict[str, Any]:
+        """Start a sign-in in the browser. back: the loopback port of this app that the page comes back to, or "app".
+        mode: "signin", "confirm" (prove once more who the user is) or "add" (another way to sign in). Returns {"link",
+        "url", "ends", ...}: open url in the browser."""
+        self.server_keys()
+        try:
+            answer = self._request("POST", "/v1/link/begin", {"mode": mode, "back": back, **self._device_fields()},
+                                   auth=mode != "signin")
+        except AccountClientError as e:
+            if e.status == 404:
+                raise AccountClientError("This server is too old for signing in through the browser.", 404, code="old") \
+                    from None
+            raise
+        return {**answer, "url": f"{self.url}{answer['path']}#{answer['link']}"}
+
+    def link_state(self, link: str) -> str:
+        """"waiting", "opened" or "done"."""
+        return str(self._request("POST", "/v1/link/state", {"link": link, **self._device_fields()}, auth=False)["state"])
+
+    def finish_link(self, link: str, code: str) -> dict[str, Any]:
+        """The page came back with its code (or the user typed it): sign in. {"state", "new"} or {"added": way}."""
+        answer = self._request("POST", "/v1/link/finish", {"link": link, "code": code, **self._device_fields()},
+                               auth=False)
+        if "added" in answer:
+            return {"added": str(answer["added"])}
+        self._enter(answer["account"], answer["device"]["state"], answer["tokens"])
+        return {"state": self.state, "new": bool(answer.get("new"))}
+
+    # The account -------------------------------------------------------------------------------------------------
+    def account_info(self) -> dict[str, Any]:
+        """The account as its owner sees it: ways to sign in, space used, a start-over that was asked for."""
+        return self._request("GET", "/v1/account")
+
+    def remove_way(self, kind: str, way_id: str = "") -> dict[str, Any]:
+        return self._request("POST", "/v1/account/ways/remove", {"kind": kind, "id": way_id})["ways"]
+
+    def delete_account(self) -> None:
+        """Delete the account with everything it keeps on the server, for good."""
+        self._request("POST", "/v1/account/delete", {"sure": True})
+        self._tokens, self._held, self.state = {}, None, ""
+        self._enter("", "", {})
+
+    def ask_reset(self) -> float:
+        """Every device and the recovery code are lost: ask to start over. Returns when it may be done."""
+        return float(self._request("POST", "/v1/account/reset", {"action": "ask"})["at"])
+
+    def stop_reset(self) -> None:
+        self._request("POST", "/v1/account/reset", {"action": "stop"})
+
+    def start_over(self) -> str:
+        """Empty the account, once the wait is over, and set it up again. Returns the new recovery code."""
+        self._request("POST", "/v1/account/reset", {"action": "start"})
+        self._pin, self._vault_pins, self._registry, self._held = None, {}, {}, None
+        self.state = "approved"
+        self._save()
+        return self.set_up()
+
+    # Adding a device with a QR code ------------------------------------------------------------------------------
+    def invite(self) -> dict[str, Any]:
+        """On an approved device: {"text": what its QR code says, "key", "ends"}. The key is made here and only shown
+        on the screen: what the new device seals with it, the server can neither read nor forge."""
+        answer = self._request("POST", "/v1/devices/invite", {})
+        key = crypto.new_key()
+        text = "alice://join?" + urllib.parse.urlencode({"s": self.url, "i": answer["invite"], "k": crypto.b64(key)})
+        return {"text": text, "key": key, "ends": float(answer["ends"])}
+
+    def join(self, text: str) -> str:
+        """On a new device: sign in with another device's QR code. Returns the state; "pending" until the owner says
+        yes on that device."""
+        parts = urllib.parse.urlsplit(text)
+        fields = dict(urllib.parse.parse_qsl(parts.query, max_num_fields=8))
+        try:
+            key, invite = crypto.unb64(fields["k"]), fields["i"]
+        except (KeyError, ValueError):
+            raise AccountClientError("That isn't a code from ALICE.") from None
+        if parts.scheme != "alice" or parts.netloc != "join" or check_url(fields.get("s", "")) != self.url:
+            raise AccountClientError("That isn't a code from ALICE.")
+        self.server_keys()
+        answer = self._request("POST", "/v1/devices/join", {"invite": invite, **self._device_fields()}, auth=False)
+        self._enter(answer["account"], answer["device"]["state"], answer["tokens"])
+        if answer.get("code"):
+            note = json.dumps({"code": answer["code"], "fingerprint": fingerprint(self.keys.public)}).encode()
+            sealed = crypto.encrypt(key, note, "device-join", aad=self.keys.device_id.encode())
+            self._request("POST", "/v1/devices/note", {"note": crypto.b64(sealed)})
+        return self.state
+
+    def joined(self, key: bytes) -> dict[str, Any] | None:
+        """On the inviting device: the pending device that scanned the code, checked against the keys the server lists
+        for it: {"id", "name", "kind", "code", "fingerprint"}, ready for approve(). None while there is none."""
+        for d in self._request("GET", "/v1/devices")["devices"]:
+            if d.get("state") != "pending" or not d.get("note"):
+                continue
+            try:
+                note = json.loads(crypto.decrypt(key, crypto.unb64(d["note"]), "device-join", aad=str(d["id"]).encode()))
+                keys = crypto.PublicKeys.from_dict(d["keys"])
+            except (crypto.CryptoError, ValueError, KeyError, TypeError):
+                continue  # another invitation's
+            if keys.device_id == d["id"] and _same_fingerprint(fingerprint(keys), str(note.get("fingerprint"))):
+                return {"id": d["id"], "name": str(d.get("name") or ""), "kind": d["kind"], "code": str(note["code"]),
+                        "fingerprint": fingerprint(keys)}
+        return None
+
+    def approval_text(self) -> dict[str, str]:
+        """On a pending device: its approval code and fingerprint, and both as the text of a QR code that an approved
+        phone reads."""
+        code, shown = self.approval_code()
+        text = "alice://approve?" + urllib.parse.urlencode({"d": self.keys.device_id, "c": code, "f": shown})
+        return {"code": code, "fingerprint": shown, "text": text}
 
     def sign_in(self, name: str, password: str, totp_code: str) -> str:
         """Sign this device in. Returns its state: "approved", or "pending" for a new device, which then needs
@@ -358,10 +545,7 @@ class AccountClient:
         self.server_keys()
         answer = self._request("POST", "/v1/signin", {"name": name, "password": password, "totp_code": totp_code,
                                                       **self._device_fields()}, auth=False)
-        if answer["account"] != self.account:
-            self._pin = None  # another account: its log is checked afresh
-        self.account, self.state, self._tokens = answer["account"], answer["device"]["state"], answer["tokens"]
-        self._save()
+        self._enter(answer["account"], answer["device"]["state"], answer["tokens"])
         return self.state
 
     def sign_out(self) -> None:
@@ -436,10 +620,13 @@ class AccountClient:
 
     def _give_keys(self, device_id: str, keys: crypto.PublicKeys, kind: str,
                    held: dict[str, vault.VaultKey]) -> None:
-        wrapped = {n: crypto.b64(vault.wrap_for(k, self.account, keys, kind))
-                   for n, k in held.items() if vault.may_hold(n, kind)}
+        wrapped, proofs = {}, {}
+        for n, k in held.items():
+            if vault.may_hold(n, kind):
+                blobs, signed = self._wrap(k, {device_id: (keys, kind)})
+                wrapped[n], proofs[n] = blobs[device_id], signed[device_id]
         if wrapped:
-            self._request("POST", "/v1/vaults/keys", {"device": device_id, "keys": wrapped})
+            self._request("POST", "/v1/vaults/keys", {"device": device_id, "keys": wrapped, "proofs": proofs})
 
     def recover(self, recovery_code: str) -> None:
         """On a pending device, with no other device to approve it: the recovery code approves it and gives it the
@@ -464,6 +651,7 @@ class AccountClient:
                 raise AccountClientError("The recovery code doesn't open the vaults.") from None
         self.state = "approved"
         self._save()
+        self._pin_keys(held)  # the recovery key opened them: only the owner's devices could have wrapped them with it
         self._give_keys(self.keys.device_id, self.keys.public, self.kind, held)
 
     def revoke(self, device_id: str, recovery_code: str = "") -> str:
@@ -507,19 +695,34 @@ class AccountClient:
         for n in due:
             old = held[n]
             new = vault.next_key(old)
-            keys = {d["id"]: crypto.b64(vault.wrap_for(new, self.account, crypto.PublicKeys.from_dict(d["keys"]),
-                                                       d["kind"]))
-                    for d in devices if vault.may_hold(n, d["kind"])}
-            if vault.may_hold(n, vault.SERVER_KIND):
-                keys[store.SERVER] = crypto.b64(vault.wrap_for(new, self.account, server, vault.SERVER_KIND))
-            items = {k: crypto.unb64(v) for k, v in self._request("POST", "/v1/vaults/items",
-                                                                   {"vault": n})["items"].items()}
-            resealed = vault.reseal(old, new, self.account, items)
-            self._request("POST", "/v1/vaults/rotate", {
-                "vault": n, "generation": new.generation, "keys": keys,
-                "items": {k: crypto.b64(v) for k, v in resealed.items()},
-                "recovery": crypto.b64(vault.recovery_wrap(new, self.account, recovery))})
+            holders = {d["id"]: (crypto.PublicKeys.from_dict(d["keys"]), d["kind"]) for d in devices}
+            keys, proofs = self._wrap(new, {**holders, store.SERVER: (server, vault.SERVER_KIND)})
+            step = {"vault": n, "generation": new.generation, "keys": keys, "proofs": proofs,
+                    "recovery": crypto.b64(vault.recovery_wrap(new, self.account, recovery))}
+            sizes = {k: v["size"] for k, v in self.list_items(n).items()}
+            if sum(sizes.values()) <= ROTATE_AT_ONCE:
+                items = {k: crypto.unb64(v) for k, v in self._request("POST", "/v1/vaults/items",
+                                                                       {"vault": n})["items"].items()}
+                resealed = vault.reseal(old, new, self.account, items)
+                self._request("POST", "/v1/vaults/rotate", {**step, "items": {k: crypto.b64(v) for k, v in
+                                                                              resealed.items()}})
+            else:
+                self._stage(old, new, sizes)
+                self._request("POST", "/v1/vaults/rotate", {**step, "staged": True})
             held[n] = new
+            self._pin_keys({n: new})
+        self._held = None
+
+    def _stage(self, old: vault.VaultKey, new: vault.VaultKey, sizes: dict[str, int]) -> None:
+        """Seal a big vault's items again, a few megabytes at a time; rotate(staged) then swaps them in at once."""
+        for names in _batches(sizes):
+            got = {k: crypto.unb64(v) for k, v in self._request(
+                "POST", "/v1/vaults/get", {"vault": old.vault, "names": names})["items"].items()}
+            again = vault.reseal(old, new, self.account, got)
+            self._request("POST", "/v1/vaults/rotate/items", {
+                "vault": old.vault, "generation": new.generation,
+                "items": {k: {"data": crypto.b64(v), "base": crypto.b64(hashlib.sha256(got[k]).digest())}
+                          for k, v in again.items()}})
 
     def _replace_recovery(self, held: dict[str, vault.VaultKey], recovery: bytes) -> None:
         self._request("POST", "/v1/recovery/replace", {
@@ -534,15 +737,43 @@ class AccountClient:
         return crypto.recovery_code(recovery)
 
     # ----------------------------------------------------------------------------------------------------- vaults
+    def _checked_key(self, name: str, v: dict[str, Any]) -> vault.VaultKey:
+        """This device's key of a vault, once it is sure where it came from: the same key as before for a generation
+        this device has seen, or a new one signed by an approved device of the account's signed log."""
+        generation, wrapped = int(v["generation"]), crypto.unb64(v["key"])
+        key = vault.unwrap(self.keys, self.account, name, generation, wrapped)
+        pinned = (self._vault_pins or {}).get(name)
+        if pinned is not None and generation == pinned[0]:
+            if _key_digest(key) != pinned[1]:
+                raise AccountClientError("The server sent another key for a vault than before. Don't trust this server.")
+            return key
+        if pinned is not None and generation < pinned[0]:
+            raise AccountClientError("The server went back to an old vault key. Don't trust this server.")
+        if self._vault_pins is not None:  # None: a session from before the signatures, taken as it is this once
+            by = self.log_state().approved.get(str(v.get("by") or ""))
+            try:
+                if by is None or not v.get("proof"):
+                    raise crypto.CryptoError("unsigned")
+                crypto.verify(by[0], "vault-wrap",
+                              vault.wrap_message(self.account, name, generation, self.keys.device_id, wrapped),
+                              crypto.unb64(v["proof"]))
+            except (crypto.CryptoError, ValueError):
+                raise AccountClientError("A vault key isn't signed by one of your devices. Update ALICE on your other "
+                                         "devices, then try again.") from None
+            self._pin_keys({name: key})
+        return key
+
     def _vault_keys(self, state: dict[str, Any] | None = None) -> dict[str, vault.VaultKey]:
         if state is None:
             state = self._request("GET", "/v1/vaults")["vaults"]
         held = {}
         for n, v in (state or {}).items():
             if n in vault.VAULTS and v.get("key"):
-                held[n] = vault.unwrap(self.keys, self.account, n, int(v["generation"]), crypto.unb64(v["key"]))
+                held[n] = self._checked_key(n, v)
         if not held:
             raise AccountClientError("This device can't open the vaults yet; approve it from another device first.")
+        if self._vault_pins is None:
+            self._pin_keys(held)
         self._held = (self._clock(), held)
         return held
 
@@ -573,7 +804,13 @@ class AccountClient:
     def items(self, name: str) -> dict[str, bytes]:
         """Every item of a vault, opened."""
         self._key(name)
-        return self._open(name, self._request("POST", "/v1/vaults/items", {"vault": name})["items"])
+        try:
+            return self._open(name, self._request("POST", "/v1/vaults/items", {"vault": name})["items"])
+        except AccountClientError as e:
+            if e.status != 413:
+                raise
+        sizes = {k: v["size"] for k, v in self.list_items(name).items()}  # too large for one answer
+        return self.get_items(name, list(sizes), sizes)
 
     def list_items(self, name: str) -> dict[str, dict[str, Any]]:
         """{item: {"size": sealed bytes, "updated": time, "by": device id}} of a vault, without the values. A server

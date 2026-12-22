@@ -158,19 +158,28 @@ def test_a_totp_code_works_once(store, clock):
     assert [s.ok for s in store.sign_ins(account)][:2] == [False, True]
 
 
-def test_failed_sign_ins_lock_the_account_for_a_growing_time(store, clock):
+def test_wrong_passwords_never_lock_the_owner_out(store, clock):
     _, keys, _ = sign_up(store, clock)
-    for _ in range(st.LOCK_AFTER):
+    for _ in range(st.NAME_LIMIT):
         with pytest.raises(st.SignInError):
-            sign_in(store, clock, keys, password="wrong password here")
-    with pytest.raises(st.SignInError):  # even the right password is refused while locked
-        sign_in(store, clock, keys)
-    clock.tick(st.LOCK_FIRST * 4)
-    sign_in(store, clock, keys)  # the lock ran out, and a good sign-in clears the count
-    for _ in range(st.LOCK_AFTER - 1):
+            sign_in(store, clock, keys, password="wrong password here", address="6.6.6.6")
+    with pytest.raises(st.LimitError):  # that address waits, also with the right password
+        sign_in(store, clock, keys, address="6.6.6.6")
+    sign_in(store, clock, keys, address="1.2.3.4")  # the owner, from anywhere else, doesn't
+    clock.tick(st.ADDRESS_WINDOW + 1)
+    sign_in(store, clock, keys, address="6.6.6.6")
+
+
+def test_after_a_hundred_wrong_passwords_only_an_approved_device_may_still_use_the_password(store, clock):
+    account, keys, _ = sign_up(store, clock)
+    for n in range(st.PASSWORD_STOP):
         with pytest.raises(st.SignInError):
-            sign_in(store, clock, keys, password="wrong password here")
-    sign_in(store, clock, keys)
+            sign_in(store, clock, crypto.DeviceKeys.generate(), password="wrong password here", address=f"6.6.{n}.6")
+    with pytest.raises(st.SignInError):
+        sign_in(store, clock, crypto.DeviceKeys.generate(), address="7.7.7.7")
+    sign_in(store, clock, keys, address="1.2.3.4")  # the owner's own device; that clears the count
+    sign_in(store, clock, crypto.DeviceKeys.generate(), address="7.7.7.7")
+    assert store.account_name(account) == "hayat"
 
 
 def test_one_address_is_limited_across_accounts(store, clock):
@@ -179,7 +188,7 @@ def test_one_address_is_limited_across_accounts(store, clock):
     for i in range(st.ADDRESS_LIMIT):
         with pytest.raises(st.SignInError):
             sign_in(store, clock, keys, name=f"guess{i}", address="9.9.9.9")
-    with pytest.raises(st.SignInError):
+    with pytest.raises(st.LimitError):
         sign_in(store, clock, keys, address="9.9.9.9")
     sign_in(store, clock, keys, address="8.8.8.8")
 
@@ -215,12 +224,36 @@ def test_refresh_needs_the_device_key_and_rotates(store, clock):
 def test_a_reused_refresh_token_ends_the_whole_family(store, clock):
     account, keys, tokens = sign_up(store, clock)
     new = refresh(store, keys, tokens)
+    clock.tick(st.REFRESH_GRACE + 1)
     with pytest.raises(st.AccountError):
         refresh(store, keys, tokens)
     assert store.check_access(new.access) is None
     with pytest.raises(st.AccountError):
         refresh(store, keys, new)
     assert store.sign_ins(account)[0].method == "refresh-reuse"
+
+
+def test_a_refresh_whose_answer_got_lost_can_be_asked_again(store, clock):
+    account, keys, tokens = sign_up(store, clock)
+    lost = refresh(store, keys, tokens)
+    clock.tick(5)
+    new = refresh(store, keys, tokens)
+    assert store.check_access(new.access) == (account, keys.device_id)
+    assert store.check_access(lost.access) is None  # the pair nobody received is over
+    with pytest.raises(st.AccountError):
+        refresh(store, keys, lost)
+
+
+def test_a_sign_in_ends_after_a_year_however_often_it_is_refreshed(store, clock):
+    _, keys, tokens = sign_up(store, clock)
+    start = clock.now
+    while clock.now - start < st.REFRESH_MOST - st.REFRESH_TTL:
+        clock.tick(st.REFRESH_TTL - 3600)
+        tokens = refresh(store, keys, tokens)
+    assert tokens.refresh_expires <= start + st.REFRESH_MOST
+    clock.tick(st.REFRESH_TTL)
+    with pytest.raises(st.AccountError):
+        refresh(store, keys, tokens)
 
 
 def test_tokens_expire(store, clock):

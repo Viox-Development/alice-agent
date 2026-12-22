@@ -26,6 +26,7 @@ the account's home; a turn that was running when the core stopped is marked inte
 from __future__ import annotations
 
 import copy
+import hashlib
 import hmac
 import json
 import os
@@ -68,6 +69,13 @@ from alice.config import Config, alice_home
 # other accounts' homes: until alice/workspace.py lands, a cloud chat gets only these (no files, shell, code, hooks,
 # self-made tools or raw HTTP to arbitrary addresses).
 TOOLS_WITHOUT_WORKSPACE = frozenset({"web_search", "weather", "todo_write", "notes"})
+# A limited account's chats (hosts.is_limited: everyone who signed up by themselves) can look things up and read the
+# files they are given, inside the workspace, but run no command, code or git and write nothing.
+TOOLS_LIMITED = frozenset({"todo_write", "ask_user", "web_search", "web_fetch", "weather", "read_file", "list_dir", "glob", "grep"})
+MAX_BYTES = 2_000_000_000  # what one account may keep in its folder on the server ([server] account_max_bytes)
+FREE_BYTES = 2_000_000_000  # no message is taken while the server's disk has less than this left
+SENDS_PER_HOUR = 300
+SIZE_AGE = 60.0  # seconds a measured folder size is used again
 MODE = "auto"  # nobody is at the PC to answer a permission card; steps that would ask are refused (CloudUI)
 MAX_LIVE = 8  # chats kept open in memory; others are loaded from their file when they get a message
 MAX_STREAMS = 8  # event streams per account
@@ -76,6 +84,21 @@ NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answe
             "keys will come over from your PC with the account's settings sync; until then this account's model has "
             "to be set up on the server. Send the message again once it is.")
 INTERRUPTED = "This message was cut off when the server restarted; send it again."
+
+
+def _digest(pictures: str) -> str:
+    """What the ledger keeps of a finished message's pictures: enough to tell a retry from another message."""
+    return pictures if len(pictures) <= 80 else "sha256:" + hashlib.sha256(pictures.encode()).hexdigest()
+
+
+def account_max_bytes(root: Path) -> int:
+    from alice.account import settings
+
+    try:
+        value = settings.table(root).get("account_max_bytes", MAX_BYTES)
+    except ValueError:
+        return MAX_BYTES
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else MAX_BYTES
 
 
 def _files(raw: str) -> list[dict[str, str]]:
@@ -310,7 +333,11 @@ class CloudChat:
         self.opened = True
         folder, confined = chat_folder(hub.account, hub.home, sid)
         self.confined = confined
-        tools = list(hub.tools) if confined else [t for t in hub.tools if t.name in TOOLS_WITHOUT_WORKSPACE]
+        self.limited = hub.limited()
+        allowed = TOOLS_LIMITED if self.limited else None
+        if not confined:
+            allowed = TOOLS_WITHOUT_WORKSPACE
+        tools = [t for t in hub.tools if allowed is None or t.name in allowed]
         self.ctx = ToolContext(cwd=folder, config=hub.cfg, router=self.router, decider=hub.decider, emit=self.ui.info)
         self.ctx.state["session_id"] = sid
         if confined and isinstance(extra.get("workspace_used"), (int, float)):
@@ -383,7 +410,9 @@ class Chats:
         self.subs: dict[queue.Queue, str] = {}
         self.active: tuple[str, str, CloudChat] | None = None  # (sid, client_message_id, chat) of the running turn
         self.stopped: set[str] = set()  # client_message_ids whose turn was stopped
+        self._size = (0.0, 0)  # (when, bytes) of the account's folder
         self.db = sqlite3.connect(home / "cloud-chats.sqlite3", check_same_thread=False)
+        freed = False
         with self.db:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, created REAL NOT NULL, updated REAL NOT NULL,
@@ -399,6 +428,13 @@ class Chats:
             if "files" not in {r[1] for r in self.db.execute("PRAGMA table_info(turns)")}:
                 # and its files (#1725), as a JSON list of {id, name}
                 self.db.execute("ALTER TABLE turns ADD COLUMN files TEXT NOT NULL DEFAULT '[]'")
+            # Pictures of turns that are over, kept by an ALICE from before: only their digest is of use now.
+            for row, pictures in self.db.execute("SELECT rowid, images FROM turns WHERE length(images) > 80 AND state NOT "
+                                                 "IN ('queued', 'running')").fetchall():
+                self.db.execute("UPDATE turns SET images = ? WHERE rowid = ?", (_digest(pictures), row))
+                freed = True
+        if freed:
+            self.db.execute("VACUUM")
         self.worker = threading.Thread(target=self._work, daemon=True, name="cloud-chat")
         self.worker.start()
         self.wake.set()  # messages queued before a restart run now
@@ -428,6 +464,30 @@ class Chats:
                     q.put_nowait(event)
                 except queue.Full:
                     del self.subs[q]  # a stream that can't keep up ends (the phone reconnects and reloads), no gaps
+
+    def limited(self) -> bool:
+        try:
+            return hosts.is_limited(self.account, self.home.parent.parent)
+        except ValueError:
+            return False
+
+    def _room(self) -> str:
+        """Why no new message or file can be taken now, or "". An account can't fill the disk it shares with the
+        others."""
+        import shutil
+
+        from alice.cloud import folder_size
+
+        now = time.monotonic()
+        if not self._size[0] or now - self._size[0] > SIZE_AGE:
+            self._size = (now, folder_size(self.home))
+        if self._size[1] > account_max_bytes(self.home.parent.parent):
+            return "Your cloud ALICE is full. Delete old cloud chats to make room."
+        try:
+            free = shutil.disk_usage(self.home).free
+        except OSError:
+            return ""
+        return "The server is full right now. Your chats are safe; try again later." if free < FREE_BYTES else ""
 
     def _known(self, sid: str) -> bool:
         return self.db.execute("SELECT 1 FROM chats WHERE id = ?", (sid,)).fetchone() is not None
@@ -590,6 +650,9 @@ class Chats:
         message runs."""
         from alice.app import attachments
 
+        full = self._room()
+        if full and not (isinstance(data, dict) and data.get("cancel")):
+            return 507, {"ok": False, "error": full, "code": "full"}
         try:
             return 200, {"ok": True, **attachments.upload(check_piece(data if isinstance(data, dict) else {}))}
         except BadRequest as e:
@@ -604,13 +667,20 @@ class Chats:
         ok = {"ok": True, "error": None, "sid": sid, "client_message_id": mid}
         pictures = json.dumps(list(images or []))
         given = json.dumps(list(files or []))
+        full = self._room()
         with self.lock, self.db:
             old = self.db.execute("SELECT sid, text, images, files FROM turns WHERE mid = ?", (mid,)).fetchone()
             if old is not None:
-                if tuple(old) != (sid, text, pictures, given):
+                if (old[0], old[1], old[3]) != (sid, text, given) or old[2] not in (pictures, _digest(pictures)):
                     return 409, {"ok": False, "error": "That client_message_id was already used for another message.",
                                  "code": "id_reused"}
                 return 200, {**ok, "duplicate": True}
+            if full:
+                return 507, {"ok": False, "error": full, "code": "full"}
+            if self.db.execute("SELECT count(*) FROM turns WHERE created > ?",
+                               (time.time() - 3600,)).fetchone()[0] >= SENDS_PER_HOUR:
+                return 429, {"ok": False, "error": "Too many messages in an hour; try again a little later.",
+                             "code": "too_many"}
             if self.db.execute("SELECT count(*) FROM turns WHERE state = 'queued'").fetchone()[0] >= MAX_QUEUED:
                 return 429, {"ok": False, "error": "Too many messages are waiting; try again when ALICE is done.",
                              "code": "queue_full"}
@@ -633,8 +703,9 @@ class Chats:
         with self.lock, self.db:
             dropped = self.db.execute(
                 "SELECT mid, sid FROM turns WHERE state = 'queued' AND (sid = ? OR ? = '')", (sid, sid)).fetchall()
-            self.db.execute("UPDATE turns SET state = 'stopped' WHERE state = 'queued' AND (sid = ? OR ? = '')",
-                            (sid, sid))
+            for row, pictures in self.db.execute("SELECT rowid, images FROM turns WHERE state = 'queued' AND "
+                                                 "(sid = ? OR ? = '')", (sid, sid)).fetchall():
+                self.db.execute("UPDATE turns SET state = 'stopped', images = ? WHERE rowid = ?", (_digest(pictures), row))
             active = self.active if self.active and (not sid or self.active[0] == sid) else None
             self.stopped.update(r[0] for r in self.db.execute(
                 "SELECT mid FROM turns WHERE state = 'running' AND (sid = ? OR ? = '')", (sid, sid)))
@@ -728,7 +799,9 @@ class Chats:
                 if self.closing:
                     return  # the core is stopping: the turn stays "running", so it is marked interrupted next start
                 with self.db:
-                    self.db.execute("UPDATE turns SET state = ? WHERE rowid = ?", (outcome, n))
+                    # The pictures are in the chat's own file now; the ledger only needs to know them again.
+                    self.db.execute("UPDATE turns SET state = ?, images = ? WHERE rowid = ?",
+                                    (outcome, _digest(pictures), n))
                 self.active = None
                 self.stopped.discard(mid)
                 more = sid in self._running()

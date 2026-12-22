@@ -18,6 +18,8 @@ dependencies = [
     "pillow>=10",
     "cryptography>=44",  # ALICE account: device keys, signatures, vaults (alice/account)
     "webauthn>=2.7,<4",  # passkeys: WebAuthn verification on the account server (py_webauthn)
+    "pyjwt[crypto]>=2.10,<3",  # Google sign-in on the account server: checks the ID token Google signed
+    "segno>=1.6,<2",  # QR codes for the ALICE account (the authenticator, adding a phone); pure Python
     "keyring>=24; sys_platform != 'win32'",  # keeps this device's private keys in the OS keyring
     # Windows screen reading (OCR): always ships with ALICE (reflex and screen tasks read the text on screen)
     "winrt-Windows.Media.Ocr>=2; sys_platform == 'win32'",

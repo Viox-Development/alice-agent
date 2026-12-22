@@ -145,6 +145,17 @@ def is_removed(account: str, root: Path | None = None) -> bool:
         return False
 
 
+def limited_marker(account: str, root: Path | None = None) -> Path:
+    """The file that keeps an account's cloud chats from running commands and code on the server: every account that
+    signed up by itself has one until the server's owner takes it away (`alice server tools <account> on`). It lives
+    beside the account folders, not in them."""
+    return removed_marker(account, root).parent.parent / "accounts-limited" / account
+
+
+def is_limited(account: str, root: Path | None = None) -> bool:
+    return limited_marker(account, root).exists()
+
+
 def accounts(root: Path | None = None) -> list[str]:
     """The accounts that have a folder under root, sorted; folders with names that aren't account ids, links to
     folders elsewhere and removed accounts (removed_marker) are left out."""
