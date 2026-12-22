@@ -48,6 +48,8 @@ A_CLICK = 1.0  # s: Gemini fills in "seconds": 1 for every click. Holding a butt
 REACT = 0.8  # s at most for the first sign that clicks or drags did something...
 REACT_KEYS = 0.35  # s ...and that keys did: in a game many of them rightly change nothing, and the next ones wait
 CALM = 0.6  # s at most after that for the screen to come to rest
+REST = 0.3  # s without a change that are rest: a button lights up first, and what it opens comes a moment later...
+REST_PLAY = 0.1  # s ...but a game or a list answers an arrow at once: a move there took as long as two
 HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
 CHANGED = "RESULT: the screen changed."
 ASKED_FOR = "The picture shows whether it is what they asked for."
@@ -454,10 +456,19 @@ def touched(before: Any, now: Any, where: Any) -> bool:
 LITTLE = "little"  # a change only at the very place
 
 
-def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, where: Any = ()) -> bool | str | None:
+def plays(steps: list[Step]) -> bool:
+    """Only arrows, single letters, digits and space: what they do shows at once or not at all. Enter, Tab, F5 and
+    shortcuts may open something that takes a moment."""
+    return bool(steps) and all(s.do == "key" and s.keys and all(len(k) == 1 or k.lower() in _AT_ONCE for k in s.keys) for s in steps)
+
+
+_AT_ONCE = {"up", "down", "left", "right", "space"}
+
+
+def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, where: Any = (), rest: float = REST) -> bool | str | None:
     """Wait until the screen shows that the input did something, then until it is at rest. True or LITTLE: it did. None: it
     can't be told. `earlier` and `before` are both from before the input: what differs between them, a video, moves by
-    itself. `where`: the places the input went to (`places`)."""
+    itself. `where`: the places the input went to (`places`). `rest`: how long nothing changes when it is at rest."""
     from alice.reflex.perceive import moving_places, touches
     from alice.safety.killswitch import abortable_sleep
     from alice.tools import computer
@@ -477,7 +488,7 @@ def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, w
             return True
         here = touched(before, now, still)
         if seen := differences(before, now, moving):
-            waited, _any = computer.settle_screen(monitor, max_wait=CALM)
+            waited, _any = computer.settle_screen(monitor, max_wait=CALM, **({} if rest == REST else {"react": rest}))
             if here or waited < 0.9 * CALM:
                 return True
             # It never came to rest: a video that stood still between the first two pictures looks like an effect
@@ -1035,7 +1046,8 @@ class Hands(Tool):
         elif judge and before is not None:
             keyed = all(s.do in ("key", "type") for s in acts)
             changed = what_changed(monitor, earlier, before, REACT_KEYS if keyed else REACT,
-                                   places(screen, [s for s in plan if s.do == "drag"]))  # a button lights up under the pointer too
+                                   places(screen, [s for s in plan if s.do == "drag"]),  # a button lights up under the pointer too
+                                   REST_PLAY if plays(acts) else REST)
             ctx.state["last_outcome"] = (unverified("click", "something there moves by itself, so only the picture can tell")
                                          if changed is None else verify_visual("click", changed=bool(changed)))
             line = f"{SEE} {expected(expect)}" if changed is None else f"{CHANGED} {expected(expect) or ASKED_FOR}"

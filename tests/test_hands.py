@@ -74,7 +74,7 @@ def desk(monkeypatch, tmp_path):
     monkeypatch.setattr(computer, "_pyautogui", lambda: pg)
     monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)
     monkeypatch.setattr(computer, "_screen_signature", lambda monitor=1: None)
-    monkeypatch.setattr(computer, "settle_screen", lambda monitor=1, max_wait=0: (0.0, None))
+    monkeypatch.setattr(computer, "settle_screen", lambda monitor=1, max_wait=0, react=0.3: (0.0, None))
     monkeypatch.setattr(computer, "mouse_position", lambda: pg.at)
     monkeypatch.setattr(hands, "the_screen", lambda: (Region(-1000, 0, 1000, 500), 2))
     monkeypatch.setattr(hands, "under", lambda x, y: names.get((x, y), ("", "")))

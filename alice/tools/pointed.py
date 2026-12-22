@@ -339,7 +339,9 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
         if text and not pressed and typed.LANDED in res.text:  # read in the field: there is nothing to wait for and to compare
             return ToolResult("\n".join(["done: " + ", then ".join(did), f"RESULT: {typed.LANDED} {hands.expected(expect)}".rstrip()]))
         notes += [line for line in res.text.splitlines()[1:] if line.strip()]
-    changed = what_changed(monitor, earlier, before, REACT, places(screen, [Step("click", [spot])]) if spot is not None else ())
+    quick = spot is None and hands.plays(rest)
+    changed = what_changed(monitor, earlier, before, hands.REACT_KEYS if quick else REACT,
+                           places(screen, [Step("click", [spot])]) if spot is not None else (), hands.REST_PLAY if quick else hands.REST)
     line = "done: " + ", then ".join(did)
     if here and not known and (wanted(goal) or here.endswith(tuple(f"({role})" for role in CONTROLS))):
         notes.append(f"What is at that point is called {here}. If that is not what they meant, the picture shows it: put it right.")
