@@ -57,6 +57,10 @@ through the loop as usual. A command also takes the fast path only when it can b
 mode refuses the acting commands, Background mode too, a dry run only describes them, "Ask before each step" asks, and
 closing a tab or a window waits for **Confirm** (without anyone to ask it stops, unless the user asked for it).
 
+In a game that is played with the arrow keys the directions are moves: with 2048 in front, "aşağı kaydır", "sağa" or
+"sola, sonra iki kere yukarı" press those keys instead of turning the wheel (`alice/reflex/play.py`). A window counts as
+such a game by its title, or for ten minutes after ALICE sent it arrow keys both along and across.
+
 In ALICE Live these commands, typed or spoken, run before any model is asked, and the turn ends without one:
 `alice voice latency` lists them as `instant`.
 

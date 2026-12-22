@@ -54,6 +54,7 @@ class InstantPlan:
     irreversible: bool = False  # cannot be taken back (close tab): needs the user's explicit ask
     amount: str = ""  # "small" ("biraz", "a bit") | "large" ("çok", "a lot") | ""
     browser: bool = False  # only with a browser in front
+    game: bool = False  # arrow keys for the game in front, one or several (alice/reflex/play.py)
 
     def describe(self) -> str:
         much = {"small": " a little", "large": " a lot"}.get(self.amount, "")
@@ -287,6 +288,10 @@ def match_instant_command(text: str) -> InstantPlan | None:
     """The instant plan for an unambiguous one-step command, or None (the request goes to the planner)."""
     if len(text or "") > 80:
         return None
+    from alice.reflex import play
+
+    if ways := play.moves(text):
+        return InstantPlan("key", " ".join(ways), "move " + ", ".join(ways), game=True)
     said, low = _words(text)
     if not low or len(low) > 7:
         return None
@@ -338,7 +343,7 @@ _last: tuple[float, InstantPlan] | None = None
 
 
 def _repeatable(plan: InstantPlan) -> bool:
-    return plan.kind == "scroll" or (plan.kind == "key" and plan.arg in ("pageup", "pagedown", "volumeup", "volumedown"))
+    return plan.kind == "scroll" or plan.game or (plan.kind == "key" and plan.arg in ("pageup", "pagedown", "volumeup", "volumedown"))
 
 
 def last_plan() -> InstantPlan | None:
@@ -510,6 +515,11 @@ def _default_actions() -> dict[str, Callable[..., Any]]:
 
         press_keys(combo)
 
+    def game_key(way: str) -> None:
+        from alice.tools.computer import press_keys_game
+
+        press_keys_game(way)
+
     def open_app(name: str) -> str:
         from alice.tools.desktop import open_app as _open
 
@@ -535,7 +545,7 @@ def _default_actions() -> dict[str, Callable[..., Any]]:
 
         return control(action)
 
-    return {"scroll": _wheel, "key": key, "open": open_app, "focus": focus, "active": active, "window": window,
+    return {"scroll": _wheel, "key": key, "game_key": game_key, "open": open_app, "focus": focus, "active": active, "window": window,
             "media": media}
 
 
@@ -586,6 +596,14 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
         if plan.kind == "scroll":
             acts["scroll"](plan.arg, NOTCHES[plan.amount])
             return finish(InstantResult("acted", f"scrolled {plan.arg}", plan, first_action_ms=first_ms))
+        if plan.kind == "key" and plan.game:
+            from alice.reflex.play import GAP
+
+            for i, way in enumerate(plan.arg.split()):
+                if i:
+                    time.sleep(GAP)
+                acts["game_key"](way)
+            return finish(InstantResult("acted", f"pressed {plan.arg}", plan, first_action_ms=first_ms))
         if plan.kind == "key":
             for _press in range(VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1):
                 acts["key"](plan.arg)
