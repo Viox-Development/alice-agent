@@ -774,7 +774,8 @@ SX_DRAW.computer = async () => {
     sxLine(_("One live model does it all"), om.key
       ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in every mode. Your voice goes straight to it and to nothing else; when it can't answer, ALICE says why. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
       : _("Needs a Gemini API key (Settings > Model keys and accounts). One Google model would hear you, watch your screen and click, all at once"),
-      sxOnOff(v, "live", "one_model", _("One live model does it all"), true)),
+      // with the next one on it is on whatever its own switch says, so there is nothing to switch
+      om.one_alice ? sxText("span", "sx-mark", _("on")) : sxOnOff(v, "live", "one_model", _("One live model does it all"), true)),
     // #1643: the same chat, memory and "dur" for the bar and for "Hey Alice"
     sxLine(_("“Hey Alice” and the bar are one"), om.key
       ? _("Both know what the other did, and “dur” said to either stops everything. The bar works silently and writes; “Hey Alice” opens no window and says briefly what came of it. What you say to either is kept in Live's conversation. While this is on, so is the one live model above. Off: they are separate again, from your next request")
@@ -806,7 +807,7 @@ SX_DRAW.computer = async () => {
       om.on ? null : sxOptions([["0", _("Off")], ["0.8", "0.8 s"], ["1.2", "1.2 s"], ["2", "2 s"]], String(v["live.auto_stop"] ?? 1.2),
         (x) => sxSet("live", "auto_stop", Number(x), _("Stop listening after a pause")), _("Stop listening after a pause"))),
     sxLine(_("How ALICE should use your computer"), _("In your own words; ALICE follows it whenever she uses the screen, mouse or keyboard"),
-      sxNote(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
+      sxOwnWords(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
 
   // #1559: what ALICE Live sends and keeps, from this computer's own setup, as the bar shows it
   if (pv && pv.ok !== false) {
