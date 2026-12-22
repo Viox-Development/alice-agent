@@ -549,6 +549,17 @@ def test_a_page_that_keeps_sending_made_up_passkeys_ends_and_leaves_nothing_behi
     assert not server.store._row("SELECT COUNT(*) FROM signins")[0]
 
 
+def test_failed_codes_of_one_account_are_written_down_only_so_often_a_day(server, tmp_path):
+    app = device(server, tmp_path, "pc", "pc")
+    by_mail(server, app)
+    for _ in range(st.FAILED_KEPT + 5):
+        server.store._failed(app.account, "x", "6.6.6.6", server.clock.now, "email")
+    assert sum(not s.ok for s in server.store.sign_ins(app.account, 500)) == st.FAILED_KEPT
+    server.clock.now += link.DAY + 1
+    server.store._failed(app.account, "x", "6.6.6.6", server.clock.now, "email")
+    assert sum(not s.ok for s in server.store.sign_ins(app.account, 500)) == st.FAILED_KEPT + 1
+
+
 def test_pages_nobody_opened_make_room_when_every_place_is_taken(server, tmp_path, monkeypatch):
     monkeypatch.setattr(link, "MAX_LINKS", 3)
     apps = [device(server, tmp_path, f"d{n}") for n in range(5)]

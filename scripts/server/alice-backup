@@ -162,6 +162,7 @@ cmd_verify() {
     [[ -n $file ]] || die "no backup in $BACKUPS yet"
   fi
   [[ -f $file ]] || die "no such backup: $file"
+  need_identity
   work_folder
   mkdir "$WORK/check"
   check_archive "$file" "$WORK/check"

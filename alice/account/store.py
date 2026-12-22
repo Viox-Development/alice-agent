@@ -282,10 +282,6 @@ def normalize_code(code: str) -> str:
     return re.sub(r"[\s-]", "", code).upper().replace("0", "O").replace("1", "I")
 
 
-def _mark(password: str) -> bytes:
-    return hashlib.sha256(password.encode()).digest()
-
-
 def _invite_hash(code: str) -> bytes:
     return hashlib.sha256(b"invite\0" + normalize_code(code).encode()).digest()
 
@@ -599,7 +595,7 @@ class AccountStore:
                 if same_device and self.device(account, device.device_id) is None:
                     raise SignInError("That is another account than the one this device is signed in to.")
                 if not self._opens(db, account, via):
-                    raise SignInError("That way to sign in was removed or changed meanwhile. Start again.")
+                    raise SignInError("That way to sign in was removed or changed meanwhile.")
                 for identity in new:
                     if self._add_identity(db, account, identity, now):
                         self._log(db, now, account, device.device_id, identity.kind + "-added", True, address)
@@ -619,7 +615,7 @@ class AccountStore:
             row = db.execute("SELECT account FROM passkeys WHERE id = ?", (via,)).fetchone()
         else:
             row = db.execute("SELECT id, password FROM accounts WHERE id = ?", (account,)).fetchone()
-            if row is not None and via is not None and not hmac.compare_digest(_mark(row[1]), via):
+            if row is not None and via is not None and not hmac.compare_digest(row[1].encode(), via):
                 return False
         return row is not None and row[0] == account
 
@@ -871,13 +867,13 @@ class AccountStore:
         return row[0], step, rehash
 
     def use_step(self, account: str, step: int, rehash: str | None) -> bytes:
-        """Spend a TOTP step a sign-in page's check_password() accepted; the password it was accepted with, for
-        admit(via=). SignInError when the step was spent, or the password changed, meanwhile."""
+        """Spend a TOTP step a sign-in page's check_password() accepted; the stored hash of the password it came
+        with, for admit(via=). SignInError when the step was spent, or the password changed, meanwhile."""
         with self._tx() as db:
             if not db.execute("UPDATE accounts SET totp_last = ?, failures = 0, password = COALESCE(?, password)"
                               " WHERE id = ? AND totp_last < ?", (step, rehash, account, step)).rowcount:
                 raise SignInError()
-            return _mark(db.execute("SELECT password FROM accounts WHERE id = ?", (account,)).fetchone()[0])
+            return db.execute("SELECT password FROM accounts WHERE id = ?", (account,)).fetchone()[0].encode()
 
     def _signed_in(self, account, step, rehash, device: crypto.PublicKeys, device_name, kind, address, now):
         with self._tx() as db:
@@ -908,7 +904,9 @@ class AccountStore:
         with self._tx() as db:
             if account is not None and method == "password":
                 db.execute("UPDATE accounts SET failures = failures + 1 WHERE id = ?", (account,))
-            elif method != "password" and (account is None or not self._attempt(db, "failed", account, FAILED_KEPT, 24 * 3600)):
+            elif method != "password" and (account is None or db.execute(
+                    "SELECT COUNT(*) FROM signins WHERE account = ? AND at > ? AND ok = 0 AND method != 'password'",
+                    (account, now - 24 * 3600)).fetchone()[0] >= FAILED_KEPT):
                 return  # nobody would ever read it, and a stranger could fill the disk with such rows
             self._log(db, now, account, device, method, False, address)
 

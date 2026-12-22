@@ -58,7 +58,7 @@ function parse(html) {
   }
   return top;
 }
-const top_ = parse(fs.readFileSync(path.join(STATIC, "account.html"), "utf8"));
+const top_ = parse(fs.readFileSync(path.join(STATIC, "account.html"), "utf8").replace(/\r\n/g, "\n"));
 const ready = [];
 const doc = {
   documentElement: top_.querySelector("html"), activeElement: null,
@@ -115,7 +115,7 @@ function passkeys(credential, autofill) {
   ctx.navigator.credentials = { create: give("create"), get: give("get") };
 }
 async function load() {
-  for (const f of ["i18n.js", "account-page.js"]) vm.runInContext(fs.readFileSync(path.join(STATIC, f), "utf8"), ctx, { filename: f });
+  for (const f of ["i18n.js", "account-page.js"]) vm.runInContext(fs.readFileSync(path.join(STATIC, f), "utf8").replace(/\r\n/g, "\n"), ctx, { filename: f });
   answers.picked = answers.picked || { picked: false };
   for (const f of ready) f();
   await flush();

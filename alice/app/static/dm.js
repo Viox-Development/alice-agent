@@ -602,7 +602,7 @@ function dmCloudLine() {
   const none = S.status.model_ready === false, key = none ? "none" : "ok";
   if (l.dataset.state === key) return;
   l.dataset.state = key;
-  l.replaceChildren(atIc("cloud"), el("span", "", none ? _("No model in the cloud yet. On your computer: Settings, Cloud and phone, Choose.") : _("In the cloud, also with your PC off")));
+  l.replaceChildren(atIc("cloud"), el("span", "", none ? _("ALICE in the cloud has no model yet. On your computer, open Cloud in ALICE and press Choose.") : _("In the cloud, also with your PC off")));
 }
 function dmDrawSessions() {
   const box = $("#dmSess");

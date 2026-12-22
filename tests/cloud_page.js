@@ -89,7 +89,7 @@ const ctx = {
 };
 ctx.window = ctx;
 vm.createContext(ctx);
-const read = (f) => fs.readFileSync(path.join(STATIC, f), "utf8");
+const read = (f) => fs.readFileSync(path.join(STATIC, f), "utf8").replace(/\r\n/g, "\n");
 const ui = read("ui.js"), kit = read("settings.js");
 const part = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b));
 const run = (code, name) => vm.runInContext(code.replace(/^(const|let) /gm, "var "), ctx, { filename: name });
