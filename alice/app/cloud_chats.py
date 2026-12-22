@@ -91,7 +91,7 @@ def call(account: Any, method: str, op: str, query: dict[str, str] | None = None
          data: dict[str, Any] | None = None) -> tuple[int, Any]:
     """One request of the page: (status, answer). account: the PC's signed-in AccountClient, or None."""
     if method == "GET" and op == "status":  # is there an account to ask: no network call
-        return 200, {"ok": True, "signed_in": account is not None}
+        return 200, {"ok": True, "signed_in": account is not None, "state": str(getattr(account, "state", "") or "")}
     try:
         if method == "GET":
             if op == "events":

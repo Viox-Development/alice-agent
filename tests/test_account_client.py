@@ -217,11 +217,11 @@ def test_a_rotation_that_fails_halfway_still_hands_over_the_new_recovery_code(se
     real = server.store.rotate
     calls = []
 
-    def flaky(account, by, name, *args):
+    def flaky(account, by, name, *args, **more):
         calls.append(name)
         if len(calls) == 2:
             raise st.AccountError("The vault changed meanwhile; load it again.")
-        return real(account, by, name, *args)
+        return real(account, by, name, *args, **more)
 
     monkeypatch.setattr(server.store, "rotate", flaky)
     with pytest.raises(cl.AccountClientError) as failed:

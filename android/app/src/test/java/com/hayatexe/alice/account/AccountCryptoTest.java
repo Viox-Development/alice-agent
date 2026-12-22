@@ -63,6 +63,53 @@ public class AccountCryptoTest {
     }
 
     @Test
+    public void vaultKeysAndTheRecoveryCodeArePythons() throws Exception {
+        JSONObject k = v.getJSONObject("vault");
+        String account = v.getString("account"), name = k.getString("vault");
+        int generation = k.getInt("generation");
+        byte[] recovery = b(k.getString("recovery")), wrapped = b(k.getString("wrapped"));
+        assertEquals(k.getString("recovery_code"), AccountCrypto.recoveryCode(recovery));
+        assertArrayEquals(recovery, AccountCrypto.parseRecoveryCode(" " + k.getString("recovery_code").toLowerCase().replace("-", " ")
+                .replace('o', '0').replace('i', '1').replace('b', '8')));
+        String typo = k.getString("recovery_code");
+        refused(() -> AccountCrypto.parseRecoveryCode((typo.charAt(0) == 'A' ? "B" : "A") + typo.substring(1)));
+        refused(() -> AccountCrypto.parseRecoveryCode("AAAA"));
+        assertEquals(k.getString("recovery_signer"), AccountCrypto.recoverySigner(recovery).deviceId);
+        assertEquals(k.getString("verifier"), AccountCrypto.b64(Vault.recoveryVerifier(recovery)));
+        Vault.Key opened = Vault.unwrap(phone, account, name, generation, wrapped);
+        assertEquals(k.getString("key"), AccountCrypto.b64(opened.key));
+        assertEquals(k.getString("pin"), opened.digest());
+        assertArrayEquals(opened.key, Vault.recoveryUnwrap(recovery, account, name, generation, b(k.getString("recovery_wrapped"))).key);
+        assertEquals(k.getString("wrap_message"), AccountCrypto.b64(Vault.wrapMessage(account, name, generation, phone.deviceId, wrapped)));
+        refused(() -> Vault.unwrap(phone, account, name, generation + 1, wrapped));
+        refused(() -> Vault.wrapFor(new Vault.Key("devices", 1, opened.key), account, pc.publicKeys, "server"));
+        byte[] note = AccountCrypto.decrypt(b(k.getString("note_key")), b(k.getString("note")), "device-join", AccountCrypto.utf8(phone.deviceId));
+        assertEquals("{\"code\":\"x\"}", new String(note, StandardCharsets.UTF_8));
+        refused(() -> AccountCrypto.decrypt(b(k.getString("note_key")), b(k.getString("note")), "device-join", AccountCrypto.utf8(pc.deviceId)));
+    }
+
+    @Test
+    public void aliceLinksAreReadWholeOrNotAtAll() throws Exception {
+        String key = AccountCrypto.b64(new byte[32]);
+        AliceLink join = AliceLink.parse("alice://join?s=https%3A%2F%2Falice.example&i=abcdefgh123&k=" + key + "&r=" + key);
+        assertEquals("0".repeat(64), join.root);
+        assertEquals("https://alice.example", join.server);
+        assertEquals("abcdefgh123", join.invite);
+        AliceLink again = AliceLink.parse(AliceLink.approve(phone.deviceId, "ABCD2345", AccountCrypto.fingerprint(phone.publicKeys)));
+        assertEquals(phone.deviceId, again.device);
+        assertEquals("ABCD2345", again.code);
+        assertTrue(AccountCrypto.sameFingerprint(AccountCrypto.fingerprint(phone.publicKeys), again.fingerprint));
+        assertEquals("abcdefgh123", AliceLink.parse("alice://linked?link=abcdefgh123&code=ABCD2345").link);
+        for (String bad : new String[]{null, "", "https://alice.example/m?t=1", "alice://join", "alice://connect?url=x",
+                "alice://join?s=http%3A%2F%2Falice.example&i=abcdefgh123&k=" + key + "&r=" + key,
+                "alice://join?s=https%3A%2F%2Falice.example&i=abcdefgh123&k=" + key,  // it doesn't say which account
+                "alice://join?s=https%3A%2F%2Fa.example&i=abcdefgh123&k=AAAA&r=" + key,
+                "alice://approve?d=dev_1&c=ABCD2345&f=x", "alice://linked?link=../x&code=ABCD2345"}) {
+            assertEquals(bad, null, AliceLink.parse(bad));
+        }
+    }
+
+    @Test
     public void canonicalJsonIsPythons() throws Exception {
         JSONArray cases = v.getJSONArray("canonical");
         for (int i = 0; i < cases.length(); i++) {

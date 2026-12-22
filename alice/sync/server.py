@@ -65,10 +65,38 @@ def has_cloud_key(store: Any, account: str) -> bool:
         return False
 
 
+def _what(e: Exception) -> str:
+    """The kind of an error, for the server's log: its text can hold the name of a note or the address of a login."""
+    number = getattr(e, "errno", None)
+    return type(e).__name__ + (f" {number}" if number else "")
+
+
+class _NoNames(logging.Filter):
+    """On the server, the login sync's warnings without the login's name (often an e-mail address) and the error's text."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.args:
+            errors = [_what(a) for a in record.args if isinstance(a, Exception)] if isinstance(record.args, tuple) else []
+            record.msg, record.args = "login sync: a login wasn't synced" + (f" ({errors[0]})" if errors else ""), ()
+        return True
+
+
 def run_account(store: Any, root: Path, keys: Any, account: str, clock: Callable[[], float] = time.time,
                 collect: bool = False) -> dict[str, Any]:
-    """One pass for one account. Returns what each part did."""
+    """One pass for one account. Returns what each part did. Whoever deletes the account or empties it waits for the pass
+    to end (hosts.account_lock), so nothing is written into its folder afterwards."""
     from alice import hosts
+
+    with hosts.account_lock(account):
+        if hosts.is_closed(account, root):
+            return {"skipped": True}
+        return _run_account(store, root, keys, account, clock, collect)
+
+
+def _run_account(store: Any, root: Path, keys: Any, account: str, clock: Callable[[], float],
+                 collect: bool) -> dict[str, Any]:
+    from alice import hosts
+    from alice.sync import migration
 
     home = hosts.account_home(account, root)
     if not home.is_dir() or not has_cloud_key(store, account):
@@ -77,10 +105,11 @@ def run_account(store: Any, root: Path, keys: Any, account: str, clock: Callable
     out: dict[str, Any] = {}
     errors = []
     try:
+        migration.clear_memory(io, home)  # the user asked for the notes in the cloud to be deleted: before they sync again
         report = mem.MemorySync(home / "kasa", home / "sync", SIDE, clock=clock, private=True).run(io, scope=account)
         out["memory"] = report.as_dict()
     except Exception as e:  # noqa: BLE001 - one part's trouble mustn't stop the other
-        errors.append(f"memory: {e}")
+        errors.append(f"memory: {_what(e)}")
     try:
         # The account's core runs a CLIProxyAPI of its own on this folder (alice/cloud_proxy.py); it loads new and
         # changed logins by itself, so nothing here has to tell it.
@@ -88,7 +117,7 @@ def run_account(store: Any, root: Path, keys: Any, account: str, clock: Callable
                             env_file=home / ".env")
         out["logins"] = sync.run({"cloud": io}, scope=account).as_dict()
     except Exception as e:  # noqa: BLE001
-        errors.append(f"logins: {e}")
+        errors.append(f"logins: {_what(e)}")
     if collect:
         out["garbage"] = mem.collect_garbage(io, _updated(store, account), clock())
     if errors:
@@ -170,4 +199,7 @@ def start(account_api: Any, root: Path, keys: Any) -> ServerSync | None:
     except Exception as e:  # noqa: BLE001 - no device keys: the API still runs, without sync
         log.warning("account sync is off: no server keys (%s)", e)
         return None
+    logger = logging.getLogger("alice.sync.logins")
+    if not any(isinstance(f, _NoNames) for f in logger.filters):
+        logger.addFilter(_NoNames())
     return ServerSync(store, root, keys).start()

@@ -124,7 +124,7 @@ def phone_handler(base: type, state) -> type:
     from alice.app.server import _same
 
     class PhoneHandler(base):  # type: ignore[misc, valid-type]
-        phone = True  # routes only the PC itself may use (Settings → Connections → Phone and devices) check this
+        phone = True  # routes only the PC itself may use (Settings → Connections → Cloud and phone) check this
 
         def _cookie_token(self) -> str:
             raw = self.headers.get("Cookie") or ""

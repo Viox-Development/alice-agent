@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from alice.account import api, crypto, envelope as ev
+from alice.account import api, crypto, envelope as ev, vault
 from alice.account import devicelog as dl
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -70,6 +70,20 @@ def make() -> dict:
          "pinned": None},
         {"log": [], "pinned": None},
     ]
+    recovery_key = crypto.new_key()
+    cloud = vault.VaultKey("cloud", 3, crypto.new_key())
+    wrapped = vault.wrap_for(cloud, ACCOUNT, phone.public, "phone")
+    keys = {
+        "recovery": crypto.b64(recovery_key), "recovery_code": crypto.recovery_code(recovery_key),
+        "recovery_signer": crypto.recovery_signer(recovery_key).device_id,
+        "verifier": crypto.b64(vault.recovery_verifier(recovery_key)),
+        "vault": cloud.vault, "generation": cloud.generation, "key": crypto.b64(cloud.key), "pin": _pin(cloud),
+        "wrapped": crypto.b64(wrapped),
+        "wrap_message": crypto.b64(vault.wrap_message(ACCOUNT, cloud.vault, cloud.generation, phone.device_id, wrapped)),
+        "recovery_wrapped": crypto.b64(vault.recovery_wrap(cloud, ACCOUNT, recovery_key)),
+        "note_key": crypto.b64(cloud.key),
+        "note": crypto.b64(crypto.encrypt(cloud.key, b'{"code":"x"}', "device-join", aad=phone.device_id.encode())),
+    }
     message = b"POST\n/v1/x\n1800000000\nnonce\n2\n{}"
     session_aad = b"https://alice.example\x00" + phone.device_id.encode()
     return {
@@ -97,7 +111,13 @@ def make() -> dict:
                       "approved": sorted(state.approved)},
         "bad_logs": bad_logs,
         "urls": [[u, _checked(u)] for u in URLS],
+        "vault": keys,
     }
+
+
+def _pin(key: vault.VaultKey) -> str:
+    from alice.account import client
+    return client._key_digest(key)
 
 
 URLS = ["https://alice.example/", "HTTPS://alice.example/x/", "https://a.example:8443/x//", "http://localhost:8080",
@@ -156,6 +176,20 @@ def test_the_java_vectors_still_hold_for_python():
     for bad in v["bad_envelopes"]:
         with pytest.raises((ev.EnvelopeError, crypto.CryptoError)):
             ev.open_(bad, phone, v["account"], lookup, ev.Seen(), now=v["now"])
+
+    k = v["vault"]
+    recovery = crypto.unb64(k["recovery"])
+    assert crypto.recovery_code(recovery) == k["recovery_code"] and crypto.parse_recovery_code(k["recovery_code"]) == recovery
+    assert crypto.recovery_signer(recovery).device_id == k["recovery_signer"]
+    assert crypto.b64(vault.recovery_verifier(recovery)) == k["verifier"]
+    opened_key = vault.unwrap(phone, v["account"], k["vault"], k["generation"], crypto.unb64(k["wrapped"]))
+    assert crypto.b64(opened_key.key) == k["key"] and _pin(opened_key) == k["pin"]
+    assert vault.recovery_unwrap(recovery, v["account"], k["vault"], k["generation"],
+                                 crypto.unb64(k["recovery_wrapped"])) == opened_key
+    assert crypto.b64(vault.wrap_message(v["account"], k["vault"], k["generation"], phone.device_id,
+                                         crypto.unb64(k["wrapped"]))) == k["wrap_message"]
+    assert crypto.decrypt(crypto.unb64(k["note_key"]), crypto.unb64(k["note"]), "device-join",
+                          aad=phone.device_id.encode()) == b'{"code":"x"}'
 
     assert v["urls"] == [[u, _checked(u)] for u in URLS]
 

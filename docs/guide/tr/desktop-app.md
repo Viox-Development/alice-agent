@@ -73,7 +73,7 @@ Ctrl+, ile açılır. Dört grup var:
 |---|---|
 | **ALICE** | Genel, Modeller, Ses, İzinler ve güvenlik, Bilgisayar kontrolü, KAIROS, Araçlar, Kısayollar |
 | **Otomasyonlar** | Kurallar ve görevler, Bildirim |
-| **Bağlantılar** | Servisler, Model anahtarları ve hesaplar, Telefon ve cihazlar |
+| **Bağlantılar** | Servisler, Model anahtarları ve hesaplar, Bulut ve telefon |
 | **Sistem** | Sağlık, Çekirdek, Kullanım, Etkinlik |
 
 Dil, tema ve yazı boyutu **Genel** sayfasında. Sildiğini birkaç saniye içinde **Geri al** ile getirebilirsin; geri

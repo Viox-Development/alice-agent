@@ -21,6 +21,7 @@ import os
 import re
 import threading
 import uuid
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ _PC = re.compile(r"pc:[0-9a-f]{12}")
 _ACCOUNT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _lock = threading.Lock()
 _cache: dict[str, str] = {}
+_account_locks: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
 
 
 def host_file() -> Path:
@@ -145,16 +147,51 @@ def is_removed(account: str, root: Path | None = None) -> bool:
         return False
 
 
+def emptying_marker(account: str, root: Path | None = None) -> Path:
+    """The file that says an account is starting over (alice/cloud.py mark_emptying): what it keeps on the server is
+    being deleted, and nothing may start its core, sync it or answer for it until that is done."""
+    return removed_marker(account, root).parent.parent / "accounts-emptying" / account
+
+
+def is_closed(account: str, root: Path | None = None) -> bool:
+    """Removed, or being emptied: nothing may write into the account's folder now."""
+    try:
+        return is_removed(account, root) or emptying_marker(account, root).exists()
+    except ValueError:
+        return False
+
+
+def account_lock(account: str) -> Any:
+    """One lock per account for this process: held by whatever writes into the account's folder, and by whoever closes
+    the account (is_closed), so nothing that began before is still writing after."""
+    with _lock:
+        lock = _account_locks.get(account)
+        if lock is None:
+            lock = _account_locks[account] = threading.Lock()
+        return lock
+
+
+def limited_marker(account: str, root: Path | None = None) -> Path:
+    """The file that keeps an account's cloud chats from running commands and code on the server: every account that
+    signed up by itself has one until the server's owner takes it away (`alice server tools <account> on`). It lives
+    beside the account folders, not in them."""
+    return removed_marker(account, root).parent.parent / "accounts-limited" / account
+
+
+def is_limited(account: str, root: Path | None = None) -> bool:
+    return limited_marker(account, root).exists()
+
+
 def accounts(root: Path | None = None) -> list[str]:
     """The accounts that have a folder under root, sorted; folders with names that aren't account ids, links to
-    folders elsewhere and removed accounts (removed_marker) are left out."""
+    folders elsewhere, removed accounts and those being emptied (is_closed) are left out."""
     root = root if root is not None else alice_home()
     base = root / "accounts"
     try:
         names = [p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink()]
     except OSError:
         return []
-    return sorted(n for n in names if _ACCOUNT.fullmatch(n) and n != LOCAL_ACCOUNT and not is_removed(n, root))
+    return sorted(n for n in names if _ACCOUNT.fullmatch(n) and n != LOCAL_ACCOUNT and not is_closed(n, root))
 
 
 def account_env(account: str, root: Path | None = None, base: dict[str, str] | None = None) -> dict[str, str]:

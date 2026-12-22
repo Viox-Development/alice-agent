@@ -29,7 +29,7 @@ class PhoneCall(Tool):
 
         mgr = call.current()
         if mgr is None:
-            raise ToolError("the phone bridge is off: Settings → Connections → Phone and devices → ALICE on your phone must be on")
+            raise ToolError("the phone bridge is off: Settings → Connections → Cloud and phone → ALICE on your phone must be on")
         r = mgr.ring(reason or message[:60], message)
         if not r.get("ok"):
             raise ToolError(r.get("error") or "could not call")

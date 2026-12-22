@@ -1,6 +1,10 @@
-"""Settings → Connections → Phone and devices: this PC's side of the ALICE account (#1054).
+"""Settings → Connections → Cloud and phone: this PC's side of the ALICE account (#1054).
 
-The page signs this PC up or in to an ALICE server, lists the account's devices, approves a new device with the code
+Signing in works like a command-line program's: "connect" opens the account server's own page in the user's browser
+(alice/account/link.py), and the browser comes back to this app's own address on this machine (/account/linked, linked()
+below) with a one-time code. A new account gets its vaults and its recovery code here, on this PC.
+
+The page lists the account's devices, approves a new device with the code
 and fingerprint it shows, removes one (moving the vaults to new keys), and handles the recovery code. All of the crypto
 is in alice/account/client.py; this file only turns the page's actions into client calls and errors into text.
 
@@ -12,18 +16,33 @@ from __future__ import annotations
 
 import platform
 import threading
+import webbrowser
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from alice.account import client as cl
 from alice.account import device
-from alice.account import passwords
 from alice.i18n import _
 
 KIND = "pc"  # this PC runs PC chats: the "hands" of #1050
+INVITE_TTL = 300  # seconds a QR code for a new phone is good (alice/account/api.py)
+# What the server says when a device was taken out of an account, or belongs to another one: its keys are used up.
+_USED_UP = "This device's keys can't be used for this account."
+# Actions that only read, or only touch the sign-in going on in the browser: they don't wait for another one's calls.
+_FREE = ("connect", "invite_state", "server", "about", "check", "approval_code", "devices", "passkeys", "signins", "gateway",
+         "chats", "secrets", "upload", "recovery_seen")
 
 
 def _name() -> str:
     return (platform.node() or "PC")[:60]
+
+
+def _kind(e: cl.AccountClientError) -> str:
+    """What kind of failure this is, for a page that shows a state rather than only the words."""
+    if e.status in (502, 504) or (e.status == 0 and str(e).startswith("Can't reach")):
+        return "unreachable"
+    return "signed_out" if e.status == 401 else ""
 
 
 def _saved_url() -> str:
@@ -38,15 +57,35 @@ def _saved_url() -> str:
     return url if isinstance(url, str) else ""
 
 
+class _Link:
+    """One sign-in in the browser."""
+
+    def __init__(self, client: cl.AccountClient, begun: dict[str, Any], mode: str):
+        self.client, self.mode = client, mode
+        self.id, self.url, self.ends = str(begun["link"]), str(begun["url"]), float(begun["ends"])
+        self.lock = threading.Lock()  # one finish at a time: the browser's, a typed code's, a retry's
+        self.busy = False  # finishing now: the server has already let go of the link
+        self.code = ""  # the browser's code while the server couldn't be reached with it
+        self.result: dict[str, Any] | None = None  # what finish() came to
+
+
+def _unseen() -> Path:
+    """While this file is there, the user hasn't said yet that they wrote the recovery code down."""
+    return cl.folder() / "recovery-unseen"
+
+
 class _Holder:
     """The panel's state. Panels without a test transport in one ALICE_HOME share one (shared()), so the app's page,
     the gateway bridge and the core's sync job (alice/sync/pc.py) use one AccountClient: a refresh token works once,
     and two clients refreshing it would end the PC's sign-in."""
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()  # for this object's own fields, never held during a call to the server
+        self.doing = threading.Lock()  # one change to the account at a time (not in _FREE)
         self.client: cl.AccountClient | None = None
-        self.signup: tuple[str, bytes] | None = None  # (server URL, TOTP secret) between "totp" and "sign_up"
+        self.link: _Link | None = None  # a sign-in going on in the browser
+        self.came: str = ""  # the last link that worked: its page may come back twice
+        self.invite: dict[str, Any] | None = None  # the QR code shown for a new phone: {"key", "ends"}
 
 
 _holders: dict[str, _Holder] = {}
@@ -65,6 +104,9 @@ def shared() -> "AccountPanel":
 
 
 class AccountPanel:
+    port = 0  # this app's own server on this machine: where the browser comes back to (server.py sets it)
+    open_url: Callable[[str], Any] = staticmethod(webbrowser.open)
+
     def __init__(self, transport: Any = None, clock: Any = None):
         self._transport = transport  # tests: url -> a callable that stands in for HTTP (see client.Transport)
         self._clock = clock
@@ -81,14 +123,6 @@ class AccountPanel:
     @_client.setter
     def _client(self, value: cl.AccountClient | None) -> None:
         self._h.client = value
-
-    @property
-    def _signup(self) -> tuple[str, bytes] | None:
-        return self._h.signup
-
-    @_signup.setter
-    def _signup(self, value: tuple[str, bytes] | None) -> None:
-        self._h.signup = value
 
     # ---------------------------------------------------------------------------------------------------- helpers
     def _make(self, url: str) -> cl.AccountClient:
@@ -116,7 +150,8 @@ class AccountPanel:
         return c if c is not None and c.signed_in else None
 
     def _need(self) -> cl.AccountClient:
-        c = self._current()
+        with self._lock:
+            c = self._current()
         if c is None or not c.signed_in:
             raise cl.AccountClientError(_("This PC isn't signed in to an ALICE account."))
         return c
@@ -133,42 +168,288 @@ class AccountPanel:
             out: dict[str, Any] = {"ok": True, "signed_in": bool(c and c.signed_in), "url": c.url if c else "",
                                    "account": c.account if c else "", "state": c.state if c else "",
                                    "device": keys.device_id if keys else "", "name": _name(),
-                                   "fingerprint": cl.fingerprint(keys) if keys else ""}
+                                   "fingerprint": cl.fingerprint(keys) if keys else "",
+                                   "own_server": bool(c) and c.url != cl.default_server(),
+                                   "recovery_unseen": _unseen().exists()}
             return out
 
     # ----------------------------------------------------------------------------------------------------- action
     def action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
+        """One of the page's actions. A slow server holds up only what asked it: reading and the browser's sign-in go on
+        beside a change that is under way (_FREE), and view() and client() never wait for the network."""
+        free = action in _FREE or action.startswith("connect_")
+        if not free:
+            self._h.doing.acquire()
+        try:
+            return {"ok": True, **self._act(action, d)}
+        except cl.AccountClientError as e:
+            out: dict[str, Any] = {"ok": False, "error": _(str(e)), "code": e.code or _kind(e)}
+            if e.recovery_code:  # a rotation stopped halfway, but the new recovery code is already in force
+                self._made(e.recovery_code)
+                out["recovery_code"] = e.recovery_code
+            if e.code == "old" and action == "connect":
+                out["server"] = str(d.get("url") or "").strip() or cl.default_server()
+            return out
+        except device.DeviceKeyError as e:
+            return {"ok": False, "error": _("This PC's keys can't be read: {error}", error=e)}
+        finally:
+            if not free:
+                self._h.doing.release()
+
+    # Signing in through the browser --------------------------------------------------------------------------------
+    def linked(self, link: str, code: str) -> bool:
+        """The browser came back (GET /account/linked). True when this PC is signed in now, or its account proved. The
+        page may come back twice (its button and its own timer, a reload): the second time changes nothing."""
         with self._lock:
+            waiting = self._h.link
+            if link and link == self._h.came:
+                return True
+        if waiting is None or not link or waiting.id != link:
+            return False  # no sign-in was started here, or another one: nobody can send a PC into their account
+        result = self._finish(waiting, code)
+        return result["ok"] or result.get("code") == "unreachable"  # then connect_state goes on trying
+
+    def _finish(self, waiting: _Link, code: str) -> dict[str, Any]:
+        with waiting.lock:
+            if waiting.result is not None:
+                return waiting.result
+            waiting.busy = True
             try:
-                return {"ok": True, **self._act(action, d)}
+                waiting.result, answer = self._finished(waiting, code)
+            finally:
+                waiting.busy = False
+            if answer["ok"]:
+                with self._lock:
+                    self._h.came = waiting.id
+            return answer
+
+    def _finished(self, waiting: _Link, code: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """(the outcome of the sign-in, or None while it goes on; the answer to this try)."""
+        try:
+            out = waiting.client.finish_link(waiting.id, code)
+        except cl.AccountClientError as e:
+            answer = {"ok": False, "error": _(str(e)), "code": e.code or _kind(e)}
+            if answer["code"] == "unreachable":
+                waiting.code = code
+                return None, answer
+            if e.code in ("code", "not_yet"):
+                return None, answer  # a slip in the typed code, or typed too early: the sign-in goes on
+            if _USED_UP in str(e):
+                answer = self._new_keys()
+            return answer, answer
+        if "added" not in out:
+            self._client = waiting.client
+            if out["state"] == "approved":
+                try:
+                    out["recovery_code"] = self._made(waiting.client.set_up())
+                except cl.AccountClientError:
+                    pass  # signed in all the same: "about" finishes it when the page is drawn
+        answer = {"ok": True, **out}
+        return answer, answer
+
+    def _new_keys(self) -> dict[str, Any]:
+        """This PC was taken out of the account, or was in another one: its keys can't come back in. It gets new ones, as
+        a PC that signs in for the first time."""
+        old = device.public()
+        device.info_file().unlink(missing_ok=True)
+        if old is not None:
+            device.default_store().delete(old.device_id)
+        device.forget_cache()
+        cl.session_file().unlink(missing_ok=True)
+        self._client = None
+        return {"ok": False, "code": "again",
+                "error": _("This PC was taken out of the account before. It has new keys now: sign in once more.")}
+
+    @staticmethod
+    def _made(code: str) -> str:
+        """Remember that a new recovery code is waiting to be written down."""
+        if code:
+            _unseen().parent.mkdir(parents=True, exist_ok=True)
+            _unseen().touch()
+        return code
+
+    def _connect(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
+        h = self._h
+        if action == "connect":
+            mode = str(d.get("mode") or "signin")
+            if mode == "signin":
+                client = self._make(str(d.get("url") or "").strip() or cl.default_server())
+            else:
+                client = self._need()
+            link = _Link(client, client.begin_link(self.port or "", mode), mode)
+            with self._lock:
+                h.link = link
+            self.open_url(link.url)
+            return {"url": link.url, "ends": link.ends, "server": client.url}
+        with self._lock:
+            waiting = h.link
+            if action == "connect_cancel":
+                h.link = None
+                return {}
+        if waiting is None:
+            return {"state": "none"}
+        if action == "connect_open":
+            self.open_url(waiting.url)
+            return {}
+        if action == "connect_code":
+            result = self._finish(waiting, str(d.get("code") or ""))
+            if not result["ok"] and waiting.result is None:
+                raise cl.AccountClientError(result["error"], code=result["code"])
+        elif waiting.busy:
+            return {"state": "done"}
+        elif waiting.code and waiting.result is None:
+            code, waiting.code = waiting.code, ""
+            self._finish(waiting, code)
+        state = ""
+        if waiting.result is None:
+            try:
+                state = waiting.client.link_state(waiting.id)
             except cl.AccountClientError as e:
-                out: dict[str, Any] = {"ok": False, "error": str(e)}
-                if e.recovery_code:  # a rotation stopped halfway, but the new recovery code is already in force
-                    out["recovery_code"] = e.recovery_code
-                return out
-            except device.DeviceKeyError as e:
-                return {"ok": False, "error": _("This PC's keys can't be read: {error}", error=e)}
+                if e.code != "gone":
+                    raise
+                state = "done" if waiting.busy else "gone"
+        if waiting.result is None and state != "gone":
+            return {"state": state}
+        with self._lock:
+            if h.link is waiting:
+                h.link = None
+        return {"state": "finished", "result": waiting.result} if waiting.result is not None else {"state": "gone"}
+
+    def _add_phone(self, action: str) -> dict[str, Any]:
+        """A QR code for a new phone, and who scanned it."""
+        c = self._need()
+        if action == "invite":
+            shown = c.invite()
+            self._h.invite = {"key": shown["key"], "ends": shown["ends"], "shown": shown["ends"] - INVITE_TTL}
+            from alice import qr
+
+            return {"qr": qr.svg(shown["text"]), "ends": shown["ends"]}
+        invite = self._h.invite
+        if invite is None:
+            return {"found": None}
+        found = c.joined(invite["key"], invite.get("shown", 0.0))
+        if action == "invite_accept":
+            if found is None or found.get("known"):
+                raise cl.AccountClientError(_("The phone isn't waiting any more. Show a new code."))
+            c.approve(found["id"], found["code"], found["fingerprint"])
+            self._h.invite = None
+            return {}
+        if found is None:
+            return {"found": None}
+        return {"found": {k: found[k] for k in ("name", "kind", "known") if k in found}}
+
+    def _give(self, d: dict[str, Any]) -> dict[str, Any]:
+        """The user's yes to what ALICE in the cloud may use: the sign-ins and keys they ticked, and the notes when they
+        ticked those. Every other sign-in goes to the user's own devices only."""
+        from alice.app import cliproxy
+        from alice.config import alice_home
+        from alice.sync import logins as lg
+        from alice.sync import migration
+
+        c = self._need()
+        if c.state != "approved":
+            raise cl.AccountClientError(_("This PC isn't approved in the account yet."))
+        home = alice_home() / "sync"
+        ticked = {str(x) for x in d.get("logins") or []}
+        try:
+            for name in lg.AuthDir(cliproxy.home() / "auths").list():
+                lg.set_where(home, name, "cloud" if name in ticked else "devices")
+            keys = {str(x) for x in d.get("keys") or []}
+            for name in keys | set(lg.read_prefs(home)["env"]):  # one that was on and isn't ticked now goes off
+                lg.set_env(home, name, name in keys)
+        except ValueError as e:
+            raise cl.AccountClientError(str(e)) from None
+        migration.start(home, c.account, memory=d.get("memory") is True, new_logins="devices")
+        from alice.sync import pc as pcsync
+
+        out = {"state": "on", **(self._forget() if d.get("forget") is True and d.get("memory") is not True else {})}
+        pcsync.hurry()
+        return out
+
+    def _forget(self) -> dict[str, Any]:
+        """Delete the notes that are in the cloud already. {"kept_by": [names]} while other PCs still send theirs."""
+        from alice import hosts
+        from alice.config import alice_home
+        from alice.sync import items, migration
+
+        c = self._need()
+        if not c.server_info().get("link"):
+            raise cl.AccountClientError("This server is older than your ALICE and can't delete the notes yet.", code="old")
+        try:
+            others = migration.forget_memory(c, alice_home() / "sync", hosts.this_host())
+        except items.SyncError as e:
+            raise cl.AccountClientError(_("Couldn't read the account's vault: {error}", error=e)) from None
+        if not others:
+            return {}
+        names = {x["id"]: str(x.get("name") or "") for x in c.devices()}
+        return {"kept_by": [names.get(i) or i[:8] for i in others]}
 
     def _act(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         text = lambda k: str(d.get(k) or "").strip()  # noqa: E731
-        if action == "totp":
-            c = self._make(text("url"))
-            secret, typed = c.new_totp()
-            self._signup = (c.url, secret)
-            from alice.app.setup_panel import qr_svg
+        if action.startswith("connect"):
+            return self._connect(action, d)
+        if action.startswith("invite"):
+            return self._add_phone(action)
+        if action == "give":
+            return self._give(d)
+        if action == "give_memory":
+            from alice.config import alice_home
+            from alice.sync import migration
 
-            uri = passwords.totp_uri(secret, text("name") or "ALICE")
-            return {"secret": typed, "qr": qr_svg(uri)}
-        if action == "sign_up":
-            if self._signup is None or self._signup[0] != cl.check_url(text("url")):
-                raise cl.AccountClientError(_("Start again: get a new authenticator code first."))
-            c = self._make(self._signup[0])
-            code = c.sign_up(text("name"), str(d.get("password") or ""), self._signup[1], text("totp"))
-            self._signup, self._client = None, c
-            return {"recovery_code": code, "state": c.state}
+            c = self._need()
+            home = alice_home() / "sync"
+            if migration.state(home, c.account) != "on":
+                raise cl.AccountClientError(_("Choose what the cloud may use first."))
+            migration.start(home, c.account, memory=d.get("on") is True,
+                            new_logins=migration.choices(home, c.account)["new_logins"])
+            return self._forget() if d.get("forget") is True and d.get("on") is not True else {}
+        if action == "recovery_seen":
+            _unseen().unlink(missing_ok=True)
+            return {}
+        if action == "server":
+            with self._lock:
+                c = self._current()
+            info = (c or self._make(text("url") or cl.default_server())).server_info()
+            return {"release": str(info.get("release") or ""), "signup": str(info.get("signup") or "open"),
+                    "old": not info.get("link")}
+        if action == "about":
+            c = self._need()
+            try:
+                info = c.account_info()
+            except cl.AccountClientError as e:
+                if e.status != 404:
+                    raise
+                return {"old": True, "info": {}}  # a server from before the account page
+            code = ""
+            if info.get("vaults") is False and c.state == "approved":  # a new account whose set-up was cut off
+                with self._h.doing:
+                    code = self._made(c.set_up())
+                info = c.account_info()
+            if info.get("reset"):
+                info["reset"]["mine"] = info["reset"]["device"] == c.keys.device_id
+            return {"info": info, **({"recovery_code": code} if code else {})}
+        if action == "remove_way":
+            return {"ways": self._need().remove_way(text("kind"), text("id"))}
+        if action == "delete_account":
+            self._need().delete_account()
+            self._client = None
+            _unseen().unlink(missing_ok=True)
+            return {}
+        if action == "reset_ask":
+            return {"at": self._need().ask_reset()}
+        if action == "reset_stop":
+            self._need().stop_reset()
+            return {}
+        if action == "reset_start":
+            return {"recovery_code": self._made(self._need().start_over())}
         if action == "sign_in":
-            c = self._make(text("url"))
-            state = c.sign_in(text("name"), str(d.get("password") or ""), text("totp"))
+            c = self._make(text("url") or cl.default_server())
+            try:
+                state = c.sign_in(text("name"), str(d.get("password") or ""), text("totp"))
+            except cl.AccountClientError as e:
+                if _USED_UP not in str(e):
+                    raise
+                raise cl.AccountClientError(self._new_keys()["error"], code="again") from None
             self._client = c
             out: dict[str, Any] = {"state": state}
             if state == "pending":
@@ -176,10 +457,14 @@ class AccountPanel:
             return out
         if action == "approval_code":
             c = self._need()
-            code, fp = c.approval_code()
-            return {"code": code, "fingerprint": fp}
+            shown = c.approval_text()
+            from alice import qr
+
+            return {"code": shown["code"], "fingerprint": shown["fingerprint"], "qr": qr.svg(shown["text"])}
         if action == "check":
-            return {"state": self._need().refresh_state()}
+            c = self._need()
+            state = c.refresh_state()
+            return {"state": state, **({"account_fingerprint": c.account_fingerprint()} if state == "approved" else {})}
         if action == "recover":
             c = self._need()
             c.recover(text("recovery_code"))
@@ -190,7 +475,8 @@ class AccountPanel:
             rows = [{"id": x["id"], "name": x.get("name", ""), "kind": x.get("kind", ""), "state": x.get("state", ""),
                      "fingerprint": x.get("fingerprint", ""), "last_seen": x.get("last_seen"),
                      "this": x["id"] == own} for x in c.devices()]
-            return {"devices": rows, "account_fingerprint": c.account_fingerprint()}
+            due = c.state == "approved" and bool(c.rotation_due())
+            return {"devices": rows, "account_fingerprint": c.account_fingerprint(), "rotate": due}
         if action == "passkeys":
             c = self._need()
             keys = c.passkeys()
@@ -203,12 +489,14 @@ class AccountPanel:
         if action == "approve":
             c = self._need()
             c.approve(text("device"), text("code"), text("fingerprint"))
-            return {}
+            return {"account_fingerprint": c.account_fingerprint()}
         if action == "revoke":
             c = self._need()
-            return {"recovery_code": c.revoke(text("device"), text("recovery_code"))}
+            return {"recovery_code": self._made(c.revoke(text("device"), text("recovery_code")))}
+        if action == "rotate":  # what a removal that stopped halfway still owes
+            return {"recovery_code": self._made(self._need().rotate(text("recovery_code")))}
         if action == "new_recovery":
-            return {"recovery_code": self._need().new_recovery_code()}
+            return {"recovery_code": self._made(self._need().new_recovery_code())}
         if action == "gateway":
             from alice.app import gatewaybridge
 
@@ -239,6 +527,7 @@ class AccountPanel:
             except Exception:  # noqa: BLE001 - signing out must work even when the server can't be reached
                 pass
             c.sign_out()
+            self._h.invite = None
             return {}
         raise cl.AccountClientError(_("Unknown action."))
 
@@ -258,6 +547,8 @@ class AccountPanel:
         elif action == "upload_stop":
             migration.stop(home, c.account)
         out: dict[str, Any] = {"state": migration.state(home, c.account)}
+        if out["state"] == "on":
+            out.update(migration.choices(home, c.account))
         if action == "upload" and d.get("preview") is True:
             from alice.sync import items
 
@@ -274,13 +565,16 @@ class AccountPanel:
         from alice.config import alice_home, read_env
         from alice.sync import items
         from alice.sync import logins as lg
+        from alice.sync.pc import hurry
 
         home = alice_home() / "sync"
         try:
             if action == "secret_where":
                 lg.set_where(home, str(d.get("name") or ""), "devices" if d.get("devices_only") is True else "cloud")
+                hurry()
             elif action == "secret_env":
                 lg.set_env(home, str(d.get("name") or ""), d.get("on") is True)
+                hurry()
         except ValueError as e:
             raise cl.AccountClientError(str(e)) from None
         c = self._need()

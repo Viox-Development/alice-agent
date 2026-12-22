@@ -81,11 +81,11 @@ def test_options_revert_when_the_save_fails_and_lazy_ones_move_focus_only():
 def test_search_reads_every_page_and_opens_a_result_at_its_line():
     kit = src("settings.js")
     assert "async function sxBuildIndex()" in kit and "for (const [tab, label] of SETTINGS_TABS)" in kit
-    assert "if (!SX_DRAW[tab]) continue;" in kit  # every page, Phone and devices too (#1154)
+    assert "if (!SX_DRAW[tab]) continue;" in kit  # every page, Cloud and phone too (#1154)
     acct = src("settings-connect.js")
     acct = acct[acct.index("SX_DRAW.account = async") :]
     # but the account asks its server nothing while the index is built: only its heading is found
-    assert acct.index("if (SX.indexing)") < acct.index("await sxAccount(page)")
+    assert acct.index("if (SX.indexing)") < acct.index("await sxAccountIn(page)")
     assert "async function sxOpenAt(tab, title)" in kit and 'classList.add("is-found")' in kit
     assert "pagesFound.has(b.dataset.tab)" in kit  # a page whose lines match stays in the list
     assert ".sx-found-i" in src("settings.css")
@@ -164,3 +164,30 @@ def test_phone_counts_rules_and_tasks_the_same_way():
     more = src("dm-more.js")
     assert '{ action: "quiet", on }' in more
     assert "(au.tasks || []).filter((x) => x.enabled !== false).length" in more
+
+
+# ------------------------------------------------------------------ the account's windows and the page after a sign-in
+
+
+def test_a_disabled_button_an_empty_box_and_two_fields_can_be_told_apart():
+    assert ".dialog .btn:disabled" in src("lumiere.css")
+    css = src("settings.css")
+    assert ".acct-tick input:not(:checked) { border-color: var(--at-text-2)" in css and ".acct-letin > .sx-field + .sx-field" in css
+
+
+def test_the_page_after_a_sign_in_uses_the_fonts_this_app_serves():
+    import re
+
+    from alice.app import server
+
+    fonts = re.findall(r'url\("/static/([^"]+)"\)', src("linked.css"))
+    assert "Geist.woff2" in fonts and any(f.startswith("SourceSerif4") for f in fonts)
+    for name in fonts:
+        assert (Path(server.__file__).parent / "static" / name).is_file()
+        assert f'"{name}": "font/woff2"' in (Path(server.__file__).parent / "server.py").read_text(encoding="utf-8")
+
+
+def test_the_sign_in_pages_small_links_are_large_enough_for_a_finger():
+    css = src("account-page.css")
+    assert "min-height: 44px" in css[css.index(".ap-foot a") :].split("}")[0]
+    assert "min-height: 44px" in css[css.index(".ap-link {") :].split("}")[0]

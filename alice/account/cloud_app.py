@@ -45,7 +45,7 @@ from typing import Any
 from urllib.parse import parse_qsl
 
 from alice import hosts
-from alice.account.api import Response
+from alice.account.api import Response, load_json
 
 PREFIX = "/v1/app/api/v1/"
 GET_OPS: dict[str, set[str]] = {"hello": set(), "sessions": set(), "state": {"sid"}, "history": {"sid", "brief"},
@@ -100,8 +100,8 @@ def _query(op: str, query: str) -> dict[str, str]:
 
 def _body(op: str, body: bytes) -> dict[str, Any]:
     try:
-        data = json.loads(body or b"{}")
-    except (ValueError, RecursionError):
+        data = load_json(body)
+    except ValueError:
         raise BadRequest("The body must be JSON.") from None
     if not isinstance(data, dict):
         raise BadRequest("The body must be a JSON object.")
@@ -231,6 +231,8 @@ def account_home(root: Path, account: str) -> Path:
     if account == hosts.LOCAL_ACCOUNT:
         raise ValueError("no cloud chats for the local account")
     home = hosts.account_home(account, root)
+    if hosts.is_closed(account, root):
+        raise OSError("the account is being emptied or was removed")
     if home.is_symlink() or not home.is_dir():
         raise OSError("no such account folder")
     return home

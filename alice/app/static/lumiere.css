@@ -440,3 +440,11 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
   .lu-face::after, .lu-word, .shimmer, .lu-tile svg, #menu, .dialog, #overlay, .lu-find-layer, .lu-find, #micBtn { animation: none !important; }
   #createTab.at-enter .pr-ask, .kasa.at-enter > * { animation: none; }
 }
+
+/* ================================================================== the cloud (cloud.js) */
+.dialog .btn:disabled, .dialog .btn:disabled:hover { background: var(--at-ghost-sel); color: var(--at-text-2); box-shadow: none; cursor: default; }
+.lu-cloud-state { flex: none; margin-inline-start: auto; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.lu-cloud-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px 8px; font-size: var(--at-fs-small); line-height: 1.4; color: var(--at-text-2); }
+.lu-cloud-line svg { flex: none; width: 16px; height: 16px; }
+.lu-cloud-line.is-warn svg { color: var(--at-yellow); }
+.lu-cloud-line .at-btn { flex: none; margin-inline-start: auto; }

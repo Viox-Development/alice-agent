@@ -83,7 +83,7 @@ class Events:
 
 def test_a_cloud_chat_from_the_desktop(desktop):
     page = desktop.page
-    assert page.get("/api/cloud/status").json() == {"ok": True, "signed_in": True}
+    assert page.get("/api/cloud/status").json() == {"ok": True, "signed_in": True, "state": "approved"}
     assert page.get("/api/cloud/sessions").json() == []
     made = page.post("/api/cloud/new", json={"detached": True}).json()
     sid = made["sid"]
@@ -142,7 +142,7 @@ def test_a_pc_without_an_account_has_no_cloud_chats(workdir, monkeypatch):
     srv = AppServer(state).start()
     try:
         page = httpx.Client(base_url=srv.url.split("/?")[0], headers={"X-Alice-Token": state.token}, timeout=10)
-        assert page.get("/api/cloud/status").json() == {"ok": True, "signed_in": False}
+        assert page.get("/api/cloud/status").json() == {"ok": True, "signed_in": False, "state": ""}
         assert page.get("/api/cloud/sessions").json() == []
         made = page.post("/api/cloud/new", json={})
         assert made.status_code == 409 and made.json()["code"] == "no_account"

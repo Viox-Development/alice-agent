@@ -165,7 +165,9 @@ class FakeCloud:
     The real one answers signed requests at <server>/v1/app/api/v1/<op>; the Android app signs and forwards them, so the
     page only sees <base>/api/v1/<op>. This serves that, in memory, with one chat, and a switch (GET /__down?on=1|0) that
     makes it answer 503 like a server that can't be reached, so the page's outbox has something to wait out.
-    GET /__stats says how many messages arrived, and how many times each client_message_id."""
+    GET /__stats says how many messages arrived, and how many times each client_message_id. The account server's own
+    sign-in page is here too (/account, alice/account/pages.py), and GET /__qr a real QR code for the pictures; what the
+    page asks (/v1/link/...) is answered by ui_shots.mjs, so no account is made and no mail is sent."""
 
     def __init__(self) -> None:
         import queue
@@ -190,14 +192,24 @@ class FakeCloud:
 
     def state(self) -> dict[str, Any]:
         return {"ok": True, "host": "cloud", "session": self.sid, "sid": self.sid, "busy": False, "running": [],
-                "pending": [], "model": "auto", "mode": "ask"}
+                "pending": [], "model": "auto", "mode": "ask", "model_ready": True}
 
     def start(self) -> str:
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from urllib.parse import parse_qs, urlparse
 
+        from types import SimpleNamespace
+
+        from alice import qr
+        from alice.account import pages
+
         cloud = self
+        # A plain grey square where the server's owner puts Google's own picture, which isn't ours to draw.
+        logo = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" rx="4" fill="#8a8a8a"/></svg>'
+        door = SimpleNamespace(links=SimpleNamespace(host=""), passkeys=None, settings=SimpleNamespace(
+            google=SimpleNamespace(logo=logo),
+            notice="A sample of the text the server's owner writes here.\n\nWhat is kept, and who can read it."))
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -226,6 +238,11 @@ class FakeCloud:
                 if u.path == "/__down":
                     cloud.down = parse_qs(u.query).get("on", ["0"])[0] == "1"
                     return self.reply(200, {"down": cloud.down})
+                if u.path == "/__qr":
+                    text = "alice://approve#a-sample-for-the-pictures-0123456789"
+                    return self.reply(200, {"svg": qr.svg(text), "modules": qr.modules(text)})
+                if pages.serve(self, door, ""):  # type: ignore[arg-type]
+                    return None
                 if u.path == "/__stats":
                     return self.reply(200, {"sent": cloud.sent})
                 op = u.path.removeprefix("/cloud/api/v1/")
@@ -305,6 +322,8 @@ class ShotsAccount:
     """The PC's account for the pictures: AccountClient.app and app_open (alice/app/cloud_chats.py) on the fake cloud,
     with no keys and no signing."""
 
+    state = "approved"
+
     def __init__(self, base: str) -> None:
         self.base = base
 
@@ -344,6 +363,8 @@ def main() -> None:
         mode = "auto"
         sent_samples(work)
     state = AppState(cfg, work, mode, provider_factory=factory)
+    # /account/linked?link=shots is the browser's way back from a sign-in that worked; any other link ran out
+    state.account.linked = lambda link, code: link == "shots"
     bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
     # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs), and

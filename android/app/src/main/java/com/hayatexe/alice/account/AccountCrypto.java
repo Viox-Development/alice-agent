@@ -363,6 +363,83 @@ public final class AccountCrypto {
         }
     }
 
+    /** Encrypt with a 32-byte symmetric key, bound to a context and to aad (crypto.encrypt). */
+    public static byte[] encrypt(byte[] key, byte[] plaintext, String ctx, byte[] aad) throws AccountError {
+        byte[] head = {VERSION}, nonce = random(NONCE_SIZE);
+        try {
+            return concat(head, nonce, gcm(Cipher.ENCRYPT_MODE, key32(key), nonce, framed(head, context(ctx), aad), plaintext));
+        } catch (GeneralSecurityException e) {
+            throw new AccountError("can't encrypt");
+        }
+    }
+
+    public static byte[] decrypt(byte[] key, byte[] data, String ctx, byte[] aad) throws AccountError {
+        if (data == null || data.length < 1 + NONCE_SIZE + 16 || data[0] != VERSION) throw new AccountError("can't decrypt");
+        try {
+            return gcm(Cipher.DECRYPT_MODE, key32(key), Arrays.copyOfRange(data, 1, 1 + NONCE_SIZE),
+                    framed(new byte[]{VERSION}, context(ctx), aad), Arrays.copyOfRange(data, 1 + NONCE_SIZE, data.length));
+        } catch (GeneralSecurityException e) {
+            throw new AccountError("can't decrypt");
+        }
+    }
+
+    static byte[] key32(byte[] key) throws AccountError {
+        if (key == null || key.length != 32) throw new AccountError("a key is 32 bytes");
+        return key;
+    }
+
+    /** HKDF-SHA256 without a salt, as crypto.py uses it for keys that are random already. */
+    static byte[] derive(byte[] key, byte[] info, int size) throws AccountError {
+        try {
+            return Hkdf.computeHkdf("HMACSHA256", key32(key), new byte[0], info, size);
+        } catch (GeneralSecurityException e) {
+            throw new AccountError("can't derive a key");
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------- recovery key
+    /** The recovery key as the user writes it down: 55 letters in fours, with a checksum (crypto.recovery_code). */
+    public static String recoveryCode(byte[] key) throws AccountError {
+        return grouped(base32(concat(key32(key), recoveryCheck(key))));
+    }
+
+    private static byte[] recoveryCheck(byte[] key) {
+        return Arrays.copyOf(sha256(concat(PREFIX, ascii("recovery"), key)), 2);
+    }
+
+    /** The key from a recovery code; spaces, dashes and case don't matter, 0/1/8 are read as O/I/B. */
+    public static byte[] parseRecoveryCode(String code) throws AccountError {
+        String text = (code == null ? "" : code).toUpperCase(Locale.ROOT).replaceAll("[ \\-\t\n]", "")
+                .replace('0', 'O').replace('1', 'I').replace('8', 'B');
+        if (!text.matches("[A-Z2-7]{55}")) throw new AccountError("That isn't a recovery code (check the letters).", 0, "recovery");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int bits = 0, value = 0;
+        for (int i = 0; i < text.length(); i++) {
+            value = ((value & 0xff) << 5) | B32.indexOf(text.charAt(i));
+            bits += 5;
+            if (bits >= 8) {
+                out.write(value >>> (bits - 8));
+                bits -= 8;
+            }
+        }
+        byte[] raw = out.toByteArray(), key = Arrays.copyOf(raw, 32);
+        if (!equal(Arrays.copyOfRange(raw, 32, 34), recoveryCheck(key))) {
+            throw new AccountError("That isn't a recovery code (check the letters).", 0, "recovery");
+        }
+        return key;
+    }
+
+    /** The key that wraps the vault keys for recovery (crypto.recovery_wrap_key). */
+    static byte[] recoveryWrapKey(byte[] recovery) throws AccountError {
+        return derive(recovery, framed(PREFIX, ascii("recovery-wrap")), 32);
+    }
+
+    /** Keys made from the recovery key: they only sign the log entry that adds a recovered device. */
+    static DeviceKeys recoverySigner(byte[] recovery) throws AccountError {
+        byte[] seed = derive(recovery, framed(PREFIX, ascii("recovery-sign")), 64);
+        return new DeviceKeys(Arrays.copyOf(seed, 32), Arrays.copyOfRange(seed, 32, 64));
+    }
+
     // ------------------------------------------------------------------------------------------ server requests
     static byte[] requestMessage(String method, String path, String stamp, String nonce, byte[] body) {
         String head = method.toUpperCase(Locale.ROOT) + "\n" + path + "\n" + stamp + "\n" + nonce + "\n" + body.length + "\n";
@@ -388,7 +465,17 @@ public final class AccountCrypto {
 
     /** A device's keys as the user compares them on two screens (client.fingerprint): 16 letters in fours. */
     public static String fingerprint(PublicKeys pub) {
-        byte[] d = Arrays.copyOf(sha256(concat(ascii("ALICE-account-v1 fingerprint\0"), pub.sign, pub.box)), 10);
+        return grouped(base32(Arrays.copyOf(sha256(concat(ascii("ALICE-account-v1 fingerprint\0"), pub.sign, pub.box)), 10)));
+    }
+
+    /** Whether two fingerprints say the same; spaces, dashes and case don't matter (client._same_fingerprint). */
+    static boolean sameFingerprint(String a, String b) {
+        return a != null && b != null && plain(a).equals(plain(b));
+    }
+
+    private static String plain(String s) { return s.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", ""); }
+
+    private static String base32(byte[] d) {
         StringBuilder out = new StringBuilder();
         int bits = 0, value = 0;
         for (byte b : d) {
@@ -399,10 +486,15 @@ public final class AccountCrypto {
                 bits -= 5;
             }
         }
+        if (bits > 0) out.append(B32.charAt((value << (5 - bits)) & 31));
+        return out.toString();
+    }
+
+    private static String grouped(String text) {
         StringBuilder grouped = new StringBuilder();
-        for (int i = 0; i < out.length(); i += 4) {
+        for (int i = 0; i < text.length(); i += 4) {
             if (i > 0) grouped.append('-');
-            grouped.append(out, i, i + 4);
+            grouped.append(text, i, Math.min(i + 4, text.length()));
         }
         return grouped.toString();
     }
@@ -414,17 +506,17 @@ public final class AccountCrypto {
         try {
             u = new URI(url == null ? "" : url.trim());
         } catch (Exception e) {
-            throw new AccountError(bad);
+            throw new AccountError(bad, 0, "bad_url");
         }
         String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
         String host = u.getHost();
         if (!(scheme.equals("https") || scheme.equals("http")) || host == null || host.isEmpty() || u.getRawQuery() != null
                 || u.getRawFragment() != null || u.getRawUserInfo() != null) {
-            throw new AccountError(bad);
+            throw new AccountError(bad, 0, "bad_url");
         }
         host = host.toLowerCase(Locale.ROOT);
         boolean local = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("[::1]") || host.equals("::1");
-        if (scheme.equals("http") && !local) throw new AccountError("The account server must use https.");
+        if (scheme.equals("http") && !local) throw new AccountError("The account server must use https.", 0, "bad_url");
         String path = u.getRawPath() == null ? "" : u.getRawPath().replaceAll("/+$", "");
         return scheme + "://" + u.getRawAuthority() + path;
     }

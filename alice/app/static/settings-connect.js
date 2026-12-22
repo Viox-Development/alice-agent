@@ -1,4 +1,4 @@
-/* Settings, the Connections pages: Services, Model keys and accounts, Phone and devices. Built with the kit in
+/* Settings, the Connections pages: Services, Model keys and accounts, Cloud and phone. Built with the kit in
    settings.js. cliproxySection is also used by the setup wizard (wizard.js), so it stays a global that draws into any box. */
 
 /* ================================================================== Services */
@@ -559,44 +559,19 @@ function chatgptSection(pane) {
   return box;
 }
 
-/* ================================================================== Phone and devices */
-/* The phone on the same Wi-Fi (the phone bridge, its QR code and key) and this PC's ALICE account: sign up or in to an
-   ALICE server, approve new devices with the code and fingerprint they show, remove one, and keep the recovery code. The
-   crypto runs in ALICE on this PC (alice/account/client.py); this page only asks for what a person has to type. The phone
-   was on Setup; both are how your other devices reach ALICE, so they are one page (#1154, item 36 of #1158). */
-function acctShowCode(title, text, code) {
-  // The recovery code is shown once, here: nothing else on the PC keeps it.
-  showDialog((d) => {
-    d.append(el("h2", "", title), el("p", "", text), el("pre", "sx-code is-big", code));
-    const row = el("div", "row");
-    const copy = el("button", "btn", _("Copy"));
-    copy.addEventListener("click", () => navigator.clipboard.writeText(code).then(() => toast(_("Copied"))));
-    const ok = el("button", "btn primary", _("I wrote it down"));
-    ok.addEventListener("click", closeDialog);
-    row.append(copy, ok);
-    d.appendChild(row);
-  });
-}
-async function acctAct(action, body) {
-  const r = await api("/api/account/action", Object.assign({ action: action }, body || {}));
-  if (r && r.recovery_code && !r.ok) {
-    acctShowCode(_("New recovery code"), _("Removing the device stopped halfway, but this new recovery code is already the only one that works. Write it down, then try again."), r.recovery_code);
-  } else if (!r || !r.ok) {
-    toast((r && r.error) || _("didn't work"));
-  }
-  return r || { ok: false };
-}
-const SX_ACCOUNT = { mode: "in" };
+/* ================================================================== Cloud and phone */
+/* ALICE in the cloud with this PC's account (settings-cloud.js), then the phone on the same Wi-Fi: the phone bridge, its
+   QR code and key. Both are how ALICE is reached away from this PC, so they are one page (#1154, item 36 of #1158). */
 SX_DRAW.account = async () => {
-  const page = sxPage(_("Phone and devices"), _("Your phone on the same Wi-Fi, and one ALICE account for this PC, your phone and ALICE in the cloud."));
+  const page = sxPage(_("Cloud and phone"), _("ALICE on a server that goes on while this PC is off, and ALICE on your phone."));
+  // the account asks its server for devices and codes: not while the search index is built off screen, and never from the phone
+  if (SX.indexing) sxSection(page, _("ALICE in the cloud"));
+  else if (!SX_PHONE) { await sxAccountIn(page); }  // settings-cloud.js, on the computer only; a slow server doesn't hold up the rest
   const phone = el("div");
   page.appendChild(phone);
   // On the phone the bridge is the line it talks through: turning it off or making a new key there would cut it off.
   if (SX_PHONE) sxSection(phone, _("Phone")).appendChild(sxLine(_("This phone"), _("Connected to the computer at {host}. The phone bridge and its key are changed on the PC.", { host: window.AliceBackend ? AliceBackend.host() : location.host }), null));
   else await sxPhoneBridge(phone);
-  // the account asks its server for devices and codes: not while the search index is built off screen
-  if (SX.indexing) { sxSection(page, _("ALICE account")); return page; }
-  await sxAccount(page);
   return page;
 };
 /* The phone bridge: on, then the QR code to scan, the address, the Android app's state and a new key. Redrawn in place
@@ -605,7 +580,7 @@ async function sxPhoneBridge(box) {
   const ph = ((await api("/api/setup")) || {}).phone || {};
   box.replaceChildren();
   const again = () => sxPhoneBridge(box);
-  const ps = sxSection(box, _("Phone"));
+  const ps = sxSection(box, _("Phone on the same Wi-Fi"));
   ps.appendChild(sxLine(_("ALICE on your phone"), _("Chat, voice typing, projects, computer control and approval notifications with the Android app. Works on the same Wi-Fi while the core runs."),
     sxSwitch(!!ph.enabled, (on) => sxSetup("phone_enable", { on }).then(sxDone(on ? _("phone bridge starting") : _("phone bridge turned off"))).then((ok) => { again(); return ok; }))));
   if (!ph.enabled) return;
@@ -638,203 +613,4 @@ async function sxPhoneBridge(box) {
   info.appendChild(sxActions(sxBtn(_("New key"), () => sxSetup("phone_new_token").then(sxDone(_("the old address no longer works"))).then(again))));
   q0.appendChild(info);
   ps.appendChild(q0);
-}
-/* The provider sign-ins and .env keys the account sync carries (alice/sync/logins.py): where each one is kept, and a
-   switch to keep a sign-in on devices only (out of the server's reach) or to send a key to ALICE in the cloud. The
-   secrets themselves never come to this page. */
-async function sxAccountSecrets(page) {
-  const r = await acctAct("secrets");
-  if (!r.ok) return;
-  const s = sxSection(page, _("Synced sign-ins and keys"), _("Provider sign-ins go to every device of this account. In the cloud vault ALICE in the cloud can use them too; on devices only, the server can't read them."));
-  if (!(r.logins || []).length) s.appendChild(sxEmpty(_("No provider sign-ins yet.")));
-  for (const x of r.logins || []) {
-    const where = x.where === "cloud" ? _("in the cloud vault") : x.where === "devices" ? _("on devices only") : _("on this PC, not synced yet");
-    const sub = x.provider + " · " + where + (x.moving_to ? " · " + _("moving") : "");
-    const devicesOnly = (x.moving_to || x.where) === "devices";
-    s.appendChild(sxLine(x.name, sub, x.where === "local" ? null : sxSwitch(devicesOnly, async (v) => {
-      const a = await acctAct("secret_where", { name: x.name, devices_only: v });
-      if (!a.ok) return false;
-      toast(v ? _("Moving it to devices only") : _("Moving it to the cloud vault"));
-    }, _("Devices only"))));
-  }
-  const env = r.env || [];
-  if (!env.length) return;
-  s.appendChild(sxDisclose(_("API keys for ALICE in the cloud"), (b) => {
-    b.appendChild(sxNote(_("Off by default. A key you turn on here goes to the cloud vault, for ALICE in the cloud; your other PCs keep their own keys.")));
-    for (const k of env) {
-      b.appendChild(sxLine(k.name, k.in_cloud ? _("in the cloud vault") : _("on this PC only"), sxSwitch(k.marked, async (v) => {
-        const a = await acctAct("secret_env", { name: k.name, on: v });
-        if (!a.ok) return false;
-      }, _("Send to the cloud"))));
-    }
-  }));
-}
-/* Bringing this PC's data into the account (alice/sync/migration.py, #1050 step 13): until the user says yes, only the
-   chat list goes up. The section lists what would go up (memory notes, sign-ins, the keys marked for the cloud) and what
-   stays (the chats themselves, plugins, hooks and MCP servers, unmarked keys), then Upload; once on, Stop. */
-function sxMB(bytes) { return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
-async function sxAccountUpload(page) {
-  const st = await acctAct("upload");
-  if (!st.ok) return;
-  const s = sxSection(page, _("This PC's data in the account"));
-  if (st.state === "on") {
-    s.appendChild(sxLine(_("Syncing"), _("This PC's memory notes and provider sign-ins go to the account, and ALICE in the cloud can use them. Its chats stay on this PC."),
-      sxBtn(_("Stop"), async () => {
-        if (!(await confirmDialog(_("Stop sending this PC's data?"), _("Nothing more goes up from this PC. What is already in the account stays there, and this PC keeps all its data."), _("Stop")))) return;
-        const r = await acctAct("upload_stop");
-        if (r.ok) sxRedraw();
-      }, "q")));
-    return;
-  }
-  s.appendChild(sxNote(st.state === "stopped" ? _("Stopped: nothing goes up from this PC. Upload again to go on.")
-    : _("Nothing has gone up yet. This is what Upload sends; everything stays on this PC too.")));
-  const r = await acctAct("upload", { preview: true });
-  if (!r.ok || !r.preview) return;
-  const p = r.preview, m = p.memory || {};
-  const up = sxSection(page, _("Goes up to the account"));
-  up.appendChild(m.on
-    ? sxItem(_("Memory notes"), _("{n} notes, {size}; {new} not in the account yet", { n: m.files, size: sxMB(m.bytes || 0), new: m.new }), [], { dot: "ok" })
-    : sxItem(_("Memory notes"), _("The memory is off on this PC, so no notes go up."), [], { dot: "off" }));
-  if (m.on && (m.names || []).length) up.appendChild(sxDisclose(_("The notes that go up"), (b) => b.appendChild(sxCode(m.names.join("\n") + (m.new > m.names.length ? "\n…" : "")))));
-  if ((p.logins || []).length) {
-    up.appendChild(sxItem(_("Provider sign-ins"), p.logins.map((x) => x.name + " · " + (x.where === "devices" ? _("devices only") : _("cloud vault"))).join(", "), [], { dot: "ok" }));
-  } else up.appendChild(sxItem(_("Provider sign-ins"), _("None on this PC."), [], { dot: "off" }));
-  up.appendChild(sxItem(_("API keys for ALICE in the cloud"), (p.keys || []).length ? p.keys.join(", ") : _("None marked. Keys go up only when you turn them on below."), [], { dot: (p.keys || []).length ? "ok" : "off" }));
-  const stays = sxSection(page, _("Stays on this PC only"));
-  stays.appendChild(sxItem(_("Your chats"), _("They stay PC chats. Your phone sees them while this PC is on."), [], { dot: "off" }));
-  stays.appendChild(sxItem(_("Plugins, hooks and MCP servers"), _("Never synced: they run programs."), [], { dot: "off" }));
-  if ((p.keys_left || []).length) stays.appendChild(sxItem(_("Other API keys"), p.keys_left.join(", "), [], { dot: "off" }));
-  if (m.too_large_count) stays.appendChild(sxItem(_("Notes too large to sync"), (m.too_large || []).join(", "), [], { dot: "warn" }));
-  stays.appendChild(sxActions(sxBtn(_("Upload"), async () => {
-    const a = await acctAct("upload_start");
-    if (!a.ok) return;
-    toast(_("Uploading in the background"));
-    sxRedraw();
-  }, "p")));
-}
-/* This PC's ALICE account, below the phone. */
-async function sxAccount(page) {
-  const d = (await api("/api/account")) || {};
-  sxSection(page, _("ALICE account"), _("One account for this PC, your phone and ALICE in the cloud. Secrets are encrypted on your devices; the server only stores what it can't read, except the cloud vault that cloud chats need."));
-  if (!d.ok) { page.appendChild(sxNote(d.error || _("didn't work"), "bad")); return; }
-  if (!d.signed_in) {
-    const s = sxSection(page, "");
-    const up = SX_ACCOUNT.mode === "up";
-    s.appendChild(sxOptions([["in", _("Sign in")], ["up", _("Create account")]], SX_ACCOUNT.mode, (v) => { SX_ACCOUNT.mode = v; sxRedraw(); }, _("Sign in or create an account")));
-    const url = sxField(_("Server address (https://...)"), d.url || "", { type: "url", mono: true });
-    const name = sxField(_("User name"), "");
-    const pw = sxField(_("Password"), "", { type: "password" });
-    pw.autocomplete = up ? "new-password" : "current-password";
-    const totp = sxField(_("6-digit code from your authenticator app"), "");
-    totp.inputMode = "numeric";
-    totp.autocomplete = "one-time-code";
-    s.append(sxLine(_("Server"), _("The ALICE server you run, or 127.0.0.1 for a test"), url, { stack: true }),
-      sxLine(_("User name"), "", name, { stack: true }),
-      sxLine(_("Password"), up ? _("At least 12 characters") : "", pw, { stack: true }));
-    if (up) {
-      const setup = el("div", "sx-totp");
-      s.append(sxLine(_("Second step"), _("A code from an app on your phone is asked at every sign-in"), sxBtn(_("Set up the authenticator"), async () => {
-        const r = await acctAct("totp", { url: url.value, name: name.value });
-        if (!r.ok) return;
-        setup.replaceChildren(sxText("p", "sx-hint", _("Scan this with an authenticator app (or type the key), then enter the code it shows.")));
-        if (r.qr) { const q = el("img", "sx-qr"); q.alt = _("QR code"); q.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(r.qr); setup.appendChild(q); }
-        setup.appendChild(sxCode(r.secret));
-      })), setup);
-    }
-    s.append(sxLine(_("Code"), "", totp, { stack: true }), sxActions(sxBtn(up ? _("Create account") : _("Sign in"), async () => {
-      const r = await acctAct(up ? "sign_up" : "sign_in", { url: url.value, name: name.value, password: pw.value, totp: totp.value });
-      if (!r.ok) return;
-      pw.value = "";
-      if (r.recovery_code) {
-        acctShowCode(_("Your recovery code"), _("If you lose every device, this code is the only way back into your vaults. Write it on paper and keep it somewhere safe. ALICE won't show it again."), r.recovery_code);
-      }
-      sxRedraw();
-    }, "p")));
-    return;
-  }
-  const me = sxSection(page, _("This PC"));
-  me.append(
-    sxLine(_("Server"), d.url, sxBtn(_("Sign out"), async () => {
-      if (await confirmDialog(_("Sign out?"), _("This PC keeps all its chats, memory and keys and works on its own again. It stays in the account's device list until you remove it from another device."), _("Sign out"))) {
-        await acctAct("sign_out");
-        sxRedraw();
-      }
-    }, "q")),
-    sxLine(d.name, _("fingerprint {fp}", { fp: d.fingerprint })));
-  if (d.state === "pending") {
-    const w = sxSection(page, _("Waiting for approval"), _("On a device that is already in the account, open Account, choose this PC and enter this code. Check that the fingerprint it shows is the same as here."));
-    const r = await acctAct("approval_code");
-    if (r.ok) w.appendChild(sxCode(r.code + "\n" + r.fingerprint));
-    const rc = sxField(_("Recovery code"), "", { mono: true });
-    w.append(
-      sxLine(_("Approved elsewhere?"), "", sxBtn(_("I approved it"), async () => {
-        const c = await acctAct("check");
-        if (c.ok && c.state === "pending") toast(_("Not approved yet"));
-        else sxRedraw();
-      }, "p")),
-      sxLine(_("No other device?"), _("The recovery code approves this PC instead"),
-        sxEntry(rc, sxBtn(_("Use the recovery code"), async () => { const c = await acctAct("recover", { recovery_code: rc.value }); if (c.ok) sxRedraw(); })), { stack: true }));
-    return;
-  }
-  const g = await acctAct("gateway");
-  if (g.ok) {
-    const s = sxSection(page, _("Your other devices"));
-    const sub = !g.enabled ? _("Off. When on, your approved devices reach this PC through the account server, end-to-end encrypted. Every request is logged here.")
-      : g.connected ? _("On, connected to the account server") : _("On, not connected yet");
-    s.appendChild(sxLine(_("Let my other devices use this PC"), sub, sxSwitch(g.enabled, async (v) => { await acctAct("gateway_set", { on: v }); sxRedraw(); })));
-    if ((g.recent || []).length) s.appendChild(sxDisclose(_("Recent requests"), (b) => b.appendChild(sxCode(g.recent.join("\n")))));
-  }
-  await sxAccountUpload(page);
-  const devs = sxSection(page, _("Devices"));
-  const r = await acctAct("devices");
-  if (r.account_fingerprint) devs.appendChild(sxLine(_("Account fingerprint"), r.account_fingerprint + " · " + _("the same on every device of this account")));
-  for (const x of r.devices || []) {
-    const odd = x.state === "unverified";
-    devs.appendChild(sxItem((x.name || x.kind) + (x.this ? _(" (this PC)") : ""),
-      (x.state === "pending" ? _("waiting for approval") : odd ? _("not in the signed device list: don't trust it") : x.kind) + " · " + x.fingerprint, [
-        x.state === "pending" && sxBtn(_("Approve"), () => showDialog((dd) => {
-          const code = sxField(_("Code shown on the new device"), "");
-          const fp = sxField(_("Fingerprint shown on the new device"), "", { mono: true });
-          dd.append(el("h2", "", _("Approve {name}?", { name: x.name || x.kind })),
-            el("p", "", _("Only approve a device you are holding. Type the code and the fingerprint it shows; ALICE checks the fingerprint against the device's keys.")), code, fp);
-          const b = el("div", "row"), no = el("button", "btn", _("Cancel")), yes = el("button", "btn accent", _("Approve"));
-          no.addEventListener("click", closeDialog);
-          yes.addEventListener("click", async () => {
-            const a = await acctAct("approve", { device: x.id, code: code.value, fingerprint: fp.value });
-            if (a.ok) { closeDialog(); toast(_("Approved")); sxRedraw(); }
-          });
-          b.append(no, yes);
-          dd.appendChild(b);
-        }), "p"),
-        !x.this && !odd && sxBtn(_("Remove"), async () => {
-          if (!(await confirmDialog(_("Remove {name}?", { name: x.name || x.kind }), _("It loses access at once, and the vaults move to new keys. That also gives you a new recovery code."), _("Remove")))) return;
-          const a = await acctAct("revoke", { device: x.id });
-          if (!a.ok) return;
-          if (a.recovery_code) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Write this one down."), a.recovery_code);
-          sxRedraw();
-        }, "d"),
-      ], { mono: false, dot: x.state === "pending" || odd ? "warn" : "ok" }));
-  }
-  await sxAccountSecrets(page);
-  const pk = await acctAct("passkeys");
-  if (pk.ok && pk.available) {
-    const ps = sxSection(page, _("Passkeys"), _("Sign in with your phone's or computer's screen lock instead of a password and a code. A new device still needs approval from one you already have."));
-    for (const k of pk.passkeys || []) {
-      const when = new Date(k.created * 1000).toLocaleDateString();
-      ps.appendChild(sxItem(_("Passkey {id}", { id: String(k.id).slice(0, 8) }),
-        _("added {date}", { date: when }) + (k.last_used ? " · " + _("last used {date}", { date: new Date(k.last_used * 1000).toLocaleDateString() }) : "") + (k.synced ? " · " + _("synced") : ""), [
-          sxBtn(_("Remove"), async () => {
-            if (!(await confirmDialog(_("Remove this passkey?"), _("It can't sign in any more. Your devices stay as they are."), _("Remove")))) return;
-            const a = await acctAct("remove_passkey", { id: k.id });
-            if (a.ok) sxRedraw();
-          }, "d"),
-        ], { mono: false, dot: "ok" }));
-    }
-    ps.appendChild(sxLine(_("Add a passkey"), _("Open this address in the browser on your phone or computer, sign in there and choose Add a passkey."), sxCode(pk.page)));
-  }
-  sxSection(page, _("Recovery")).appendChild(sxLine(_("Recovery code"), _("Lost it, or someone else saw it? Make a new one."), sxBtn(_("New recovery code"), async () => {
-    if (!(await confirmDialog(_("Make a new recovery code?"), _("The old code stops working at once."), _("Make a new one")))) return;
-    const a = await acctAct("new_recovery");
-    if (a.ok) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Write this one down."), a.recovery_code);
-  })));
 }

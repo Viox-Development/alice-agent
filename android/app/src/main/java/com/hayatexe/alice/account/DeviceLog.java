@@ -192,6 +192,37 @@ public final class DeviceLog {
         return new State(state.account, approved, revoked, recovery, state.seq + 1, head, isRoot ? head : state.root);
     }
 
+    /** The next entry after state, signed by signer (whose id, or RECOVERY, is by) and checked as the server and every
+     *  other device will (devicelog.make). keys: null for a removal. */
+    static JSONObject make(State state, AccountCrypto.DeviceKeys signer, String by, String action, String device,
+                           AccountCrypto.PublicKeys keys, String kind, long now) throws AccountError {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("v", AccountCrypto.VERSION);
+        entry.put("account", state.account);
+        entry.put("seq", state.seq);
+        entry.put("prev", state.head);
+        entry.put("action", action);
+        entry.put("device", device);
+        entry.put("keys", keys == null ? null : keys.toJson());
+        entry.put("kind", kind);
+        entry.put("by", by);
+        entry.put("time", now);
+        String text = canonical(entry);
+        JSONObject record = new JSONObject();
+        try {
+            record.put("e", text).put("s", AccountCrypto.b64(signer.sign(CONTEXT, AccountCrypto.utf8(text))));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        check(state, record);
+        return record;
+    }
+
+    /** A new account's first entry (devicelog.root). */
+    static JSONObject root(String account, AccountCrypto.DeviceKeys keys, String kind, long now) throws AccountError {
+        return make(new State(account), keys, keys.deviceId, "root", keys.deviceId, keys.publicKeys, kind, now);
+    }
+
     /** Check a whole log (devicelog.replay). pinned: [seq, head] from this device's last check, or null. */
     public static State replay(String account, JSONArray records, long pinnedSeq, String pinnedHead) throws AccountError {
         if (records == null || records.length() == 0) throw new AccountError("The account has no device log.");

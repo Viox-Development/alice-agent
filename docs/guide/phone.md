@@ -7,11 +7,11 @@ notifications. There is no iPhone app; the same page also opens in a phone's bro
 
 ## Connect it
 
-1. On the computer: Settings → Connections → **Phone and devices** → switch on **ALICE on your phone**. A QR code
+1. On the computer: Settings → Connections → **Cloud and phone** → switch on **ALICE on your phone**. A QR code
    appears.
 2. Download [`ALICE.apk`](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE.apk) on the
    phone and open it. Android asks once whether it may install apps from there.
-3. In the app, press **Scan the QR code**.
+3. In the app, press **Scan the square on my computer**.
 
 Phone and computer must be on the same Wi-Fi for this. The code holds the key to your ALICE, so don't show it to others.
 **New key** makes the old one useless.
@@ -40,12 +40,39 @@ The phone rings even when it is locked. Interrupt her by tapping the picture, an
 
 There are two ways to reach ALICE from outside your Wi-Fi.
 
-**An ALICE account.** Sign in with the same account on the computer (Settings → Connections → Phone and devices) and in
-the app. The phone then reaches the computer from anywhere, encrypted from end to end. It can also use **the cloud**, a
-second ALICE on the server that works while every computer is off. A cloud chat has files, code and the web, but not your
-computer. Your notes and sign-ins go to the server only after you press **Upload**, and you see beforehand what goes.
+**An ALICE account.** It also gives you **ALICE in the cloud**: a second ALICE on a server, who answers while every
+computer is off.
 
-A new device has to be approved on one you already use. Compare the fingerprint both of them show.
+1. On the computer, click **Cloud** in the sidebar and press **Continue with your account**. Your browser opens. Choose
+   Google, or type your mail address and then the code that comes to it. If you have no account yet, the page asks
+   once whether to open one. ALICE goes on by herself.
+2. Keep the recovery code she shows: save it as a file or write it down. If you lose every device, only this code opens
+   what is encrypted in the account.
+3. Pick which of your AI accounts or keys the cloud should work with, tick what ALICE remembers about you if she should
+   know it there too, and press **Begin**. The server can read what you pick, because it has to answer without your
+   computer. Nothing else it could read goes up.
+4. Your first cloud chat opens. A line over the text box says that it is in the cloud. It goes on with the computer off,
+   and it is on your phone too. **New cloud chat** starts another one.
+5. For the phone, press **Add my phone**. In the app choose **Scan the square on my computer**, then press **Add** on the
+   computer.
+
+One mail address is one account, whether you come with Google or with a code. A password or your fingerprint can be
+added later under **How you sign in**, and then opens the account you have.
+
+You can start on the phone as well: **Continue with your account**, without any computer. A model for the cloud comes from
+a computer, though, because that is where your AI accounts are.
+
+With the account the phone also reaches your computer itself from anywhere, encrypted from end to end: turn on **Use this
+PC from my other devices** on the same page. A cloud chat has files and the web, but not your computer, and commands only
+if whoever runs the server allows them for your account.
+
+To take something back, press **Choose again** on that page and untick it. Notes that went up before stay on the server
+until you tick **Delete the notes that are in the cloud** there. Your computer keeps its own.
+
+A new device always needs a yes from one you already use, so that whoever gets into your mail doesn't get into your
+chats. A new computer shows a square: on the phone open your account, press **Add a device** and scan it. If you typed
+the code instead, both screens show the account's fingerprint: check that it is the same. Without a device at hand, the recovery code lets it in. Without either, you
+can empty the account and start over after a week. **Delete the account** on the same page deletes everything in it.
 
 **Your own relay.** Without an account, a small program on your own free Cloudflare account can pass the messages on. You
 need Node.js:

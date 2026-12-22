@@ -73,7 +73,7 @@ Ctrl+, opens them. There are four groups:
 |---|---|
 | **ALICE** | General, Models, Voice, Permissions and safety, Computer control, KAIROS, Tools, Shortcuts |
 | **Automations** | Rules and tasks, Notifications |
-| **Connections** | Services, Model keys and accounts, Phone and devices |
+| **Connections** | Services, Model keys and accounts, Cloud and phone |
 | **System** | Health, Core, Usage, Activity |
 
 Language, theme and text size are on **General**. Something you delete can be brought back with **Undo** for a few

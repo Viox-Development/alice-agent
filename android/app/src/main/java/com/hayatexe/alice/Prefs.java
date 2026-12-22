@@ -11,6 +11,9 @@ import java.net.URL;
  *  address for reaching it from outside the home if there is one (https://alice-relay.….workers.dev), and the phone key. */
 final class Prefs {
     private static final String NAME = "alice";
+    /** The account server every ALICE uses unless its owner names another one: alice.account.client.DEFAULT_SERVER
+     *  (tests/test_account_panel.py keeps the two together). */
+    static final String DEFAULT_SERVER = "https://204-216-213-242.sslip.io";
 
     private Prefs() {}
 
@@ -71,18 +74,39 @@ final class Prefs {
     static double lastEventTs(Context c) { return Double.longBitsToDouble(sp(c).getLong("last_event", 0)); }
     static void setLastEventTs(Context c, double ts) { sp(c).edit().putLong("last_event", Double.doubleToLongBits(ts)).apply(); }
 
-    /** The address "alice phone" shows (http://ip:port/m?t=key[&r=relay]) or alice://connect?url=... */
-    static boolean saveFromUrl(Context c, String raw) {
-        if (raw == null) return false;
-        raw = raw.trim();
-        Uri u = Uri.parse(raw);
+    /** The address "alice phone" shows (http://ip:port/m?t=key[&r=relay]) or alice://connect?url=..., or null when raw is
+     *  neither. */
+    private static Uri pairing(String raw) {
+        if (raw == null) return null;
+        Uri u = Uri.parse(raw.trim());
+        if (u.isOpaque()) return null;
         if ("alice".equals(u.getScheme()) && u.getQueryParameter("url") != null) u = Uri.parse(u.getQueryParameter("url"));
-        String scheme = u.getScheme();
-        String host = u.getHost();
+        if (u.isOpaque() || u.getHost() == null || !("http".equals(u.getScheme()) || "https".equals(u.getScheme()))) return null;
         String t = u.getQueryParameter("t");
-        if (scheme == null || host == null || t == null || t.length() < 16) return false;
-        if (!scheme.equals("http") && !scheme.equals("https")) return false;
-        String base = scheme + "://" + host + (u.getPort() > 0 ? ":" + u.getPort() : "");
+        return t == null || t.length() < 16 ? null : u;
+    }
+
+    private static String address(Uri u) { return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : ""); }
+
+    /** The computer a pairing address names, for asking about it; "" when raw isn't one. */
+    static String hostOf(String raw) {
+        Uri u = pairing(raw);
+        return u == null ? "" : u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
+    }
+
+    /** raw names the computer and key the phone already uses. */
+    static boolean isPaired(Context c, String raw) {
+        Uri u = pairing(raw);
+        if (u == null || !address(u).equals(lan(c)) || !token(c).equals(u.getQueryParameter("t"))) return false;
+        String r = u.getQueryParameter("r");
+        return r == null || r.replaceAll("/+$", "").equals(relay(c));
+    }
+
+    /** Save a pairing address the user gave: scanned, pasted, or offered from outside and said yes to (SetupActivity). */
+    static boolean saveFromUrl(Context c, String raw) {
+        Uri u = pairing(raw);
+        if (u == null) return false;
+        String t = u.getQueryParameter("t"), base = address(u);
         String r = u.getQueryParameter("r");
         if (r != null && !r.startsWith("https://")) r = null;  // the relay only over an encrypted connection
         if (r != null) while (r.endsWith("/")) r = r.substring(0, r.length() - 1);

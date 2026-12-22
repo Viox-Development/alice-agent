@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import base64
+import dataclasses
 import json
 import os
 import socket
@@ -149,6 +150,7 @@ def app(tmp_path, monkeypatch):
     keys = {}
     device.forget_cache()
     account_api = serve.build(root, SimpleNamespace(name="fake", save=keys.__setitem__, load=keys.__getitem__))
+    account_api.settings = dataclasses.replace(account_api.settings, password_signup=True)
     server = api.make_server(account_api, port=0)
     http_thread = threading.Thread(target=server.serve_forever, daemon=True)
     http_thread.start()

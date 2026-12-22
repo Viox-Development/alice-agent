@@ -14,7 +14,8 @@ def test_the_two_factor_code_is_a_picture_not_injected_markup():
 
 
 def test_one_time_codes_are_shown_large_and_whole():
-    fn = CONNECT[CONNECT.index("function acctShowCode(") :]
+    cloud = (STATIC / "settings-cloud.js").read_text(encoding="utf-8")
+    fn = cloud[cloud.index("function acctShowCode(") :]
     fn = fn[: fn.index("\n}\n")]
     assert '"sx-code is-big"' in fn
 

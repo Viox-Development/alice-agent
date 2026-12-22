@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from alice import cloud
-from alice.account import cloud_app, serve
+from alice.account import cloud_app, settings
 from tests.test_account_api import Client, signup
 from tests.test_server_remove import FakeProc, _api_at
 from tests.test_account_api import fast_argon  # noqa: F401 (autouse fixture)
@@ -64,7 +64,7 @@ def test_an_account_that_runs_something_by_itself_keeps_its_core(tmp_path, what)
     home = cloud.add_account("busy", tmp_path)
     if what == "login":
         (home / "cliproxy" / "auths").mkdir(parents=True)
-        (home / "cliproxy" / "auths" / "codex-a@b.c.json").write_text("{}")
+        (home / "cliproxy" / "auths" / "codex-a@b.c.json").write_text(json.dumps({"type": "codex", "refresh_token": "r"}))
     elif what == "key":
         (home / ".env").write_text("# keys\nOPENAI_API_KEY=sk-1\n")
     elif what == "rules":
@@ -153,16 +153,18 @@ def test_a_request_waits_for_a_sleeping_core(tmp_path, monkeypatch):
 
 def test_the_server_can_cap_the_number_of_accounts(tmp_path, monkeypatch):
     monkeypatch.delenv("ALICE_SERVER_ROOT", raising=False)
-    assert serve.max_accounts(tmp_path) == 0  # sign-up is open and unlimited by default
+    assert settings.load(tmp_path).max_accounts == settings.DEFAULT_ACCOUNTS  # never without a limit by itself
     (tmp_path / "config.toml").write_text("[server]\nmax_accounts = 1\n")
-    assert serve.max_accounts(tmp_path) == 1
+    assert settings.load(tmp_path).max_accounts == 1
     server = _api_at(tmp_path)
     server.api.max_accounts = 1
     signup(server, Client(server), name="first")
     late = Client(server)
     late.address = "9.9.9.9"
     status, body = late.call("POST", "/v1/signup", {"name": "second", **late.device_fields()}, auth=False)
-    assert status == 403 and "new accounts" in body["error"]
+    assert status == 403 and body["code"] == "full"
     (tmp_path / "config.toml").write_text("[server]\nmax_accounts = 'x'\n")
-    assert serve.max_accounts(tmp_path) == 0
+    assert settings.load(tmp_path).max_accounts == settings.DEFAULT_ACCOUNTS
+    (tmp_path / "config.toml").write_text("[server\n")
+    assert not settings.load(tmp_path).signup  # a config that doesn't read takes nobody new
     server.store.close()

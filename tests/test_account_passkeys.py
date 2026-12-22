@@ -294,20 +294,19 @@ def test_the_user_handle_must_name_the_passkeys_account(owner):
     owner.finish(reply, 401)
 
 
-def test_failures_lock_the_account_like_a_wrong_password_and_addresses_are_limited(owner):
+def test_failures_never_lock_the_owner_out_and_addresses_are_limited(owner):
     auth = Authenticator()
     auth.enroll(owner)
-    for i in range(store.LOCK_AFTER):
+    for i in range(10):
         reply = auth.reply(owner.begin())
         response = reply["credential"]["response"]
         response["signature" if i % 2 else "userHandle"] = crypto.b64(b"incorrect")
         assert owner.finish(reply, 401) == {"error": passkeys.FAILED}
-    owner.finish(auth.reply(owner.begin()), 401)  # locked: even the right passkey waits
-    owner.server._clock.now += store.LOCK_MAX + 1
     owner.finish(auth.reply(owner.begin()))
+    owner.server._clock.now += store.ADDRESS_WINDOW + 1
     for _ in range(store.ADDRESS_LIMIT):
-        owner.finish({}, 401)  # failures from one address ...
-    owner.call(BASE + "/login/begin", owner.device(), 429)  # ... close the door on it
+        owner.finish({}, 401)  # failures from one address, someone else's behind the same router ...
+    owner.call(BASE + "/login/begin", owner.device())  # ... don't keep the others there from their passkeys
     for _ in range(passkeys.REQUESTS_PER_MINUTE):
         owner.call(BASE + "/login/begin", owner.device(), address="192.0.2.2")
     owner.call(BASE + "/login/begin", owner.device(), 429, address="192.0.2.2")  # and a flood from another is cut

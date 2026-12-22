@@ -48,6 +48,9 @@ final class AccountHome {
     private static final String PREFS = "alice_account";
     private static final String KEY_ALIAS = "alice-account-device-keys";
     private static final int GCM_TAG_BITS = 128;
+    /** One saved session per server, "session " + its address: signed out, it still holds the server's keys, the account's
+     *  device list and vault keys as this phone last saw them, so nobody can slip others in at the next sign-in. */
+    private static final String SESSION = "session ";
 
     private static AccountClient client;
     private static Tunnel tunnel;
@@ -67,13 +70,7 @@ final class AccountHome {
 
     /** Signed in, approved by the account and a PC chosen: the account is a way to the PC. */
     static boolean ready(Context c) {
-        if (server(c).isEmpty() || pc(c).isEmpty()) return false;
-        try {
-            AccountClient a = client(c);
-            return a.signedIn() && "approved".equals(a.state());
-        } catch (AccountError e) {
-            return false;
-        }
+        return !pc(c).isEmpty() && signedIn(c);
     }
 
     /** The account client for the saved server, made once. */
@@ -82,15 +79,27 @@ final class AccountHome {
         if (url.isEmpty()) throw new AccountError("No ALICE account on this phone.");
         if (client != null && client.url.equals(AccountCrypto.checkUrl(url))) return client;
         tunnel = null;
-        client = new AccountClient(url, keys(c), "phone", deviceName(), new PrefsStore(c), null);
+        url = AccountCrypto.checkUrl(url);
+        String old = sp(c).getString("session", "");  // from before each server had its own
+        if (!old.isEmpty()) {
+            SharedPreferences.Editor e = sp(c).edit().remove("session");
+            try {
+                e.putString(SESSION + new JSONObject(old).getString("url"), old);
+            } catch (JSONException ignored) {
+                // damaged: nothing to keep
+            }
+            e.apply();
+        }
+        client = new AccountClient(url, keys(c), "phone", deviceName(), new PrefsStore(c, url), null);
         return client;
     }
 
-    /** A new account client for a server being signed in to (Setup), with this phone's keys. Saved only on success. */
+    /** The account client for a server being signed in to, with this phone's keys. What the phone knows of another server
+     *  (its keys, the account's device list) stays kept with that one. */
     static synchronized AccountClient start(Context c, String url) throws AccountError {
         String checked = AccountCrypto.checkUrl(url);
         if (!checked.equals(server(c))) {
-            sp(c).edit().putString("server", checked).remove("pc").remove("session").apply();
+            sp(c).edit().putString("server", checked).remove("pc").apply();
             client = null;
             tunnel = null;
         }
@@ -101,6 +110,46 @@ final class AccountHome {
         sp(c).edit().putString("pc", id).apply();
         tunnel = null;
     }
+
+    /** Signed in and let in by the account, whatever the phone chats with. */
+    static boolean signedIn(Context c) {
+        if (server(c).isEmpty()) return false;
+        try {
+            AccountClient a = client(c);
+            return a.signedIn() && "approved".equals(a.state());
+        } catch (AccountError e) {
+            return false;
+        }
+    }
+
+    static String deviceId(Context c) throws IllegalStateException {
+        try {
+            return client(c).keys.deviceId;
+        } catch (AccountError e) {
+            throw new IllegalStateException(e.getMessage());
+        }
+    }
+
+    /** The sign-in under way in the browser, kept because Android may close the app meanwhile: its id, page and mode.
+     *  None of it signs anybody in: finishing needs the page's code and this phone's key. */
+    static String link(Context c) { return sp(c).getString("link", ""); }
+    static String linkUrl(Context c) { return sp(c).getString("link_url", ""); }
+    static String linkMode(Context c) { return sp(c).getString("link_mode", ""); }
+    static void setLink(Context c, String id, String url, String mode) {
+        if (id.isEmpty()) sp(c).edit().remove("link").remove("link_url").remove("link_mode").apply();
+        else sp(c).edit().putString("link", id).putString("link_url", url).putString("link_mode", mode).apply();
+    }
+
+    /** A recovery code was made and nobody said yet that they wrote it down. */
+    static boolean recoveryUnseen(Context c) { return sp(c).getBoolean("recovery_unseen", false); }
+    static void setRecoveryUnseen(Context c, boolean on) {
+        if (on) sp(c).edit().putBoolean("recovery_unseen", true).apply();
+        else sp(c).edit().remove("recovery_unseen").apply();
+    }
+
+    /** The user said "later" to adding a mail address to an account that has none: asked once, not every time. */
+    static boolean mailLater(Context c) { return sp(c).getBoolean("mail_later", false); }
+    static void setMailLater(Context c) { sp(c).edit().putBoolean("mail_later", true).apply(); }
 
     static void chooseCloud(Context c) { choosePc(c, CLOUD); }
 
@@ -116,7 +165,7 @@ final class AccountHome {
     }
 
     /** Sign out on the server and forget the account here, with the chats the phone kept (PhoneUi.forgetPageData).
-     *  The device keys stay: signing in again reuses them. */
+     *  The device keys stay, and what the phone knows of the server and the account (SESSION): signing in again reuses them. */
     static void signOut(Context c) {
         AccountClient a;
         synchronized (AccountHome.class) {
@@ -124,11 +173,20 @@ final class AccountHome {
         }
         if (a != null) a.signOut();
         synchronized (AccountHome.class) {
-            sp(c).edit().remove("server").remove("pc").remove("session").apply();
+            sp(c).edit().remove("server").remove("pc").remove("session").remove("link").remove("link_url").remove("link_mode")
+                    .remove("recovery_unseen").remove("mail_later").apply();
             client = null;
             tunnel = null;
         }
         PhoneUi.forgetPageData();
+    }
+
+    /** This phone was removed from the account, and its old keys never work again: make new ones. It signs in as a new
+     *  device, which another one has to let in. */
+    static synchronized void newKeys(Context c) {
+        sp(c).edit().remove("keys").apply();
+        client = null;
+        tunnel = null;
     }
 
     static String deviceName() {
@@ -141,12 +199,16 @@ final class AccountHome {
     /* ---------------------------------------------------------------- the session between runs */
     private static final class PrefsStore implements AccountClient.Store {
         private final Context c;
+        private final String name;
 
-        PrefsStore(Context c) { this.c = c.getApplicationContext(); }
+        PrefsStore(Context c, String url) {
+            this.c = c.getApplicationContext();
+            this.name = SESSION + url;
+        }
 
         @Override
         public JSONObject load() {
-            String s = sp(c).getString("session", "");
+            String s = sp(c).getString(name, "");
             if (s.isEmpty()) return null;
             try {
                 return new JSONObject(s);
@@ -158,7 +220,7 @@ final class AccountHome {
         @Override
         public void save(JSONObject session) {
             // The tokens in it are already sealed to this phone's own key (AccountClient).
-            sp(c).edit().putString("session", session.toString()).apply();
+            sp(c).edit().putString(name, session.toString()).apply();
         }
     }
 
@@ -172,7 +234,7 @@ final class AccountHome {
                 return AccountCrypto.DeviceKeys.fromBytes(raw);
             } catch (GeneralSecurityException | IllegalArgumentException | AccountError e) {
                 // Restored from another phone, or the Keystore key is gone: start over as a new device.
-                sp(c).edit().remove("keys").remove("session").remove("pc").apply();
+                sp(c).edit().remove("keys").remove("pc").apply();
             } finally {
                 if (raw != null) Arrays.fill(raw, (byte) 0);
             }

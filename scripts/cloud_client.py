@@ -2,7 +2,8 @@
 """A small test device for the ALICE account server's cloud chats (#1050): sign up or in, then list, open and write to
 cloud chats and read their event stream, exactly as the phone does (signed requests to /v1/app/api/v1/<op>).
 
-  python scripts/cloud_client.py --server https://alice.example.com --home ~/.alice-test/dev1 signup smoke-ab12cd
+  python scripts/cloud_client.py --server https://alice.example.com --home ~/.alice-test/dev1 signup smoke-ab12cd --invite CODE
+                                                      (CODE: `alice server invite` on that server)
   python scripts/cloud_client.py --server URL --home DIR signin               (a device that signed up before)
   python scripts/cloud_client.py --server URL --home DIR chat "merhaba"       (new chat, send, stream until the answer)
   python scripts/cloud_client.py --server URL --home DIR new | sessions | state [SID] | history [SID] | hello
@@ -68,10 +69,10 @@ class Device:
     def test_file(self) -> Path:
         return self.home / "test-account.json"
 
-    def signup(self, name: str, password: str) -> dict:
+    def signup(self, name: str, password: str, invite: str = "") -> dict:
         secret = passwords.new_totp_secret()
         code = passwords.totp_at(secret, int(time.time() // passwords.TOTP_STEP))
-        recovery = self.account.sign_up(name, password, secret, code)
+        recovery = self.account.sign_up(name, password, secret, code, invite)
         info = {"name": name, "password": password, "totp_secret": crypto.b64(secret), "recovery_code": recovery}
         fd = os.open(self.test_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -170,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--home", default=os.environ.get("CLOUD_CLIENT_HOME", ""), help="this device's own folder (keys, session)")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("signup", help="make a TEST account with this device")
+    s.add_argument("--invite", required=True, help="from `alice server invite` on the server")
     s.add_argument("name")
     s.add_argument("--password", default="")
     s = sub.add_parser("signin")
@@ -205,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--server and --home are required (or ALICE_SERVER_URL and CLOUD_CLIENT_HOME)")
     dev = Device(a.server, Path(a.home).expanduser())
     if a.cmd == "signup":
-        out(dev.signup(a.name, a.password or secrets.token_urlsafe(18)))
+        out(dev.signup(a.name, a.password or secrets.token_urlsafe(18), a.invite))
         return 0
     if a.cmd == "signin":
         out(dev.signin(a.name, a.password, a.totp_secret, a.code))

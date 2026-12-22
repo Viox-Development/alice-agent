@@ -3,12 +3,14 @@ word, and a way back.
 
 A PC that signs in to an ALICE account keeps everything it has and keeps working as before. Its chats stay PC chats.
 What the account sync would send (alice/sync/pc.py: the memory notes, the provider sign-ins and the .env keys the user
-marks for the cloud) goes up only after Settings → Connections → Phone and devices showed the list (preview) and the
+marks for the cloud) goes up only after Settings → Connections → Cloud and phone showed the list (preview) and the
 user chose Upload (start). Until then the sync only writes the PC's chat list, which the phone needs to see this PC's
 chats and which only the account's devices can read.
 
 Stop takes the word back: nothing more goes up (what is already in the account stays there until removed from it), the
-PC keeps all its data, and signing out (unpairing) leaves it a local install as before.
+PC keeps all its data, and signing out (unpairing) leaves it a local install as before. A sign-in or key the user takes
+back leaves the cloud vault with the next pass (logins.py). The notes are deleted there only when the user asks for it
+(forget_memory here, clear_memory on the server), since a pass that only sees them gone would delete them on other PCs.
 
 A PC whose memory sync already ran before this step (it synced under the old rule) counts as having said yes.
 
@@ -19,6 +21,7 @@ Another account (signed out and in elsewhere) asks again.
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -27,6 +30,7 @@ from alice.sync import items
 from alice.sync import memory as mem
 
 VERSION = 1
+FORGET = "mem.forget"  # in the cloud vault: the user wants the server's copy of the memory deleted
 SHOWN = 200  # memory files listed by name in the preview; the rest are counted
 
 
@@ -68,16 +72,82 @@ def _write(home: Path, data: dict[str, Any]) -> None:
     mem._write_atomic(_path(home), json.dumps({"v": VERSION, **data}).encode("utf-8"), private=True)
 
 
-def start(home: Path, account: str, now: float | None = None) -> None:
-    """The user's yes: the next sync pass sends the memory and the sign-ins."""
+def start(home: Path, account: str, now: float | None = None, memory: bool = True, new_logins: str = "cloud") -> None:
+    """The user's yes: the next sync pass sends the sign-ins and, with memory, the notes. new_logins: the vault for a
+    sign-in the user hasn't decided about ("devices": the server can't read it)."""
     if not account:
         raise ValueError("not signed in")
-    _write(home, {"account": account, "at": time.time() if now is None else now})
+    if new_logins not in ("cloud", "devices"):
+        raise ValueError("bad place")
+    _write(home, {"account": account, "at": time.time() if now is None else now, "memory": memory is True,
+                  "new_logins": new_logins})
+
+
+def choices(home: Path, account: str) -> dict[str, Any]:
+    """What the user's yes covers: {"memory": bool, "new_logins": vault}. A yes from before there was a choice covered
+    both, with new sign-ins in the cloud vault."""
+    data = _read(home) if approved(home, account) else {}
+    return {"memory": data.get("memory") is not False, "new_logins": "devices" if data.get("new_logins") == "devices"
+            else "cloud"}
 
 
 def stop(home: Path, account: str, now: float | None = None) -> None:
     """The user's stop: nothing more goes up from this PC to this account. Nothing is deleted anywhere."""
     _write(home, {"account": account, "at": time.time() if now is None else now, "stopped": True})
+
+
+def cloud_notes(listing: dict[str, int]) -> int:
+    """How many notes' contents the cloud vault holds. 0 once their deletion was asked for."""
+    return 0 if FORGET in listing else sum(1 for n in listing if n.startswith(mem.BLOB) and not items.is_part(n))
+
+
+def forget_memory(client: Any, home: Path, side: str) -> list[str]:
+    """Have the notes deleted that are in the cloud already. The server does it on its next pass (clear_memory), its own
+    copy included; this PC's notes stay. While another PC of the account still sends its notes they stay, and that PC's
+    device id is in the answer: taking the server's copy away under it would read there as deleted notes."""
+    io = items.ClientIO(client, "cloud")
+    listing = io.list()
+    own = mem.MANIFEST + side
+    names = [n for n in listing if n.startswith(mem.MANIFEST + "pc:") and not items.is_part(n) and n != own]
+    pcs = {i: k for i, (k, kind) in client.log_state().approved.items() if kind == "pc"}
+    others = {mem.signed_by_pc(n, client.account, v, pcs)
+              for n, v in items.read_json(io, names, listing, limit=mem.MAX_MANIFEST).items()}
+    items.remove(io, own, listing)
+    (home / "memory.json").unlink(missing_ok=True)  # sent again some day, this PC starts with a dry run and no bases
+    others -= {"", client.keys.device_id}
+    if not others:
+        items.write_json(io, FORGET, {"v": VERSION, "at": time.time()}, listing)
+    return sorted(others)
+
+
+def clear_memory(io: items.VaultIO, home: Path) -> int:
+    """The server's side of forget_memory, before its memory sync looks at an account: once the user asked for it, delete
+    the account's copy of the notes (accounts/<id>/kasa, what beyin itself put there left alone), what the sync kept of
+    replaced ones, and every memory item of the cloud vault. Returns how many files went. It can be run again after it
+    was cut off: the request goes last."""
+    listing = io.list()
+    if FORGET not in listing:
+        return 0
+    folder, gone = home / "kasa", 0
+    for path in sorted(folder.rglob("*"), reverse=True):
+        rel = path.relative_to(folder).as_posix()
+        if path.is_dir() and not path.is_symlink():
+            if not mem.skipped_dir(rel):
+                try:
+                    path.rmdir()
+                except OSError:
+                    pass  # something of beyin's is in it
+        elif not mem.skipped(rel):
+            path.unlink(missing_ok=True)
+            gone += 1
+    shutil.rmtree(home / "sync" / "memory-trash", ignore_errors=True)
+    for name in ("memory.json", "memory-dry-run.txt"):
+        (home / "sync" / name).unlink(missing_ok=True)
+    for name in listing:
+        if name.startswith("mem.") and name != FORGET and not items.is_part(name):
+            items.remove(io, name, listing)
+    items.remove(io, FORGET, listing)
+    return gone
 
 
 def state(home: Path, account: str) -> str:
@@ -95,9 +165,10 @@ def preview(client: Any, memory: mem.MemorySync | None, logins: dict[str, Any] |
     if memory is not None:
         mine, too_large = memory.scan()
         listing = items.ClientIO(client, "cloud").list()
+        in_cloud = cloud_notes(listing)
         have = {n[len(mem.BLOB):] for n in listing if n.startswith(mem.BLOB)}
         new = {rel: e for rel, e in mine.items() if e[0] not in have}
-        out["memory"] = {"on": True, "files": len(mine), "bytes": sum(e[1] for e in mine.values()),
+        out["memory"] = {"on": True, "in_cloud": in_cloud, "files": len(mine), "bytes": sum(e[1] for e in mine.values()),
                          "new": len(new), "new_bytes": sum(e[1] for e in new.values()),
                          "names": sorted(new)[:SHOWN], "too_large": sorted(too_large)[:SHOWN],
                          "too_large_count": len(too_large)}

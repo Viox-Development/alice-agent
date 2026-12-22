@@ -2,7 +2,9 @@
 
 Usage:
   alice server run [--scan SECONDS]   start one headless core per account and keep them running
-  alice server list                   accounts on this server
+  alice server list                   accounts on this server, their size and whether they may run commands
+  alice server tools <account> on|off   let an account's cloud chats run commands and code here, or not
+  alice server invite                 a code that opens one account without mail or Google sign-in
   alice server add <account>          make the folder of a new account (lower-case letters, digits, - and _)
   alice server remove <account> [--yes]   delete an account for good: its core, folder, rows and workspace
   alice server account <account> [--once]   run one account's core (the server starts this itself)
@@ -42,6 +44,12 @@ MAX_WAIT = 300.0  # restarts never wait longer than this
 HEALTHY = 120.0  # a core that stayed up this long counts as healthy again: the next wait is FIRST_WAIT
 SCAN = 10.0  # how often the account folders are looked at
 IDLE = 1800.0  # an account with nothing that runs by itself keeps its core this long after its last request (#1271)
+PENDING = "pending"  # in an accounts-removed or accounts-emptying marker: the folder and the workspace still have to go
+DONE = "done"  # in an accounts-emptying marker: they are gone, and the account may be used again once its rows are too
+EMPTY_WAIT = 20.0  # seconds the account API waits for that; an app waits 30 for an answer
+CLOSE_WAIT = 8.0  # ... and, before that, for a sync pass that is writing into the account's folder
+MAX_TURN = 3600.0  # a turn that says it is running for longer than this no longer keeps its core
+MAX_CORES = 60  # cores at once ([server] max_cores): an idle one takes about 60 MB
 WAKE_NAME = "wake"  # touched in the account folder by the account API on each cloud app request
 
 # The only variables a core inherits from the server. Keys, tokens and anything else the server was started with
@@ -138,19 +146,15 @@ def remove_account(account: str, root: Path | None = None,
     first the marker (hosts.removed_marker), so the supervisor and the sync leave the account alone; then its rows
     in the account database (its devices can't sign in or sync any more); then its core and that core's CLIProxyAPI
     are ended and waited for; then the folder goes, and last its cloud workspace."""
-    import shutil
-
     from alice.account import serve
     from alice.account import store as st
 
     if not account or account == hosts.LOCAL_ACCOUNT:
         raise ValueError(f"invalid account: {account!r}")
     root = root if root is not None else alice_home()
-    home = hosts.account_home(account, root)
     marker = hosts.removed_marker(account, root)
     marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     marker.touch()
-    left: list[str] = []
     db = serve.database(root)
     if db.exists():
         # The secret only matters for passwords and authenticators; deleting rows reads neither, so this needs no
@@ -160,11 +164,93 @@ def remove_account(account: str, root: Path | None = None,
             accounts.remove_account(account)
         finally:
             accounts.close()
+    left = _delete_data(account, root, remove_workspace)
+    marker.write_text("", encoding="utf-8")
+    return left
+
+
+def mark_removed(account: str, root: Path) -> None:
+    """An account was deleted from the app (alice/account/api.py): nothing may start its core or write into its folder
+    any more. `alice server run` ends the core and deletes the folder and the workspace (Supervisor.finish_removals);
+    the account API itself may not: it runs without the right to use the workspace helper."""
+    _close(account, hosts.removed_marker(account, root))
+
+
+def _close(account: str, marker: Path, must: bool = False) -> bool:
+    """Write PENDING into marker, whole or not at all, once no sync pass of this process is writing into the account's
+    folder any more; one that comes later sees the marker (hosts.is_closed). must: not while one still is."""
+    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    part = marker.parent.parent / f".{marker.parent.name}-{account}.part"
+    part.write_text(PENDING, encoding="utf-8")
+    lock = hosts.account_lock(account)
+    held = lock.acquire(timeout=CLOSE_WAIT)
+    if must and not held:
+        part.unlink(missing_ok=True)
+        return False
+    try:
+        os.replace(part, marker)
+        return True
+    finally:
+        if held:
+            lock.release()
+
+
+def empty_account(account: str, root: Path, wait: float = EMPTY_WAIT) -> bool:
+    """An account starts over (alice/account/api.py): have `alice server run` delete everything it keeps outside the
+    account database, as for a deleted account, and say whether that is done. Asked again, it goes on waiting. The
+    account stays closed until reopen_account()."""
+    marker = hosts.emptying_marker(account, root)
+    if not marker.exists() and not _close(account, marker, must=True):
+        return False
+    end = time.monotonic() + wait
+    while True:
+        try:
+            if marker.read_text(encoding="utf-8") == DONE:
+                return True
+        except OSError:
+            pass
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.2)
+
+
+def reopen_account(account: str, root: Path) -> None:
+    """After empty_account(), once the account's rows are gone too: a new, empty folder, and the account works again."""
+    if not hosts.is_removed(account, root):
+        add_account(account, root)
+    hosts.emptying_marker(account, root).unlink(missing_ok=True)
+
+
+def emptied_accounts(root: Path) -> list[str]:
+    """The accounts that empty_account() closed and whose data is gone."""
+    try:
+        return sorted(m.name for m in (root / "accounts-emptying").iterdir() if m.read_text(encoding="utf-8") == DONE)
+    except OSError:
+        return []
+
+
+def _has_workspaces() -> bool:
+    """Were cloud workspaces ever set up on this server? Without their helper no account has one."""
+    from alice import workspace
+
+    return sys.platform != "linux" or os.path.lexists(workspace.settings().workspace_helper)
+
+
+def _delete_data(account: str, root: Path, remove_workspace: Callable[[str], None] | None,
+                 forget: bool = True) -> list[str]:
+    """End the account's core and CLIProxyAPI, delete its folder, then its workspace. What couldn't be done. forget: the
+    account itself goes too, so whether it may run commands is forgotten with it."""
+    import shutil
+
+    left: list[str] = []
+    home = hosts.account_home(account, root)
     _end_pid(home / "core.pid", f"server account {account}", 30)
     _end_pid(home / "cliproxy" / "cliproxy.pid", str(home / "cliproxy" / "config.yaml"), 10)
     shutil.rmtree(home, ignore_errors=True)
     if home.exists():
         left.append(_("The folder {path} is still there.", path=home))
+    if forget:
+        hosts.limited_marker(account, root).unlink(missing_ok=True)
     try:
         if remove_workspace is None:
             from alice import workspace
@@ -172,6 +258,8 @@ def remove_account(account: str, root: Path | None = None,
             remove_workspace = workspace.remove
         remove_workspace(account)
     except Exception as e:  # noqa: BLE001 - the rest is done; the workspace can be removed by hand
+        if not _has_workspaces():
+            return left
         left.append(_("The workspace wasn't removed ({error}); as root: alice-ws remove {account}",
                       error=str(e)[:200], account=account))
     return left
@@ -183,6 +271,18 @@ def wake(home: Path) -> None:
         (home / WAKE_NAME).touch()
     except OSError:
         pass  # no folder: no such account here
+
+
+def folder_size(folder: Path) -> int:
+    """Bytes of the files under folder; links aren't followed."""
+    total = 0
+    for base, _dirs, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_size
+            except OSError:
+                pass  # gone meanwhile
+    return total
 
 
 def _lines(path: Path) -> bool:
@@ -217,17 +317,61 @@ def _standing(path: Path) -> bool:
         return True  # can't tell: keep the core
 
 
+def _login(path: Path) -> bool:
+    """Is this a login CLIProxyAPI can use, by its shape: a JSON object that names its provider and holds a token? An
+    empty or broken file answers nobody, so it is no reason to keep a core running."""
+    import json
+
+    try:
+        if path.stat().st_size > 1_000_000:
+            return False
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get("type"), str) and bool(data["type"]) and any(
+        isinstance(v, (str, dict)) and len(v) > 0 and ("token" in k or "key" in k or "cookie" in k) for k, v in data.items())
+
+
+def _keys(path: Path) -> bool:
+    """Does the .env give anything a value?"""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    return any(not line.lstrip().startswith("#") and line.partition("=")[0].strip().isidentifier()
+               and line.partition("=")[2].strip().strip("\"'") for line in lines)
+
+
+def running_turn(home: Path, now: float) -> bool:
+    """Is the account's core answering a message right now? Read from its own list of messages
+    (alice/account/cloud_chat.py)."""
+    import sqlite3
+
+    path = home / "cloud-chats.sqlite3"
+    if not path.exists():
+        return False
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+        try:
+            return db.execute("SELECT 1 FROM turns WHERE state IN ('queued', 'running') AND created > ? LIMIT 1",
+                              (now - MAX_TURN,)).fetchone() is not None
+        finally:
+            db.close()
+    except sqlite3.OperationalError as e:
+        return "locked" in str(e) or "busy" in str(e)  # it is writing: don't end it now
+
+
 def runs_by_itself(home: Path) -> bool:
     """Whether the account has anything its core does without being asked (#1271): a model to answer with (a
     subscription login or a key in .env), rules, scheduled or standing tasks, feeds or watched PRs. Such an account
     keeps its core all the time, as before; one with none of these loses nothing while its core sleeps, because
     nothing would run in it."""
     try:
-        if any(p.suffix == ".json" for p in (home / "cliproxy" / "auths").iterdir()):
+        if any(p.suffix == ".json" and _login(p) for p in (home / "cliproxy" / "auths").iterdir()):
             return True
     except OSError:
         pass  # no auth folder yet: no login
-    return (_lines(home / ".env") or _lines(home / "feeds.toml") or _json_items(home / "rules.json")
+    return (_keys(home / ".env") or _lines(home / "feeds.toml") or _json_items(home / "rules.json")
             or _json_items(home / "tasks.json") or _json_items(home / "prwatch.json")
             or _standing(home / "standing-tasks.db"))
 
@@ -246,18 +390,34 @@ def idle_seconds(root: Path) -> float:
     return max(0.0, minutes * 60)
 
 
+def max_cores(root: Path) -> int:
+    """[server] max_cores: how many accounts' cores run at once; the ones used last keep theirs."""
+    from alice.account import settings
+
+    try:
+        value = settings.table(root).get("max_cores", MAX_CORES)
+    except ValueError:
+        return MAX_CORES
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else MAX_CORES
+
+
 class Supervisor:
     """Keeps one core running for each account folder under root/accounts that needs one: an account with nothing
-    that runs by itself (runs_by_itself) gets its core on a request and loses it after `idle` seconds without one."""
+    that runs by itself (runs_by_itself) gets its core on a request and loses it after `idle` seconds without one. So does
+    an account that signed up by itself (hosts.is_limited): it can only chat, and what it uploads must not be able to
+    keep a process running. A core that is answering a message is never ended for being idle or one too many."""
 
     def __init__(self, root: Path, spawn: Callable[[str, Path], Proc] = spawn,
                  clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] | None = None,
-                 idle: float | None = None, wall: Callable[[], float] = time.time):
+                 idle: float | None = None, wall: Callable[[], float] = time.time, most: int | None = None):
         self.root = root
         self.spawn = spawn
         self.clock = clock
         self.wall = wall  # the wake file's time is a wall-clock time
         self.idle = idle_seconds(root) if idle is None else idle
+        self.most = max_cores(root) if most is None else most
+        self._looked = 0.0  # wall-clock time of the last sync()
+        self._removals: dict[str, float] = {}  # account: when deleting its data is tried again
         self.log = log or (lambda line: print(line, flush=True))
         self.cores: dict[str, _Core] = {}
         self.stop_event = threading.Event()
@@ -271,7 +431,66 @@ class Supervisor:
                 return True
         except OSError:
             pass  # no wake file: no request since the folder was made
-        return runs_by_itself(home)
+        return not hosts.is_limited(account, self.root) and runs_by_itself(home)
+
+    def _busy(self, account: str) -> bool:
+        core = self.cores.get(account)
+        return core is not None and core.proc is not None and core.proc.poll() is None \
+            and running_turn(hosts.account_home(account, self.root), self.wall())
+
+    def _last_used(self, account: str) -> float:
+        try:
+            return (hosts.account_home(account, self.root) / WAKE_NAME).stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def _chosen(self, wanted: set[str]) -> set[str]:
+        """The accounts that get a core now: those answering a message, then those that need one, at most self.most, the
+        last used first."""
+        busy = {a for a in wanted if self._busy(a)}
+        need = [a for a in wanted if a not in busy and self._needed(a)]
+        return busy | set(sorted(need, key=lambda a: (-self._last_used(a), a))[:max(0, self.most - len(busy))])
+
+    def finish_removals(self, remove_workspace: Callable[[str], None] | None = None) -> None:
+        """Delete what is left of accounts that were deleted from the app (mark_removed) or start over (empty_account).
+        A deleted account whose folder is back, because something was still writing into it, is deleted once more."""
+        now = self.clock()
+        for folder, done, why in (("accounts-removed", "", "deleted from the app"), ("accounts-emptying", DONE, "starting over")):
+            try:
+                markers = list((self.root / folder).iterdir())
+            except OSError:
+                continue
+            for marker in markers:
+                account = marker.name
+                try:
+                    if now < self._removals.get(account, 0):
+                        continue
+                    said = marker.read_text(encoding="utf-8")
+                    if said == DONE if done else (
+                            said != PENDING and not hosts.account_home(account, self.root).exists()):
+                        continue
+                    left = _delete_data(account, self.root, remove_workspace, forget=not done)
+                    if not left:
+                        marker.write_text(done, encoding="utf-8")
+                        self._removals.pop(account, None)
+                        self.log(f"[server] {account}: {why}, its data is gone")
+                        continue
+                except (OSError, ValueError) as e:
+                    left = [type(e).__name__]
+                # Someone waits for an account that starts over, so that is tried again sooner.
+                self._removals[account] = now + (FIRST_WAIT if done else MAX_WAIT)
+                self.log(f"[server] {account}: {why}, still left: {'; '.join(left)}")
+
+    def _someone_waits(self) -> bool:
+        """Is a person waiting: for a sleeping core that was asked something, or for an account that starts over to be
+        empty (empty_account)?"""
+        if any(c.proc is None and self.clock() >= c.next_try and self._last_used(a) > self._looked for a, c in self.cores.items()):
+            return True
+        try:
+            return any(m.read_text(encoding="utf-8") != DONE and self.clock() >= self._removals.get(m.name, 0)
+                       for m in (self.root / "accounts-emptying").iterdir())
+        except OSError:
+            return False
 
     def running(self) -> list[str]:
         return sorted(a for a, c in self.cores.items() if c.proc is not None and c.proc.poll() is None)
@@ -280,20 +499,24 @@ class Supervisor:
         """Start cores for new accounts, stop those whose folder is gone, restart the ones that died when their wait
         is over."""
         now = self.clock()
+        self._looked = self.wall()
         wanted = set(hosts.accounts(self.root))
         for account in sorted(set(self.cores) - wanted):
             self._end(account, self.cores.pop(account))
             self.log(f"[server] {account}: folder or account removed, core stopped")
+        self.finish_removals()
+        chosen = self._chosen(wanted)
         for account in sorted(wanted):
             core = self.cores.setdefault(account, _Core())
-            needed = self._needed(account)
+            needed = account in chosen
             if core.proc is not None:
                 code = core.proc.poll()
                 if code is None:
                     if not needed:
                         self._end(account, core)
                         core.fails = 0
-                        self.log(f"[server] {account}: idle with nothing to run, core stopped until a request")
+                        why = "too many cores at once" if len(chosen) >= self.most else "idle with nothing to run"
+                        self.log(f"[server] {account}: {why}, core stopped until a request")
                     continue
                 if now - core.started >= HEALTHY:
                     core.fails = 0
@@ -336,7 +559,10 @@ class Supervisor:
         try:
             while not self.stop_event.is_set():
                 self.sync()
-                self.stop_event.wait(scan)
+                end = self.clock() + scan
+                while not self.stop_event.wait(min(1.0, scan)) and self.clock() < end:
+                    if self._someone_waits():
+                        break
         finally:
             self.stop()
 
@@ -460,8 +686,32 @@ def server_cmd(argv: list[str]) -> int:
     if sub == "account" and len(argv) >= 2:
         return run_account(argv[1], once="--once" in argv[2:])
     if sub == "list":
-        for account in hosts.accounts():
-            print(account)
+        root = alice_home()
+        for account in hosts.accounts(root):
+            size = folder_size(hosts.account_home(account, root)) / 1e6
+            print(f"{account}  {size:.0f} MB  " + (_("chat only") if hosts.is_limited(account, root) else _("may run commands")))
+        return 0
+    if sub == "tools" and len(argv) == 3 and argv[2] in ("on", "off"):
+        try:
+            if argv[1] not in hosts.accounts():
+                raise ValueError(argv[1])
+            marker = hosts.limited_marker(argv[1])
+        except ValueError:
+            print(_("No such account; see: alice server list"), file=sys.stderr)
+            return 2
+        if argv[2] == "on":
+            marker.unlink(missing_ok=True)
+            print(_("{account} may run commands and code in its cloud chats", account=argv[1]))
+        else:
+            marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            marker.touch(mode=0o600)
+            print(_("{account} can chat in the cloud, without commands or code", account=argv[1]))
+        return 0
+    if sub == "invite" and len(argv) == 1:
+        from alice.account import serve
+
+        print(serve.invitation(alice_home()))
+        print(_("It opens one account, for 7 days. On the sign-in page: Sign in another way > I have an invitation."))
         return 0
     if sub == "remove" and len(argv) >= 2 and set(argv[2:]) <= {"--yes"}:
         account = argv[1]

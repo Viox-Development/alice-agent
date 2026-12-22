@@ -102,6 +102,8 @@ def _parse(state: State, record: Any) -> dict[str, Any]:
         raise LogError("Bad device log entry.") from None
     if not isinstance(entry, dict) or set(entry) != _FIELDS or _canonical(entry) != record["e"]:
         raise LogError("Bad device log entry.")
+    if type(entry["v"]) is not int or type(entry["seq"]) is not int:  # true and 1.0 equal 1 here, but not elsewhere
+        raise LogError("Bad device log entry.")
     if entry["v"] != VERSION or entry["account"] != state.account or entry["seq"] != state.seq \
             or entry["prev"] != state.head or entry["action"] not in ACTIONS:
         raise LogError("The device log entry doesn't follow the log.")

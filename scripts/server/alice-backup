@@ -2,22 +2,36 @@
 # alice-backup: the ALICE server's daily encrypted backup (#1280). Installed root-owned 0700 as
 # /usr/local/sbin/alice-backup by scripts/deploy_oracle.sh and run by alice-backup.timer (04:30).
 #
-#   alice-backup                 back up /var/lib/alice and the device key, check the archive, keep 7 days here
+#   alice-backup                 back up /var/lib/alice, check the archive, keep 7 days here
 #   alice-backup verify [FILE]   restore FILE (default: the newest backup) into a temp folder and check every database
+#   alice-backup unpack FILE DIR restore FILE into the new folder DIR, checked (docs/SERVER.md, Restore)
+#   alice-backup kit             print the recovery kit: the two keys a restore on another machine needs
+#   alice-backup load-kit FILE   put a kit's keys in place on a new machine
 #
-# A backup is one file /var/backups/alice/alice-YYYY-MM-DD.tar.zst.enc: a tar of /var/lib/alice (without caches) plus
-# device.key, compressed with zstd and encrypted with /etc/alice/backup.key (openssl, AES-256-CBC, PBKDF2).
+# A backup is one file /var/backups/alice/alice-YYYY-MM-DD.tar.zst.age (a second one on the same day gets the time in
+# its name, so it never replaces the first): a tar of /var/lib/alice without caches and the cores' logs, compressed with zstd and encrypted with age (X25519, ChaCha20-Poly1305; https://age-encryption.org) to the key in
+# /etc/alice/backup.identity. age authenticates what it encrypts: a file that was changed anywhere doesn't open.
+#
+# The server's device key (/etc/alice/device.key) seals the account server's own secrets inside /var/lib/alice. It is
+# not in the backups, so a backup never holds the key to what is in it. Without that key a restored server can't check a
+# password or open a cloud vault: keep the kit (both keys) somewhere off the server.
 #
 # SQLite: every *.db and *.sqlite3 file (accounts' core.db, cloud-chats.sqlite3, standing-tasks.db, the server's
 # accounts.sqlite3, ...) is copied with SQLite's online backup API, a consistent snapshot while the account cores
 # write, as the alice user so no -wal/-shm file of a live database ever becomes root's. Their -wal/-shm/-journal files
 # are left out of the tar: a restored database must not replay a WAL from another moment. A database that can't be
-# copied that way goes in as it is, with its side files (the old way), and the run ends with exit 1.
+# copied that way goes in as it is, with its side files (the old way), and the run ends with exit 3. Files people attach
+# to a chat (accounts/<id>/attachments/) are never taken for databases, whatever they are called.
 #
 # After writing, the backup is opened again like a restore would (decrypt, unpack into a temp folder) and every
 # database in it must pass PRAGMA integrity_check. A file that can't be unpacked is thrown away (the older backups
-# stay); a database that fails the check is reported and the run ends with exit 1, but the backup is kept, since one
+# stay); a database that fails the check is reported and the run ends with exit 3, but the backup is kept, since one
 # account's damaged database must not stop the backups of everyone else.
+#
+# The work happens in /var/backups/alice, which alice's services can't see (InaccessiblePaths): the copies in it are
+# readable for the user alice, as they have to be. One run at a time.
+#
+# Exit: 0 a good backup, 3 a backup was made but something in it is damaged, anything else no backup.
 #
 # Off-box copy (off unless configured): /etc/alice/backup.conf, root-owned, key=value lines:
 #   rclone_remote=NAME:PATH          copy each new backup there with rclone (e.g. OCI Object Storage, S3, SFTP)
@@ -45,8 +59,10 @@ else
   export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 fi
 export LC_ALL=C.UTF-8
+ONLY_WARN=3  # a backup was made, with something to look at
 CONF=$ETC/backup.conf
-KEY=$ETC/backup.key
+IDENTITY=$ETC/backup.identity  # age's secret key; its public half is read from it
+DEVICE_KEY=$ETC/device.key
 
 as_alice() {  # the server user owns the databases; root never opens them
   if [[ $TEST == 1 ]]; then "$@"; else runuser -u alice -- "$@"; fi
@@ -108,18 +124,30 @@ read_conf() {
 # ------------------------------------------------------------------------------------------------------- verify
 is_sqlite() { [[ $(head -c 15 -- "$1" 2>/dev/null) == "SQLite format 3" ]]; }
 
-# Unpack backup $1 into the empty folder $2 and check it as a restore would find it: 2 when it can't be unpacked or
-# misses the device key, 1 when a database fails PRAGMA integrity_check, 0 when all is well.
+# A new empty work folder in $BACKUPS: root's, passable (0711) so that alice reaches the parts that are its own. One run
+# at a time, so what a run that was cut off left behind can go.
+work_folder() {
+  if [[ ! -d $BACKUPS ]]; then mkdir -p -- "$BACKUPS"; fi
+  [[ $TEST == 1 ]] || { chown root:root "$BACKUPS"; chmod 0711 "$BACKUPS"; }
+  exec 9<"$BACKUPS"
+  flock -w 1800 9 || die "another run has been working for half an hour"
+  find "$BACKUPS" -maxdepth 1 -name '.work-*' -type d -exec rm -rf -- {} +
+  WORK=$(mktemp -d "$BACKUPS/.work-XXXXXXXX")
+  chmod 0711 "$WORK"
+  trap 'rm -rf -- "${WORK:?}"' EXIT
+}
+
+# Unpack backup $1 into the empty folder $2 and check it as a restore would find it: 2 when it can't be opened and
+# unpacked, 1 when a database fails PRAGMA integrity_check (run as alice: root never opens one), 0 when all is well.
 check_archive() {
   local file=$1 dir=$2 f
-  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$KEY" -in "$file" 2>/dev/null | zstd -q -d -c |
-    tar -C "$dir" -xf - 2>/dev/null || { echo "alice-backup: $file can't be decrypted and unpacked" >&2; return 2; }
-  [[ -s $dir/device.key ]] || { echo "alice-backup: $file has no device.key" >&2; return 2; }
+  age -d -i "$IDENTITY" "$file" 2>/dev/null | zstd -q -d -c | tar -C "$dir" --same-permissions -xf - 2>/dev/null ||
+    { echo "alice-backup: $file can't be decrypted and unpacked" >&2; return 2; }
   local -a dbs=()
   while IFS= read -r -d '' f; do
     if is_sqlite "$f"; then dbs+=("$f"); fi
-  done < <(find "$dir" -type f \( -name '*.db' -o -name '*.sqlite3' \) -print0)
-  if ((${#dbs[@]})) && ! python3 -I -c "$SQLITE_CHECK" "${dbs[@]}"; then
+  done < <(find "$dir" -path "$dir/accounts/*/attachments" -prune -o -type f \( -name '*.db' -o -name '*.sqlite3' \) -print0)
+  if ((${#dbs[@]})) && ! as_alice python3 -I -c "$SQLITE_CHECK" "${dbs[@]}"; then
     echo "alice-backup: $file: a database fails PRAGMA integrity_check" >&2
     return 1
   fi
@@ -127,34 +155,82 @@ check_archive() {
 }
 
 cmd_verify() {
-  local file=${1:-} tmp
+  local file=${1:-}
   if [[ -z $file ]]; then
-    file=$(find "$BACKUPS" -maxdepth 1 -name 'alice-*.tar.zst.enc' -type f -printf '%T@ %p\n' 2>/dev/null |
+    file=$(find "$BACKUPS" -maxdepth 1 -name 'alice-*.tar.zst.age' -type f -printf '%T@ %p\n' 2>/dev/null |
            sort -n | tail -1 | cut -d' ' -f2-)
     [[ -n $file ]] || die "no backup in $BACKUPS yet"
   fi
   [[ -f $file ]] || die "no such backup: $file"
+  need_identity
+  work_folder
+  mkdir "$WORK/check"
+  check_archive "$file" "$WORK/check"
+}
+
+cmd_unpack() {
+  local file=$1 dir=$2
+  [[ -f $file ]] || die "no such backup: $file"
+  [[ ! -e $dir ]] || die "$dir is there already: name a new folder"
+  mkdir -m 0700 -- "$dir"
+  check_archive "$file" "$dir"
+}
+
+# ------------------------------------------------------------------------------------------------- recovery kit
+KIT_HEAD='# ALICE server recovery kit'
+cmd_kit() {
+  need_identity
+  [[ $(stat -c %s "$DEVICE_KEY") == 32 ]] || die "$DEVICE_KEY is not 32 bytes"
+  echo "$KIT_HEAD, $(date +%F). Whoever has this file and a backup can read the server's data: keep it off the server."
+  grep '^AGE-SECRET-KEY-1' "$IDENTITY"
+  echo "DEVICE-KEY-$(base64 -w0 "$DEVICE_KEY")"
+  touch "$ETC/kit-shown"  # the deploy stops reminding
+}
+
+cmd_load_kit() {
+  local file=$1 text id key tmp
+  [[ -f $file ]] || die "no such file: $file"
+  # Windows PowerShell 5.1 saves "ssh ... > file" as UTF-16 with a byte order mark; the kit is plain ASCII, so what
+  # isn't printable ASCII goes.
+  text=$(LC_ALL=C tr -cd '\n\40-\176' <"$file")
+  [[ $text == "$KIT_HEAD"* ]] || die "$file is not a recovery kit"
+  id=$(grep '^AGE-SECRET-KEY-1' <<<"$text") || die "$file has no backup key"
+  key=$(sed -n 's/^DEVICE-KEY-//p' <<<"$text")
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064  # the folder is fixed now
   trap "rm -rf '$tmp'" EXIT
-  check_archive "$file" "$tmp"
+  printf '%s\n' "$id" >"$tmp/identity"
+  age-keygen -y "$tmp/identity" >/dev/null || die "$file: the backup key doesn't read"
+  base64 -d <<<"$key" >"$tmp/device.key" || die "$file: the device key doesn't read"
+  [[ $(stat -c %s "$tmp/device.key") == 32 ]] || die "$file: the device key doesn't read"
+  mkdir -p "$ETC"
+  # The keys a new deploy just made are set aside, never lost.
+  put_key "$tmp/identity" "$IDENTITY" root 0400
+  put_key "$tmp/device.key" "$DEVICE_KEY" alice 0400
+  echo "keys in place in $ETC"
 }
+put_key() {
+  local from=$1 to=$2 owner=$3 mode=$4
+  if [[ -e $to ]] && ! cmp -s "$from" "$to"; then mv -- "$to" "$to.before-kit-$(date +%F-%H%M%S)"; fi
+  if [[ $TEST == 1 ]]; then install -m "$mode" "$from" "$to"; else install -o "$owner" -g "$owner" -m "$mode" "$from" "$to"; fi
+}
+need_identity() { [[ -s $IDENTITY ]] || die "$IDENTITY missing (deploy_oracle.sh makes it, load-kit brings one back)"; }
 
 # ------------------------------------------------------------------------------------------------------- backup
 cmd_backup() {
   read_conf
-  [[ -s $KEY ]] || die "$KEY missing"
+  need_identity
   local day out tmp stage work n=0 rel f s rc=0
   day=${ALICE_BACKUP_DATE:-$(date +%F)}
   [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "bad date"
-  out=$BACKUPS/alice-$day.tar.zst.enc
-  tmp=$(mktemp -d)
-  # shellcheck disable=SC2064  # the folder is fixed now
-  trap "rm -rf '$tmp'" EXIT
+  work_folder
+  out=$BACKUPS/alice-$day.tar.zst.age
+  if [[ -e $out ]]; then out=$BACKUPS/alice-$day-$(date +%H%M%S).tar.zst.age; fi
+  tmp=$WORK
   stage=$tmp/stage work=$tmp/work
   mkdir -p "$stage" "$work" "$tmp/check"
   # The copies are written by alice into work/ (alice's, inside root's 0711 folder).
-  [[ $TEST == 1 ]] || { chmod 0711 "$tmp"; chown alice:alice "$work"; }
+  [[ $TEST == 1 ]] || chown alice:alice "$work"
 
   # Consistent copies of the databases, staged under their own paths. Exclusions are literal names (--no-wildcards):
   # a file name can't turn into a pattern.
@@ -171,39 +247,43 @@ cmd_backup() {
     else
       rm -f -- "$work/$n"
       echo "alice-backup: $rel couldn't be copied with SQLite's backup; it goes in as it is, with its WAL" >&2
-      rc=1
+      rc=$ONLY_WARN
     fi
-  done < <(find "$HOME_DIR" -name cache -prune -o -type f \( -name '*.db' -o -name '*.sqlite3' \) -print0)
+  done < <(find "$HOME_DIR" \( -name cache -o -path "$HOME_DIR/accounts/*/attachments" \) -prune -o -type f \( -name '*.db' -o -name '*.sqlite3' \) -print0)
 
-  tar -C "$HOME_DIR" --no-wildcards "${skip[@]}" --wildcards --exclude='*/cache' -cf "$tmp/data.tar" .
+  # Exit 1 of tar: a file changed or went away while it was read, which on a running server is ordinary.
+  tar -C "$HOME_DIR" --no-wildcards "${skip[@]}" --wildcards --exclude='*/cache' --exclude='*/core.log*' \
+    --exclude='*/cliproxy.log*' --warning=no-file-changed -cf "$tmp/data.tar" . || {
+    s=$?
+    ((s == 1)) || die "tar failed ($s): no new backup, the older ones are kept"
+  }
   if ((${#staged[@]})); then
     [[ $TEST == 1 ]] || chown -R alice:alice "$stage"
     printf '%s\0' "${staged[@]}" >"$tmp/staged"
     tar -C "$stage" -rf "$tmp/data.tar" --no-recursion --null -T "$tmp/staged"
   fi
-  cp "$ETC/device.key" "$tmp/device.key"
-  tar -C "$tmp" -rf "$tmp/data.tar" device.key
   zstd -q -19 -T0 "$tmp/data.tar" -o "$tmp/data.tar.zst"
-  openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$KEY" -in "$tmp/data.tar.zst" -out "$out.part"
+  age -e -r "$(age-keygen -y "$IDENTITY")" -o "$tmp/new.age" "$tmp/data.tar.zst"
   # The restore test, on the new file before it replaces anything.
   set +e
-  check_archive "$out.part" "$tmp/check" >/dev/null
+  check_archive "$tmp/new.age" "$tmp/check" >/dev/null
   s=$?
   set -e
   if ((s == 2)); then
-    rm -f -- "$out.part"
+    rm -f -- "$tmp/new.age"
     die "the new backup can't be restored; the older backups are kept"
   fi
-  ((s == 0)) || rc=1
-  mv -- "$out.part" "$out"
-  find "$BACKUPS" -maxdepth 1 -name 'alice-*.tar.zst.enc' -type f -mtime +$((KEEP_LOCAL_DAYS - 1)) -delete
+  ((s == 0)) || rc=$ONLY_WARN
+  mv -- "$tmp/new.age" "$out"
+  # .enc: from before backups were encrypted with age
+  find "$BACKUPS" -maxdepth 1 \( -name 'alice-*.tar.zst.age' -o -name 'alice-*.tar.zst.enc' \) -type f -mtime +$((KEEP_LOCAL_DAYS - 1)) -delete
   echo "backup: $out ($(du -h "$out" | cut -f1)), restore-checked"
 
   if [[ -n $rclone_remote ]]; then
     command -v rclone >/dev/null || die "rclone_remote is set in $CONF but rclone is not installed"
     rclone --config "$rclone_config" copy "$out" "$rclone_remote" || die "off-box copy to $rclone_remote failed"
     rclone --config "$rclone_config" delete "$rclone_remote" --min-age "${keep_days}d" \
-      --include 'alice-*.tar.zst.enc' || die "pruning old backups at $rclone_remote failed"
+      --include 'alice-*.tar.zst.{age,enc}' || die "pruning old backups at $rclone_remote failed"
     echo "off-box copy: $rclone_remote (kept $keep_days days)"
   fi
   return "$rc"
@@ -212,5 +292,8 @@ cmd_backup() {
 case ${1:-} in
   '') cmd_backup ;;
   verify) (($# <= 2)) || die "usage: alice-backup verify [FILE]"; cmd_verify "${2:-}" ;;
-  *) die "usage: alice-backup [verify [FILE]]" ;;
+  unpack) (($# == 3)) || die "usage: alice-backup unpack FILE DIR"; cmd_unpack "$2" "$3" ;;
+  kit) cmd_kit ;;
+  load-kit) (($# == 2)) || die "usage: alice-backup load-kit FILE"; cmd_load_kit "$2" ;;
+  *) die "usage: alice-backup [verify [FILE] | unpack FILE DIR | kit | load-kit FILE]" ;;
 esac

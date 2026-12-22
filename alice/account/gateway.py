@@ -24,6 +24,8 @@ POLL_MAX = 25.0  # seconds one poll may wait; under the usual 30 to 60 s proxy t
 ONLINE = 60.0
 MAX_QUEUED = 500  # envelopes waiting for one device
 MAX_QUEUED_BYTES = 16 * 1024 * 1024
+ACCOUNT_BYTES = 32 * 1024 * 1024  # for all devices of one account
+ALL_BYTES = 128 * 1024 * 1024  # for everyone: the queues are in memory
 BATCH = 100  # envelopes handed over per poll
 
 
@@ -65,7 +67,13 @@ class Gateway:
             now = self._clock()
             self._drop_old(key, now)
             q = self._queues.setdefault(key, deque())
-            if len(q) >= MAX_QUEUED or self._sizes.get(key, 0) + size > MAX_QUEUED_BYTES:
+            for other in [k for k in self._queues if k != key]:
+                self._drop_old(other, now)
+            mine = sum(n for (a, _d), n in self._sizes.items() if a == account)
+            if len(q) >= MAX_QUEUED or self._sizes.get(key, 0) + size > MAX_QUEUED_BYTES or mine + size > ACCOUNT_BYTES \
+                    or sum(self._sizes.values()) + size > ALL_BYTES:
+                if not q:
+                    del self._queues[key]
                 raise GatewayError("That device has too many messages waiting; try again later.")
             q.append((now + self._ttl, size, envelope))
             self._sizes[key] = self._sizes.get(key, 0) + size
