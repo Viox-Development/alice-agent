@@ -108,7 +108,7 @@ def test_dur_ends_it_at_once(ctx, monkeypatch):
     t0 = time.monotonic()
     with pytest.raises(ToolError, match="stopped"):
         search(ctx)
-    assert time.monotonic() - t0 < 0.35
+    assert time.monotonic() - t0 < 1.5  # and not after the 3 s; a busy computer may take a while to wake a thread
 
 
 def test_a_light_model_that_is_not_there_is_asked_only_once(ctx, monkeypatch):

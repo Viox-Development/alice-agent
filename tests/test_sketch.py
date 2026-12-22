@@ -532,9 +532,12 @@ def test_the_live_model_gets_it_and_its_picture():
     assert LiveSession.LONG_TOOLS["sketch"] > sketch.MAX_SECONDS and LiveSession.LONG_TOOLS["hands"] > hands.MAX_SECONDS
 
 
-def test_the_plan_is_ready_before_anybody_notices():
-    """Forty shapes on a large canvas."""
-    shapes = "".join(f'<circle cx="{20 + 40 * (i % 10)}" cy="{30 + 60 * (i // 10)}" r="28" fill="#{i * 5:02x}80c0" stroke="black"/>' for i in range(40))
-    began = time.process_time()
-    plan = penplan.make(svg.read(f'<svg viewBox="0 0 420 260">{shapes}</svg>'), 1600, 900, 3, WHITE, True, lambda c: c, lambda c: c)
-    assert len(plan.areas) >= 40 and time.process_time() - began < 6
+def test_the_plan_takes_no_more_time_for_each_shape_when_there_are_many():
+    """On a large canvas. The seconds are the computer's; what must not happen is that each shape is held against every other."""
+    def plan(n):
+        shapes = "".join(f'<circle cx="{20 + 40 * (i % 10)}" cy="{30 + 60 * (i // 10)}" r="28" fill="#{i * 5:02x}80c0" stroke="black"/>' for i in range(n))
+        began = time.process_time()
+        made = penplan.make(svg.read(f'<svg viewBox="0 0 420 260">{shapes}</svg>'), 1600, 900, 3, WHITE, True, lambda c: c, lambda c: c)
+        return len(made.areas), time.process_time() - began
+    (few, short), (many, long) = plan(10), plan(40)
+    assert few >= 10 and many >= 40 and long < 9 * short  # 4 times as many shapes take 3.4 times as long

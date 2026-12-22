@@ -331,6 +331,9 @@ def test_what_she_did_in_the_same_moment_as_the_picture_is_her_own_too(look, mon
 
 def test_the_picture_it_was_chosen_from_counts_and_not_the_newest(look):
     look.img = app((300, 230, "Save"), (300, 300, "Delete all"))
+    asked, begun = look.seen.asked_at, time.monotonic()
+    while time.monotonic() <= max(asked, begun):  # Windows' clock goes in steps of 16 ms: the same one would count as before
+        time.sleep(0.001)
     look.seen.picture(jpeg(look.img, 0.6))  # it went out while the answer was being made
     assert look.check().landing(300, 300) == stale.LOOKS
     look.seen.refused = None
