@@ -187,6 +187,121 @@ class Window:
         return [r for r in list(self.rows) if r["ev"] in evs]
 
 
+# A page as the web has them: cards with the browser's own drag and drop, a canvas, a slider, and keys.
+PAGE = """<!doctype html><meta charset=utf-8><title>Practice page</title>
+<style>*{margin:0;box-sizing:border-box;user-select:none;font:15px sans-serif}body{width:900px;height:560px;position:relative;overflow:hidden}
+.c,.b,canvas,input{position:absolute}.c{left:20px;width:220px;height:50px;background:#eee;border:1px solid #888;padding:14px}
+.b{left:300px;width:200px;height:250px;background:#cfe6ff}canvas{left:540px;top:20px;border:1px solid #888}input{left:540px;top:440px;width:320px}</style>
+<script>
+const tell = o => fetch('/ev', {method: 'POST', body: JSON.stringify(o)});
+addEventListener('mousemove', e => tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}), {once: true});
+addEventListener('keydown', e => tell({ev: 'key', key: e.key}));
+onload = () => {
+  for (let i = 0; i < 8; i++) {
+    const c = document.createElement('div'); c.className = 'c'; c.draggable = true; c.textContent = 'Mail ' + (i + 1);
+    c.style.top = 10 + 62 * i + 'px'; c.ondragstart = e => e.dataTransfer.setData('text', i); document.body.append(c);
+  }
+  for (let i = 0; i < 2; i++) {
+    const b = document.createElement('div'); b.className = 'b'; b.style.top = 10 + 270 * i + 'px'; b.textContent = 'Kutu ' + (i + 1);
+    b.ondragover = e => e.preventDefault(); b.ondrop = e => {e.preventDefault(); tell({ev: 'drop', card: +e.dataTransfer.getData('text'), box: i})};
+    document.body.append(b);
+  }
+  const v = document.createElement('canvas'); v.width = 320; v.height = 380; document.body.append(v);
+  const g = v.getContext('2d'); let on = null; g.lineWidth = 4;
+  v.onpointerdown = e => {v.setPointerCapture(e.pointerId); on = [[e.offsetX, e.offsetY]]};
+  v.onpointermove = e => {if (on) {const p = on.at(-1); g.beginPath(); g.moveTo(...p); g.lineTo(e.offsetX, e.offsetY); g.stroke(); on.push([e.offsetX, e.offsetY])}};
+  v.onpointerup = () => {tell({ev: 'line', points: on}); on = null};
+  const s = document.createElement('input'); s.type = 'range'; s.value = 0; s.onchange = () => tell({ev: 'slider', value: +s.value}); document.body.append(s);
+  tell({ev: 'up'});
+};
+</script>"""
+
+
+def page(check: Any, do: Any, screen: Any, out: Path) -> None:
+    """The same hands in a real browser."""
+    import os
+    import tempfile
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from alice.tools.computer import _pyautogui
+    from alice.tools.imaging import screen_capture
+
+    rows: list[dict[str, Any]] = []
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(PAGE.encode())
+
+        def do_POST(self) -> None:
+            rows.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_a: Any) -> None:
+            pass
+
+    def got(ev: str, n: int = 1, wait: float = 5) -> list[dict[str, Any]]:
+        end = time.monotonic() + wait
+        while len(found := [r for r in rows if r["ev"] == ev]) < n and time.monotonic() < end:
+            time.sleep(0.05)
+        return found
+
+    places = [Path(os.environ.get(v, "C:/"), *p) for v in ("ProgramFiles", "ProgramFiles(x86)")
+              for p in (("Google", "Chrome", "Application", "chrome.exe"), ("Microsoft", "Edge", "Application", "msedge.exe"))]
+    exe = next((p for p in places if p.exists()), None)
+    if exe is None:
+        return check("a real browser", False, "no Chrome or Edge here")
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{site.server_port}/", f"--user-data-dir={tempfile.mkdtemp()}", "--no-first-run",
+                          "--no-default-browser-check", "--window-position=40,30", "--window-size=930,620"])
+    try:
+        if not got("up", wait=40):
+            return check("a real browser", False, "the page did not open")
+        time.sleep(2)
+        for _try in range(5):
+            _pyautogui().moveTo(400 + _try * 5, 300)
+            if got("at", wait=1):
+                break
+        where = got("at", wait=1)
+        if not where:
+            return check("a real browser", False, "the page does not see the mouse")
+        left, top, k = where[0]["x"], where[0]["y"], where[0]["k"]
+
+        def at(x: float, y: float) -> list[float]:
+            return [((top + y) * k - screen.top) / screen.height * 1000, ((left + x) * k - screen.left) / screen.width * 1000]
+
+        want = [0, 1, 1, 0, 1, 0, 0, 1]
+        took, text, _ = do([{"do": "drag", "points": [at(130, 35 + 62 * i), at(400, 135 + 270 * b)], "seconds": 0.2} for i, b in enumerate(want)])
+        drops = [(r["card"], r["box"]) for r in got("drop", 8, 2)]
+        check("browser: eight cards", drops == list(enumerate(want)), f"{len(drops)} of 8 in {took:.1f} s: {drops} | {text[:140]}")
+
+        ring = [at(700 + 110 * math.cos(2 * math.pi * i / 12), 200 + 120 * math.sin(2 * math.pi * i / 12)) for i in range(13)]
+        took, text, _ = do([{"do": "drag", "points": ring, "curve": True, "seconds": 1}])
+        line = (got("line", wait=2) or [{"points": [[0, 0]]}])[0]["points"]
+        far = max(abs(math.hypot((x - 160) / 110, (y - 180) / 120) - 1) for x, y in line)
+        check("browser: a ring on a canvas", len(line) > 30 and far < 0.06, f"{len(line)} points in {took:.1f} s, at most {far:.1%} off | {text[:100]}")
+
+        took, text, _ = do([{"do": "drag", "points": [at(549, 448), at(700, 448)], "seconds": 0.4}])
+        value = [r["value"] for r in got("slider", wait=2)]
+        check("browser: a slider to its middle", bool(value) and 45 <= value[-1] <= 55, f"{value} | {text[:100]}")
+
+        rows.clear()
+        took, text, _ = do([{"do": "key", "keys": "down left down right", "times": 10}])
+        keys = [r["key"] for r in got("key", 40, 2)]
+        check("browser: keys", keys == ["ArrowDown", "ArrowLeft", "ArrowDown", "ArrowRight"] * 10, f"{len(keys)} in {took:.1f} s | {text[:100]}")
+        with screen_capture() as sct:
+            from PIL import Image
+
+            raw = sct.grab({"left": screen.left, "top": screen.top, "width": screen.width, "height": screen.height})
+            Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX").save(out / "browser.png")
+    finally:
+        p.kill()
+        site.shutdown()
+
+
 # Two real buttons, whose names Windows tells: one that sends and one that doesn't.
 FORM = """
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -432,6 +547,8 @@ def main(out: Path) -> int:
         buttons(check, do, screen)
     win.p.stdin.write("quit\n")  # type: ignore[union-attr]
     win.p.stdin.flush()  # type: ignore[union-attr]
+    if sys.platform == "win32":
+        page(check, do, screen, out)
     print("\nfailed: " + ", ".join(bad) if bad else "\nall of it works on this desktop")
     return 1 if bad else 0
 
