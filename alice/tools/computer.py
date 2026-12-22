@@ -264,10 +264,10 @@ def to_real(ctx: ToolContext, x: float, y: float) -> tuple[int, int]:
 PASTE_OVER = 40  # characters: longer or multi-line text is pasted from the clipboard, not typed key by key
 
 
-def send_unicode(text: str) -> bool:
+def send_unicode(text: str, pace: float = 0.01) -> bool:
     """Windows: send the characters as Unicode rather than key codes (SendInput, KEYEVENTF_UNICODE). Independent of
     the keyboard layout: pyautogui pressed keys by the US layout, so on a Turkish Q keyboard typing '1234*5678='
-    lost the '*'. Returns False outside Windows (the caller types another way)."""
+    lost the '*'. Returns False outside Windows (the caller types another way). `pace`: seconds after each character."""
     if sys.platform != "win32":
         return False
     import ctypes
@@ -292,7 +292,7 @@ def send_unicode(text: str) -> bool:
             events[n].type = 1  # INPUT_KEYBOARD
             events[n].ki = KEYBDINPUT(0, unit, flags, 0, 0)
         ctypes.windll.user32.SendInput(2, ctypes.byref(events), ctypes.sizeof(INPUT))
-        time.sleep(0.01)
+        time.sleep(pace)
     return True
 
 

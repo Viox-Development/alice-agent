@@ -23,7 +23,7 @@ from alice.tools.base import ToolResult
 from alice.voice import live_models, on_screen
 from alice.voice.audio import silence
 from alice.voice.lang import correction, foreign, junk
-from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_yes
+from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_goodbye, is_yes
 from alice.voice.lang import not_for_me
 from alice.voice.renew import Renewing
 from alice.voice.vocab import known_names
@@ -55,7 +55,7 @@ LIVE_GROUPS = {"desktop", "browser", "personal", "system", "automation"}
 # The memory vault's context sent after a spoken turn: bounded, so a long session does not flood the context.
 KASA_CONTEXT_CHARS = 4000
 # Detail on the Island while a tool runs: "Çalışıyorum · ..." (Working...)
-HUD_TOOLS = {"reflex": "ekranda", "computer_task": "ekranda", "computer": "ekranda", "ui_act": "ekranda",
+HUD_TOOLS = {"reflex": "ekranda", "hands": "ekranda", "computer_task": "ekranda", "computer": "ekranda", "ui_act": "ekranda",
              "browser": "tarayıcıda", "windows": "pencerelerde", "web_search": "arıyorum", "web_fetch": "okuyorum"}
 # live_screen = "auto": send a frame when the user talks about the screen ("şuna tıkla", "ekrandaki", "bu ne").
 SCREEN_WORDS = re.compile(
@@ -250,6 +250,12 @@ class LiveError(Exception):
 class ProxyDown(LiveError):
     """The local CLIProxyAPI that ChatGPT Realtime goes through isn't set up or doesn't answer (#1266): nothing was
     said or heard yet, so the conversation can still go to another backend."""
+
+
+class NoAnswer(LiveError):
+    """The conversation was open, but the first request got no answer and nothing was done for it: it can go another way."""
+
+    heard = True  # False: the service heard no words in it either
 
 
 def monitor_layout() -> str:
@@ -550,6 +556,7 @@ class CutIn:
     echo: Any = None  # alice/voice/echo.py, told what is played; the voice assistant sets it
     agent: Any
     hushed: bool
+    goodbye = False  # hushed with "teşekkürler" or "sana demedim": the talk ends, the work goes on
     _out: Any
 
     def _sound(self, out: Any) -> Any:
@@ -585,13 +592,15 @@ class CutIn:
         if callable(wait):
             wait(seconds)
 
-    def hush(self) -> None:
-        """"Dur": silent now, the work stops, and the conversation ends."""
+    def hush(self, words: str = "") -> None:
+        """"Dur": silent now, the work stops, and the conversation ends. With `words` that only end the talk
+        ("Tamam, teşekkürler") the work goes on."""
+        self.goodbye = bool(words) and (is_goodbye(words) or not_for_me(words))
         self.hushed = True
         out, stop = self._out, getattr(self.agent, "stop", None)
         if out is not None:
             out.clear()
-        if callable(stop):
+        if callable(stop) and not self.goodbye:
             stop()
 
 
@@ -606,6 +615,8 @@ class LiveSession(CutIn):
     _bg_lock = threading.Lock()  # for (test) objects built with __new__; __init__ sets its own lock
     # Calls that wait their turn, when the user has moved on (#1606). `_n` numbers them as they come.
     STOP_SETTLE = 0.35  # s after the last piece of "dur": "kes" may still become "kesinlikle"
+    STOP_LONGEST = 1.5  # s: ...and with somebody still heard, no longer than this
+    ROOM = 30.0  # s of talk in the room with nothing said or done by ALICE: it isn't for her
     _cancelled: frozenset[str] = frozenset()  # the service said they are no longer wanted
     _ran_ids: frozenset[str] = frozenset()
     _calls_in = 0
@@ -1036,8 +1047,8 @@ class LiveSession(CutIn):
         calls: queue.Queue[dict[str, Any] | None] = queue.Queue()
         done = threading.Event()
         state = {"active": time.monotonic(), "said": [], "heard": [], "mute": False, "framed": True, "cur": "",
-                 "pending": True, "wake_gate": bool(need_wake and first_audio), "held": [], "ended": ended}
-        self.hushed = False
+                 "pending": True, "words": bool(first_text or first_audio), "got": False, "ever": False, "did_at": time.monotonic(), "wake_gate": bool(need_wake and first_audio), "held": [], "ended": ended}
+        self.hushed = self.goodbye = False
         self._cancelled, self._ran_ids, self._calls_in, self._stopped_at = frozenset(), frozenset(), 0, 0
         self.log(f"live opened [{self.model}]")
         state["hud"], state["hud_detail"] = "listen", ""
@@ -1087,7 +1098,7 @@ class LiveSession(CutIn):
             if verdict is False and final:
                 self.log(f"live: Gemini did not hear 'Alice' ({''.join(state['heard'])[:120]!r}), not answered")
                 self._corrected("[gemini duymadı] " + "".join(state["heard"])[:120])
-                state["mute"] = True
+                state["mute"], state["pending"] = True, False
                 out.clear()
                 done.set()
                 return False
@@ -1099,6 +1110,10 @@ class LiveSession(CutIn):
                     out.put(p)
                 state["held"] = []
             return True
+
+        def got() -> None:  # an answer or a step: the last request was taken up
+            state["got"] = state["ever"] = True
+            state["did_at"] = time.monotonic()
 
         def reader() -> None:
             try:
@@ -1128,6 +1143,7 @@ class LiveSession(CutIn):
                                 if not state.get("recv"):
                                     state["play0"] = getattr(out, "played", 0)
                                 state["recv"] = state.get("recv", 0) + len(pcm)
+                                got()
                                 if state["wake_gate"]:
                                     state["held"].append(pcm)  # waits until the "Alice" transcript arrives
                                 else:
@@ -1147,11 +1163,15 @@ class LiveSession(CutIn):
                             self._heard_stop(state)
                             pipe.partial(t)  # prepares only (capture, matching); never acts
                             if ends_with_hush(state["cur"]) or not_for_me(state["cur"]):
-                                state["mute"] = True  # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): go quiet at once and close the session
-                                self.hush()
-                                self.log(f"live hushed: {state['cur'][-80:]}")
-                                done.set()
-                                break
+                                # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): quiet at once. The
+                                # session closes when nothing follows: "Dur" may become "Durum nedir", and "Teşekkürler"
+                                # "Teşekkürler, şimdi Spotify'ı aç".
+                                self._leave_soon(state, done)
+                                touch()
+                                continue
+                            if state.pop("leaving", None) is not None:
+                                self.wait_for_user(self.STOP_SETTLE)  # it went on: not a stop
+                            state["got"], state["words"] = False, True
                             state["asked"], state["spoke"], state["pending"] = time.monotonic(), False, True
                             self._new_turn()
                             self._turn["user"] = state["cur"]  # for the language gate and the target window check
@@ -1162,6 +1182,7 @@ class LiveSession(CutIn):
                         if (t := (sc.get("outputTranscription") or {}).get("text")):
                             state["said"].append(t)
                             state["answered"] = True
+                            got()
                             said = "".join(state["said"]).strip()
                             why = ("internal note" if looks_internal(said) else "junk output" if len(said) >= 3 and junk(said)
                                    else "wrong language" if len(said) >= 12 and foreign(said, getattr(self, "speech_lang", None)) else "")
@@ -1171,6 +1192,8 @@ class LiveSession(CutIn):
                                 self.log(f"live {why} muted: {said[-160:]}")
                         if sc.get("turnComplete") and not done.is_set() and not wake_ok(final=True, end=True):
                             break
+                        if sc.get("turnComplete") and self._leave(state, done):
+                            break  # the sentence is over, and it was "dur"
                         if sc.get("turnComplete"):
                             self._check_claim(ws, state)
                             if getattr(self.mind, "kasa", False):
@@ -1191,7 +1214,7 @@ class LiveSession(CutIn):
                             state["framed"] = False
                             state["recv"] = 0
                             if sc.get("turnComplete"):
-                                state["cur"], state["pending"] = "", False
+                                state["cur"], state["pending"], state["ever"] = "", False, True
                                 state["turn_done_at"] = time.monotonic()
                                 state["hud"], state["hud_detail"] = "listen", ""
                                 if not msg.get("toolCall") and calls.empty():
@@ -1202,19 +1225,23 @@ class LiveSession(CutIn):
                         if not wake_ok(final=True, end=True):
                             break
                         self.prepared = pipe.endpoint()
+                        got()
                         state["tooled"] = True  # the turn's Stop asks beyin whether the work needs a receipt
                         for fc in msg["toolCall"].get("functionCalls", []):
                             self._calls_in += 1
                             calls.put({**fc, "_n": self._calls_in})
                         touch()
                     if "goAway" in msg:
+                        state["lost"] = "the service closed the session"
                         break
             except Exception as e:  # noqa: BLE001 - the connection closed
                 if not done.is_set():
+                    state["lost"] = str(e) or type(e).__name__
                     self.log(f"live connection ended: {e}")
                     if LiveError(str(e)).limited:
                         self._limit(self.model, str(e))
             finally:
+                self._leave(state, done)
                 done.set()
                 calls.put(None)
 
@@ -1242,10 +1269,15 @@ class LiveSession(CutIn):
                     try:
                         ws.send(json.dumps({"realtimeInput": {"audio": {
                             "data": base64.b64encode(buf).decode(), "mimeType": "audio/pcm;rate=16000"}}}))
-                    except Exception:  # noqa: BLE001
+                    except Exception as e:  # noqa: BLE001
+                        state.setdefault("lost", str(e) or type(e).__name__)
                         done.set()
                         return
                     buf = b""
+
+        def working() -> bool:
+            """A step was made in this turn, and the model has the next word."""
+            return state.get("tool_done_at", -1e9) >= state.get("turn_done_at", -1e9)
 
         threading.Thread(target=reader, daemon=True, name="alice-live-in").start()
         try:
@@ -1278,6 +1310,9 @@ class LiveSession(CutIn):
             self._turn["user"] = first_text
             self._prepare_screen(first_text)
             while not done.is_set() and not stop.is_set() and not self.hushed:
+                if state.get("leaving") is not None:  # "dur" was just heard: nothing starts until that is settled
+                    time.sleep(0.02)
+                    continue
                 try:
                     fc = calls.get(timeout=0.3)
                 except queue.Empty:
@@ -1294,15 +1329,23 @@ class LiveSession(CutIn):
                 if state["hud"] == "speak" and not out.playing:
                     state["hud"], state["hud_detail"] = "listen", ""
                 hud()
+                now = time.monotonic()
+                on_step = now - state.get("tool_done_at", -1e9) < self.ANSWER_WAIT and working()
+                if out.playing or self._bg or on_step:
+                    state["did_at"] = now
+                elif self.gated and self.quiet_for() < 1 and now - state["did_at"] > self.ROOM:
+                    # A TV or people in the room kept the session open for good, with all they said going to the service.
+                    self.log(f"live: {self.ROOM:.0f} s of talk with nothing for ALICE in it, closing")
+                    state["pending"] = False
+                    break
                 if out.playing or self._bg:  # _bg: a running think (a background screen task does not keep the session open)
                     touch()
                 elif state["pending"] and time.monotonic() - state.get("asked", 0) < self.ANSWER_WAIT:
                     touch()  # the user spoke and an answer is expected: don't close while the model thinks
-                working = state.get("tool_done_at", -1e9) >= state.get("turn_done_at", -1e9)
-                if working and time.monotonic() - state.get("tool_done_at", -1e9) < self.ANSWER_WAIT:
+                if on_step:
                     touch()  # the tool result was sent and the model is thinking about the next step: don't close before the work is done
                 idle = self.idle
-                if self.single_turn and state.get("answered") and not state["pending"] and not working:
+                if self.single_turn and state.get("answered") and not state["pending"] and not working():
                     # selective mode: the answer is done, no follow-up conversation. After a tool result it doesn't
                     # close before the model's turn ends: "kurulumu yap" (do the install) stopped halfway after the
                     # first click (2026-11-02).
@@ -1336,6 +1379,53 @@ class LiveSession(CutIn):
             hud()
             self._hands_off()
             self.log("live closed")
+        if not stop.is_set():
+            self._unanswered(state)
+
+    def _unanswered(self, state: dict[str, Any]) -> None:
+        """The conversation is over and the last request got nothing: the connection dropped, or the model never answered.
+        It used to end like any other, and the user waited for an answer that nobody was working on."""
+        if self.hushed or not state["pending"] or state["got"] or not state["words"]:
+            return
+        why = state.get("lost") or f"no answer in {self.ANSWER_WAIT:.0f} s"
+        self.log(f"live: the last request got no answer: {why}")
+        if not state["ever"]:
+            lost = NoAnswer(why)
+            lost.heard = any(state["heard"])
+            raise lost
+        if state.get("lost") and callable(self.announce):  # silence alone may mean that it was said to somebody else
+            self.announce(_("The live connection dropped before I could answer. Say it again."))
+
+    def _leave_soon(self, state: dict[str, Any], done: threading.Event) -> None:
+        """"Dur", "sus", "teşekkürler" as the last words so far: quiet now, and out of the conversation when it stays so."""
+        cur = state["leaving"] = state["cur"]
+        self.wait_for_user(self.STOP_LONGEST + self.STOP_SETTLE)
+        until = time.monotonic() + self.STOP_LONGEST
+
+        def settled() -> None:
+            if state.get("leaving") != cur or done.is_set():
+                return
+            if self.gated and self.quiet_for() < self.STOP_SETTLE and time.monotonic() < until:
+                start(0.05)  # they are still speaking: the rest of the words is on its way
+                return
+            self._leave(state, done)
+
+        def start(seconds: float) -> None:
+            t = threading.Timer(seconds, settled)
+            t.daemon = True
+            t.start()
+
+        start(self.STOP_SETTLE)
+
+    def _leave(self, state: dict[str, Any], done: threading.Event) -> bool:
+        words = state.pop("leaving", None)
+        if words is None:
+            return False
+        state["mute"] = True
+        self.hush(words)
+        self.log(f"live hushed: {words[-80:]}")
+        done.set()
+        return True
 
     def _pipeline(self, state: dict[str, Any], hud: Callable[[], None]):
         """The overlapped preparation for this conversation (#1360). It only reads: the screen capture runs off the

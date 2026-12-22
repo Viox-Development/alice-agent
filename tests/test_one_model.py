@@ -752,7 +752,10 @@ def test_words_during_a_step_hold_the_next_input_and_new_ones_end_it():
 
 
 @pytest.mark.parametrize("text, yes", [("dur", True), ("Alice, dur!", True), ("tamam bırak", True), ("vazgeçtim artık", True), ("Stop it", True),
-                                       ("İptal", True), ("durdurulan videoyu aç", False), ("dur bir saniye, öbürü", False), ("", False)])
+                                       ("İptal", True), ("durdurulan videoyu aç", False), ("dur bir saniye, öbürü", False), ("", False),
+                                       ("Tamam, yeterli.", True), ("tamam yeter, durabilirsin", True), ("tamam bu yeterli", True),
+                                       ("artık durabilirsin", True), ("that's enough", True), ("yeterli mi", False),
+                                       ("yeterince hızlı değil", False), ("bu kadar", False)])
 def test_stop_words(text, yes):
     assert stop_words(text) is yes
 
@@ -1490,7 +1493,8 @@ def test_dur_into_the_open_microphone_stops_a_typed_job(app, monkeypatch, words,
     monkeypatch.setattr(chat.agent.tools["reflex"], "run", run)
     script = [tool_call("reflex", {"goal": "x", "target": "desktop"}), "Bitti."]
     provider.script = lambda model, messages, tools, **kw: script.pop(0) if tools and script else "Bitti."
-    monkeypatch.setattr("alice.modes.interject.LISTEN", 0.8)
+    if sent:  # the job goes on by itself, sooner than in life; "dur" has its real time, which a slow computer needs too
+        monkeypatch.setattr("alice.modes.interject.LISTEN", 0.8)
     s = st.live_voice._bar_session(open_mic=True)
     s.connect()
     monkeypatch.setattr(st.live_voice, "ear", NS(session=s, answered=lambda: None))
@@ -1954,3 +1958,102 @@ def test_hands_gets_the_pictures_it_watched_and_no_other_ones(app, monkeypatch):
     assert rows["l"]["parts"][0]["inlineData"]["data"] == close
     assert rows["h2"]["parts"][0]["inlineData"]["data"] == seen
     assert rows["h3"]["parts"][0]["inlineData"]["data"] not in (seen, close)  # the screen as it is now
+
+
+def test_the_request_after_dur_is_done_though_she_answered_the_dur():
+    """"Dur", she says "Tamam.", and the next request comes: its words went to that "Tamam." and its step was refused."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    took = []
+    s.on_step = took.append
+    s.enter()
+    ws.say(heard("dur"))
+    until(lambda: s._stopped > 0)
+    s.leave()
+    s.hear(LOUD)  # the end of that same "dur": she stops before the word is quite over
+    ws.say(says("Tamam."))
+    time.sleep(s.TAIL)
+    assert not took  # no request: nothing to answer
+    s.hear(LOUD)
+    ws.say(calls("hands", cid="next", steps=[]), heard("limon çiz"))  # the call may come before its words
+    until(lambda: took)
+    assert took[0].calls[0]["id"] == "next" and s.words_of(took[0]) == "limon çiz"
+    assert not ws.of("toolResponse")
+    s.close()
+
+
+def test_a_remark_after_a_finished_job_is_no_request():
+    """It began a turn of its own, which took the words of the next request."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    took = []
+    s.on_step = took.append
+    s.hear(LOUD)
+    s.enter()
+    time.sleep(0.02)
+    s.leave()
+    ws.say(says("Oldu."))
+    time.sleep(0.1)
+    assert not took
+    s.hear(LOUD)
+    ws.say(says("Merhaba!"), heard("merhaba"))  # an answer whose words come after it still is one
+    until(lambda: took)
+    assert took[0].text == "Merhaba!" and s.words_of(took[0]) == "merhaba"
+    s.close()
+
+
+@pytest.mark.parametrize("answer", ["step", "words"])
+def test_dur_is_heard_though_she_answers_at_once(answer):
+    """In a game her next step comes every third of a second. The one that came right after "dur" took the word with it."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    stops = []
+    s.on_stop = lambda: stops.append(1)
+    s.enter()
+    s._calls = {"a": ("c0", "hands")}  # a step runs
+    ws.say(heard("tamam dur"), calls("hands", cid="next", steps=[]) if answer == "step" else says("Tamam."))
+    until(lambda: stops)
+    time.sleep(0.5)
+    assert stops == [1] and s._steps.empty()
+    if answer == "step":
+        assert "said stop" in ws.of("toolResponse")[0]["functionResponses"][0]["response"]["result"]
+    s.close()
+
+
+def test_a_step_without_a_word_ends_the_turn(app, monkeypatch):
+    """"Then the step, no words": the empty answer after the last result left ALICE at work for 20 more seconds."""
+    st, provider = app
+
+    def on(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard("şuna bas, sonra ona"), calls("reflex", goal="x", target="desktop"))
+        elif "toolResponse" in m:
+            w.say({"serverContent": {"turnComplete": True}})
+
+    connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch)
+    got = talk(st)
+    t0 = time.monotonic()
+    st.send(got["text"], sid=chat.sid, first=got["first"])
+    idle(chat)
+    assert ran == ["x"] and time.monotonic() - t0 < 5
+
+
+def test_dur_right_after_a_step_she_took_by_herself_is_no_word_for_that_step():
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    stops = []
+    s.on_stop = lambda: stops.append(1)
+    s.enter()
+    ws.say(calls("hands", cid="a", steps=[]), heard("tamam "), heard("yeterli"))
+    until(lambda: stops)
+    s.close()
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    s.on_stop = lambda: stops.append(2)
+    s.enter()
+    ws.say(calls("hands", cid="a", steps=[]), heard("kes"), heard("inlikle"))  # "kes" may still become another word
+    time.sleep(0.6)
+    assert stops == [1]
+    s.close()

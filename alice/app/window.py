@@ -203,7 +203,9 @@ def allow_microphone(win: Any, page: Callable[[], str]) -> bool:
     """Windows: WebView2 asked "http://127.0.0.1:… wants to use your microphone" each time a window was opened, as its
     profile is a new one every time. The user already said yes by pressing the microphone in ALICE's own window, so ALICE
     answers for them: yes to `page()` (the address the window shows), no to every other address. Windows' own microphone
-    setting still counts. Nothing is saved in the browser."""
+    setting still counts. Nothing is saved in the browser. On a Mac: _allow_microphone_mac."""
+    if sys.platform == "darwin":
+        return _allow_microphone_mac(win, page)
     if sys.platform != "win32":
         return False
 
@@ -234,6 +236,48 @@ def allow_microphone(win: Any, page: Callable[[], str]) -> bool:
         log.warning("the window will ask for the microphone each time", exc_info=True)
         return False
     return True
+
+
+_mac_pages: dict[str, Callable[[], str]] = {}  # window -> the address it shows; one answer serves every window
+_MAC_ASKED = "webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"
+
+
+def _allow_microphone_mac(win: Any, page: Callable[[], str]) -> bool:
+    """macOS (12 and later): WebKit asks the window's delegate who may have the microphone, and pywebview's has no answer,
+    so "127.0.0.1 would like to use your microphone" came back at every opening (#1661). ALICE says yes for its own page
+    and leaves everything else, the camera included, to that question. The system's own microphone setting for ALICE
+    still counts. Called before the window opens: WebKit looks only once at what the delegate can answer."""
+    try:
+        import objc  # type: ignore[import-not-found]
+        from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
+
+        delegate = BrowserView.BrowserDelegate
+        if not _mac_pages:
+            if delegate.instancesRespondToSelector_(_MAC_ASKED):
+                return False  # a pywebview that has an answer of its own
+
+            def webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_(  # noqa: N802
+                    _self: Any, view: Any, origin: Any, _frame: Any, kind: int, decide: Any) -> None:
+                decide(_mac_decision(BrowserView.get_instance("webview", view), origin, kind))
+
+            objc.classAddMethods(
+                delegate, [webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_])
+        _mac_pages[win.uid] = page
+    except Exception:  # noqa: BLE001 - another pywebview or no WebKit: the system asks, as before
+        log.warning("the window will ask for the microphone each time", exc_info=True)
+        return False
+    return True
+
+
+def _mac_decision(shown: Any, origin: Any, kind: int) -> int:
+    ask, grant, microphone = 0, 1, 1  # WKPermissionDecision and WKMediaCaptureType
+    try:
+        page = _mac_pages.get(getattr(shown, "uid", ""))
+        asked = f"{origin.protocol()}://{origin.host()}:{origin.port()}"
+        return grant if kind == microphone and page is not None and microphone_answer(asked, page()) else ask
+    except Exception:  # noqa: BLE001 - WebKit ends the app when no decision is given
+        log.warning("the microphone question could not be answered", exc_info=True)
+        return ask
 
 
 class WindowPage:
