@@ -102,6 +102,42 @@ def test_the_live_bar_is_on_a_macbooks_screen(monkeypatch):
     assert quick.screen_size() == (1920, 1080)
 
 
+def test_esc_closes_the_area_picker_on_macos(monkeypatch):
+    """A borderless Tk window gets no keys there: the picker asks for the key itself (#1650)."""
+    import ctypes
+
+    class Key:
+        states = [False, False, True]
+
+        def __call__(self, source, code):
+            assert (source, code) == (0, 53)
+            return self.states.pop(0)
+
+    class Root:
+        def __init__(self):
+            self.later, self.closed = [], 0
+
+        def after(self, ms, fn):
+            self.later.append(fn)
+
+        def destroy(self):
+            self.closed += 1
+
+    monkeypatch.setattr(ctypes, "CDLL", lambda path: SimpleNamespace(CGEventSourceKeyState=Key()))
+    root = Root()
+    quick._close_on_esc_mac(root)
+    while root.later:
+        assert not root.closed
+        root.later.pop()()
+    assert root.closed == 1 and Key.states == []
+
+    def missing(path):
+        raise OSError(path)
+
+    monkeypatch.setattr(ctypes, "CDLL", missing)
+    quick._close_on_esc_mac(Root())  # no such library: nothing to watch, nothing breaks
+
+
 def test_png_b64_keeps_small_and_converts_rgba():
     data = base64.b64decode(quick.png_b64(Image.new("RGBA", (300, 100), (1, 2, 3, 0))))
     img = Image.open(io.BytesIO(data))

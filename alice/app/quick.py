@@ -85,7 +85,7 @@ def select_region():
     canvas = tk.Canvas(root, width=mon["width"], height=mon["height"], highlightthickness=0, cursor="crosshair")
     canvas.pack()
     canvas.create_image(0, 0, image=dim, anchor="nw")
-    canvas.create_text(mon["width"] // 2, 30, text=_("Select the area you want to ask about · Esc to cancel"), fill="white",
+    canvas.create_text(mon["width"] // 2, 60 if sys.platform == "darwin" else 30, text=_("Select the area you want to ask about · Esc to cancel"), fill="white",
                        font=("Segoe UI", 14))
     rect = {"id": None, "x": 0, "y": 0, "bright": None, "photo": None}
 
@@ -113,8 +113,31 @@ def select_region():
     canvas.bind("<ButtonRelease-1>", up)
     root.bind("<Escape>", lambda e: root.destroy())
     root.focus_force()
+    if sys.platform == "darwin":
+        _close_on_esc_mac(root)
     root.mainloop()
     return result.get("img")
+
+
+def _close_on_esc_mac(root: Any) -> None:
+    """macOS gives a window without a title bar no keyboard, so <Escape> never reached the picker and it stayed over the
+    screen. The key itself is asked for instead, 30 times a second; that needs no permission."""
+    import ctypes
+
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        down = cg.CGEventSourceKeyState
+    except (OSError, AttributeError):
+        return  # a click without a drag closes it too
+    down.restype, down.argtypes = ctypes.c_bool, [ctypes.c_int32, ctypes.c_uint16]
+
+    def look() -> None:
+        if down(0, 53):  # the session's keys, Esc
+            root.destroy()
+        else:
+            root.after(33, look)
+
+    look()
 
 
 def read_clipboard() -> str:
