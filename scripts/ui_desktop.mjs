@@ -41,6 +41,11 @@ async function feed(page) {
         return send(TEXT[n] ? { ok: true, kind: n.endsWith(".md") ? "markdown" : "text", text: TEXT[n] } : { ok: false });
       }
     }
+    // a made-up chat can't be opened by the server: it answers with its own state and the made-up conversation
+    if (p.pathname.endsWith("/api/resume")) {
+      const id = (r.request().postDataJSON() || {}).id;
+      return r.fetch({ url: `${p.origin}/api/status`, method: "GET", postData: "" }).then((x) => x.json()).then((st) => send({ ...st, ok: true, session: id, history: HISTORY }));
+    }
     return r.continue();
   });
 }
@@ -60,7 +65,7 @@ export async function desktopShots(browser, url, out, errors, setTheme) {
     ["steps", async () => { await click("#messages .lu-steps > .steps-head"); }],
     ["pane-focus", async () => { await main(); await click("#tasksBtn"); }],
     ["pane-task", async () => { await click('#tpList .lu-job-b >> nth=1'); }],
-    ["pane-chat", async () => { await main(); await click("#panelBtn"); }],
+    ["pane-chat", async () => { await main(); await click("#panelBtn"); await click('#paneTabs [data-pt="chat"]'); }],
     ["busy", async () => { await main(); await page.evaluate(() => { showWorking(_("Running a command")); }); }],
     ["model", async () => { await main(); await click("#modelBtn"); }, close],
     ["account", async () => { await click("#accountBtn"); }, close],

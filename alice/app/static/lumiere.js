@@ -291,6 +291,15 @@ function luLots(tab) {
   return [["needs", _("Waiting for you"), "orange", of("needs", "err")], ["run", _("Working"), "blue", of("run", "wait")],
     ["ready", _("Ready for you to look at"), "green", of("ready")], ["rest", _("Finished or stopped"), "gray", work.filter((r) => r.done || r.kind === "off" || r.kind === "idle")]];
 }
+// The line under a row. Its lot already says the state and the end of the row the time, so a task says only what is new:
+// what it asks or why it stopped, otherwise what ALICE last did.
+function luSays(r) {
+  const w = r.work;
+  if (!w || r.done) return [r.meta[0], r.meta[1]].filter(Boolean).join(" · ");
+  const last = (w.activity && w.activity.text) || w.summary || "";
+  const own = w.reason && !(w.outcome === "needs_user" && last) ? w.reason : "";
+  return own || last || r.meta[1] || r.meta[0];
+}
 function drawPane() {
   const list = $("#tpList");
   for (const t of $$("#tasksPane [data-tp]")) t.setAttribute("aria-selected", String(t.dataset.tp === PANE.tab));
@@ -361,7 +370,7 @@ function paneRow(r) {
   // a plan of a few steps shows as a bar; a longer one is a line of dust
   const [done, all] = (r.kind === "run" && r.work && r.work.plan) || [0, 0];
   return luJob({ key: r.key, title: r.title || _("(untitled)"), icon, k, when: r.ago ? luShort(r.ago) : "",
-    says: [r.kind === "run" && r.meta[1] ? "" : r.meta[0], r.meta[1]].filter(Boolean).join(" · "),
+    says: luSays(r),
     bar: all > 1 && all <= 12 ? [done, all] : null, current: LUM.pageTask === r.key, mark,
     menu: (anchor) => luTaskMenu(anchor, r), open: (body) => (r.task ? luScheduleCard(body, r.task) : taskPage(r)) });
 }

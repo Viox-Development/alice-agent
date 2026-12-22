@@ -238,6 +238,9 @@ a.ld-pr-t:hover { text-decoration: underline; text-decoration-color: var(--at-li
 .ld-answer { padding-inline-start: var(--at-s-4); border-inline-start: 2px solid var(--at-line); line-height: 1.6; overflow-wrap: anywhere; }
 .ld-answer > :first-child { margin-top: 0; }
 .ld-answer > :last-child { margin-bottom: 0; }
+.ld-answer table { margin: .6em 0; border-collapse: collapse; font-size: var(--at-fs-small); }
+.ld-answer :is(th, td) { padding: 5px 10px; border: 1px solid var(--at-line); text-align: start; }
+.ld-answer th { font-weight: 500; color: var(--at-text-2); }
 
 @media (prefers-reduced-motion: reduce) {
   .ld-state[data-state="run"] .ld-dot, .ld-ci[data-ci="pending"], .ld-step[data-state="doing"] .ld-mark { animation: none; }
