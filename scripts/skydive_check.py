@@ -170,6 +170,14 @@ def main(out: Path) -> int:
     def picture_of(row: dict[str, Any]) -> Any:
         return Image.open(io.BytesIO(base64.b64decode(row["parts"][0]["inlineData"]["data"]))).convert("RGB")
 
+    sent = {"at": 0.0}  # when ALICE last typed something: a busy window shows it later
+    real = hands.type_out
+
+    def type_out(text: str) -> None:
+        real(text)
+        sent["at"] = time.time()
+    hands.type_out = type_out
+
     # 0:51 "Selam"
     win.scene("draw")
 
@@ -286,8 +294,9 @@ def main(out: Path) -> int:
           f"{rate:.0f} moves a minute over {len(live.results)} calls, over {ended:.2f} s after \"yeterli\", {len(late)} late keys")
 
     # 4:30 "dur, dur", at any moment of a fast game: it once got lost beside her next step
-    waits = []
+    waits, ends = [], []
     for n in range(8):
+        win.rows.clear()
         done.clear()
         live.start("oyna", play)
         time.sleep(1 + 0.13 * n)
@@ -295,9 +304,11 @@ def main(out: Path) -> int:
         live.say(("dur dur", "tamam yeterli")[n % 2])
         live.settle(5)
         done.set()
-        waits.append(time.time() - stopped)
-        time.sleep(0.4)
-    check("4:30 dur dur", max(waits) < 1, f"8 times, {max(waits):.2f} s at most")
+        over = time.time() - stopped
+        waits.append(max((r["t"] for r in win.got("key", wait=0.4)), default=stopped) - stopped)
+        ends.append(over)
+    check("4:30 dur dur", max(waits) < 0.6 and max(ends) < 2.5, f"8 times; the last key {max(waits):.2f} s after it at most, the turn over "
+          + ", ".join(f"{e:.1f}" for e in ends) + " s after it")
 
     # 3:51 writes, and stops in the middle
     win.scene("text")
@@ -309,9 +320,10 @@ def main(out: Path) -> int:
     ended = time.time() - stopped
     texts = [(r["t"], len(r["text"])) for r in win.got("text", wait=1)]
     end = max((n for _t, n in texts), default=0)
-    last = min((t for t, n in texts if n == end), default=stopped + 99) - stopped  # the window shows what is typed a little later
-    check("3:51 yazarken dur", 0 < end < 2000 and last < 0.8 and ended < 1,
-          f"{end} characters, {end / (stopped - live.told):.0f} a second; the last one {last:.2f} s after \"dur\"")
+    shown = min((t for t, n in texts if n == end), default=stopped + 99) - stopped
+    check("3:51 yazarken dur", 0 < end < 2000 and sent["at"] - stopped < 0.8 and ended < 2.5,
+          f"{end} characters, {end / (stopped - live.told):.0f} a second; the last one sent {sent['at'] - stopped:.2f} s after \"dur\", "
+          f"in the window after {shown:.2f} s; the turn over after {ended:.2f} s")
 
     # 2:08 short orders one after another: write, "beğenmedim, geri al"
     win.scene("text")

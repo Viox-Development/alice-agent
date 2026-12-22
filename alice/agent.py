@@ -1945,10 +1945,6 @@ class Agent:
         from alice.tools.browser import abort_browser
         from alice.tools.shell import background_foreground, kill_foreground
 
-        if not self.is_child:  # what ALICE wrote and drew on the screen goes too
-            from alice.hud.companion import ALICE
-
-            ALICE.wipe()
         moved = background_foreground(self.ctx, "stop")  # before cancel: the waiting command must see it first
         self.cancel.set()
         plan = self.ctx.state.get("active_task")
@@ -1959,6 +1955,10 @@ class Agent:
             from alice.tools.workflow import stop_runs
 
             stop_runs(self.ctx)
+        if not self.is_child:  # what ALICE wrote and drew on the screen goes too; after the cancel, which must not wait for it
+            from alice.hud.companion import ALICE
+
+            ALICE.wipe()
         kill_foreground(self.ctx, skip=moved)
         abort_browser(self.ctx, "stop")  # a stuck browser call (only if one is running)
 

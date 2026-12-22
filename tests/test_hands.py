@@ -389,3 +389,20 @@ def test_it_is_there_for_the_model_and_counts_as_control_of_the_computer():
     assert tool.summary({"steps": [{"do": "drag"}, {"do": "key"}]}) == "drag, key"
     step = declarations([tool.spec()])[0]["parameters"]["properties"]["steps"]["items"]
     assert step["properties"]["points"]["items"]["items"] and "drag" in step["properties"]["do"]["enum"]
+
+
+def test_stop_does_not_wait_for_the_marks_to_go(monkeypatch):
+    """Without a HUD, Windows takes two seconds to say so, and "dur" waited for that."""
+    from alice.hud.companion import ALICE
+    from alice.agent import Agent
+    from types import SimpleNamespace
+
+    cancel = threading.Event()
+    seen = []
+    monkeypatch.setattr(ALICE, "wipe", lambda: seen.append(cancel.is_set()))
+    monkeypatch.setattr("alice.tools.shell.background_foreground", lambda ctx, why: set())
+    monkeypatch.setattr("alice.tools.shell.kill_foreground", lambda ctx, skip=(): None)
+    monkeypatch.setattr("alice.tools.browser.abort_browser", lambda ctx, why: None)
+    monkeypatch.setattr("alice.tools.workflow.stop_runs", lambda ctx: None)
+    Agent.stop(SimpleNamespace(is_child=False, cancel=cancel, ctx=SimpleNamespace(state={})))
+    assert seen == [True]
