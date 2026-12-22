@@ -221,14 +221,16 @@ _switch_lock = threading.Lock()
 
 _fetching = threading.Lock()
 MODELS_RETRY = 300.0  # sec: if the list could not be fetched, retry no sooner than this
+MODELS_MAX_AGE = 3600.0  # sec: a known list is read again after this, so newly released models show up
 LOADING_MAX = 45.0  # sec: if the list has not arrived in this time, show an error instead of "okunuyor" (loading)
 
 
 def ensure_models(pc: ProviderConfig) -> None:
-    """If signed in but there is no model list (signed in on an older version, or the first try never ran),
-    read it in the background. The error is saved: the model menu and the Setup card show the reason."""
+    """If signed in and there is no model list (signed in on an older version, or the first try never ran) or an old
+    one, read it in the background. The error is saved: the model menu and the Setup card show the reason."""
     a = load_auth()
-    if not a or a.get("models") or time.time() - float(a.get("models_tried") or 0) < MODELS_RETRY:
+    wait = MODELS_MAX_AGE if a and a.get("models") else MODELS_RETRY
+    if not a or time.time() - float(a.get("models_tried") or 0) < wait:
         return
     if not _fetching.acquire(blocking=False):
         return

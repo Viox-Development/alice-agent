@@ -169,7 +169,9 @@ You can add several accounts for the same service: requests are shared among the
 without waiting. The credentials stay on this computer, under `~/.alice/cliproxy/auths/`.
 
 **Models and thinking:** the model menu shows all of the proxy's models, grouped by service (e.g.
-`cliproxy:claude-opus-5-5`, `cliproxy:gpt-5.6-terra`). The **Thinking** menu under the chat sets the effort, up to
+`cliproxy:claude-opus-5-6`, `cliproxy:gpt-5.6-terra`). New models show up by themselves: the proxy reads its model
+catalog from the internet when it starts and every three hours, and opening the model menu or Settings → Models has it
+look again (at most every ten minutes). A model that was just released appears once that catalog lists it. The **Thinking** menu under the chat sets the effort, up to
 `xhigh` and `max` where the model takes them (`/think` in the terminal); the proxy turns this into Claude's adaptive
 thinking and Codex's reasoning effort. Ultracode is a separate switch in the same menu, not a level. A model you pick
 from the menu stays with that chat; if it can't answer, ALICE stops and says so (`[agent] pinned_fallback = true`
