@@ -1400,7 +1400,7 @@ def test_a_connection_that_keeps_ending_is_given_up_and_a_steady_one_is_opened_a
     assert len(made) == 9 - Ear.TRIES and "internet" in one_model.why_text(config(), why[0])
     many = [Sess() for _ in range(6)]
     row = list(many)
-    e, why = ear(row, monkeypatch, STEADY=0.0)
+    e, why = ear(row, monkeypatch, STEADY=-1.0)  # the clock on Windows may not have moved yet
     for s in many[:-1]:
         until(lambda s=s: (e.feed(LOUD), time.sleep(0.01), s.got)[2])
         s.lost = "the connection ended: 1006"

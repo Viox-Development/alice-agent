@@ -135,7 +135,7 @@ def test_the_route_answers_the_capture_or_why_not(app, monkeypatch):
 
 def test_the_bar_attaches_and_sends_it_with_the_next_message():
     html = (STATIC / "live.html").read_text(encoding="utf-8")
-    assert 'id="attachBtn"' in html and 'id="att"' in html and 'id="attDrop"' in html
+    assert '"Ctrl+Shift+A", attachWindow)' in JS and 'id="att"' in html and 'id="attDrop"' in html
     assert 'api("/api/live/attach", ask)' in JS and "const attachWindow = () => attach({});" in JS
     assert "body.images = [att.image];" in JS and 'body.files = [{ name:' in JS
     assert 'e.ctrlKey && e.shiftKey && e.code === "KeyA"' in JS
@@ -347,7 +347,7 @@ def test_an_app_that_does_not_say_reads_as_nothing_selected(monkeypatch):
 
 def test_the_card_says_what_goes_along():
     html = (STATIC / "live.html").read_text(encoding="utf-8")
-    assert 'id="areaBtn"' in html and 'id="attWhole"' in html
+    assert '"Ctrl+Shift+S", attachArea)' in JS and 'id="attWhole"' in html
     assert 'e.ctrlKey && e.shiftKey && e.code === "KeyS"' in JS and "attach({ whole: true })" in JS
     assert "if (att.image) body.images = [att.image];" in JS  # a selection has no picture
     assert "win.aside(true);" in JS and "win.aside(false);" in JS[JS.index("finally {"):]

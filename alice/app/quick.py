@@ -213,11 +213,13 @@ class QuickBar:
         return f"http://127.0.0.1:{port}/live?t={self.state.token}"
 
     def open_live(self) -> None:
-        """ALICE Live (#1538): the bar that starts, shows and stops computer control. One bar: an open one isn't
-        opened a second time."""
+        """ALICE Live (#1538): the bar that starts, shows and stops computer control. One bar: an open one gets the
+        keyboard instead of a second one."""
         from alice.app import live
 
-        if not live.bar_open():
+        if live.bar_open():
+            live.come_here(self.state.bus.publish)
+        else:
             self.live_launcher(self.live_url)
 
     def live_talk(self, on: bool) -> None:
