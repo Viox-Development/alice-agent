@@ -84,6 +84,9 @@ def gate(ctx: Any, tool: str, verb: str, **details: Any) -> str | None:
             q.allowed = answer == "now"
     if answer == "now":
         return None
+    if answer == "aloud":  # "Hey Alice": there is no card, so the question is put into words
+        return (f"approval needed (ask before each step is on): {what}. Ask the user aloud, in one short sentence, whether to do "
+                "it; if they say yes, repeat the same call.")
     why = {"cancel": "the user pressed Skip", "timeout": "the user did not answer in time",
            "unavailable": "no one can allow it in this interface"}.get(answer, "it was not allowed")
     return (f"SKIPPED (ask before each step is on): {what} was not done, because {why}. Don't repeat the same step; "

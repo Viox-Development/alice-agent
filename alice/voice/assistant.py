@@ -315,6 +315,7 @@ class VoiceAssistant:
         from alice.voice.echo import Echo
 
         self.echo = Echo()
+        self.shared: Any = None  # one ALICE with the ALICE Live bar (alice/voice/one_alice.py)
         self._told_to_stop = 0.0  # when the bar or a call passed a stop on
         self._quieted = 0.0  # when she went quiet because somebody began to speak
         self._paused = False  # ...on the classic path, until the sentence is judged
@@ -1090,9 +1091,31 @@ class VoiceAssistant:
             voice_log(f"live hushed here: {text[:80]}")
             live.hush()
 
+    def _words_of(self, audio: Audio) -> str:
+        """What an accepted sentence asks for; "" when nothing was understood."""
+        try:
+            heard = self.stt.transcribe(audio)
+        except STTError as e:
+            voice_log(f"stt error: {e}")
+            self.emit(_("Speech recognition failed: {reason}", reason=describe(e)))
+            return ""
+        # The sentence was already accepted (woken, follow-up window or push-to-talk): a transcript without
+        # "Alice" is the request itself. It used to be dropped, so a follow-up or push-to-talk sentence got no
+        # answer whenever Live failed to open.
+        rest = strip_wake(heard)
+        text = (heard if rest is None else rest).strip()
+        return "" if is_hallucination(text) else text
+
     def _handle_job(self, job) -> None:
         started = time.monotonic()  # speech ended and the job is queued: latency is counted from here to the first sound
         audio = job if isinstance(job, Audio) else None
+        if self.shared is not None and self.shared.busy:
+            self._live_q = None
+            text = self._words_of(audio) if audio is not None else str(job)
+            if text:
+                voice_log(f"for the job that runs in ALICE Live: {text}")
+                self.shared.join(text)
+            return
         if audio is not None:
             # If Live cannot be opened, the old path: transcribe first.
             if self._live_ready():
@@ -1107,18 +1130,8 @@ class VoiceAssistant:
             # Only the live conversation drains the queue opened on wake-up. If Live went back to "not ready" meanwhile
             # (it just errored), the queue stayed open, every mic frame went there and ALICE heard nothing.
             self._live_q = None
-            try:
-                heard = self.stt.transcribe(audio)
-            except STTError as e:
-                voice_log(f"stt error: {e}")
-                self.emit(_("Speech recognition failed: {reason}", reason=describe(e)))
-                return
-            # The sentence was already accepted (woken, follow-up window or push-to-talk): a transcript without
-            # "Alice" is the request itself. It used to be dropped, so a follow-up or push-to-talk sentence got no
-            # answer whenever Live failed to open.
-            rest = strip_wake(heard)
-            text = (heard if rest is None else rest).strip()
-            if not text or is_hallucination(text):
+            text = self._words_of(audio)
+            if not text:
                 return
         else:
             text = job
@@ -1164,6 +1177,8 @@ class VoiceAssistant:
             self._last_turn = time.monotonic()
             tools = f" tools: {', '.join(self.ui.tools)}" if self.ui.tools else ""
             voice_log(f"answer [{', '.join(dict.fromkeys(self.ui.models))}]{tools}: {reply}")
+            if self.shared is not None and self.shared.on:
+                self.shared.write(self.shared.chat(), text, [], reply)
         self._hud("speak")
         self.speaker.wait(120)
         self._hud(None)

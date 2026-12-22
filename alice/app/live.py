@@ -287,6 +287,8 @@ def listening(state: Any, on: bool, words: bool = False) -> None:
         floor.take(floor.BAR)  # "Hey Alice" and a call don't hear it as well
     elif getattr(getattr(state, "live_voice", None), "ear", None) is None:  # its microphone stays open otherwise
         floor.free(floor.BAR)
+    if on and getattr(state, "hey_alice", None) is not None:
+        state.hey_alice.hold(4.0)  # a voice conversation in this chat waits for what is said here
     chat = _live_chat(state)
     if chat is None or not chat.busy:
         return
@@ -391,7 +393,7 @@ def one_model_info(cfg: Any) -> dict[str, Any]:
     key = one_model.has_key(cfg)
     if key:
         live_models.refresh(cfg)
-    return {"on": one_model.enabled(cfg), "key": key, "provider": one_model.PROVIDER, "model": live_models.models(cfg)[0],
+    return {"on": one_model.enabled(cfg), "one_alice": one_model.setting(cfg, "one_alice"), "key": key, "provider": one_model.PROVIDER, "model": live_models.models(cfg)[0],
             "today": live_usage.today(), "unpaid": live_models.unpaid(cfg, now=False) if key else ""}
 
 

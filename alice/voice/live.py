@@ -727,23 +727,37 @@ class LiveSession(CutIn):
             return False
         return True
 
+    _mind: Any = None
+
+    @property
+    def mind(self) -> Any:
+        """The agent whose prompt and memory vault this voice has. `agent` is the one that acts: the ALICE Live bar's for a
+        conversation of the two together (alice/voice/one_alice.py)."""
+        return self._mind or self.agent
+
+    def _ui(self) -> LiveUI:
+        return LiveUI(self.agent.ui)
+
+    def _released(self) -> None:
+        """The conversation no longer uses the agent; what is left is saying goodbye."""
+
     def _setup(self, model: str, extras: bool = False) -> dict[str, Any]:
         from datetime import datetime
 
         from alice.voice.assistant import spoken_time
 
         now = datetime.now()
-        refresh = getattr(self.agent, "refresh_memory", None)
+        refresh = getattr(self.mind, "refresh_memory", None)
         if callable(refresh):
             refresh(force=True)  # let recent conversations and newly learned things into this session too
-        sync = getattr(self.agent, "sync_catalog", None)
+        sync = getattr(self.mind, "sync_catalog", None)
         if callable(sync):
             sync()  # the list of loadable tools
         history = self.history_text()
         from alice.now import voice_line
 
         state = voice_line()  # mode, game, today's flights, heart rate
-        system = self.agent.messages[0]["content"] + "\n\n" + LIVE_PROMPT.format(
+        system = self.mind.messages[0]["content"] + "\n\n" + LIVE_PROMPT.format(
             now=f"{now:%d.%m.%Y %H:%M} ({spoken_time(now.hour, now.minute)})" + (f"; status: {state}" if state else ""),
             names=", ".join(self.names()),
             language=speech_language_name(self.cfg.data.get("voice", {}).get("language", "auto")),
@@ -751,7 +765,7 @@ class LiveSession(CutIn):
             history=("\n# Recent conversation (the same chat, continued)\n" + history) if history else "")
         if self.think and self.allowed_tools is not None:
             system += "\n" + ELSEWHERE_PROMPT
-        enabled = self.agent.ctx.state.setdefault("tool_groups", set())
+        enabled = self.mind.ctx.state.setdefault("tool_groups", set())
         from alice import plugins
 
         enabled |= LIVE_GROUPS | plugins.live_groups()
@@ -1012,7 +1026,7 @@ class LiveSession(CutIn):
                 self.log(f"live first sentence from the local transcript: {local}")
                 first_text, first_audio = local, b""
         out = self._sound(self._out_factory())
-        ui = LiveUI(self.agent.ui)
+        ui = self._ui()
         ask = getattr(self, "_ask", None)
         if ask is not None and time.monotonic() - ask[0] < 60:  # the confirmation asked in the previous session still applies
             ui.asked_at, ui.since_ask = ask
@@ -1160,7 +1174,7 @@ class LiveSession(CutIn):
                             break
                         if sc.get("turnComplete"):
                             self._check_claim(ws, state)
-                            if getattr(self.agent, "kasa", False):
+                            if getattr(self.mind, "kasa", False):
                                 # beyin's hooks for this turn, as a typed turn gets them; off the reader, as each
                                 # hook is a short process and the audio must keep flowing.
                                 threading.Thread(target=self._kasa_turn_end, daemon=True, name="alice-live-kasa",
@@ -1304,6 +1318,8 @@ class LiveSession(CutIn):
             self.last_active = state["active"]
             self._check_claim(ws, state, send=False)
             self._flush_log(state, ui)
+            self.agent.ui = old_ui
+            self._released()
             try:
                 ws.close()
             except Exception:  # noqa: BLE001
@@ -1312,7 +1328,6 @@ class LiveSession(CutIn):
             while out.playing and time.monotonic() < deadline:  # don't cut off the last sentence
                 time.sleep(0.1)
             out.close()
-            self.agent.ui = old_ui
             if isinstance(task_state, dict) and (task_state.get("task_hooks") or {}).get("say") is say:
                 task_state.pop("task_hooks", None)
             if getattr(out, "dead", None) is not None:
@@ -1431,7 +1446,8 @@ class LiveSession(CutIn):
         return ((f"NOT TYPED: the window in front is '{title[:80]}', but the user said {', '.join(names)}. Switch to "
                 "the right window first (windows action=switch_tab/focus), then try again; if unsure, ask the user."))
 
-    DENIED = ("The user denied this call", "reddetti")  # the agent's refusal text (old builds: Turkish)
+    # the agent's refusal, step_confirm.gate's question, and the refusal of old builds (Turkish)
+    DENIED = ("The user denied this call", "approval needed (ask before each step", "reddetti")
     TOOL_TIMEOUT = 25.0  # sec: if a tool hangs, return an error to the model so the conversation doesn't freeze
     BACKGROUND = {"computer_task", "run_plan"}  # can take minutes: runs in background, result goes to chat when done
     # No filler for these: background jobs already say "başladım" (started); the rest are silent bookkeeping.
@@ -1694,7 +1710,7 @@ class LiveSession(CutIn):
         parent = self.agent
         tools = [t for name, t in getattr(parent, "tools", {}).items() if name in THINK_TOOLS]
         child = Agent(parent.config, parent.router, tools, parent.ctx, parent.permissions, parent.ui,
-                      getattr(parent, "decider", None), system_prompt=parent.messages[0]["content"], is_child=True)
+                      getattr(parent, "decider", None), system_prompt=self.mind.messages[0]["content"], is_child=True)
         child.tool_specs = lambda: [t.spec() for t in tools]  # no group filter: all are read-only tools
         child.role = self._think_role(parent.router, question)
         history = self.history_text()
@@ -1715,7 +1731,7 @@ class LiveSession(CutIn):
         here = {str(s.get("function", s).get("name")) for s in self._specs()} - set(THINK_TOOLS)
         tools = [t for name, t in getattr(parent, "tools", {}).items() if name not in here]
         child = Agent(parent.config, parent.router, tools, parent.ctx, parent.permissions, parent.ui,
-                      getattr(parent, "decider", None), system_prompt=parent.messages[0]["content"], is_child=True)
+                      getattr(parent, "decider", None), system_prompt=self.mind.messages[0]["content"], is_child=True)
         child.role = self._think_role(parent.router, question)
         history = self.history_text()
         prompt = JOB_PROMPT.format(history=("\nRecent conversation:\n" + history + "\n") if history else "",
@@ -2091,8 +2107,8 @@ class LiveSession(CutIn):
         """The memory vault's context for the first sentence, as a typed message gets it: beyin's opening notes the
         first time, then what it finds for the sentence. It used to ask the retired memory engine (agent.memory),
         which no longer exists, so a Live session got nothing from memory."""
-        context = getattr(self.agent, "_kasa_context", None)
-        if not getattr(self.agent, "kasa", False) or not callable(context):
+        context = getattr(self.mind, "_kasa_context", None)
+        if not getattr(self.mind, "kasa", False) or not callable(context):
             return ""
         try:
             found = context(text)
@@ -2107,7 +2123,7 @@ class LiveSession(CutIn):
         A turn with the user's words: what the vault finds for them goes into the history without asking for an
         answer, so it informs the next one. A turn that ran tools: beyin's Stop; its reminder goes to the model
         once per window, and the model's turn that answers it is a continued Stop, as in a typed turn."""
-        agent = self.agent
+        agent = self.mind
         lock = self.__dict__.setdefault("_kasa_lock", threading.Lock())
         with lock:  # one turn's hooks at a time, in order
             if text.strip():
