@@ -310,7 +310,7 @@ class Picture:
             return f' on "{a.name}", and nothing there is called "{a.want}"'
         (x0, y0, x1, y1), (cx, cy) = a.rect, ((m.asked[0] + m.asked[2]) / 2, (m.asked[1] + m.asked[3]) / 2)
         moved = a.sure and not (x0 <= cx <= x1 and y0 <= cy <= y1)
-        return f' on "{a.name}"' + (", which is beside the place you gave" if moved else "")
+        return f' on "{a.name}"' + (", which is not at the place you gave" if moved else "")
 
     def elsewhere(self, m: _Drawn) -> str:
         from alice.tools.named import MOST_FAR

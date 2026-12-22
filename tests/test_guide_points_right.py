@@ -96,7 +96,7 @@ def test_the_tab_with_the_name_gets_the_mark_and_not_the_one_next_door(desk):
     desk.draw({"shape": "circle", "box": box})
     assert on(TABS[TITLES[2]], desk.at), "by the place alone it lands next door, and looks certain"
     res = desk.draw({"shape": "circle", "box": box, "name": "YouTube"})
-    assert on(TABS[want], desk.at) and f'circle on "{want}", which is beside the place you gave' in res.text
+    assert on(TABS[want], desk.at) and f'circle on "{want}", which is not at the place you gave' in res.text
     assert not desk.ctx.state["close_looks"] or drawtool.SHOWN not in res.text, "Windows vouches for it: nothing to check"
 
 
