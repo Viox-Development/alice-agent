@@ -1,5 +1,5 @@
-// ALICE's own hand on a web page: her pointer with its name, the way it moves, and her handwriting.
-// The numbers are the app's own: alice/hud/style.py (Pointer) and alice/hud/writing.py (Hand).
+// ALICE's own hand on a web page: her pointer, her marks, her handwriting and her drawings.
+// The numbers are the app's own: alice/hud/style.py (Pointer, arrow_curve), alice/hud/ink.py (loop, stroke), alice/hud/writing.py (Hand).
 // Everything she draws is decoration for the eye (aria-hidden); the page has to read the same without it.
 (() => {
   const NS = "http://www.w3.org/2000/svg";
@@ -20,6 +20,24 @@
   const ARROW = [[0, 0], [0, .78], [.21, .6], [.36, .95], [.5, .89], [.35, .55], [.62, .55]];
   const GLIDE_MIN = 160, GLIDE_MAX = 340, RIPPLE = 550;
 
+  // ink.py loop: round a thing from the upper left on, as a hand begins; as round as it can be with the thing still inside
+  function loop(x, y, w, h, gap = 6, n = 96) {
+    const a = w / 2, b = h / 2, u = Math.max(0, 1 - gap / a), v = Math.max(0, 1 - gap / b);
+    let lo = 2, hi = 9;
+    if (u ** lo + v ** lo > .94) { for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; u ** m + v ** m > .94 ? lo = m : hi = m; } } else hi = lo;
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const t = (-130 + 360 * i / n) * Math.PI / 180, c = Math.cos(t), d = Math.sin(t), r = (Math.abs(c) ** hi + Math.abs(d) ** hi) ** (-1 / hi);
+      out.push([x + a + a * r * c, y + b + b * r * d]);
+    }
+    return out;
+  }
+  // style.py arrow_curve: a gently bent arrow
+  function curve(x1, y1, x2, y2, bend = .18, n = 24) {
+    const cx = (x1 + x2) / 2 - (y2 - y1) * bend, cy = (y1 + y2) / 2 + (x2 - x1) * bend, out = [];
+    for (let i = 0; i <= n; i++) { const t = i / n, a = (1 - t) ** 2, b = 2 * (1 - t) * t, c = t * t; out.push([a * x1 + b * cx + c * x2, a * y1 + b * cy + c * y2]); }
+    return out;
+  }
   const d = (pts) => "M" + pts.map((p) => p.map((v) => v.toFixed(1)).join(" ")).join("L");
 
   // writing.py Hand: letters come one after the other, each with her colour in it that turns into the text's own.
@@ -77,13 +95,57 @@
     }
     click() { const r = el("span", "al-ring"); r.style.left = this.x + "px"; r.style.top = this.y + "px"; this.layer.append(r); setTimeout(() => r.remove(), RIPPLE + 50); }
 
+    // a line drawn on from its start to its end, her pointer at its tip. pts: [[x, y], ...]
+    async line(pts, { ms = 340, cls = "", follow = true, head = false } = {}) {
+      const token = this.token, p = svg("path", { d: d(pts), class: "al-line " + cls, pathLength: 1 });
+      this.ink.append(p);
+      if (follow) await this.go(...pts[0]);
+      const len = p.getTotalLength(), at = p.getPointAtLength.bind(p);
+      p.style.strokeDasharray = "1 1.1";
+      const ok = await run(still() ? 0 : ms, (u) => { p.style.strokeDashoffset = String(1 - u); if (follow) { const q = at(len * u); this.at(q.x, q.y); } }, token);
+      p.style.strokeDasharray = p.style.strokeDashoffset = "";
+      if (head && ok) {
+        const [bx, by] = pts.at(-1), [ax, ay] = pts.at(-4), g = Math.atan2(by - ay, bx - ax), r = 17;
+        this.ink.append(svg("path", { class: "al-line " + cls, d: d([-.5, .5].map((o) => [bx - r * Math.cos(g + o), by - r * Math.sin(g + o)]).toSpliced(1, 0, [bx, by])) }));
+      }
+      return p;
+    }
+    circle(node, { gap = 6, pad = 8, ...o } = {}) { const b = this.box(node); return this.line(loop(b.x - pad, b.y - pad, b.w + 2 * pad, b.h + 2 * pad, gap), { ms: 420, ...o }); }
+    arrow(x1, y1, x2, y2, { bend = .18, ...o } = {}) { return this.line(curve(x1, y1, x2, y2, bend), { head: true, ...o }); }
     // a note in her hand's place: white paper (dark at night), words written on. Returns the element
     async note(text, x, y, { width = 0 } = {}) {
       const n = el("p", "al-note"); n.style.left = x + "px"; n.style.top = y + "px"; if (width) n.style.width = width + "px";
       this.layer.append(n); await write(n, text, { token: this.token }); return n;
     }
 
+    // a whole picture, the way her `sketch` tool puts it into Paint: each line from its start to its end, back to front, then its colour.
+    // `text`: one of kit/sketches/*.svg. `box`: {x, y, w, h} in the host. `speed`: px a second along the lines
+    async sketch(text, box, { speed = 1500, total = 9000, cls = "al-sketch" } = {}) {
+      const token = this.token, src = new DOMParser().parseFromString(text.replace(/<svg (?!xmlns)/, '<svg xmlns="' + NS + '" '), "image/svg+xml").documentElement, [vx, vy, vw, vh] = src.getAttribute("viewBox").split(/[\s,]+/).map(Number);
+      const k = Math.min(box.w / vw, box.h / vh), ox = box.x + (box.w - vw * k) / 2 - vx * k, oy = box.y + (box.h - vh * k) / 2 - vy * k;
+      const g = svg("g", { class: cls, transform: `translate(${ox} ${oy}) scale(${k})` });
+      this.ink.append(g);
+      const parts = [...src.querySelectorAll("path, line, polyline, polygon, rect, circle, ellipse")].map((n) => {
+        const own = document.importNode(n, true);
+        for (let p = n.parentElement; p && p !== src.parentElement; p = p.parentElement) for (const a of ["fill", "stroke"]) if (!own.hasAttribute(a) && p.hasAttribute(a)) own.setAttribute(a, p.getAttribute(a));
+        return own;
+      });
+      for (const n of parts) { n.style.visibility = "hidden"; g.append(n); }
+      const lens = parts.map((n) => n.getTotalLength()), sum = lens.reduce((a, b) => a + b, 0) * k, rate = Math.max(speed, sum / total * 1000);
+      for (let i = 0; i < parts.length; i++) {
+        const n = parts[i], len = lens[i], fill = n.getAttribute("fill") || "none", start = n.getPointAtLength(0);
+        n.style.fillOpacity = 0;
+        if (!still()) await this.go(ox + start.x * k, oy + start.y * k, { slow: .5 });
+        if (token.off) return g.remove(), false;
+        n.style.visibility = ""; n.style.strokeDasharray = `${len} ${len + 4}`;
+        await run(still() ? 0 : len * k / rate * 1000, (u) => { n.style.strokeDashoffset = len * (1 - u); const q = n.getPointAtLength(len * u); this.at(ox + q.x * k, oy + q.y * k); }, token);
+        if (token.off) return g.remove(), false;
+        n.style.strokeDasharray = n.style.strokeDashoffset = "";
+        n.style.transition = "fill-opacity .18s"; n.style.fillOpacity = fill === "none" ? 0 : 1;
+      }
+      return g;
+    }
   }
-  Object.assign(Alice, { write, wait, run, still });
+  Object.assign(Alice, { loop, curve, d, write, wait, run, still, clamp, svg, el });
   window.Alice = Alice;
 })();

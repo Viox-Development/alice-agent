@@ -11,18 +11,21 @@
     if (a) { store.set("lang", "tr"); location.replace(a.href + location.hash); }
   }
 
-  // The visitor's own system comes first on the download page.
+  // The visitor's own system stands open on the download page.
   const ua = navigator.userAgent;
   const os = /android/i.test(ua) ? "android" : /windows/i.test(ua) ? "windows" : /mac os|macintosh/i.test(ua) && !/iphone|ipad/i.test(ua) ? "mac" : /linux/i.test(ua) ? "linux" : "";
-  for (const box of document.querySelectorAll(".oses")) {
-    const mine = os && box.querySelector(`[data-for="${os}"]`), first = box.querySelector('.os:not([data-for="web"])');
-    if (mine && first && mine !== first) box.insertBefore(mine, first);
-  }
+  for (const d of document.querySelectorAll(`details[data-for="${os || "windows"}"]`)) d.open = true;
 
+  document.addEventListener("click", (ev) => {
+    const menu = ev.target.closest(".menu"), head = document.querySelector(".menu-open");
+    if (head && (!menu || head.contains(menu)) && !ev.target.closest("nav.all")) { head.classList.remove("menu-open"); head.querySelector(".menu").setAttribute("aria-expanded", "false"); }
+    else if (menu) { menu.parentElement.classList.add("menu-open"); menu.setAttribute("aria-expanded", "true"); }
+    // on the way the tail goes, the next page comes up from below
+    if (ev.target.closest("[data-next]") && !ev.metaKey && !ev.ctrlKey) { if (views.length) root.dataset.go = "next"; else try { sessionStorage.setItem("next", 1); } catch { /* fine */ } }
+    // the big button on the download page: without a file for this system it goes to the list
+    const list = ev.target.closest("[data-files]"); if (list && list.getAttribute("href").startsWith("#")) { ev.preventDefault(); list.closest(".page").querySelector(".oses").scrollIntoView(); }
+  });
   document.addEventListener("click", async (ev) => {
-    // a pane that starts a download also goes to what you see when you open the file
-    const to = ev.target.closest("[data-to]"), page = to && to.closest(".page"), part = page && page.querySelector(`[data-for="${to.dataset.to}"]`);
-    if (part) { if (!to.dataset.file) ev.preventDefault(); part.scrollIntoView({ block: "start" }); }
     const b = ev.target.closest(".copy");
     if (!b) return;
     const was = b.textContent;
@@ -34,11 +37,10 @@
   if (views.length) {
     let end = null;
     const show = () => {
-      const now = document.getElementById(location.hash.slice(1)) || views.find((v) => v.id === "tr-home");
-      if (end) end();
-      for (const v of views) v.hidden = v !== now;
-      root.lang = now.lang; scrollTo({ top: 0, behavior: "instant" }); end = Light.start(now);
+      const now = document.getElementById(location.hash.slice(1)) || views.find((v) => v.id === "tr-home"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const swap = () => { if (end) end(); for (const v of views) v.hidden = v !== now; root.lang = now.lang; document.querySelector(".menu-open")?.classList.remove("menu-open"); scrollTo({ top: 0, behavior: "instant" }); end = Cat.start(now); };
+      if (end && !calm && document.startViewTransition) document.startViewTransition(swap).finished.finally(() => { delete root.dataset.go; }); else { swap(); delete root.dataset.go; }
     };
     addEventListener("hashchange", show); show();
-  } else Light.start(document.querySelector(".page"));
+  } else Cat.start(document.querySelector(".page"));
 }
