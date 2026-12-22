@@ -299,25 +299,12 @@ def screen_frame(max_width: int = 1280) -> str | None:
         from alice.tools.imaging import screen_capture
         from PIL import Image
 
+        from alice.reflex.observers import user_monitor
         from alice.tools.computer import _dpi_aware
 
         _dpi_aware()
         with screen_capture() as sct:
-            mon = sct.monitors[1]
-            try:
-                import ctypes
-                import ctypes.wintypes as wintypes
-
-                r = wintypes.RECT()
-                ctypes.windll.user32.GetWindowRect(ctypes.windll.user32.GetForegroundWindow(), ctypes.byref(r))
-                cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
-                for m in sct.monitors[1:]:
-                    if m["left"] <= cx < m["left"] + m["width"] and m["top"] <= cy < m["top"] + m["height"]:
-                        mon = m
-                        break
-            except Exception:  # noqa: BLE001 - not Windows: primary screen
-                pass
-            shot = sct.grab(mon)
+            shot = sct.grab(user_monitor(sct.monitors))
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
         if img.width > max_width:
             img = img.resize((max_width, round(img.height * max_width / img.width)))
@@ -642,8 +629,6 @@ class LiveSession(CutIn):
         self.speech_lang = speech_language(v.get("language", "auto"))
         self.agent = agent
         self.log = log
-        self.key = os.environ.get(cfg.data.get("providers", {}).get("gemini", {}).get("api_key_env", "GEMINI_API_KEY"),
-                                  "")
         names = v.get("live_models") or "auto"
         names = [names] if isinstance(names, str) else [str(n) for n in names]
         self.newest = names == ["auto"] or names in OLD_DEFAULTS
@@ -731,6 +716,13 @@ class LiveSession(CutIn):
         speech)?"""
         out = getattr(self, "_out", None)
         return bool(out is not None and out.playing)
+
+    @property
+    def key(self) -> str:
+        """As it is now: one pasted or replaced in Settings used to reach "Hey Alice" only after a restart."""
+        data = getattr(self.cfg, "data", None) or {}
+        env = ((data.get("providers", {}) or {}).get("gemini", {}) or {}).get("api_key_env", "GEMINI_API_KEY")
+        return os.environ.get(str(env), "")
 
     @property
     def available(self) -> bool:

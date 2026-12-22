@@ -5,7 +5,8 @@ and checked against `alice/presence.py`, `alice/guard.py`, `alice/sandbox.py`, `
 `alice/connect/cli.py`, the Settings pages in `alice/app/static/settings-*.js` and the defaults in `alice/config.py`.
 
 Everything below has its status in one place: `alice doctor` (Google search, memory, projects, Calendar, Gmail
-accounts, sandbox, welcome, rules/hooks/skills, screen reading, computer use readiness, update health; for anything that isn't working it
+accounts, sandbox, welcome, rules/hooks/skills, screen reading, computer use readiness, update health, the live voice's key
+and microphone; for anything that isn't working it
 says what to do), and Settings → System → **Health** in the app, which shows the same list with problems at the top.
 The settings themselves are spread over the pages they belong to: the sandbox, the injection guard and the rules added
 with "Always allow in this project" on **Permissions and safety**, the welcome on **Voice**, the morning summary on

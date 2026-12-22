@@ -750,6 +750,29 @@ def _foreground_uia(title: str | None):
     return desk.window(handle=hwnd).wrapper_object()
 
 
+def _window_title(win: Any) -> str:
+    try:
+        return str(win.window_text() or "")
+    except Exception:  # noqa: BLE001 - it closed meanwhile
+        return ""
+
+
+def _may_read(ctx: ToolContext, title: str, front: bool = False) -> None:
+    """An app in [safety] never_capture_apps is not read either: its pictures were painted black, and a list of its fields
+    went to the model, with what is typed in them."""
+    from alice.safety import privacy
+
+    cfg = getattr(ctx, "config", None)
+    never = privacy.policy_from(cfg).never if cfg is not None else ()
+    if not never:
+        return
+    window = privacy.foreground_window() if front else None
+    app = privacy.matching_app(never, title, getattr(window, "process", "") or "")
+    if app:
+        raise ToolError(f"'{title}' is '{app}', which is in [safety] never_capture_apps: ALICE never looks at it. Ask the "
+                        "user to do this step themselves.")
+
+
 def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int = 150,
                         budget: float = 5.0, hwnd: int = 0) -> tuple[str, list[dict[str, Any]]]:
     """Collect interactive elements of the front window (or the one given by title/handle). In Chromium/WebView2
@@ -762,6 +785,7 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
             title_text, items, wrappers = atspi.collect(title, limit, budget)
         except RuntimeError as e:
             raise ToolError(str(e)) from None
+        _may_read(ctx, title_text)
         ctx.state["ui_elems"] = wrappers
         ctx.state["ui_items"] = {i["id"]: i for i in items}
         return title_text, items
@@ -772,6 +796,7 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
             title_text, items, wrappers = macax.collect(title, limit, budget)
         except RuntimeError as e:
             raise ToolError(str(e)) from None
+        _may_read(ctx, title_text)
         ctx.state["ui_elems"] = wrappers
         ctx.state["ui_items"] = {i["id"]: i for i in items}
         return title_text, items
@@ -784,6 +809,7 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
         win = Desktop(backend="uia").window(handle=hwnd).wrapper_object()
     else:
         win = _foreground_uia(title)
+    _may_read(ctx, _window_title(win), front=not title and not hwnd)
     deadline = time.monotonic() + budget
     if hasattr(win, "iter_descendants"):
         descendants = win.iter_descendants(depth=14)  # lazy, so we can stop once the time is up

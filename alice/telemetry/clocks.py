@@ -33,7 +33,6 @@ import functools
 import inspect
 import json
 import os
-import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -42,6 +41,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 import psutil
+
+from alice.filelock import file_lock
 
 TRACE_FILE = "six_clocks.jsonl"
 TRACE_MAX = 4_000_000  # bytes: past this the older half of the file is dropped when a new row is written
@@ -491,56 +492,8 @@ _file_lock = threading.Lock()
 def _trace_lock(trace_dir: Path) -> Iterator[None]:
     """Cross-process lock around the trace file: two Alice processes may append to it at the same time (#1353
     review). Best effort — if the lock file cannot be opened or taken, the write still happens."""
-    f = None
-    try:
-        f = (trace_dir / ".six_clocks.lock").open("a+b")
-    except OSError:
-        f = None
-    locked = False
-    if f is not None:
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                if f.seek(0, os.SEEK_END) == 0:
-                    f.write(b"0")
-                    f.flush()
-                for _ in range(300):  # up to ~3 s, then go on without the lock rather than drop the row
-                    try:
-                        f.seek(0)
-                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-                        locked = True
-                        break
-                    except OSError:
-                        time.sleep(0.01)
-            else:
-                import fcntl
-
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-                locked = True
-        except Exception:  # noqa: BLE001 - a lock problem must not lose the row
-            locked = False
-    try:
+    with file_lock(trace_dir / ".six_clocks.lock"):
         yield
-    finally:
-        if f is not None:
-            try:
-                if locked:
-                    if sys.platform == "win32":
-                        import msvcrt
-
-                        f.seek(0)
-                        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-
-                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                f.close()
-            except Exception:  # noqa: BLE001
-                pass
 
 
 def _prune(path: Path) -> bool:

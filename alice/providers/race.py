@@ -48,9 +48,10 @@ class Lane:
 
     # ------------------------------------------------------------------ what the router tells
     def trying(self, ref: str) -> bool:
-        """The router is about to ask `ref`. False: the other lane is asking it already."""
+        """The router is about to ask `ref`. False: the other lane is asking it already. One that has lost waits only for
+        its connection to end: when the faster model died in mid-answer, it kept the healthy one from being asked."""
         with self.race.lock:
-            if any(lane is not self and lane.ref == ref and not lane.done.is_set() for lane in self.race.lanes):
+            if any(lane is not self and lane.ref == ref and not lane.done.is_set() and not lane.lost for lane in self.race.lanes):
                 return False
             self.ref, self.since = ref, time.monotonic()
             return True
