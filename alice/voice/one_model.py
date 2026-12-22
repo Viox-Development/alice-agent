@@ -108,13 +108,15 @@ def setting(cfg: Any, key: str) -> bool:
     from alice.config import alice_home
 
     path = alice_home() / "config.toml"
+    fresh = False
     try:
         st = path.stat()
-        stamp: Any = (st.st_mtime_ns, st.st_size)  # two writes close together can carry the same time on Windows
+        stamp: Any = (st.st_mtime_ns, st.st_size)
+        fresh = abs(time.time() - st.st_mtime) < 1  # two writes close together can carry the same time on Windows
     except OSError:
         stamp = None
     with _disk_lock:
-        if (_disk["path"], _disk["stamp"]) != (path, stamp):
+        if fresh or (_disk["path"], _disk["stamp"]) != (path, stamp):
             live: dict[str, Any] = {}
             if stamp is not None:
                 import tomllib

@@ -3,6 +3,7 @@ service is scripted; nothing connects, clicks or records."""
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 import time
@@ -161,6 +162,11 @@ def test_the_setting_in_config_toml(monkeypatch, tmp_path):
     for text, both_on, model in (("[live]\none_alice = true\n", True, True), ("[live]\none_model = true\n", False, True), ("", False, False)):
         path.write_text(text, encoding="utf-8")
         assert one_alice.on(cfg) is both_on and one_model.enabled(cfg) is model
+    for text, both_on in (("[live]\none_alice = true\n", True), ("[live]\none_model = true\n", False)):  # as long, in the same tick
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, (now := time.time(), now))
+        monkeypatch.setitem(one_model._disk, "stamp", (path.stat().st_mtime_ns, path.stat().st_size))
+        assert one_alice.on(cfg) is both_on
     monkeypatch.delenv("GEMINI_API_KEY")
     path.write_text("[live]\none_alice = true\n", encoding="utf-8")
     assert not one_alice.on(cfg)
