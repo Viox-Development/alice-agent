@@ -647,8 +647,7 @@ def _visit(ctx: ToolContext, pg: Any, step: Step, pace: Pace) -> None:
     """An app joins the places in which it finds the pointer with straight lines: what counts for a drawing is that it gets
     every corner, not that the pointer moves evenly (alice/tools/pace.py)."""
     every = pace.every and getattr(pg, "__name__", "") == "pyautogui"  # another hand than the real mouse has its own way
-    start = time.monotonic()
-    for n, (x, y) in enumerate(step.points[1:], 1):
+    for x, y in step.points[1:]:
         if every:
             pg.failSafeCheck()
             pacing.every_move(x, y)
@@ -658,7 +657,7 @@ def _visit(ctx: ToolContext, pg: Any, step: Step, pace: Pace) -> None:
             pacing.next_frame()
             if ctx.cancelled():
                 raise _Stopped
-        _rest(ctx, start + n * pace.seconds)
+        _rest(ctx, time.monotonic() + pace.seconds)  # from now: catching up after a hitch would rush past the next corners
 
 
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:

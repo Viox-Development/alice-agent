@@ -375,6 +375,21 @@ def test_an_app_that_looks_seldom_still_gets_every_corner(app, monkeypatch):
     assert app.pg.lines < 30  # a busy computer may need another try, but it comes to an end
 
 
+def test_after_a_hitch_the_next_corners_are_not_rushed(app, monkeypatch):
+    """Seen on a busy Mac: the time that one corner lost was made up for on the next ones, and the app missed them (#1759)."""
+    now, at = [0.0], []
+
+    def to(x, y, **_kw):
+        at.append(now[0])
+        if len(at) == 3:
+            now[0] += 0.5
+    monkeypatch.setattr(hands.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(hands, "_rest", lambda ctx, until: now.__setitem__(0, max(now[0], until)))
+    step = hands.Step("drag", [(i, 0) for i in range(12)], corners=pace.Pace(0.04))
+    hands._visit(SimpleNamespace(cancelled=lambda: False), SimpleNamespace(dragTo=to), step, step.corners)
+    assert len(at) == 11 and min(b - a for a, b in zip(at, at[1:])) >= 0.039
+
+
 @pytest.fixture
 def windows(app, monkeypatch):
     """The two things Windows can do: hand on every move, and tell when the screen was drawn."""
