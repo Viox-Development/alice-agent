@@ -32,7 +32,6 @@ def _turkish(text: str) -> bool:
 JS_VALUES = {
     "kullanıcı", "sistem", "kurul", "genel",  # team message senders and the default agent area (alice/team.py)
     "Görevine başla.", "[olaylar]", "[takım mesaj", "Devam et.",  # old team prompts, still read from saved chats
-    '[aria-label="Kapat"], [aria-label="Close"]',  # the close button of a captured Duet panel, in either language
 }
 JS_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
 JS_CALL = re.compile(r'(?<![\w.$])_\(\s*(?:"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\]|\\.)*`)')

@@ -1,0 +1,60 @@
+/* Prism on both pages (prism.js): the opening with its question, box and six panes of glass, and the cards with a look into
+   each file. lumiere.css and dm-create.css add only what differs between the window and the phone. */
+.pr-open { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 40px 40px 22px; border-radius: 22px; background: var(--at-prism); }
+.pr-open :is(h1, h2) { font: 400 32px/1.2 var(--at-font-serif); letter-spacing: -.01em; text-align: center; color: var(--at-text); }
+.pr-ask { display: flex; align-items: flex-end; gap: 4px; width: min(660px, 100%); margin-top: 20px; padding: 9px; border: 1px solid var(--at-line); border-radius: 18px;
+  background: var(--at-card); box-shadow: var(--at-shadow-near); transition: border-color var(--at-fast), box-shadow var(--at-fast); }
+.pr-ask:focus-within { border-color: color-mix(in srgb, var(--k, var(--at-tint-violet)) 60%, var(--at-line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--k, var(--at-tint-violet)) 18%, transparent); }
+.pr-ask textarea { flex: 1; min-width: 0; height: 40px; max-height: 200px; padding: 8px 6px 8px 10px; border: 0; outline: 0; resize: none; background: none; color: var(--at-text); font: 400 16px/24px var(--at-font); }
+.pr-ask textarea::placeholder { color: var(--at-text-3); }
+.pr-ask .lu-ib, .pr-ask .lu-go { width: 40px; height: 40px; flex: none; border-radius: var(--at-r-md); }
+.pr-pill { display: flex; align-self: flex-start; align-items: center; gap: 6px; flex: none; height: 30px; margin: 5px 0 5px 3px; padding: 0 3px 0 9px; border-radius: var(--at-r-sm); font-size: var(--at-fs-small); font-weight: 500;
+  color: color-mix(in srgb, var(--k) 72%, var(--at-text)); background: color-mix(in srgb, var(--k) 16%, transparent); animation: at-pop var(--at-base) var(--at-spring) both; }
+.pr-pill[hidden] { display: none; }
+.pr-pill svg { width: 15px; height: 15px; }
+.pr-pill button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; }
+.pr-pill button:hover { background: var(--at-ghost); }
+
+/* the six panes */
+.pr-kinds { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); width: 100%; margin-top: 22px; }
+.pr-kind { display: grid; justify-items: center; gap: 2px; padding: 6px 2px 8px; border-radius: var(--at-r-lg); text-align: center; color: var(--at-text); }
+.pr-art { display: block; width: 118px; height: 102px; }
+:is(.pr-kind, .pr-mark) .pr-art svg { display: block; width: 100%; height: 100%; overflow: visible; fill: var(--k); stroke: none; }
+.pr-pane, .pr-floor { transition: transform var(--at-base) var(--at-ease), opacity var(--at-base) ease; }
+.pr-kind-t { font-size: var(--at-fs-body); font-weight: 500; white-space: nowrap; }
+.pr-kind:is(:hover, :focus-visible, [aria-pressed="true"]) .pr-pane { transform: translateY(-4px); }
+.pr-kind:is(:hover, :focus-visible, [aria-pressed="true"]) .pr-floor { transform: translateY(3px); }
+/* with one picked the light falls on that one */
+.pr-kinds.has-pick .pr-kind:not([aria-pressed="true"]) .pr-art { opacity: .5; }
+.pr-kinds.has-pick .pr-kind:not([aria-pressed="true"]):hover .pr-art { opacity: .8; }
+.pr-art { transition: opacity var(--at-base) ease; }
+.pr-kind[aria-pressed="true"] .pr-kind-t { font-weight: 600; color: color-mix(in srgb, var(--k) 60%, var(--at-text)); }
+.at-enter .pr-kind { animation: at-rise var(--at-slow) var(--at-ease) both; animation-delay: calc(var(--i, 0) * 40ms); }
+
+/* a look into a file: its first lines on a sheet that stands on the colour of its type, or the picture */
+.pr-look { position: relative; display: flex; justify-content: center; overflow: hidden; border-radius: var(--at-r-lg); background: color-mix(in srgb, var(--k) 13%, var(--at-surface)); }
+.pr-ext { align-self: center; font-size: 15px; font-weight: 600; letter-spacing: .04em; color: color-mix(in srgb, var(--k) 78%, var(--at-text)); }
+.pr-mark { display: flex; flex-direction: column; align-items: center; align-self: center; gap: 2px; }
+.pr-mark .pr-art { width: 84px; height: 73px; }
+.pr-mark .pr-ext { font-size: 12px; }
+.pr-look > img { width: 100%; height: 100%; object-fit: cover; }
+.pr-sheet { display: block; width: 74%; height: 130%; margin-top: 20px; padding: 13px 15px; overflow: hidden; border-radius: 7px 7px 0 0; background: var(--at-raised); box-shadow: var(--at-shadow-near);
+  color: var(--at-text-2); font-size: 11px; line-height: 1.55; text-align: start; pointer-events: none; user-select: none; overflow-wrap: anywhere; }
+.pr-sheet :is(h1, h2, h3, h4) { margin: 0 0 5px; font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--at-text); }
+.pr-sheet :is(p, ul, ol, pre, blockquote) { margin: 0 0 4px; }
+.pr-sheet ul { padding-inline-start: 13px; list-style: disc; }
+.pr-sheet ol { padding-inline-start: 15px; list-style: decimal; }
+.pr-sheet table { width: 100%; border-collapse: collapse; }
+.pr-sheet :is(td, th) { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--at-line); font-weight: 400; text-align: start; font-variant-numeric: tabular-nums; }
+.pr-sheet :is(td, th):last-child:not(:first-child) { padding-inline-end: 0; text-align: end; }
+.pr-sheet tr:first-child > * { color: var(--at-text); }
+.pr-sheet.is-plain { white-space: pre-wrap; }
+/* a web page stands there itself, small, at a width (--page) that shows it as a window does */
+.pr-sheet.is-page { position: relative; padding: 0; background: #fff; }
+.pr-sheet.is-page iframe { position: absolute; top: 0; left: 0; width: calc(100% * var(--page, 3)); height: calc(100% * var(--page, 3)); border: 0; transform: scale(calc(1 / var(--page, 3))); transform-origin: 0 0; }
+.pr-look.is-in > * { animation: at-fade var(--at-base) ease both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-pill, .at-enter .pr-kind, .pr-look.is-in > * { animation: none; }
+  .pr-pane, .pr-floor, .pr-art, .pr-ask { transition: none; }
+}

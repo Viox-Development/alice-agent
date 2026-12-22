@@ -1,4 +1,4 @@
-"""Duet's Tasks and Create for ALICE (alice/work.py): suggestions, the files ALICE made, task chats."""
+"""Focus and Prism (alice/work.py): suggestions, the files ALICE made, task chats."""
 
 import json
 

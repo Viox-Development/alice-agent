@@ -1,5 +1,5 @@
 "use strict";
-/* Memory on the phone: the beyin vault (alice/kasa.py) the desktop Memory page shows, in Duet's mobile look.
+/* Memory on the phone: the beyin vault (alice/kasa.py) the desktop Memory page shows.
    A row in the drawer opens it. Search, folders, recent notes; a note reads like the desktop one ([[links]] open
    the linked note, #tags search), with the notes that link to it; Edit saves through the same /api/kasa/save
    (a note changed elsewhere in the meantime is not overwritten). Uses m.js (push/pop/show/api/md) and dm.js. */
@@ -48,20 +48,7 @@ STACK.mem = [];
   v.setAttribute("aria-label", _("Memory"));
   v.hidden = true;
   proj.after(v);
-  const main = $("#chMain"), nw = $("#chNew");
-  if (!main || !nw) return;
-  const b = nw.cloneNode(true);
-  b.id = "chMemory";
-  const round = b.querySelector('[data-part="room-new-round"]');
-  if (round) { round.replaceChildren(svg("note", "mk-glyph")); }
-  const txt = b.querySelector("[data-i18n]");
-  if (txt) { txt.removeAttribute("data-i18n"); txt.textContent = _("Memory"); }
-  b.addEventListener("click", () => { haptic(); dmDrawer(false); show("mem"); });
-  const li = el("li", "mk-drawer-row");
-  li.appendChild(b);
-  // right under Everything
-  const host = main.closest("li") || main;
-  host.after(li);
+  $("#chMemory").addEventListener("click", () => { haptic(); dmDrawer(false); show("mem"); });
 })();
 
 RENDER.mem = function () {

@@ -1,4 +1,4 @@
-"""ALICE keeps talking while she works, the way Claude Duet's coordinator does: a message written during a job gets an
+"""ALICE keeps talking while she works, so nobody waits for the job: a message written during a job gets an
 answer at once (quick reply) and the job takes it into account; a long job in the main chat is handed to a background
 task, whose label (title · Working/Finished) sits over ALICE's line about it; a message that needs no words gets an emoji
 reaction.

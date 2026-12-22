@@ -1,0 +1,442 @@
+/* ALICE Lumière, the desktop page (index.html, lumiere.js). Written on atelier.css's tokens: no colour, curve or face of
+   its own. First the frame (rail, sheet, talk, side pane), then what stands in it, then the older pages' parts (menus,
+   dialogs, an open team, the setup) brought to the same register. app.css sits under all of this in a layer. */
+
+/* ================================================================== ground */
+:root { --rail-w: 288px; --lu-col: 700px; }
+/* app.css's names for the same things */
+:root, :root[data-theme] {
+  --bg: var(--at-surface); --side: var(--at-side); --panel: var(--at-surface); --raised: var(--at-raised);
+  --text: var(--at-text); --muted: var(--at-text-2); --faint: var(--at-text-3); --line: var(--at-line); --line-strong: var(--at-line);
+  --hover: var(--at-ghost); --user: var(--at-mine); --user-ink: var(--at-text); --ai-card: var(--at-hers); --shadow: var(--at-shadow);
+  --accent: var(--at-primary); --accent-ink: var(--at-on-primary); --accent-soft: var(--at-ghost-sel); --plan: var(--at-run);
+  --ok: var(--at-green); --err: var(--at-red); --warn: var(--at-yellow); --chat-w: var(--lu-col);
+  --r-sm: var(--at-r-xs); --r-md: var(--at-r-sm); --r-lg: var(--at-r-md);
+}
+:root[data-mode=dark] { --panel: var(--at-side); }
+[hidden] { display: none !important; }
+#zoomLayer { height: 100%; }
+body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
+/* in app.css's layer, so that prose and every page's own styles win over it */
+@layer base {
+  :where(#app) :is(ul, ol) { margin: 0; padding: 0; list-style: none; }
+  :where(#app) :is(h1, h2, h3, p) { margin: 0; }
+  :where(#app) :is(h1, h2, h3) { font-size: inherit; font-weight: 600; }
+}
+.lu-none { padding: var(--at-s-2) 10px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+.lu-none.is-big { padding: 40px var(--at-s-5); text-align: center; }
+:is(.lu-rail, .lu-sheet, .lu-find) :is(button, [role="button"]):focus-visible { outline: 2px solid var(--at-run); outline-offset: -2px; }
+
+.lu-more { padding: 4px 10px; border-radius: var(--at-r-xs); color: var(--at-text-2); font-size: var(--at-fs-small); cursor: pointer; }
+.lu-more:hover { background: var(--at-ghost); color: var(--at-text); }
+
+/* ================================================================== the frame */
+.lu-app { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); height: 100%; overflow: hidden; background: var(--at-side); }
+#app.side-hidden { grid-template-columns: 0 minmax(0, 1fr); }
+#app.side-hidden .lu-rail { visibility: hidden; }
+#app.rail-drag { cursor: col-resize; user-select: none; }
+.lu-sheet { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; background: var(--at-surface); }
+#app:is(.tasks-open, .panel-open, .chan:not(.chan-pane-off)):not(.tasks-max, .create-max, .in-page) .lu-sheet { grid-template-columns: minmax(0, 1fr) clamp(300px, 40%, 420px); }
+.lu-side { display: none; flex-direction: column; min-width: 0; min-height: 0; border-inline-start: 1px solid var(--at-line); background: var(--at-surface); }
+#app:is(.tasks-open, .panel-open, .chan:not(.chan-pane-off)) .lu-side { display: flex; }
+/* a page of its own (Memory) takes the sheet */
+#app.in-page:not(.tasks-max, .create-max) .lu-side { display: none; }
+
+/* ================================================================== the rail */
+.lu-rail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 8px 0; border-inline-end: 1px solid var(--at-line); }
+.rail-resize { position: absolute; inset-block: 0; inset-inline-end: -4px; z-index: 2; width: 8px; cursor: col-resize; touch-action: none; }
+.rail-resize:hover::after, .rail-drag .rail-resize::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 3px; width: 2px; background: var(--at-ghost-sel); }
+.lu-rail-top { display: flex; align-items: center; gap: 4px; height: 40px; margin-bottom: 10px; flex: none; }
+.lu-brand { flex: 1; margin-inline-start: 4px; letter-spacing: .01em; }
+.lu-brand span { color: var(--at-text-3); font-weight: 400; }
+.lu-rail-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -8px; padding: 0 8px 12px; scrollbar-gutter: stable; }
+.lu-nav { display: grid; gap: 2px; }
+.lu-nav-b, .lu-scene { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px 0 9px; border-radius: var(--at-r-sm); text-align: start; cursor: pointer; }
+.lu-nav-b > .lu-cut, .lu-scene > .lu-cut { flex: 1; }
+.lu-nav-b[data-sec="chat"] svg { color: var(--at-ink-orange); }
+.lu-nav-b:hover, .lu-scene:hover, .sess:hover { background: var(--at-ghost); }
+.lu-nav-b[aria-current], .lu-scene[aria-current], .sess[aria-current] { background: var(--at-ghost-sel); font-weight: 500; }
+.lu-rail-part > header { display: flex; align-items: center; height: 32px; margin: 18px 0 4px; padding-inline-start: 8px; color: var(--at-text-2); }
+.lu-rail-part > header h3 { flex: 1; font-size: var(--at-fs-small); font-weight: 500; }
+.lu-scenes { display: grid; gap: 2px; max-height: none; overflow: visible; }
+.lu-scene { padding-inline-start: 7px; }
+.lu-scene .lu-tile, .lu-find-row .lu-tile, .lu-scene-mark .lu-tile { width: 22px; height: 22px; border-radius: 7px; }
+.lu-scene .lu-tile svg, .lu-find-row .lu-tile svg, .lu-scene-mark .lu-tile svg { width: 13px; height: 13px; }
+.lu-scene.is-new { color: var(--at-text-2); }
+.lu-scene.is-new svg { width: 18px; margin-inline: 2px; }
+.lu-past { display: grid; gap: 2px; overflow: visible; padding: 0; }
+.sess { position: relative; display: flex; align-items: center; gap: 11px; padding: 7px 10px 7px 11px; border-radius: var(--at-r-sm); color: var(--at-text-2); cursor: pointer; }
+.sess svg { width: 17px; height: 17px; }
+.lu-past-t { flex: 1; min-width: 0; display: grid; }
+.lu-past-t b { font-weight: 500; line-height: 1.35; color: var(--at-text); }
+.lu-past-t small { font-size: var(--at-fs-tiny); line-height: 1.35; }
+.sess .is-run { color: var(--at-run); }
+.sess > .lu-ib { position: absolute; inset-inline-end: 6px; opacity: 0; background: var(--at-side); }
+.sess:is(:hover, :focus-within) > .lu-ib { opacity: 1; }
+.sess:is(:hover, :focus-within) > .lu-dot { visibility: hidden; }
+.sess .rename-in { width: 100%; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+#sideNav { display: none; }
+#sessAll { margin: 4px 0 0 2px; }
+.lu-me { display: flex; align-items: center; gap: 2px; flex: none; height: 46px; margin-inline: -8px; padding: 0 8px 0 8px; border-top: 1px solid var(--at-line); }
+#accountBtn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 6px; border-radius: var(--at-r-sm); text-align: start; }
+#accountBtn:hover { background: var(--at-ghost); }
+#accountBtn small { color: var(--at-text-3); font-size: var(--at-fs-tiny); }
+.lu-av { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 50%; overflow: hidden; background: var(--at-run); color: #fff; font-size: var(--at-fs-tiny); font-weight: 600; }
+.lu-av img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ================================================================== the talk */
+.lu-talk { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.lu-head { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 12px; height: 84px; padding: 8px 14px; flex: none; }
+.lu-head-l { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 34px; }
+.lu-head-r { display: flex; justify-content: flex-end; gap: 2px; }
+#app:not(.side-hidden) #openSide, #app:is(.tasks-open, .panel-open) #tasksBtn, #chatTitle, .lu-head-r > .lu-chip, #paletteBtn, #wideBtn, #app.chan #tasksBtn, #app.chan #panelBtn { display: none; }
+.lu-head-t { min-width: 0; }
+/* the head line of a scene or a team */
+.lu-scene-head { display: none; grid-template-columns: auto auto; align-items: center; justify-content: start; column-gap: 2px; min-width: 0; }
+#app:is(.chan, .chan-chat) .lu-scene-head { display: grid; grid-template-columns: minmax(0, auto) auto; }
+.lu-scene-door { display: flex; align-items: center; gap: 9px; min-width: 0; height: 32px; padding: 0 8px 0 6px; border-radius: var(--at-r-sm); font-weight: 500; }
+.lu-scene-door b { font-weight: 600; }
+.lu-scene-door:hover { background: var(--at-ghost); }
+.lu-scene-mark { flex: none; display: grid; }
+.lu-scene-head > .lu-ib { grid-area: 1 / 2; }
+#chanSub { grid-area: 2 / 1 / auto / -1; padding-inline-start: 37px; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+
+.lu-scroll { flex: 1; min-height: 0; overflow-y: auto; outline: 0; }
+.lu-flow { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: var(--lu-col); min-height: 100%; margin: 0 auto; padding: 8px 26px 20px; }
+.lu-flow > :first-child { margin-top: auto; }
+#app.empty #messages { display: flex; }
+#app.wide { --lu-col: 1200px; }
+
+/* what stands around an answer: her thought, the steps she took, the work it reports on */
+.lu-thought { margin: 0 0 6px 2px; }
+.lu-thought summary { display: flex; align-items: center; gap: 6px; color: var(--at-text-2); font-size: var(--at-fs-small); cursor: pointer; }
+.lu-thought summary svg, .steps-head > i svg { width: 15px; height: 15px; transition: transform var(--at-fast) ease; }
+.lu-thought[open] summary svg, .lu-steps:not(.collapsed) > .steps-head > i svg { transform: rotate(90deg); }
+.lu-thought .tbody { margin: 6px 0 4px 7px; padding-inline-start: 14px; border-inline-start: 1px solid var(--at-line); color: var(--at-text-2); font-size: var(--at-fs-small); white-space: pre-wrap; }
+.lu-steps { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; overflow: visible; }
+.lu-steps > .steps-head { display: inline-flex; align-items: center; gap: 7px; width: auto; padding: 3px 8px 3px 2px; border-radius: var(--at-r-xs); font-size: var(--at-fs-small); color: var(--at-text-2); }
+.lu-steps > .steps-head b { font-weight: 500; color: var(--at-text); }
+.lu-steps > .steps-head em { font-style: normal; color: var(--at-red); }
+.lu-steps > .steps-head > :empty:not(i) { display: none; }
+.lu-steps > .steps-body { margin: 4px 0 0; padding: 5px 6px; border: 0; border-radius: var(--at-r-md); background: var(--at-hers); }
+.lu-steps .steps-body > * + * { border-top: 0; }
+.lu-steps .steps-body > :is(.tool, .tool-group) { padding: 0; }
+.lu-steps :is(.tool, .tool-group) { margin: 0; }
+.lu-steps .tool-row { gap: 10px; min-height: 34px; margin: 0; padding: 4px 8px; border-radius: var(--at-r-xs); font-size: var(--at-fs-body); }
+.lu-steps .tool-row:hover { background: var(--at-ghost); }
+.lu-steps .tool-row .verb, .lu-steps .tool-row:hover .verb { font-weight: 400; color: var(--at-text); }
+.lu-steps .tool-row .arg { font: 400 var(--at-fs-small)/20px var(--at-font-mono); color: var(--at-text-2); }
+.lu-steps .tool-row .meta, .lu-steps .tool-row .tchev { color: var(--at-text-3); }
+.lu-steps .tstat { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; color: var(--at-ink-green); background: color-mix(in srgb, currentColor var(--at-ink-mix), transparent); }
+.lu-steps .tool.err .tstat { color: var(--at-ink-red); }
+.lu-steps .tool.running .tstat { color: var(--at-ink-blue); }
+.lu-steps .tstat .ti { width: 14px; height: 14px; }
+.lu-steps .tool .tstat .ti, .lu-steps .tool.err .verb { color: inherit; }
+.lu-steps .tool .tstat::after { content: none !important; }
+.lu-steps .tool-peek { margin: 0 8px 6px 42px; padding: 0; border: 0; font: 400 var(--at-fs-small)/18px var(--at-font); color: var(--at-text-2); }
+.lu-steps .tool.err .tool-peek { color: var(--at-red); }
+.lu-steps :is(.tool-body, .group-body) { margin: 2px 8px 8px 42px; }
+#messages > .todo, #messages > .turn-sum, .turn-sum { display: none; }
+.lu-refs { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-bottom: 6px; }
+.lu-ref { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; height: 28px; padding: 0 10px 0 8px; border-radius: 9px; font-size: var(--at-fs-small); color: var(--at-text-2);
+  box-shadow: inset 0 0 0 1px var(--at-line); }
+.lu-ref:hover { background: var(--at-ghost); }
+.lu-ref b { font-weight: 500; color: var(--at-text); }
+.lu-ref svg { width: 14px; height: 14px; }
+.lu-ref-s { flex: none; }
+.lu-route-lone > .lu-hers { display: none; }
+#messages > .note { margin: 0; padding-inline: 2px; text-align: start; color: var(--at-text-2); font-size: var(--at-fs-small); }
+#messages > .note.err { color: var(--at-red); }
+#messages > .hist-earlier { align-self: center; padding: 4px 12px; border-radius: 9px; background: var(--at-ghost); color: var(--at-text-2); font-size: var(--at-fs-small); }
+#messages > .hist-earlier:hover { color: var(--at-text); }
+.lu-doing { display: flex; align-items: center; gap: 9px; padding: 2px; font-size: var(--at-fs-body); color: var(--at-text-2); }
+.lu-doing .secs { font-size: var(--at-fs-tiny); }
+/* ================================================================== the message box */
+.lu-dock { flex: none; width: 100%; max-width: calc(var(--lu-col) + 20px); margin: 0 auto; padding: 0 16px 10px; }
+#dock > :is(#planbar, #queue, #team, #dockTop) { max-width: none; }
+.pb-ring .fg { stroke: var(--at-run); }
+#jump { right: 0; border-radius: 11px; background: var(--at-raised); border-color: var(--at-line); }
+.lu-write-wrap { position: relative; }
+.lu-write { display: flex; flex-wrap: wrap; align-items: flex-end; padding: 6px; border: 1px solid var(--at-line); border-radius: var(--at-r-xl); background: var(--at-card); box-shadow: var(--at-shadow-near); }
+.lu-write textarea { flex: 1 1 0; min-width: 0; height: 36px; max-height: min(320px, 40vh); padding: 7px 4px; border: 0; outline: 0; resize: none; background: none; color: var(--at-text);
+  font: 400 var(--at-fs-row)/1.45 var(--at-font); }
+.lu-write textarea::placeholder { color: var(--at-text-3); }
+.lu-write textarea:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lu-write > .lu-ib { height: 36px; }
+.lu-write .lu-tools { display: flex; align-items: center; gap: 2px; min-width: 0; height: 36px; }
+.lu-write #attachments { flex: 0 0 100%; margin: 0 0 4px; }
+.lu-write.is-tall textarea { order: 1; flex-basis: 100%; padding: 7px 10px; }
+.lu-write.is-tall > .lu-ib { order: 2; }
+.lu-write.is-tall .lu-tools { order: 3; flex: 1; justify-content: flex-end; }
+.lu-write .lu-go { margin-inline-start: 4px; }
+.lu-write .c-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 170px; height: 28px; padding: 0 9px; border: 0; border-radius: 9px; background: none; color: var(--at-text-2);
+  font-size: var(--at-fs-small); white-space: nowrap; }
+.lu-write .c-btn:hover { background: var(--at-ghost); color: var(--at-text); }
+.lu-write .c-btn svg { width: 15px; height: 15px; }
+.lu-write .c-btn [data-ic="chevron-down"] svg { width: 12px; height: 12px; opacity: .7; }
+#thinkBtn.dim, #thinkBtn:has(#thinkLabel:empty) { display: none; }
+#app.cloud-chat .lu-write .c-btn { display: none; }  /* a cloud chat runs on the account: this PC's folder, model and mode don't apply */
+.lu-write.is-tight .c-btn > .lu-cut, .lu-write.is-tight .c-btn > [data-ic="chevron-down"] { display: none; }
+#micBtn.is-on { color: var(--at-red); background: color-mix(in srgb, var(--at-red) 12%, transparent); }
+#micBtn.lu-pulse { animation: lu-glow .6s ease-in-out infinite alternate; }
+#sendBtn .i-stop, #app.busy #sendBtn .i-send { display: none; }
+#app.busy #sendBtn .i-stop { display: contents; }
+.lu-fine { margin: 8px 0 0; text-align: center; font-size: var(--at-fs-tiny); color: var(--at-text-3); }
+.lu-quota { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px 6px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+.lu-quota-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lu-quota-x { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; }
+.lu-quota-x:hover { background: var(--at-ghost); }
+.lu-quota-x svg { width: 14px; height: 14px; }
+
+/* ================================================================== the side pane, and Focus */
+.lu-side-head { display: flex; align-items: center; gap: 4px; height: 48px; flex: none; padding: 0 8px 0 14px; border-bottom: 1px solid var(--at-line); }
+.lu-side-head h2 { flex: 1; font-size: var(--at-fs-row); }
+.lu-tabs, .lu-sieve { display: flex; gap: 4px; }
+.lu-tabs { flex: 1; min-width: 0; }
+.lu-tabs button, .lu-sieve button { height: 30px; padding: 0 10px; border-radius: 9px; white-space: nowrap; cursor: pointer; }
+.lu-sieve button { height: 28px; font-size: var(--at-fs-small); color: var(--at-text-2); }
+:is(.lu-tabs, .lu-sieve) button:hover { background: var(--at-ghost); }
+:is(.lu-tabs, .lu-sieve) button[aria-selected="true"] { background: var(--at-ghost-sel); color: var(--at-text); font-weight: 500; }
+.lu-focus { position: relative; flex: 1; min-height: 0; display: flex; }
+#app:not(.tasks-open) .lu-focus, #app.chan .lu-focus, #app:not(.panel-open) #panel, #app.tasks-open #panel, #app.chan #panel { display: none; }
+#chanPane { display: none; }
+#app.chan #chanPane { display: flex; }
+.lu-jobs-side { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px 20px; }
+.lu-add { display: flex; align-items: center; gap: 9px; flex: none; height: 44px; padding: 0 8px 0 12px; border: 1px solid var(--at-line); border-radius: var(--at-r-md); background: var(--at-card); color: var(--at-text-2); }
+.lu-add:focus-within { border-color: var(--at-text-3); }
+.lu-add input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--at-text); font: inherit; }
+.lu-add input::placeholder { color: var(--at-text-3); }
+/* a task's page: over the list in the pane, beside it on the Focus page */
+.lu-job-page { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; min-width: 0; background: var(--at-surface); }
+.lu-job-page > header { display: flex; align-items: center; gap: 2px; flex: none; height: 44px; padding: 0 8px; }
+.lu-job-page > header h2 { flex: 1; visibility: hidden; }
+.lu-job-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 26px; }
+.lu-write.is-small { flex: none; margin: 6px 14px 14px; padding-inline-start: 8px; }
+.lu-write-files { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 8px; max-height: 30vh; padding: 6px 4px 2px; overflow-y: auto; }
+.lu-write-files[hidden] { display: none; }
+#app.tasks-max .lu-talk { display: none; }
+#app.tasks-max .lu-side { border: 0; }
+#app.tasks-max #paneClose, #app.tasks-max #tpBack { display: none; }
+#app.tasks-max .lu-side-head { border: 0; padding-top: 6px; }
+#app.tasks-max.side-hidden .lu-side-head, #app.create-max.side-hidden .lu-prism { padding-inline-start: 52px; }
+#app.tasks-max .lu-focus { display: grid; grid-template-columns: minmax(280px, 410px) minmax(0, 1fr); }
+#app.tasks-max .lu-side-head { position: relative; }
+#app.tasks-max .lu-jobs-side { padding-top: 4px; border-inline-end: 1px solid var(--at-line); }
+#app.tasks-max .lu-job-page { position: relative; inset: auto; }
+#app.tasks-max .lu-job-page > header { padding-inline: 34px; }
+#app.tasks-max .lu-job-page .ld-page { max-width: 720px; }
+#app.tasks-max .lu-job-scroll { padding: 0 40px; }
+#app.tasks-max .lu-write.is-small { width: calc(100% - 80px); max-width: 720px; margin-inline: 40px; }
+.lu-empty { display: none; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 24px; text-align: center; color: var(--at-text-2); }
+.lu-empty b { font-weight: 500; color: var(--at-text); }
+#app.tasks-max:not(.task-page-open) .lu-empty { display: flex; }
+/* with the rail away, the pages without a head line still need the way back to it */
+#app:is(.tasks-max, .create-max).side-hidden .lu-talk { display: block; position: absolute; top: 0; inset-inline-start: 0; z-index: 3; }
+#app:is(.tasks-max, .create-max).side-hidden .lu-talk > :not(.lu-head), #app:is(.tasks-max, .create-max) .lu-head > :not(.lu-head-l) { display: none; }
+#app:is(.tasks-max, .create-max) .lu-head { display: block; height: auto; }
+
+/* the chat's page (side.js) */
+#panel { flex: 1; width: auto !important; min-height: 0; display: flex; flex-direction: column; border: 0; background: none; box-shadow: none; position: static !important; }
+#panelBody { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* ================================================================== Prism */
+.lu-prism { display: none; min-height: 0; overflow-y: auto; }
+#app.create-max .lu-prism { display: block; }
+#app.create-max .lu-talk, #app.create-max .lu-side { display: none; }
+.lu-prism-in { max-width: 1152px; margin: 0 auto; padding: 20px 44px 48px; }
+.lu-made-head { display: flex; align-items: center; gap: 2px; min-height: 40px; margin: 22px 0 8px; }
+.lu-made-head h2 { flex: 1; min-width: max-content; font-size: var(--at-fs-row); font-weight: 600; }
+.lu-made-types { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#createTypes .lu-chip { flex: none; height: 28px; padding: 0 10px; border-radius: 9px; font-size: var(--at-fs-small); color: var(--at-text-2); cursor: pointer; }
+#createTypes .lu-chip:hover { background: var(--at-ghost); }
+#createTypes .lu-chip[aria-pressed="true"] { background: var(--at-ghost-sel); color: var(--at-text); font-weight: 500; }
+.lu-made-q { width: 200px; height: 32px; margin-inline-start: 6px; padding: 0 10px; border: 1px solid var(--at-line); border-radius: var(--at-r-sm); outline: 0; background: var(--at-card); color: var(--at-text); }
+.lu-made-q:focus { border-color: color-mix(in srgb, var(--at-tint-violet) 60%, var(--at-line)); }
+.lu-made-q[hidden], .lu-made-head > .lu-ib[hidden] { display: none; }
+.lu-made { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.lu-made-f { position: relative; min-width: 0; }
+.lu-made-b { display: block; border-radius: var(--at-r-lg); cursor: pointer; }
+.lu-made-b > .pr-look { height: 176px; transition: box-shadow var(--at-fast); }
+.lu-made-b:hover > .pr-look { box-shadow: inset 0 0 0 99px var(--at-ghost), 0 0 0 1px var(--at-line); }
+.lu-made-t { display: grid; padding: 9px 34px 0 4px; line-height: 1.4; }
+.lu-made-t b { font-weight: 500; }
+.lu-made-t small { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.lu-made-f > .lu-ib { position: absolute; bottom: 4px; inset-inline-end: 0; width: 30px; height: 30px; }
+.lu-made-none { padding: 24px 0; color: var(--at-text-2); font-size: var(--at-fs-small); }
+.lu-made-none[hidden], .lu-made-all[hidden] { display: none; }
+.lu-made-all { margin-top: 18px; }
+
+/* ================================================================== the search window */
+.lu-find-layer { position: fixed; inset: 0; z-index: var(--at-z-palette); display: grid; justify-items: center; align-items: start; padding: 12vh 20px 20px; background: var(--at-scrim); animation: at-fade var(--at-fast) ease both; }
+.lu-find { width: min(600px, 100%); max-height: 66vh; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--at-r-lg); background: var(--at-raised); color: var(--at-text); box-shadow: var(--at-shadow);
+  animation: at-dialog var(--at-base) var(--at-ease) both; }
+.lu-find-in { display: flex; align-items: center; gap: 11px; flex: none; height: 52px; padding: 0 16px; border-bottom: 1px solid var(--at-line); color: var(--at-text-2); }
+.lu-find-in input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--at-text); font: 400 var(--at-fs-row) var(--at-font); }
+#findList { margin: 0; padding: 6px; overflow-y: auto; list-style: none; }
+.lu-find-row { display: flex; align-items: center; gap: 11px; height: 38px; padding: 0 10px; border-radius: var(--at-r-sm); cursor: pointer; }
+.lu-find-row > i svg { width: 17px; height: 17px; margin-inline: 2.5px; color: var(--at-text-2); }
+.lu-find-row small { margin-inline-start: auto; flex: none; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.lu-find-row[aria-selected="true"] { background: var(--at-ghost-sel); }
+.lu-find-note { flex: none; font-size: var(--at-fs-tiny); color: var(--at-ink-orange); }
+
+/* ================================================================== menus, dialogs, buttons, tips */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 14px; border: 0; border-radius: 11px; background: none; box-shadow: inset 0 0 0 1px var(--at-line);
+  color: var(--at-text); font-size: var(--at-fs-body); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--at-fast) ease; }
+.btn:hover { background: var(--at-ghost); filter: none; }
+.btn:is(.primary, .accent) { background: var(--at-primary); color: var(--at-on-primary); box-shadow: none; }
+.btn:is(.primary, .accent):hover { background: color-mix(in srgb, var(--at-primary) 86%, var(--at-on-primary)); }
+.btn.ghost { box-shadow: none; }
+.btn.danger { color: var(--at-red); }
+.btn.on { background: var(--at-ghost-sel); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn svg:not([width]) { width: 15px; height: 15px; }
+.switch.on { background: var(--at-run); }
+#menu { padding: 5px; border: 0; border-radius: var(--at-r-md); background: var(--at-raised); box-shadow: var(--at-shadow), inset 0 0 0 1px var(--at-line); transform-origin: top; animation: at-menu var(--at-fast) var(--at-ease) both; }
+.mi { align-items: center; padding: 6px 9px; border-radius: 9px; }
+.mi:hover, .mi.on { background: var(--at-ghost); }
+.mi svg { margin-top: 0; }
+.mi .mt b { font-weight: 400; font-size: var(--at-fs-body); }
+.lu-menu-head { padding: 6px 10px 2px; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.lu-menu-sep { height: 1px; margin: 4px 6px; background: var(--at-line); }
+.lu-sched-head { padding: 6px 10px 2px; font-weight: 600; }
+.lu-sched-line { padding: 0 10px 4px; font-size: var(--at-fs-small); color: var(--at-text-2); }
+#overlay { background: var(--at-scrim); animation: at-fade var(--at-fast) ease both; }
+.dialog { border: 0; border-radius: var(--at-r-lg); background: var(--at-raised); color: var(--at-text); box-shadow: var(--at-shadow), inset 0 0 0 1px var(--at-line); animation: at-dialog var(--at-base) var(--at-ease) both; }
+.dialog h2 { font-size: 18px; font-weight: 600; }
+.dialog .fl { margin-bottom: 2px; font-size: var(--at-fs-body); font-weight: 500; color: var(--at-text); }
+.dialog .fh { font-size: var(--at-fs-small); color: var(--at-text-2); }
+.dialog :is(input:not([type]), input[type="text"], input[type="number"], input[type="password"], select, textarea) { width: 100%; min-height: 38px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--at-r-sm);
+  outline: 0; background: var(--at-ghost); color: var(--at-text); font: inherit; }
+.dialog :is(input:not([type]), input[type="text"], input[type="number"], input[type="password"], select, textarea):focus { border-color: var(--at-text-3); }
+.dialog select option { background: var(--at-raised); color: var(--at-text); }
+.dialog .np-opts > summary { padding: 6px 0; color: var(--at-text-2); cursor: pointer; }
+.dialog .np-opts > * + * { margin-top: 12px; }
+.dialog .sec { margin: 28px 0 8px; font-size: var(--at-fs-row); font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--at-text); }
+.dialog .pill { padding: 0; background: none; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.dialog.task-dlg { width: min(560px, calc(100vw - 32px)); }
+.task-dlg .chip { padding: 4px 10px; border: 0; border-radius: 9px; background: var(--at-ghost); color: var(--at-text); font-size: var(--at-fs-small); }
+.task-dlg .chip.on { background: var(--at-primary); color: var(--at-on-primary); }
+.task-dlg .perm-opt { border: 0; border-radius: var(--at-r-md); background: none; box-shadow: inset 0 0 0 1px var(--at-line); text-align: start; }
+.task-dlg .perm-opt.on { background: none; box-shadow: inset 0 0 0 2px var(--at-primary); }
+.task-dlg .perm-opt.on :is(b, small) { color: inherit; }
+.task-dlg .key-edit { display: flex; align-items: center; gap: 8px; }
+.task-dlg .key-edit > input { flex: 1; min-width: 0; }
+.dialog.lu-report { width: min(640px, calc(100vw - 32px)); }
+.lu-report-body { max-height: 60vh; margin: 12px 0; overflow: auto; }
+.dialog.lu-scene-dlg { display: flex; flex-direction: column; gap: 14px; width: min(420px, calc(100vw - 32px)); }
+.lu-dlg-head { display: flex; align-items: center; gap: 11px; }
+.lu-dlg-head h2 { flex: 1; margin: 0; }
+.lu-dlg-head .lu-scene-mark .lu-tile { width: 34px; height: 34px; border-radius: 11px; }
+.lu-dlg-head .lu-scene-mark svg { width: 18px; height: 18px; }
+.lu-scene-dlg p { margin: 0; }
+.chip-btn { padding: 4px 12px; border: 0; border-radius: 9px; color: var(--at-text-2); font-size: var(--at-fs-body); }
+.chip-btn.on { background: var(--at-ghost-sel); color: var(--at-text); font-weight: 500; }
+#toast { border-radius: var(--at-r-sm); background: var(--at-primary); color: var(--at-on-primary); box-shadow: var(--at-shadow); }
+/* an approval's card */
+.tp-decide { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 8px; padding: 14px; border-radius: var(--at-r-md); box-shadow: inset 0 0 0 1px var(--at-line); }
+.tp-decide .tp-body { max-height: 180px; overflow-y: auto; white-space: pre-wrap; font-size: var(--at-fs-small); color: var(--at-text-2); }
+.tp-opts { display: grid; gap: 6px; }
+.tp-opt { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--at-r-sm); box-shadow: inset 0 0 0 1px var(--at-line); text-align: start; }
+.tp-opt:hover { background: var(--at-ghost); }
+.tp-opt[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--at-primary); }
+.tp-opt i { width: 16px; height: 16px; flex: none; margin-inline-start: auto; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--at-text-3); }
+.tp-opt[aria-checked="true"] i { box-shadow: inset 0 0 0 5px var(--at-primary); }
+.tp-decide input { height: 38px; padding: 0 12px; border: 0; border-radius: var(--at-r-sm); outline: 0; background: var(--at-ghost); color: var(--at-text); font: inherit; }
+.tp-decide .tp-send { align-self: flex-end; }
+
+/* ================================================================== pages drawn by ui.js and tasks.js */
+#pageView { flex: 1; min-height: 0; overflow-y: auto; }
+#app.in-page :is(#scroller, #dock), #app.in-project #scroller, #app.in-project:not(.chan) #dock, #statusbar { display: none; }
+/* the head line stands over the page; only what is in it takes a click */
+#app.in-page .lu-head { position: absolute; inset: 0 0 auto; z-index: 2; pointer-events: none; }
+#app.in-page .lu-head :is(button, .lu-face) { pointer-events: auto; }
+.page { padding-top: 40px; }
+.page-head h1, .page > h2 { font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
+.card-list { border: 0; border-radius: var(--at-r-md); background: none; box-shadow: inset 0 0 0 1px var(--at-line); }
+.card-row:hover { background: var(--at-ghost); }
+
+/* ================================================================== an open team: its conversation in the talk (projects.js) */
+#projectView .pv-head, #projectView .pv-threads, #projectView .pv-grip, #projectView .pd-say, #projectView .pd-head { display: none; }
+#projectView { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; }
+#projectView > :not(.pv-body), #projectView .pv-detail > :not(.pd-feed) { width: calc(100% - 52px); max-width: calc(var(--lu-col) - 52px); margin-inline: auto; }
+#projectView .pv-body, #projectView .pv-detail { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+#projectView .pd-feed, #projectView .pd-feed.chat { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px max(26px, calc(50% - var(--lu-col) / 2 + 26px)) 24px; }
+#projectView .pd-feed.chat > * { margin-block: 0; }
+#projectView .pd-tabs { display: flex; gap: 4px; padding: 4px 0; border: 0; }
+#projectView .pd-tab { height: 30px; padding: 0 10px; border: 0; border-radius: 9px; }
+#projectView .pd-tab:hover { background: var(--at-ghost); }
+#projectView .pd-tab.on { background: var(--at-ghost-sel); font-weight: 500; }
+#projectView .pv-summary { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--at-line); border-radius: var(--at-r-md); background: none; }
+#projectView .pv-summary > summary { display: flex; gap: 8px; font-size: var(--at-fs-small); color: var(--at-text-2); cursor: pointer; list-style: none; }
+#projectView .pv-summary > summary > span:first-child { flex: none; font-weight: 500; color: var(--at-text); }
+#projectView .pv-summary .sum-peek { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#projectView .pf-msg:not(.me) { max-width: 100%; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+#projectView .pf-msg.me { align-self: flex-end; max-width: 78%; padding: 10px 14px; border: 0; border-radius: var(--at-r-lg) var(--at-r-lg) 5px var(--at-r-lg); background: var(--at-mine); color: var(--at-text); }
+#projectView .tl-day { font-size: var(--at-fs-small); font-weight: 500; letter-spacing: 0; text-transform: none; }
+
+/* ================================================================== a file opened in its window */
+.dialog.preview { display: flex; flex-direction: column; width: min(1040px, 94vw); height: 88vh; max-height: 88vh; padding: 0; overflow: hidden; }
+.preview .pv-head { display: flex; align-items: center; gap: 12px; flex: none; padding: 12px 12px 12px 16px; border-bottom: 1px solid var(--at-line); }
+.pv-ext { width: 34px; height: 34px; font-size: 9.5px; }
+.pv-title { flex: 1; min-width: 0; display: grid; }
+.pv-title :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-title small { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.pv-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.pv-acts .pv-app { margin-inline-end: 6px; }
+.preview .pv-file { flex: 1; min-height: 0; display: block; padding: 0; overflow: auto; background: var(--at-ghost); }
+.pv-file > :is(.md:not(.pv-office), .pv-code, .pv-table, .pv-note) { margin: 24px; }
+.pv-file > .md:not(.pv-office) { max-width: 46rem; margin-inline: auto; padding: 0 24px; }
+.pv-file > img { max-width: calc(100% - 48px); margin: 24px auto; }
+.pv-file > iframe { display: block; width: 100%; height: 100%; border-radius: 0; }
+/* Word, Excel, PowerPoint: a sheet of paper on a desk */
+.pv-office { max-width: 52rem; margin: 24px auto; padding: 48px 56px; border-radius: 6px; background: var(--at-surface); color: var(--at-text); box-shadow: var(--at-shadow-near); font-size: var(--at-fs-row); line-height: 1.6; }
+.pv-office :is(h1, h2, h3, h4, h5, h6) { margin: 1.4em 0 .5em; font-weight: 600; line-height: 1.3; }
+.pv-office > :first-child { margin-top: 0; }
+.pv-office h1 { font-size: 1.6em; } .pv-office h2 { font-size: 1.3em; } .pv-office h3 { font-size: 1.12em; }
+.pv-office p { margin: 0 0 .75em; }
+.pv-office ul { margin: 0 0 .9em; padding-inline-start: 1.5em; list-style: disc; }
+.pv-office table { margin: .75rem 0; border-collapse: collapse; }
+.pv-office td { padding: 4px 8px; border: 1px solid var(--at-line); vertical-align: top; }
+.pv-office section.slide { padding: .5rem 0 1rem; border-bottom: 1px solid var(--at-line); }
+
+/* ================================================================== the setup (wizard.js) */
+.wizard { background: var(--at-scrim); }
+.wz-card { padding: 24px 24px 18px; border: 0; border-radius: var(--at-r-lg); background: var(--at-raised); color: var(--at-text); box-shadow: var(--at-shadow); }
+.wz-logo { width: 36px; height: 36px; }
+.wz-card h1 { font-size: 18px; font-weight: 600; letter-spacing: 0; }
+:is(.wz-lead, .wz-label, .wz-sec, .wz-key-head small, .wz-feat-txt small, .wz-total, .wz-status) { color: var(--at-text-2); }
+.wz-dots i, .wz-badge, .wz-bar { background: var(--at-ghost-sel); }
+.wz-dots i.on { background: var(--at-primary); }
+.wz-bar i { background: var(--at-run); }
+.wz-seg { gap: 2px; padding: 2px; border: 0; border-radius: var(--at-r-sm); background: var(--at-ghost); }
+.wz-seg button { padding: 5px 14px; border: 0; border-radius: var(--at-r-xs); background: none; color: var(--at-text); font-size: var(--at-fs-body); }
+.wz-seg button.on { background: var(--at-raised); box-shadow: var(--at-shadow-near); font-weight: 500; }
+:is(.wz-list, .wz-feats) { gap: 0; }
+:is(.wz-feat, .wz-key) { padding: 12px 2px; border: 0; border-bottom: 1px solid var(--at-line); border-radius: 0; background: none; }
+.wz-feat:hover { background: var(--at-ghost); }
+.wz-feat.installed { opacity: 1; }
+:is(.wz-feat, .wz-sub) input { accent-color: var(--at-primary); }
+.wz-ok { color: var(--at-green); }
+.wz-badge { color: var(--at-text-2); }
+.wz-log { border-radius: var(--at-r-sm); background: var(--at-ghost); }
+.wz-form input { border: 0; border-radius: var(--at-r-sm); background: var(--at-ghost); }
+
+/* ================================================================== a page opening (docs/DESIGN.md, Motion) */
+#createTab.at-enter .pr-ask { animation: at-rise var(--at-slow) var(--at-ease) both; }
+.kasa.at-enter > .kasa-side { --at-from: -24px; animation: at-slide var(--at-slow) var(--at-ease) both; }
+.kasa.at-enter > .kasa-main { animation: at-rise var(--at-slow) var(--at-ease) var(--at-step) both; }
+.kasa.at-enter > .kasa-right { animation: at-slide var(--at-slow) var(--at-ease) calc(var(--at-step) * 2) both; }
+
+/* ================================================================== a narrow window */
+@media (max-width: 1040px) {
+  #app:is(.tasks-open, .panel-open, .chan:not(.chan-pane-off)):not(.tasks-max, .create-max) .lu-sheet { grid-template-columns: minmax(0, 1fr); }
+  #app:not(.tasks-max, .create-max) .lu-side { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 6; width: min(400px, 100%); box-shadow: var(--at-shadow); }
+}
+@media (max-width: 700px) {
+  .preview.dialog { width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }
+  .pv-file > .pv-office { margin: 0; padding: 20px; border-radius: 0; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lu-face::after, .lu-word, .shimmer, .lu-tile svg, #menu, .dialog, #overlay, .lu-find-layer, .lu-find, #micBtn { animation: none !important; }
+  #createTab.at-enter .pr-ask, .kasa.at-enter > * { animation: none; }
+}

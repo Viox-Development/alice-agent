@@ -200,7 +200,7 @@ def test_platform_changes_decides_by_path_and_by_content():
         "alice/tools/run.py": "subprocess.Popen(cmd, creationflags=flags)\n",
     }
     read = texts.get
-    assert pc.needs_platform_tests(["alice/app/cloud_chats.py", "docs/SERVER.md", "alice/app/static/duet.js"], read) is False
+    assert pc.needs_platform_tests(["alice/app/cloud_chats.py", "docs/SERVER.md", "alice/app/static/lumiere.js"], read) is False
     assert pc.needs_platform_tests(["alice/memory.py"], read) is True
     assert pc.needs_platform_tests(["alice/tools/run.py"], read) is True
     for path in ("alice/winconsole.py", "alice/hud/cocoa.py", "alice/modes/background/win32.py", "tests/conftest.py",

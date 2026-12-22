@@ -11,14 +11,14 @@ chat is where you left it.
 
 | | |
 |---|---|
-| **Everything** | your main chat with ALICE |
-| **Tasks** | what she is working on, what waits for you, what is scheduled |
-| **Create** | documents, presentations, spreadsheets, web pages, designs and pictures she makes |
+| **ALICE** | your main chat with ALICE |
+| **Focus** | what she is working on, what waits for you, what is scheduled |
+| **Prism** | documents, presentations, spreadsheets, web pages, designs and pictures she makes |
 | **Memory** | [what she remembers](memory.md) |
-| **Channels** | chats of their own for one subject, with a name and a purpose |
+| **Scenes** | chats of their own for one subject, with a name and a purpose |
 | **Sessions** | earlier chats |
 
-**On the right**, Ctrl+J opens a pane with two tabs. **Tasks** lists the work. **This chat** shows the plan, every file
+**On the right**, Ctrl+J opens a pane with two tabs. **Focus** lists the work. **This chat** shows the plan, every file
 changed with its differences, how full the model's context is, and the browser.
 
 **Ctrl+K** finds everything: chats, tasks, settings and commands.
@@ -58,9 +58,9 @@ Press **Edit** under one of your messages to change it and send it again, or **R
 she changed with her file tools since then return to how they were. What a shell command changed can't be undone this
 way.
 
-## Tasks
+## Focus
 
-Write a job at the bottom of **Tasks** and ALICE does it on the side. Each one shows its state and why it waits: your
+**Focus** is where the tasks are. Write a job in the line over the list and ALICE does it on the side. Each one shows its state and why it waits: your
 approval, an answer, a limit, an error. **Suggested** holds ideas of hers; nothing there starts until you start it.
 
 Anything with a time in it ("every morning at 9") becomes a [scheduled task](core.md#scheduled-tasks).

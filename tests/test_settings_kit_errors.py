@@ -98,7 +98,7 @@ def test_every_listed_shortcut_has_a_handler():
     alice = src("settings-alice.js")
     block = alice[alice.index("const SHORTCUTS = ["):alice.index("];", alice.index("const SHORTCUTS = ["))]
     keys = re.findall(r'\["([^"]+)", _\(', block)
-    handlers = src("ui.js") + src("duet.js") + src("procs.js")
+    handlers = src("ui.js") + src("lumiere.js") + src("procs.js")
     for k in keys:
         m = re.fullmatch(r"Ctrl\+(Shift\+)?(.)", k)
         if not m:
