@@ -101,7 +101,7 @@ _ASKING = {("can", "you"), ("could", "you"), ("would", "you"), ("will", "you")}
 def _verb_forms() -> dict[str, str]:
     """How a request says these verbs -> the plain imperative: "kaydırır mısın", "kaydırabilir misin", "kaydırsana",
     "kaydırıver" -> "kaydır". The question word is joined on, as speech recognition often writes it."""
-    aorist = {"kaydir": "ir", "ac": "ar", "gec": "er", "don": "er", "git": "gider", "in": "er", "cik": "ar", "kis": "ar",
+    aorist = {"kaydir": "ir", "ac": "ar", "gec": "er", "don": "er", "git": "gider", "in": "er", "cik": "ar", "kis": "ar", "dusur": "ur",
               "artir": "ir", "yukselt": "ir", "azalt": "ir", "kapat": "ir", "kapa": "r", "baslat": "ir", "calistir": "ir",
               "yap": "ar", "bas": "ar", "goster": "ir", "durdur": "ur", "duraklat": "ir", "yenile": "r", "tekrarla": "r",
               "yinele": "r", "al": "ir", "ettir": "ir", "kucult": "ur", "buyut": "ur", "atla": "r", "degistir": "ir"}
@@ -179,9 +179,11 @@ _SCROLL = [
 # "Biraz aşağı", "a bit down": without a verb only an amount makes it a scroll.
 _SCROLL_BARE = re.compile(rf"^({_WAY}|(go )?(?P<way_en>down|up))$")
 _VOLUME = [
-    (re.compile(r"^(sesi|sesini) (ac|artir|yukselt)$|^volume up$|^turn (the )?(volume|sound) up$|"
+    # "Ses aç" is "sesi aç" without its ending; the key also ends a mute. "Sesini kıs" is the sound of what was just talked
+    # about, an app's or a video's: only the model knows which.
+    (re.compile(r"^(sesi|ses) (ac|artir|yukselt)$|^volume up$|^turn (the )?(volume|sound) up$|"
                 r"^turn up the (volume|sound)$"), "volumeup", "volume up"),
-    (re.compile(r"^(sesi|sesini) (kis|azalt)$|^volume down$|^turn (the )?(volume|sound) down$|"
+    (re.compile(r"^(sesi|ses) (kis|azalt|dusur)$|^volume down$|^turn (the )?(volume|sound) down$|"
                 r"^turn down the (volume|sound)$"), "volumedown", "volume down"),
 ]
 
@@ -254,7 +256,7 @@ _GENERIC = {"it", "this", "that", "window", "app", "application", "program", "ta
             "pencere", "uygulama", "sekme", "sayfa", "here", "there", "pencereyi", "sekmeyi", "sayfayi", "dosyayi",
             "menuyu", "ayarlari", "geri", "ileri", "basa", "sona", "eve", "yukari", "asagi", "settings", "menu",
             "back", "home", "ayarlar", "secenekler", "tercihler", "options", "preferences", "video", "videoyu", "muzik",
-            "muzigi", "sarki", "sarkiyi", "resim", "resmi", "link", "linki", "ekrani", "isigi"}
+            "muzigi", "sarki", "sarkiyi", "ses", "sesi", "sesini", "resim", "resmi", "link", "linki", "ekrani", "isigi"}
 
 
 def _app_name(raw: str) -> str | None:

@@ -979,6 +979,7 @@ class DesktopObserver:
             self._send(action, item, text, keys, drop)
 
     def _send(self, action: str, item: Item | None, text: str, keys: str, drop: Item | None) -> None:
+        from alice.modes.drive import clear_of_bar
         from alice.safety.killswitch import abortable_sleep, mouse_button_held
         from alice.tools.computer import _pyautogui, press_keys_game, type_text
         from alice.tools.desktop import ui_act
@@ -991,17 +992,25 @@ class DesktopObserver:
                 ui_act(self.ctx, item.ref, "click")  # via accessibility, even if a pop-up window is open on top
                 self.last_outcome = self._ui_outcome()
             else:
-                pg.click(*self._point(item))
+                at = self._point(item)
+                with clear_of_bar(at):
+                    pg.click(*at)
         elif action == "double_click":
-            pg.doubleClick(*self._live_point(item))
+            at = self._live_point(item)
+            with clear_of_bar(at):
+                pg.doubleClick(*at)
         elif action == "right_click":
-            pg.rightClick(*self._live_point(item))
+            at = self._live_point(item)
+            with clear_of_bar(at):
+                pg.rightClick(*at)
         elif action == "type_text":
             if item.source.startswith("ax") and item.editable and item.ref is not None:
                 ui_act(self.ctx, item.ref, "set_text", text)
                 self.last_outcome = self._ui_outcome()
             else:
-                pg.click(*self._live_point(item))
+                at = self._live_point(item)
+                with clear_of_bar(at):
+                    pg.click(*at)
                 time.sleep(0.15)
                 type_text(text)
         elif action == "press_key":
@@ -1016,9 +1025,10 @@ class DesktopObserver:
                 raise ValueError("dragging needs a target element")
             x, y = self._live_point(item)
             tx, ty = self._live_point(drop)
-            pg.moveTo(x, y)
-            with mouse_button_held("left"):  # an abort during the drag lifts the left button
-                pg.dragTo(tx, ty, duration=0.5, button="left")
+            with clear_of_bar((x, y), (tx, ty)):
+                pg.moveTo(x, y)
+                with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                    pg.dragTo(tx, ty, duration=0.5, button="left")
         elif action in ("scroll_down", "scroll_up"):
             if self._rect is not None:
                 left, top, w, h = self._rect
@@ -1032,6 +1042,7 @@ class DesktopObserver:
     def act_escalated(self, action: str, item: Item, text: str = "") -> None:
         """The recovery ladder's second way to deliver an input (#1364): a real click instead of UIA Invoke, and for
         text: click the field, select all, type on the keyboard (instead of UIA ValuePattern), then read it back."""
+        from alice.modes.drive import clear_of_bar
         from alice.tools.computer import _pyautogui, press_keys, type_text
 
         self._guard(action)
@@ -1039,7 +1050,8 @@ class DesktopObserver:
         self._reset_outcome()
         x, y = self._live_point(item)
         with self._drive(action):
-            _pyautogui().click(x, y)
+            with clear_of_bar((x, y)):
+                _pyautogui().click(x, y)
             if action != "type_text":
                 return
             time.sleep(0.1)
@@ -1166,17 +1178,20 @@ class DesktopObserver:
             yield
 
     def click_at(self, fx: float, fy: float) -> None:
+        from alice.modes.drive import clear_of_bar
         from alice.tools.computer import _pyautogui
 
         if self._rect is None:
             raise RuntimeError("a screenshot must be taken first")
         self._guard("click_at")
         left, top, w, h = self._rect
-        with self._drive("click"):
-            _pyautogui().click(round(left + fx * w), round(top + fy * h))
+        at = round(left + fx * w), round(top + fy * h)
+        with self._drive("click"), clear_of_bar(at):
+            _pyautogui().click(*at)
 
     def drag_at(self, fx: float, fy: float, tx: float, ty: float) -> None:
         """Drag from one spot seen in the image to another (0-1 fractions): card, piece, unit."""
+        from alice.modes.drive import clear_of_bar
         from alice.safety.killswitch import mouse_button_held
         from alice.tools.computer import _pyautogui
 
@@ -1185,10 +1200,11 @@ class DesktopObserver:
         self._guard("drag_at")
         left, top, w, h = self._rect
         pg = _pyautogui()
-        with self._drive("drag"):
-            pg.moveTo(round(left + fx * w), round(top + fy * h))
+        at, to = (round(left + fx * w), round(top + fy * h)), (round(left + tx * w), round(top + ty * h))
+        with self._drive("drag"), clear_of_bar(at, to):
+            pg.moveTo(*at)
             with mouse_button_held("left"):  # an abort during the drag lifts the left button
-                pg.dragTo(round(left + tx * w), round(top + ty * h), duration=0.5, button="left")
+                pg.dragTo(*to, duration=0.5, button="left")
 
     def click(self, element_id: int) -> None:
         from alice.tools.desktop import ui_act

@@ -86,13 +86,9 @@ class CommandSession(RealtimeSession):
 
     def _recent(self, limit: int = 6) -> str:
         """The last few lines of Live's own chat."""
-        rows = []
-        for m in list(getattr(self.agent, "messages", None) or [])[1:]:
-            text = m.get("_display") or m.get("content")
-            if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not (
-                    m.get("_nudge") or m.get("_error")):
-                rows.append(f"{'User' if m['role'] == 'user' else 'ALICE'}: {' '.join(text.split())[:200]}")
-        return "\n".join(rows[-limit:])
+        from alice.voice.one_alice import recent
+
+        return recent(getattr(self.agent, "messages", None), limit)
 
     def _tool_specs(self) -> list[dict[str, Any]]:
         # press_key belongs to the voice conversation: Live's chat has no such tool, `computer` does it there

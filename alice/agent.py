@@ -110,6 +110,8 @@ class _Overtaken(Exception):
 
 STOPPED_NOTE = ("[The user stopped this here. It is over: what was not done stays undone. Don't go on with it unless the user asks "
                 "again.]")
+CRASHED_NOTE = ("[An error inside ALICE ended this here, so the request was not finished. Don't take it up again unless the user "
+                "asks for it or writes \"continue\".]")
 
 
 class _Sink:
@@ -1456,6 +1458,7 @@ class Agent:
             # Unexpected error: if unanswered tool_calls stay in the history, every later turn gets a 400 from the provider.
             sink.dead = True
             self._repair_after_interrupt()
+            self._close_request(CRASHED_NOTE)
             raise
         finally:
             with self._inbox_lock:
@@ -1779,9 +1782,10 @@ class Agent:
             self._receipt(mid, "read")
 
     def _close_request(self, note: str) -> None:
-        """A stopped request stays in the history, and the next message found it there still open: "write to the group
-        that I'm not coming", "dur", "merhaba" had the model read two requests. This line closes it, for the model
-        only (`_quiet`: the pages don't show it). An answer that broke off says so itself ("... [stopped]")."""
+        """A request that was stopped, or that an error ended, stays in the history, and the next message found it there
+        still open: "write to the group that I'm not coming", "dur", "merhaba" had the model read two requests. This line
+        closes it, for the model only (`_quiet`: the pages don't show it). An answer that broke off says so itself
+        ("... [stopped]")."""
         last = self.messages[-1] if self.messages else {}
         if not self.is_child and not (last.get("role") == "assistant" and last.get("content") and not last.get("tool_calls")):
             self.messages.append({"role": "assistant", "content": note, "_quiet": True})

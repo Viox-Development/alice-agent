@@ -48,6 +48,8 @@ DEFAULT_RESUME_AFTER = 2.5  # s the user leaves the mouse and keyboard alone bef
 ANSWER_PRESS = 0.6  # s: a press this shortly before the answer is the answer, whatever window it landed in
 MAX_PAUSE = 120.0  # s a takeover may last before ALICE gives the job back instead of waiting
 ON_TAKEOVER = ("pause", "stop")
+BAR_GOES = 0.5  # s ALICE Live's bar gets to go when it lies over the place of a click
+BAR_STAYS_AWAY = 0.15  # s until it is back: the click has to arrive at the window under it first
 
 
 @dataclass(frozen=True)
@@ -198,9 +200,8 @@ def _let_go() -> None:
     _frame("green", MAX_PAUSE + 5)  # the user's control, until ALICE goes on or gives the job back
 
 
-def _alices_window(at: tuple[float, float] | None = None) -> bool | None:
-    """Is the window under `at` (None: the one with the keyboard) one of ALICE's? None: this system can't tell. By
-    title, as the bar, the chat and a browser showing either are processes of their own."""
+def _window_at(at: tuple[float, float] | None = None) -> tuple[int, str] | None:
+    """Windows: the window under `at` (None: the one with the keyboard) and its title. None: no answer, or another system."""
     if sys.platform != "win32":
         return None
     try:
@@ -218,9 +219,64 @@ def _alices_window(at: tuple[float, float] | None = None) -> bool | None:
             return None
         buf = ctypes.create_unicode_buffer(256)
         u32.GetWindowTextW(wintypes.HWND(root), buf, 256)
-        return re.search(r"\bALICE\b", buf.value) is not None
+        return int(root), buf.value
     except Exception:  # noqa: BLE001 - no answer is not evidence
         return None
+
+
+def _alices_window(at: tuple[float, float] | None = None) -> bool | None:
+    """Is the window under `at` (None: the one with the keyboard) one of ALICE's? None: this system can't tell. By
+    title, as the bar, the chat and a browser showing either are processes of their own."""
+    found = _window_at(at)
+    return None if found is None else re.search(r"\bALICE\b", found[1]) is not None
+
+
+def _show_window(hwnd: int, on: bool) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    # 8: SW_SHOWNA, back without the keyboard; 0: SW_HIDE. Async: a bar that hangs must not hold the click up.
+    ctypes.windll.user32.ShowWindowAsync(wintypes.HWND(hwnd), 8 if on else 0)  # type: ignore[attr-defined]
+
+
+def bar_is_open() -> bool:
+    """Windows: is there a window of ALICE Live's? It may be hidden."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    from alice.reflex.observers import BAR_TITLE
+
+    return bool(ctypes.windll.user32.FindWindowW(None, BAR_TITLE))
+
+
+@contextmanager
+def clear_of_bar(*points: tuple[float, float] | None) -> Iterator[None]:
+    """Round a click or a drag at real screen positions: when ALICE Live's bar or card lies over one of them, it is hidden
+    until the input has arrived. ALICE's pictures leave the bar out, so she can't see that it is in the way, and the click
+    landed on the bar. If it doesn't go away nothing is sent. Only Windows tells what is under a point."""
+    from alice.reflex.observers import BAR_TITLE
+
+    def bar() -> int:
+        found = (_window_at(p) for p in points if p is not None)
+        return next((w[0] for w in found if w is not None and w[1].strip() == BAR_TITLE), 0)
+
+    hwnd = bar()
+    if not hwnd:
+        yield
+        return
+    try:
+        _show_window(hwnd, False)
+        end = time.monotonic() + BAR_GOES
+        while bar():
+            if time.monotonic() >= end:
+                raise ToolError("ALICE's own bar lies over that place and did not go away, so nothing was sent there. Scroll "
+                                "so that the target is elsewhere, or ask the user to drag the bar away.")
+            time.sleep(0.01)
+        yield
+        time.sleep(BAR_STAYS_AWAY)
+    finally:
+        _show_window(hwnd, True)
 
 
 class Question:
