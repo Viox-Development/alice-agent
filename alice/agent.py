@@ -2604,7 +2604,7 @@ class Agent:
             }
             if res.is_error:
                 entry["err"] = (res.text or "")[:150]
-            elif name in ("reflex", "hands", "ui_act", "windows"):  # "clicked, and nothing changed" looked like a success
+            elif name in ("reflex", "hands", "ui_act", "windows", "draw"):  # "clicked, and nothing changed" looked like a success
                 entry["said"] = " | ".join((res.text or "").splitlines())[:400]
             with open(log_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")

@@ -31,6 +31,7 @@ from alice.tools.hands import NOT_SEEN, Step, picture, what_changed
 HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
 REACT = 1.0  # s at most for the first sign that a click did something: a page takes a moment
 NEAR = ((0, -14), (0, 14), (-16, 0), (16, 0), (0, -28), (0, 28), (-34, 0), (34, 0), (-26, -22), (26, -22), (-26, 22), (26, 22))
+CLICK_REACH = 40.0  # thousandths of the screen: how far from the point the thing with that name is still the one to click
 LOOK_NEAR = 0.35  # s at most for looking round a point
 
 NOT_DONE = "NOT DONE"  # alice/voice/deeds.py knows a step that failed by it
@@ -104,8 +105,9 @@ def _inside(row: Under, x: int, y: int) -> tuple[int, int]:
     return (left + right) // 2, (top + bottom) // 2
 
 
-def settle_on(goal: str, x: int, y: int, on: Any) -> tuple[int, int, str, bool]:
-    """(x, y, what is there, whether it is the thing named). `on(x, y)`: is this point on the screen the model saw?"""
+def settle_on(goal: str, x: int, y: int, on: Any, screen: tuple[float, float, float, float] | None = None) -> tuple[int, int, str, bool]:
+    """(x, y, what is there, whether it is the thing named). `on(x, y)`: is this point on the screen the model saw?
+    `screen`: its edges."""
     from alice.reflex.observers import is_window_chrome
 
     want, chain = wanted(goal), under(x, y)
@@ -121,6 +123,15 @@ def settle_on(goal: str, x: int, y: int, on: Any) -> tuple[int, int, str, bool]:
             break
         if on(x + dx, y + dy) and (hit := is_it(want, under(x + dx, y + dy))) is not None:
             return *_inside(hit, x + dx, y + dy), _call(hit), True
+    # On a wide screen the thing next door is further away than that
+    from alice.tools.named import beside
+
+    quoted = re.search(r"[\"“]([^\"“”]{1,120})[\"”]", goal)
+    one = beside(quoted[1], x, y, screen, CLICK_REACH) if quoted and screen is not None else None
+    if one is not None:
+        mid = round((one.rect[0] + one.rect[2]) / 2), round((one.rect[1] + one.rect[3]) / 2)
+        if on(*mid) and (hit := is_it(want, under(*mid))) is not None:  # it can really be seen there
+            return *mid, _call(hit), True
     if is_window_chrome(named[1], named[0], goal):
         raise ToolError(f"{NOT_DONE}: at that point is {_call(named)} of the window, not what you named. Nothing was clicked. "
                         "Look at the newest picture and give the right point.")
@@ -191,7 +202,8 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     if at not in (None, [], ""):
         y, x = _point(at)
         px, py = screen.point(y, x)
-        px, py, here, known = settle_on(goal, px, py, screen.holds)
+        px, py, here, known = settle_on(goal, px, py, screen.holds,
+                                          (screen.left, screen.top, screen.left + screen.width, screen.top + screen.height))
         spot = (px, py)
         do = "double_click" if _DOUBLE.search(said) else "right_click" if _RIGHT.search(said) else "click"
         if not planned:

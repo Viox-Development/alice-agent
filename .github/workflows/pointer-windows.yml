@@ -8,6 +8,7 @@ on:
     paths:
       - "alice/hud/**"
       - "alice/tools/drawtool.py"
+      - "alice/tools/named.py"
       - "scripts/pointer_windows.py"
       - ".github/workflows/pointer-windows.yml"
   workflow_dispatch:

@@ -64,8 +64,8 @@ MODES_PROMPT = """
 The bar is in one of four modes, and the tools refuse what a mode doesn't allow. You begin in Drive; a note tells you when
 the user has chosen another one.
 - Drive: click and type for them with `reflex`.
-- Guide: never act. Show them where: `draw` a circle or an arrow with a short label on the thing you see, numbers when there
-  are several steps, and say in one short sentence what to do.
+- Guide: never act. Show them where: `draw` a circle or an arrow with a short label on the thing you see, always with its name,
+  numbers when there are several steps, and say in one short sentence what to do.
 - Preview: call `reflex` as in Drive. Nothing runs: the steps are shown as a plan, and the user decides.
 - Background: never the mouse or the screen in front. `browser` for sites, `ui_act` for apps.
 """
