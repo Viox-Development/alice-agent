@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import itertools
 import math
+import threading
 from typing import Any
 
 from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 from alice.tools.computer import as_number
 
 SHAPES = ("circle", "box", "arrow", "line", "highlight", "pen", "note", "number", "point")
+PLAIN = ("point", "note")  # these don't depend on what is under them
+LOOK_WAIT = 0.25  # s: a slower picture of the screen is not waited for
 MOST = 8  # marks in one call: more than this nobody can take in
 KEEP, KEEP_MAX = 12.0, 60.0  # s
 TAIL = 104  # px at k=1: how far away an arrow begins when only its target is given
@@ -79,16 +82,20 @@ class Draw(Tool):
         follower, group = ALICE.follower, ALICE.follower.group()
         for m in drawn:
             m.about.group = group
+        looks = [m.about.rect for m in drawn if m.shape not in PLAIN]
+        eyes = threading.Thread(target=see.look, args=(looks,), daemon=True) if looks else None
+        if eyes is not None:  # beside the search for the controls: the user waits for the longer of the two only
+            eyes.start()
         follower.place([m.about for m in drawn])
+        if eyes is not None:
+            eyes.join(LOOK_WAIT)
         look = {**ondemand.guide_label(ctx.config), "label_near": True, "top": False}  # its label stands at the mark only
         tint = _tint(ctx)
         said = []
-        if drawn:
-            see.look([m.about.rect for m in drawn])
         for m in drawn:
             m.settle()
             fields = {**look, "tint": m.tint or tint, "text": m.text, **m.fields}
-            if not m.tint and m.shape not in ("point", "note") and see.hides(m.about.rect, tint):
+            if not m.tint and m.shape not in PLAIN and see.hides(m.about.rect, tint):
                 fields["ink"] = "white"
             client.show(m.kind, ttl=m.life, id=m.about.key, severity="info", **fields)
             on = f' on "{m.about.name}"' if m.about.name else ""
@@ -160,7 +167,7 @@ class Picture:
                 raise ToolError(f"the screen can't be measured here: {e}") from None
         self.left, self.top, self.width, self.height = area["left"], area["top"], area["width"], area["height"]
         self.k = max(1.0, min(2.0, self.height / 1080))
-        self._seen: tuple[Any, float, float] | None = None  # (picture, left, top) of the places drawn on
+        self._seen: list[tuple[Any, float, float]] = []  # (picture, left, top) of the places drawn on
 
     def point(self, p: Any) -> tuple[float, float]:
         if not isinstance(p, (list, tuple)) or len(p) != 2:
@@ -270,11 +277,13 @@ class Picture:
 
     # -------------------------------------------------------------- what is there already
     def look(self, rects: list[tuple[float, float, float, float]]) -> None:
-        """One picture of the places that are drawn on, with room for an arrow beside each."""
+        """The places that are drawn on, with room for an arrow beside each: in one picture unless they are far apart."""
         by = 1.2 * TAIL * self.k
-        area = (min(r[0] for r in rects) - by, min(r[1] for r in rects) - by, max(r[2] for r in rects) + by, max(r[3] for r in rects) + by)
-        if (area[2] - area[0]) * (area[3] - area[1]) <= 3e6:  # far apart on a large screen: each on its own
-            self._seen = self._grab(area)
+        areas = [(l - by, t - by, r + by, b + by) for l, t, r, b in rects]
+        whole = tuple(f(a[i] for a in areas) for i, f in enumerate((min, min, max, max)))
+        if (whole[2] - whole[0]) * (whole[3] - whole[1]) <= 3e6:
+            areas = [whole]
+        self._seen = [got for a in areas if (got := self._grab(a)) is not None]
 
     def _grab(self, area: tuple[float, float, float, float]) -> tuple[Any, float, float] | None:
         from PIL import Image
@@ -294,13 +303,14 @@ class Picture:
             return None
 
     def _part(self, area: tuple[float, float, float, float]) -> tuple[Any, float, float] | None:
-        got = self._seen
-        if got is None:
-            return self._grab(area)
-        img, x0, y0 = got
-        l, t = max(0, math.floor(area[0] - x0)), max(0, math.floor(area[1] - y0))
-        r, b = min(img.width, math.ceil(area[2] - x0)), min(img.height, math.ceil(area[3] - y0))
-        return (img.crop((l, t, r, b)), x0 + l, y0 + t) if r - l >= 4 and b - t >= 4 else None
+        """What was seen there; None when it was not looked at or the picture did not come in time."""
+        cx, cy = (area[0] + area[2]) / 2, (area[1] + area[3]) / 2
+        for img, x0, y0 in self._seen:
+            if x0 <= cx < x0 + img.width and y0 <= cy < y0 + img.height:
+                l, t = max(0, math.floor(area[0] - x0)), max(0, math.floor(area[1] - y0))
+                r, b = min(img.width, math.ceil(area[2] - x0)), min(img.height, math.ceil(area[3] - y0))
+                return (img.crop((l, t, r, b)), x0 + l, y0 + t) if r - l >= 4 and b - t >= 4 else None
+        return None
 
     def hides(self, rect: tuple[float, float, float, float], tint: str) -> bool:
         """Has the place nearly the colour of the mark?"""

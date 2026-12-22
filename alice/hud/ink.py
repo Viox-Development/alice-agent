@@ -157,7 +157,7 @@ def stroke(size: tuple[int, int], pts: list[tuple[float, float]], rgb: tuple[int
     out = Image.new("RGBA", size, (0, 0, 0, 0))
     # the light; a breath of white that is only seen where the ground has the stroke's own colour; the stroke
     for mask, colour in ((glow.point(lambda v: min(84, v)), rgb), (rim.point(lambda v: v * 90 // 255), (255, 255, 255)),
-                         (body.point(lambda v: v * 245 // 255), rgb)):
+                         (body, rgb)):
         layer = Image.new("RGBA", size, (*colour, 0))
         layer.putalpha(mask)
         out.alpha_composite(layer)
