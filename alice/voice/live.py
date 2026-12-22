@@ -835,7 +835,7 @@ class LiveSession(CutIn):
             import tomllib
 
             try:
-                name = (tomllib.loads(path.read_text(encoding="utf-8")).get("voice") or {}).get("live_voice")
+                name = (tomllib.loads(path.read_text(encoding="utf-8-sig")).get("voice") or {}).get("live_voice")
             except (OSError, ValueError):
                 name = None
             if isinstance(name, str) and name.strip():

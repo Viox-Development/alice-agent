@@ -225,6 +225,22 @@ def _models(cfg, argv) -> int:
     return 0
 
 
+def _cloud_state(cloud) -> str:
+    """A key that is there may still be refused: that read "ready" while every sentence failed."""
+    if not cloud:
+        return _("[red]no GEMINI_API_KEY[/]")
+    import httpx
+
+    from alice.doctor import key_refused
+
+    try:
+        if key_refused(cloud.api_key):
+            return f"[red]{_('Google refuses the Gemini key')}[/] [dim]({_('paste a new one in Settings, Keys')})[/]"
+    except httpx.HTTPError as e:
+        return "[yellow]" + escape(_("Google can't be reached: {error}", error=str(e)[:120])) + "[/]"
+    return _("[green]ready[/]")
+
+
 def _status(cfg, argv) -> int:
     from pathlib import Path
 
@@ -235,7 +251,7 @@ def _status(cfg, argv) -> int:
     v = cfg.data.get("voice", {})
     cloud, local = make_cloud(cfg), make_local(cfg)
     console.print(_("[bold]Cloud voice:[/] {voice} ", voice=v.get("tts_cloud"))
-                  + (_("[green]ready[/]") if cloud else _("[red]no GEMINI_API_KEY[/]")))
+                  + _cloud_state(cloud))
     local_state = ""
     if v.get("tts_local") == "chatterbox" and local is not None:
         if not v.get("local_python") or not Path(v["local_python"]).exists():

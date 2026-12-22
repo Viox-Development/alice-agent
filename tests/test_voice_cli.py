@@ -153,8 +153,11 @@ def test_models_empty_account(monkeypatch, out):
 
 
 # --------------------------------------------------------------------- status
-def _status_fakes(monkeypatch, cloud, local=None, engines=(), mic=True):
+def _status_fakes(monkeypatch, cloud, local=None, engines=(), mic=True, refused=lambda key: False):
+    from alice import doctor
     from alice.voice import audio, stt
+
+    monkeypatch.setattr(doctor, "key_refused", refused)
 
     monkeypatch.setattr(tts_mod, "make_cloud", lambda cfg: cloud)
     monkeypatch.setattr(tts_mod, "make_local", lambda cfg: local)
@@ -170,6 +173,25 @@ def test_status_minimal(monkeypatch, out):
     assert "no GEMINI_API_KEY" in text and "Local voice: none" in text and "Emotion library: none" in text
     assert "Speech recognition: none" in text and "Playback: sahte" in text and "Microphone: no" in text
     assert "sounddevice" in text and "openwakeword" in text
+
+
+def test_status_does_not_call_a_refused_key_ready(monkeypatch, out):
+    import httpx
+
+    asked = []
+    cloud = SimpleNamespace(name="gemini:Aoede", api_key="old")
+    _status_fakes(monkeypatch, cloud=cloud, refused=lambda key: asked.append(key) or True)
+    assert vcli._status(_cfg(tts_local=""), []) == 0
+    text = out()
+    assert asked == ["old"]
+    assert "Google refuses the Gemini key" in text and "ready" not in text.split("Local voice")[0]
+
+    def offline(key):
+        raise httpx.ConnectError("no route [x]")
+
+    _status_fakes(monkeypatch, cloud=cloud, refused=offline)
+    assert vcli._status(_cfg(tts_local=""), []) == 0
+    assert "Google can't be reached: no route [x]" in out()
 
 
 def test_status_shows_the_first_line_of_last_weeks_latency(monkeypatch, out):
@@ -192,7 +214,7 @@ def test_status_with_library_mismatch_and_chatterbox(monkeypatch, out, tmp_path)
     for e in ("calm", "urgent"):
         (lib / f"{e}.wav").write_bytes(b"RIFF")
     (lib / "meta.json").write_text('{"source": "gemini:Kore"}', encoding="utf-8")
-    cloud = SimpleNamespace(name="gemini:Aoede")
+    cloud = SimpleNamespace(name="gemini:Aoede", api_key="k")
     local = SimpleNamespace(healthy=lambda: True)
     _status_fakes(monkeypatch, cloud=cloud, local=local, engines=[SimpleNamespace(name="groq")])
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="True\n"))

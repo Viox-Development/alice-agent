@@ -175,6 +175,11 @@ def test_live_picks_up_voice_change_without_restart(monkeypatch):
 
     os.utime(alice_home() / "config.toml", (_t.time() + 5,) * 2)  # file system clock resolution
     assert s.current_voice() == "Achernar"
+    # Notepad and PowerShell save with a byte order mark: the chosen voice was not read then
+    path = alice_home() / "config.toml"
+    path.write_text('[voice]\nlive_voice = "Leda"\n', encoding="utf-8-sig")
+    os.utime(path, (_t.time() + 10,) * 2)
+    assert s.current_voice() == "Leda"
 
 
 def test_app_checks_for_update_right_after_opening_and_rechecks_pending_ci(app, monkeypatch):
