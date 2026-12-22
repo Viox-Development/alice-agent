@@ -49,7 +49,7 @@ REPLAY_SECONDS = 20  # the most of an unanswered request that is said again to t
 # What it calls itself. Every tool in the list makes a session slower to open and to answer (69 of them cost 1 to 2 s in
 # ChatGPT's live voice), so the rest is the main model's: `think` for "Hey Alice", `hand_over` in the bar.
 TOOLS = ("reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "ask_user",
-         "ui_elements", "ui_act", "look", "draw")
+         "ui_elements", "ui_act", "look", "draw", "pc_sound")
 VOICE_TOOLS = (*TOOLS, "memory", "computer_task", "task_control")
 
 ONE_MODEL_PROMPT = """

@@ -158,6 +158,10 @@ the sidebar.
 - **Attach a part of the screen** (the button next to it, or Ctrl+Shift+S in the bar): the screen dims, you draw a box
   with the mouse, and only that part goes with your next message; Esc cancels. An excluded app inside the box is painted
   black.
+- **What the computer plays:** "bu videoyu yazıya dök", "adam ne diyor?", "sum up this podcast": ALICE listens to the sound
+  of the computer itself, not to the microphone, and writes the words down as they come. What a video says is never taken as a
+  request of yours. It listens only while she is asked to, saves nothing, and the sound goes to your speech-to-text service
+  (Settings → Voice). Windows and Linux (`parec`); not on macOS yet.
 - **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
   is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to
   ChatGPT's live voice model when that is set up and otherwise to the speech-to-text services of this computer, and the screen, when ALICE looks at it, to the chat model or the
