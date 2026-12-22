@@ -17,12 +17,18 @@ public class CloudWebTest {
             assertEquals("/v1/app/api/v1/" + op, r.path);
             assertNull(r.bodyId);
         }
-        for (String op : new String[]{"new", "resume", "send", "stop", "session/delete"}) {
+        for (String op : new String[]{"new", "resume", "send", "stop", "upload", "session/delete"}) {
             CloudWeb.Route r = CloudWeb.route("POST", "/api/v1/" + op, "_ab=c1-x");
             assertNotNull(op, r);
             assertEquals("/v1/app/api/v1/" + op, r.path);
             assertEquals("c1-x", r.bodyId);
         }
+    }
+
+    @Test
+    public void aBodyMayBeAsLargeAsTheServerTakes() {
+        assertTrue(CloudWeb.MAX_BODY >= 4 * (700 * 1024 * 4 / 3 + 64) + 64 * 1024);  // four pictures (cloud_app.py MAX_SEND_BODY)
+        assertTrue(CloudWeb.MAX_BODY >= 700_000 * 4 / 3 + 4096);                     // a piece of a file (MAX_UPLOAD_BODY)
     }
 
     @Test

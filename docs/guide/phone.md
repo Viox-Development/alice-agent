@@ -46,7 +46,7 @@ The screens:
 
 - **Chat / Tasks / Create** at the bottom, with the **Sessions and the computer** button beside them.
 - **Chat:** the conversation with ALICE: adding images and files of any kind (the **+** button, or paste; a cloud
-  chat takes pictures only), the steps ALICE takes, files it sends as cards.
+  chat too), the steps ALICE takes, files it sends as cards.
   Tapping the microphone (**Dictate**) turns on the phone's speech recognition; what you say is transcribed live and
   sent when you stop.
 - **Tasks:** **All** (what waits for your reply and the work ALICE runs for you, agent teams and their projects
@@ -100,10 +100,13 @@ computer off" or one of the account's computers (the cloud is the default when t
 choice is in Account → Choose the computer). The bundled UI then gets `window.ALICE_BACKEND = {kind: "cloud", ...}` and
 asks `https://cloud.alice.invalid/api/v1/<op>`, an address the app answers itself (`CloudWeb.java`): it signs each
 request with the phone's device keys, like every account call, and sends it to `<server>/v1/app/api/v1/<op>`
-(`hello`, `sessions`, `state`, `history`, `events`; `new`, `resume`, `send`, `stop`, `session/delete`). The keys and tokens never reach the
-page. Messages can carry pictures (up to four, each scaled down on the phone to fit 700 KB); files, projects, calls and the computer's other pages aren't in the cloud yet.
+(`hello`, `sessions`, `state`, `history`, `events`; `new`, `resume`, `send`, `stop`, `upload`, `session/delete`). The keys and tokens never reach the
+page. Messages can carry pictures (up to four, each scaled down on the phone to fit 700 KB) and files of any kind (up to 20, 100 MB each); projects, calls and the computer's other pages aren't in the cloud yet.
 With the app closed, a cloud reply comes as a notification, and so does a cloud turn that failed (no model set up,
 no model could answer, an error on the server), in the reply's place.
+
+A file attached to a cloud chat goes to the account's server and from there into the chat's own folder (`attachments/`),
+where ALICE reads it and works on it with her tools; a file whose message is never sent goes after 3 days.
 
 A cloud chat's files live in its own folder on the server. The folder stays while the chat does: deleting the chat
 (long press, Delete) deletes its folder too, and a chat that has had no command or file step for the server's
