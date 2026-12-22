@@ -23,6 +23,7 @@ const ICON = {
   shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/>',
   text: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
   monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   command: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
@@ -331,6 +332,8 @@ function drawPrivacy() {
     privLine("monitor", _("The screen, when ALICE looks at it"), p.vision
       ? _("To {vision}, which describes it for the chat model", { vision: p.vision })
       : _("To the chat model: {models}", { models })),
+    privLine("sound", _("What the computer plays, only when you ask about it"), _("To speech-to-text: {speech}",
+      { speech: (p.speech || []).filter((s) => s !== "ElevenLabs").map(speechName).join(", ") || _("no speech-to-text is set up") })),
     el("h3", "lv-priv-h", _("Kept on this computer")),
     kept,
   );
