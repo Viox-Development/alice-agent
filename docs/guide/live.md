@@ -53,7 +53,7 @@ the sidebar.
       and waits for your "evet". What can't be undone is not done on a spoken yes: she says what she was about to do.
     - One at a time: a request to the bar ends the voice conversation, with what it did already known; "Hey Alice" while the
       bar works gives your words to that job, and she tells its end aloud.
-    - What you say by voice is kept in Live's conversation, until you start it over with the pen button. Phone calls stay as they are. It needs the app to run
+    - What you say by voice is kept in Live's conversation, until you start a new conversation in the bar's menu. Phone calls stay as they are. It needs the app to run
       in the core, as it does unless `[app] in_core = false`.
   - One press of the microphone keeps it open (a ring round the button) until you press it again. What you said just before that press
     is still answered, and a job she is doing goes on. Talk whenever you want, also while ALICE works: she sends no input while you speak, goes on with the new wish, and "dur" or "stop" ends the
@@ -147,22 +147,22 @@ the sidebar.
   to say for it. Add `phrases: good morning, günaydın rutini` to a command's header and saying "good morning, start
   with mail" in the bar runs that command, with "start with mail" as its `$ARGUMENTS`. Picking one puts it in the
   field.
-- **Attach the window** (the window button in the bar, or Ctrl+Shift+A in the bar): takes the window you were using,
+- **Attach the window** (in the bar's menu, or Ctrl+Shift+A in the bar): takes the window you were using,
   a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
   so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures
   (`[safety] never_capture_apps`) is never taken.
-- **Attach the selected text:** when text is selected in that window, the same button takes only that text, without a
+- **Attach the selected text:** when text is selected in that window, the same choice takes only that text, without a
   picture; **Whole window** in the card takes the window instead. The text is read through accessibility, so it needs an
   app that says what is selected in it; in one that doesn't, the whole window is attached. ALICE doesn't press Ctrl+C
   for you and leaves the clipboard alone. At most 20,000 characters.
-- **Attach a part of the screen** (the button next to it, or Ctrl+Shift+S in the bar): the screen dims, you draw a box
+- **Attach a part of the screen** (in the menu, or Ctrl+Shift+S in the bar): the screen dims, you draw a box
   with the mouse, and only that part goes with your next message; Esc cancels. An excluded app inside the box is painted
   black.
 - **What the computer plays:** "bu videoyu yazıya dök", "adam ne diyor?", "sum up this podcast": ALICE listens to the sound
   of the computer itself, not to the microphone, and writes the words down as they come. What a video says is never taken as a
   request of yours. It listens only while she is asked to, saves nothing, and the sound goes to your speech-to-text service
   (Settings → Voice). Windows and Linux (`parec`); not on macOS yet.
-- **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
+- **What ALICE Live sends and keeps** (in the menu, and shown once the first time the bar opens; the same list
   is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to
   ChatGPT's live voice model when that is set up and otherwise to the speech-to-text services of this computer, and the screen, when ALICE looks at it, to the chat model or the
   vision model. On this computer stay Live's conversation as text (no pictures or sound, until you start it over), a
@@ -171,8 +171,9 @@ the sidebar.
   here (screen recording, accessibility, microphone...) and how to turn on a missing one.
 - **Stop:** while ALICE works, the red Stop button (or Esc twice) stops her.
 
-Above the bar a card opens when there is something to see: the steps ALICE has taken and the one she is on, her
-answer, or a question that waits for you. Before a step that can't be undone (sending, deleting, paying) ALICE asks
+The bar is no chat. While ALICE works, the step she is on is the one line in it; the plan of a Preview is listed. Above it
+a card opens only when there is something to read or to answer: her answer, or a question that waits for you. An answer
+goes away by itself once there was time to read it, unless the mouse is on it. Before a step that can't be undone (sending, deleting, paying) ALICE asks
 in the card with a 10 second countdown: **Confirm** goes ahead, **Cancel** or the end of the countdown doesn't.
 
 While ALICE drives, a soft blue light runs round the edge of the screen and her own pointer, with a small "ALICE"
@@ -190,9 +191,9 @@ your computer (she reads them in Live and in every chat), what a takeover does (
 let go.
 
 **Its own conversation:** what you tell the bar runs in ALICE Live's own chat, never in the chat that is open in the
-ALICE window, and the bar shows only that conversation, not what you type elsewhere. It is not in the chat list. The
-clock button in the bar opens it in the card: what you asked and ALICE's answers, oldest first. The pen button there
-starts it over (its history goes; the mode stays). Live's chat uses a short system prompt and only the tools a spoken
+ALICE window, and the bar shows only what belongs to it, not what you type elsewhere. ALICE remembers it, so "do that
+again" works, but it is not in the chat list. **New conversation** in the bar's menu starts it over (its history goes; the
+mode stays). Live's chat uses a short system prompt and only the tools a spoken
 command needs (opening apps and sites, the browser, on-screen work, a web search); ALICE opens any other tool by name
 when a request needs it.
 

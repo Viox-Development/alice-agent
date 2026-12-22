@@ -2,9 +2,10 @@
 /* ALICE Live (#1538): the bar that starts, shows and stops ALICE's work on the computer.
 
    The bar: ALICE's picture in a ring of the mode's tint, a field (type, or the microphone to talk), the mode, and Stop
-   while she works. The card above it opens when there is something to see: the steps she takes, her short answer, a
-   question that waits for the user (the safety gate's countdown, a permission, a choice), the plan of a Preview with
-   Run live / Cancel, or that the user has taken the mouse back. It reads the same event stream as every other screen;
+   while she works. What she hears and does is one line in it (`said`). The card above is there only while there is
+   something to answer or to read: a question that waits for the user (the safety gate's countdown, a permission, a
+   choice), the plan of a Preview with Run live / Cancel, that the user has taken the mouse back, or her answer, which
+   leaves by itself. Nothing of an earlier request stays; the conversation is kept in ALICE's own window. It reads the same event stream as every other screen;
    the mode, what may be chosen and a takeover come from /api/live/state. In its own pywebview window (live.py) the
    window follows the page: it grows upwards when the card opens and, on Windows, is cut to the shapes drawn. */
 
@@ -27,6 +28,9 @@ const ICON = {
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   command: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
   step: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  window: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
+  area: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/><path d="M12 7v10"/>',
+  pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.38 2.62a2.12 2.12 0 1 1 3 3L12.36 14.64a2 2 0 0 1-.85.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.85z"/>',
   pause: '<path d="M9 6v12"/><path d="M15 6v12"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
@@ -47,8 +51,6 @@ const live = {
   // session: ALICE Live's own chat (alice-live, #1546); the bar sends there and draws only its events (#1547)
   phase: "idle", busy: false, session: "alice-live", taken: false, paused: false, keepFocus: false,
   steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
-  // the conversation so far (#1561): [{you, alice, steps}], read from Live's own chat when the history is open
-  histOpen: false, history: [],
   // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
   autoStop: 0, early: 0,
   // ask before each step (#1560): every click, key or typing waits for the user's Allow
@@ -64,9 +66,12 @@ const live = {
   // the microphone stays open and the one live model listens until it is pressed again (#1590)
   ear: false,
   one: false,  // [live] one_model is on: the sound goes to it and to nobody else
+  oneKey: false,  // there is a Gemini key, so it can be turned on in the menu
   // what the open microphone hears (Ear in alice/voice/one_model_bar.py): {state, said}; and what is wrong with the
   // microphone or the way it takes, said in the card until the next words come through: {title, text}
   hears: { state: "", said: "" }, micNote: null,
+  beside: 0,  // characters of an answer that ALICE's own pointer shows as well (alice/hud/companion.py)
+  gone: false,  // ALICE herself no longer answers
   note: "",  // a line for a few seconds: another live model goes on (#1590)
 };
 
@@ -94,9 +99,15 @@ const el = (tag, cls, text) => {
 };
 
 /* ------------------------------------------------------------------ drawing */
+// What ALICE has to say right now, in one place: the line in the bar, and the answer in the card. Whatever else is to show
+// it (a pointer of her own on the screen) takes it from here.
+const said = () => ({ phase: shownPhase(), line: statusText(), answer: live.reply, failed: live.replyErr });
+// while the user's words are being recorded nothing that ends or begins meanwhile hides it, only a question that waits
+const shownPhase = () => (live.listening && !live.ear && !["asking", "taken"].includes(live.phase) ? "listening" : live.phase);
 function statusText() {
   const now = live.steps.find((s) => s.state === "now");
-  switch (live.phase) {
+  if (live.gone) return _("ALICE isn't running. Close this bar and open it again");
+  switch (shownPhase()) {
     case "listening": return live.note ? live.note : live.partial ? "“" + live.partial + "”" : hearsText();
     case "thinking": return _("Thinking…");
     case "acting": return now ? now.text : _("Working…");
@@ -119,18 +130,12 @@ function hearsText() {
 
 function cardTitle() {
   if (live.commands) return _("Your commands");
-  if (live.attached && live.phase === "idle" && !live.histOpen && !live.privacyOpen) return _("Goes with your next message");
+  if (live.attached && live.phase === "idle" && !live.privacyOpen) return _("Goes with your next message");
   if (live.privacyOpen) return _("What ALICE Live sends and keeps");
-  if (live.histOpen && live.phase === "idle") return _("Conversation");
   if (live.phase === "taken") return live.paused ? _("Paused") : _("Stopped");
   if (live.phase === "asking") return _("ALICE needs you");
   if (live.phase === "preview") return _("The plan");
-  if (live.micNote && live.phase === "idle" && !live.histOpen) return _("Microphone");
-  if (live.phase === "done") return live.replyErr ? _("Stopped") : _("Done");
-  return {
-    drive: _("Working on your screen"), guide: _("Showing you the way"),
-    dry_run: _("Planning, nothing runs"), background: _("Working in the background"),
-  }[live.mode];
+  return "";
 }
 
 function drawMenu() {
@@ -154,44 +159,53 @@ function drawMenu() {
     b.addEventListener("click", () => chooseMode(key));
     menu.append(b);
   }
-  // #1560: a safe way to start, under the modes; Guide and Preview never act, so it applies to Drive and Background
+  menu.append(
+    el("hr", "lv-menu-hr"),
+    // #1590: who hears and answers. Off: the words are written down first, then the chat model answers
+    menuSwitch(ICON.mic, "Gemini Live", live.oneKey ? _("Hears you, sees your screen and does it itself.") : _("Needs a Gemini API key (Settings > Model keys and accounts)."),
+      live.one, live.oneKey ? () => flip("/api/live/engine", !live.one) : null),
+    // #1560: Guide and Preview never act, so it applies to Drive and Background
+    menuSwitch(ICON.step, _("Ask before each step"), _("Drive and Background wait for your Allow."), live.confirmEach,
+      () => flip("/api/live/confirm", !live.confirmEach)),
+    el("hr", "lv-menu-hr"),
+    menuItem(ICON.window, _("Attach the window you were using"), "Ctrl+Shift+A", attachWindow),
+    menuItem(ICON.area, _("Attach a part of the screen"), "Ctrl+Shift+S", attachArea),
+    menuItem(ICON.command, _("Your commands"), "", openCommands),  // #1562
+    menuItem(ICON.pen, _("New conversation"), "", newConversation),
+    menuItem(ICON.shield, _("What ALICE Live sends and keeps"), "", openPrivacy),  // #1559
+  );
+}
+async function flip(path, on) {
+  const r = await api(path, { on });
+  applyState(r);
+  if (!r.ok) showError(_("That couldn't be changed: {error}", { error: r.error || "?" }));
+}
+function menuItem(icon, title, keys, run) {
+  const b = el("button", "lv-opt is-line");
+  b.type = "button";
+  b.setAttribute("role", "menuitem");
+  const ic = el("span", "at-ic");
+  ic.innerHTML = SVG(icon);
+  b.append(ic, el("b", null, title));
+  if (keys) b.append(el("kbd", null, keys));
+  b.addEventListener("click", () => { openMenu(false); run(); });
+  return b;
+}
+function menuSwitch(icon, title, text, on, turn) {
   const row = el("div", "lv-opt lv-opt-sw");
   const ic = el("span", "at-ic");
-  ic.innerHTML = SVG(ICON.step);
+  ic.innerHTML = SVG(icon);
   const t = el("span", "lv-opt-t");
-  t.append(el("b", null, _("Ask before each step")), el("small", null, _("Drive and Background wait for your Allow before every click, key or typing.")));
+  t.append(el("b", null, title), el("small", null, text));
   const sw = el("button", "at-switch");
   sw.type = "button";
   sw.setAttribute("role", "switch");
-  sw.setAttribute("aria-checked", String(live.confirmEach));
-  sw.setAttribute("aria-label", _("Ask before each step"));
-  sw.addEventListener("click", async () => {
-    const r = await api("/api/live/confirm", { on: !live.confirmEach });
-    applyState(r);
-    drawMenu();
-  });
+  sw.setAttribute("aria-checked", String(on));
+  sw.setAttribute("aria-label", title);
+  sw.disabled = !turn;
+  if (turn) sw.addEventListener("click", async () => { sw.disabled = true; await turn(); if (!menu.hidden) drawMenu(); });
   row.append(ic, t, sw);
-  // #1559: what Live sends and keeps, any time
-  const pv = el("button", "lv-opt");
-  pv.type = "button";
-  pv.setAttribute("role", "menuitem");
-  const pic = el("span", "at-ic");
-  pic.innerHTML = SVG(ICON.shield);
-  const pt = el("span", "lv-opt-t");
-  pt.append(el("b", null, _("What ALICE Live sends and keeps")));
-  pv.append(pic, pt);
-  pv.addEventListener("click", () => { openMenu(false); openPrivacy(); });
-  // #1562: the user's own commands, said or typed here
-  const cm = el("button", "lv-opt");
-  cm.type = "button";
-  cm.setAttribute("role", "menuitem");
-  const cic = el("span", "at-ic");
-  cic.innerHTML = SVG(ICON.command);
-  const ct = el("span", "lv-opt-t");
-  ct.append(el("b", null, _("Your commands")), el("small", null, _("Say one of its phrases, or pick it here")));
-  cm.append(cic, ct);
-  cm.addEventListener("click", () => { openMenu(false); openCommands(); });
-  menu.append(el("hr", "lv-menu-hr"), row, pv, cm);
+  return row;
 }
 
 /* ------------------------------------------------------------------ the user's own commands (#1562) */
@@ -199,7 +213,7 @@ async function openCommands() {
   const r = await api("/api/live/commands");
   if (!r || r.ok === false) { showError((r && r.error) || _("could not read your commands")); return; }
   live.commands = r.commands || [];
-  live.histOpen = live.privacyOpen = false;
+  live.privacyOpen = false;
   live.cardHidden = false;
   draw();
 }
@@ -297,7 +311,7 @@ function drawPrivacy() {
   const speech = (p.speech || []).map(speechName).join(", ") || _("no speech-to-text is set up");
   const kept = el("div", "lv-priv-grid");
   for (const [title, text] of [
-    [_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")],
+    [_("Live's conversation, as text"), _("Until you start a new conversation. No pictures or sound.")],
     [_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")],
     [_("Long tool results"), _("7 days")],
     [_("Voice timing"), _("Lengths only, never your words")]]) {
@@ -342,7 +356,6 @@ async function openPrivacy() {
   if (!r || r.ok === false) { showError((r && r.error) || _("could not read it")); return; }
   live.privacy = r;
   live.privacyOpen = true;
-  live.histOpen = false;
   live.commands = null;
   live.cardHidden = false;
   draw();
@@ -353,69 +366,31 @@ function closePrivacy() {
   draw();
 }
 
-function drawSteps() {
+function drawSteps() {  // the plan of a Preview; while she works, the step she is on is the line in the bar
   stepsEl.replaceChildren();
-  live.steps.forEach((s, i) => {
+  live.steps.filter((s) => s.state === "plan").forEach((s, i) => {
     const li = el("li", "lv-step");
     li.dataset.state = s.state;
     const n = el("span", "lv-step-n");
-    if (s.state === "done") n.innerHTML = SVG(ICON.check);
-    else if (s.state === "fail") n.innerHTML = SVG(ICON.x);
-    else if (s.state === "stop") n.innerHTML = SVG(ICON.pause);
-    else n.textContent = String(i + 1);
+    n.textContent = String(i + 1);
     li.append(n, el("span", "lv-step-t", s.text));
     li.title = s.text;
     stepsEl.append(li);
   });
 }
 
-// the turns shown under "Conversation". The one the card shows now keeps only what was asked: its steps and answer
-// are the card's own, drawn under it
-const hasNow = () => Boolean(live.busy || live.steps.length || live.reply);
-function shownHistory() {
-  return hasNow() ? live.history.slice(0, -1) : live.history;
-}
-
-function drawHistory() {
-  const box = $("#hist"), list = $("#histList");
-  box.hidden = !live.histOpen;
-  $("#histBtn").setAttribute("aria-pressed", String(live.histOpen));
-  $("#histNew").hidden = !live.histOpen;
-  $("#histNew").disabled = live.busy;
-  if (!live.histOpen) return;
-  const turns = shownHistory();
-  const now = hasNow() ? live.history[live.history.length - 1] : null;
-  $("#histEmpty").hidden = turns.length > 0 || Boolean(now);
-  list.replaceChildren();
-  for (const t of turns) {
-    const li = el("li", "lv-turn");
-    li.append(el("p", "lv-turn-you", t.you));
-    if (t.alice) {
-      const a = el("div", "lv-turn-alice");
-      a.innerHTML = md(t.alice);
-      li.append(a);
-    }
-    if (t.steps) li.append(el("small", "lv-turn-n", t.steps === 1 ? _("1 step") : _("{n} steps", { n: t.steps })));
-    list.append(li);
-  }
-  if (now) {
-    const li = el("li", "lv-turn is-now");
-    li.append(el("p", "lv-turn-you", now.you));
-    list.append(li);
-  }
-}
-
 function draw() {
   const m = MODES[live.mode] || MODES.drive;
   root.dataset.mode = live.mode;
   root.dataset.tint = m.tint;
-  root.dataset.phase = live.phase;
+  root.dataset.phase = shownPhase();
   root.dataset.ask = live.ask && live.ask.step ? "step" : "";
   $("#modeIcon").innerHTML = ICON[live.mode];
   $("#modeName").textContent = m.name();
-  const st = statusText();
+  const st = said().line;
   statusEl.hidden = !st;
   statusEl.textContent = st;
+  q.placeholder = live.one ? _("Talk or type to {name}", { name: "Gemini Live" }) : _("Talk or type");
   $("#stop").hidden = !live.busy;
   $("#close").hidden = live.busy;
   mic.setAttribute("aria-pressed", String(live.listening));
@@ -450,7 +425,6 @@ function draw() {
     });
   }
   drawSteps();
-  drawHistory();
   drawPrivacy();
   drawAttached();
   drawCommands();
@@ -465,15 +439,38 @@ function draw() {
   if (live.reply && live.replyErr) replyEl.textContent = live.reply;
   $("#plan").hidden = !live.plan;
   $("#cardTitle").textContent = cardTitle();
-  const chip = $("#cardChip");
-  const n = live.steps.length;
-  chip.hidden = !n;
-  chip.textContent = n === 1 ? _("1 step") : _("{n} steps", { n });
-  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen
-    || live.privacyOpen || live.attached || live.commands || live.micNote);
+  card.dataset.plain = String(!$("#cardTitle").textContent);
+  const waits = live.taken || live.ask || live.choice || live.plan || live.privacyOpen || live.attached || live.commands;
+  const has = Boolean(waits || live.reply || live.micNote);
+  leaveSoon(has && !waits);
   // a question never hides: it waits on the user
   card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
   fitWindow();
+}
+
+/* An answer leaves by itself once there was time to read it: nothing of a finished job stays over the user's work. Not while
+   ALICE works, and not under the pointer. */
+let leaveTimer = 0, leaveFor = "";
+// a short one stands beside ALICE's pointer as well, so the bar needn't keep it for long
+const readFor = (text) => (!live.replyErr && !live.micNote && text.length <= live.beside ? 5000 : Math.min(30000, 7000 + text.length * 55));
+function leaveSoon(may) {
+  const text = may && !live.busy ? live.reply + (live.micNote ? live.micNote.title + live.micNote.text : "") : "";
+  if (text === leaveFor) return;
+  leaveFor = text;
+  clearTimeout(leaveTimer);
+  if (text) leaveTimer = setTimeout(leave, readFor(text));
+}
+function leave() {
+  if (card.matches(":hover") || card.contains(document.activeElement)) { leaveTimer = setTimeout(leave, 3000); return; }
+  over();
+  draw();
+}
+function over() {  // the last request is done with
+  live.steps = [];
+  live.reply = "";
+  live.replyErr = false;
+  live.micNote = null;
+  if (live.phase === "done") live.phase = live.listening ? "listening" : "idle";
 }
 
 /* the window follows the page (live.py WindowApi): its height, from the natural height of what is shown, then, once the
@@ -499,35 +496,11 @@ function fitWindow() {
 function shapeWindow() {
   const api = winApi();
   if (!api || !api.shape) return;
-  api.shape([bar, card, menu].filter((n) => !n.hidden).map((n) => {
-    const r = n.getBoundingClientRect();
-    return [r.left, r.top, r.width, r.height, parseFloat(getComputedStyle(n).borderTopLeftRadius) || 0];
-  }));
+  // where they are laid out, not where an opening animation has them right now: cut there, the menu lost its edges
+  api.shape([bar, card, menu].filter((n) => !n.hidden).map((n) => (
+    [n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight, parseFloat(getComputedStyle(n).borderTopLeftRadius) || 0])));
 }
 window.addEventListener("resize", () => requestAnimationFrame(shapeWindow));
-
-/* ------------------------------------------------------------------ the conversation (#1561) */
-async function loadHistory() {
-  const items = await api("/api/history?brief=1&sid=" + encodeURIComponent(live.session));
-  const turns = [];
-  let cur = null;
-  for (const it of Array.isArray(items) ? items : []) {
-    if (it.type === "user") { cur = { you: String(it.text || ""), alice: "", steps: 0 }; turns.push(cur); }
-    else if (!cur) continue;
-    else if (it.type === "assistant" && it.text) cur.alice = String(it.text);  // her last line of the turn
-    else if (it.type === "tool") cur.steps += 1;
-  }
-  live.history = turns.slice(-20);
-  draw();
-  if (live.histOpen) requestAnimationFrame(() => { card.scrollTop = card.scrollHeight; });
-}
-
-function toggleHistory(open) {
-  live.histOpen = open ?? !live.histOpen;
-  if (live.histOpen) { live.privacyOpen = false; live.commands = null; }
-  if (live.histOpen) { live.cardHidden = false; loadHistory(); }
-  draw();
-}
 
 async function newConversation() {
   if (live.busy) return;
@@ -535,8 +508,7 @@ async function newConversation() {
   if (r && r.ok === false) { showError(r.error || _("could not start over")); return; }
   newTurn();
   live.phase = "idle";
-  live.history = [];
-  draw();
+  note(_("New conversation"));
   q.focus();
 }
 
@@ -557,8 +529,26 @@ async function chooseMode(key) {
   q.focus();
 }
 
+// ALICE was closed or started again while the bar was open: nothing it shows is true any more, and Stop reaches nobody
+let missed = 0;
+function reached(s) {
+  if (s && s.sid) { missed = 0; if (live.gone) { live.gone = false; live.note = ""; } return; }
+  if (++missed < 3 || live.gone) return;
+  live.gone = true;
+  if (one) closeOne();
+  dropRec();
+  live.ask = live.choice = live.plan = null;
+  live.taken = false;
+  live.steps = [];
+  live.busy = false;
+  live.phase = "idle";
+  draw();
+}
 function applyState(s) {
   if (!s || typeof s !== "object") return;
+  for (const ev of s.pending || []) {  // asked before this bar was open, or while it had lost ALICE
+    if (!live.ask && !live.choice && !answered.has(ev.id) && handlers[ev.type]) { setBusy(true); handlers[ev.type](ev); }
+  }
   if (s.sid) live.session = s.sid;
   if (s.mode && MODES[s.mode]) live.mode = s.mode;
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
@@ -568,6 +558,8 @@ function applyState(s) {
   if (typeof s.confirm_each === "boolean") live.confirmEach = s.confirm_each;
   if (typeof s.stream === "boolean") live.stream = s.stream;
   if (typeof s.one === "boolean") live.one = s.one;
+  if (typeof s.one_key === "boolean") live.oneKey = s.one_key;
+  if (typeof s.beside === "number") live.beside = s.beside;
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -585,6 +577,9 @@ function newTurn() {
   live.reply = "";
   live.replyErr = false;
   live.plan = null;
+  live.commands = null;
+  if (live.privacyOpen) closePrivacy();
+  live.micNote = null;
   live.taken = false;
   live.cardHidden = false;
 }
@@ -592,6 +587,7 @@ function newTurn() {
 function showError(text) {
   live.reply = text;
   live.replyErr = true;
+  live.cardHidden = false;  // an error nobody sees is worse than a card in the way
   draw();
 }
 
@@ -604,7 +600,6 @@ function setBusy(on) {
     // the step ALICE was on when she stopped: finished, or (after a takeover) left where she stopped
     for (const s of live.steps) if (s.state === "now") s.state = live.taken ? "stop" : "done";
     if (!live.taken && live.phase !== "preview") live.phase = (live.steps.length || live.reply) ? "done" : "idle";
-    if (live.histOpen) loadHistory();
   }
   draw();
 }
@@ -615,21 +610,33 @@ let pollTimer = 0;
 function pollState() {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
-    applyState(await api("/api/live/state?bar=1"));
+    const s = await api("/api/live/state?bar=1");
+    reached(s);
+    applyState(s);
     if (live.busy) pollState();
   }, live.taken ? 500 : 1000);
 }
 setInterval(async () => {
   if (live.busy) return;
   const s = await api("/api/live/state?bar=1");
+  reached(s);
   if (!live.listening) applyState(s);  // what was changed in Settings meanwhile counts for the next press
   // the one live model was turned on while the bar was open: what goes out now is said before anything is (#1590)
   if (s && s.privacy_seen === false && live.privacy && live.privacy.seen && !live.privacyOpen && !live.listening) openPrivacy();
 }, 3000);
 
+// The step in words. Some tools give their arguments as they are: then the one that says what it is about.
+const TELLING = ["goal", "request", "query", "text", "label", "title", "url", "app", "path", "command", "action"];
 function stepText(ev) {
-  const t = String(ev.summary || "").replace(/\s+/g, " ").trim();
-  const s = t || String(ev.name || "");
+  let t = String(ev.summary || "").replace(/\s+/g, " ").trim();
+  const at = t.search(/[{[]\s*["{[]/);
+  if (at >= 0) {
+    let args = null;
+    try { args = JSON.parse(t.slice(at)); } catch (e) { /* cut short */ }
+    const key = args && TELLING.find((k) => typeof args[k] === "string" && args[k].trim());
+    t = key ? args[key].trim() : t.slice(0, at).trim();
+  }
+  const s = t || String(ev.name || "").replace(/_/g, " ");
   return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 140);
 }
 
@@ -657,7 +664,11 @@ async function send(text, first, spoken) {
   }
   const r = await api("/api/send", body);
   if (r.ok && att) { live.attached = null; draw(); }
-  if (!r.ok) { showError(r.error || _("could not send")); return; }
+  if (!r.ok) {  // what was said is not said again: it waits in the field
+    if (!q.value.trim()) q.value = text;
+    showError(r.error || _("could not send"));
+    return;
+  }
   q.value = "";
   giveBack();
 }
@@ -670,16 +681,20 @@ function giveBack() {
 async function stop() {
   live.ask = null;
   live.choice = null;
-  await api("/api/stop", { sid: live.session });
+  const r = await api("/api/stop", { sid: live.session });
+  if (r && r.ok === false) reached(null);
   draw();
 }
 
 /* ------------------------------------------------------------------ events */
 let askTimer = 0, noteTimer = 0;
+const answered = new Set();  // questions that are over: a state read just before must not bring one back
 function startAsk(ev) {
   const seconds = Math.max(1, Number(ev.seconds) || 10);
   live.ask = { id: ev.id, summary: ev.summary || "", end: Date.now() + seconds * 1000, seconds, step: Boolean(ev.step) };
   live.phase = "asking";
+  live.privacyOpen = false;  // the question first; it is in the menu, and opens again the next time if it wasn't read
+  live.commands = null;
   const tick = () => {
     if (!live.ask) return;
     const left = Math.max(0, Math.ceil((live.ask.end - Date.now()) / 1000));
@@ -706,6 +721,11 @@ function answer(id, ans) {
 const handlers = {
   live: (ev) => {
     applyState(ev);
+    if (ev.focus) {
+      const win = winApi();
+      if (win && win.focus) win.focus();
+      q.focus();
+    }
     // the hold-to-talk key (#1554), held in any app: listen while it is down, send when it is let go
     if (ev.talk === true) startRec();
     else if (ev.talk === false) stopRec();
@@ -729,10 +749,16 @@ const handlers = {
     draw();
   },
   busy: (ev) => setBusy(Boolean(ev.value)),
-  stream_start: () => {},
-  delta: (ev) => { live.reply += ev.text || ""; live.replyErr = false; draw(); },
+  // each answer takes the place of what stood there: an error, or the words before the last step
+  stream_start: () => { live.fresh = true; },
+  delta: (ev) => {
+    if (live.fresh || live.replyErr) live.reply = "";
+    live.fresh = live.replyErr = false;
+    live.reply += ev.text || "";
+    draw();
+  },
   stream_reset: () => { live.reply = ""; draw(); },
-  stream_end: (ev) => { if (ev.text) live.reply = ev.text; draw(); },
+  stream_end: (ev) => { if (ev.text) { live.reply = ev.text; live.replyErr = false; } draw(); },
   tool_start: (ev) => {
     for (const s of live.steps) if (s.state === "now") s.state = "done";
     live.steps.push({ id: ev.id, text: stepText(ev), state: "now" });
@@ -763,6 +789,7 @@ const handlers = {
     draw();
   },
   permission_done: (ev) => {
+    answered.add(ev.id);
     if (live.ask && live.ask.id === ev.id) { live.ask = null; clearTimeout(askTimer); }
     if (live.choice && live.choice.id === ev.id) live.choice = null;
     if (live.phase === "asking") live.phase = live.busy ? "acting" : "idle";
@@ -785,7 +812,7 @@ const handlers = {
     if (ev.level === "err" || /error|failed/i.test(ev.text || "")) showError(ev.text || "");
   },
 };
-window.LIVE = { handlers, live, draw };  // scripts/ui_shots.mjs draws each state through these
+window.LIVE = { handlers, live, draw, said };  // scripts/ui_shots.mjs draws each state through these
 
 function connect() {
   const es = new EventSource("/api/events?t=" + encodeURIComponent(TOKEN));
@@ -930,9 +957,10 @@ const micName = (stream) => {
 const ONE_RATE = 16000;
 // {name, rate, end(), close()}; onPiece(pcm, loudest) for every piece. plain: without the browser's cleaning, and at the
 // device's own rate, as some WebViews give silence at another one
-async function capture(rate, plain, onPiece) {
+async function capture(rate, plain, onPiece, onEnd) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: plain ? { echoCancellation: false, noiseSuppression: false, autoGainControl: true } : true });
   let ctx = null;
+  for (const t of stream.getTracks()) t.addEventListener("ended", () => onEnd && onEnd());  // unplugged, or taken back by the system
   const close = () => {
     stream.getTracks().forEach((t) => t.stop());
     if (ctx && ctx.state !== "closed") ctx.close();
@@ -976,7 +1004,7 @@ let one = null, early1 = null;  // one: the microphone while the one live model 
 function heardBy(ev) {  // what the service makes of it (Ear in alice/voice/one_model_bar.py)
   if (!one || one.out.id !== ev.ear_id) { early1 = ev; return; }  // said before the page knew its id
   live.hears = { state: ev.hears, said: ev.said || "" };
-  if (ev.said) live.micNote = null;  // it works
+  if (ev.said && !live.busy) over();  // it works, and a new request begins: nothing of the last one stays
   draw();
 }
 const notGemini = (text) => { live.micNote = { title: _("Gemini Live can't hear you now"), text }; };
@@ -1042,6 +1070,12 @@ async function startOne(open) {
       m.loudest = Math.max(m.loudest, loudest);
       if (isVoice(lv, now)) { m.heard = m.heard || now; m.last = now; }
       again();
+    }, () => {
+      if (!one || one.out !== out) return;
+      const name = one.m.name;
+      if (one.open) closeOne(); else endOne();  // a held key: what was said until then counts
+      live.micNote = { title: _("{mic} is gone", { mic: name }), text: _("Plug it in again, or choose another one in the sound settings, then press the microphone.") };
+      draw();
     });
   } catch (e) {
     opening = false;
@@ -1278,14 +1312,11 @@ $("#close").addEventListener("click", () => {
 $("#cardHide").addEventListener("click", () => {
   if (live.privacyOpen) { closePrivacy(); return; }
   if (live.commands) { live.commands = null; draw(); return; }
-  live.cardHidden = true; live.histOpen = false; draw();
+  if (live.busy || live.plan || live.attached) live.cardHidden = true; else over();
+  draw();
 });
-$("#attachBtn").addEventListener("click", attachWindow);
-$("#areaBtn").addEventListener("click", attachArea);
 $("#attWhole").addEventListener("click", () => attach({ whole: true }));
 $("#attDrop").addEventListener("click", () => { live.attached = null; draw(); });
-$("#histBtn").addEventListener("click", () => toggleHistory());
-$("#histNew").addEventListener("click", newConversation);
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
 $("#askNo").addEventListener("click", () => live.ask && answer(live.ask.id, "n"));
 $("#planYes").addEventListener("click", () => { const p = live.plan; live.plan = null; if (p) send(p.run); });
@@ -1317,6 +1348,8 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keyup", (e) => {
   if (spaceHeld && (e.code === "Space" || e.key === "Control")) { spaceHeld = false; stopRec(); }
 });
+// let go in another window, or one came in front: the key's end is never told here, and it went on recording for a minute
+window.addEventListener("blur", () => { if (spaceHeld) { spaceHeld = false; stopRec(); } });
 document.addEventListener("pointerdown", (e) => {
   if (!menu.hidden && !menu.contains(e.target) && !$("#mode").contains(e.target)) openMenu(false);
 });

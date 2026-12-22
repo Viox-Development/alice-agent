@@ -206,7 +206,7 @@ def test_kill_switch_clears_the_annotations(monkeypatch):
     overlay()
     assert len(registered) == 1
     registered[0]()
-    assert raw == [{"kind": "clear", "prefix": "guide:"}]
+    assert {"kind": "clear", "prefix": "guide:"} in raw  # an earlier test's words may be taken away in the same moment (#1682)
 
 
 # ------------------------------------------------------------------------------------------- the tool
