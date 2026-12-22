@@ -23,7 +23,7 @@ const SX_PAGES = [
 /* Pages that were split up or moved (#1154): an old name (a link, the palette's memory, a button somewhere else) opens the
    page its things went to. Notes went to the Memory page, so "notes" opens that (showSettings). */
 const SX_MOVED = { assistant: "permissions", logs: "activity", setup: "system" };
-// [tab, label] for every page: the command palette (duet.js) lists them
+// [tab, label] for every page: the command palette (lumiere.js) lists them
 const SETTINGS_TABS = SX_PAGES.flatMap(([, pages]) => pages);
 // tab -> async function (): returns the filled page. Registered by the settings-*.js files.
 const SX_DRAW = {};

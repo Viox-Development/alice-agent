@@ -19,9 +19,9 @@ anahtar** eskisini geçersiz yapar.
 
 | | |
 |---|---|
-| **Sohbet** | bilgisayardaki sohbetler; resim, dosya ve sesle yazma |
-| **Görevler** | seni bekleyenler, çalışanlar, zamanlanmış olanlar |
-| **Oluştur** | hazırladığı belgeler, sayfalar, resimler ve yenileri |
+| **ALICE** | bilgisayardaki sohbetler; resim, dosya ve sesle yazma |
+| **Odak** | seni bekleyenler, çalışanlar, zamanlanmış olanlar |
+| **Prizma** | hazırladığı belgeler, sayfalar, resimler ve yenileri |
 | **Bilgisayar** | ekranı, açık pencereler, sıcaklıklar, müzik; kilitle, uyut, kapat; [ALICE Live](live.md) |
 | **Diğer** | bütün ayarlar, notlar, sağlık, uygulamanın kendisi |
 

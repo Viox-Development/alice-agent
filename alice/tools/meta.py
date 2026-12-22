@@ -147,7 +147,7 @@ class Task(Tool):
                    "- Status and stopping: subagents (list/stop); the user sees them in the Agents tab.\n"
                    "- A new one can get its own model (your family, sized to the job), permission_mode, thinking and "
                    "folder; its permission questions come to you.\n"
-                   "- A job the user should follow in Tasks: session. A big job split among parallel agents with "
+                   "- A job the user should follow in Focus: session. A big job split among parallel agents with "
                    "review: team.")
     parameters = obj({
         "prompt": {"type": "string", "description": "The complete task for the subagent: what to do, where, what to "
@@ -887,11 +887,11 @@ class SendFile(Tool):
 
 
 class SuggestTask(Tool):
-    """Duet's Suggested tasks: a proposal the user accepts or dismisses in Tasks."""
+    """A suggested task: a proposal the user accepts or dismisses in Focus."""
 
     name = "suggest_task"
     parallel_safe = True
-    description = ("Puts a proposal in the user's Tasks > Suggested: something useful they did not ask for (a "
+    description = ("Puts a proposal in the user's Focus > Suggested: something useful they did not ask for (a "
                    "follow-up you noticed, something from a report or mail, unfinished work). Nothing runs until they "
                    "accept it. Not for what they asked (do it), small things (say them) or repeats.")
     parameters = obj({
@@ -915,7 +915,7 @@ class SuggestTask(Tool):
         publish = ctx.state.get("publish")
         if callable(publish):
             publish({"type": "work"})
-        return ToolResult(f"Suggested (the user sees it in Tasks > Suggested): {row['title']}",
+        return ToolResult(f"Suggested (the user sees it in Focus > Suggested): {row['title']}",
                           card={"kind": "suggestion", "id": row["id"], "title": row["title"], "why": row.get("why", "")})
 
 

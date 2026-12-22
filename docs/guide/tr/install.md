@@ -2,7 +2,7 @@
 
 [English](../install.md) · Türkçe
 
-Uygulamanın adı ALICE Lumière. Kurulum dosyasında, simgede ve pencerede şimdilik ALICE yazıyor.
+Uygulamanın adı ALICE Lumière. Kurulum dosyasında ve simgede şimdilik ALICE yazıyor.
 
 ## Windows
 

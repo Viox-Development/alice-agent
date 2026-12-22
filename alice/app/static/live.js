@@ -557,7 +557,7 @@ async function settle() {
   hold(slide ? tall : null);
   if (up) last = up;
   // it goes back into the bar with what is on it, not as an empty box. A copy does: what is `hidden` stays hidden, whatever live.css
-  // says (alice-ui.css has it as !important in a layer).
+  // says (its base layer has it as !important).
   const goBack = (n) => {
     if (ghost) ghost.remove();
     ghost = n ? n.cloneNode(true) : null;

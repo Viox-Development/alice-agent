@@ -41,13 +41,7 @@ function taskAfter(msg) {
   };
 }
 
-async function showTasks() {
-  if (S.proj) closeProject();
-  markSection("tasks");
-  $("#pageView").replaceChildren(el("div", "page", "…"));
-  await loadTasks();
-  drawTasks();
-}
+function showTasks() {}  // lumiere.js has it
 
 function drawTasks() {
   if (app.dataset.sec !== "tasks" || !TASKS) return;

@@ -55,8 +55,8 @@ def test_what_opens_over_the_settings_window_is_above_it():
     z_dropzone = _css_z_index(css, r"#dropzone")
     z_toast = _css_z_index(css, r"#toast\b")
     # the search window (Ctrl+K) shares the palette's layer
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert "z-index: var(--at-z-palette);" in html[html.index('id="findLayer"') : html.index('id="findDlg"')]
+    look = (STATIC / "lumiere.css").read_text(encoding="utf-8")
+    assert _css_z_index(look, r"\.lu-find-layer") == z_palette
     assert z_settings < z_overlay < z_menu < z_palette < z_dropzone < z_toast
     menu_block = re.search(r"#menu\s*\{([^}]*)\}", css, re.S)
     assert menu_block is not None

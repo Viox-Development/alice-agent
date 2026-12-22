@@ -61,14 +61,9 @@ function drawCloudButton() {
   if (!b) {
     const plus = $("#newChat");
     if (!plus) return;
-    b = plus.cloneNode(true);
+    b = luIconBtn("cloud", _("New cloud chat"), newCloudChat);
     b.id = "newCloudChat";
-    b.removeAttribute("aria-keyshortcuts");
-    b.removeAttribute("data-i18n-attr");
     b.title = _("New cloud chat: runs on your ALICE account, even with this PC off");
-    b.setAttribute("aria-label", _("New cloud chat"));
-    setCdsIcon(b.querySelector('[data-cds="Icon"]'), "cloud");
-    b.addEventListener("click", newCloudChat);
     plus.before(b);
   }
   b.hidden = !CLOUD.on;
@@ -108,7 +103,7 @@ function enterCloud(sid, history, state) {
   leaveCloud();
   CLOUD.sid = sid;
   app.classList.add("cloud-chat");
-  if (typeof dFitComposer === "function") dFitComposer();  // the PC's folder / model / mode pills go (duet.css)
+  if (typeof luFitComposer === "function") luFitComposer();  // the PC's folder / model / mode pills go (lumiere.css)
   renderHistory(history || []);
   applyStatus(cloudStatus(state));
   if (!history) loadCloudHistory();  // an open that brought no history
@@ -121,7 +116,7 @@ function leaveCloud() {
   clearTimeout(CLOUD.retry);
   if (CLOUD.es) { CLOUD.es.close(); CLOUD.es = null; }
   app.classList.remove("cloud-chat");
-  if (typeof dFitComposer === "function") dFitComposer();
+  if (typeof luFitComposer === "function") luFitComposer();
   drawChatTitle();  // the composer's placeholder goes back to the PC's
 }
 

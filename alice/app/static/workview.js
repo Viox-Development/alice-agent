@@ -19,13 +19,13 @@ const WV_STATES = {
 };
 function wvStateLabel(key) { return (WV_STATES[key] || WV_STATES.idle)(); }
 
-// The open chat's title. The main chat (Everything) is shown as Everything: its stored title was made once from its
+// The open chat's title. The main chat is shown as ALICE: its stored title was made once from its
 // very first request and says nothing about the chat weeks later ("Draw me a cat", #1094). A name the user gave a
 // chat wins; a session shows its own title; a chat not in the list yet is "This chat".
 function wvChatTitle(row, mainId) {
   const r = row || {};
-  if (r.main || (mainId && r.id === mainId)) return { title: _("Everything"), kicker: _("Main chat") };
-  if (r.channel) return { title: String((r.channel && r.channel.name) || r.title || _("Channel")), kicker: _("Channel") };
+  if (r.main || (mainId && r.id === mainId)) return { title: "ALICE", kicker: _("Main chat") };
+  if (r.channel) return { title: String((r.channel && r.channel.name) || r.title || _("Scene")), kicker: _("Scene") };
   const t = String(r.title || "").trim();
   return { title: t || _("This chat"), kicker: r.task ? _("Task chat") : _("Session") };
 }

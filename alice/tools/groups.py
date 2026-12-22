@@ -19,7 +19,7 @@ from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 # are only listed by name in the system prompt; they are loaded automatically based on the user's words or when
 # the model calls load_tools. Previously, 27 tools took ~9K tokens on every request: narrow-context/fast free models
 # (Groq, Cerebras) could not be the main model.
-# session and suggest_task: a job of more than one answer goes to its own task chat (Duet's Tasks), and ALICE's proposals
+# session and suggest_task: a job of more than one answer goes to its own task chat (Focus), and ALICE's proposals
 # go to Suggested; both have to be at hand in every chat, not only after "in the background".
 # send_file is here because a file ALICE makes for the user (a document, a picture, a sheet) has to reach them: with it
 # opening only on "send me the file", "make a document: X" wrote the .docx to the Desktop and could only describe it.

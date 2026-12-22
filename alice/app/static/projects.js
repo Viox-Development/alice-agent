@@ -110,12 +110,6 @@ function onProjectNote(ev) {
 }
 function fmtSecs(n) { return n < 60 ? _("{secs} s", { secs: n }) : n < 3600 ? _("{m} min {s} s", { m: Math.floor(n / 60), s: n % 60 })
   : _("{h} h {m} min", { h: Math.floor(n / 3600), m: Math.floor((n % 3600) / 60) }); }
-async function teamAction(action, name, text) {
-  if (!S.team) return;
-  const r = await api("/api/project/action", { id: S.team.id, action, name, text: text || "" });
-  if (!r.ok) return toast(r.error || _("Didn't work"));
-  if (r.team) renderTeam(r.team);
-}
 
 /* ================================================================== projects */
 // Like Projects in Claude Code: each project is an agent team with its own lead (Alice); each agent is a separate conversation.
@@ -1054,21 +1048,8 @@ function msgCard(from, to, text) {
 }
 // A project conversation looks the same as a normal chat: bubbles, tool rows (reads are grouped), terminal and
 // diff boxes. Internal events become short notes, team messages become cards.
-function chatBubble(text) {
-  const wrap = el("div", "turn-user");
-  const b = el("div", "bubble");
-  b.textContent = text;
-  wrap.appendChild(b);
-  return wrap;
-}
-function chatAi(text) {
-  const root = el("div", "turn-ai final");
-  const prose = el("div", "prose");
-  setMd(prose, text);
-  root.appendChild(prose);
-  aiActions(root, text, "");
-  return root;
-}
+function chatBubble() {}  // lumiere.js has it
+function chatAi() {}  // lumiere.js has it
 function buildFeed(history, isLead) {
   if (rawView()) return history.map(feedItem);
   const out = [];
