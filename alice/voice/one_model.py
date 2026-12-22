@@ -293,6 +293,7 @@ class ScreenSession(LiveSession):
         self.screen = "off"  # LiveSession's own pictures, one per turn: the feed sends them
         self.feed: ScreenFeed | None = None
         self.wire: Wire | None = None
+        self._troubled: Wire | None = None  # the connection whose end was dealt with
         self.killed = False
         self.asleep = False  # an open microphone nobody talks into: no pictures
         self.gone: set[str] = set()  # calls the service dropped because the user spoke
@@ -454,6 +455,9 @@ class ScreenSession(LiveSession):
     def _trouble(self, why: str) -> None:
         """The connection ended by itself. 1007: accepted at setup, refused in use, so the least usual thing it got is not
         sent to this model again. A limit: the model rests, and the next one goes on."""
+        if self.wire is not None and self.wire is self._troubled:
+            return  # the same end, told by whoever noticed it second
+        self._troubled = self.wire
         model = self.model.removeprefix(MARK)
         if "1007" in why:
             for extra in self.EXTRAS:
@@ -504,6 +508,9 @@ class ScreenSession(LiveSession):
     def _limit(self, model: str, why: str) -> None:
         pass  # _rest and _trouble say what a limit means here
 
+    SETUP_WAIT = 4.0  # s: it takes a session within one; the user is waiting, and there are other models
+    HICCUP = 60.0  # s a model rests that did not answer once
+
     def _open(self) -> Any:
         """The newest model that takes the session; one that refuses rests a while (alice/voice/live_models.py)."""
         live_models.refresh(self.cfg)
@@ -520,8 +527,8 @@ class ScreenSession(LiveSession):
                         raise  # not about the model
                     why.append(str(e)[:300])
                     self.log(f"live one model: {str(e)[:300]}")
-                    if e.limited or last:
-                        break
+                    if e.limited or last or live_models.passing(str(e)):
+                        break  # a hiccup isn't about the pictures: the next model answers now, not after a second wait
                     self._refuse(model, "fine")
                     continue
                 self.model = MARK + model
@@ -530,7 +537,7 @@ class ScreenSession(LiveSession):
                     if LiveError(reason).limited:
                         self._rest(name, reason)
                     else:
-                        live_models.rest(name)
+                        live_models.rest(name, self.HICCUP if live_models.passing(reason) else live_models.REST)
                 return ws
             failed.append((model, why[-1]))
             if not coarse:
@@ -585,13 +592,15 @@ class ScreenSession(LiveSession):
 # ------------------------------------------------------------------ "Hey Alice"
 class OneModelSession(ScreenSession):
     prefers_audio = True  # it hears the sentence itself: no local transcript is waited for
-    REUSE = 2 * 3600.0  # s after the last conversation: no connection is opened ahead (a free key's sessions are counted)
+    REUSE = 2 * 3600.0  # s after the last conversation: no connection is opened ahead
+    COUNTED = 240.0  # s: the same for a model whose sessions Google counts on a free key; two idle hours took the day's
     EVERY = 5.0
 
     def __init__(self, cfg: Any, agent: Any, **kw: Any):
         super().__init__(cfg, agent, **kw)
         self.line = Line(lambda: enabled(cfg), self.log)
-        self._talked = time.time()
+        self._began = time.time()
+        self._talked = 0.0  # when the last conversation began or ended
         self._stop_all: threading.Event | None = None
         self.shared: one_alice.OneAlice | None = None  # the bar's chat, when the two are one ALICE (#1643)
         self.chat: Any = None  # ...while this conversation has it
@@ -624,6 +633,9 @@ class OneModelSession(ScreenSession):
         out = super()._setup(model, extras)
         self._shape(out["setup"])["systemInstruction"]["parts"][0]["text"] += (
             "\n" + ONE_MODEL_PROMPT + (one_alice.PROMPT if self.joined else ""))
+        for d in (d for t in out["setup"]["tools"] for d in t["functionDeclarations"]):
+            if d["name"] in TOOLS:  # left to itself the service talks on without the result, and "clicked it" came before the click
+                d.setdefault("behavior", "BLOCKING")
         return out
 
     def _specs(self) -> list[dict[str, Any]]:
@@ -761,7 +773,8 @@ class OneModelSession(ScreenSession):
             while not stop.wait(self.EVERY):
                 now = time.time()
                 try:
-                    if not self.line.waiting and now > wait and now - self._talked < self.REUSE and ready(self.cfg) and should():
+                    counted = live_models.counts_sessions(live_models.models(self.cfg)[0])
+                    if not self.line.waiting and now > wait and now - (self._talked if counted else max(self._talked, self._began)) < (self.COUNTED if counted else self.REUSE) and ready(self.cfg) and should():
                         wait = now + 60
                         self._store(self._open())
                 except Exception as e:  # noqa: BLE001 - the next conversation opens its own
@@ -825,6 +838,7 @@ class OneModelSession(ScreenSession):
                 self.feed.stop()
             self._leave_chat()
             self.agent, self._mind = mind, None
+        self._talked = time.time()
         if self.aside:
             self.hushed = False
         if self.killed or self.aside:

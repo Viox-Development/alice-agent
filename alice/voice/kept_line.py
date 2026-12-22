@@ -43,6 +43,7 @@ def shut(ws: Any) -> None:
 
 class Line:
     PING = 20.0  # s
+    LIVES = 110.0  # s: Google ends a connection that sent nothing for 120, a ping doesn't count, and it says so only then
     LOOK = 0.05  # s: how fast it is handed over
 
     def __init__(self, on: Callable[[], bool] = lambda: True, log: Callable[[str], None] = lambda s: None):
@@ -129,6 +130,9 @@ class Line:
                 except TimeoutError:
                     pass
                 now = time.time()
+                if now - row.at > self.LIVES:
+                    row.dead = True
+                    break
                 if pong is not None and pong.is_set():
                     row.seen, pong = now, None
                 if pong is not None and now - asked > 10:
