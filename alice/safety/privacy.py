@@ -26,7 +26,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
 log = logging.getLogger("alice.safety.privacy")
@@ -50,6 +50,7 @@ class WindowInfo:
     process: str
     rect: Rect | None
     foreground: bool = False
+    handle: int = field(default=0, compare=False)  # Windows: the HWND
 
 
 def _names(value: Any) -> tuple[str, ...]:
@@ -151,7 +152,7 @@ def _windows_win32() -> list[WindowInfo] | None:
             except psutil.Error:
                 names[pid.value] = ""
         out.append(WindowInfo(buf.value, names[pid.value], (r.left, r.top, r.right, r.bottom),
-                              h == fg or u32.GetAncestor(fg, 3) == h))
+                              h == fg or u32.GetAncestor(fg, 3) == h, int(h)))
         return True
 
     u32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)

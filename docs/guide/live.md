@@ -10,7 +10,11 @@ the sidebar.
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
   By default ALICE listens until you let go of Ctrl+Space or press the microphone again. With **Stop listening after
   a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
-  you have spoken and then been quiet that long, so one press of the microphone is enough. Each recording's timing
+  you have spoken and then been quiet that long, so one press of the microphone is enough. Your words change that wait:
+  after a whole plain command ("aşağı kaydır", "Spotify'ı aç") she stops as soon as she knows the words, and after half
+  a sentence ("Spotify'ı aç ve", "Chrome'da") she waits one second longer. While you hold a key, only letting go
+  ends it. Without the live voice model the early look at your words uses speech-to-text on this computer; a cloud one
+  is asked only once per request unless **Start while I'm still talking** is on. Each recording's timing
   (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
   **Start while I'm still talking** (`[live] stream`, off by default): the bar opens Live's chat and loads the
   speech-to-text model as soon as you start talking, sends what you have said so far every two seconds, shows the
@@ -57,7 +61,14 @@ the sidebar.
     window are read on your computer when you begin to speak, and forgotten with the first step. In the first sentence of a
     "Hey Alice" conversation that moment is when she hears her name.
   - `python scripts/live_screen_check.py`, from ALICE's folder, asks Google's models whether they really use the pictures:
-    drawn ones, nothing of your screen. It uses eight sessions unless you say otherwise.
+    drawn ones, nothing of your screen. It uses twelve sessions unless you say otherwise.
+  - One plain step ("aşağı kaydır", "şuna tıkla") that worked ends there: "Hey Alice" says nothing, the bar shows "Done.".
+    ALICE speaks when there is something to say: a question, a step that failed or one that waits for your yes.
+  - Google ends every connection after a while (10 minutes to an hour) and says so shortly before. ALICE then opens the next
+    one in the first quiet moment and the same conversation goes on, also in the ordinary "Hey Alice" on Gemini. What you
+    say meanwhile is sent afterwards. Google doesn't say whether this counts as one of a free key's daily sessions.
+  - The open microphone filters out what your computer plays, where the browser can ("echo cancellation" for all sound). A
+    call or a video on other speakers can still be heard as speech; enrol your voice and only yours counts.
   - When the Gemini balance is empty or your spend cap is reached, no model of that key answers. ALICE then goes the old way
     at once, says so, and tries the key again every ten minutes.
   - Settings shows what it used today and about what that costs with a paid key (a free key pays nothing). Each answer reads
@@ -68,6 +79,12 @@ the sidebar.
     be reached, drops or hits a limit, the request goes the way it goes without it, and a step already made is never
     made twice. Off means off from your next request on, for both, without a restart.
   - `alice voice latency` shows both ways side by side ("one live model").
+- **Plain commands at once:** "aşağı kaydır", "biraz daha", "geri dön", "sonraki sekme", "sesi kıs", "Spotify'ı açar
+  mısın", "videoyu durdur", "enter'a bas" and the like, typed or spoken, English or Turkish, run in **Drive** without
+  asking any model (see [Architecture](architecture.md#two-systems)). They go to the window you were in, not to the bar.
+  "Pencereyi kapat" and "sekmeyi kapat" ask you first. A request with a second job in it goes to the model.
+- **The time and the date:** "saat kaç?", "bugün günlerden ne?" or "what's the date tomorrow?" is answered from your
+  computer's clock at once, in every mode, with no model asked. For another city's time the model answers.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
   [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.
@@ -95,6 +112,13 @@ the sidebar.
   a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
   so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures
   (`[safety] never_capture_apps`) is never taken.
+- **Attach the selected text:** when text is selected in that window, the same button takes only that text, without a
+  picture; **Whole window** in the card takes the window instead. The text is read through accessibility, so it needs an
+  app that says what is selected in it; in one that doesn't, the whole window is attached. ALICE doesn't press Ctrl+C
+  for you and leaves the clipboard alone. At most 20,000 characters.
+- **Attach a part of the screen** (the button next to it, or Ctrl+Shift+S in the bar): the screen dims, you draw a box
+  with the mouse, and only that part goes with your next message; Esc cancels. An excluded app inside the box is painted
+  black.
 - **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
   is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to
   ChatGPT's live voice model when that is set up and otherwise to the speech-to-text services of this computer, and the screen, when ALICE looks at it, to the chat model or the

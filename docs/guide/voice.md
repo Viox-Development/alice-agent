@@ -147,7 +147,11 @@ With `[voice] mode = "live"` (the default), speech-to-speech conversation after 
   - Needs `~/.alice/cliproxy` installed and a ChatGPT account linked from Settings → Connections → Model keys and
     accounts → the "Claude Code proxy" card.
 - **Gemini Live (fallback):** with `GEMINI_API_KEY` the earlier live conversation works as before (Gemini voices,
-  `live_models`, `live_voice`).
+  `live_voice`). It uses the newest Gemini Live model your key has, now `gemini-live-1`, and the next newest when that one
+  refuses or has reached its limit; names of your own in `live_models` are used instead. It calls about 20 tools itself
+  (`live_tools`); any other job, like files, mail, code or Blender, goes to the strong model, which has them all. That
+  makes a session's instructions and tools much shorter, and every answer reads them again. `live_tools = "*"` gives it all
+  tools as before; voice.log says for each session how long it took to open and how large it was.
 
 **Clicking what you see:** "ekrandaki videoya tıkla", "click the second link", "şuna tıkla" work the same on both
 backends, in every app and on every site: ALICE clicks what is on your screen and never searches for it. ChatGPT Realtime

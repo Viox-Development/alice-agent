@@ -341,7 +341,9 @@ class Reflex(Tool):
     )
     parameters = obj({
         "goal": {"type": "string", "description": "Short, concrete goal using the names as they appear on screen, "
-                                                  "e.g. 'click the song Impossible on screen'."},
+                                                  "e.g. 'click the song Impossible on screen'. Steps you are "
+                                                  "sure of, on things you see now, go in one goal and run in one go: "
+                                                  "'click the search box, type \"lofi\", press Enter'."},
         "target": {"type": "string", "enum": ["browser", "desktop"],
                    "description": "browser: the front tab of the browser the browser tool drives (the built-in "
                                   "one in the app) | desktop: a desktop window."},
@@ -382,7 +384,7 @@ class Reflex(Tool):
         from alice.modes.policy import guard
         from alice.tools.computer import as_bool
         from alice.reflex.agent import for_context, multi_part_goal
-        from alice.reflex.instant import match_instant_command, resolvable, run_instant
+        from alice.reflex.instant import match_instant_command, resolvable
         from alice.reflex.observers import BrowserObserver, DesktopObserver, foreground_title, look_elsewhere
         from alice.reflex.target import parse
 
@@ -405,7 +407,9 @@ class Reflex(Tool):
             mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
             if as_bool(dry_run, "dry_run"):
                 mode = "dry_run"
-            res_i = run_instant(plan, title=title, allow_irreversible=allow_irreversible, goal=goal, mode=str(mode))
+            res_i = _run_plain(ctx, plan, title or "", goal, str(mode), allow_irreversible)
+            if isinstance(res_i, ToolResult):
+                return res_i
             verdict = reflex_verdict({"done": "done", "acted": "acted"}.get(res_i.status, res_i.status))
             if res_i.status == "refused":
                 verdict = "RESULT: REFUSED by the execution mode; nothing was done on screen."
@@ -460,6 +464,47 @@ class Reflex(Tool):
     @staticmethod
     def _preview(ctx: ToolContext, *args: Any) -> ToolResult:
         return _preview_reflex(ctx, *args)
+
+
+def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, allowed: bool) -> Any:
+    """One plain command (alice/reflex/instant.py) with what every step on the screen goes through: Background mode's
+    refusal, "ask before each step", the confirmation before something that can't be undone, and Drive's watch over
+    the user's own mouse and keyboard. An InstantResult, or the ToolResult to answer with when it was not allowed."""
+    import time
+    from contextlib import nullcontext
+
+    from alice.modes import step_confirm
+    from alice.modes.drive import driving
+    from alice.modes.policy import guard
+    from alice.reflex import instant
+    from alice.safety.gate import CONFIRM, GateAction, GateVerdict, confirm, context_asker, stopped_text
+
+    if mode not in ("drive", "background") or not plan.mutating:
+        return instant.run_instant(plan, title=title, allow_irreversible=allowed, goal=goal, mode=mode)
+    if mode == "background":
+        guard(ctx, "reflex", plan.kind)  # these keys go to the window the user works in
+    front = instant.front_window() if not title and plan.kind in ("scroll", "key", "window", "again") else None
+    behind = front is not None and not front.foreground  # the bar is in front of the window that is meant
+    declined = f"instant command ({plan.describe()}): declined: {{}} [0 model calls]"
+    skipped = step_confirm.gate(ctx, "reflex", plan.label or plan.kind, target=title or getattr(front, "title", "") or "")
+    if skipped:
+        return ToolResult(declined.format(skipped))
+    asked = step_confirm.active(ctx)
+    ask = context_asker(ctx)
+    if plan.irreversible and not allowed and ask is not None:
+        verdict = GateVerdict(CONFIRM, "this can't be undone", 1, "quit",
+                              action=GateAction(plan.label, label=title or getattr(front, "title", "") or ""))
+        answer = confirm(verdict, ask)
+        if not answer.confirmed:
+            return ToolResult(declined.format(stopped_text(verdict, answer)))
+        allowed = asked = True
+    if front is not None and (behind or asked or plan.kind == "window"):
+        title = front.title  # a press on the bar's button put the bar in front: back to the window that was meant
+    with driving(ctx) if plan.kind in ("scroll", "key", "again") else nullcontext():
+        res = instant.run_instant(plan, title=title or None, allow_irreversible=allowed, goal=goal, mode=mode)
+    if res.status in ("done", "acted") and isinstance(getattr(ctx, "state", None), dict):
+        ctx.state["instant_at"] = time.monotonic()  # read at the end of a turn that was only this (agent._first_step)
+    return res
 
 
 PREPARED = "prepared_screen"  # ctx.state key: a DesktopObserver that has already read the window (prepare_screen)

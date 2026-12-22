@@ -51,7 +51,7 @@ STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
-                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "live.css": "text/css",
+                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "live.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript", "backend.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
@@ -5593,6 +5593,20 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "text": live.partial(state, data, f"speech.{ext}")})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
+                if p == "/api/live/pause":  # the user went quiet: is what they said a whole command? (#1595)
+                    import base64
+
+                    from alice.app import live
+                    from alice.voice.stt import STTError
+
+                    if not live.early_ms(state.cfg):
+                        return self._json({"ok": False, "error": "the recording is transcribed once, when it ends"}, 409)
+                    try:
+                        data = base64.b64decode(str(d.get("audio", "")))
+                        ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        return self._json({"ok": True, **live.pause(state, data, f"speech.{ext}")})
+                    except (STTError, ValueError) as e:
+                        return self._json({"ok": False, "error": str(e)}, 502)
                 if p == "/api/live/timing":  # from the last word to ALICE's first action, measured by the bar (#1555)
                     from alice.app import live
 
@@ -5600,13 +5614,16 @@ def make_handler(state: AppState):
                     live.log_first_action(d.get("first_action_ms"),
                                           getattr(getattr(chat and chat.agent, "pilot", None), "model", ""))
                     return self._json({"ok": True})
-                if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
+                if p == "/api/live/attach":  # ALICE Live: the window in front (#1558), its selection or an area (#1588)
                     from alice.app import live_attach
 
                     if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
                         return self._json({"ok": False, "error": "local only"}, 403)  # this computer's own screen
                     try:
-                        return self._json({"ok": True, **live_attach.capture(state.cfg)})
+                        if d.get("part") == "area":
+                            got = live_attach.area(state.cfg)
+                            return self._json({"ok": True, **got} if got else {"ok": True, "cancelled": True})
+                        return self._json({"ok": True, **live_attach.capture(state.cfg, whole=d.get("whole") is True)})
                     except live_attach.AttachError as e:
                         return self._json({"ok": False, "error": str(e)}, 409)
                 if p == "/api/live/privacy":  # the user read the panel: the bar doesn't open it by itself again

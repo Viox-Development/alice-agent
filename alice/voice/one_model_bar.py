@@ -27,13 +27,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.i18n import _
 from alice.providers.openai_compat import ChatResult
 from alice.voice import live_models, on_screen
 from alice.voice.audio import Audio
 from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.kept_line import shut
-from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, rest_after, stop_words
+from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, finished, rest_after, stop_words
 
 BAR_PROMPT = """
 # The bar
@@ -96,6 +97,7 @@ class BarSession(ScreenSession):
         self._calls: dict[str, tuple[str, str]] = {}  # our id -> the service's id and name, waiting for a result
         self._carry: list[str] = []  # results of steps the service no longer waits for
         self._words = ""
+        self._single = ""  # the words of a request that has had one step
         self._unmet = ""  # the words of a step that was not done, for the one that takes its place
         self._heard_at = 0.0
         self._stopped = -1e9
@@ -439,6 +441,7 @@ class BarSession(ScreenSession):
             if swap is not None:
                 calls = [{**calls[0], "run": ("reflex", swap)}]
             out.calls = [self._as_call(c) for c in calls]
+            self._single = words if len(calls) == 1 else ""
             out.call, out.pilot = out.calls[0], None if step.plain else self
         else:
             out.text = step.text.strip()
@@ -516,6 +519,13 @@ class BarSession(ScreenSession):
             else:
                 rows.append({"id": gid, "name": name, "response": {"result": results[cid][:6000]}})
         self._stream = stream
+        if (len(rows) == 1 and rows[0]["name"] == "reflex" and self._single and not notes and self._steps.empty()
+                and finished(self._single, rows[0]["response"]["result"])):
+            self._show(rows[0])
+            self._send({"toolResponse": {"functionResponses": [{**rows[0], "scheduling": "SILENT"}]}})
+            self._stream = None
+            return ChatResult({"role": "assistant", "content": _("Done.")}, "gemini", self.model, {}, time.monotonic() - t0)
+        self._single = ""
         try:
             if not self._steps.empty():  # the user asked for something else meanwhile, and the step for it is here
                 self._carry += notes

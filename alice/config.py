@@ -344,7 +344,12 @@ enabled = false
 # 5 min.
 mode = "live"
 live_voice = "Kore"
-live_models = ["gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"]
+# Gemini Live models, tried in order. "auto": the newest your key has (now gemini-live-1), then the next newest when it
+# refuses or is at its limit.
+live_models = "auto"
+# The tools Gemini Live calls itself; a job for any other tool goes to the strong model through think. "*" = all of them
+# (about 100, 37,000 tokens that every answer reads again: slower, and dearer with a paid key).
+live_tools = ["reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "memory", "schedule", "list_dir", "flight", "feedback", "ui_elements", "ui_act", "computer", "computer_task", "task_control", "run_plan"]
 # Back end of the live conversation: auto (ChatGPT Realtime first — through the local Claude Code proxy, the most
 # natural voice —, otherwise Gemini Live), chatgpt (ChatGPT only), gemini (Gemini only).
 live_backend = "auto"
@@ -606,7 +611,8 @@ keep_focus = false
 # How you want ALICE to use your computer, in your own words; she reads it in every chat (up to 1500 characters).
 instructions = ""
 # Stop listening on its own after this many seconds of silence once you have spoken (#1553). 0: only when you let go
-# of Ctrl+Space or press the microphone again (push-to-talk).
+# of Ctrl+Space or press the microphone again (push-to-talk). After a whole command ("scroll down") it ends sooner,
+# after half a sentence ("open Spotify and") a second later (#1595). While a key is held, only letting go ends it.
 auto_stop = 0
 # A key to hold in any app (#1554): the bar opens if it is closed and listens while the key is down, with no need to
 # click it first. One key, as "<f9>", "<f10>", "<pause>" or "<scroll_lock>" (voice mode's push-to-talk key too).
@@ -683,6 +689,7 @@ min_confidence = 0.55
 #   light : chat or a short question           -> "light" (if empty the fast chain), then the brain chain
 #   normal: everything else                     -> the brain chain
 # Without a TypeSafe key, when Jev fails or when a model is pinned from the menu, always the normal chain.
+# ALICE Live starts on "light" without waiting for Jev; strong work changes over as soon as Jev says so (#1583).
 [routing]
 enabled = true
 strong = ["cliproxy:claude-opus-5-5", "chatgpt:gpt-5.6-terra"]
