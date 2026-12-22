@@ -402,6 +402,17 @@ async function phoneCloud() {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `phone-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
   }
+  // the line over the composer says where the chat runs, and that the cloud has no model yet (dm.js dmCloudLine)
+  const lines = {};
+  for (const ready of [true, false]) {
+    lines[ready] = await page.evaluate((r) => { S.status.model_ready = r; drawChips(); return (document.getElementById("cloudLine") || {}).textContent || ""; }, ready);
+    if (!ready) for (const theme of THEMES) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(out, `phone-cloud-${theme}-no-model.jpg`), type: "jpeg", quality: 80 });
+    }
+  }
+  if (!lines.true || !lines.false || lines.true === lines.false) errors.push("phone cloud: the line over the composer does not say where the chat runs or that there is no model");
+  await page.evaluate(() => { S.status.model_ready = true; drawChips(); });
   // the cloud can't be reached: the message waits on the phone
   await setTheme(page, "light");
   await flip(true);
@@ -479,53 +490,213 @@ async function desktopCloud() {
   await ctx.close();
 }
 
-// Settings → Cloud and phone for a PC signed in to an account whose data hasn't gone up yet (#1050 step 13): what
-// Upload would send and what stays. The shots server has no account, so the page's account answers are made up here,
-// for this picture only; then the first run's last step, which offers the account.
-async function desktopAccountUpload() {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
-  const page = await ctx.newPage();
-  page.on("pageerror", (e) => errors.push(`desktop account: ${e.message}`));
-  const preview = {
-    memory: { on: true, files: 42, bytes: 318000, new: 42, new_bytes: 318000, names: ["Core.md", "people/ada.md", "projects/garden.md", "week/plan.md"], too_large: ["exports/photos.md"], too_large_count: 1 },
-    logins: [{ name: "claude-ada@example.com.json", provider: "claude", where: "cloud" }, { name: "codex-ada.json", provider: "codex", where: "devices" }],
-    keys: ["GROQ_API_KEY"], keys_left: ["OPENAI_API_KEY", "GEMINI_API_KEY"],
-  };
-  await page.route("**/api/account", (r) => r.fulfill({ json: { ok: true, signed_in: true, url: "https://alice.example", account: "a1", state: "approved", device: "d1", name: "Workstation", fingerprint: "AB12 CD34 EF56 7890" } }));
-  await page.route("**/api/account/action", (r) => {
-    const b = JSON.parse(r.request().postData() || "{}");
-    const answers = {
-      gateway: { ok: true, enabled: false, connected: false },
-      upload: { ok: true, state: "ask", preview: b.preview ? preview : undefined },
-      devices: { ok: true, account_fingerprint: "5F2A 91C0 77D4", devices: [{ id: "d1", name: "Workstation", kind: "pc", state: "approved", fingerprint: "AB12 CD34", this: true }, { id: "d2", name: "Pixel 8", kind: "phone", state: "approved", fingerprint: "77E1 0B3C" }] },
-      secrets: { ok: true, logins: preview.logins.map((x) => ({ ...x, moving_to: "", here: true })), env: [{ name: "GROQ_API_KEY", marked: true, in_cloud: false }, { name: "OPENAI_API_KEY", marked: false, in_cloud: false }] },
-      passkeys: { ok: true, available: false },
-    };
-    return r.fulfill({ json: answers[b.action] || { ok: true } });
+// ALICE in the cloud on the desktop: Settings → Cloud and phone in every state an account can be in, its windows, the
+// sidebar's Cloud row, a cloud chat with and without a model, and the first run's last step. The shots server has no
+// account, so what the page asks for is answered here. English and Turkish, light and dark.
+const PC = { ok: true, signed_in: true, url: "https://alice.example", account: "a1", state: "approved", device: "d1", name: "Workstation",
+  fingerprint: "AB12-CD34-EF56-7890", own_server: false, recovery_unseen: false };
+const PREVIEW = {
+  memory: { on: true, files: 42, bytes: 318000, new: 42, new_bytes: 318000, names: [], too_large: [], too_large_count: 0 },
+  logins: [{ name: "claude-ada@example.com.json", provider: "claude", where: "local" }, { name: "codex-ada.json", provider: "codex", where: "local" }],
+  keys: [], keys_left: ["GEMINI_API_KEY", "GROQ_API_KEY"],
+};
+const WAYS = { identities: [{ kind: "google", id: "g", hint: "a•••@example.com" }, { kind: "email", id: "e", hint: "a•••@example.com" }],
+  passkeys: [{ id: "p", created: 1797500000, last_used: 1797800000, synced: true }], password: false, name: "" };
+const accountAnswers = (qr) => ({
+  "/api/account": PC,
+  "/api/cloud/state": { ok: true, model_ready: false },
+  about: { ok: true, info: { ways: WAYS, usage: { items: 61, bytes: 1900000, most_items: 5000, most_bytes: 50000000 }, limited: true, reset: null, fresh: true } },
+  upload: (b) => ({ ok: true, state: "ask", preview: b.preview ? PREVIEW : undefined }),
+  secrets: { ok: true, logins: PREVIEW.logins.map((x, i) => ({ ...x, where: i ? "devices" : "cloud", moving_to: "", here: true })),
+    env: [{ name: "GEMINI_API_KEY", marked: true, in_cloud: true }, { name: "GROQ_API_KEY", marked: false, in_cloud: false }] },
+  devices: { ok: true, account_fingerprint: "5F2A-91C0-77D4-0B1E", devices: [
+    { id: "d1", name: "Workstation", kind: "pc", state: "approved", fingerprint: "AB12-CD34-EF56-7890", this: true },
+    { id: "d2", name: "Pixel 8", kind: "phone", state: "approved", fingerprint: "77E1-0B3C-19AA-4D02" },
+    { id: "d3", name: "Laptop", kind: "pc", state: "pending", fingerprint: "0C44-8E21-B7F0-6A19" }] },
+  gateway: { ok: true, enabled: false, connected: false, recent: [] },
+  approval_code: { ok: true, code: "K7MP-3XQR", fingerprint: "AB12-CD34-EF56-7890", qr: qr.svg },
+  check: { ok: true, state: "pending" },
+  connect: { ok: true, url: "https://alice.example/account#x", ends: 9999999999 },
+  connect_state: { ok: true, state: "opened" },
+  invite: { ok: true, qr: qr.svg, ends: 9999999999 },
+  invite_state: { ok: true, found: null },
+  new_recovery: { ok: true, recovery_code: "7KQP-M2XW-94TD-RB6H-CVJ8-3FNY-A5ZE-KS1G" },
+});
+const ON = { upload: { ok: true, state: "on", memory: true, new_logins: "devices" } };
+const press = (words) => async (page) => {  // a button by its English words, in the page's language
+  const ok = await page.evaluate((w) => { const t = _(w); const b = [...document.querySelectorAll("#dialog button, #setRows button")].filter((n) => n.offsetParent && n.textContent === t); if (b.length) b[0].click(); return b.length; }, words);
+  if (!ok) throw new Error("no button: " + words);
+};
+// name: [what differs from accountAnswers, what is pressed on the page, true: shot over its whole length]
+const ACCOUNT_SCENES = {
+  "signed-out": [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false } }, [], true],
+  browser: [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false } }, [press("Continue with your account")]],
+  unreachable: [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false }, connect: { ok: false, code: "unreachable", error: "" } }, [press("Continue with your account")]],
+  "old-server": [{ "/api/account": { ok: true, signed_in: false, url: "https://alice.example", state: "", own_server: true }, connect: { ok: false, code: "old", error: "" } }, [press("Continue with your account")], true],
+  pending: [{ "/api/account": { ...PC, state: "pending" }, about: { ok: true, info: { reset: null } } }, [], true],
+  "pending-reset": [{ "/api/account": { ...PC, state: "pending" }, about: { ok: true, info: { reset: { mine: true, at: 1798300000 } } } }, [], true],
+  "no-model": [{ "/api/account": { ...PC, recovery_unseen: true } }, [], true],
+  choosing: [{}, [press("Choose")]],
+  "getting-model": [ON, []],
+  ready: [{ ...ON, "/api/cloud/state": { ok: true, model_ready: true, model: "claude:claude-sonnet" } }, [], true],
+  "cloud-down": [{ ...ON, "/api/cloud/state": { ok: false, code: "unreachable", error: "" } }, []],
+  invite: [ON, [press("Show the code")]],
+  "let-in": [{ ...ON, invite_state: { ok: true, found: { name: "Pixel 8", kind: "phone" } } }, [press("Show the code"), (page) => page.waitForTimeout(1800)]],
+  "approve-pc": [ON, [press("Approve")]],
+  recovery: [ON, [press("New recovery code"), press("Make a new one")]],
+  "reset-asked": [{ ...ON, about: { ok: true, info: { ways: WAYS, usage: { bytes: 1900000, most_bytes: 50000000 }, limited: false, reset: { mine: false, at: 1798300000 }, fresh: true } } }, []],
+  delete: [ON, [press("Delete")]],
+};
+// The page in Turkish: the server gives one language to every page, so its answer is changed on the way.
+async function inTurkish(page) {
+  await page.route((u) => u.origin === base && u.pathname === "/", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text()).replace(/(id="alice-i18n"[^>]*>)([\s\S]*?)(<\/script>)/, (m, a, json, z) =>
+      a + JSON.stringify({ ...JSON.parse(json), lang: "tr", locale: "tr-TR" }).replace(/<\//g, "<\\/") + z + '<script src="/static/i18n/tr.js"></script>');
+    await route.fulfill({ response: res, body });
   });
-  await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => typeof showSettings === "function" && document.readyState === "complete", null, { timeout: 30000 });
-  await page.waitForTimeout(1200);
-  for (const theme of THEMES) {
-    await setTheme(page, theme);
-    try {
-      await page.evaluate(() => showSettings("account"));
-      await page.waitForFunction(() => /Goes up to the account|Hesaba gidenler/.test(document.body.innerText), null, { timeout: 15000 });
-      await page.waitForTimeout(400);
-      const box = (await page.$("#setRows")) ? "#setRows" : "#pageView";
-      await shotScroll(page, box, `desktop-${theme}-account-upload`);
-    } catch (e) { errors.push(`desktop account ${theme}: ${e.message}`); }
-  }
-  try {
-    await page.evaluate(() => { if (typeof closeSettingsWindow === "function") closeSettingsWindow(); });
-    await wzLoadForShot(page);
+}
+async function accountShots() {
+  const qr = cloudBase ? await (await fetch(new URL("/__qr", cloudBase))).json() : { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9H0z" fill="#fff"/><path d="M1 1h7v7H1z"/></svg>', modules: ["1"] };
+  for (const lang of ["en", "tr"]) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(`desktop account ${lang}: ${e.message}`));
+    let now = accountAnswers(qr), cloudIs = { ok: true, signed_in: false, state: "" };
+    const answer = (key, body) => { const a = now[key]; return typeof a === "function" ? a(body) : a || { ok: true }; };
+    await page.route("**/api/account", (r) => r.fulfill({ json: answer("/api/account", {}) }));
+    await page.route("**/api/account/action", (r) => { const b = JSON.parse(r.request().postData() || "{}"); return r.fulfill({ json: answer(b.action, b) }); });
+    await page.route("**/api/cloud/state*", (r) => r.fulfill({ json: answer("/api/cloud/state", {}) }));
+    await page.route("**/api/cloud/status", (r) => r.fulfill({ json: cloudIs }));
+    await page.route("**/api/cloud/sessions", (r) => r.fulfill({ json: [] }));
+    await page.route("**/api/cloud/new", (r) => r.fulfill({ json: { ok: true, sid: "20261221-091500-c1d2", session: "20261221-091500-c1d2", model_ready: false } }));
+    await page.route("**/api/cloud/history*", (r) => r.fulfill({ json: [] }));
+    await page.route("**/api/cloud/events*", (r) => r.fulfill({ contentType: "text/event-stream", body: "" }));
+    if (lang === "tr") await inTurkish(page);
+    await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof showSettings === "function" && typeof acctContinue === "function" && document.readyState === "complete", null, { timeout: 30000 });
+    await page.waitForTimeout(1200);
+    if ((await page.evaluate(() => window.ALICE_LANG)) !== lang) errors.push(`desktop account: the page did not open in ${lang}`);
     for (const theme of THEMES) {
+      const tag = `account-${lang}-${theme}`;
       await setTheme(page, theme);
-      await page.screenshot({ path: join(out, `desktop-${theme}-wizard-done.jpg`), type: "jpeg", quality: 80 });
+      for (const [name, [differs, steps, whole]] of Object.entries(ACCOUNT_SCENES)) {
+        now = { ...accountAnswers(qr), ...differs };
+        try {
+          await page.evaluate(async () => { SX_ACCOUNT.old = null; closeDialog(); await showSettings("account"); });
+          await page.waitForTimeout(250);
+          for (const step of steps) { await step(page); await page.waitForTimeout(350); }
+          if (await page.evaluate(() => { const r = document.getElementById("setRows"); return r.scrollWidth > r.clientWidth + 1; })) errors.push(`${tag} ${name}: the page is wider than its window`);
+          if (whole) await shotScroll(page, "#setRows", `${tag}-${name}`);
+          else await page.screenshot({ path: join(out, `${tag}-${name}.jpg`), type: "jpeg", quality: 78 });
+        } catch (e) { errors.push(`${tag} ${name}: ${e.message}`); }
+      }
+      // the sidebar: signed out, waiting, in; and a cloud chat's line over the composer
+      try {
+        await page.evaluate(() => { closeDialog(); $("#setLayer").hidden = true; });
+        for (const [name, status] of [["sidebar", { signed_in: false, state: "" }], ["sidebar-waiting", { signed_in: true, state: "pending" }], ["sidebar-in", { signed_in: true, state: "approved" }]]) {
+          cloudIs = { ok: true, ...status };
+          await page.evaluate(() => refreshCloudSessions(true));
+          await page.waitForTimeout(200);
+          const said = await page.evaluate(() => { const b = document.getElementById("cloudRow"); return b ? [b.offsetParent !== null, b.scrollWidth <= b.clientWidth + 1, b.textContent] : []; });
+          if (!said[0] || !said[1]) errors.push(`${tag} ${name}: the Cloud row is missing or cut: ${JSON.stringify(said)}`);
+          await page.screenshot({ path: join(out, `${tag}-${name}.jpg`), type: "jpeg", quality: 78 });
+        }
+        await page.evaluate(() => newCloudChat());
+        await page.waitForSelector("#cloudLine", { timeout: 10000 });
+        for (const model of [false, true]) {
+          await page.evaluate((m) => { CLOUD.model = m; drawCloudLine(); }, model);
+          await page.waitForTimeout(200);
+          await page.screenshot({ path: join(out, `${tag}-chat-${model ? "ready" : "no-model"}.jpg`), type: "jpeg", quality: 78 });
+        }
+        await page.evaluate(() => { leaveCloud(); newChat(); });
+      } catch (e) { errors.push(`${tag} sidebar and chat: ${e.message}`); }
+      try {
+        await wzLoadForShot(page);
+        await page.screenshot({ path: join(out, `${tag}-wizard-done.jpg`), type: "jpeg", quality: 78 });
+        if (!(await page.$(".wz-account"))) errors.push(`${tag}: the first run's last step does not offer the account`);
+        await page.evaluate(() => closeWizard());
+      } catch (e) { errors.push(`${tag} wizard: ${e.message}`); }
     }
-    if (!(await page.$(".wz-account"))) errors.push("desktop wizard: the last step does not offer the account");
-  } catch (e) { errors.push(`desktop wizard: ${e.message}`); }
-  await ctx.close();
+    if (lang === "en") {  // what the browser shows when it comes back to a sign-in nobody started
+      try {
+        await page.goto(`${base}/account/linked?link=none&code=ABCDEFGH`, { waitUntil: "load" });
+        await page.screenshot({ path: join(out, "account-en-light-linked-too-late.jpg"), type: "jpeg", quality: 78 });
+      } catch (e) { errors.push(`account linked: ${e.message}`); }
+    }
+    await ctx.close();
+  }
+}
+
+// The account server's own sign-in page (account.html), on a computer and on a phone, in every view. The page and its
+// files come from the fake cloud; what it asks is answered here.
+const DOOR = { device: "Workstation", mode: "signin", google: true, email: true, passkey: true, password: true, signup: "open", notice: "x", error: "" };
+const DOOR_DONE = { next: "done", code: "K7MP-3XQR", back: "http://127.0.0.1:5123/account/linked?link=x&code=y" };
+const tap = (id) => (page) => page.click("#" + id);
+const DOOR_VIEWS = {
+  ways: [{}, []],
+  "ways-error": [{ error: "Google didn't confirm who you are. Try again, or sign in another way." }, []],
+  "passkey-refused": [{}, [tap("passkey")]],
+  code: [{ next: "code", hint: "a•••@example.com" }, []],
+  "code-wrong": [{ next: "code", hint: "a•••@example.com" }, [(page) => page.fill("#digits", "123456"), (page) => page.press("#digits", "Enter")]],
+  create: [{ next: "create", hint: "a•••@example.com" }, []],
+  password: [{}, [tap("password")]],
+  new: [{}, [tap("to-new")]],
+  newpass: [{}, [tap("to-new"), tap("new-password")]],
+  totp: [{}, [tap("to-new"), tap("new-password"), (page) => page.fill("#nuser", "ada"), (page) => page.fill("#nsecret", "correct horse battery"), (page) => page.press("#nsecret", "Enter")]],
+  confirm: [{ mode: "confirm" }, []],
+  add: [{ mode: "add" }, []],
+  done: [DOOR_DONE, []],
+  "done-typed": [{ ...DOOR_DONE, back: "" }, []],
+  "stop-full": [null, []],
+};
+async function signInPage() {
+  const origin = new URL(cloudBase).origin;
+  const qr = await (await fetch(`${origin}/__qr`)).json();
+  for (const [size, viewport, more] of [["wide", { width: 1440, height: 900 }, {}], ["phone", { width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 }]]) {
+    for (const lang of ["en", "tr"]) for (const theme of THEMES) {
+      const ctx = await browser.newContext({ viewport, ...more, locale: lang === "tr" ? "tr-TR" : "en-US", colorScheme: theme, reducedMotion: "reduce", bypassCSP: true });
+      const page = await ctx.newPage();
+      const tag = `signin-${size}-${lang}-${theme}`;
+      page.on("pageerror", (e) => errors.push(`${tag}: ${e.message}`));
+      let open = {};
+      await page.route("**/v1/link/*", (r) => {
+        const action = r.request().url().split("/v1/link/")[1];
+        if (action === "open") return open ? r.fulfill({ json: { ...DOOR, ...open } }) : r.fulfill({ status: 403, json: { error: "This server has no room for new accounts right now.", code: "full" } });
+        if (action === "totp") return r.fulfill({ json: { text: "JBSW Y3DP EHPK 3PXP", uri: "", modules: qr.modules } });
+        if (action === "passkey") return r.fulfill({ json: { publicKey: { challenge: "AAAA", rpId: "127.0.0.1", allowCredentials: [], userVerification: "required" } } });
+        return r.fulfill({ status: 400, json: { error: "That code isn't right.", code: "code" } });
+      });
+      await page.route("**/account/linked*", (r) => r.fulfill({ status: 204, body: "" }));  // the page stays, so it can be seen
+      await ctx.addInitScript(() => {  // nobody answers the browser's own passkey window here
+        if (window.PublicKeyCredential) navigator.credentials.get = async () => { throw new DOMException("no", "NotAllowedError"); };
+      });
+      for (const [name, [differs, steps]] of Object.entries(DOOR_VIEWS)) {
+        open = differs;
+        try {
+          await page.goto("about:blank");
+          await page.goto(`${origin}/account#shots`, { waitUntil: "load" });
+          await page.waitForSelector("section:not([hidden])", { timeout: 10000 });
+          for (const step of steps) { await step(page); await page.waitForTimeout(150); }
+          await page.waitForTimeout(350);
+          const wrong = await page.evaluate(() => {
+            const bad = [];
+            if (document.documentElement.scrollWidth > innerWidth) bad.push("wider than the screen");
+            if (document.querySelectorAll("section:not([hidden])").length !== 1) bad.push("not one view");
+            for (const b of document.querySelectorAll("main button, main input, main a")) if (b.offsetParent && b.getBoundingClientRect().height < (b.closest(".ap-foot, .ap-links") || b.classList.contains("ap-link") ? 24 : 40)) bad.push(`small: ${b.id || b.textContent}`);
+            return bad;
+          });
+          if (wrong.length) errors.push(`${tag} ${name}: ${wrong.join(", ")}`);
+          await page.screenshot({ path: join(out, `${tag}-${name}.jpg`), type: "jpeg", quality: 76, fullPage: true });
+        } catch (e) { errors.push(`${tag} ${name}: ${e.message}`); }
+      }
+      if (lang === "en" && theme === "light") {
+        await page.goto(`${origin}/privacy`, { waitUntil: "load" });
+        await page.screenshot({ path: join(out, `${tag}-privacy.jpg`), type: "jpeg", quality: 76, fullPage: true });
+      }
+      await ctx.close();
+    }
+  }
 }
 // ALICE Live (#1538): the computer-control bar in its own window, over a stand-in desktop, light and dark. Each state is
 // drawn through the page's own event handlers (window.LIVE), as the event stream would draw it.
@@ -694,17 +865,20 @@ async function wzLoadForShot(page) {
 }
 
 try {
-  const only = process.env.SHOTS_ONLY || "";  // "cloud", "live" or "layers": just those pictures (a quick local run)
+  const only = process.env.SHOTS_ONLY || "";  // "cloud", "account", "live" or "layers": just those pictures (a quick local run)
   if (!only || only === "layers") { try { await settingsLayers(); } catch (e) { errors.push(`settings layers: ${e.message}`); } }
   if (!only || only === "layers") await layerChecks({ browser, base, token, bundle, out, errors, setTheme });
   if (!only || only === "live") { try { await liveShots(); } catch (e) { errors.push(`live: ${e.message}`); } }
   if (!only) {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
-    try { await desktopAccountUpload(); } catch (e) { errors.push(`desktop account: ${e.message}`); }
     try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
   }
-  if (bundle && cloudBase) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
-  if (bundle && cloudBase) { try { await desktopCloud(); } catch (e) { errors.push(`desktop cloud: ${e.message}`); } }
+  if (!only || only === "account") {
+    try { await accountShots(); } catch (e) { errors.push(`desktop account: ${e.message}`); }
+    if (cloudBase) { try { await signInPage(); } catch (e) { errors.push(`sign-in page: ${e.message}`); } }
+  }
+  if (only !== "account" && bundle && cloudBase) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
+  if (only !== "account" && bundle && cloudBase) { try { await desktopCloud(); } catch (e) { errors.push(`desktop cloud: ${e.message}`); } }
 } finally {
   await browser.close();
   writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");

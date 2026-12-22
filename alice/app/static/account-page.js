@@ -180,7 +180,10 @@
     $("password").addEventListener("click", () => show(info.mode === "add" ? "newpass" : "password"));
     $("to-new").addEventListener("click", () => show("new"));
     $("new-password").addEventListener("click", () => show("newpass"));
-    for (const b of document.querySelectorAll("[data-to]")) b.addEventListener("click", () => show(b.dataset.to));
+    for (const b of document.querySelectorAll("[data-to]")) {
+      // adding a way skips the "make an account" choice, so there is nothing to go back to there
+      b.addEventListener("click", () => show(b.dataset.to === "new" && info.mode === "add" ? "ways" : b.dataset.to));
+    }
   }
 
   async function start() {

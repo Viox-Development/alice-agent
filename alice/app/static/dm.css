@@ -98,6 +98,11 @@ body.dm #chips .chip { display: inline-flex; align-items: center; gap: 5px; heig
   background: var(--dm-ghost); color: var(--dm-text-2); font: inherit; font-size: 12.5px; white-space: nowrap; flex: none; }
 body.dm #chips .chip svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
 body.dm #chips .chip.warn { color: var(--dm-red); }
+/* where a cloud chat runs (dmCloudLine); amber while it has no model to answer with */
+body.dm #cloudLine { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; font-size: 13px; line-height: 1.4; color: var(--dm-text-2); }
+body.dm #cloudLine .i { display: inline-flex; flex: none; }
+body.dm #cloudLine .i svg { width: 16px; height: 16px; }
+body.dm #cloudLine[data-state="none"] .i { color: var(--at-yellow); }
 body.dm #wfLine { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--dm-line);
   border-radius: 12px; background: var(--dm-surface); font: inherit; font-size: 13px; color: var(--dm-text); text-align: start; }
 body.dm #go.dm-go-on { background: var(--dm-primary); color: var(--dm-on-primary); border-radius: 999px; }

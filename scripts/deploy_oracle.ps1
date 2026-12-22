@@ -6,14 +6,17 @@ log file, then follows the log with short calls, so a slow step (apt, pip, the c
 session hanging. The server must be reachable as an ssh alias with passwordless sudo.
 
   scripts/deploy_oracle.ps1 [-Server alice-oracle] [-Ref main] [-PublicHost 204-216-213-242.sslip.io] [-Email you@x]
+                             [-MaxAccounts 50]
 
--PublicHost is needed only the first time or to change the name; the server keeps it.
+-PublicHost is needed only the first time or to change the name; the server keeps it. -MaxAccounts sets how many
+accounts the server takes; without it the setting stays as it is.
 #>
 param(
     [string]$Server = "alice-oracle",
     [string]$Ref = "main",
     [string]$PublicHost = "",
     [string]$Email = "",
+    [int]$MaxAccounts = 0,
     [int]$TimeoutMinutes = 30
 )
 $ErrorActionPreference = "Stop"
@@ -34,6 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw "scp failed" }
 $opts = "--ref '$Ref'"
 if ($PublicHost) { $opts += " --host '$PublicHost'" }
 if ($Email) { $opts += " --email '$Email'" }
+if ($MaxAccounts -gt 0) { $opts += " --max-accounts $MaxAccounts" }
 Remote "sudo install -m 0700 /tmp/alice-deploy.sh /root/alice-deploy.sh && sudo systemd-run --unit=$unit --collect --property=StandardInput=null --property=StandardOutput=append:$log --property=StandardError=append:$log --property=RuntimeMaxSec=$($TimeoutMinutes*60) bash /root/alice-deploy.sh $opts" | Out-Null
 Write-Host "deploy started on ${Server}: unit $unit, log $log"
 

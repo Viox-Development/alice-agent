@@ -395,3 +395,13 @@ def test_routing_fields_never_travel(tmp_path):
     # pc1 keeps its own proxy setting through the refresh, and it doesn't read that as a change of its own
     assert json.loads(w.files(w.pc1)[CLAUDE])["proxy_url"] == "socks5://127.0.0.1:1080"
     assert not w.pc1.run(w.ios(), scope="acc").changed()
+
+
+def test_a_token_address_travels_only_when_it_is_a_known_one():
+    """A Gemini login names Google's token address, and needs it; any other one would send the refresh token there."""
+    known = {"token_uri": "https://oauth2.googleapis.com/token", "auth_uri": "https://accounts.google.com/o/oauth2/auth"}
+    assert json.loads(lg.portable(json.dumps({"token": dict(known), "a": 1}).encode())) == {"token": known, "a": 1}
+    for bad in ("https://evil.example/token", "https://oauth2.googleapis.com/token?to=evil", "http://oauth2.googleapis.com/token",
+                "", ["https://oauth2.googleapis.com/token"], {"x": 1}, None, 5):
+        got = json.loads(lg.portable(json.dumps({"token": {"token_uri": bad, "refresh": "r"}, "Token_URL": bad}).encode()))
+        assert got == {"token": {"refresh": "r"}}, bad

@@ -74,8 +74,20 @@
 
         <activity
             android:name=".AccountActivity"
-            android:exported="false"
-            android:windowSoftInputMode="adjustResize" />
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <!-- The sign-in page in the browser coming back, and a computer's code read by the phone's own camera. Neither
+                 does anything by itself (AccountActivity.onLink); alice://approve is only taken from ALICE's scanner. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="alice" android:host="linked" />
+                <data android:scheme="alice" android:host="join" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"

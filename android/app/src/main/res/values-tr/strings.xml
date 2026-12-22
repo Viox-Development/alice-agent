@@ -56,17 +56,9 @@
     <string name="crash_clip">ALICE çökme</string>
     <string name="copy">Kopyala</string>
     <string name="close">Kapat</string>
-    <string name="setup_change">Bağlantıyı değiştir</string>
-    <string name="setup_title">ALICE\'e bağlan</string>
-    <string name="setup_help">Bilgisayarda ALICE açıkken terminalde \"alice phone\" yaz (ya da Ayarlar\'da telefonu aç). Bir QR kod ve adres çıkar. QR\'yi okut ya da adresi buraya yapıştır. Telefon ve bilgisayar aynı Wi-Fi\'de olmalı.</string>
-    <string name="setup_scan">QR kodu okut</string>
-    <string name="setup_or">ya da adresi yapıştır</string>
     <string name="setup_paste">Panodan yapıştır</string>
     <string name="setup_connect">Bağlan</string>
-    <string name="setup_scan_prompt">Bilgisayardaki ALICE QR kodunu çerçeveye al</string>
     <string name="setup_scan_failed" formatted="true">QR okuyucu açılamadı (%1$s). Adresi yapıştırarak bağlanabilirsin.</string>
-    <string name="setup_no_camera">Kamera izni verilmedi. QR yerine bilgisayardaki adresi yapıştırarak bağlanabilirsin.</string>
-    <string name="setup_bad_url">Bu bir ALICE adresine benzemiyor. \"alice phone\"un gösterdiği adresin tamamını yapıştır (…/m?t=… ile biter).</string>
     <string name="setup_unreachable" formatted="true">Bilgisayara ulaşılamadı (%1$s). Aynı Wi-Fi\'de misin, ALICE açık mı, güvenlik duvarı izin veriyor mu?</string>
     <string name="setup_connected">Bağlandı</string>
     <string name="setup_connected_host" formatted="true">Bağlandı: %1$s</string>
@@ -78,30 +70,16 @@
     <string name="net_mobile">mobil veri</string>
     <string name="net_connected">bağlı</string>
     <string name="status_connected_account">Bağlı (ALICE hesabın üzerinden) · onay ve uyarılar burada görünür</string>
-    <string name="account_option">ALICE hesabıyla bağlan</string>
-    <string name="account_option_help">Bilgisayara her yerden ulaş. Her istek bu telefonla imzalanır ve bilgisayara uçtan uca şifreli gider.</string>
-    <string name="account_title">ALICE hesabı</string>
-    <string name="account_server">Hesap sunucusunun adresi (https://…)</string>
     <string name="account_name">Hesap adı</string>
     <string name="account_password">Parola</string>
     <string name="account_totp">Doğrulama uygulamasındaki kod</string>
     <string name="account_sign_in">Giriş yap</string>
     <string name="account_signing_in">Giriş yapılıyor…</string>
-    <string name="account_approve_title">Bu telefonu bilgisayarda onayla</string>
-    <string name="account_approve_help">Bilgisayarda Ayarlar → Hesap → Cihazlar\'ı aç, bu telefonu seç, Onayla\'ya bas ve aşağıdaki kodu ve parmak izini yaz.</string>
     <string name="account_code">Kod</string>
     <string name="account_phone_fingerprint">Bu telefonun parmak izi</string>
-    <string name="account_waiting">Bilgisayarın onaylaması bekleniyor…</string>
-    <string name="account_fingerprint_help">Bilgisayardaki hesap parmak iziyle (Ayarlar → Hesap) aynı olmalı. Aynı değilse devam etme.</string>
-    <string name="account_pick_pc">Bilgisayarı seç</string>
     <string name="account_pc_online">bağlı</string>
     <string name="account_pc_offline">bağlı değil</string>
-    <string name="account_no_pc">Bu hesapta henüz bilgisayar yok. Bilgisayarda Ayarlar → Hesap\'tan hesaba giriş yap.</string>
-    <string name="account_pc_help">Bir bilgisayar, üzerinde ALICE açıkken ve Ayarlar → Hesap\'ta \"Diğer cihazlarım bu PC\'yi kullanabilsin\" açıkken bağlı görünür.</string>
-    <string name="account_signed_in" formatted="true">Giriş yapıldı · %1$s</string>
     <string name="account_sign_out">Hesaptan çık</string>
-    <string name="account_open">ALICE\'i aç</string>
-    <string name="account_unreachable">Bilgisayara ALICE hesabın üzerinden ulaşılamadı. Açık mı, \"Diğer cihazlarım bu PC\'yi kullanabilsin\" açık mı?</string>
     <string name="account_fingerprint">Hesap parmak izi</string>
     <string name="file_bad">Dosya eksik geldi. Tekrar dene.</string>
     <string name="file_save_failed">İndirilenler\'e yazılamadı.</string>
@@ -114,9 +92,123 @@
     <string name="status_connected_cloud">Bağlı (ALICE bulutu) · yanıtlar burada görünür</string>
     <string name="cloud_turn_failed">ALICE (bulut): yanıt verilemedi</string>
     <string name="cloud_needs_ui">Bulut, uygulamanın yerleşik arayüzünü ve daha yeni bir sistem WebView\'ı ister. Android System WebView\'ı güncelle ve yeniden dene.</string>
-    <string name="account_cloud">Bulut — bilgisayar kapalıyken de çalışır</string>
-    <string name="account_cloud_help">Hesap sunucusundaki ALICE ile her yerden sohbet et. Şimdilik yalnız yazı; bilgisayar gerekmez.</string>
-    <string name="account_cloud_default">Bu hesapta henüz bilgisayar yok, telefon bulutu kullanıyor.</string>
-    <string name="account_chosen_cloud">Sohbet edilen: bulut</string>
-    <string name="account_chosen_pc">Sohbet edilen: bir bilgisayar</string>
+    <!-- the account and the cloud: SetupActivity, AccountActivity -->
+    <string name="setup_title">ALICE Lumière</string>
+    <string name="setup_change">Bağlantı</string>
+    <string name="setup_help">Bilgisayarın kapalıyken bile buluttaki ALICE ile, ya da bilgisayarındaki ALICE ile konuş.</string>
+    <string name="setup_account">Hesabın</string>
+    <string name="setup_scan_help">Bilgisayarda: Ayarlar, Bulut ve telefon. Orada gösterilen kodların hepsi olur.</string>
+    <string name="setup_scan_prompt">Diğer ekrandaki ALICE kodunu çerçeveye getir</string>
+    <string name="setup_no_camera">Kamera izni verilmedi. Telefonun ayarlarından ALICE için izin ver ya da kod taramadan devam et.</string>
+    <string name="setup_bad_url">Bu, ALICE\'in bir kodu ya da adresi değil.</string>
+    <string name="setup_wifi">Hesapsız, aynı Wi-Fi üzerinden</string>
+    <string name="setup_wifi_help">Bilgisayarda Ayarlar, Bulut ve telefon sayfasında telefondaki ALICE\'i aç. QR kodunu tara ya da adresi buraya yapıştır. Telefon ve bilgisayar aynı Wi-Fi\'da olmalı.</string>
+    <string name="account_title">ALICE hesabın</string>
+    <string name="door_text">Hesabın olsa da olmasa da aynı düğme. Tarayıcın açılır, orada giriş yapar ya da hesap açarsın, sonra buraya dönersin.</string>
+    <string name="door_continue">Hesabınla devam et</string>
+    <string name="door_scan">Bilgisayarımdaki kodu tara</string>
+    <string name="door_scan_help">Bilgisayarındaki ALICE\'te hesap açıksa: Ayarlar, Bulut ve telefon, Kodu göster.</string>
+    <string name="door_own_server">Kendi sunucun</string>
+    <string name="door_own_help">Yalnız kendin bir ALICE sunucusu işletiyorsan.</string>
+    <string name="go_on">Devam et</string>
+    <string name="cancel">Vazgeç</string>
+    <string name="remove">Kaldır</string>
+    <string name="link_opening">Tarayıcı açılıyor…</string>
+    <string name="link_title">Tarayıcında devam et</string>
+    <string name="link_signin">Orada giriş yap ya da hesap aç. Bitince sayfa seni buraya getirir.</string>
+    <string name="link_confirm">Orada sen olduğunu göster. Sonra burası kendiliğinden devam eder.</string>
+    <string name="link_add">Ne eklemek istediğini orada seç. Sonra burası kendiliğinden devam eder.</string>
+    <string name="link_again">Sayfayı yeniden aç</string>
+    <string name="link_code_label">Sayfa geri dönmek yerine kod mu gösterdi?</string>
+    <string name="link_code_hint">Sayfadaki kod</string>
+    <string name="link_done_type">Sayfada işin bitti. ALICE kendiliğinden devam etmediyse sayfadaki kodu yaz.</string>
+    <string name="link_no_browser">Bu telefonda sayfayı açabilecek bir tarayıcı yok.</string>
+    <string name="join_title">Bu hesaba girilsin mi?</string>
+    <string name="join_text" formatted="true">Kod, bu telefonu %1$s üzerindeki bir ALICE hesabına sokar. Yalnız kodu gösteren cihaz sendeyse devam et.</string>
+    <string name="join_already">Bu telefonda zaten bir hesap açık. Başka bir hesap için önce çıkış yap.</string>
+    <string name="setup_doing">Az kaldı</string>
+    <string name="setup_doing_text">Hesabının anahtarları bu telefonda hazırlanıyor…</string>
+    <string name="recovery_title">Kurtarma kodu</string>
+    <string name="recovery_text">Bütün cihazlarını kaybedersen hesabında sakladıklarına dönmenin tek yolu bu kod. Kâğıda yaz, güvenli bir yerde sakla. ALICE bunu bir daha göstermez.</string>
+    <string name="recovery_written">Yazdım</string>
+    <string name="recovery_missing">Kurtarma kodunu yazdığını söylemedin. O kod olmadan bütün cihazlarını kaybedersen hesaptakiler de gider.</string>
+    <string name="recovery_new">Yeni kod oluştur</string>
+    <string name="recovery_new_text">Eski kod hemen geçersiz olur.</string>
+    <string name="recovery_lost">Kaybettin mi, başkası mı gördü? Yenisi hemen onun yerine geçer.</string>
+    <string name="waiting_title">Bir adım kaldı: bu telefonu içeri al</string>
+    <string name="waiting_text">Giriş yaptın. Anahtarlar diğer cihazlarında, bu yüzden birinin evet demesi gerekiyor. En kolayı bilgisayarındaki kod.</string>
+    <string name="waiting_other">Ya da bunu başka bir cihaza göster</string>
+    <string name="waiting_other_text">Başka bir telefonda: ALICE, hesabın, Cihaz ekle. Bilgisayarda: Ayarlar, Bulut ve telefon, bu telefonun adı, Onayla; şu ikisini sorar.</string>
+    <string name="waiting_qr">Bu telefonu içeri alan QR kodu</string>
+    <string name="waiting_none">Elinde başka cihaz yok mu?</string>
+    <string name="waiting_none_text">Hesabı açarken yazdığın kurtarma kodunu kullan.</string>
+    <string name="recover_go">Kurtarma kodunu kullan</string>
+    <string name="account_waiting">Diğer cihazın bekleniyor. Burası kendiliğinden devam eder.</string>
+    <string name="over_link">Bütün cihazlar ve kod kayıp mı?</string>
+    <string name="over_title">Hesaba baştan başla</string>
+    <string name="over_text">Bu durumda hesaptakileri kimse açamaz, sunucu bile. Bir hafta sonra hesabı boşaltıp baştan başlayabilirsin. O zamana kadar hesaptaki herhangi bir cihaz bunu durdurabilir. Giriş yolların aynı kalır.</string>
+    <string name="over_ask">Baştan başlamayı iste</string>
+    <string name="over_when" formatted="true">%1$s tarihinden itibaren yapılabilir.</string>
+    <string name="over_ready">Bir hafta doldu. Hesap artık boşaltılabilir, ilk cihazı bu telefon olur.</string>
+    <string name="over_go">Boşalt ve baştan başla</string>
+    <string name="over_sure">Hesapta saklananlar kalıcı olarak silinir.</string>
+    <string name="over_stop">Durdur</string>
+    <string name="over_other" formatted="true">Hesabına giren biri, %1$s tarihinde boşaltılmasını istedi. Sen değilsen durdur.</string>
+    <string name="home_title">İçeridesin</string>
+    <string name="account_cloud">Buluttaki ALICE</string>
+    <string name="cloud_looking">Bakılıyor…</string>
+    <string name="cloud_ready">Hazır. Bilgisayarın kapalıyken de cevap verir.</string>
+    <string name="cloud_no_model">Henüz modeli yok, bu yüzden cevap veremez. Bilgisayarında: Ayarlar, Bulut ve telefon, Seç. Hangi yapay zekâ hesaplarını kullanabileceğini orada söylersin.</string>
+    <string name="cloud_down">Şu an ulaşılamıyor. Oradaki sohbetlerin güvende.</string>
+    <string name="cloud_open">Bulutta sohbet et</string>
+    <string name="home_pcs">Bilgisayarların</string>
+    <string name="account_no_pc">Henüz yok. Bilgisayarda Ayarlar, Bulut ve telefon sayfasında Hesabınla devam et\'e bas.</string>
+    <string name="account_pc_help">O bilgisayarın sohbetleri, dosyaları ve araçları. Bilgisayar açık olmalı, Ayarlar, Bulut ve telefon sayfasında diğer cihazlardan kullanım da açık olmalı.</string>
+    <string name="home_letin">Cihaz ekle</string>
+    <string name="home_letin_text">Bekleyen bilgisayar ya da telefon bir QR kodu gösterir. Onu burada tara.</string>
+    <string name="home_letin_scan">Kodunu tara</string>
+    <string name="home_manage">Giriş yolları, kurtarma kodu, çıkış</string>
+    <string name="kind_phone">telefon</string>
+    <string name="kind_computer">bilgisayar</string>
+    <string name="letin_looking">Cihaz aranıyor…</string>
+    <string name="letin_title" formatted="true">%1$s içeri alınsın mı?</string>
+    <string name="letin_text" formatted="true">Bu bir %1$s, parmak izi %2$s. Hesabının sohbetlerini ve cihazlarının paylaştıklarını görecek. Yalnız elindeki bir cihaza evet de.</string>
+    <string name="letin_yes">İçeri al</string>
+    <string name="letin_doing">İçeri alınıyor…</string>
+    <string name="letin_done" formatted="true">%1$s içeride.</string>
+    <string name="manage_title">Hesap</string>
+    <string name="ways_title">Giriş yolların</string>
+    <string name="ways_text">Hangisini kullanırsan kullan, yeni bir cihaz için senin cihazlarından birinin de evet demesi gerekir.</string>
+    <string name="ways_add">Başka bir yol ekle</string>
+    <string name="way_email">E-posta</string>
+    <string name="way_passkey">Parmak izi, yüz ya da ekran kilidi</string>
+    <string name="way_password">Ad ve şifre</string>
+    <string name="way_remove" formatted="true">Kaldır: %1$s</string>
+    <string name="way_remove_text">Bununla artık giriş yapamazsın. Cihazların olduğu gibi kalır.</string>
+    <string name="account_fingerprint_help">Bu hesabın her cihazında aynıdır: bilgisayardaki Ayarlar, Bulut ve telefon sayfasındakiyle karşılaştır.</string>
+    <string name="leave_title">Bu hesap</string>
+    <string name="space_used" formatted="true">%2$s alanın %1$s kadarı dolu</string>
+    <string name="sign_out_text">Telefon hesabı ve sakladığı sohbetleri unutur. Bilgisayardan kaldırana kadar cihaz listesinde kalır.</string>
+    <string name="delete_button">Hesabı sil</string>
+    <string name="delete_title">Hesap kalıcı olarak silinsin mi?</string>
+    <string name="delete_text">Bulut sohbetleri, sunucudaki dosyaları ve cihazların erişimi hemen silinir. Geri alınamaz.</string>
+    <string name="delete_yes">Kalıcı olarak sil</string>
+    <string name="delete_done">Hesap silindi.</string>
+    <string name="account_unreachable">Bilgisayara hesabın üzerinden ulaşılamadı. Açık mı, Ayarlar, Bulut ve telefon sayfasında diğer cihazlardan kullanım açık mı?</string>
+    <string name="err_unreachable">Hesap sunucusuna ulaşılamıyor. Telefonun internetine bak.</string>
+    <string name="err_old">Bu sunucu ALICE\'inden eski, giriş sayfası henüz yok. Sunucuyu işleten kişi güncelleyebilir.</string>
+    <string name="err_server_changed">Sunucunun anahtarları, bu telefon onu ilk gördüğünden beri değişmiş. Nedenini bilmeden giriş yapma.</string>
+    <string name="err_signed_out">Girişin sona erdi. Hesabınla yeniden devam et.</string>
+    <string name="err_gone">Süresi doldu. Yeniden başla.</string>
+    <string name="err_closed">Bu sunucu yeni hesap almıyor.</string>
+    <string name="err_full">Sunucu dolu, şu an yeni hesap almıyor.</string>
+    <string name="err_limit">Çok fazla deneme oldu. Biraz bekleyip yeniden dene.</string>
+    <string name="err_code">Sayfadaki kod bu değil.</string>
+    <string name="err_recovery">Bu bir kurtarma kodu değil. Harfleri kontrol et.</string>
+    <string name="err_recovery_other">Bu kod, bu hesabın geçerli kodu değil.</string>
+    <string name="err_fingerprint">Parmak izi cihazla uyuşmuyor. İçeri alma.</string>
+    <string name="err_not_waiting">O cihaz artık beklemiyor. Kodunu yeniden göster.</string>
+    <string name="err_bad_qr">Bu ALICE\'in bir kodu değil.</string>
+    <string name="err_bad_url">Adres https://example.com gibi olmalı.</string>
+    <string name="err_sign_in_first">Önce bu telefonda giriş yap, sonra diğer cihazın kodunu tara.</string>
 </resources>

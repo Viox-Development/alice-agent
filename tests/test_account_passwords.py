@@ -79,6 +79,31 @@ def test_weak_new_passwords_are_refused(bad, why):
 
 def test_a_good_new_password_passes():
     pw.check_new("tuzlu kahve 2026!", user="hayat")
+    pw.check_new("dragon tiger teapot", user="hayat")  # common words are fine as part of a longer phrase
+    pw.check_new("alice reads by candlelight", user="hayat")
+
+
+@pytest.mark.parametrize("bad", ["1q2w3e4r5t", "QWERTYUIOP", "Password2026!", "basketball99", "abcdeabcde", "abc1abc1abc1",
+                                 "ALICE-Lumière-1", "alice12345"])
+def test_a_password_everybody_uses_is_refused(bad):
+    with pytest.raises(pw.PasswordError, match="easy to guess"):
+        pw.check_new(bad, user="hayat")
+
+
+def test_the_same_letters_from_another_keyboard_are_the_same_password():
+    composed, decomposed = "g\u00fcvenli \u015feker kutusu", "gu\u0308venli s\u0327eker kutusu"
+    assert composed != decomposed
+    assert pw.verify_password(decomposed, pw.hash_password(composed, PEPPER), PEPPER)
+    assert pw.verify_password(composed, pw.hash_password(decomposed, PEPPER), PEPPER)
+
+
+def test_a_hash_from_before_normalization_still_verifies(monkeypatch):
+    typed = "gu\u0308venli kutu 12"
+    with monkeypatch.context() as m:
+        m.setattr(pw, "_plain", lambda password: password)
+        old = pw.hash_password(typed, PEPPER)
+    assert pw.verify_password(typed, old, PEPPER)
+    assert not pw.verify_password("guvenli kutu 12", old, PEPPER)
 
 
 def test_hashing_refuses_huge_input():

@@ -67,13 +67,7 @@ final class AccountHome {
 
     /** Signed in, approved by the account and a PC chosen: the account is a way to the PC. */
     static boolean ready(Context c) {
-        if (server(c).isEmpty() || pc(c).isEmpty()) return false;
-        try {
-            AccountClient a = client(c);
-            return a.signedIn() && "approved".equals(a.state());
-        } catch (AccountError e) {
-            return false;
-        }
+        return !pc(c).isEmpty() && signedIn(c);
     }
 
     /** The account client for the saved server, made once. */
@@ -102,6 +96,42 @@ final class AccountHome {
         tunnel = null;
     }
 
+    /** Signed in and let in by the account, whatever the phone chats with. */
+    static boolean signedIn(Context c) {
+        if (server(c).isEmpty()) return false;
+        try {
+            AccountClient a = client(c);
+            return a.signedIn() && "approved".equals(a.state());
+        } catch (AccountError e) {
+            return false;
+        }
+    }
+
+    static String deviceId(Context c) throws IllegalStateException {
+        try {
+            return client(c).keys.deviceId;
+        } catch (AccountError e) {
+            throw new IllegalStateException(e.getMessage());
+        }
+    }
+
+    /** The sign-in under way in the browser, kept because Android may close the app meanwhile: its id, page and mode.
+     *  None of it signs anybody in: finishing needs the page's code and this phone's key. */
+    static String link(Context c) { return sp(c).getString("link", ""); }
+    static String linkUrl(Context c) { return sp(c).getString("link_url", ""); }
+    static String linkMode(Context c) { return sp(c).getString("link_mode", ""); }
+    static void setLink(Context c, String id, String url, String mode) {
+        if (id.isEmpty()) sp(c).edit().remove("link").remove("link_url").remove("link_mode").apply();
+        else sp(c).edit().putString("link", id).putString("link_url", url).putString("link_mode", mode).apply();
+    }
+
+    /** A recovery code was made and nobody said yet that they wrote it down. */
+    static boolean recoveryUnseen(Context c) { return sp(c).getBoolean("recovery_unseen", false); }
+    static void setRecoveryUnseen(Context c, boolean on) {
+        if (on) sp(c).edit().putBoolean("recovery_unseen", true).apply();
+        else sp(c).edit().remove("recovery_unseen").apply();
+    }
+
     static void chooseCloud(Context c) { choosePc(c, CLOUD); }
 
     /** The one tunnel to the chosen PC. The server hands each envelope out once, so the page, notifications and
@@ -124,7 +154,8 @@ final class AccountHome {
         }
         if (a != null) a.signOut();
         synchronized (AccountHome.class) {
-            sp(c).edit().remove("server").remove("pc").remove("session").apply();
+            sp(c).edit().remove("server").remove("pc").remove("session").remove("link").remove("link_url").remove("link_mode")
+                    .remove("recovery_unseen").apply();
             client = null;
             tunnel = null;
         }

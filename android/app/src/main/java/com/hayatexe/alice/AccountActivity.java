@@ -1,239 +1,657 @@
 package com.hayatexe.alice;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.util.TypedValue;
-import android.view.Gravity;
-import android.view.ViewGroup;
-import android.widget.Button;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.hayatexe.alice.account.AccountClient;
 import com.hayatexe.alice.account.AccountCrypto;
 import com.hayatexe.alice.account.AccountError;
+import com.hayatexe.alice.account.AliceLink;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.DateFormat;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Setup's third way: the ALICE account (#1054, #1126). Sign in, have the computer approve this phone (code and
- * fingerprint, both typed on the computer), compare the account fingerprint, then choose the computer.
- * The password and the authenticator code go to the account server once and are not kept on the phone.
+ * The phone's ALICE account (#1054, #1126). Signing in happens on the server's page in the browser, which comes back here
+ * (alice://linked), or with the QR code a computer shows (alice://join). A new account gets its recovery code here; a phone
+ * new to an account waits here until another device lets it in. Then: the cloud and the computers to chat with, letting other
+ * devices in, how to sign in, the recovery code, leaving.
+ *
+ * Other apps can open this screen (its alice:// addresses come from the browser and the camera), so an address alone never
+ * does anything: alice://linked must match the sign-in this phone started, alice://join asks first, and alice://approve is
+ * only taken from ALICE's own scanner.
  */
 public class AccountActivity extends Activity {
+    /** A code ALICE's own scanner read on another screen (SetupActivity), handed over inside the app only. */
+    static volatile String scanned;
+
+    private interface Job<T> { T run() throws AccountError; }
+
+    private interface Then<T> { void accept(T result); }
+
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private LinearLayout col;
+    private Views v;
+    private Scanner scanner;
     private TextView status;
-    private volatile boolean waiting;
+    private int screen;  // counts the screens drawn: an answer for one that is gone is dropped
+    private boolean linking;
+    private boolean finishing;  // the page's code is being handed in: its state doesn't matter any more
+    private Runnable afterConfirm;  // what waits for the user to prove once more who they are
+    private Runnable back;  // where the back button goes from the open screen; null: out
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         CrashLog.install(this);
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(getColor(R.color.bg));
-        sv.setFillViewport(true);
-        col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(24), dp(56), dp(24), dp(24));
-        sv.addView(col);
-        setContentView(sv);
-        if (AccountHome.ready(this)) {
-            showSignedIn();
-            return;
-        }
+        v = new Views(this);
+        v.page(56);
+        scanner = new Scanner(this, this::onScanned, t -> status.setText(t));
+        if (!onLink(getIntent())) start();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        onLink(intent);
+    }
+
+    @Override
+    protected void onDestroy() {
+        screen++;
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (linking && !finishing) lookAtLink();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (back == null) { super.onBackPressed(); return; }
+        Runnable to = back;
+        back = null;
+        to.run();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        scanner.onResult(req, res, data);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(req, perms, results);
+        scanner.onPermission(req, results);
+    }
+
+    /* ---------------------------------------------------------------- where to begin */
+    private void start() {
+        String text = scanned;
+        scanned = null;
+        if (text != null) { onScanned(text); return; }
+        if (!AccountHome.link(this).isEmpty()) showLinking();
+        else enter();
+    }
+
+    /** The screen the account's state asks for. */
+    private void enter() {
         String st = "";
         try {
             if (!AccountHome.server(this).isEmpty() && AccountHome.client(this).signedIn()) st = AccountHome.client(this).state();
         } catch (AccountError ignored) {
             // no account here yet
         }
-        if ("pending".equals(st)) showApproval();
-        else if ("approved".equals(st)) showAccount();
-        else showSignIn();
-    }
-
-    @Override
-    protected void onDestroy() {
-        waiting = false;
-        super.onDestroy();
+        if ("pending".equals(st)) showWaiting();
+        else if ("approved".equals(st)) showHome();
+        else showDoor();
     }
 
     private void reset(int title) {
-        col.removeAllViews();
-        TextView h = text(getString(title), 26, true, R.color.text);
-        h.setPadding(0, 0, 0, dp(10));
-        col.addView(h);
-        status = text("", 14, false, R.color.muted);
-        status.setPadding(0, dp(14), 0, 0);
+        screen++;
+        linking = finishing = false;
+        back = null;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        v.col.removeAllViews();
+        v.title(title);
+        status = v.text("", 14, false, R.color.muted);
+        status.setPadding(0, v.dp(14), 0, 0);
+        status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
 
-    /* ---------------------------------------------------------------- 1. sign in */
-    private void showSignIn() {
-        reset(R.string.account_title);
-        col.addView(text(getString(R.string.account_option_help), 15, false, R.color.muted));
-        EditText server = field(getString(R.string.account_server), InputType.TYPE_TEXT_VARIATION_URI);
-        server.setText(AccountHome.server(this));
-        EditText name = field(getString(R.string.account_name), InputType.TYPE_TEXT_VARIATION_NORMAL);
-        EditText password = field(getString(R.string.account_password), InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText totp = field(getString(R.string.account_totp), 0);
-        totp.setInputType(InputType.TYPE_CLASS_NUMBER);
-        Button go = button(getString(R.string.account_sign_in), true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        lp.topMargin = dp(20);
-        col.addView(go, lp);
-        col.addView(status);
-        go.setOnClickListener(v -> {
-            String url = server.getText().toString().trim();
-            String n = name.getText().toString().trim();
-            String pw = password.getText().toString();
-            String code = totp.getText().toString().trim();
-            go.setEnabled(false);
-            status.setText(getString(R.string.account_signing_in));
-            new Thread(() -> {
-                try {
-                    AccountClient a = AccountHome.start(this, url);
-                    String st = a.signIn(n, pw, code);
-                    ui.post(() -> {
-                        password.setText("");
-                        if ("approved".equals(st)) showAccount();
-                        else showApproval();
-                    });
-                } catch (AccountError | RuntimeException e) {
-                    ui.post(() -> {
-                        go.setEnabled(true);
-                        status.setText(message(e));
-                    });
-                }
-            }, "alice-account-signin").start();
-        });
-    }
-
-    /* ---------------------------------------------------------------- 2. the computer approves this phone */
-    private void showApproval() {
-        reset(R.string.account_approve_title);
-        col.addView(text(getString(R.string.account_approve_help), 15, false, R.color.muted));
-        TextView code = big("…");
-        TextView fp = big("…");
-        col.addView(label(getString(R.string.account_code)));
-        col.addView(code);
-        col.addView(label(getString(R.string.account_phone_fingerprint)));
-        col.addView(fp);
-        col.addView(status);
-        status.setText(getString(R.string.account_waiting));
-        waiting = true;
+    /** Do job off the main thread, then hand its result to the screen that asked, or say on it what went wrong. */
+    private <T> void work(int saying, Job<T> job, Then<T> then) {
+        int mine = screen;
+        if (saying != 0) status.setText(getString(saying));
         new Thread(() -> {
+            T result;
             try {
-                AccountClient a = AccountHome.client(this);
-                String f = AccountCrypto.fingerprint(a.keys.publicKeys);
-                String c = a.approvalCode();
-                ui.post(() -> {
-                    code.setText(c);
-                    fp.setText(f);
-                });
-                while (waiting) {
-                    Thread.sleep(3000);
-                    if ("approved".equals(a.refreshState())) {
-                        waiting = false;
-                        ui.post(this::showAccount);
-                    }
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                result = job.run();
             } catch (AccountError | RuntimeException e) {
-                waiting = false;
-                ui.post(() -> status.setText(message(e)));
+                ui.post(() -> { if (mine == screen) failed(e, () -> work(saying, job, then)); });
+                return;
             }
-        }, "alice-account-approval").start();
+            ui.post(() -> { if (mine == screen) then.accept(result); });
+        }, "alice-account").start();
     }
 
-    /* ---------------------------------------------------------------- 3. account fingerprint and the computer */
-    private void showAccount() {
-        reset(R.string.account_pick_pc);
-        col.addView(label(getString(R.string.account_fingerprint)));
-        TextView fp = big("…");
-        col.addView(fp);
-        col.addView(text(getString(R.string.account_fingerprint_help), 14, false, R.color.muted));
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(0, dp(16), 0, 0);
-        col.addView(list);
-        col.addView(text(getString(R.string.account_pc_help), 13, false, R.color.muted));
-        col.addView(status);
-        new Thread(() -> {
-            try {
-                AccountClient a = AccountHome.client(this);
-                String f = a.logState().fingerprint();
-                List<AccountClient.Computer> pcs = a.computers();
-                Map<String, String> names = a.deviceNames();
-                ui.post(() -> {
-                    fp.setText(f);
-                    // The cloud works with every computer off: always offered, and the default when there is no computer.
-                    Button cloud = button(getString(R.string.account_cloud), pcs.isEmpty());
-                    cloud.setOnClickListener(v -> {
-                        AccountHome.chooseCloud(this);
-                        openApp();
-                    });
-                    LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-                    cl.bottomMargin = dp(4);
-                    list.addView(cloud, cl);
-                    TextView ch = text(getString(R.string.account_cloud_help), 13, false, R.color.muted);
-                    ch.setPadding(0, 0, 0, dp(16));
-                    list.addView(ch);
-                    if (pcs.isEmpty()) {
-                        if (AccountHome.pc(this).isEmpty()) AccountHome.chooseCloud(this);
-                        status.setText(getString(R.string.account_no_pc) + " " + getString(R.string.account_cloud_default));
-                    }
-                    for (AccountClient.Computer pc : pcs) {
-                        String n = names.containsKey(pc.id) ? names.get(pc.id) : pc.id;
-                        Button b = button(n + " · " + getString(pc.online ? R.string.account_pc_online : R.string.account_pc_offline), pc.online);
-                        b.setOnClickListener(v -> {
-                            AccountHome.choosePc(this, pc.id);
-                            openApp();
-                        });
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-                        lp.bottomMargin = dp(8);
-                        list.addView(b, lp);
-                    }
-                });
-            } catch (AccountError | RuntimeException e) {
-                ui.post(() -> status.setText(message(e)));
-            }
-        }, "alice-account-pcs").start();
-    }
-
-    /* ---------------------------------------------------------------- signed in already */
-    private void showSignedIn() {
-        reset(R.string.account_title);
-        col.addView(text(getString(R.string.account_signed_in, AccountHome.server(this)), 15, false, R.color.muted));
-        col.addView(text(getString(AccountHome.cloud(this) ? R.string.account_chosen_cloud : R.string.account_chosen_pc), 14, false, R.color.muted));
-        Button open = button(getString(R.string.account_open), true);
-        open.setOnClickListener(v -> openApp());
-        Button pick = button(getString(R.string.account_pick_pc), false);
-        pick.setOnClickListener(v -> showAccount());
-        Button out = button(getString(R.string.account_sign_out), false);
-        out.setOnClickListener(v -> {
-            out.setEnabled(false);
-            new Thread(() -> {
-                AccountHome.signOut(this);
-                ui.post(this::showSignIn);
-            }, "alice-account-signout").start();
-        });
-        for (Button b : new Button[]{open, pick, out}) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-            lp.topMargin = dp(12);
-            col.addView(b, lp);
+    private void failed(Exception e, Runnable again) {
+        finishing = false;
+        if (e instanceof AccountError && "confirm".equals(((AccountError) e).code)) {
+            afterConfirm = again;
+            openLink("confirm", AccountHome.server(this));
+            return;
         }
-        col.addView(status);
+        status.setText(message(this, e));
+    }
+
+    /** What went wrong, in the phone's language where the app knows the case, else as the server says it. */
+    static String message(Context c, Exception e) {
+        String code = e instanceof AccountError ? ((AccountError) e).code : "";
+        switch (code) {
+            case "unreachable": return c.getString(R.string.err_unreachable);
+            case "old": return c.getString(R.string.err_old);
+            case "server_changed": return c.getString(R.string.err_server_changed);
+            case "signed_out": return c.getString(R.string.err_signed_out);
+            case "gone": return c.getString(R.string.err_gone);
+            case "closed": return c.getString(R.string.err_closed);
+            case "full": return c.getString(R.string.err_full);
+            case "limit": return c.getString(R.string.err_limit);
+            case "code": return c.getString(R.string.err_code);
+            case "recovery": return c.getString(R.string.err_recovery);
+            case "recovery_other": return c.getString(R.string.err_recovery_other);
+            case "fingerprint": return c.getString(R.string.err_fingerprint);
+            case "not_waiting": return c.getString(R.string.err_not_waiting);
+            case "bad_url": return c.getString(R.string.err_bad_url);
+            case "bad_code": return c.getString(R.string.err_bad_qr);
+            default:
+                String m = e.getMessage();
+                return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
+        }
+    }
+
+    private void ask(String title, String text, int yes, Runnable go) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(text)
+                .setPositiveButton(yes, (d, w) -> go.run())
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private static String day(double seconds) { return DateFormat.getDateInstance(DateFormat.LONG).format(new Date((long) (seconds * 1000))); }
+
+    /* ---------------------------------------------------------------- 1. nobody is signed in */
+    private void showDoor() {
+        reset(R.string.account_title);
+        v.para(getString(R.string.door_text));
+        v.button(R.string.door_continue, true, x -> openLink("signin", Prefs.DEFAULT_SERVER));
+        v.button(R.string.door_scan, false, x -> scanner.scan());
+        v.para(getString(R.string.door_scan_help)).setPadding(0, v.dp(8), 0, 0);
+        v.col.addView(status);
+        TextView[] own = new TextView[1];
+        own[0] = v.link(R.string.door_own_server, x -> {
+            own[0].setVisibility(TextView.GONE);
+            v.para(getString(R.string.door_own_help));
+            EditText url = v.field("https://", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            v.button(R.string.go_on, false, y -> openLink("signin", url.getText().toString().trim()));
+            url.requestFocus();
+        });
+    }
+
+    /** A server from before the sign-in page: name, password and authenticator here. */
+    private void showOldServer(String server) {
+        reset(R.string.account_sign_in);
+        back = this::showDoor;
+        v.para(getString(R.string.err_old));
+        EditText name = v.field(getString(R.string.account_name), Views.TEXT);
+        EditText password = v.field(getString(R.string.account_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText totp = v.field(getString(R.string.account_totp), InputType.TYPE_CLASS_NUMBER);
+        v.button(R.string.account_sign_in, true, x -> {
+            String n = name.getText().toString().trim(), pw = password.getText().toString(), code = totp.getText().toString().trim();
+            work(R.string.account_signing_in, () -> AccountHome.start(this, server).signIn(n, pw, code), st -> {
+                password.setText("");
+                signedIn();
+            });
+        });
+        v.col.addView(status);
+    }
+
+    /* ---------------------------------------------------------------- 2. the page in the browser */
+    /** Open the server's page. mode: "signin", "confirm" or "add" (AccountClient.beginLink). */
+    private void openLink(String mode, String server) {
+        work(R.string.link_opening, () -> {
+            AccountClient a = mode.equals("signin") ? AccountHome.start(this, server) : AccountHome.client(this);
+            try {
+                AccountClient.Link l = a.beginLink(mode);
+                AccountHome.setLink(this, l.id, l.url, mode);
+                return l.url;
+            } catch (AccountError e) {
+                if ("old".equals(e.code) && mode.equals("signin")) return "";
+                throw e;
+            }
+        }, url -> {
+            if (url.isEmpty()) { showOldServer(server); return; }
+            showLinking();
+            browse(url);
+        });
+    }
+
+    private void browse(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            status.setText(getString(R.string.link_no_browser));
+        }
+    }
+
+    private void showLinking() {
+        reset(R.string.link_title);
+        linking = true;
+        back = this::leaveLink;
+        String mode = AccountHome.linkMode(this);
+        v.para(getString(mode.equals("confirm") ? R.string.link_confirm : mode.equals("add") ? R.string.link_add : R.string.link_signin));
+        v.button(R.string.link_again, false, x -> browse(AccountHome.linkUrl(this)));
+        v.label(R.string.link_code_label);
+        EditText code = v.field(getString(R.string.link_code_hint), Views.TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        v.button(R.string.go_on, false, x -> {
+            String c = code.getText().toString().trim();
+            if (!c.isEmpty()) finishLink(c);
+        });
+        v.col.addView(status);
+        v.link(R.string.cancel, x -> leaveLink());
+    }
+
+    private void leaveLink() {
+        AccountHome.setLink(this, "", "", "");
+        afterConfirm = null;
+        enter();
+    }
+
+    /** Back from the browser without its answer: say where the page stands. */
+    private void lookAtLink() {
+        String link = AccountHome.link(this);
+        work(0, () -> AccountHome.client(this).linkState(link), st -> {
+            if ("done".equals(st)) status.setText(getString(R.string.link_done_type));
+        });
+    }
+
+    private void finishLink(String code) {
+        String link = AccountHome.link(this), mode = AccountHome.linkMode(this);
+        finishing = true;
+        work(R.string.account_signing_in, () -> AccountHome.client(this).finishLink(link, code), added -> {
+            AccountHome.setLink(this, "", "", "");
+            Runnable next = afterConfirm;
+            afterConfirm = null;
+            if (mode.equals("signin")) signedIn();
+            else if (mode.equals("add")) showManage();
+            else if (next != null) { showManage(); next.run(); }
+            else showHome();
+        });
+    }
+
+    /** An alice:// address from the browser or the phone's camera. false: there was none. */
+    private boolean onLink(Intent i) {
+        AliceLink l = i != null && Intent.ACTION_VIEW.equals(i.getAction()) ? AliceLink.parse(i.getDataString()) : null;
+        if (l == null) return false;
+        i.setData(null);  // once: not again when the screen is made anew
+        if (l.what.equals("linked")) {
+            if (!l.link.equals(AccountHome.link(this))) { enter(); return true; }  // no sign-in was started here, or another one
+            if (!linking) showLinking();
+            finishLink(l.code);
+            return true;
+        }
+        if (l.what.equals("join")) {
+            enter();
+            ask(getString(R.string.join_title), getString(R.string.join_text, Uri.parse(l.server).getHost()), R.string.go_on, () -> join(l));
+            return true;
+        }
+        return false;
+    }
+
+    /* ---------------------------------------------------------------- a QR code, read by ALICE's own scanner */
+    private void onScanned(String text) {
+        if (status == null) enter();
+        AliceLink l = AliceLink.parse(text);
+        if (l == null) { status.setText(getString(R.string.err_bad_qr)); return; }
+        if (l.what.equals("approve")) letIn(l);
+        else if (l.what.equals("join") && l.server.equals(Prefs.DEFAULT_SERVER)) join(l);
+        else if (l.what.equals("join")) {
+            ask(getString(R.string.join_title), getString(R.string.join_text, Uri.parse(l.server).getHost()), R.string.go_on, () -> join(l));
+        } else status.setText(getString(R.string.err_bad_qr));
+    }
+
+    private void join(AliceLink l) {
+        boolean in = false;
+        try {
+            in = !AccountHome.server(this).isEmpty() && "approved".equals(AccountHome.client(this).state()) && AccountHome.client(this).signedIn();
+        } catch (AccountError ignored) {
+            // nobody is signed in
+        }
+        if (in) { status.setText(getString(R.string.join_already)); return; }
+        AccountHome.setLink(this, "", "", "");
+        work(R.string.account_signing_in, () -> AccountHome.start(this, l.server).join(l), st -> signedIn());
+    }
+
+    private void letIn(AliceLink l) {
+        if (!AccountHome.signedIn(this)) { status.setText(getString(R.string.err_sign_in_first)); return; }
+        work(R.string.letin_looking, () -> AccountHome.client(this).waiting(l), w -> {
+            status.setText("");
+            String kind = getString(w.kind.equals("phone") ? R.string.kind_phone : R.string.kind_computer);
+            ask(getString(R.string.letin_title, w.name.isEmpty() ? kind : w.name), getString(R.string.letin_text, kind, w.fingerprint),
+                    R.string.letin_yes, () -> work(R.string.letin_doing, () -> {
+                        AccountHome.client(this).approve(w, l.code);
+                        return true;
+                    }, ok -> status.setText(getString(R.string.letin_done, w.name))));
+        });
+    }
+
+    /* ---------------------------------------------------------------- 3. signed in: finish what is missing */
+    private void signedIn() {
+        String st;
+        try {
+            st = AccountHome.client(this).state();
+        } catch (AccountError e) {
+            showDoor();
+            status.setText(message(this, e));
+            return;
+        }
+        if (!"approved".equals(st)) { showWaiting(); return; }
+        reset(R.string.setup_doing);
+        v.col.addView(status);
+        work(R.string.setup_doing_text, () -> {
+            String code = AccountHome.client(this).setUp();
+            if (!code.isEmpty()) AccountHome.setRecoveryUnseen(this, true);
+            return code;
+        }, code -> {
+            if (code.isEmpty()) showHome();
+            else showRecovery(code);
+        });
+    }
+
+    /** The recovery code, shown once: nothing keeps it. Until the button is pressed the account says that it's missing. */
+    private void showRecovery(String code) {
+        reset(R.string.recovery_title);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);  // not in screenshots or the recent apps' pictures
+        v.para(getString(R.string.recovery_text));
+        v.big(code).setPadding(0, v.dp(18), 0, v.dp(12));
+        v.button(R.string.recovery_written, true, x -> {
+            AccountHome.setRecoveryUnseen(this, false);
+            showHome();
+        });
+        v.col.addView(status);
+    }
+
+    /* ---------------------------------------------------------------- 4. waiting to be let in */
+    private void showWaiting() {
+        reset(R.string.waiting_title);
+        v.para(getString(R.string.waiting_text));
+        v.button(R.string.door_scan, true, x -> scanner.scan());
+        v.para(getString(R.string.door_scan_help)).setPadding(0, v.dp(8), 0, 0);
+        v.head(R.string.waiting_other);
+        v.para(getString(R.string.waiting_other_text));
+        int at = v.col.getChildCount();
+        v.label(R.string.account_code);
+        TextView shownCode = v.big("…");
+        v.label(R.string.account_phone_fingerprint);
+        TextView shownFp = v.big("…");
+        v.col.addView(status);
+        v.head(R.string.waiting_none);
+        v.para(getString(R.string.waiting_none_text));
+        EditText rc = v.field(getString(R.string.recovery_title), Views.TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        v.button(R.string.recover_go, false, x -> work(R.string.account_signing_in, () -> {
+            AccountHome.client(this).recover(rc.getText().toString());
+            return true;
+        }, ok -> showHome()));
+        v.link(R.string.over_link, x -> showStartOver());
+        v.link(R.string.account_sign_out, x -> signOut());
+        work(R.string.account_waiting, () -> AccountHome.client(this).approvalCode(), c -> {
+            shownCode.setText(c);
+            try {
+                AccountClient a = AccountHome.client(this);
+                shownFp.setText(AccountCrypto.fingerprint(a.keys.publicKeys));
+                Views q = new Views(this);
+                q.col = new LinearLayout(this);
+                q.qr(a.approvalText(c), R.string.waiting_qr);
+                v.col.addView(q.col, at);
+            } catch (AccountError e) {
+                status.setText(message(this, e));
+            }
+            watch(System.currentTimeMillis() + 270_000);
+        });
+    }
+
+    /** Looks every few seconds whether the phone was let in; after the code ran out, a new one. */
+    private void watch(long until) {
+        int mine = screen;
+        ui.postDelayed(() -> {
+            if (mine != screen) return;
+            if (System.currentTimeMillis() > until) { showWaiting(); return; }
+            new Thread(() -> {
+                String st = "";
+                Exception wrong = null;
+                try {
+                    st = AccountHome.client(this).refreshState();
+                } catch (AccountError | RuntimeException e) {
+                    wrong = e;
+                }
+                String now = st;
+                Exception e = wrong;
+                ui.post(() -> {
+                    if (mine != screen) return;
+                    if ("approved".equals(now)) { showHome(); return; }
+                    if (e instanceof AccountError && ((AccountError) e).status == 401) { showDoor(); status.setText(message(this, e)); return; }
+                    status.setText(e == null ? getString(R.string.account_waiting) : message(this, e));
+                    watch(until);
+                });
+            }, "alice-account-waiting").start();
+        }, 3000);
+    }
+
+    private void showStartOver() {
+        reset(R.string.over_title);
+        back = this::showWaiting;
+        v.para(getString(R.string.over_text));
+        v.col.addView(status);
+        work(0, () -> AccountHome.client(this).accountInfo(), info -> {
+            JSONObject r = info.optJSONObject("reset");
+            boolean mine = r != null && AccountHome.deviceId(this).equals(r.optString("device"));
+            if (!mine) {
+                v.button(R.string.over_ask, false, x -> work(R.string.connecting, () -> AccountHome.client(this).askReset(), at -> showStartOver()));
+                return;
+            }
+            double at = r.optDouble("at");
+            if (at * 1000 > System.currentTimeMillis()) {
+                status.setText(getString(R.string.over_when, day(at)));
+            } else {
+                status.setText(getString(R.string.over_ready));
+                v.button(R.string.over_go, false, x -> ask(getString(R.string.over_title), getString(R.string.over_sure), R.string.over_go,
+                        () -> work(R.string.setup_doing_text, () -> {
+                            String code = AccountHome.client(this).startOver();
+                            AccountHome.setRecoveryUnseen(this, true);
+                            return code;
+                        }, this::showRecovery)));
+            }
+            v.button(R.string.over_stop, false, x -> work(R.string.connecting, () -> {
+                AccountHome.client(this).stopReset();
+                return true;
+            }, ok -> showWaiting()));
+        });
+    }
+
+    /* ---------------------------------------------------------------- 5. in: what to chat with */
+    /** Everything the home screen asks the server for, read in one go. */
+    private static final class Home {
+        boolean reachable = true, ready;
+        List<AccountClient.Computer> pcs;
+        Map<String, String> names;
+        JSONObject info;
+    }
+
+    private void showHome() {
+        reset(R.string.home_title);
+        if (AccountHome.pc(this).isEmpty()) AccountHome.chooseCloud(this);  // the cloud works with every computer off
+        if (AccountHome.recoveryUnseen(this)) {
+            v.para(getString(R.string.recovery_missing));
+            v.button(R.string.recovery_new, false, x -> newRecovery());
+        }
+        v.head(R.string.account_cloud);
+        TextView cloud = v.para(getString(R.string.cloud_looking));
+        v.button(R.string.cloud_open, true, x -> {
+            AccountHome.chooseCloud(this);
+            openApp();
+        });
+        v.head(R.string.home_pcs);
+        TextView pcsText = v.para(getString(R.string.connecting));
+        int at = v.col.getChildCount();
+        v.head(R.string.home_letin);
+        v.para(getString(R.string.home_letin_text));
+        v.button(R.string.home_letin_scan, false, x -> scanner.scan());
+        v.col.addView(status);
+        v.link(R.string.home_manage, x -> showManage());
+        work(0, () -> {
+            AccountClient a = AccountHome.client(this);
+            Home h = new Home();
+            h.info = a.accountInfo();
+            h.pcs = a.computers();
+            h.names = a.deviceNames();
+            try {
+                h.ready = a.cloudReady();
+            } catch (AccountError e) {
+                h.reachable = false;
+            }
+            return h;
+        }, h -> {
+            cloud.setText(getString(!h.reachable ? R.string.cloud_down : h.ready ? R.string.cloud_ready : R.string.cloud_no_model));
+            pcsText.setText(getString(h.pcs.isEmpty() ? R.string.account_no_pc : R.string.account_pc_help));
+            Views p = new Views(this);
+            p.col = new LinearLayout(this);
+            p.col.setOrientation(LinearLayout.VERTICAL);
+            for (AccountClient.Computer pc : h.pcs) {
+                String n = h.names.containsKey(pc.id) ? h.names.get(pc.id) : pc.id;
+                p.button(n + " · " + getString(pc.online ? R.string.account_pc_online : R.string.account_pc_offline), false, x -> {
+                    AccountHome.choosePc(this, pc.id);
+                    openApp();
+                });
+            }
+            v.col.addView(p.col, at);
+            JSONObject r = h.info.optJSONObject("reset");
+            if (r != null) {
+                status.setText(getString(R.string.over_other, day(r.optDouble("at"))));
+                v.button(R.string.over_stop, true, x -> work(R.string.connecting, () -> {
+                    AccountHome.client(this).stopReset();
+                    return true;
+                }, ok -> showHome()));
+            }
+        });
+    }
+
+    /* ---------------------------------------------------------------- 6. the account itself */
+    private void showManage() {
+        reset(R.string.manage_title);
+        back = this::showHome;
+        v.head(R.string.ways_title);
+        v.para(getString(R.string.ways_text));
+        int at = v.col.getChildCount();
+        v.button(R.string.ways_add, false, x -> openLink("add", ""));
+        v.head(R.string.recovery_title);
+        v.para(getString(R.string.recovery_lost));
+        v.button(R.string.recovery_new, false, x -> ask(getString(R.string.recovery_new), getString(R.string.recovery_new_text), R.string.go_on, this::newRecovery));
+        v.head(R.string.account_fingerprint);
+        TextView fp = v.big("…");
+        v.para(getString(R.string.account_fingerprint_help));
+        v.head(R.string.leave_title);
+        TextView space = v.para("");
+        v.button(R.string.account_sign_out, false, x -> ask(getString(R.string.account_sign_out), getString(R.string.sign_out_text), R.string.account_sign_out, this::signOut));
+        v.button(R.string.delete_button, false, x -> ask(getString(R.string.delete_title), getString(R.string.delete_text), R.string.delete_yes,
+                () -> work(R.string.connecting, () -> {
+                    AccountHome.client(this).deleteAccount();
+                    AccountHome.signOut(this);
+                    return true;
+                }, ok -> {
+                    showDoor();
+                    status.setText(getString(R.string.delete_done));
+                })));
+        v.col.addView(status);
+        work(0, () -> AccountHome.client(this).accountInfo(), info -> {
+            Views w = new Views(this);
+            w.col = new LinearLayout(this);
+            w.col.setOrientation(LinearLayout.VERTICAL);
+            JSONObject ways = info.optJSONObject("ways");
+            if (ways != null) {
+                JSONArray ids = ways.optJSONArray("identities"), keys = ways.optJSONArray("passkeys");
+                for (int i = 0; ids != null && i < ids.length(); i++) {
+                    JSONObject o = ids.optJSONObject(i);
+                    way(w, (o.optString("kind").equals("google") ? "Google" : getString(R.string.way_email)) + " · " + o.optString("hint"), o.optString("kind"), o.optString("id"));
+                }
+                for (int i = 0; keys != null && i < keys.length(); i++) way(w, getString(R.string.way_passkey), "passkey", keys.optJSONObject(i).optString("id"));
+                if (ways.optBoolean("password")) way(w, getString(R.string.way_password) + " · " + ways.optString("name"), "password", "");
+            }
+            v.col.addView(w.col, at);
+            JSONObject u = info.optJSONObject("usage");
+            if (u != null) {
+                space.setText(getString(R.string.space_used, android.text.format.Formatter.formatShortFileSize(this, u.optLong("bytes")),
+                        android.text.format.Formatter.formatShortFileSize(this, u.optLong("most_bytes"))));
+            }
+        });
+        fingerprint(fp);
+    }
+
+    private void fingerprint(TextView into) {
+        int mine = screen;
+        new Thread(() -> {
+            try {
+                String f = AccountHome.client(this).logState().fingerprint();
+                ui.post(() -> { if (mine == screen) into.setText(f); });
+            } catch (AccountError | RuntimeException ignored) {
+                // the screen already says what is wrong
+            }
+        }, "alice-account-fingerprint").start();
+    }
+
+    private void way(Views w, String name, String kind, String id) {
+        TextView t = w.text(name, 16, false, R.color.text);
+        t.setPadding(0, v.dp(14), 0, 0);
+        w.col.addView(t);
+        TextView gone = w.link(R.string.remove, x -> ask(getString(R.string.way_remove, name), getString(R.string.way_remove_text), R.string.remove,
+                () -> work(R.string.connecting, () -> {
+                    AccountHome.client(this).removeWay(kind, id);
+                    return true;
+                }, ok -> showManage())));
+        gone.setContentDescription(getString(R.string.way_remove, name));
+    }
+
+    private void newRecovery() {
+        work(R.string.connecting, () -> {
+            String code = AccountHome.client(this).newRecoveryCode();
+            AccountHome.setRecoveryUnseen(this, true);
+            return code;
+        }, this::showRecovery);
+    }
+
+    private void signOut() {
+        work(R.string.connecting, () -> {
+            AccountHome.signOut(this);
+            return true;
+        }, ok -> showDoor());
     }
 
     private void openApp() {
@@ -242,73 +660,5 @@ public class AccountActivity extends Activity {
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);
         finish();
-    }
-
-    private static String message(Exception e) {
-        String m = e.getMessage();
-        return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
-    }
-
-    /* ---------------------------------------------------------------- small view helpers */
-    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-
-    private TextView text(String s, int sp, boolean bold, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(getColor(color));
-        t.setLineSpacing(0, 1.2f);
-        if (bold) t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        return t;
-    }
-
-    private TextView label(String s) {
-        TextView t = text(s, 13, true, R.color.muted);
-        t.setPadding(0, dp(18), 0, dp(4));
-        return t;
-    }
-
-    private TextView big(String s) {
-        TextView t = text(s, 22, true, R.color.text);
-        t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        t.setTextIsSelectable(true);
-        t.setGravity(Gravity.START);
-        return t;
-    }
-
-    private EditText field(String hint, int variation) {
-        EditText f = new EditText(this);
-        f.setHint(hint);
-        f.setInputType(InputType.TYPE_CLASS_TEXT | variation);
-        f.setSingleLine(true);
-        f.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        f.setTextColor(getColor(R.color.text));
-        f.setHintTextColor(getColor(R.color.muted));
-        f.setPadding(dp(14), dp(12), dp(14), dp(12));
-        f.setBackground(round(R.color.card, R.color.line, 14));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
-        col.addView(f, lp);
-        return f;
-    }
-
-    private Button button(String s, boolean primary) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        b.setStateListAnimator(null);
-        b.setTextColor(primary ? 0xFFFFFFFF : getColor(R.color.text));
-        b.setBackground(primary ? round(R.color.accent, R.color.accent, 14) : round(R.color.card, R.color.line, 14));
-        return b;
-    }
-
-    private GradientDrawable round(int fill, int stroke, int radius) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(getColor(fill));
-        g.setStroke(dp(1), getColor(stroke));
-        g.setCornerRadius(dp(radius));
-        return g;
     }
 }

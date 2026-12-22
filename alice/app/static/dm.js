@@ -628,7 +628,26 @@ drawChips = function () {
     kept.replaceChildren(...rows);
   }
   chips.replaceChildren();
+  dmCloudLine();
 };
+/* Over the composer while the phone chats with the account's cloud: where the chat runs, and what it still needs (the
+   desktop says the same, cloud.js). A PC's chat has no such line. */
+function dmCloudLine() {
+  if (AliceBackend.kind !== "cloud") return;
+  let l = $("#cloudLine");
+  if (!l) {
+    l = el("div");
+    l.id = "cloudLine";
+    l.setAttribute("role", "status");
+    $("#chips").before(l);
+  }
+  const none = S.status.model_ready === false, key = none ? "none" : "ok";
+  if (l.dataset.state === key) return;
+  l.dataset.state = key;
+  const icon = el("span", "i");
+  setCdsIcon(icon, "cloud");
+  l.replaceChildren(icon, el("span", "", none ? _("No model in the cloud yet. On your computer: Settings, Cloud and phone, Choose.") : _("In the cloud, also with your PC off")));
+}
 function dmDrawSessions() {
   const box = $("#dmSess");
   if (!box) return;
@@ -800,6 +819,7 @@ function dmAccount() {
       c.appendChild(b);
     };
     item("gear", _("Settings"), () => show("more"));
+    if (dmNativeHas("account")) item("cloud", _("Account and cloud"), () => NATIVE.account());
     item("moon", _("Appearance"), themeSheet);
     item("hist", _("Activity"), dmActivity);
     item("bolt", _("Automations"), () => { show("more"); openAutomations(); });

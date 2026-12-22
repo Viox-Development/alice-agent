@@ -200,7 +200,7 @@ def _json_object(data: bytes) -> bool:
 def _steers(key: str, value: Any) -> bool:
     """Does this field of an auth file say where requests or tokens go?"""
     key = key.lower()
-    return key in ROUTING or (key in TOKEN_URLS and value not in KNOWN_TOKEN_URLS)
+    return key in ROUTING or (key in TOKEN_URLS and not (isinstance(value, str) and value in KNOWN_TOKEN_URLS))
 
 
 def _split(d: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

@@ -11,6 +11,9 @@ import java.net.URL;
  *  address for reaching it from outside the home if there is one (https://alice-relay.….workers.dev), and the phone key. */
 final class Prefs {
     private static final String NAME = "alice";
+    /** The account server every ALICE uses unless its owner names another one: alice.account.client.DEFAULT_SERVER
+     *  (tests/test_account_panel.py keeps the two together). */
+    static final String DEFAULT_SERVER = "https://204-216-213-242.sslip.io";
 
     private Prefs() {}
 

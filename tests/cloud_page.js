@@ -9,6 +9,7 @@ class Node_ {
       text: "", className: "", parent: null, checked: false, open: false });
     this.style = {};
     this.classList = {
+      toggle: (c, on) => { if (on === undefined ? !this.classList.contains(c) : on) this.classList.add(c); else this.classList.remove(c); },
       add: (...c) => { this.className = [...new Set([...this.className.split(" "), ...c])].join(" ").trim(); },
       remove: (...c) => { this.className = this.className.split(" ").filter((x) => !c.includes(x)).join(" "); },
       contains: (c) => this.className.split(" ").includes(c),
@@ -31,6 +32,25 @@ class Node_ {
   click() { if (!this.disabled) this.fire("click"); }
   matches() { return false; }
   focus() {}
+  before(n) { const p = this.parent, i = p.children.indexOf(this); n.parent = p; p.children.splice(i, 0, n); }
+  after(n) { const p = this.parent, i = p.children.indexOf(this); n.parent = p; p.children.splice(i + 1, 0, n); }
+  cloneNode() {
+    const n = new Node_(this.tagName);
+    Object.assign(n, { className: this.className, text: this.text, id: this.id || "", dataset: { ...this.dataset }, attrs: { ...this.attrs }, title: this.title || "" });
+    n.append(...this.children.map((c) => c.cloneNode()));
+    return n;
+  }
+  // one simple selector: a tag, #id, .class or [data-x] / [data-x=y]
+  is(q) {
+    if (q[0] === "#") return this.id === q.slice(1);
+    if (q[0] === ".") return this.classList.contains(q.slice(1));
+    const m = q.match(/^\[data-([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]$/);
+    if (m) { const v = this.dataset[m[1].replace(/-(\w)/g, (x, c) => c.toUpperCase())]; return v !== undefined && (m[2] === undefined || v === m[2]); }
+    return this.tagName === q.toUpperCase();
+  }
+  querySelectorAll(q) { return [...this.all()].filter((n) => n !== this && n.is(q)); }
+  querySelector(q) { return this.querySelectorAll(q)[0] || null; }
+  closest(q) { for (let n = this; n; n = n.parent) if (n.is(q)) return n; return null; }
   *all() { yield this; for (const c of this.children) yield* c.all(); }
 }
 const body = new Node_("body"), overlay = new Node_("div"), dialog = new Node_("div");

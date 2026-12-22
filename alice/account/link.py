@@ -105,6 +105,7 @@ class Link:
     finish: bytes = b""
     finish_tries: int = 0
     error: str = ""
+    lang: str = ""  # the page's language, for a mail that goes out on the way back from Google
 
 
 class Links:
@@ -398,7 +399,8 @@ class Links:
     def _google(self, link: Link, data, headers, address) -> dict[str, Any]:
         if self.google is None:
             raise self.fail(404, "This server has no Google sign-in.")
-        flow, url = self.google.begin(str(data.get("lang") or "")[:2])
+        link.lang = str(data.get("lang") or "")[:2]
+        flow, url = self.google.begin(link.lang)
         with self._lock:
             link.google = flow
         return {"url": url}
@@ -448,7 +450,7 @@ class Links:
                     raise self.fail(400, "An ALICE account with that address exists. Sign in the way you did before.")
                 with self._lock:
                     link.waiting = who
-                self._send(link, mailbox, address, "")
+                self._send(link, mailbox, address, link.lang)
                 return
             if person.owns_email and not self.store.identity_account(box):
                 identities.append(box)

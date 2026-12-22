@@ -3,7 +3,10 @@
 Passwords: Argon2id (64 MiB, 3 passes, 4 lanes) with a random salt and a server pepper, stored in the usual PHC
 string form. The pepper comes from the server's key file, not from the database, so a stolen database alone can't be
 used to guess passwords offline. A password is never kept or logged; checking one always runs Argon2id once, also for
-an account that doesn't exist, so the time taken doesn't tell which accounts exist.
+an account that doesn't exist, so the time taken doesn't tell which accounts exist. A new password is checked against
+the most used ones (common-passwords.txt), the service's and the account's own name, not against rules about which
+characters it has to hold (NIST SP 800-63B-4, 3.1.1.2). The same letters typed on another keyboard can arrive as other
+code points, so a password is hashed in Unicode's NFC form.
 
 Second factor: TOTP (RFC 6238; SHA-1, 6 digits, 30 seconds, as every authenticator app expects), with one step of
 clock drift allowed either way, and a code that was used once can't be used again.
@@ -12,12 +15,15 @@ clock drift allowed either way, and a code that was used once can't be used agai
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import hmac
 import secrets
 import struct
 import time
+import unicodedata
 import urllib.parse
+from pathlib import Path
 
 from cryptography.exceptions import InvalidKey
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
@@ -45,23 +51,55 @@ def _unb64(text: str) -> bytes:
     return base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
 
 
+COMMON = Path(__file__).with_name("common-passwords.txt")
+SERVICE_WORDS = ("alice", "lumière", "lumiere")
+
+
+def _plain(password: str) -> str:
+    return unicodedata.normalize("NFC", password)
+
+
+@functools.lru_cache(maxsize=1)
+def _common() -> frozenset[str]:
+    lines = COMMON.read_text(encoding="utf-8").splitlines()
+    return frozenset(line for line in lines if line and not line.startswith("#"))
+
+
+def _repeats(text: str) -> bool:
+    """One short piece again and again: "abcabcabcabc"."""
+    return any(len(text) >= 2 * n and text == (text[:n] * len(text))[:len(text)] for n in range(1, 6))
+
+
+def _guessable(password: str) -> bool:
+    """Whether password is one of the most used ones, or such a word with only a few digits or signs around it."""
+    text = _plain(password).casefold()
+    core = text.strip("".join(c for c in set(text) if not c.isalpha()))
+    return text in _common() or (core in _common() and len(text) - len(core) <= 6) or _repeats(text)
+
+
 def check_new(password: str, *, user: str = "") -> None:
     """Raise PasswordError if password is too weak to accept for a new account or a change."""
     if not isinstance(password, str):
         raise PasswordError("not a password")
+    password = _plain(password)
     if len(password) < MIN_LENGTH:
         raise PasswordError(f"use at least {MIN_LENGTH} characters")
     if len(password) > MAX_LENGTH:
         raise PasswordError(f"use at most {MAX_LENGTH} characters")
     if len(set(password)) < 4:
         raise PasswordError("use more different characters")
-    if user and user.lower() in password.lower():
+    if user and _plain(user).lower() in password.lower():
         raise PasswordError("don't put the account name in the password")
+    rest = password.casefold()
+    for word in SERVICE_WORDS:
+        rest = rest.replace(word, "")
+    if _guessable(password) or (len(rest) < len(password) and len(rest) < 8):
+        raise PasswordError("this password is easy to guess; choose another one")
 
 
 def _derive(password: str, salt: bytes, *, memory: int, iterations: int, lanes: int, pepper: bytes | None) -> bytes:
     return Argon2id(salt=salt, length=HASH_SIZE, iterations=iterations, lanes=lanes, memory_cost=memory,
-                    secret=pepper or None).derive(password.encode("utf-8"))
+                    secret=pepper or None).derive(_plain(password).encode("utf-8"))
 
 
 def hash_password(password: str, pepper: bytes | None = None) -> str:
@@ -98,12 +136,17 @@ def verify_password(password: str, stored: str | None, pepper: bytes | None = No
     except (ValueError, KeyError):
         m, t, p, salt, digest = _parse(_dummy())
         stored = None
-    try:
-        Argon2id(salt=salt, length=len(digest), iterations=t, lanes=p, memory_cost=m,
-                 secret=pepper or None).verify(password.encode("utf-8"), digest)
-    except InvalidKey:
-        return False
-    return bool(stored)
+    kdf = functools.partial(Argon2id, salt=salt, length=len(digest), iterations=t, lanes=p, memory_cost=m,
+                            secret=pepper or None)
+    # NFC first. A hash from before passwords were brought to NFC holds the letters as they were typed; only a password
+    # that has two forms is ever tried a second time.
+    for form in dict.fromkeys((_plain(password), password)):
+        try:
+            kdf().verify(form.encode("utf-8"), digest)
+            return bool(stored)
+        except InvalidKey:
+            continue
+    return False
 
 
 def needs_rehash(stored: str) -> bool:

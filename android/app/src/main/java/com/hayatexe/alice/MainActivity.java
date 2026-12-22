@@ -484,6 +484,12 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** The phone's ALICE account: the cloud, the computers, letting devices in (AccountActivity). */
+        @JavascriptInterface public void account() {
+            if (!bridgeAllowed()) return;
+            ui.post(() -> startActivity(new Intent(MainActivity.this, AccountActivity.class)));
+        }
+
         // A file ALICE sent (send_file, #1206): the page fetched it and hands its bytes over; "" = done, else why not.
         @JavascriptInterface public String saveFile(String name, String mime, String base64) {
             if (!bridgeAllowed()) return "not allowed";

@@ -1,6 +1,6 @@
 """The server's backup script (scripts/server/alice-backup, #1280) in its test mode: consistent SQLite copies of live
 databases without their -wal/-shm files, the restore check, local retention and the optional off-box copy. Linux only;
-a stand-in zstd is used when the real one isn't installed."""
+stand-ins for zstd and age are used when the real ones aren't installed."""
 from __future__ import annotations
 
 import os
@@ -8,7 +8,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 
 import pytest
@@ -16,14 +15,23 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "server" / "alice-backup"
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or shutil.which("openssl") is None,
-                                reason="the backup script runs on the Linux server (bash, openssl, GNU tar)")
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") ,
+                                reason="the backup script runs on the Linux server (bash, age, GNU tar)")
 
 # zstd's command lines as the script uses them, for machines without zstd: the "compression" is a copy.
 FAKE_ZSTD = r"""#!/bin/bash
 if [[ " $* " == *" -d "* ]]; then exec cat; fi
 in=${@: -3:1} out=${@: -1}
 exec cp -- "$in" "$out"
+"""
+
+# age and age-keygen, as the script calls them, for machines without them: the "encryption" is a header.
+FAKE_AGE = r"""#!/bin/bash
+if [[ $1 == -d ]]; then [[ $(head -c 4 "$4") == AGE: ]] || exit 1; exec tail -c +5 "$4"; fi
+{ printf AGE:; cat "$6"; } >"$5"
+"""
+FAKE_KEYGEN = r"""#!/bin/bash
+echo age1standin
 """
 
 FAKE_RCLONE = r"""#!/bin/bash
@@ -38,7 +46,13 @@ def box(tmp_path):
     for d in (home, etc, backups, bin_):
         d.mkdir()
     (etc / "device.key").write_bytes(os.urandom(32))
-    (etc / "backup.key").write_text("test-backup-key-0000\n", encoding="utf-8")
+    if shutil.which("age") and shutil.which("age-keygen"):
+        subprocess.run(["age-keygen", "-o", str(etc / "backup.identity")], check=True, capture_output=True)
+    else:
+        (etc / "backup.identity").write_text("AGE-SECRET-KEY-1STANDIN\n", encoding="utf-8")
+        for name, text in (("age", FAKE_AGE), ("age-keygen", FAKE_KEYGEN)):
+            (bin_ / name).write_text(text, encoding="utf-8")
+            (bin_ / name).chmod(0o755)
     if shutil.which("zstd") is None:
         (bin_ / "zstd").write_text(FAKE_ZSTD, encoding="utf-8")
         (bin_ / "zstd").chmod(0o755)
@@ -68,17 +82,10 @@ def live_db(path: Path, rows: int) -> sqlite3.Connection:
     return con
 
 
-def unpack(box, name="alice-2026-12-19.tar.zst.enc") -> Path:
+def unpack(box, name="alice-2026-12-19.tar.zst.age") -> Path:
     out = box.tmp / "restored"
-    out.mkdir()
-    enc = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-pass",
-                          f"file:{box.etc / 'backup.key'}", "-in", str(box.backups / name)], capture_output=True,
-                         check=True).stdout
-    zstd = shutil.which("zstd")
-    raw = subprocess.run([zstd, "-q", "-d", "-c"], input=enc, capture_output=True, check=True).stdout if zstd else enc
-    (box.tmp / "data.tar").write_bytes(raw)
-    with tarfile.open(box.tmp / "data.tar") as tar:
-        tar.extractall(out, filter="data")
+    r = box("unpack", str(box.backups / name), str(out))
+    assert r.returncode == 0, r.stderr
     return out
 
 
@@ -101,9 +108,11 @@ def test_live_databases_are_copied_consistently_without_their_wal(box):
     out = unpack(box)
     names = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
     assert {"accounts/acc_1/core.db", "accounts/acc_1/cloud-chats.sqlite3", "server/accounts.sqlite3",
-            "accounts/acc_1/notes.txt", "accounts/acc_1/odd.db", "device.key"} <= names
+            "accounts/acc_1/notes.txt", "accounts/acc_1/odd.db"} <= names
     assert not [n for n in names if n.endswith(("-wal", "-shm", "-journal")) or "/cache/" in n], names
-    assert (out / "device.key").read_bytes() == (box.etc / "device.key").read_bytes()
+    key = (box.etc / "device.key").read_bytes()
+    assert not [p for p in out.rglob("*") if p.is_file() and key in p.read_bytes()]  # never beside what it opens
+    assert box("unpack", str(box.backups / "alice-2026-12-19.tar.zst.age"), str(out)).returncode == 2  # not over a folder
     con = sqlite3.connect(out / "accounts" / "acc_1" / "core.db")
     assert con.execute("SELECT count(*) FROM t").fetchone() == (300,)  # the WAL's rows are in the copy
     assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -117,12 +126,12 @@ def test_verify_restores_the_newest_backup_and_catches_damage(box):
     r = box("verify")
     assert r.returncode == 0, r.stderr
     assert "1 databases ok" in r.stdout
-    bad = box.backups / "alice-2026-12-18.tar.zst.enc"
-    bad.write_bytes(b"Salted__" + os.urandom(64))
+    bad = box.backups / "alice-2026-12-18.tar.zst.age"
+    bad.write_bytes(b"age-encryption.org/v1\n" + os.urandom(64))
     os.utime(bad, (2_000_000_000, 2_000_000_000))  # now the newest
     r = box("verify")
     assert r.returncode == 2 and "can't be decrypted" in r.stderr
-    assert box("verify", str(box.backups / "alice-2026-12-19.tar.zst.enc")).returncode == 0
+    assert box("verify", str(box.backups / "alice-2026-12-19.tar.zst.age")).returncode == 0
     assert box("verify", str(box.tmp / "missing")).returncode == 2
 
 
@@ -137,15 +146,17 @@ def test_a_damaged_database_is_reported_but_backed_up(box):
     db.write_bytes(bytes(data))
     r = box()
     assert r.returncode == 1 and "integrity_check" in r.stderr
-    assert (box.backups / "alice-2026-12-19.tar.zst.enc").exists()  # one bad account doesn't stop the backups
+    assert (box.backups / "alice-2026-12-19.tar.zst.age").exists()  # one bad account doesn't stop the backups
 
 
 def test_a_new_backup_that_cant_be_restored_keeps_the_old_ones(box):
-    old = box.backups / "alice-2026-12-18.tar.zst.enc"
+    old = box.backups / "alice-2026-12-18.tar.zst.age"
     old.write_bytes(b"older backup")
-    (box.tmp / "bin" / "openssl").write_text('#!/bin/bash\n[[ " $* " == *" -d "* ]] && exit 1\n'
-                                             f'exec {shutil.which("openssl")} "$@"\n', encoding="utf-8")
-    (box.tmp / "bin" / "openssl").chmod(0o755)
+    real = shutil.which("age", path=f"{box.tmp / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}")
+    if Path(real).parent == box.tmp / "bin":
+        real = str(Path(real).rename(box.tmp / "real-age"))
+    (box.tmp / "bin" / "age").write_text(f'#!/bin/bash\n[[ $1 == -d ]] && exit 1\nexec {real} "$@"\n', encoding="utf-8")
+    (box.tmp / "bin" / "age").chmod(0o755)
     r = box()
     assert r.returncode == 2 and "older backups are kept" in r.stderr
     assert old.read_bytes() == b"older backup"
@@ -153,13 +164,48 @@ def test_a_new_backup_that_cant_be_restored_keeps_the_old_ones(box):
 
 
 def test_old_local_backups_are_pruned(box):
-    old, recent = box.backups / "alice-2026-12-01.tar.zst.enc", box.backups / "alice-2026-12-15.tar.zst.enc"
+    old, recent = box.backups / "alice-2026-12-01.tar.zst.age", box.backups / "alice-2026-12-15.tar.zst.age"
     for p, age in ((old, 8), (recent, 4)):
         p.write_bytes(b"x")
         t = p.stat().st_mtime - age * 86400
         os.utime(p, (t, t))
     assert box().returncode == 0
     assert not old.exists() and recent.exists()
+
+
+@pytest.mark.skipif(shutil.which("age") is None, reason="needs the real age")
+def test_a_changed_backup_doesnt_open(box):
+    live_db(box.home / "accounts" / "a" / "core.db", 500).close()
+    assert box().returncode == 0
+    file = box.backups / "alice-2026-12-19.tar.zst.age"
+    whole = file.read_bytes()
+    for at in (len(whole) // 2, len(whole) - 1):
+        file.write_bytes(whole[:at] + bytes([whole[at] ^ 1]) + whole[at + 1:])
+        assert box("verify").returncode == 2
+    file.write_bytes(whole[:-40])  # cut off
+    assert box("verify").returncode == 2
+
+
+def test_the_kit_brings_both_keys_to_a_new_machine(box):
+    live_db(box.home / "accounts" / "a" / "core.db", 10).close()
+    assert box().returncode == 0
+    kit = box("kit")
+    assert kit.returncode == 0, kit.stderr
+    assert (box.etc / "kit-shown").exists()
+    (box.tmp / "kit.txt").write_text(kit.stdout.replace("\n", "\r\n"), encoding="utf-8")  # saved on a Windows PC
+    keys = [(box.etc / n).read_bytes() for n in ("device.key", "backup.identity")]
+    (box.etc / "backup.identity").unlink()
+    (box.etc / "device.key").chmod(0o600)
+    (box.etc / "device.key").write_bytes(os.urandom(32))  # what a first deploy on the new machine made
+    assert box("verify").returncode == 2
+    r = box("load-kit", str(box.tmp / "kit.txt"))
+    assert r.returncode == 0, r.stderr
+    assert (box.etc / "device.key").read_bytes() == keys[0]
+    assert (box.etc / "backup.identity").read_bytes().split()[-1:] == keys[1].split()[-1:]
+    assert len(list(box.etc.glob("device.key.before-kit-*"))) == 1  # set aside, not lost
+    assert box("verify").returncode == 0
+    (box.tmp / "other.txt").write_text("hello\n", encoding="utf-8")
+    assert box("load-kit", str(box.tmp / "other.txt")).returncode == 2
 
 
 def test_the_off_box_copy_is_off_unless_configured(box):
@@ -170,12 +216,12 @@ def test_the_off_box_copy_is_off_unless_configured(box):
     r = box()
     assert r.returncode == 0, r.stderr
     calls = (box.tmp / "rclone").read_text(encoding="utf-8").splitlines()
-    assert calls[0] == f"--config {box.etc / 'rclone.conf'} copy {box.backups / 'alice-2026-12-19.tar.zst.enc'} " \
+    assert calls[0] == f"--config {box.etc / 'rclone.conf'} copy {box.backups / 'alice-2026-12-19.tar.zst.age'} " \
                        "oci:alice-backups"
-    assert calls[1].endswith("delete oci:alice-backups --min-age 21d --include alice-*.tar.zst.enc")
+    assert calls[1].endswith("delete oci:alice-backups --min-age 21d --include alice-*.tar.zst.{age,enc}")
     r = box(RCLONE_FAIL="1")
     assert r.returncode == 2 and "off-box copy" in r.stderr
-    assert (box.backups / "alice-2026-12-19.tar.zst.enc").exists()  # the local backup is there anyway
+    assert (box.backups / "alice-2026-12-19.tar.zst.age").exists()  # the local backup is there anyway
 
 
 @pytest.mark.parametrize("line", ["rclone_remote=$(id):x", "keep_days=0", "nope=1", "rclone_config=relative",

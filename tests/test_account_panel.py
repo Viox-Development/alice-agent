@@ -297,6 +297,11 @@ def test_the_cloud_gets_only_the_sign_ins_and_keys_that_were_ticked(browser, mon
     account = p._h.client.account
     assert migration.state(home, account) == "on"
     assert migration.choices(home, account) == {"memory": False, "new_logins": "devices"}
+    # chosen again: what isn't ticked any more goes off
+    assert p.action("give", {"logins": ["codex-b.json"], "keys": ["GROQ_API_KEY"], "memory": True})["ok"]
+    prefs = logins.read_prefs(home)
+    assert {n: m["where"] for n, m in prefs["moves"].items()} == {"claude-a.json": "devices", "codex-b.json": "cloud"}
+    assert prefs["env"] == ["GROQ_API_KEY"] and migration.choices(home, account)["memory"] is True
 
 
 def test_an_unreachable_server_is_told_apart_from_a_refusal(browser):
@@ -308,3 +313,14 @@ def test_an_unreachable_server_is_told_apart_from_a_refusal(browser):
     p = ap_.AccountPanel(transport=lambda url: down, clock=browser.clock)
     p.open_url = lambda url: None
     assert p.action("connect", {})["code"] == "unreachable"
+
+
+def test_the_phone_and_the_pc_use_the_same_server_by_default():
+    import re
+    from pathlib import Path
+
+    from alice.account import client
+
+    java = Path(__file__).parent.parent / "android/app/src/main/java/com/hayatexe/alice/Prefs.java"
+    found = re.search(r'DEFAULT_SERVER = "([^"]+)"', java.read_text(encoding="utf-8"))
+    assert found and found.group(1) == client.DEFAULT_SERVER

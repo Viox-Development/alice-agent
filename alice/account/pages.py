@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -29,8 +30,11 @@ _ACCOUNT = {link.PAGE: "account.html"} | {link.PAGE + "/" + name: name for name 
     "account-page.js", "account-page.css", "i18n.js", "atelier.css", "icon.png", "Geist.woff2",
     "SourceSerif4-latin.woff2", "SourceSerif4-latin-ext.woff2",
 )}
-# The files whose strings each page needs from the catalog.
-_TEXT = {"passkeys.html": ("passkeys.html", "passkey-page.js"), "account.html": ("account.html", "account-page.js")}
+_CODE = Path(__file__).resolve().parent
+# The files whose strings each page needs from the catalog: its own, and those of the server whose refusals it shows.
+_TEXT = {"passkeys.html": (_STATIC / "passkeys.html", _STATIC / "passkey-page.js"),
+         "account.html": (_STATIC / "account.html", _STATIC / "account-page.js",
+                          *(_CODE / f"{name}.py" for name in ("api", "link", "passkeys", "passwords", "store")))}
 _TYPES = {".js": "text/javascript; charset=utf-8", ".html": "text/html; charset=utf-8",
           ".css": "text/css; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2"}
 _KEPT = {".png", ".woff2"}  # may stay in the browser's cache
@@ -43,7 +47,8 @@ PRIVACY = "/privacy"
 @lru_cache(maxsize=4)
 def _strings(page: str) -> str:
     """The Turkish catalog, only the strings this page uses, as its i18n block."""
-    text = "".join((_STATIC / name).read_text(encoding="utf-8") for name in _TEXT[page])
+    text = "".join(file.read_text(encoding="utf-8") for file in _TEXT[page])
+    text = re.sub(r'"\s*\n\s*"', "", text)  # a string written over two lines
     strings = {k: v for k, v in catalog("tr").items() if json.dumps(k, ensure_ascii=False) in text or f">{k}<" in text}
     return json.dumps({"lang": "tr", "catalog": strings}, ensure_ascii=False).replace("<", "\\u003c")
 

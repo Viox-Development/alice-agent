@@ -56,17 +56,9 @@
     <string name="crash_clip">ALICE crash</string>
     <string name="copy">Copy</string>
     <string name="close">Close</string>
-    <string name="setup_change">Change the connection</string>
-    <string name="setup_title">Connect to ALICE</string>
-    <string name="setup_help">With ALICE open on the computer, type \"alice phone\" in a terminal (or turn on the phone in Settings). A QR code and an address appear. Scan the QR code or paste the address here. The phone and the computer must be on the same Wi-Fi.</string>
-    <string name="setup_scan">Scan the QR code</string>
-    <string name="setup_or">or paste the address</string>
     <string name="setup_paste">Paste from clipboard</string>
     <string name="setup_connect">Connect</string>
-    <string name="setup_scan_prompt">Fit the ALICE QR code from the computer in the frame</string>
     <string name="setup_scan_failed" formatted="true">Couldn\'t open the QR scanner (%1$s). You can connect by pasting the address.</string>
-    <string name="setup_no_camera">Camera permission wasn\'t given. Instead of the QR code, you can connect by pasting the address from the computer.</string>
-    <string name="setup_bad_url">This doesn\'t look like an ALICE address. Paste the whole address that \"alice phone\" shows (it ends in …/m?t=…).</string>
     <string name="setup_unreachable" formatted="true">Couldn\'t reach the computer (%1$s). Are you on the same Wi-Fi, is ALICE open, does the firewall allow it?</string>
     <string name="setup_connected">Connected</string>
     <string name="setup_connected_host" formatted="true">Connected: %1$s</string>
@@ -78,30 +70,16 @@
     <string name="net_mobile">mobile data</string>
     <string name="net_connected">connected</string>
     <string name="status_connected_account">Connected (through your ALICE account) · approvals and alerts show up here</string>
-    <string name="account_option">Use an ALICE account</string>
-    <string name="account_option_help">Reach the computer from anywhere. Every request is signed by this phone and end-to-end encrypted to the computer.</string>
-    <string name="account_title">ALICE account</string>
-    <string name="account_server">Account server address (https://…)</string>
     <string name="account_name">Account name</string>
     <string name="account_password">Password</string>
     <string name="account_totp">Authenticator code</string>
     <string name="account_sign_in">Sign in</string>
     <string name="account_signing_in">Signing in…</string>
-    <string name="account_approve_title">Approve this phone on the computer</string>
-    <string name="account_approve_help">On the computer open Settings → Account → Devices, choose this phone, press Approve and type the code and the fingerprint below.</string>
     <string name="account_code">Code</string>
     <string name="account_phone_fingerprint">This phone\'s fingerprint</string>
-    <string name="account_waiting">Waiting for the computer to approve it…</string>
-    <string name="account_fingerprint_help">It must be the same as the account fingerprint on the computer (Settings → Account). If it isn\'t, don\'t go on.</string>
-    <string name="account_pick_pc">Choose the computer</string>
     <string name="account_pc_online">connected</string>
     <string name="account_pc_offline">not connected</string>
-    <string name="account_no_pc">This account has no computer yet. On the computer, sign in to the account in Settings → Account.</string>
-    <string name="account_pc_help">A computer shows as connected while ALICE runs on it with \"Let my other devices use this PC\" on in Settings → Account.</string>
-    <string name="account_signed_in" formatted="true">Signed in · %1$s</string>
     <string name="account_sign_out">Sign out of the account</string>
-    <string name="account_open">Open ALICE</string>
-    <string name="account_unreachable">The computer couldn\'t be reached through your ALICE account. Is it on, with \"Let my other devices use this PC\" on?</string>
     <string name="account_fingerprint">Account fingerprint</string>
     <string name="file_bad">The file didn\'t arrive whole. Try again.</string>
     <string name="file_save_failed">Couldn\'t write it to Downloads.</string>
@@ -114,9 +92,123 @@
     <string name="status_connected_cloud">Connected (ALICE cloud) · replies show up here</string>
     <string name="cloud_turn_failed">ALICE (cloud): the reply failed</string>
     <string name="cloud_needs_ui">The cloud needs the app\'s built-in interface and a newer system WebView. Update Android System WebView and try again.</string>
-    <string name="account_cloud">Cloud — works with every computer off</string>
-    <string name="account_cloud_help">Chat with ALICE on the account server, from anywhere. Text only for now; the computer isn\'t needed.</string>
-    <string name="account_cloud_default">This account has no computer yet, so the phone uses the cloud.</string>
-    <string name="account_chosen_cloud">Chatting with: the cloud</string>
-    <string name="account_chosen_pc">Chatting with: a computer</string>
+    <!-- the account and the cloud: SetupActivity, AccountActivity -->
+    <string name="setup_title">ALICE Lumière</string>
+    <string name="setup_change">Connection</string>
+    <string name="setup_help">Chat with ALICE in the cloud, also while your computer is off, or with ALICE on your computer.</string>
+    <string name="setup_account">Your account</string>
+    <string name="setup_scan_help">On the computer: Settings, Cloud and phone. Any code shown there works.</string>
+    <string name="setup_scan_prompt">Fit the ALICE code on the other screen in the frame</string>
+    <string name="setup_no_camera">Camera permission wasn\'t given. Allow it for ALICE in the phone\'s settings, or go on without scanning.</string>
+    <string name="setup_bad_url">This isn\'t a code or an address from ALICE.</string>
+    <string name="setup_wifi">Same Wi-Fi, without an account</string>
+    <string name="setup_wifi_help">On the computer, turn on ALICE on your phone in Settings, Cloud and phone. Scan its QR code, or paste the address here. The phone and the computer must be on the same Wi-Fi.</string>
+    <string name="account_title">Your ALICE account</string>
+    <string name="door_text">New or not, it is the same button. Your browser opens, you sign in or make an account there, and you come back here.</string>
+    <string name="door_continue">Continue with your account</string>
+    <string name="door_scan">Scan the code on my computer</string>
+    <string name="door_scan_help">If ALICE on your computer is signed in: Settings, Cloud and phone, Show the code.</string>
+    <string name="door_own_server">Your own server</string>
+    <string name="door_own_help">Only if you run an ALICE server yourself.</string>
+    <string name="go_on">Continue</string>
+    <string name="cancel">Cancel</string>
+    <string name="remove">Remove</string>
+    <string name="link_opening">Opening your browser…</string>
+    <string name="link_title">Go on in your browser</string>
+    <string name="link_signin">Sign in there, or make an account. When you are done, the page brings you back here.</string>
+    <string name="link_confirm">Show there that it\'s you. Then this goes on by itself.</string>
+    <string name="link_add">Choose there what you want to add. Then this goes on by itself.</string>
+    <string name="link_again">Open the page again</string>
+    <string name="link_code_label">The page shows a code instead?</string>
+    <string name="link_code_hint">Code from the page</string>
+    <string name="link_done_type">The page is done. If ALICE didn\'t go on by itself, type the code it shows.</string>
+    <string name="link_no_browser">This phone has no browser that can open the page.</string>
+    <string name="join_title">Sign in to this account?</string>
+    <string name="join_text" formatted="true">The code signs this phone in to an ALICE account on %1$s. Only go on if you are holding the device that shows it.</string>
+    <string name="join_already">This phone is already signed in. To use another account, sign out first.</string>
+    <string name="setup_doing">Almost there</string>
+    <string name="setup_doing_text">Making your account\'s keys on this phone…</string>
+    <string name="recovery_title">Recovery code</string>
+    <string name="recovery_text">If you lose every device, this code is the only way back to what you keep in your account. Write it on paper and keep it somewhere safe. ALICE won\'t show it again.</string>
+    <string name="recovery_written">I wrote it down</string>
+    <string name="recovery_missing">You haven\'t said that you wrote your recovery code down. Without it, losing every device means losing what is in the account.</string>
+    <string name="recovery_new">Make a new code</string>
+    <string name="recovery_new_text">The old code stops working at once.</string>
+    <string name="recovery_lost">Lost it, or someone else saw it? A new one replaces it at once.</string>
+    <string name="waiting_title">One more step: let this phone in</string>
+    <string name="waiting_text">You are signed in. Your other devices keep the keys, so one of them has to say yes. The quickest way is the code on your computer.</string>
+    <string name="waiting_other">Or show this to another device</string>
+    <string name="waiting_other_text">On another phone: ALICE, your account, Let a device in. On a computer: Settings, Cloud and phone, this phone\'s name, Approve; it asks for these two.</string>
+    <string name="waiting_qr">QR code that lets this phone in</string>
+    <string name="waiting_none">No other device at hand?</string>
+    <string name="waiting_none_text">Use the recovery code you wrote down when you made the account.</string>
+    <string name="recover_go">Use the recovery code</string>
+    <string name="account_waiting">Waiting for your other device. This goes on by itself.</string>
+    <string name="over_link">Lost every device and the code?</string>
+    <string name="over_title">Start the account over</string>
+    <string name="over_text">Nobody can open what is in the account then, not even the server. You can empty it and start over after a week. Until then any device that is still in it can stop this. How you sign in stays the same.</string>
+    <string name="over_ask">Ask to start over</string>
+    <string name="over_when" formatted="true">Possible from %1$s.</string>
+    <string name="over_ready">The week is over. The account can be emptied now, and this phone becomes its first device.</string>
+    <string name="over_go">Empty it and start over</string>
+    <string name="over_sure">What was kept in the account is deleted for good.</string>
+    <string name="over_stop">Stop it</string>
+    <string name="over_other" formatted="true">Someone who signed in to your account asked to empty it on %1$s. If that wasn\'t you, stop it.</string>
+    <string name="home_title">You\'re in</string>
+    <string name="account_cloud">ALICE in the cloud</string>
+    <string name="cloud_looking">Checking…</string>
+    <string name="cloud_ready">Ready. It answers also while your computer is off.</string>
+    <string name="cloud_no_model">It has no model yet, so it can\'t answer. On your computer: Settings, Cloud and phone, Choose. You say there which of your AI accounts it may use.</string>
+    <string name="cloud_down">It can\'t be reached right now. Your chats there are safe.</string>
+    <string name="cloud_open">Chat in the cloud</string>
+    <string name="home_pcs">Your computers</string>
+    <string name="account_no_pc">None yet. On the computer, press Continue with your account in Settings, Cloud and phone.</string>
+    <string name="account_pc_help">Chats, files and tools of that computer. It must be on, with use from your other devices turned on in Settings, Cloud and phone.</string>
+    <string name="home_letin">Let a device in</string>
+    <string name="home_letin_text">A computer or phone that is waiting shows a QR code. Scan it here.</string>
+    <string name="home_letin_scan">Scan its code</string>
+    <string name="home_manage">Sign-in, recovery code, sign out</string>
+    <string name="kind_phone">phone</string>
+    <string name="kind_computer">computer</string>
+    <string name="letin_looking">Looking for the device…</string>
+    <string name="letin_title" formatted="true">Let %1$s in?</string>
+    <string name="letin_text" formatted="true">It is a %1$s, fingerprint %2$s. It will see your account\'s chats and what your devices share. Only say yes to a device you are holding.</string>
+    <string name="letin_yes">Let it in</string>
+    <string name="letin_doing">Letting it in…</string>
+    <string name="letin_done" formatted="true">%1$s is in.</string>
+    <string name="manage_title">Account</string>
+    <string name="ways_title">How you sign in</string>
+    <string name="ways_text">A new device also needs a yes from one of yours, whichever way you use.</string>
+    <string name="ways_add">Add another way</string>
+    <string name="way_email">E-mail</string>
+    <string name="way_passkey">Fingerprint, face or screen lock</string>
+    <string name="way_password">Name and password</string>
+    <string name="way_remove" formatted="true">Remove %1$s</string>
+    <string name="way_remove_text">You can\'t sign in with it any more. Your devices stay as they are.</string>
+    <string name="account_fingerprint_help">The same on every device of this account: compare it with Settings, Cloud and phone on the computer.</string>
+    <string name="leave_title">This account</string>
+    <string name="space_used" formatted="true">%1$s of %2$s used</string>
+    <string name="sign_out_text">This phone forgets the account and the chats it kept. It stays in the device list until you remove it on a computer.</string>
+    <string name="delete_button">Delete the account</string>
+    <string name="delete_title">Delete the account for good?</string>
+    <string name="delete_text">Its cloud chats, its files on the server and the devices\' access are deleted at once. This can\'t be taken back.</string>
+    <string name="delete_yes">Delete for good</string>
+    <string name="delete_done">The account is deleted.</string>
+    <string name="account_unreachable">The computer couldn\'t be reached through your account. Is it on, with use from your other devices turned on in Settings, Cloud and phone?</string>
+    <string name="err_unreachable">The account server can\'t be reached. Check the phone\'s internet connection.</string>
+    <string name="err_old">This server is older than your ALICE and has no sign-in page yet. Whoever runs it can update it.</string>
+    <string name="err_server_changed">The server\'s keys changed since this phone first met it. Don\'t sign in until you know why.</string>
+    <string name="err_signed_out">Your sign-in ended. Continue with your account once more.</string>
+    <string name="err_gone">That ran out. Start again.</string>
+    <string name="err_closed">This server isn\'t taking new accounts.</string>
+    <string name="err_full">The server is full and takes no new accounts right now.</string>
+    <string name="err_limit">Too many tries. Wait a while, then try again.</string>
+    <string name="err_code">That isn\'t the code the page shows.</string>
+    <string name="err_recovery">That isn\'t a recovery code. Check the letters.</string>
+    <string name="err_recovery_other">This code isn\'t the current one of this account.</string>
+    <string name="err_fingerprint">The fingerprint doesn\'t match the device. Don\'t let it in.</string>
+    <string name="err_not_waiting">That device isn\'t waiting any more. Show its code again.</string>
+    <string name="err_bad_qr">That isn\'t a code from ALICE.</string>
+    <string name="err_bad_url">The address must look like https://example.com.</string>
+    <string name="err_sign_in_first">Sign in on this phone first, then scan the other device\'s code.</string>
 </resources>

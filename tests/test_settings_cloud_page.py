@@ -224,3 +224,93 @@ def test_someone_elses_ask_to_empty_the_account_can_be_stopped_and_an_unreachabl
         eq(sent("reset_stop").length, 1);
         """,
     )
+
+
+# --------------------------------------------------------------------------------------- the rest of the window (cloud.js)
+CLOUD_JS = """
+const li = new Node_("li"), a = new Node_("a"), icon = new Node_("span"), name = new Node_("span"), dot = new Node_("span");
+const rail = new Node_("ul"), plus = new Node_("button"), side = new Node_("div"), wrap = new Node_("div"), composer = new Node_("div");
+rail.id = "rail"; plus.id = "newChat"; composer.id = "composer"; dot.id = "projDot"; dot.dataset.part = "new-dot";
+a.dataset.sec = "projects"; icon.dataset.cds = "Icon"; name.dataset.i18n = ""; name.textContent = "Create";
+const own = icon.cloneNode(); plus.append(own);
+a.append(icon, name, dot); li.append(a); rail.append(li); side.append(rail, plus); wrap.append(composer); body.append(side, wrap);
+const plain = Node_.prototype.removeAttribute;
+Node_.prototype.removeAttribute = function (k) { if (k.startsWith("data-")) delete this.dataset[k.slice(5).replace(/-(\\w)/g, (x, c) => c.toUpperCase())]; plain.call(this, k); };
+const find = (q) => (q === "#rail [data-sec=projects]" ? rail.querySelector("[data-sec=projects]") : body.querySelector(q));
+Object.assign(ctx, {
+  $: (q) => ({ "#overlay": overlay, "#dialog": dialog })[q] || find(q), window: ctx, app: new Node_("div"), input: new Node_("textarea"),
+  setCdsIcon: (n, i) => { n.dataset.icon = i; }, S: { sessions: [], pcSessions: [], status: {} }, drawSessions() {}, markSection() {}, closeProject() {},
+  leaveChat() {}, renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
+  EventSource: class { close() {} }, sessionStorage: { getItem: () => null, removeItem() {} },
+});
+const shown = [];
+ctx.showSettings = async (tab) => { shown.push(tab); };
+delete ctx.newCloudChat; delete ctx.refreshCloudSessions;
+run(read("cloud.js"), "cloud.js");
+await flush();
+"""
+
+
+def cloud(answers: dict, script: str) -> None:
+    run(answers, CLOUD_JS + script)
+
+
+@node
+def test_the_cloud_is_in_the_sidebar_and_its_button_leads_in_without_an_account():
+    cloud(
+        {"/api/cloud/status": {"ok": True, "signed_in": False, "state": ""}},
+        """
+        const row = body.querySelector("#cloudRow");
+        eq(rail.children.length, 2);
+        has(row.textContent, "Cloud", "sign in");
+        hasNot(row.textContent, "Create");
+        if (row.querySelector("#projDot") || row.dataset.sec) throw new Error("the row is still the projects row");
+        eq(rail.children[0].textContent, "Create");
+        row.click();
+        const button = body.querySelector("#newCloudChat");
+        eq(side.children.indexOf(button) + 1, side.children.indexOf(plus));
+        button.click();
+        await flush();
+        eq(shown, ["account", "account"]);
+        eq(calls.filter((c) => c[0] === "/api/cloud/new").length, 0);
+        """,
+    )
+
+
+@node
+def test_a_cloud_chat_says_where_it_runs_and_that_it_has_no_model():
+    state = {"ok": True, "sid": "20260101-000000-aaaa", "session": "20260101-000000-aaaa"}
+    cloud(
+        {
+            "/api/cloud/status": {"ok": True, "signed_in": True, "state": "approved"},
+            "/api/cloud/sessions": [],
+            "/api/cloud/new": [state | {"model_ready": False}, state | {"model_ready": True}],
+        },
+        """
+        answers["/api/cloud/sessions"] = () => [];
+        await ctx.newCloudChat();
+        await flush();
+        eq(body.querySelector("#cloudRow").querySelector(".d-cloud-state").textContent, "");
+        const line = body.querySelector("#cloudLine");
+        eq(wrap.children.indexOf(line) + 1, wrap.children.indexOf(composer));
+        has(line.textContent, "no model yet", "Choose one");
+        line.querySelector("button").click();
+        eq(shown, ["account"]);
+        await ctx.newCloudChat();
+        has(body.querySelector("#cloudLine").textContent, "goes on with your PC off");
+        hasNot(body.querySelector("#cloudLine").textContent, "Choose one");
+        ctx.leaveCloud();
+        eq(body.querySelector("#cloudLine"), null);
+        """,
+    )
+
+
+@node
+def test_a_waiting_pc_is_said_in_the_sidebar():
+    cloud(
+        {"/api/cloud/status": {"ok": True, "signed_in": False, "state": "pending"}},
+        """
+        await ctx.refreshCloudSessions(true);
+        has(body.querySelector("#cloudRow").textContent, "waiting");
+        """,
+    )
