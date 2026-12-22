@@ -70,6 +70,11 @@ class Audio:
     def silence(cls, seconds: float, rate: int = 24000) -> "Audio":
         return cls(b"\x00\x00" * int(seconds * rate), rate)
 
+    def frames(self, samples: int = 480) -> list[bytes]:
+        """In pieces of 30 ms at 16 kHz, as the microphone gives them; the last one is filled up with silence."""
+        n = samples * 2
+        return [self.pcm[i:i + n].ljust(n, b"\0") for i in range(0, len(self.pcm), n)]
+
     def __add__(self, other: "Audio") -> "Audio":
         if other.rate != self.rate:
             other = other.resample(self.rate)
@@ -264,6 +269,7 @@ class Microphone:
 
     TARGET_PEAK = 0.35  # automatic gain: the speech peak level is brought up to about this value
     MAX_GAIN = 16.0
+    LOUDEST = 0.9  # no gain takes a sample above this
     # Device buffer (sec). The default "low" is 0.06 sec: when the listening loop stalled longer than that (the game
     # hogging the CPU), audio was silently lost without an error. The "Ali" in "Alice naber" (what's up) went missing
     # and only "Ne hayır?" was left (Oct 30, measured: a 0.4 sec stall lost ~0.3 sec of audio). At 0.5 sec nothing
@@ -344,6 +350,9 @@ class Microphone:
         if self._peak > 0.003:
             want = min(self.MAX_GAIN, max(1.0, self.TARGET_PEAK / self._peak))
             self.gain += (want - self.gain) * 0.05
+        if peak * self.gain > self.LOUDEST:
+            # After a quiet spell the gain is at its highest, and it came down over 0.6 s: "Hey Alice" was cut square.
+            self.gain = max(1.0, self.LOUDEST / peak)
         if self.gain <= 1.01:
             return data
         g = self.gain

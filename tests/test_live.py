@@ -11,7 +11,7 @@ import pytest
 
 from alice.i18n import spoken
 from alice.tools.base import ToolResult
-from alice.voice.live import LiveSession, declarations, sanitize_schema
+from alice.voice.live import LiveSession, NoAnswer, declarations, sanitize_schema
 
 
 @pytest.fixture(autouse=True)
@@ -146,7 +146,8 @@ def test_prefetch_reuses_connection_and_discard_closes(monkeypatch):
     s.discard()
     assert _wait(lambda: len(opened) == 1 and opened[0].closed)
     s.prefetch()
-    s.converse("", queue.Queue(), threading.Event(), first_audio=b"\0\0" * 1600)
+    with pytest.raises(NoAnswer):  # this socket never answers
+        s.converse("", queue.Queue(), threading.Event(), first_audio=b"\0\0" * 1600)
     assert len(opened) == 2  # converse reused the connection opened earlier
     audio = [m for m in opened[1].sent if "realtimeInput" in m]
     assert len(audio) == 2  # sentence + silence after it
@@ -228,7 +229,8 @@ def test_live_first_turn_falls_back_to_audio_without_text(monkeypatch):
     cfg = SimpleNamespace(data={"voice": {"live_idle": 0.3, "live_models": ["m1"]}})
     s = LiveSession(cfg, agent, connect=lambda url, **k: ws, out_factory=FakeOut)
     s.names = lambda: []
-    s.converse("", queue.Queue(), threading.Event(), first_audio=b"\0\0" * 1600, hint=lambda: None)
+    with pytest.raises(NoAnswer):  # this socket never answers
+        s.converse("", queue.Queue(), threading.Event(), first_audio=b"\0\0" * 1600, hint=lambda: None)
     assert len([m for m in ws.sent if "realtimeInput" in m]) == 2
     assert not [m for m in ws.sent if "clientContent" in m]
 

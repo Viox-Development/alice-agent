@@ -363,7 +363,11 @@ def _start_voice(cfg, core):
     import threading
     import time
 
+    from types import SimpleNamespace
+
+    from alice.core.notify import Notification
     from alice.voice.assistant import VoiceAssistant, build_voice_agent, live_text_options, make_live, voice_log
+    from alice.voice.errors import describe
     from alice.voice.one_model import with_one_model
     from alice.voice.social import SocialWatch
     from alice.voice.speaker_id import SpeakerGate
@@ -380,7 +384,24 @@ def _start_voice(cfg, core):
         stt.wake_gate.warm_up(log=voice_log)
         _raise_priority(v, voice_log)
     threading.Thread(target=known_names, args=(cfg,), daemon=True, name="alice-vocab").start()
-    agent, speaker, _ctx = build_voice_agent(cfg)
+
+    def trouble(text: str) -> None:
+        """What went wrong with "Hey Alice". Nobody saw it: the core gave the voice module nowhere to say it."""
+        voice_log(f"told the user: {text}")
+        core.notifier.send(Notification(title="Hey Alice", body=text, severity="warn", topic="voice", spoken=False))
+
+    def info(text: str, level: str = "") -> None:
+        voice_log(text)
+        if level == "live":  # why the live model can't go on (balance, limit)
+            trouble(text)
+
+    agent, speaker, _ctx = build_voice_agent(cfg, inner_ui=SimpleNamespace(info=info))
+
+    def no_sound(text: str) -> None:
+        voice_log(text)
+        trouble(_("ALICE's voice can't be heard: {reason}", reason=describe(text)))
+
+    speaker.on_error = no_sound
 
     def gpu_hook(pol) -> None:
         gpu_ok = pol.local_gpu is not False
@@ -461,7 +482,7 @@ def _start_voice(cfg, core):
                         live=with_one_model(cfg, agent, make_live(cfg, agent), voice_log),
                         end_silence=float(v.get("end_silence", 0.5)), **live_text_options(v),
                         speaker_gate=gate, social=SocialWatch(cfg, log=voice_log).reason,
-                        social_ptt=v.get("social_mode", "wake") == "ptt")
+                        social_ptt=v.get("social_mode", "wake") == "ptt", on_trouble=trouble)
     # Raw audio stays on disk only with [safety] debug_trace = true, or when these keys are turned on by hand (#1380).
     from alice.safety.privacy import retain_raw_media
 

@@ -273,12 +273,15 @@ def test_auto_gain_raises_a_quiet_mic_and_leaves_loud_or_empty_frames(monkeypatc
         assert mic.read() != b"\x00\x01" * Microphone.FRAME  # read() goes through the gain
 
 
-def test_huge_gain_is_clipped_not_wrapped(monkeypatch):
+def test_a_huge_gain_comes_down_before_it_clips(monkeypatch):
     _fake_input_sd(monkeypatch, DEVICES, [MME])
     mic = Microphone(device=0)
     mic.gain, mic._peak = 16.0, 0.0
     out = array.array("h", mic._apply_gain(array.array("h", [10, 30000, -30000]).tobytes()))
-    assert out[1] == 32767 and out[2] == -32768
+    assert out[1] == 30000 and out[2] == -30000 and mic.gain == 1.0
+    mic.gain, mic._peak = 16.0, 0.0
+    first = array.array("h", mic._apply_gain(array.array("h", [0, 8000, -8000]).tobytes()))
+    assert 8000 < first[1] < 32767 * 0.95  # louder still, and not cut square
 
 
 # ------------------------------------------------------------------ device discovery
