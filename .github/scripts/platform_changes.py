@@ -9,7 +9,7 @@ the Windows and macOS parts only when it changes something that can behave diffe
 Pushes to main, the nightly run and a manual run always run them, and so does a PR labelled `full-ci`, so a break
 that slipped through here is caught on main within one merge.
 
-    python .github/scripts/platform_changes.py BASE_SHA HEAD_SHA   # prints "true" or "false"
+    python .github/scripts/platform_changes.py BASE HEAD   # prints "true" or "false"
 """
 
 from __future__ import annotations
@@ -26,7 +26,9 @@ PLATFORM_PATHS = (
     # the test run itself: a change here can break every Windows or macOS test
     ".github/workflows/ci.yml",
     ".github/actions/pytest/*",
+    ".github/actions/platform/*",
     ".github/scripts/platform_changes.py",
+    ".github/scripts/wait_for_jobs.py",
     "tests/conftest.py",
     "pyproject.toml",
     "uv.lock",

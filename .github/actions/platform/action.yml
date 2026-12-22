@@ -1,0 +1,27 @@
+name: Does this run need the Windows and macOS tests?
+description: >-
+  Always on main, the nightly run, a manual run and a PR labelled full-ci (from its next push: the label alone starts no
+  run); on any other PR only when it changes something that can behave differently on those OSes
+  (.github/scripts/platform_changes.py lists what counts). Needs a checkout with fetch-depth 2.
+outputs:
+  needed:
+    description: '"true" or "false"'
+    value: ${{ steps.decide.outputs.needed }}
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+      run: |
+        if [ "$EVENT" != pull_request ] || [ "$FULL" = true ]; then
+          needed=true
+        else
+          # A PR's checkout is its merge into the base branch: the first parent is the base, the difference is the PR.
+          needed="$(python .github/scripts/platform_changes.py HEAD^1 HEAD)"
+        fi
+        case "$needed" in true|false) ;; *) echo "::error::platform_changes.py said '$needed'"; exit 1 ;; esac
+        echo "needed=$needed" >> "$GITHUB_OUTPUT"
+        echo "Windows and macOS tests: $needed" >> "$GITHUB_STEP_SUMMARY"
