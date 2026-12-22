@@ -6,7 +6,8 @@ name: macOS app
 # on its first start it runs install.sh in Terminal (installer/macos/launch.sh), so the install is the same git
 # checkout the curl line makes, and it updates itself the same way.
 #
-# Rebuild for an existing release: run it by hand with its tag.
+# Rebuild for an existing release: run it by hand with its tag. When no Mac was free for a release, macos-again.yml starts
+# it again and opens an issue if the file is still missing (#1754).
 
 on:
   release:
