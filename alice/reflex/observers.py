@@ -99,6 +99,9 @@ def focused_control() -> str:
     if sys.platform != "win32":
         return ""
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto.uia_defines import IUIA
         from pywinauto.uia_element_info import UIAElementInfo
 

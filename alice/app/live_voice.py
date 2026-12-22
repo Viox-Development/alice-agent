@@ -138,6 +138,7 @@ class LiveVoice:
         s.rules = self.rules
         if open_mic:
             s.on_step = lambda step: self._heard(s, step)
+            s.on_answer = lambda step: self._answers(s, step)
             s.on_speech = self._at_work
         return s
 
@@ -215,6 +216,15 @@ class LiveVoice:
             if not ok:
                 self._not_begun(error)
             return
+        ok, error = self._begins(got, ear)
+        if not ok:
+            session.leave()
+            self._not_begun(error)
+
+    def _begins(self, got: Any, ear: Any) -> tuple[bool, str | None]:
+        """The turn of what the open microphone heard."""
+        from alice import session as sess
+
         # The files given with these words: the live model has seen them, the chat keeps them (for a hand-over, and later)
         given = ear.files if ear is not None else None
         more = {"files": given["files"], "images": given["sent"]} if given else {}
@@ -222,9 +232,28 @@ class LiveVoice:
                                     timing={"via": "one-model", "since_ms": got.times.get("ready_ms"), **got.times}, **more)
         if ok and given:
             self.took_files(ear)
+        return ok, error
+
+    def _answers(self, session: Any, step: Any) -> bool | None:
+        """The open microphone heard a question, and its answer has begun: the bar shows it from the first words on. False: it
+        is shown when it is whole, by `_heard`, which also says why when it can't be. None: another turn runs, not yet."""
+        from alice.commands import match_phrase
+
+        chat = self.state.live_chat()
+        if chat.busy:
+            return None
+        if match_phrase(step.heard.strip(), chat.ctx.cwd) is not None:
+            return False
+        got = session.begin_answer(step)
+        if got is None:
+            return False
+        ear = getattr(session, "ear", None) or self.ear
+        if ear is not None:
+            ear.answered()
+        ok, _error = self._begins(got, ear)
         if not ok:
-            session.leave()
-            self._not_begun(error)
+            session.drop_answer(step)
+        return ok
 
     def _not_begun(self, error: str | None) -> None:
         """The page knows nothing of a request that the open microphone made: it is told what became of it."""
@@ -508,6 +537,8 @@ class LiveVoice:
     def _keep(self, got: Any) -> str:
         if got.call is not None:
             step: dict[str, Any] = {"content": "", "tool_calls": list(got.calls) or [got.call]}
+        elif got.going:
+            step = {"content": "", "_going": True}
         elif got.text:
             step = {"content": got.text}
         else:
@@ -547,6 +578,9 @@ class LiveVoice:
             router.task_fallback = True
         with self._lock:
             pilot = self._pilots.pop(key, None)
+        if pilot is not None and step is not None and step.get("_going"):
+            chat.agent.first, chat.agent.pilot = None, pilot  # it has the rest of the answer
+            return
         chat.agent.first = first_step(chat, text, step, one=self.one_model()) if text else None
         if pilot is None:
             if chat.agent.first is None and self.one_model():

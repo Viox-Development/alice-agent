@@ -31,11 +31,12 @@ HOLD = 2.0  # s: how long a running step holds the pictures back; a longer one i
 class ScreenFeed:
     def __init__(self, send: Callable[[str], None], grab: Callable[[], str | None],
                  blocked: Callable[[], str] = lambda: "", log: Callable[[str], None] = lambda s: None,
-                 every: float = EVERY):
+                 every: float = EVERY, seen: Callable[[str], None] = lambda jpeg: None):
         self._send = send  # one JPEG, base64
         self._grab = grab
         self._blocked = blocked
         self._log = log
+        self._seen = seen  # told of each that went out (alice/tools/stale.py)
         self.every = every
         self.sent = self.same = 0
         self._cache = TileCache()  # the last picture that was sent
@@ -119,6 +120,7 @@ class ScreenFeed:
             except Exception:  # noqa: BLE001 - the connection is gone; whoever reads it says so
                 self._stop.set()
                 return False
+            self._seen(frame)
             self._cache = new
             self._last = self._sent_at = time.monotonic()
             self.sent += 1

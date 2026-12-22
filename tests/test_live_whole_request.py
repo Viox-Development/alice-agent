@@ -92,7 +92,8 @@ def test_a_no_on_top_of_steps_that_worked_is_looked_at_once_more(app, monkeypatc
 
 
 @pytest.mark.parametrize("text, yes", [("Yapamadım, olmadı.", True), ("Açamıyorum, düğme kapalı.", True), ("I couldn't save it.", True), ("It didn't work.", True),
-                                       ("Tam anlayamadım, hangisi?", False), ("Seni duyamadım.", False), ("Öyle bir düğme bulamadım.", False), ("Kaydettim.", False),
+                                       ("Tam anlayamadım, hangisi?", False), ("Seni duyamadım.", False), ("Öyle bir düğme bulamadım.", False), ("Kaydettim.", False), ("Bastım ama olmadı: yer kalmadı.", False),
+                                       ("Dosyayı kaydedemedim, çünkü diskte yer yok.", False),
                                        ("Seçtim, artık mavi.", False)])
 def test_what_says_that_it_did_not_work(text, yes):
     assert deeds.says_it_did_not(text) is yes

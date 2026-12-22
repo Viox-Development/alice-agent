@@ -40,6 +40,9 @@ def read(title: str, app: str = "", handle: int = 0, budget: float = BUDGET) -> 
 def _windows(title: str, handle: int, budget: float) -> str:
     import ctypes
 
+    from alice import uia
+
+    uia.ready()
     from pywinauto import Desktop
 
     deadline = time.monotonic() + budget
