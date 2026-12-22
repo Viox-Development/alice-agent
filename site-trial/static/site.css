@@ -190,7 +190,7 @@ footer p { margin-top: 34px; font-size: 14px; color: var(--text-2); }
   .btns .btn { flex: 1 1 auto; justify-content: center; }
   /* a picture of the whole desktop window would be unreadable this small: the part that matters fills the frame */
   .focus .pic { aspect-ratio: 5 / 6; } .focus .pic img { width: 290%; margin-left: -65%; }
-  .prism .pic { aspect-ratio: 8 / 7; } .prism .pic img { width: 142%; margin-left: -34.5%; }
+  .prism .pic { aspect-ratio: 8 / 7; } .prism .pic img { width: 138%; margin-left: -34.5%; }
   .cmd { display: block; padding: 0 8px 8px; } .cmd pre { padding: 15px 9px 10px; white-space: pre-wrap; overflow-wrap: anywhere; } .copy { display: block; margin-left: auto; }
 }
 @media (prefers-reduced-motion: no-preference) { .btn, .copy { transition: background-color .15s, opacity .15s; } }

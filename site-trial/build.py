@@ -203,8 +203,8 @@ def home() -> tuple[str, str, str]:
         parts += f"""<section class="band plain"><div class="wrap"><div class="two"><h2 class="serif">{L("Models", "Modeller")}</h2>
 <div><p class="lead">{L("The language models published under the ALICE name.", "ALICE adıyla yayınlanan dil modelleri.")}</p></div></div>{model_rows()}</div></section>"""
     body = f"""<section class="wrap name"><h1 aria-label="ALICE, Artificial Logic and Intelligence Computation Engine">{lines}</h1>
-<div class="say"><p>{L("ALICE is a project for an assistant that does the work on your computer, not only talks about it. The app you can use today is called ALICE Lumière.",
- "ALICE, bilgisayardaki işi yalnız anlatan değil, yapan bir yardımcı projesi. Bugün kullanabileceğin uygulamanın adı ALICE Lumière.")}</p>
+<div class="say"><p>{L("ALICE is a project for an assistant that does jobs on your computer for you. The app you can use today is called ALICE Lumière.",
+ "ALICE, bilgisayarında senin için iş yapan bir yardımcı projesi. Bugün kullanabileceğin uygulamanın adı ALICE Lumière.")}</p>
 <p>{L(f'It is open source and free. <a href="{GH}">The code is on GitHub</a>.', f'Açık kaynak ve ücretsiz. <a href="{GH}">Kodu GitHub\'da</a>.')}</p></div></section>{parts}"""
     return ("ALICE", L("ALICE stands for Artificial Logic and Intelligence Computation Engine. Its app, ALICE Lumière, is an AI agent that uses your computer for you.",
                        "ALICE'in açılımı Artificial Logic and Intelligence Computation Engine. Uygulaması ALICE Lumière, bilgisayarını senin yerine kullanan bir yapay zekâ ajanı."), body)
@@ -222,24 +222,24 @@ def lumiere() -> tuple[str, str, str]:
         (L("test_dates.py fails, can you fix it?", "test_dates.py kırılıyor, düzeltir misin?"),
          L("Code", "Kod"), L("She edits files, runs commands and tests, and opens pull requests. Bigger jobs run as a project with several agents.", "Dosyaları düzenler, komut ve test çalıştırır, pull request açar. Büyük işler birkaç ajanlı bir proje olarak yürür.")),
         (L("Tell me if the GPU stays above 80°C", "GPU 80 derecenin üstünde kalırsa söyle"),
-         L("While you do something else", "Sen başka işteyken"), L("Watches, rules and jobs at a set time keep running in the background, like \u201cevery Sunday night back up D:\\Unity\u201d.", "Takipler, kurallar ve saatli işler arka planda sürer: \u201cher pazar gecesi D:\\Unity'yi yedekle\u201d gibi.")),
+         L("While you do something else", "Sen başka işteyken"), L("Watches, rules and jobs at a set time keep running in the background, like \u201cevery Sunday night back up D:\\Unity\u201d.", "Takipler, kurallar ve zamanlanmış görevler arka planda sürer: \u201cher pazar gecesi D:\\Unity'yi yedekle\u201d gibi.")),
         (L("Read me the cold start checklist", "Soğuk çalıştırma listesini oku"),
-         L("Flying", "Uçuş"), L("In DCS and War Thunder she gives spoken warnings, reads checklists and goes through the flight with you afterwards. Windows only.", "DCS ve War Thunder'da sesli uyarı verir, kontrol listesi okur, uçuştan sonra seninle değerlendirir. Yalnız Windows'ta.")),
+         L("Flying", "Uçuş"), L("In DCS and War Thunder she gives spoken warnings and goes through the flight with you afterwards. In DCS she also reads checklists. Windows only.", "DCS ve War Thunder'da sesli uyarı verir, uçuştan sonra seninle değerlendirir. DCS'te kontrol listesi de okur. Yalnız Windows'ta.")),
     ]
     rows = "".join(f'<li><q>{e(q)}</q><div><h3>{t}</h3><p>{e(d)}</p></div></li>' for q, t, d in asks)
-    modes = [("drive", "blue", L("Drive", "Sür"), L("She clicks, types and draws. On Windows she has a mouse and keyboard of her own, so you can go on in another window.", "Tıklar, yazar, çizer. Windows'ta kendi faresi ve klavyesi var, sen başka pencerede çalışmaya devam edersin.")),
+    modes = [("drive", "blue", L("Drive", "Sür"), L("She clicks, types and draws. On Windows she has a mouse and keyboard of her own, so you can go on in another window. For a few steps she borrows yours.", "Tıklar, yazar, çizer. Windows'ta kendi faresi ve klavyesi var, sen başka pencerede çalışmaya devam edersin. Bazı adımlarda kısa süre seninkini kullanır.")),
              ("guide", "aqua", L("Guide", "Rehber"), L("She only shows you where to click and never clicks herself.", "Yalnız nereye tıklayacağını gösterir, kendisi tıklamaz.")),
              ("preview", "yellow", L("Preview mode", "Önizleme"), L("She lists the steps first. Nothing happens until you press Run live.", "Önce adımları listeler. Sen \u201cGerçekten yap\u201d demeden bir şey olmaz.")),
-             ("background", "violet", L("Background", "Arka plan"), L("She works in a program without taking your mouse or your window.", "Fareni ve pencereni almadan bir programda çalışır."))]
+             ("background", "violet", L("Background", "Arka plan"), L("She works in a program without taking your mouse or your window. You turn it on in the settings first.", "Fareni ve pencereni almadan bir programda çalışır. Önce ayarlardan açılır."))]
     moderows = "".join(f'<li data-tint="{c}"><span class="tile">{icon(i)}</span><h3>{t}</h3><p>{d}</p></li>' for i, c, t, d in modes)
-    keep = [(L("She asks first", "Önce sorar"), L("Before dangerous commands, and always before a message goes to another person. You can make her ask about everything, or let her only read.",
-                                                 "Tehlikeli komutlardan önce sorar, başka birine mesaj gitmeden önce her zaman sorar. İstersen her şeyi sorsun, istersen yalnız okusun.")),
-            (L("You can stop her", "Durdurabilirsin"), L("Press Esc twice and she stops, whatever she is doing. Use the window she works in and she lets go of it.",
-                                                      "İki kez Esc'e bas, ne yapıyorsa durur. Çalıştığı pencereyi sen kullanınca bırakır.")),
+    keep = [(L("She asks first", "Önce sorar"), L("Before dangerous commands and before a message goes to another person, unless you give her full access. You can also make her ask about everything, or let her only read.",
+                                                 "Tehlikeli komutlardan ve başka birine mesaj göndermeden önce sorar, tam erişim verirsen sormaz. İstersen her şeyi sorsun, istersen yalnız okusun.")),
+            (L("You can stop her", "Durdurabilirsin"), L("Press Esc twice and everything she does on the screen stops. Use the window she works in and she lets go of it, then goes on when you are done.",
+                                                      "İki kez Esc'e bas, ekranda yaptığı her şey durur. Çalıştığı pencereyi sen kullanınca bırakır, işin bitince devam eder.")),
             (L("What she reads is not an order", "Okuduğu şey emir değil"), L("Text on a web page or in a mail is text to her. She doesn't follow instructions in it.",
                                                                             "Bir web sayfasında ya da mailde yazan şey onun için yalnız yazıdır, içindeki talimata uymaz.")),
-            (L("Your files stay with you", "Dosyaların sende kalır"), L("Chats, memory and keys are files on your own computer. What you ask, and the screen while she works on it, goes to the model service you chose.",
-                                                                     "Sohbetler, hafıza ve anahtarlar kendi bilgisayarında duran dosyalar. Sorduğun şey ve üzerinde çalışırken ekranın, seçtiğin model servisine gider."))]
+            (L("Your files stay with you", "Dosyaların sende kalır"), L("Unless you use ALICE in the cloud, chats, memory and keys are files on your own computer. What you ask, and the screen while she works on it, goes to the model service you chose.",
+                                                                     "ALICE'i bulutta kullanmıyorsan sohbetler, hafıza ve anahtarlar kendi bilgisayarındaki dosyalardır. Sorduğun şey ve üzerinde çalışırken ekranın, seçtiğin model servisine gider."))]
     keeps = "".join(f"<div><h3>{t}</h3><p>{d}</p></div>" for t, d in keep)
     body = f"""<section class="wrap hero"><div><h1 class="serif">ALICE Lumière</h1>
 <p class="lead">{L("ALICE Lumière is an AI agent that uses your computer for you. You ask by typing or talking, and she opens the programs, clicks, types and works with your files.",
@@ -256,7 +256,7 @@ def lumiere() -> tuple[str, str, str]:
 {shot("focus", 2000, 1250, L("Focus: jobs waiting for you, jobs in progress and a finished one opened", "Odak: seni bekleyen, süren ve bitmiş işler"), L("The jobs in this picture are examples.", "Resimdeki işler örnektir."))}</div></section>
 
 <section class="band plain"><div class="wrap"><div class="two"><h2 class="serif">{L("Prism", "Prizma")}</h2>
-<p class="lead">{L("Documents, web pages, spreadsheets, presentations, charts and designs. You say what you need, and the files she made stay below, newest first.", "Belge, web sayfası, tablo, sunum, grafik ve tasarım. Ne istediğini söylersin, hazırladığı dosyalar altta en yeniden eskiye durur.")}</p></div>
+<p class="lead">{L("Documents, web pages, spreadsheets, presentations, charts and designs. You say what you need, and the files she made stay below, newest first.", "Belge, web sayfası, tablo, sunum, grafik ve tasarım. Ne istediğini söylersin, hazırladığı dosyalar altta, en yenisi başta sıralanır.")}</p></div>
 {shot("prism", 2000, 1250, L("Prism: a box to say what ALICE should make, six kinds to start from and the latest files", "Prizma: ALICE'in ne yapacağını yazdığın kutu, altı tür ve son dosyalar"), L("The files in this picture are examples.", "Resimdeki dosyalar örnektir."))}</div></section>
 
 <section class="band"><div class="wrap phone"><div><h2 class="serif">{L("On your phone", "Telefonunda")}</h2>
@@ -270,12 +270,12 @@ def lumiere() -> tuple[str, str, str]:
 <figcaption>{L("Guide mode in Windows' settings. ALICE drew the pointer and the note; the sentence is an example.", "Windows ayarlarında Rehber modu. İmleci ve notu ALICE çizdi, cümle örnektir.")}</figcaption></figure></section>
 
 <section class="band"><div class="wrap"><div class="two"><h2 class="serif">{L("You stay in charge", "Kontrol sende")}</h2>
-{shot("confirm", 1248, 206, L("ALICE is about to send a mail and waits: Cancel or Confirm, with a countdown from 10", "ALICE bir mail göndermek üzere ve bekliyor: Vazgeç ya da Onayla, 10'dan geri sayım"), L("Before she sends, deletes or pays, she waits ten seconds. If you do nothing, nothing happens.", "Göndermeden, silmeden ya da ödemeden önce on saniye bekler. Hiçbir şeye basmazsan bir şey olmaz."), "ask")}</div>
+{shot("confirm", 1248, 206, L("ALICE is about to send a mail and waits: Cancel or Confirm, with a countdown from 10", "ALICE bir mail göndermek üzere ve bekliyor: Vazgeç ya da Onayla, 10'dan geri sayım"), L("Before she presses Send, Delete or Pay on your screen, she waits ten seconds for your Confirm. If you don't answer, she doesn't do it.", "Ekranında Gönder, Sil ya da Öde'ye basmadan önce on saniye onayını bekler. Cevap vermezsen yapmaz."), "ask")}</div>
 <div class="grid4">{keeps}</div></div></section>
 
-<section class="wrap"><div class="two"><h2 class="serif">{L("What she needs from you", "Senden ne ister")}</h2><div class="text">
-<p>{L("A model to think with. ALICE brings none of her own, so you connect at least one of these on the first start:", "Düşünmesi için bir model. ALICE'in içinde model gelmez, ilk açılışta bunlardan en az birini bağlarsın:")}</p>
-<ul><li>{L("a subscription you already have: Claude, ChatGPT or Google Antigravity", "zaten olan bir aboneliğin: Claude, ChatGPT ya da Google Antigravity")}</li>
+<section class="wrap"><div class="two"><h2 class="serif">{L("What she needs from you", "Neye ihtiyacı var")}</h2><div class="text">
+<p>{L("A model to think with. ALICE brings none of her own, so you connect at least one of these:", "Düşünmesi için bir model. ALICE modelsiz gelir, bunlardan en az birini bağlarsın:")}</p>
+<ul><li>{L("a subscription you already have: Claude, ChatGPT or Google Antigravity", "kullandığın bir abonelik: Claude, ChatGPT ya da Google Antigravity")}</li>
 <li>{L("a free API key, for example from Google Gemini or Groq", "ücretsiz bir API anahtarı, örneğin Google Gemini ya da Groq'tan")}</li>
 <li>{L("a model on your own computer, through Ollama or LM Studio", "kendi bilgisayarındaki bir model, Ollama ya da LM Studio ile")}</li></ul>
 <p>{L("When one is out of quota, the next one takes over. She also connects to Gmail, Google Calendar and Drive, GitHub, Spotify, Steam and Discord if you want her to.", "Birinin kotası biterse sıradaki devralır. İstersen Gmail, Google Takvim ve Drive, GitHub, Spotify, Steam ve Discord'a da bağlanır.")}</p>
@@ -310,12 +310,12 @@ def download() -> tuple[str, str, str]:
     if apk:
         parts += part("android", "Android", get(apk), f"""<ol><li>{L("Install ALICE on your computer first. The phone app works with her.", "Önce bilgisayarına ALICE'i kur. Telefon uygulaması onunla çalışır.")}</li>
 <li>{L("Open the file on the phone. It isn't from the Play Store, so Android asks once whether your browser may install apps. Allow it.", "Dosyayı telefonda aç. Play Store'dan gelmediği için Android bir kez, tarayıcının uygulama kurmasına izin verilsin mi diye sorar. İzin ver.")}</li>
-<li>{L("On the computer open Settings, Connections, and turn on ALICE on your phone. Scan the code it shows. Both must be on the same Wi-Fi.", "Bilgisayarda Ayarlar, Bağlantılar'dan Telefondan ALICE'i aç, çıkan kodu telefonla okut. İkisi aynı Wi-Fi'da olmalı.")}</li></ol>
+<li>{L("On the computer open Settings, Connections, Cloud and phone, and turn on <b>ALICE on your phone</b>. In the app press <b>Scan the square on my computer</b>. Both must be on the same Wi-Fi.", "Bilgisayarda Ayarlar, Bağlantılar, Bulut ve telefon'da <b>Telefondan ALICE</b>'i aç. Uygulamada <b>Bilgisayarımdaki kareyi okut</b>'a bas. İkisi aynı Wi-Fi'da olmalı.")}</li></ol>
 <p class="small">{L("Android 8 or newer. There is no iPhone app.", "Android 8 ya da üstü. iPhone uygulaması yok.")}</p>""")
     linux = f"""<p>{L("You need Python 3.11 or newer and Git. Run this in a terminal:", "Python 3.11 ya da üstü ve Git gerekir. Terminalde şunu çalıştır:")}</p>{cmd(line)}
-<p>{L("If a system package is missing, it prints the command that installs it and stops.", "Eksik bir sistem paketi varsa onu kuran komutu yazıp durur.")}</p>"""
+<p>{L("If a system package is missing, it prints the command that installs it and stops. Run that, then the line above again. Afterwards open ALICE from the menu or with <code>alice app</code>.", "Eksik bir sistem paketi varsa onu kuran komutu yazıp durur. O komutu, sonra yukarıdaki satırı yeniden çalıştır. Bitince ALICE'i menüden ya da <code>alice app</code> ile aç.")}</p>"""
     if img:
-        linux += f"<p>{L('Without a terminal: make the AppImage executable and open it. It downloads and installs ALICE once, then you open her from the menu.', 'Terminalsiz: AppImage dosyasını çalıştırılabilir yap ve aç. ALICE&#39;i bir kez indirip kurar, sonra menüden açarsın.')}</p>"
+        linux += f"<p>{L('Without typing commands: make the AppImage executable and open it. It downloads and installs ALICE once, then you open her from the menu. It needs Python and Git too.', 'Komut yazmadan: AppImage dosyasını çalıştırılabilir yap ve aç. ALICE&#39;i bir kez indirip kurar, sonra menüden açarsın. Python ve Git yine gerekir.')}</p>"
     linux += f'<p class="small">{L("ALICE Live and global shortcuts need an X11 session; Wayland doesn&#39;t allow them.", "ALICE Live ve genel kısayollar X11 oturumu ister, Wayland izin vermiyor.")}</p>'
     parts += part("linux", "Linux", get(img), linux)
     mac = f"""<p>{L("Install Python 3.11 or newer and Git first, for example with <code>brew install python git</code>. Then run this in a terminal and start her with <code>alice app</code>:",
@@ -333,7 +333,7 @@ def download() -> tuple[str, str, str]:
 <div class="wrap oses">{parts}</div>
 <section class="band"><div class="wrap"><div class="two"><h2 class="serif">{L("Before you start", "Başlamadan önce")}</h2><div class="text">
 <p>{L("ALICE needs a model to think with: a Claude, ChatGPT or Google Antigravity subscription you already have, a free API key, or a model on your own computer. Without one she opens but can't answer.",
-      "ALICE'in düşünmek için bir modele ihtiyacı var: zaten olan bir Claude, ChatGPT ya da Google Antigravity aboneliğin, ücretsiz bir API anahtarı ya da kendi bilgisayarındaki bir model. Hiçbiri yoksa açılır ama cevap veremez.")}</p>
+      "ALICE'in düşünmek için bir modele ihtiyacı var: kullandığın bir Claude, ChatGPT ya da Google Antigravity aboneliği, ücretsiz bir API anahtarı ya da kendi bilgisayarındaki bir model. Hiçbiri yoksa açılır ama cevap veremez.")}</p>
 <p>{L(f'The setup shows where to get a free key. The guide has the details: <a href="{guide("keys")}">connect a model</a>, <a href="{guide("platforms")}">what works on which system</a>, <a href="{guide("troubleshooting")}">when something doesn&#39;t work</a>.',
       f'Ücretsiz anahtarı nereden alacağını kurulum gösterir. Ayrıntısı rehberde: <a href="{guide("keys")}">model bağlamak</a>, <a href="{guide("platforms")}">hangi sistemde ne çalışır</a>, <a href="{guide("troubleshooting")}">bir şey çalışmazsa</a>.')}</p>
 <p>{L("She updates herself when a new version is out.", "Yeni sürüm çıkınca kendini günceller.")}</p></div></div></div></section>

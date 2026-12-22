@@ -52,5 +52,8 @@ jobs:
           (cd /tmp/site && python -m http.server 8123 >/dev/null 2>&1 &)
           sleep 2
           cd /tmp/s && node pages.mjs http://127.0.0.1:8123/ /tmp/pages
+          python "$GITHUB_WORKSPACE/site-trial/build.py" /tmp/one --draft --one
+          (cd /tmp/one && python -m http.server 8124 >/dev/null 2>&1 &)
+          sleep 1; node one.mjs http://127.0.0.1:8124/ /tmp/pages
       - if: always()
         run: python scripts/ui_shots_log.py /tmp/pages
