@@ -5,6 +5,8 @@ and heard "nothing changed"; it clicked "Önceki video" for "sonraki" and heard 
 from __future__ import annotations
 
 import json
+import queue
+import threading
 import time
 from types import SimpleNamespace as NS
 
@@ -14,8 +16,7 @@ from PIL import Image, ImageDraw
 from alice.agent import CLICK_DONE
 from alice.reflex.close_up import Region
 from alice.tools import browser, computer, desktop, hands, named, pointed
-from alice.tools.base import ToolError
-from alice.tools.extras import Media
+from alice.tools.base import ToolResult
 from alice.voice import deeds
 from tests.test_hands import desk  # noqa: F401
 from tests.test_one_model import app, calls, connect_bar, heard, here, idle, reflexes, says, talk  # noqa: F401
@@ -104,27 +105,51 @@ def test_what_hands_says_is_no_failure_unless_it_is_one(desk, monkeypatch):
 
 
 # ------------------------------------------------------------------ the right thing, or none
-def test_the_opposite_is_not_clicked(screen):
-    screen.things = [("Önceki video", "Button", (-520, 230, -480, 270))]
-    with pytest.raises(ToolError, match="opposite"):
-        screen.reflex(goal="Sonraki Shorts videosuna geç", at=[500, 500])
-    assert not screen.clicks()
-
-
-def test_the_one_named_beside_its_opposite_is(screen, monkeypatch):
+def test_the_neighbour_whose_name_fits_better_is_the_one(screen, monkeypatch):
+    """Two arrows side by side, and the point on the wrong one. No word is special: the names are compared."""
     screen.things = [("Önceki video", "Button", (-520, 230, -480, 270)), ("Sonraki video", "Button", (-470, 230, -430, 270))]
-    monkeypatch.setattr(named, "beside", lambda want, x, y, scr, reach, only=False: named.Thing("Sonraki video", (-470, 230, -430, 270)))
+    asked = []
+    monkeypatch.setattr(named, "having", lambda words, x, y, scr, reach: asked.append(words) or [named.Thing(n, r) for n, _k, r in screen.things])
     screen.reflex(goal="Sonraki Shorts videosuna geç", at=[500, 500])
-    assert screen.clicks() == [(-450, 250)]
+    assert screen.clicks() == [(-450, 250)] and "Sonraki" in asked[0], "asked as it is written, with its Turkish letters"
 
 
-@pytest.mark.parametrize("goal, there, no", [
-    ("sonraki videoya geç", "Previous (SHIFT+p)", True), ("Kabul et düğmesine bas", "Reddet", True), ("save the file", "Don't save", True),
-    ("begen", "Bu videoyu beğenmedim", True), ("Like the video", "Dislike this video", True),
-    ("sonraki videoya geç", "Sonraki video", False), ("Kaydet", "Farklı kaydet", False), ("siyahı seç", "Black", False),
-    ("önceki sayfaya dön", "Geri", False), ("Kaydet", "Kaydet ve ileri", False)])
-def test_what_is_an_opposite(goal, there, no):
-    assert bool(pointed.opposite(goal, there)) is no
+@pytest.mark.parametrize("goal, there, near, takes", [
+    ("sonraki videoya geç", "Önceki video", "Sonraki video", True), ("reject the cookies", "Accept all cookies", "Reject all cookies", True),
+    ("yakınlaştır", "Uzaklaştır", "Yakınlaştır", True), ("sayfa 3'e geç", "Sayfa 2", "Sayfa 13", False),
+    ("beğen", "Beğen", "Beğenmekten vazgeç", False), ("siyahı seç", "Black", "White", False), ("kaydet", "Kaydet", "Farklı kaydet", False)])
+def test_when_a_neighbour_fits_better(monkeypatch, goal, there, near, takes):
+    monkeypatch.setattr(named, "having", lambda *a: [named.Thing(there, (0, 0, 9, 9)), named.Thing(near, (10, 0, 19, 9))])
+    one = pointed.fitter(goal, (there, "Button", (0, 0, 9, 9)), 5, 5, (0, 0, 1000, 500))
+    assert (one is not None and one.name == near) is takes
+
+
+def test_a_large_thing_is_no_neighbour(monkeypatch):
+    monkeypatch.setattr(named, "having", lambda *a: pytest.fail("not looked for"))
+    assert pointed.fitter("tuvalin ortasına imza at", ("Tuval", "Group", (0, 0, 900, 400)), 5, 5, (0, 0, 1000, 500)) is None
+
+
+def test_another_name_at_the_point_is_looked_at_before_the_click(screen, monkeypatch):
+    screen.things = [("Black", "Button", (-520, 230, -460, 260))]
+    monkeypatch.setattr("alice.reflex.close_up.capture", lambda part: Image.new("RGB", (part.width, part.height)))
+    first = screen.reflex(goal='"Siyah" rengini seç', at=[500, 500])
+    assert not screen.clicks() and "'Black' (Button)" in first and pointed.CLOSE in first and len(screen.ctx.state["close_looks"]) == 1
+    from alice.voice.one_model import left_a_picture
+    assert left_a_picture("reflex", first) and deeds.failed(first)
+    # It is the right thing in another language: the same call again, or with its own name, clicks it
+    text = screen.reflex(goal='"Siyah" rengini seç', at=[500, 500])
+    assert len(screen.clicks()) == 1 and "'Black' (Button)" in text
+    screen.reflex(goal='"Black" rengini seç', at=[500, 500])
+    assert len(screen.clicks()) == 2
+    assert "nothing was clicked" in screen.reflex(goal='"Silgi" aracına tıkla', at=[500, 500]), "another name for it is asked about again"
+
+
+def test_a_point_in_the_close_up(screen):
+    from alice.reflex import close_up
+
+    close_up.keep(screen.ctx, Region(-600, 200, 100, 50))
+    screen.reflex(goal="simgeye tıkla", at=[500, 500], picture="close_up")
+    assert screen.clicks() == [(-550, 225)]
 
 
 def test_a_name_that_is_only_once_in_the_window_is_found_from_afar(screen, monkeypatch):
@@ -133,7 +158,7 @@ def test_a_name_that_is_only_once_in_the_window_is_found_from_afar(screen, monke
     asked = []
     monkeypatch.setattr(named, "beside", lambda want, x, y, scr, reach, only=False: asked.append((want, only)) or named.Thing("Fırça", (-900, 100, -860, 140)))
     text = screen.reflex(goal='"Fırça" aracına tıkla', at=[500, 500])
-    assert screen.clicks() == [(-880, 120)] and "'Fırça' (Button)" in text and asked == [("Fırça", True)]
+    assert screen.clicks() == [(-880, 120)] and "'Fırça'" in text and asked == [("Fırça", True)]
 
 
 def test_scrolling_at_a_place_does_not_click_it(screen):
@@ -144,23 +169,93 @@ def test_scrolling_at_a_place_does_not_click_it(screen):
     assert not screen.clicks() and not screen.keys and len(does) == 2 and "scroll" in does[0][0], does
 
 
-def test_a_small_mark_at_the_place_is_no_proof_that_the_goal_is_reached(screen, monkeypatch):
+def test_a_small_mark_at_the_place_is_shown_from_near(screen, monkeypatch):
     screen.things = [("Kaydet", "Button", (-520, 230, -460, 260))]
     monkeypatch.setattr(pointed, "what_changed", lambda *a: hands.LITTLE)
+    monkeypatch.setattr("alice.reflex.close_up.capture", lambda part: Image.new("RGB", (part.width, part.height)))
     text = screen.reflex(goal='"Kaydet" düğmesine tıkla', at=[500, 500])
-    assert CLICK_DONE not in text and "changed" in text and not deeds.failed(text)
+    assert CLICK_DONE not in text and pointed.CLOSE in text and screen.ctx.state["close_looks"] and not deeds.failed(text)
 
 
-def test_one_request_is_not_done_twice(screen, monkeypatch):
-    keys = []
-    monkeypatch.setattr("alice.extras.nowplaying.control", lambda a: keys.append(a) or True)
-    monkeypatch.setattr("alice.extras.nowplaying.now", lambda: None)
-    monkeypatch.setattr("alice.extras.nowplaying.describe", lambda n: "x")
-    screen.reflex(goal="videoyu oynatmak için oynat düğmesine tıkla", at=[500, 500])
-    assert "not run" in Media().run(screen.ctx, action="play_pause").text and not keys
-    screen.ctx.state["played_at"] = time.monotonic() - 5
-    Media().run(screen.ctx, action="play_pause")
-    assert keys == ["play_pause"]
+# ------------------------------------------------------------------ what was expected
+@pytest.mark.parametrize("changed, bad", [(True, False), (None, False), (False, True), (hands.LITTLE, False)])
+def test_every_result_gives_the_expectation_back(screen, monkeypatch, changed, bad):
+    screen.things = [("Kaydet", "Button", (-520, 230, -460, 260))]
+    monkeypatch.setattr(pointed, "what_changed", lambda *a: changed)
+    monkeypatch.setattr(hands, "what_changed", lambda *a: changed)
+    monkeypatch.setattr(hands, "picture", lambda monitor: BLANK)
+    for text in (screen.reflex(goal='"Kaydet" düğmesine tıkla', at=[500, 500], expect="Dosya adı soran bir pencere"),
+                 screen.reflex(goal="enter'a bas", keys=["enter"], expect="Dosya adı soran bir pencere"),
+                 hands.Hands().run(screen.ctx, steps=[{"do": "key", "keys": "enter"}], expect="Dosya adı soran bir pencere").text):
+        assert 'You expected: "Dosya adı soran bir pencere"' in text and deeds.failed(text) is bad, text
+        assert CLICK_DONE not in text, "a click that opened something else is not done"
+
+
+def test_a_plain_click_is_still_over_without_words(screen):
+    from alice.voice.one_model import finished
+
+    screen.things = [("Kaydet", "Button", (-520, 230, -460, 260))]
+    for more in ({}, {"expect": "kaydedildi yazısı"}):
+        assert finished("Kaydet'e tıkla", screen.reflex(goal='"Kaydet" düğmesine tıkla', at=[500, 500], **more))
+
+
+def test_after_an_unclear_click_it_looks_before_it_clicks_again(screen, monkeypatch):
+    monkeypatch.setattr(pointed, "what_changed", lambda *a: None)
+    monkeypatch.setattr("alice.reflex.close_up.capture", lambda part: Image.new("RGB", (part.width, part.height)))
+    screen.reflex(goal="anahtarı aç", at=[500, 500])
+    again = screen.reflex(goal="anahtarı aç", at=[502, 501])
+    assert len(screen.clicks()) == 1 and "not run" in again and pointed.CLOSE in again
+    screen.reflex(goal="anahtarı aç", at=[500, 500])  # it looked, and it is still off
+    assert len(screen.clicks()) == 2
+    screen.reflex(goal="öbürünü aç", at=[100, 100])
+    assert len(screen.clicks()) == 3, "another place is another thing"
+
+
+@pytest.mark.parametrize("first, runs", [("done: click on the point\n" + hands.SEE, 1), ("done: key a\nNOT CONFIRMED: nothing", 1),
+                                         ("done: click\n" + hands.CHANGED, 2)])
+def test_the_rest_of_an_answer_waits_when_a_step_was_unclear(app, monkeypatch, first, runs):
+    """A click on "play" and the play key came in one answer, and the second undid the first."""
+    st, _ = app
+    agent = st.live_chat().agent
+    ran, took = [], {}
+    for name, res in (("reflex", first), ("media", "done")):
+        monkeypatch.setattr(agent.tools[name], "run", lambda ctx, name=name, res=res, **kw: ran.append(name) or took.update(kw) or ToolResult(res))
+    agent.ctx.state["close_looks"] = []
+
+    def call(tool, **args):
+        return {"id": tool, "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}
+
+    two = [call("reflex", target="desktop", goal="oynat", at=[5, 5], expect="oynuyor", picture="screen"), call("media", action="play_pause")]
+    out = agent._execute_calls(two)
+    assert len(ran) == runs, out[0].text
+    assert took["expect"] == "oynuyor" and took["picture"] == "screen", "nothing of it is lost on the way"
+    assert ("not run" in out[1].text) is (runs == 1)
+    agent.lasting = "ben dur diyene kadar oyna"
+    ran.clear()
+    agent._execute_calls(two)
+    assert len(ran) == 2, "in a game a key that changes nothing is normal"
+
+
+@pytest.mark.parametrize("first, runs", [("done: click on the point\n" + hands.SEE, 1), ("done: click\n" + hands.CHANGED, 2)])
+def test_hey_alice_waits_as_well(first, runs):
+    from tests.test_one_model import agent, asks, hey
+
+    ran = []
+
+    def on(m, w):
+        if asks(m):
+            both = calls("reflex", cid="a", goal="oynat", at=[5, 5])
+            both["toolCall"]["functionCalls"] += calls("media", cid="b", action="play_pause")["toolCall"]["functionCalls"]
+            w.say(heard("videoyu oynat"), both)
+        elif "toolResponse" in m and m["toolResponse"]["functionResponses"][0]["id"] == "b":
+            w.say(says("Oynuyor."))
+
+    ag = agent()
+    ag._execute_calls = lambda cs: [ran.append(c["function"]["name"]) or ToolResult(first if c["function"]["name"] == "reflex" else "done") for c in cs]
+    ag.tools["media"] = NS(spec=lambda: {"function": {"name": "media", "description": "m"}}, risk_for=lambda args: "computer")
+    s, _ws = hey(on, ag)
+    s.converse("videoyu oynat", queue.Queue(), threading.Event())
+    assert len(ran) == runs, ran
 
 
 # ------------------------------------------------------------------ a page nobody sees, a page of results

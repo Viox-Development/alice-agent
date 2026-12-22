@@ -203,6 +203,22 @@ class Check:
         self.win = Desktop(backend="uia").window(title="ALICE deneme penceresi")
         self.win.set_focus()
 
+    def form_state(self) -> str:
+        """Is it still there, and does it answer? One that doesn't for 5 s gets a second window of the same name from Windows."""
+        try:
+            import ctypes
+
+            import win32gui
+            import win32process
+
+            found: list[int] = []
+            win32gui.EnumWindows(lambda h, _: found.append(h) if win32gui.GetWindowText(h) == "ALICE deneme penceresi" else None, None)
+            said = [f"{win32gui.GetClassName(h)} pid {win32process.GetWindowThreadProcessId(h)[1]} hung {bool(ctypes.windll.user32.IsHungAppWindow(h))}"
+                    for h in found]
+            return f"process {self.form and self.form.pid} ended {self.form and self.form.poll()}; {said or 'no window'}"
+        except Exception as e:  # noqa: BLE001 - only told
+            return f"not known ({e})"
+
     def close_form(self) -> None:
         if self.form is not None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.form.pid)], capture_output=True)  # noqa: S603, S607
@@ -559,6 +575,7 @@ def main() -> int:
     except Exception:  # noqa: BLE001
         c.failed = True
         c.say(traceback.format_exc())
+        c.say(f"     the window: {c.form_state()}")
         try:
             c.shot("error")
         except Exception:  # noqa: BLE001

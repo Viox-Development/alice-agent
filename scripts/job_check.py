@@ -16,6 +16,7 @@ The page tells what really reached it. What this can't show is what the real mod
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import statistics
@@ -207,6 +208,13 @@ class Page:
         self.site.shutdown()
 
 
+def insist(goal: str, at: list[float]) -> Iterator[Any]:
+    """A click on something that is called otherwise there: ALICE shows it from near first, and the model says that it is meant."""
+    call = ("reflex", {"goal": goal, "at": at})
+    if "nothing was clicked yet" in json.dumps((yield [call]), ensure_ascii=False):
+        yield [call]
+
+
 def plane(at: Any, x: float, y: float, k: float = 1.0) -> list[dict[str, Any]]:
     """A simple plane from its lines, written as the live model writes them: one flat list of numbers, and a duration each."""
     body = [(-150, 0), (110, 0), (160, 18), (110, 36), (-150, 36), (-150, 0)]
@@ -309,10 +317,10 @@ def main(out: Path) -> int:
 
     def painter() -> Iterator[Any]:
         yield "Yeni tuval açıyorum."  # and no call
-        yield [("reflex", {"goal": '"Yeni tuval" düğmesine tıkla', "at": at(50, 20)})]  # the page says "New canvas"
+        yield from insist('"Yeni tuval" düğmesine tıkla', at(50, 20))  # the page says "New canvas"
         yield [("reflex", {"goal": '"Siyah" rengini seç', "at": swatch(3, 26)})]  # beside it: nothing happens
         yield "Siyahı seçtim, şimdi uçağı çiziyorum."
-        yield [("reflex", {"goal": '"Siyah" rengini seç', "at": swatch(3)})]
+        yield from insist('"Siyah" rengini seç', swatch(3))
         yield [("hands", {"steps": plane(at, 400, 290)})]
         yield "Uçağı çizdim."
 
@@ -373,7 +381,15 @@ def main(out: Path) -> int:
     videos = len(page.got("video"))
     text = told("reflex", goal="aşağı kaydır", at=at(660, 260), keys=["down"])
     check("truth: scrolling over a video doesn't stop it", bool(page.got("scrolled", wait=1)) and len(page.got("video")) == videos, text)
+    page.rows[:] = [r for r in page.rows if r["ev"] != "button"]
+    text = told("reflex", goal='"Arşivle" düğmesine tıkla', at=at(328, 26), expect="arşivlendi yazısı")
+    picture = next((p["inlineData"]["data"] for r in live.results for p in r.get("parts") or []), "")
+    (out / "what-the-model-sees.jpg").write_bytes(base64.b64decode(picture))
+    check("truth: another name there is looked at first", not page.got("button", wait=0.5) and "'Beğen'" in text and bool(picture), text)
+    text = told("reflex", goal='"Beğen" düğmesine tıkla', at=at(328, 26), expect="düğme mavi olur")
+    check("truth: the result is held against what was expected", 'You expected: "düğme mavi olur"' in text, text)
     shot("shorts")
+    pace(page, live, at)
     page.close()
 
     # ------------------------------------------------------------------ Windows' own Paint
@@ -384,6 +400,24 @@ def main(out: Path) -> int:
     check("the log tells what came of each step", bool(said) and sum(bool(s) for s in said) > 5, f"{sum(bool(s) for s in said)} of {len(said)} lines")
     print("\nfailed: " + ", ".join(bad) if bad else "\nall of it works on this desktop")
     return 1 if bad else 0
+
+
+def pace(page: Page, live: Messy, at: Any) -> None:
+    """How long a step that is clear takes, from the model's call to its result."""
+    kinds = {
+        "a click by its name": [("reflex", {"goal": '"Bozuk" düğmesine tıkla', "at": at(454, 26)})],
+        "a key": [("reflex", {"goal": "aşağı ok tuşuna bas", "keys": ["down"]})],
+        "a key with hands": [("hands", {"steps": [{"do": "key", "keys": "up"}]})],
+        "a line": [("hands", {"steps": [{"do": "drag", "points": [at(120, 200), at(260, 240)]}]})]}
+    for what, call in kinds.items():
+        def often(call: Any = call) -> Iterator[Any]:
+            for _ in range(7):
+                yield call
+            yield "Bak."
+        live.took.clear()
+        live.ask("şunları bir yap", often, 40)
+        s = sorted(t for _n, t in live.took)
+        print(f"pace {what}: {statistics.median(s):.2f} s, {s[0]:.2f} to {s[-1]:.2f}, {len(s)} times", flush=True)
 
 
 def paint(live: Messy, check: Any, screen: Any, shot: Any, times: Any) -> None:
@@ -428,7 +462,7 @@ def paint(live: Messy, check: Any, screen: Any, shot: Any, times: Any) -> None:
             return
         shot("paint-open")
         if seen["black"]:
-            yield [("reflex", {"goal": '"Siyah" rengini seç', "at": pt(*seen["black"])})]
+            yield from insist('"Siyah" rengini seç', pt(*seen["black"]))
         w = window()
         seen["mid"] = (w.left + min(w.width, 1000) * 0.42, w.top + 160 + (min(w.height, 760) - 160) * 0.45)
         yield [("hands", {"steps": plane(pt, *seen["mid"], k=0.8)})]

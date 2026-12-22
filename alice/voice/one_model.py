@@ -72,9 +72,12 @@ A job of several steps: call every step you are already sure of together, in ord
 on what the screen will show, look at the newest picture first. Go on until it is done. Don't stop after the first step
 and don't hand a job you can see to computer_task.
 If small text or an icon in the pictures is not clear and the answer or the choice depends on it, call look with a tight box
-round it; don't guess. Don't look at what you can already read.
-If the result says NOT DONE or NOT CONFIRMED, or the picture shows that a step did nothing, it is not done: look where the
-thing really is, try another way, and after two other ways say what is in the way.
+round it; don't guess. The same before a click on something tiny in a crowd that you can't read: then at, with picture =
+"close_up", is a point in what you got. Don't look at what you can already read.
+Know before a step what you will see if it works, and give it as expect. After it the picture decides, not that something
+changed: that is there, so it is done, and you say so; it isn't, so it is not done, and you don't say it is. Can't you tell?
+Look closer before you do anything again: the same step twice, or one thing in two ways at once, undoes itself. If it is not
+there, look where the thing really is, try another way, and after two other ways say what is in the way.
 What has no name to click is for hands, at the points you see: draw something in the app that is open, drag cards, files,
 clips or sliders, turn a map or a street view, tap a beat, play a game, press many keys. Put all the steps you are sure of
 into one call; one call per card or per key is far too slow. Leave `seconds` out for clicks and keys. When they say "devam et",
@@ -100,8 +103,12 @@ SEEN_REFLEX = {
     "parameters": {"type": "object", "properties": {
         "goal": {"type": "string", "description": "The one thing and what to do with it, its name between double quotes as it is written on the "
                                                   "screen: '\"Kaydet\" düğmesine tıkla'. Say 'çift tıkla' or 'sağ tıkla' when it is one of these."},
+        "expect": {"type": "string", "description": "What will be seen on the screen if it works, in a few words: what opens, appears, goes "
+                                                    "away or is marked. Leave it out in a game."},
         "at": {"type": "array", "items": {"type": "number"},
                "description": "[y, x]: the middle of the thing in the newest picture, each 0-1000, y first"},
+        "picture": {"type": "string", "enum": ["screen", "close_up"], "description": "Which picture `at` is a point of: the whole screen "
+                                                                                      "(default), or the last close-up you got"},
         "text": {"type": "string", "description": "Text to type. A new line presses Enter."},
         "keys": {"type": "array", "items": {"type": "string"}, "description": "Keys to press, in order, after the click and the text: "
                                                                               "'enter', 'down', 'ctrl+s'"},
@@ -129,14 +136,15 @@ def left_a_picture(name: str, result: str) -> bool:
     has watched the screen, `draw` when nothing but the model's own eyes can tell whether the mark is right."""
     from alice.tools.drawtool import SHOWN
     from alice.tools.hands import WATCHED
+    from alice.tools.pointed import CLOSE
 
-    return name == "look" or name == "hands" and WATCHED in result or name == "draw" and SHOWN in result
+    return name == "look" or any(name == n and mark in result for n, mark in (("hands", WATCHED), ("draw", SHOWN), ("reflex", CLOSE)))
 
 
 def finished(words: str, result: str) -> bool:
     """Was this one plain step all the user asked for ("aşağı kaydır", "şuna tıkla"), and does its result say that it was
     made? Then nobody has to find words for it (#1603). A question, a step that failed or one that waits for a yes has some."""
-    from alice.agent import CLICK_DONE
+    from alice.agent import CLICK_DONE, CLICKED
     from alice.reflex.instant import match_instant_command
     from alice.reflex.target import on_screen_request
     from alice.voice.listen import strip_wake
@@ -147,7 +155,7 @@ def finished(words: str, result: str) -> bool:
     plan = match_instant_command(words)
     if plan is not None:
         return plan.mutating and bool(re.search(r"(^|\n)instant command \(.*\): (done|acted):", result))
-    return CLICK_DONE in result and on_screen_request(words)
+    return (CLICK_DONE in result or CLICKED in result) and on_screen_request(words)
 
 
 # ------------------------------------------------------------------ the setting
@@ -674,6 +682,7 @@ class OneModelSession(ScreenSession):
         self.gone.clear()
         self._ran: set[str] = set()
         self._waiting = 0  # calls that came and have not been run
+        self._rest = 0  # ...of them, those that came with a step whose effect was unclear: it has to look first
         self._shoot = False
         self._saying = ""  # her answer so far
         self._wiped = False  # what the user said is done already
@@ -1048,6 +1057,11 @@ class OneModelSession(ScreenSession):
         why = self._not_meant(str(fc.get("name")), fc.get("args") or {}, self._request) if self.moment.kept else ""
         if self._wiped:
             why, self._wiped = WIPED, False
+        if self._rest > 0:
+            from alice.agent import Agent
+
+            self._rest -= 1
+            why = why or ("" if self._is_read(fc) else Agent.LOOK_FIRST)
         if why:
             ws.send(json.dumps({"toolResponse": {"functionResponses": [
                 {"id": fc.get("id"), "name": fc.get("name"), "response": {"result": why}}]}}))
@@ -1075,6 +1089,10 @@ class OneModelSession(ScreenSession):
             return res
         with self.feed.hold():
             res = self._do(call)
+        from alice.tools.hands import unclear
+
+        if fn["name"] in ("reflex", "hands", "ui_act") and res is not None and unclear(res.text or "") and not self.lasting:
+            self._rest = self._waiting  # planned for a screen that isn't there, or a second way to do the same (alice/agent.py)
         self._shoot = True  # the model reads the result with the screen it left in front of it
         return res
 

@@ -46,9 +46,10 @@ REACT = 0.8  # s at most for the first sign that clicks or drags did something..
 REACT_KEYS = 0.35  # s ...and that keys did: in a game many of them rightly change nothing, and the next ones wait
 CALM = 0.6  # s at most after that for the screen to come to rest
 HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
-CHANGED = "RESULT: the screen changed. The picture shows whether it is what they asked for."
-SEE = ("RESULT: sent. Something on the screen moves by itself, so this can't be measured and only your eyes can tell. If the picture "
-       "shows what they asked for, it is done, and say so; if it doesn't, it isn't.")
+CHANGED = "RESULT: the screen changed."
+ASKED_FOR = "The picture shows whether it is what they asked for."
+SEE = ("RESULT: UNCLEAR: sent. Something on the screen moves by itself, so this can't be measured and only your eyes can tell. If the "
+       "picture shows what they asked for, it is done, and say so; if it doesn't, it isn't. Look before you do it again.")
 NOT_SEEN = "NOT CONFIRMED"  # in the result of an input that left no mark on the screen (alice/voice/deeds.py)
 
 CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
@@ -293,6 +294,21 @@ def _the_bar(at: tuple[int, int]) -> bool:
 
 
 # ------------------------------------------------------------------ did it do anything?
+def expected(expect: str) -> str:
+    """What the model said would be seen if the step worked, given back to it with the picture: it judges by that, and not by
+    "something changed". A step that opened the wrong thing changes the screen too."""
+    expect = " ".join(str(expect or "").split())[:200]
+    if not expect:
+        return ""
+    return (f'You expected: "{expect}". Look for that in the picture. If it is there, the step is done, whatever else is said here. If it '
+            "isn't, it is not done: say so, or put it right.")
+
+
+def unclear(result: str) -> bool:
+    """Must somebody look before anything else is done? It had no effect that was seen, or that could be told."""
+    return "RESULT: UNCLEAR" in (result or "") or NOT_SEEN in (result or "")
+
+
 def picture(monitor: int) -> Any:
     from alice.tools import computer
 
@@ -742,6 +758,7 @@ class Hands(Tool):
                 "every": {"type": "number", "description": "With times, or with several points or keys: seconds from one "
                           "to the next, kept exactly (a beat, a melody)."},
             }, "required": ["do"]}},
+        "expect": {"type": "string", "description": "What will be seen on the screen if it works, in a few words. Not needed in a game."},
     }, ["steps"])
     risk = COMPUTER
 
@@ -750,7 +767,7 @@ class Hands(Tool):
         does = [str(s.get("do") or "?") for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
         return ", ".join(does[:6]) + (f" (+{len(does) - 6})" if len(does) > 6 else "")
 
-    def run(self, ctx: ToolContext, steps: Any = None) -> ToolResult:
+    def run(self, ctx: ToolContext, steps: Any = None, expect: str = "") -> ToolResult:
         from alice.modes.policy import guard
 
         if not isinstance(steps, list) or not steps:
@@ -760,9 +777,9 @@ class Hands(Tool):
         guard(ctx, self.name, "hands")
         screen, monitor = the_screen()
         plan = [read_step(raw, n, screen) for n, raw in enumerate(steps, 1)]  # all are checked before the first is sent
-        return self._run(ctx, plan, screen, monitor)
+        return self._run(ctx, plan, screen, monitor, expect=expect)
 
-    def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True) -> ToolResult:
+    def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True, expect: str = "") -> ToolResult:
         """`judge`: say whether the screen shows that it did something (alice/tools/pointed.py says it itself)."""
         from alice.modes import dry_run
         from alice.reflex.verify import needs_gate, unverified, verify_visual
@@ -820,11 +837,11 @@ class Hands(Tool):
                                    places(screen, [s for s in plan if s.do == "drag"]))  # a button lights up under the pointer too
             ctx.state["last_outcome"] = (unverified("click", "something there moves by itself, so only the picture can tell")
                                          if changed is None else verify_visual("click", changed=bool(changed)))
-            line = SEE if changed is None else CHANGED
+            line = f"{SEE} {expected(expect)}" if changed is None else f"{CHANGED} {expected(expect) or ASKED_FOR}"
             if changed is False:  # after keys, most often another window or no field had the keyboard
                 line = f"{NOT_SEEN}: it was sent, but nothing on the screen changed." + (
-                    " Click the game, window or field first, then send it again." if typed else "")
-            notes.append(line)
+                    " Click the game, window or field first, then send it again." if typed else "") + (" " + expected(expect) if expect else "")
+            notes.append(line.rstrip())
         elif acts and not seen and judge:
             computer.settle_screen(monitor, max_wait=SETTLE)
         return ToolResult("\n".join([said, *(t for t in notes if t)]), images=images)

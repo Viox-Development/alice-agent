@@ -121,12 +121,16 @@ class Search:
                 out.append(hwnd)
         return out[:3]
 
-    def _in(self, hwnd: int, want: str, screen: Rect) -> list[Thing]:
-        """What in this window has the longest word of the name in its own. The search runs in the program itself, so a page
+    def _in(self, hwnd: int, want: str | list[str], screen: Rect) -> list[Thing]:
+        """What in this window has the longest word of the name in its own (a list: one of these words). The search runs in the program itself, so a page
         with thousands of things takes some hundredths of a second and not a call for each."""
-        words = _WORDS.findall(want)
-        if len(words) > 2:
-            words = words[:-1]  # the last one of a title may be cut off
+        if isinstance(want, str):
+            words = _WORDS.findall(want)
+            if len(words) > 2:
+                words = words[:-1]  # the last one of a title may be cut off
+            words = [max(words, key=len)] if words else []
+        else:
+            words = want[:6]
         if not words:
             return []
         out: list[Thing] = []
@@ -135,8 +139,10 @@ class Search:
             ask = u.CreateCacheRequest()
             for p in (_NAME, _RECT, _KIND):
                 ask.AddProperty(p)
-            cond = u.CreateAndCondition(u.CreatePropertyConditionEx(_NAME, max(words, key=len), _LOOSE),
-                                        u.CreatePropertyCondition(_OFFSCREEN, False))
+            has = u.CreatePropertyConditionEx(_NAME, words[0], _LOOSE)
+            for word in words[1:]:
+                has = u.CreateOrCondition(has, u.CreatePropertyConditionEx(_NAME, word, _LOOSE))
+            cond = u.CreateAndCondition(has, u.CreatePropertyCondition(_OFFSCREEN, False))
             got = u.ElementFromHandle(hwnd).FindAllBuildCache(_DESCENDANTS, cond, ask)
             for i in range(min(got.Length, 400)):
                 el = got.GetElement(i)
@@ -150,6 +156,35 @@ class Search:
         return out
 
 
+def _asks() -> Search:
+    from pywinauto.uia_defines import IUIA
+
+    from alice.hud.follow import _Windows
+
+    return Search(IUIA().iuia, _Windows().window)
+
+
+def having(words: list[str], x: int, y: int, screen: Rect, reach: float) -> list[Thing]:
+    """The things round a point that have one of these words in their name, without what only holds others."""
+    import sys
+
+    if sys.platform != "win32" or not words:
+        return []
+    try:
+        box = (x - 8.0, y - 8.0, x + 8.0, y + 8.0)
+        search = _asks()
+        hwnd = search.window(x, y)
+        w, h = screen[2] - screen[0], screen[3] - screen[1]
+        out = []
+        for t in search._in(hwnd, words, screen) if hwnd else []:
+            dx, dy = _off(box, t.rect)
+            if t.kind not in _HOLDERS and 1000 * dx / w <= reach and 1000 * dy / h <= reach and _area(t.rect) <= 0.03 * w * h:
+                out.append(t)
+        return out
+    except Exception:  # noqa: BLE001 - no UI Automation here
+        return []
+
+
 def beside(want: str, x: int, y: int, screen: Rect, reach: float, only: bool = False) -> Thing | None:
     """For a click: the thing with this name at the point or right beside it. `only`: also further away, when nothing else has
     the name. None where it can't be asked."""
@@ -158,12 +193,8 @@ def beside(want: str, x: int, y: int, screen: Rect, reach: float, only: bool = F
     if sys.platform != "win32":
         return None
     try:
-        from pywinauto.uia_defines import IUIA
-
-        from alice.hud.follow import _Windows
-
         box = (x - 8.0, y - 8.0, x + 8.0, y + 8.0)
-        found = Search(IUIA().iuia, _Windows().window)(box, want, screen, reach)
+        found = _asks()(box, want, screen, reach)
         return found.near or (found.far[0] if only and len(found.far) == 1 else None)
     except Exception:  # noqa: BLE001 - no UI Automation here: the point is all there is
         return None
