@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes.util
 import os
 import sys
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
@@ -73,6 +74,7 @@ def open_native(monitor: int = 0) -> Native | None:
     from alice.hud.x11 import X11, Loop, XSlot
 
     x11 = X11()
+    threading.Thread(target=x11.ask_motion, daemon=True, name="alice-hud-motion").start()
 
     def make_slot(_root: Any) -> tuple[Any, int]:
         xid = x11.new_window()

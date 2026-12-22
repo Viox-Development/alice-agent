@@ -129,7 +129,7 @@ A test set built from real conversations that shows what is fixed and what broke
 
 | | |
 |---|---|
-| Docs | [guide/features.md](guide/features.md), [evals/README.md](../evals/README.md) |
+| Docs | [guide/features.md](guide/features.md), [evals/README.md](../evals/README.md), [evals/screen/README.md](../evals/screen/README.md) |
 | Code | [`alice/evals.py`](../alice/evals.py), [`evals/`](../evals/) |
 | Commands | `alice eval` |
 

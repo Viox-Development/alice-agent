@@ -50,6 +50,12 @@ games or read their memory: it only draws its own window, like the Discord or OB
 - **System gauges**: a small bar when the CPU or GPU temperature, RAM or graphics memory gets close to its limit,
   without speaking.
 
+- **What ALICE writes appears as it is written**: the letters of a note, of a label, of Guide's sentence and of the words
+  beside her pointer come one after the other, with her colour in the newest ones. The card has its final size and place
+  from the first moment, a word takes a third of a second and the longest note 1.2 s, and ALICE goes on meanwhile. With
+  animations switched off in the system's own settings (Windows: Accessibility → Visual effects → Animation effects;
+  macOS: Accessibility → Display → Reduce motion; GNOME: Accessibility → Reduce Animation), all of it is there at once.
+
 At most six items are on the screen at once, and 24 drawings beside them; each disappears after its time.
 
 ## How much it shows
