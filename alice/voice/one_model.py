@@ -277,6 +277,11 @@ class ScreenSession(LiveSession):
         """No input goes out for this long: the user is speaking. 0 = go on."""
         self._hold_until = time.monotonic() + seconds if seconds else 0.0
 
+    def wait_for_user(self, seconds: float) -> bool:
+        """Her voice and her hands: the user has just begun to speak, and the words come later."""
+        self.hold(seconds)
+        return super().wait_for_user(seconds)
+
     def _talk_over(self) -> None:
         """Called right before each of ALICE's own inputs (alice/modes/drive.py): waits while the user speaks, and refuses
         an input for something they no longer want."""

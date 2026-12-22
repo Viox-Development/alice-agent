@@ -79,7 +79,7 @@ def test_views_send_the_frame_and_the_named_pointer(monkeypatch):
     monkeypatch.setattr(views.client, "clear", lambda id="": sent.append(("clear", {"id": id})) or True)
     assert views.live_frame("green", ttl=9)
     assert sent[-1] == ("frame", {"tint": "green", "severity": "info", "ttl": 9, "id": views.FRAME_ID})
-    views.click_target(10, 20, wait=False)
+    views.click_target(10, 20)
     assert sent[-1][0] == "cursor" and sent[-1][1]["name"] == "ALICE" and sent[-1][1]["tint"] == "blue"
     views.live_frame_clear()
     assert sent[-1] == ("clear", {"id": views.FRAME_ID})

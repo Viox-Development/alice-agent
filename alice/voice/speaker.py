@@ -112,6 +112,11 @@ class Speaker:
         if self._playing and self._now_alert:
             self.player.stop()
 
+    def hold(self, seconds: float) -> bool:
+        """Go quiet for this long, or until it is said again; 0 = go on where it stopped. False: this player can't."""
+        hold = getattr(self.player, "hold", None)
+        return bool(callable(hold) and hold(seconds))
+
     def stop(self) -> None:
         """Stop talking: empty the queue and cut what is playing. What could not be said is written to last_cut."""
         with self._cv:

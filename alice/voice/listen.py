@@ -13,7 +13,7 @@ import sys
 import threading
 from collections import deque
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 
 from alice.voice.audio import Audio, Microphone, rms
 
@@ -148,47 +148,89 @@ class SpeechGate:
         # opens only after speech builds up to VERIFY_FRAMES and is verified. None = the old behavior.
         self.verify: Callable[[bytes], bool] | None = None
         self._held: list[bytes] = []
+        # Speech over ALICE's own voice (#1635). `echo` tells her voice from everybody else's; `over`: she speaks now.
+        self.echo: Any = None
+        self.over = False
+        self.short_ok = False  # a word too short for a voice print ("dur") goes through without one
+        self.confirmed = False  # what goes through now started over her voice and is not her
+        self.refused = False  # a voice that was held turned out to be somebody else's; the reader clears it
+        self._spoken = 0  # frames with speech since it started
+        self._word: list[bytes] | None = None
+        self._knows = False  # `echo` was sure at the last frame
 
     VERIFY_FRAMES = 27  # ~0.8 s: a voice print is unreliable on shorter audio
+    QUICK = 5  # frames of speech (0.15 s) after which ALICE waits; what it was is decided later
+    SHORT = 20  # frames with speech (0.6 s): less than a voice print needs
+    WORD = 40  # ...(1.2 s): longer than "Alice dur" is a sentence, for the live model
+    ENDED = 0.18  # s of quiet after a word
+
+    @property
+    def starting(self) -> bool:
+        """Somebody else than ALICE is speaking right now, for 0.15 s or more."""
+        return self.voiced >= self.QUICK and (not self.over or (self.echo is not None and self.echo.sure))
+
+    def word(self) -> bytes | None:
+        """A word or two said over ALICE's voice, once, as soon as it has ended."""
+        if self._word is None or self.quiet < self.ENDED:
+            return None
+        word, self._word = self._word, None
+        return b"".join(word) if self._spoken <= self.WORD else None
+
+    def _opens(self, frames: list[bytes]) -> list[bytes]:
+        self.open_left = self.hangover
+        self.confirmed = self.over and (self.verify is not None or (self.echo is not None and self.echo.sure))
+        self._word = list(frames) if self.confirmed else None
+        return frames
 
     def feed(self, frame: bytes) -> list[bytes]:
         """Take a frame and return the frames to send to Live (silence of the same length if there is no speech)."""
-        if self.vad.is_speech(frame):
+        other = self.echo is None or self.echo.heard(frame)  # every frame: it learns from them
+        if self.echo is not None and self.echo.sure and not self._knows:
+            self._knows = True  # what counted as speech until now may have been ALICE herself
+            if self.over:
+                self.voiced = self.open_left = 0
+                self._held.clear()
+        if self.vad.is_speech(frame) and other:
             self.voiced += 1
+            self._spoken = self._spoken + 1 if self.voiced > 1 or self.quiet < self.ENDED else 1
             self.quiet = 0.0
         else:
             self.voiced = 0
             self.quiet += len(frame) / 32000
         if self.open_left > 0:
             self.open_left = self.hangover if self.voiced else self.open_left - 1
+            if self.starting and self.over and self.voiced >= self.start_frames:
+                self.confirmed = True  # they were speaking when she began, and go on
+            if self._word is not None and len(self._word) < 100:
+                self._word.append(frame)
             return [frame]
         if self._held:
             self._held.append(frame)
-            if len(self._held) < self.VERIFY_FRAMES:
+            short = self.short_ok and self._spoken < self.SHORT
+            if len(self._held) < self.VERIFY_FRAMES and not (short and self.quiet >= self.ENDED):
                 return []  # held until verified (then all go out at once, so timing does not drift)
             held, self._held = self._held, []
             try:
-                ok = self.verify is None or self.verify(b"".join(held))
+                ok = short or self.verify is None or self.verify(b"".join(held))
             except Exception:  # noqa: BLE001 - if verification failed, keep the old behavior
                 ok = True
             if not ok:  # someone else or ALICE's own echo: don't let it interrupt
                 self.voiced = 0
+                self.refused = True
                 return [b"\x00" * len(f) for f in held]
-            self.open_left = self.hangover
-            return held
+            return self._opens(held)
         if self.voiced >= self.start_frames:  # speech started: send the pre-roll too (first syllable not cut)
             out = list(self.ring) + [frame]
             self.ring.clear()
             if self.verify is not None:
                 self._held = out
                 return []
-            self.open_left = self.hangover
-            return out
+            return self._opens(out)
         self.ring.append(frame)
         return [b"\x00" * len(frame)]
 
 
-def utterances(frames: Iterator[bytes], vad: VAD, start_frames: int = 6, end_silence: float = 0.8,
+def utterances(frames: Iterator[bytes], vad: Any, start_frames: int = 6, end_silence: float = 0.8,
                max_seconds: float = 30, preroll: int = 10, rate: int = 16000, frame_len: int = 480,
                stop: Callable[[], bool] = lambda: False, on_start: Callable[[], None] = lambda: None
                ) -> Iterator[Audio]:

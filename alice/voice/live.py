@@ -21,6 +21,7 @@ from typing import Any, Callable
 from alice.i18n import _, speech_language, speech_language_name, speech_tag
 from alice.tools.base import ToolResult
 from alice.voice import live_models, on_screen
+from alice.voice.audio import silence
 from alice.voice.lang import correction, foreign, junk
 from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_yes
 from alice.voice.lang import not_for_me
@@ -449,10 +450,24 @@ class AudioOut:
                 self.q.get_nowait()
         except queue.Empty:
             pass  # queue drained
-        self.busy_until = 0.0
+        self.busy_until = self._hold_until = 0.0
 
     dead: Exception | None = None
     played = 0
+    tap: Callable[[bytes, int], None] | None = None  # what goes to the device, for alice/voice/echo.py
+    on_cut: Callable[[], None] | None = None  # what the device had not played yet was dropped
+    _hold_until = 0.0
+
+    def hold(self, seconds: float) -> bool:
+        """Go quiet for this long, or until it is said again; 0 = go on. Nothing is lost: it goes on where it stopped.
+        False: nothing was being said, so there is nothing to hold (least of all the next answer)."""
+        playing = self.playing
+        self._hold_until = time.monotonic() + seconds if seconds > 0 and playing else 0.0
+        return playing
+
+    @property
+    def held(self) -> bool:
+        return time.monotonic() < self._hold_until
     _holding = False  # the playback thread took a chunk from the queue and is waiting for the prebuffer/playing
 
     @property
@@ -518,16 +533,69 @@ class AudioOut:
                 try:
                     pcm = self._gather(pcm, gen)
                     step = self.rate // 20 * 2  # 50 ms
-                    for i in range(0, len(pcm), step):
+                    i, last = 0, 0.0  # last: when the device runs out of what it was given
+                    while i < len(pcm):
                         if gen != self._gen:
+                            silence(out, self.on_cut)
                             break
+                        if self.held:
+                            if last:
+                                i, last = max(0, i - int(silence(out, self.on_cut, last) * self.rate) * 2), 0.0
+                            time.sleep(0.01)
+                            continue
                         piece = pcm[i:i + step]
-                        self.busy_until = time.monotonic() + len(piece) / 2 / self.rate + 0.2
+                        i += step
+                        now = time.monotonic()
+                        self.busy_until = now + len(piece) / 2 / self.rate + 0.2
+                        if self.tap is not None:
+                            self.tap(piece, self.rate)
                         if out.write(piece):  # True: the audio ran out while playing (a stutter was heard)
                             self.underruns += 1
+                        last = max(last, now) + len(piece) / 2 / self.rate
                         self.played += len(piece)
                 finally:
                     self._holding = False
+
+
+class CutIn:
+    """The user speaks while ALICE does (#1635): what every live conversation does about it, whoever the model is."""
+
+    echo: Any = None  # alice/voice/echo.py, told what is played; the voice assistant sets it
+    agent: Any
+    hushed: bool
+    _out: Any
+
+    def _sound(self, out: Any) -> Any:
+        """The player of a conversation that begins. A stop belonged to the one before: the agent's flag stayed up after
+        "Alice sus", and every tool of the next conversations was refused as stopped."""
+        cancel = getattr(self.agent, "cancel", None)
+        if isinstance(cancel, threading.Event):
+            cancel.clear()
+        if self.echo is not None and hasattr(out, "tap"):
+            out.tap, out.on_cut = self.echo.played, self.echo.cut
+        return out
+
+    def wait_for_user(self, seconds: float) -> bool:
+        """The user has started to speak: her voice and her hands wait for this long, or until it is said again; 0 = it was
+        nothing, go on. True: she was speaking."""
+        self._hands(seconds)
+        hold = getattr(self._out, "hold", None)
+        return bool(callable(hold) and hold(seconds))
+
+    def _hands(self, seconds: float = 0) -> None:
+        """How long a running step sends no input. 0 also when a new one begins: what the user said led to it."""
+        wait = getattr(getattr(self.agent, "interjection", None), "wait", None)
+        if callable(wait):
+            wait(seconds)
+
+    def hush(self) -> None:
+        """"Dur": silent now, the work stops, and the conversation ends."""
+        self.hushed = True
+        out, stop = self._out, getattr(self.agent, "stop", None)
+        if out is not None:
+            out.clear()
+        if callable(stop):
+            stop()
 
 
 def _close(ws) -> None:
@@ -537,7 +605,7 @@ def _close(ws) -> None:
         pass
 
 
-class LiveSession:
+class LiveSession(CutIn):
     _bg_lock = threading.Lock()  # for (test) objects built with __new__; __init__ sets its own lock
     # Calls that wait their turn, when the user has moved on (#1606). `_n` numbers them as they come.
     STOP_SETTLE = 0.35  # s after the last piece of "dur": "kes" may still become "kesinlikle"
@@ -695,8 +763,10 @@ class LiveSession:
             # Low start sensitivity and 0.4 s of prefix padding: in 72 of 125 sessions the model took
             # clicks/breaths/rustling for speech and interrupted itself ("live araya girildi"), and the answer came in
             # broken pieces.
+            # That padding is how long speech must last to count, and "dur" lasts 0.3 s (#1635). The filter in front of the
+            # session lets no click or breath through any more, so with it half as much is enough.
             "realtimeInputConfig": {"automaticActivityDetection": {
-                "startOfSpeechSensitivity": "START_SENSITIVITY_LOW", "prefixPaddingMs": 400,
+                "startOfSpeechSensitivity": "START_SENSITIVITY_LOW", "prefixPaddingMs": 200 if self.gated else 400,
                 "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": self.silence_ms}},
         }
         if extras and self.affective:
@@ -937,7 +1007,7 @@ class LiveSession:
             if local:
                 self.log(f"live first sentence from the local transcript: {local}")
                 first_text, first_audio = local, b""
-        out = self._out_factory()
+        out = self._sound(self._out_factory())
         ui = LiveUI(self.agent.ui)
         ask = getattr(self, "_ask", None)
         if ask is not None and time.monotonic() - ask[0] < 60:  # the confirmation asked in the previous session still applies
@@ -1017,6 +1087,8 @@ class LiveSession:
             try:
                 while not done.is_set():
                     msg = decode(ws.recv())
+                    if self.hushed:  # "dur" was heard here before the service said so
+                        break
                     sc = msg.get("serverContent")
                     if sc:
                         if sc.get("interrupted"):
@@ -1058,9 +1130,8 @@ class LiveSession:
                             self._heard_stop(state)
                             pipe.partial(t)  # prepares only (capture, matching); never acts
                             if ends_with_hush(state["cur"]) or not_for_me(state["cur"]):
-                                self.hushed = True  # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): go quiet at once and close the session
-                                state["mute"] = True
-                                out.clear()
+                                state["mute"] = True  # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): go quiet at once and close the session
+                                self.hush()
                                 self.log(f"live hushed: {state['cur'][-80:]}")
                                 done.set()
                                 break
@@ -1187,7 +1258,7 @@ class LiveSession:
             self._new_turn()
             self._turn["user"] = first_text
             self._prepare_screen(first_text)
-            while not done.is_set() and not stop.is_set():
+            while not done.is_set() and not stop.is_set() and not self.hushed:
                 try:
                     fc = calls.get(timeout=0.3)
                 except queue.Empty:
@@ -1836,6 +1907,7 @@ class LiveSession:
     def _run_call(self, ws, fc: dict[str, Any]) -> None:
         if self._unwanted(ws, fc):
             return
+        self._hands()
         from alice.modes.interject import Interjection
 
         said = getattr(self.agent, "interjection", None)
