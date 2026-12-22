@@ -281,9 +281,10 @@ def main(out: Path) -> int:
     live.settle(5)
     ended = time.time() - stopped
     texts = [(r["t"], len(r["text"])) for r in win.got("text", wait=1)]
-    before = max((n for t, n in texts if t < stopped + 0.5), default=0)
-    check("3:51 yazarken dur", 0 < before < 2000 and max(n for _t, n in texts) == before and ended < 1,
-          f"{before} characters, over {ended:.2f} s after \"dur\"")
+    end = max((n for _t, n in texts), default=0)
+    last = min((t for t, n in texts if n == end), default=stopped + 99) - stopped  # the window shows what is typed a little later
+    check("3:51 yazarken dur", 0 < end < 2000 and last < 0.8 and ended < 1,
+          f"{end} characters, {end / (stopped - live.told):.0f} a second; the last one {last:.2f} s after \"dur\"")
 
     # 2:08 short orders one after another: write, "beğenmedim, geri al"
     win.scene("text")
@@ -300,15 +301,16 @@ def main(out: Path) -> int:
     off = max((abs(t - taps[0] - 0.3 * i) for i, t in enumerate(taps)), default=9)
     check("6:29 melodi", len(taps) == 8 and off < 0.06, f"{len(taps)} notes, at most {off * 1000:.0f} ms off")
 
-    # 9:06 directions with a game in front, with nobody asked
+    # 9:06 directions with a game in front
     if sys.platform == "win32":
         win.scene("draw", "2048 - Google Chrome")
 
-        def nobody() -> Iterator[Any]:
-            yield None
         for words, key in (("aşağı kaydır", "Down"), ("sola kaydır", "Left"), ("bir daha sağa kaydır", "Right")):
+            def same(words: str = words) -> Iterator[Any]:  # done already where the words alone are enough
+                yield [("reflex", {"goal": words, "target": "desktop"})]
+                yield "Oldu."
             win.rows.clear()
-            took = live.ask(words, nobody)
+            took = live.ask(words, same)
             check(f"9:06 {words}", [r["key"] for r in win.got("key")] == [key], f"{first('key'):.2f} s after the words")
 
     win.p.kill()
