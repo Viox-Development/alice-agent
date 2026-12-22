@@ -56,7 +56,7 @@ const MORE = [["file-text", "blue", "Proje raporu.docx", "3 gün önce", "<b>Pro
 const F = { doc: [FILES[0], MORE[0]], web: [FILES[3]], sheet: [FILES[1], MORE[1]], deck: [MORE[2]], data: [FILES[2]], art: [] };
 const SHELF = [["doc", "file-text", "blue", "Belge", "Yeni belge", "“Kira dilekçesi yaz”"], ["web", "globe", "orange", "Web sayfası", "Yeni sayfa", "“Menü sayfası yap”"], ["sheet", "table", "aqua", "Tablo", "Yeni tablo", "“Notlarımı topla”"],
   ["deck", "presentation", "yellow", "Sunum", "Yeni sunum", "“5 slaytta anlat”"], ["data", "chart-line", "violet", "Veri", "Yeni grafik", "“Bu dosyayı çiz”"], ["art", "palette", "violet", "Tasarım", "Yeni tasarım", "“Kulübe afiş yap”"]];
-const mini = (h) => `<span class="mini"><span class="leaf" style="display:block">${h}</span></span>`;
+const mini = (h, k = "violet") => `<span class="mini" data-k="${k}"><span class="leaf" style="display:block">${h}</span></span>`;
 const when = (m) => m.includes("·") ? m.split("· ")[1] : m;
 const nm = (f) => `<span class="nm"><b class="cut">${f[2]}</b><small>${when(f[3])}</small></span>`;
 const askBar = (t) => `<div class="ask"><p class="sp">${t}</p>${VIEW.startsWith("p-") ? "" : act("mic", "Konuş")}<button class="go" aria-label="Başlat">${i("arrow-up")}</button></div>`;
