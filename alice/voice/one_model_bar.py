@@ -190,6 +190,7 @@ class BarSession(ScreenSession):
         self._mode = "drive"  # what the service knows of the bar's mode
         self._acted = False  # a step was taken for the running request
         self._last = ""  # what the last step came to
+        self._acted_until = -1e9  # when the last turn with a step in it ended
         self._wanted = ""  # what the user asked for in this turn, spoken or typed
         self._pushed = 0  # answers in a row that went back to the model because nothing was behind them (deeds.py)
         self._mended = 0  # connections this turn has had after its first
@@ -583,6 +584,12 @@ class BarSession(ScreenSession):
                 self._unmet, self._acted = said, True  # its answer, "tamam, her seferinde", belongs to these words
                 self._pointer("quiet")
                 return
+        if self.open_mic and not (self.in_turn or step.calls or step.heard) and deeds.says_it_acts(step.text) \
+                and time.monotonic() - self._acted_until < self.AFTER:
+            # "Kaydettim." to a step that needed no words. The user may be saying the next thing by now, and it took their
+            # words for itself.
+            self._pointer("quiet")
+            return
         if note := self._baseless(step):
             self._pushed += 1
             if self._pushed == 1:
@@ -647,6 +654,7 @@ class BarSession(ScreenSession):
                 self.redirect = True  # the step that runs is no longer wanted
             self._steps.put(step)
 
+    AFTER = 3.0  # s after a job in which a claim without the user's words is about that job
     BETTER = 3.5  # s: how long a claim that went back may stay without another answer
 
     def _no_better(self, step: Step) -> None:
@@ -921,6 +929,8 @@ class BarSession(ScreenSession):
 
     def leave(self) -> None:
         """The turn is over, or goes on without this session. An open microphone stays open."""
+        if self._acted:
+            self._acted_until = time.monotonic()
         self.in_turn = self._acted = False
         self._wanted = ""
         self._left = time.monotonic()

@@ -141,6 +141,24 @@ def test_the_next_request_has_nothing_behind_it_either(app, monkeypatch):
     v.end(tid)
 
 
+def test_a_word_about_the_last_job_does_not_take_the_next_request(monkeypatch):
+    """"Kaydettim." came while the user already said the next thing, and got their words."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    took = []
+    s.on_step = took.append
+    s.enter()
+    s._acted = True
+    s.leave()
+    s._voice_at = time.monotonic() + 0.1  # they are speaking again
+    ws.say(says("Kaydettim."))
+    time.sleep(0.2)
+    ws.say(heard("Paint'i aç"), calls("windows", action="open", target="paint"))
+    until(lambda: took)
+    assert took[0].calls and took[0].heard == "Paint'i aç" and not [m for m in ws.of("clientContent") if m.get("turnComplete")]
+    s.close()
+
+
 def test_what_was_typed_as_a_question_is_answered_as_it_is(app, monkeypatch):
     st, _ = app
     sent = []

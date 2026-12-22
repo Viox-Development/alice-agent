@@ -108,6 +108,9 @@ class Messy(skydive_check.Live):
             if self.brain is not None:
                 threading.Thread(target=self._go, args=(text,), daemon=True).start()
             return
+        if all(r.get("scheduling") == "SILENT" for r in (m.get("toolResponse") or {}).get("functionResponses") or [{}]):
+            self.results += m["toolResponse"]["functionResponses"]  # it needs no answer
+            return
         super()._on(m, _ws)
 
     def _go(self, got: Any) -> None:
@@ -209,6 +212,8 @@ def main(out: Path) -> int:
             bad.append(name)
             for r in live.results[-4:]:
                 print("     ", str(r.get("response"))[:400], flush=True)
+            log = alice_home() / "voice.log"
+            print("\n".join("      " + line[:200] for line in (log.read_text(encoding="utf-8").splitlines()[-14:] if log.exists() else [])), flush=True)
 
     def shot(name: str) -> Any:
         from PIL import Image
