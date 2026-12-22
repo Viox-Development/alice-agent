@@ -66,6 +66,7 @@ class Step:
     colour: tuple[int, int, int] | None = None  # of the thing to follow
     said: int = 0  # points as the model gave them, before a curve was laid through
     grip: float = GRIP  # s it holds on at the end of a drag
+    press: float = GRIP  # s the button is down before it moves
 
     def describe(self) -> str:
         what = self.do.replace("_", " ")
@@ -395,7 +396,7 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
     with mouse_button_held(step.button):  # an abort lifts the button by itself
         pg.mouseDown(button=step.button, _pause=False)
         try:
-            _rest(ctx, time.monotonic() + GRIP)
+            _rest(ctx, time.monotonic() + step.press)
             _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
                    lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
             _rest(ctx, time.monotonic() + step.grip)
@@ -634,9 +635,9 @@ class Hands(Tool):
     name = "hands"
     description = (
         "The mouse and the keyboard at the points you see, several steps in one call, sent right after each other.\n"
-        "- Use it for what has no name to click: draw, drag (cards, files, clips on a timeline, tiles), games, canvas, "
+        "- Use it for what has no name to click: drag (cards, files, clips on a timeline, tiles), games, canvas, "
         "maps and street view, sliders, a beat or a melody, many clicks or keys in a row.\n"
-        "- For one named button or link use reflex: it finds it by its name.\n"
+        "- For one named button or link use reflex: it finds it by its name. For a drawing use sketch.\n"
         "- Put every step you are already sure of into one call, in order. Stop where you must see the result first: the "
         "screen as it is then comes back with the answer.\n"
         "Points are [y, x], each 0-1000 of the newest screen picture, y first."

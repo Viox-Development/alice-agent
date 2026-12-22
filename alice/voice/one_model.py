@@ -49,7 +49,7 @@ REPLAY_SECONDS = 20  # the most of an unanswered request that is said again to t
 # What it calls itself. Every tool in the list makes a session slower to open and to answer (69 of them cost 1 to 2 s in
 # ChatGPT's live voice), so the rest is the main model's: `think` for "Hey Alice", `hand_over` in the bar.
 TOOLS = ("reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "ask_user",
-         "ui_elements", "ui_act", "look", "hands", "draw", "pc_sound")
+         "ui_elements", "ui_act", "look", "hands", "sketch", "draw", "pc_sound")
 VOICE_TOOLS = (*TOOLS, "memory", "computer_task", "task_control")
 
 ONE_MODEL_PROMPT = """
@@ -75,8 +75,12 @@ If small text or an icon in the pictures is not clear and the answer or the choi
 round it; don't guess. Don't look at what you can already read.
 If the result says NOT DONE or NOT CONFIRMED, or the picture shows that a step did nothing, it is not done: look where the
 thing really is, try another way, and after two other ways say what is in the way.
-What has no name to click is for hands, at the points you see: draw something in the app that is open, drag cards, files,
-clips or sliders, turn a map or a street view, tap a beat, play a game, press many keys. Put all the steps you are sure of
+To draw something or to write by hand in the app that is open, whatever it is: sketch, the whole drawing in one call, never
+stroke by stroke with hands. Think before you write it: from which side does one know this thing at once, which parts make it
+that thing and no other, how long and how wide is each against the whole, where do they join? Give each part its real outline,
+with the bends it has, not a circle or a box where it isn't one, the large parts first and then the few details that say what it is.
+If the canvas or the pen isn't ready, make it ready first. Then look at the picture that comes back, and put right what is off.
+What has no name to click is for hands, at the points you see: drag cards, files, clips or sliders, turn a map or a street view, tap a beat, play a game, press many keys. Put all the steps you are sure of
 into one call; one call per card or per key is far too slow. Leave `seconds` out for clicks and keys. When they say "devam et",
 "ben dur diyene kadar" or "play on", every answer is the next call, with a few steps in it, until THEY say stop: a sentence
 from you ends nothing, a lost game is started again. "Daha hızlı": more steps in each call. Something that shows only for a moment: one call that starts it and then does
@@ -94,7 +98,7 @@ SEEN_REFLEX = {
     "type": "function", "name": "reflex",
     "description": "One step on the user's screen, done in well under a second: click the thing you point at, press keys, or type. "
                    "Always give `at` when something is to be clicked. With at and text: click the field, then type. The answer says "
-                   "whether the screen changed, and comes with a picture of it. For drawing, dragging, games and many clicks: hands.",
+                   "whether the screen changed, and comes with a picture of it. For dragging, games and many clicks: hands; to draw: sketch.",
     "parameters": {"type": "object", "properties": {
         "goal": {"type": "string", "description": "The one thing and what to do with it, its name between double quotes as it is written on the "
                                                   "screen: '\"Kaydet\" düğmesine tıkla'. Say 'çift tıkla' or 'sağ tıkla' when it is one of these."},
@@ -124,10 +128,10 @@ WIPED = "not run: the user meant your marks on the screen, and they are off it a
 
 def left_a_picture(name: str, result: str) -> bool:
     """Did this step leave a picture of its own for its result (ctx.state["close_looks"])? `look` always, `hands` when it
-    has watched the screen."""
+    has watched the screen, `sketch` when it has drawn."""
     from alice.tools.hands import WATCHED
 
-    return name == "look" or name == "hands" and WATCHED in result
+    return name == "look" or name == "sketch" and result.startswith("done:") or name == "hands" and WATCHED in result
 
 
 def finished(words: str, result: str) -> bool:

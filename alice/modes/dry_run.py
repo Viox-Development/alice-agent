@@ -27,7 +27,7 @@ from alice.tools.base import ToolError
 PLAN_KEY = "preview_plan"
 # Tools that record their own steps at the input boundary (finer than one step per call); the agent records any
 # other acting tool call as one step.
-SELF_PREVIEWING = frozenset({"computer", "computer_task", "reflex", "ui_act", "browser", "hands"})
+SELF_PREVIEWING = frozenset({"computer", "computer_task", "reflex", "ui_act", "browser", "hands", "sketch"})
 ENV_DEFAULT = "ALICE_DRY_RUN"
 DRY_RUN = "dry_run"
 
