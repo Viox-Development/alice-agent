@@ -727,8 +727,8 @@ class Look(Tool):
         "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
         "the choice depends on it.\n"
         "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
-        "It clicks nothing. To act on what you read, call reflex with the name as it is written there; to show it, draw with that "
-        "name and picture = \"close_up\"."
+        "It clicks nothing. To act on what you read, call reflex with the name as it is written there; to show it, draw. "
+        "With picture = \"close_up\" both take a place in this picture."
     )
     parameters = obj({
         "box": {"type": "array", "items": {"type": "number"}, "description": "The part to see, as [top, left, bottom, right], "
@@ -752,7 +752,7 @@ class Look(Tool):
         except ValueError as e:
             raise ToolError(str(e)) from e
         jpeg = close_up.jpeg(close_up.capture(part))
-        ctx.state["close_up"] = (part, time.monotonic())  # `draw` can point into it
+        close_up.keep(ctx, part)
         said = "a close-up of that part of the screen, as it is now. Nothing was clicked."
         eyes = ctx.state.get("close_looks")
         if isinstance(eyes, list):  # a live model asked: the picture goes to it with this result (voice/one_model.py)

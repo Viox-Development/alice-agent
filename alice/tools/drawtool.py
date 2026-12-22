@@ -28,8 +28,6 @@ LOOK_WAIT = 0.25  # s: a slower picture of the screen is not waited for
 MOST = 8  # marks in one call: more than this nobody can take in
 KEEP, KEEP_MAX = 12.0, 60.0  # s
 SHOWN = "The picture with this shows your mark"  # alice/voice/one_model.py knows by it that there is one
-LEAST = (420, 236)  # px at k=1: a close-up shows at least this much round a mark, so what is next to it can be recognised
-CLOSE_UP_FOR = 90.0  # s a close-up can be pointed into
 TAIL = 104  # px at k=1: how far away an arrow begins when only its target is given
 _ids = itertools.count(1)
 
@@ -87,7 +85,9 @@ class Draw(Tool):
         life = KEEP if seconds is None else max(2.0, min(as_number(seconds, "seconds"), KEEP_MAX))
         see = Picture()
         if str(picture or "").strip().lower() == "close_up":
-            see.of = _close_up(ctx)
+            from alice.reflex import close_up
+
+            see.of = close_up.last(ctx)
         drawn, wrong = [], []
         for i, raw in enumerate(marks[:MOST], 1):
             try:
@@ -129,7 +129,7 @@ class Draw(Tool):
         if unsure and isinstance(shots, list) and (proof := see.proof(drawn, unsure)) is not None:  # a live model
             jpeg, part = proof
             shots.append(jpeg)
-            ctx.state["close_up"] = (part, time.monotonic())
+            ctx.state["close_up"] = (part, time.monotonic())  # as close_up.keep
             text += (f". {SHOWN} (pink, only for you). If it is on the thing you mean, say your sentence and don't draw it again. If "
                      'not, draw once more with clear = true and the right place; with picture = "close_up" you can point into this picture')
         else:
@@ -329,8 +329,8 @@ class Picture:
 
         rects = [m.used for m in unsure]
         l, t, r, b = (f(v[i] for v in rects) for i, f in enumerate((min, min, max, max)))
-        w = min(self.width, max(LEAST[0] * self.k, 1.8 * (r - l), r - l + 160 * self.k))
-        h = min(self.height, max(LEAST[1] * self.k, 1.8 * (b - t), b - t + 120 * self.k))
+        w = min(self.width, max(close_up.AROUND[0] * self.k, 1.8 * (r - l), r - l + 160 * self.k))
+        h = min(self.height, max(close_up.AROUND[1] * self.k, 1.8 * (b - t), b - t + 120 * self.k))
         x0 = min(max(self.left, (l + r - w) / 2), self.left + self.width - w)
         y0 = min(max(self.top, (t + b - h) / 2), self.top + self.height - h)
         part = close_up.Region(round(x0), round(y0), round(w), round(h))
@@ -462,14 +462,6 @@ def _sketch(img: Any, m: _Drawn, part: Any) -> None:
         elif "x" in f and m.kind != "note":
             x, y = at(f["x"], f["y"])
             d.ellipse((x - wide - 5, y - wide - 5, x + wide + 5, y + wide + 5), fill=ink)
-
-
-def _close_up(ctx: ToolContext) -> Any:
-    """The part of the screen the last close-up showed (`look`, or a mark that was shown to the model)."""
-    part, at = ctx.state.get("close_up") or (None, 0.0)
-    if part is None or time.monotonic() - at > CLOSE_UP_FOR:
-        raise ToolError("you have no close-up to point into: give the places in the newest whole picture of the screen, or call look first")
-    return part
 
 
 def _bend(x1: float, y1: float, x2: float, y2: float) -> float:
