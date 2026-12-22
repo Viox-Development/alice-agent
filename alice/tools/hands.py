@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import sys
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterator
 
@@ -782,18 +782,19 @@ class Hands(Tool):
         start, note = time.monotonic(), ""
         for i, stroke in enumerate(step.strokes()):
             at = stroke.points[0] if stroke.points else None
-            with views.Aim(*(at or (0, 0)), step.do, on=at is not None) as aim:
+            with views.Aim(*(at or (0, 0)), step.do, on=at is not None) as aim, ExitStack() as turns:
                 _gate(ctx, stroke)  # right before each: an earlier one may have put another button in that place
                 _not_her_own(stroke)
                 _off_limits(ctx, stroke)
+                clear = drive.clear_of_bar(stroke.points[0], stroke.points[-1]) if stroke.points and step.do != "move" else nullcontext()
+                turns.enter_context(clear)  # before the wait: looking for the bar takes a moment, and a melody has none to give
                 # Also before the first: Stop may have come while the user was asked
                 _rest(ctx, start + i * step.every if step.every else time.monotonic() + (GAP if i else 0.0))
                 aim.settle(pause)
                 if step.do == "type":
                     self._type(ctx, stroke)
                     continue
-                clear = drive.clear_of_bar(stroke.points[0], stroke.points[-1]) if stroke.points and step.do != "move" else nullcontext()
-                with drive.driving(ctx), clear:
+                with drive.driving(ctx):
                     request.acted(ctx)
                     if not i:
                         start = time.monotonic()  # the beat counts from the first one, not from the checks before it
