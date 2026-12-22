@@ -1279,7 +1279,7 @@ class Ear:
     LATE = 3.0  # s after the last press in which words that nobody noticed here may still be answered
     GONE = 4.0  # s without sound from the page: the bar was closed
     FRAME = 960  # bytes: 30 ms at 16 kHz
-    PIECE = 3200  # bytes sent at a time: 100 ms
+    PIECE = 2048  # bytes sent at a time: 64 ms, as they come from the page (static/mic-worklet.js), so that none waits for the next
     KEEP = 20 * 32000  # bytes said while a connection opens
     BEGAN = 1.0  # s that her hands wait once speech has begun, said again while it goes on
 
@@ -1456,7 +1456,7 @@ class Ear:
         s, now = self.session, time.monotonic()
         if s is not None and s.usable and not self._ended:
             self._ended = True
-            self._wait += bytes(-len(self._wait) % self.PIECE + 10 * self.PIECE)  # a second of quiet, as after any sentence
+            self._wait += bytes(-len(self._wait) % self.PIECE + 16 * self.PIECE)  # a second of quiet, as after any sentence
             self._pass_on(b"", False)
             self._until = max(self._until, now + (self.LATE if self.over.is_set() else self.REPLY))
             try:
