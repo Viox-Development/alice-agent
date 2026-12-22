@@ -756,10 +756,14 @@ class BarSession(ScreenSession):
             return
         self._answer([{"id": gid, "name": name} for gid, name in calls.values()],
                      "it ended; the newest picture shows how. Wait for the user.")
+        steps = []
         while not self._steps.empty():  # asked for just as the turn ended
             step = self._steps.get_nowait()
-            if step.heard:
-                self._start_with(step)
+            if step.heard or step.calls and self.rules.rows:  # (a sound that a lasting rule waits for has no words)
+                steps.append(step)
+        if steps:  # not on this thread: it still has to end the turn, and the next one waits for that
+            threading.Thread(target=lambda: [self._start_with(s) for s in steps], daemon=True,
+                             name="alice-live-bar-step").start()
 
     def take_words(self) -> str:
         """What the user said while ALICE worked, for the conversation. Once."""

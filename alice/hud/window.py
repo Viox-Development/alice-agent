@@ -617,6 +617,7 @@ def hud_cmd(argv: list[str]) -> int:
 def run(port: int, hud: dict[str, Any], alive: Callable[[], bool] = lambda: True,
         seed: list[dict[str, Any]] | None = None, seconds: float = 0.0) -> int:
     _dpi_aware()  # coordinates are physical pixels: boxes must land correctly at 125%/150% scaling too
+    style.use_display_scale()
     monitor = _setting(hud, "monitor", 0, int)
     try:
         native = backend.open_native(monitor)
