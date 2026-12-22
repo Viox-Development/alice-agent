@@ -238,7 +238,8 @@ class Check:
             self.seen.own.append((time.monotonic(), rect))
 
     def _own(self, since: float) -> list[Rect]:
-        older = [r for t, r in list(self.seen.own) if t > since] if self.seen is not None else []
+        # Windows' clock goes in steps of 16 ms: the same moment counts as after the picture
+        older = [r for t, r in list(self.seen.own) if t >= since] if self.seen is not None else []
         return self.own + older
 
     def _picture(self) -> tuple[Any, float]:

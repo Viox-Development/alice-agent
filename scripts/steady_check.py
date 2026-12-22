@@ -28,7 +28,8 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Deneme</title><style>*{margi
 body{width:880px;height:560px;position:relative;overflow:hidden;background:#fafafa}#s>*{position:absolute}
 button{width:140px;height:36px;border:1px solid #777;background:#e8e8e8;border-radius:4px}button:hover{background:#cfe0ff}
 input{width:260px;height:32px}</style><div id=s></div><script>
-const tell = o => fetch('/ev', {method: 'POST', body: JSON.stringify(o)});
+let told = 0;
+const tell = o => fetch('/ev', {method: 'POST', body: JSON.stringify({...o, no: ++told})});  // they may arrive out of order
 let run = 0;
 function add(tag, x, y, text = '', more = {}) {const e = document.createElement(tag); e.style.left = x + 'px'; e.style.top = y + 'px';
   if (tag == 'button') e.onclick = () => tell({ev: 'press', what: e.textContent}); e.textContent = text; Object.assign(e, more); s.append(e); return e}
@@ -163,13 +164,20 @@ def main(out: Path) -> int:
     def logged() -> dict[str, Any]:
         return json.loads((alice_home() / "logs" / "tools.log").read_text(encoding="utf-8").splitlines()[-1])
 
+    def in_order() -> list[dict[str, Any]]:
+        return sorted(page.rows, key=lambda r: r["no"])
+
+    def told_last(ev: str) -> str:
+        time.sleep(0.3)  # the last letter's message may still be on its way
+        return ([r["v"] for r in in_order() if r["ev"] == ev] or [""])[-1]
+
     def inputs(wait: float = 0.3) -> list[str]:
         time.sleep(wait)
-        return [r["what"] + (f"[{r['mod']}]" if r.get("mod") else "") for r in page.rows if r["ev"] == "in" and not r.get("rep")]
+        return [r["what"] + (f"[{r['mod']}]" if r.get("mod") else "") for r in in_order() if r["ev"] == "in" and not r.get("rep")]
 
     def pressed(wait: float = 0.4) -> list[str]:
         time.sleep(wait)
-        return [r["what"] for r in page.rows if r["ev"] == "press"]
+        return [r["what"] for r in in_order() if r["ev"] == "press"]
 
     def is_down(vk: int) -> bool:
         return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
@@ -219,11 +227,13 @@ def main(out: Path) -> int:
     do(ctx, {"do": "press", "keys": "left_button", "points": [at(200, 300)]}, {"do": "move", "points": [at(400, 300)]}, {"do": "key", "keys": "q"},
        {"do": "release", "points": [at(500, 400)]})
     got = inputs()
-    ends_ = [(r["what"], r["x"], r["y"]) for r in page.rows if r["ev"] == "in" and r["what"].startswith("mouse")]
+    ends_ = [(r["what"], r["x"], r["y"]) for r in in_order() if r["ev"] == "in" and r["what"].startswith("mouse")]
     near = len(ends_) == 2 and all(abs(a - b) <= 3 for e, p in zip(ends_, ((200, 300), (500, 400))) for a, b in zip(e[1:], p))
     check("mouse: press, carry, a key, release", got == ["mousedown0", "down q", "up q", "mouseup0"] and near, f"{got} {ends_}")
     ctx = scene("F2")
-    text, _t = do(ctx, {"do": "scroll", "points": [at(400, 300)], "amount": 2, "sideways": True}, {"do": "scroll", "points": [at(400, 300)], "amount": -2, "sideways": True},
+    text, _t = do(ctx, {"do": "scroll", "points": [at(400, 300)], "amount": 2, "sideways": True},
+                  {"do": "scroll", "points": [at(400, 300)], "amount": -2, "sideways": True},
+                  {"do": "wait", "seconds": 0.2},  # a browser holds a second turn of the wheel until the first is done, a key passes it
                   {"do": "scroll", "points": [at(400, 300)], "amount": -2, "hold": "ctrl"}, {"do": "triple_click", "points": [at(400, 300)]},
                   {"do": "click", "points": [at(400, 300)], "button": "forward"})
     got = list(dict.fromkeys(inputs()))
@@ -234,7 +244,8 @@ def main(out: Path) -> int:
     locked = [r["on"] for r in page.got("lock")]
     page.rows.clear()
     text, took = do(ctx, {"do": "move", "by": [-50, 200], "seconds": 0.5}, {"do": "click", "here": True}, {"do": "move", "by": [0, -100], "hold": "right_button"})
-    turn = (page.got("turn", wait=1) or [{"x": 0, "y": 0}])[-1]
+    page.got("turn", wait=1)
+    turn = ([r for r in in_order() if r["ev"] == "turn"] or [{"x": 0, "y": 0}])[-1]
     want = (screen.width * 0.1 / page.k, -screen.height * 0.05 / page.k)  # Windows' own pointer speed is in what a page is told, as with a real mouse
     check("mouse: looking round in a page that has caught the pointer", locked == [True] and all(0.5 < g / w < 2 for g, w in zip((turn["x"], turn["y"]), want)),
           f"caught {locked}, turned {turn['x']}, {turn['y']} of {want}, {inputs()} in {took:.2f} s | {text[:100]}")
@@ -313,10 +324,10 @@ def main(out: Path) -> int:
     long = "Şu an yazıyorum: ığüşöç İĞÜŞÖÇ, 1234*56 \"tırnak\"."
     ctx = scene("F7")
     text, took = do(ctx, {"do": "click", "points": [at(170, 96)]}, {"do": "type", "text": long})
-    value = (page.got("a", wait=1) or [{"v": ""}])[-1]["v"]
+    value = told_last("a")
     check("text: read back in a field", typed.LANDED in text and value == long, f"{took:.2f} s | {text} | {value!r}")
     text, took = do(ctx, goal="yazı kutusuna yaz", at=at(550, 130), text="birinci satır\nikinci satır")
-    value = (page.got("e", wait=1) or [{"v": ""}])[-1]["v"]
+    value = told_last("e")
     check("text: two lines, clicked and typed by reflex", typed.LANDED in text and value == "birinci satır\nikinci satır", f"{took:.2f} s | {text} | {value!r}")
     text, took = do(ctx, {"do": "click", "points": [at(170, 196)]}, {"do": "type", "text": "5321234567"})
     check("text: a field that puts its own spaces", typed.LANDED in text, f"{took:.2f} s | {text} | {(page.got('c') or [{}])[-1].get('v')!r}")

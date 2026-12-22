@@ -321,6 +321,14 @@ def test_what_she_did_there_herself_is_no_surprise(look):
     assert look.check().landing(600, 300) == ""  # nor in the next call that was made from the same picture
 
 
+def test_what_she_did_in_the_same_moment_as_the_picture_is_her_own_too(look, monkeypatch):
+    """Windows' clock goes in steps of 16 ms."""
+    monkeypatch.setattr(stale.time, "monotonic", lambda: look.seen.base()[0])
+    look.check().did([(560, 280), (640, 330)])
+    look.img = app((300, 300, "Save"), (600, 270, "Other"))
+    assert look.check().landing(600, 300) == ""
+
+
 def test_the_picture_it_was_chosen_from_counts_and_not_the_newest(look):
     look.img = app((300, 230, "Save"), (300, 300, "Delete all"))
     look.seen.picture(jpeg(look.img, 0.6))  # it went out while the answer was being made

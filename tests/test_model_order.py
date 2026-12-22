@@ -4,7 +4,9 @@ scored; the providers' own model lists say what is there. No test here reaches a
 from __future__ import annotations
 
 import json
+import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -233,6 +235,70 @@ def test_a_chat_shares_what_rests_with_the_other_chats():
     r._subscription_models = ["claude-opus-5-6"]
     assert ask(ChatRouter(r)) == "one" and ask(ChatRouter(r)) == "two"
     assert len(r.fakes["cliproxy"].calls) == 1
+
+
+# ------------------------------------------------------------------------------------------- over a real connection
+ORADA = [{"role": "user", "content": "orada mısın"}]
+
+
+class Service:
+    """A provider on this computer. `says`: the status and the body of every answer."""
+
+    def __init__(self, status, body):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.asked = 0
+        me = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                stream = sent.get("stream")
+                # not what ALICE asks a server of the user's own once, to know whether it can think (reasoning_caps.py)
+                me.asked += sent.get("messages") == ORADA
+                data = json.dumps(body).encode()
+                if status == 200 and stream:
+                    piece = {"id": "1", "model": "m", "choices": [{"index": 0, "delta": {"content": body["choices"][0]["message"]["content"]},
+                                                                   "finish_reason": "stop"}]}
+                    data = f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n".encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "text/event-stream" if status == 200 and stream else "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.http.server_port}/v1"
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_a_used_up_model_and_a_dead_sign_in_cost_one_try_each(streamed):
+    """The first in the order is out of quota, the second's sign-in is dead: the third answers, and the next request goes there at once."""
+    said = {"id": "1", "model": "m", "choices": [{"index": 0, "message": {"role": "assistant", "content": "buradayım"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+    services = [Service(429, {"error": {"message": "You exceeded your current quota, please check your plan", "code": "insufficient_quota"}}),
+                Service(401, {"error": {"message": "invalid or expired token", "code": "invalid_api_key"}}), Service(200, said)]
+    try:
+        cfg = make_config({"brain": [f"s{i}:m" for i in range(3)]}, auto_models=False,
+                          providers={f"s{i}": {"base_url": s.url, "api_key_env": "", "custom": True, "models": ["m"]} for i, s in enumerate(services)})
+        r, told, pieces = Router(cfg, max_wait=0), [], []
+        r.on_event = told.append
+        sink = SimpleNamespace(on_delta=pieces.append, on_reset=pieces.clear, on_reasoning=lambda t: None, cancelled=lambda: False) if streamed else None
+        start = time.monotonic()
+        for n in (1, 2):
+            pieces.clear()
+            assert r.chat("brain", ORADA, stream=sink).text == "buradayım"
+            assert not streamed or "".join(pieces) == "buradayım"
+            assert [s.asked for s in services] == [1, 1, n], told
+        assert time.monotonic() - start < 6
+    finally:
+        for s in services:
+            s.http.shutdown()
+            s.http.server_close()
 
 
 # ------------------------------------------------------------------------------------------- the settings page
