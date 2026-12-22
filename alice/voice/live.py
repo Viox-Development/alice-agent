@@ -21,7 +21,7 @@ from typing import Any, Callable
 from alice.i18n import _, speech_language, speech_language_name, speech_tag
 from alice.tools.base import ToolResult
 from alice.voice import live_models, on_screen
-from alice.voice.audio import silence
+from alice.voice.audio import in_use, silence
 from alice.voice.lang import correction, foreign, junk
 from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_goodbye, is_yes
 from alice.voice.lang import not_for_me
@@ -226,13 +226,14 @@ THINK_TOOLS = ("web_search", "web_fetch", "read_file", "list_dir", "glob", "grep
 
 
 # Catches internal notes the model reads aloud (like "TIRED: I made a syntax error...").
-_INTERNAL_TAG = re.compile(r"\b[A-Z]{4,}\s*:")
-_INTERNAL_EN = re.compile(r"`|\b(function call|syntax error|tool call|I made|I need to|I will call|let me call)\b", re.I)
+# "HTML:" and "NASA:" in an answer are words of the user's, and "I made" is an ordinary answer in English.
+_INTERNAL_TAG = re.compile(r"\s*(?:TIRED|FIXED|THOUGHTS?|THINKING|REASONING|ANALYSIS|INTERNAL|ACTION|OBSERVATION|TODO)\s*:")
+_INTERNAL_EN = re.compile(r"\b(?:function call|tool call|(?:I need to|I will|I'll|let me) (?:call|use) (?:the|a) \w+ (?:tool|function))\b", re.I)
 
 
 def looks_internal(text: str) -> bool:
     """Is the reply text a note written to the model itself, not to the user?"""
-    return bool(_INTERNAL_TAG.search(text) or _INTERNAL_EN.search(text))
+    return bool(_INTERNAL_TAG.match(text) or _INTERNAL_EN.search(text))
 
 
 _LIMIT_HINTS = ("rate limit", "billing", "quota", "resource_exhausted", "exhausted", "429", "credits are depleted", "spending cap")
@@ -514,7 +515,7 @@ class AudioOut:
         import sounddevice as sd
 
         _raise_thread_priority()
-        with sd.RawOutputStream(samplerate=self.rate, channels=1, dtype="int16", latency="high") as out:
+        with in_use(), sd.RawOutputStream(samplerate=self.rate, channels=1, dtype="int16", latency="high") as out:
             while True:
                 item = self.q.get()
                 if item is None:

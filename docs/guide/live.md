@@ -86,7 +86,8 @@ the sidebar.
     window are read on your computer when you begin to speak, and forgotten with the first step. In the first sentence of a
     "Hey Alice" conversation that moment is when she hears her name.
   - `python scripts/live_screen_check.py`, from ALICE's folder, asks Google's models whether they really use the pictures:
-    drawn ones, nothing of your screen. It uses twelve sessions unless you say otherwise.
+    drawn ones, nothing of your screen. It says how many sessions that takes (eight unless you choose fewer) and starts
+    with `--yes`. The table at the end shows, for each model, whether it saw what a step changed and how the picture got there.
   - One plain step ("aşağı kaydır", "şuna tıkla") that worked ends there: "Hey Alice" says nothing (unless the two are one,
     above), the bar shows "Done.".
     ALICE speaks when there is something to say: a question, a step that failed or one that waits for your yes.

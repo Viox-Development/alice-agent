@@ -739,7 +739,7 @@ Feature: [Quick bar](../FEATURES.md#quick-bar)
 ```toml
 # Quick bar: a small ALICE box opened with a shortcut on top of any program (needs pynput).
 [quick]
-# true: the core (alice core run) also starts the quick bar.
+# true: the core (alice core run) also starts the quick bar. false: only ALICE Live's shortcut and talk key work.
 enabled = true
 hotkey = "<ctrl>+<alt>+a"
 region_hotkey = "<ctrl>+<alt>+s"
@@ -752,7 +752,7 @@ Feature: [ALICE Live](../FEATURES.md#alice-live)
 
 ```toml
 # ALICE Live: the bar that starts, shows and stops computer control (#1538); opened with this shortcut, the sidebar
-# or the phone. Needs the quick bar's shortcuts ([quick] enabled).
+# or the phone.
 [live]
 hotkey = "<ctrl>+<alt>+<space>"
 # true: after you send, the keyboard stays in the bar for your next message. false: it goes back to the window you

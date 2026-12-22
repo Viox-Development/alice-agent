@@ -57,7 +57,9 @@ def core_cmd(argv: list[str]) -> int:
 
         refresh_home()  # write new key lines from the update into .env
         from alice.safety.killswitch import global_kill_switch
+        from alice.tools.computer import _dpi_aware
 
+        _dpi_aware()  # before the tray and the shortcuts open a window: later on Windows no longer takes it
         # Global double-Esc kill switch (#1378): registered before any UI/voice exists so a runaway action loop can
         # always be aborted. A failure is kept in global_kill_switch.problem; live/drive mode refuses to start then.
         if "--once" not in argv and not global_kill_switch.start_global_listener():
@@ -103,8 +105,8 @@ def core_cmd(argv: list[str]) -> int:
             "--once" not in argv else None
         if phone is not None and shared is not None and host is not None:
             host.publish()  # phone changed the shared state key: desktop address also changed
-        quick = _start_quick(cfg, shared, tell=lambda text: tell(core, _("Shortcuts"), text)) if cfg.data.get("quick", {}).get("enabled", True) and \
-            "--once" not in argv else None
+        # with [quick] off too: ALICE Live's shortcut and its hold-to-talk key are not the quick bar's (#1686)
+        quick = _start_quick(cfg, shared, tell=lambda text: tell(core, _("Shortcuts"), text)) if "--once" not in argv else None
         try:
             if "--once" in argv:
                 core.tick()

@@ -2870,6 +2870,7 @@ class AppState:
         ("voice", "alert_volume"): (0.25, 0.5, 0.75, 1.0),
         ("voice", "ptt_key"): "key or off",
         ("voice", "follow_up"): (0, 3, 5),
+        ("voice", "live_backend"): ("auto", "chatgpt", "gemini"),  # who hears "Hey Alice" (#1686)
         ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
@@ -3103,9 +3104,26 @@ class AppState:
 
         v = self.cfg.data.get("voice", {})
         key_env = self.cfg.data.get("providers", {}).get("gemini", {}).get("api_key_env", "GEMINI_API_KEY")
-        return {"live": str(v.get("live_voice", "Kore")), "tts": str(v.get("tts_cloud", "gemini:Aoede")),
+        from alice.voice import one_model
+
+        return {"live": str(v.get("live_voice", "Kore")), "speaker": self._live_speaker(), "one_model": one_model.enabled(self.cfg),
+                "chatgpt_voice": str(v.get("live_realtime_voice", "marin")), "tts": str(v.get("tts_cloud", "gemini:Aoede")),
                 "can_preview": bool(os.environ.get(key_env, "").strip()),
                 "voices": [{"name": n, "desc": _(d)} for n, d in ALL_GEMINI_VOICES.items()]}
+
+    def _live_speaker(self) -> str:
+        """Whose voice "Hey Alice" speaks with, as far as it shows without asking: "ChatGPT", or "" for Gemini."""
+        from alice.voice import one_model
+
+        backend = str((self.cfg.data.get("voice", {}) or {}).get("live_backend", "auto")).strip().lower()
+        if backend == "gemini" or one_model.enabled(self.cfg):
+            return ""
+        try:
+            from alice.voice.live_chatgpt import RealtimeSession
+
+            return "ChatGPT" if RealtimeSession(self.cfg, None).available else ""
+        except Exception:  # noqa: BLE001 - not set up: Gemini speaks
+            return ""
 
     def voice_preview(self, name: str) -> dict[str, Any]:
         """Short sample in the speech language with this voice (wav, base64), cached per voice and language."""

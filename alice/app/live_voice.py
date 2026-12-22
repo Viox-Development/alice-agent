@@ -33,8 +33,11 @@ LIMIT_REST = 3600.0  # s: the same after a usage limit, as in "Hey Alice"
 
 
 def on(cfg: Any) -> bool:
-    """[live] direct_voice: the bar's microphone goes straight to the live voice model when there is one."""
+    """[live] direct_voice: the bar's microphone goes straight to ChatGPT's live voice when there is one. Not when
+    [voice] live_backend says that only Gemini may hear the user."""
     data = getattr(cfg, "data", None) or {}
+    if str((data.get("voice", {}) or {}).get("live_backend", "auto")).strip().lower() == "gemini":
+        return False
     value = (data.get("live", {}) or {}).get("direct_voice", True)
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 

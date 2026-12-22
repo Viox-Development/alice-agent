@@ -162,7 +162,7 @@ def test_live_settings_are_on_the_computer_control_page():
         assert key in AppState.ASSISTANT_SETTINGS, key
     js = (Path(__file__).resolve().parents[1] / "alice" / "app" / "static" / "settings-alice.js").read_text(encoding="utf-8")
     page = js[js.index("SX_DRAW.computer"):js.index("/* ================================================================== Tools")]
-    for call in ('sxHotkey(v, "live", "hotkey"', 'sxOnOff(v, "live", "keep_focus"', 'sxNote(v, "live", "instructions"',
+    for call in ('sxHotkey(v, "live", "hotkey"', 'sxOnOff(v, "live", "keep_focus"', 'sxOwnWords(v, "live", "instructions"',
                  '"drive", "on_takeover"', '"drive", "resume_after"'):
         assert call in page, call
 
