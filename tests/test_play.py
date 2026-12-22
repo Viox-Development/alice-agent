@@ -120,3 +120,13 @@ def test_one_direction_in_a_game_needs_no_longer_wait(front):
     assert verdict("sola") == "whole" and verdict("sola ve") == "open"
     front("Not Defteri")
     assert verdict("sola") == ""
+
+
+def test_hands_tells_which_window_she_plays(front):
+    from alice.tools import hands
+
+    front("Elma Topla - Google Chrome")
+    hands._played(["ctrl+z", "enter"])
+    assert instant.match_instant_command("aşağı kaydır").kind == "scroll"
+    hands._played(["down", "left"])
+    assert instant.match_instant_command("aşağı kaydır").game
