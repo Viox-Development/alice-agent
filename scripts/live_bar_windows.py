@@ -183,13 +183,14 @@ class Check:
         self.say(("ok   " if ok else "FAIL ") + line)
 
     def open(self, mic: Path) -> Page:
-        args = (f"--remote-debugging-port={PORT} --remote-allow-origins=* --use-fake-device-for-media-stream "
+        # pywebview writes this setting at the end of the browser's arguments; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS does not
+        # count beside its own ones
+        args = (f"{PORT} --remote-allow-origins=* --use-fake-device-for-media-stream "
                 f"--use-file-for-fake-audio-capture={mic}%noloop")
-        # The bar's own process (live.window_command), with the debugging port asked for the way pywebview does it as well
-        code = (f"import sys, webview; webview.settings['REMOTE_DEBUGGING_PORT'] = {PORT}; "
+        # The bar's own process, as live.window_command starts it
+        code = (f"import sys, webview; webview.settings['REMOTE_DEBUGGING_PORT'] = {args!r}; "
                 "from alice.app.live import window_main; sys.exit(window_main(sys.argv[1]))")
-        self.proc = subprocess.Popen([sys.executable, "-c", code, self.url], cwd=ROOT,
-                                     env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": args})
+        self.proc = subprocess.Popen([sys.executable, "-c", code, self.url], cwd=ROOT)  # noqa: S603
         page = Page()
         until(lambda: page.run("typeof live === 'object' && live.one === true"), 20, "the page does not know the live model is on")
         return page
