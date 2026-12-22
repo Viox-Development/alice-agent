@@ -196,8 +196,9 @@ screen pixels, on any monitor. A close-up clicks nothing, excluded apps are blac
 spot once more before it clicks: if something else is there now, it doesn't.
 
 Things without a name: `reflex` finds its target by name, so it can't sort eight cards or play 2048. `hands`
-(`alice/tools/hands.py`) takes the points the model sees, up to 60 steps in one call: click, drag (also along a curve), hold,
-keys, text, a beat with exact times, `follow` for something that moves and `watch` for something that shows only briefly.
+(`alice/tools/hands.py`) takes the points the model sees, up to 60 steps in one call: one, two or three clicks with any of the
+five buttons, drag (also along a curve), press and release as steps of their own, the wheel up, down and sideways, a move to a
+point or by an amount (for a game or a 3D program that catches the pointer, `alice/tools/mouse.py`), keys, text, a beat with exact times, `follow` for something that moves and `watch` for something that shows only briefly.
 Each step passes the mode, "ask before each step", the safety gate, the excluded apps, Stop, double Esc and the takeover.
 `scripts/hands_check.py` tries all of it on a real desktop (the "Hands on Windows" workflow runs it).
 

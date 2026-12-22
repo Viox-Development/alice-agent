@@ -605,3 +605,10 @@ def test_a_held_key_repeats_itself_like_on_a_keyboard(monkeypatch):
     grip.let_go()
     global_kill_switch.reset()
     assert sent == [("b", False), ("b", False), ("b", True)]
+
+
+def test_a_key_stays_down_while_she_watches_and_comes_up_before_a_look_without_it(keyed, monkeypatch):
+    monkeypatch.setattr(hands, "watch", lambda ctx, screen, s: keyed.pg.calls.append(("watch",)) or ([(0.0, None)], 0))
+    monkeypatch.setattr(hands, "sheet", lambda frames: "x")
+    keyed.do({"do": "press", "keys": "w"}, {"do": "watch"}, {"do": "release"}, {"do": "watch"}, {"do": "watch", "hold": "e"}, {"do": "watch"})
+    assert keyed.pg.calls == [("key down", "w"), ("watch",), ("key up", "w"), ("watch",), ("key down", "e"), ("watch",), ("key up", "e"), ("watch",)]

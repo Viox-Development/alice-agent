@@ -65,6 +65,7 @@ addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', e => {e.preventDefault(); tell({ev: 'in', what: 'wheel ' + (e.deltaX > 0 ? 'right' : e.deltaX < 0 ? 'left' : e.deltaY > 0 ? 'down' : 'up'), mod: e.ctrlKey ? 'c' : ''})}, {passive: false});
 addEventListener('click', e => {if (e.detail > 1) tell({ev: 'in', what: 'click no. ' + e.detail})});
 let turned = [0, 0]; document.addEventListener('pointerlockchange', () => {turned = [0, 0]; tell({ev: 'lock', on: !!document.pointerLockElement})});
+document.addEventListener('pointerlockerror', () => tell({ev: 'nolock'}));
 addEventListener('mousemove', e => {if (document.pointerLockElement) {turned[0] += e.movementX; turned[1] += e.movementY; tell({ev: 'turn', x: turned[0], y: turned[1]}); return} tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}); tell({ev: 'go', mod: (e.shiftKey ? 's' : ''), b: e.buttons})});
 tell({ev: 'up'});
 </script>"""
@@ -85,7 +86,7 @@ def main(out: Path) -> int:
     from alice.safety.killswitch import global_kill_switch, held_tracker
     from alice.tools import hands, pointed, stale, typed
     from alice.tools.base import ToolContext, ToolError, ToolResult
-    from alice.tools.computer import press_keys
+    from alice.tools.computer import _pyautogui, press_keys
     from alice.tools.imaging import screen_capture
     from alice.voice.live import screen_frame
 
@@ -214,14 +215,20 @@ def main(out: Path) -> int:
           "mousedown0", "mouseup0", "click no. 2", "click no. 3", "mousedown4", "mouseup4"], f"{got} | {text[:100]}")
     ctx = scene("F8")
     do(ctx, {"do": "click", "points": [at(300, 280)]}, {"do": "wait", "seconds": 1})
-    locked = bool(page.got("lock"))
+    locked = [r["on"] for r in page.got("lock")]
     page.rows.clear()
     text, took = do(ctx, {"do": "move", "by": [-50, 200], "seconds": 0.5}, {"do": "click", "here": True}, {"do": "move", "by": [0, -100], "hold": "right_button"})
     turn = (page.got("turn", wait=1) or [{"x": 0, "y": 0}])[-1]
     want = (screen.width * 0.1 / page.k, -screen.height * 0.05 / page.k)
-    check("mouse: looking round in a page that has caught the pointer", locked and abs(turn["x"] - want[0]) < 12 and abs(turn["y"] - want[1]) < 12,
-          f"turned {turn['x']}, {turn['y']} of {want}, {inputs()} in {took:.2f} s | {text[:100]}")
+    check("mouse: looking round in a page that has caught the pointer", locked == [True] and abs(turn["x"] - want[0]) < 12 and abs(turn["y"] - want[1]) < 12,
+          f"caught {locked}, refused {len(page.got('nolock'))} times, turned {turn['x']}, {turn['y']} of {want}, {inputs()} in {took:.2f} s | {text[:100]}")
     press_keys("esc")
+    ctx = scene("F2")
+    do(ctx, {"do": "move", "points": [at(300, 300)]})
+    a = _pyautogui().position()
+    do(ctx, {"do": "move", "by": [100, 200], "seconds": 0.5})
+    b = _pyautogui().position()
+    print(f"      a free pointer moved by {b[0] - a[0]}, {b[1] - a[1]} for {0.2 * screen.width:.0f}, {0.1 * screen.height:.0f}", flush=True)
     ctx = scene("F2")
     do(ctx, {"do": "key", "keys": "right", "seconds": 1.5})
     again = sum(bool(r.get("rep")) for r in page.rows if r["ev"] == "in")
@@ -253,8 +260,6 @@ def main(out: Path) -> int:
     text, took = do(ctx, {"do": "click", "points": [at(110, 98)]}, {"do": "wait", "seconds": 0.4}, {"do": "click", "points": [at(370, 158)]}, {"do": "click", "points": [at(370, 218)]})
     check("old picture: the page moved after the first click", pressed() == ["Yenile"] and logged()["why"] == "screen_changed", f"{pressed(0)}, log: {logged().get('why')} | {text}")
     ctx = scene("F4")
-    from alice.tools.computer import _pyautogui
-
     k = page.k
     _pyautogui().click(round((page.left + 110) * k), round((page.top + 98) * k))  # it moves after the picture was taken
     time.sleep(0.6)

@@ -208,8 +208,8 @@ def _held(step: Step, raw: dict[str, Any], n: int, pressed: list[str]) -> None:
     step.hold = list(dict.fromkeys([*pressed, *held.read(raw.get("hold"), n)]))
     if not step.hold:
         return
-    if step.do in ("type", "watch", "follow"):
-        raise ToolError(f"step {n}: {step.do} goes without hold; for a combination use key, e.g. 'ctrl+a'")
+    if step.do == "type":
+        raise ToolError(f"step {n}: type goes without hold, and with nothing pressed; for a combination use key, e.g. 'ctrl+a'")
     own = str(raw.get("button") or CLICKS.get(step.do, ("left",))[0]).lower()
     if step.do in ("drag", *CLICKS) and own in [held.button(k) for k in step.hold]:
         raise ToolError(f"step {n}: {step.do} presses the {own} button itself, and it is down already")
@@ -1182,7 +1182,7 @@ class Hands(Tool):
         if step.do == "wait" and not step.hold:
             self._hold(ctx, step, call)
             return self._wait(ctx, step, call)
-        if step.do == "watch":
+        if step.do == "watch" and call.grip.down == step.hold:  # what is down stays down; to take something is an input (below)
             frames, _changes = watch(ctx, screen, 3.0 if step.seconds is None else step.seconds)
             offset = seen[-1][0] if seen else 0.0
             seen += [(offset + t, img) for t, img in frames]
@@ -1204,9 +1204,9 @@ class Hands(Tool):
         if step.hold and step.do in (*CLICKS, "drag"):  # before a key goes down that would be up again at once
             call.landing(step.strokes()[0], n, True)
         self._hold(ctx, step, call)
-        if step.do == "wait":
+        if step.do in ("wait", "watch"):
             call.did(step)
-            return self._wait(ctx, step, call)
+            return self._wait(ctx, step, call) if step.do == "wait" else self._one(ctx, step, call, n)
         pace = drive.speed(ctx.config)
         # Only the slow speed waits until the user has seen the pointer: here the model has already chosen every step.
         pause = pace.preview if pace == drive.SPEED_PROFILES["deliberate"] else 0.0
