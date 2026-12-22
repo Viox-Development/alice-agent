@@ -17,8 +17,9 @@ def all_tools(config=None, emit=lambda s: None, host: str | None = None) -> list
     """Built-in tools + plugin tools (see alice/plugins.py).
 
     host: where the chat runs, this machine by default. A cloud chat (#1050) gets only the tools that don't need the
-    PC and have a confined implementation (alice/tools/placement.py)."""
-    from alice import hosts, plugins
+    PC and have a confined implementation (alice/tools/placement.py). In the browser (hosts.WEB) alice/places.py says
+    which there are."""
+    from alice import hosts, places, plugins
 
     from alice.connect import connector_tools
 
@@ -28,10 +29,13 @@ def all_tools(config=None, emit=lambda s: None, host: str | None = None) -> list
         from alice.tools.placement import for_cloud
 
         return for_cloud(tools)
+    tools = places.tools(tools)
     reserved = {t.name for t in tools} | set(groups.GROUPS) | {"all"}
     # Connections (TOML-defined services) before plugins: reserve their names for plugins too.
     conns = connector_tools(config, emit, reserved=reserved)
     reserved |= {t.name for t in conns}
+    if places.is_limited():
+        return tools + conns  # a plugin is a program
     plugins.load_plugins(config, emit, reserved=reserved)
     return tools + conns + plugins.plugin_tools()
 
@@ -39,9 +43,9 @@ def all_tools(config=None, emit=lambda s: None, host: str | None = None) -> list
 def attach_mcp(agent, ctx: ToolContext, emit=lambda s: None, host: str | None = None) -> int:
     """Start MCP servers in config and add their tools to the agent. Not in a cloud chat (#1050): an MCP server is a
     program started on the machine, like a plugin."""
-    from alice import hosts
+    from alice import hosts, places
 
-    if hosts.is_cloud(hosts.this_host()) or host == hosts.CLOUD:
+    if hosts.is_cloud(hosts.this_host()) or host == hosts.CLOUD or places.is_limited():
         return 0
     from alice.mcp import load_mcp
 

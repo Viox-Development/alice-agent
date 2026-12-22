@@ -402,11 +402,19 @@ def due_cards(now: float | None = None) -> list[str]:
     return out
 
 
+def day_tools() -> list[dict[str, str]]:
+    """On the web without the phone's card: the phone app doesn't show this ALICE's chats."""
+    from alice import hosts
+
+    return [t for t in TOOLS_OF_DAY if hosts.place() != hosts.WEB or t["key"] != "phone"]
+
+
 def next_tool() -> tuple[int, dict[str, str]]:
     """Today's tool: the next one in the list after the ones already shown (it starts again after the last)."""
     shown = sum(1 for r in _load("feed.json") if r.get("kind") == "tool")
-    i = shown % len(TOOLS_OF_DAY)
-    return i, TOOLS_OF_DAY[i]
+    tools = day_tools()
+    i = shown % len(tools)
+    return i, tools[i]
 
 
 def greeting(name: str, now: float | None = None) -> str:

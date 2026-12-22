@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from alice.config import alice_home
+from alice.i18n import _
 
 RESTART_GRACE = 90.0  # s: the window waits this long for the new address while the core restarts
 ATTACH_WAIT = 60.0    # s: timeout waiting for the app server to be ready after launching an inactive core
@@ -161,6 +162,25 @@ def attach(start: Callable[[], bool] | None = None, wait: float = ATTACH_WAIT) -
     return ""
 
 
+def deliver(state: Any, sid: str, text: str) -> str:
+    """Deliver PR tracking output as a message to the chat that wrote code. Empty: delivered; else why it failed.
+    If the chat is currently busy with another task it is not interrupted ("meşgul"): watcher retries next tick."""
+    if state is None:
+        return _("the app isn't ready")
+    chat = state.find_chat(sid)
+    if chat is not None and chat.busy:
+        return "meşgul"
+    ok, err = state.send(text, sid=sid, background=True)  # ALICE's own job, not the user's message (#1219)
+    return "" if ok else (err or _("could not send"))
+
+
+def working(state: Any) -> bool:
+    """Whether a chat is currently running in the app."""
+    from alice.tools import workflow
+
+    return bool(state.agent.busy or state._queued or state.chat.working or state.running() or workflow.any_running())
+
+
 class AppHost:
     """App server inside the core. Setup runs in the background: does not block core startup."""
 
@@ -229,12 +249,7 @@ class AppHost:
     @property
     def busy(self) -> bool:
         """Whether a chat is currently running in the app (core should not restart for update during this)."""
-        st = self.state
-        if st is None:
-            return False
-        from alice.tools import workflow
-
-        return bool(st.agent.busy or st._queued or st.chat.working or st.running() or workflow.any_running())
+        return self.state is not None and working(self.state)
 
     def stop(self) -> None:
         with self._lock:

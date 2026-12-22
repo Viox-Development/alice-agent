@@ -71,7 +71,9 @@ def enabled(config: Any = None) -> bool:
     on = True
     if isinstance(mem, dict):
         on = bool(mem.get("enabled", True))
-    return on and supported()
+    from alice import places
+
+    return on and supported() and not places.is_limited()  # the vault's own engine is a program
 
 
 def upstream_version() -> str:

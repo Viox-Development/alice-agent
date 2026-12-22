@@ -118,6 +118,7 @@ def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], s
 
 class Core:
     cloud = False  # True on the server (set in __init__; tests that skip __init__ get the PC)
+    place = "pc"
 
     def __init__(self, cfg: Config, store: Store | None = None, monitors: list[Monitor] | None = None,
                  notifier: Notifier | None = None, rules: RuleSet | None = None, tasks: TaskStore | None = None,
@@ -126,10 +127,12 @@ class Core:
         self.cfg = cfg
         # On the server (host "cloud", #1050) the core runs only what doesn't need a PC: feeds, rules, scheduled jobs,
         # standing tasks, mail, memory care, PR watch. The PC's monitors, game and voice prep, the welcome back,
-        # KAIROS and the self-update (the server is updated by its deploy) are left out.
+        # KAIROS and the self-update (the server is updated by its deploy) are left out. For a browser (hosts.WEB) it runs
+        # in a computer of the person's own on the server: alice/places.py says what of this runs where.
         from alice import hosts
 
         self.cloud = hosts.is_cloud(host if host is not None else hosts.this_host())
+        self.place = hosts.CLOUD if self.cloud else hosts.place()
         c = cfg.data.get("core", {})
         self.interval = float(c.get("interval", 15))
         self.voice = "off"  # written to core-state.json: "listening" (microphone is being listened to), "no-mic", "off"
@@ -144,8 +147,8 @@ class Core:
         self.notifier = notifier or Notifier(self.store, lambda: self.modes.policy,
                                              desktop=bool(c.get("desktop_notifications", True)))
         if monitors is None:
-            monitors = [] if self.cloud else [self.pc]
-            export = "" if self.cloud else cfg.data.get("watch", {}).get("export_path", "")
+            monitors = [self.pc] if self.does("pc_monitor") else []
+            export = cfg.data.get("watch", {}).get("export_path", "") if self.does("watch_export") else ""
             if export:
                 from alice.health.watch import WatchMonitor
 
@@ -157,11 +160,11 @@ class Core:
 
             monitors.append(FeedMonitor(self.notifier.send, run_agent, cfg, decider=decider,
                                         emit=lambda s: self.store.add_event("info", s, topic="feed")))
-            if c.get("net_watch", True) and not self.cloud:
+            if c.get("net_watch", True) and self.does("net_watch"):
                 from alice.core.watchdogs import NetWatch
 
                 monitors.append(NetWatch(self.store, self.notifier.send))
-            if c.get("phone_notifications", True) and not self.cloud:
+            if c.get("phone_notifications", True) and self.does("phone_watch"):
                 from alice.home.phone_watch import PhoneWatch
 
                 monitors.append(PhoneWatch(self.notifier.send, mode=lambda: self.modes.current))
@@ -215,7 +218,8 @@ class Core:
         # Background job: mail, health report, weekly summary, night cycle, memory care, anticipation (every 10 min,
         # in the background).
         self.memory_every = float(c.get("memory_every_minutes", 10)) * 60
-        self._last_memory = time.monotonic()
+        # On the web it runs for minutes at a time, not all day: the first look is right away, not after ten minutes.
+        self._last_memory = time.monotonic() - (self.memory_every if self.place == hosts.WEB else 0.0)
         self._memory_thread: threading.Thread | None = None
         self._router: Any = None
         # PR tracking (alice/prwatch.py): the watched PRs are checked in the background every few minutes.
@@ -235,6 +239,12 @@ class Core:
 
         self.kairos = Kairos(cfg, self.store, policy=lambda: self.modes.policy)
 
+    def does(self, what: str) -> bool:
+        """Does this part of the core's work run where this core runs? (alice/places.py CORE)"""
+        from alice import places
+
+        return places.core_runs(what, self.place)
+
     # ------------------------------------------------------------------ tick
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
@@ -251,7 +261,7 @@ class Core:
             self.store.add_many(rows, now)
         self._update_mode(now)
         try:
-            if not self.cloud:
+            if self.does("game_health"):
                 self.game_health.check(self.modes.current, now)
         except Exception as e:  # noqa: BLE001 - the watchdog must not stop the tick
             self.store.add_event("error", _("game health check failed"), repr(e)[:300], topic="core")
@@ -270,8 +280,9 @@ class Core:
             (_("scheduled tasks"), lambda: self._run_due(now)),
             (_("tasks"), lambda: self.standing.tick(now)),
         ]
-        if not self.cloud:
+        if self.does("update"):
             steps.append((_("update check"), lambda: self._maybe_update(now)))
+        if self.does("account_sync"):
             steps.append((_("account"), self._maybe_account_sync))
         steps += [
             (_("memory job"), self._maybe_memory),
@@ -283,12 +294,12 @@ class Core:
             except Exception as e:  # noqa: BLE001 - a step must not stop the tick
                 self._step_error(name, e)
         try:
-            if not self.cloud:
+            if self.does("greeting"):
                 self.greeter.tick()
         except Exception as e:  # noqa: BLE001 - the greeter must not stop the core
             self.store.add_event("error", _("greeting failed"), repr(e)[:300], topic="core")
         try:
-            if not self.cloud:
+            if self.does("kairos"):
                 self.kairos.tick()
         except Exception as e:  # noqa: BLE001 - the watch must not stop the core
             self.store.add_event("error", _("KAIROS failed"), repr(e)[:300], topic="core")
@@ -312,7 +323,7 @@ class Core:
         except Exception:  # noqa: BLE001 - must not stop the core from starting
             pass
         try:
-            if not self.cloud:
+            if self.does("pc_monitor"):
                 self.pc._procs()  # process names only; temperature/GPU queries wait for the first tick
         except Exception:  # noqa: BLE001
             pass
@@ -335,7 +346,7 @@ class Core:
         # The mode is written on every tick so the interval calculations stay correct even while the service is off;
         # "off" is written at shutdown, but if that write is lost, the last mode must not last forever.
         self.store.add(MODE_KEY, text=mode, ts=now)
-        if self.cloud:  # no HUD or game on the server
+        if not self.does("hud"):  # no HUD or game on the server
             if changed:
                 self.store.add_event("mode", _("Mode: {mode}", mode=_(MODE_NAMES.get(mode, mode))), severity="info",
                                      topic="mode")
@@ -476,21 +487,21 @@ class Core:
         The steps are independent: because the calendar returned a 404, no reminder or e-mail notification had gone
         out for two weeks. The same error is not written to the log every hour; it is written once a day."""
         steps: list[tuple[str, Callable[[], Any]]] = []
-        cloud = self.cloud
-        if not cloud:
+        if self.does("voice_latency"):
             steps.append((_("voice mode latency report"), self._latency_report))
         steps += [
             (_("important e-mails"), self._important_mail),
             (_("health report"), self._health_report),
         ]
-        if not cloud:  # the week on this PC: flights, the programs used and the modes (it never needed the old memory)
-            steps += [(_("weekly summary"), self._weekly), (_("night cycle"), self._night)]
+        if self.does("weekly"):  # the week on this PC: flights, the programs used and the modes (it never needed the old memory)
+            steps.append((_("weekly summary"), self._weekly))
+        if self.does("night"):
+            steps.append((_("night cycle"), self._night))
         steps.append((_("memory care"), self._kasa_care))
-        if not cloud:  # game prep and the spoken morning prep are for the PC
-            steps += [
-                (_("anticipation"), lambda: self.anticipator.check()),
-                (_("morning prep"), self._morning),
-            ]
+        if self.does("anticipation"):  # game prep and the spoken morning prep are for the PC
+            steps.append((_("anticipation"), lambda: self.anticipator.check()))
+        if self.does("morning"):
+            steps.append((_("morning prep"), self._morning))
         for name, fn in steps:
             try:
                 fn()
@@ -816,7 +827,7 @@ class Core:
         self.store.add_event("core", _("Core started"), severity="info", topic="core")
         _take_stop_request()  # an unused stop request sent to the previous core must not shut down the new one
         clip = None
-        if (self.cfg.data.get("core") or {}).get("clipboard_history", True):
+        if (self.cfg.data.get("core") or {}).get("clipboard_history", True) and self.does("clipboard"):
             try:  # clipboard history, for "az önce kopyaladığım" ("what I just copied") (alice/core/clipwatch.py)
                 from alice.core.clipwatch import ClipWatch
 

@@ -183,7 +183,7 @@ def prune_scratch(days: int = SCRATCH_DAYS) -> int:
 def environment(cwd: Path, config: Any = None) -> str:
     """The Environment block: where ALICE runs and what it is (alice/selfaware.py adds the version, time zone,
     features and services)."""
-    from alice import selfaware, workspace
+    from alice import places, selfaware, workspace
 
     if workspace.active():
         try:
@@ -205,6 +205,8 @@ def environment(cwd: Path, config: Any = None) -> str:
         more = selfaware.environment_lines(config)
     except Exception:  # noqa: BLE001 - a fact that can't be read is left out, never the prompt
         more = []
+    if place := places.words():
+        more = [place, *more]
     return ENVIRONMENT.format(os=selfaware.os_name(), shell=shell, cwd=cwd, date=datetime.now().strftime("%Y-%m-%d %A"),
                               home=alice_home(), scratch=scratch_dir(),
                               more="".join("\n" + line for line in more))

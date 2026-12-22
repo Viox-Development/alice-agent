@@ -17,6 +17,8 @@ const NEEDS_PC = {
   subscription: _("This subscription can only be used by ALICE on your own computer. Here, add an API key."),
   desktop: _("These appear on your computer's desktop, so they need ALICE there."),
   setting: _("This is a setting of ALICE on your own computer. Open it there."),
+  browser: _("ALICE's own browser isn't on this server. She can still read pages and search the web."),
+  commands: _("Whoever runs this server hasn't allowed your account to run programs yet, so this is off."),
   wifi: _("This links a phone to a computer on the same Wi-Fi. Without one, sign in to this account on the phone."),
 };
 const PC_DOWNLOAD = "https://github.com/Viox-Development/alice-agent/releases/latest";
@@ -46,6 +48,29 @@ function pcOnly(part, reason) {
   if (head) head.after(line); else part.prepend(line);
   return part;
 }
+
+/* Several tabs and devices show different chats of one ALICE at the same time, so what a page asks about a chat names the
+   one it shows (AppState.at in alice/app/server.py). On a computer there is one window and one front chat: nothing is
+   added there. A tab keeps its chat when it is loaded again. */
+const CHAT_CALLS = new RegExp("^/api/(state|history|changes(/revert)?|usage|prs(/.*)?|procs(/.*)?|subagents(/.*)?|agents/.*|skills/.*"
+  + "|workflows(/.*)?|files|commands|recap|models/(all|hide)|send|stop|mode|model(/settings)?|ultracode|thinking(/.*)?|clear|new|compact"
+  + "|rewind|cwd|github/open|git/.*|work/action|feed/tick|channel|main|project/(create|check_guess))$");
+let chatShown = (() => { try { return (ALICE_WEB && sessionStorage.getItem("alice.chat")) || ""; } catch { return ""; } })();
+function showsChat(sid) {
+  if (!ALICE_WEB || sid === chatShown) return;
+  chatShown = sid || "";
+  try { sessionStorage.setItem("alice.chat", chatShown); } catch { /* it lasts until the page is loaded again */ }
+}
+function forChat(path, body, sid = chatShown) {
+  const [name, query] = path.split("?");
+  if (!ALICE_WEB || !sid || !CHAT_CALLS.test(name) || (body && "sid" in body) || new URLSearchParams(query).has("sid")) return [path, body];
+  return body === undefined ? [`${path}${query ? "&" : "?"}sid=${encodeURIComponent(sid)}`, body] : [path, { sid, ...body }];
+}
+
+// The server doesn't know the browser's time zone: dates and schedules follow it (AppState.here).
+if (ALICE_WEB) window.addEventListener("load", () => {
+  if (typeof api === "function") api("/api/here", { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+});
 
 /* A web address the person pressed: on the computer ALICE hands it to the default browser (the app's own window isn't
    one); in a browser it opens in a new tab. Called from the click itself, or the browser blocks the tab. */
