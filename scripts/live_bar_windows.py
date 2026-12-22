@@ -344,7 +344,7 @@ class Check:
         ctypes.windll.gdi32.DeleteObject(rgn)  # type: ignore[attr-defined]
         self.bottoms.add(round(top + bar[4] * k))
         self.expect(not bad, f"{where} {theme} {name}: whole ({right - left}x{bottom - top} at {left},{top}, page {w}x{h}"
-                             f"{', see-through' if got['soft'] else ', cut'}{', opens down' if got['down'] == 'true' and up else ''}"
+                             f"{', see-through' if got['soft'] else ', cut'}{', opens down' if got.get('down') == 'true' and up else ''}"
                              f"{', scrolls ' + str(got['over']) if any(v > 2 for v in got['over']) else ''}){' ' + json.dumps(bad) if bad else ''}")
         return ImageGrab.grab((max(0, left - 16), max(0, top - 16), right + 16, bottom + 16))
 
