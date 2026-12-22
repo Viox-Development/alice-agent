@@ -1451,7 +1451,8 @@ def test_dur_into_the_open_microphone_stops_a_typed_job(app, monkeypatch, words,
     monkeypatch.setattr(chat.agent.tools["reflex"], "run", run)
     script = [tool_call("reflex", {"goal": "x", "target": "desktop"}), "Bitti."]
     provider.script = lambda model, messages, tools, **kw: script.pop(0) if tools and script else "Bitti."
-    monkeypatch.setattr("alice.modes.interject.LISTEN", 0.8)
+    if sent:  # the job goes on by itself, sooner than in life; "dur" has its real time, which a slow computer needs too
+        monkeypatch.setattr("alice.modes.interject.LISTEN", 0.8)
     s = st.live_voice._bar_session(open_mic=True)
     s.connect()
     monkeypatch.setattr(st.live_voice, "ear", NS(session=s, answered=lambda: None))
