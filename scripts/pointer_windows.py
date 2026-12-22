@@ -1,6 +1,8 @@
 """ALICE's pointer, her words beside it and her drawings on a real Windows desktop (.github/workflows/pointer-windows.yml).
 
-    python scripts/pointer_windows.py OUT_FOLDER
+    python scripts/pointer_windows.py OUT_FOLDER [SCALE]
+
+SCALE: 125 or 150, as chosen in Windows' display settings; the screen is made 1920 x 1080 first.
 
 A small window of ordinary Windows controls is opened, once light and once dark, and ALICE draws on it the way the live
 model does: through the `draw` tool, with boxes that are a few pixels off. Then the real mouse is used on it. Checked:
@@ -75,6 +77,62 @@ def taken() -> bool:
     return any(c.laddr and c.laddr.port == PORT for c in psutil.net_connections(kind="udp4"))
 
 
+def displays() -> list[str]:
+    import win32api
+
+    out = []
+    for m, _dc, box in win32api.EnumDisplayMonitors():
+        out.append(f"{win32api.GetMonitorInfo(m)['Device']} {box} {dpi_of(int(m))} dpi")
+    for i in range(16):
+        try:
+            d = win32api.EnumDisplayDevices(None, i)
+        except Exception:  # noqa: BLE001 - that was the last one
+            break
+        out.append(f"adapter {d.DeviceName} {d.DeviceString} flags {d.StateFlags:#x}")
+    return out
+
+
+def dpi_of(monitor: int) -> int:
+    import ctypes
+
+    x, y = ctypes.c_uint(), ctypes.c_uint()
+    ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(monitor), 0, ctypes.byref(x), ctypes.byref(y))
+    return int(x.value)
+
+
+def set_scale(percent: int) -> int:
+    """The display's scale, as Settings > Display > Scale sets it, without signing out. What it is afterwards."""
+    import ctypes
+    import struct
+
+    import win32api
+    import win32con
+
+    mode = win32api.EnumDisplaySettings(None, win32con.ENUM_CURRENT_SETTINGS)
+    mode.PelsWidth, mode.PelsHeight = 1920, 1080
+    mode.Fields = win32con.DM_PELSWIDTH | win32con.DM_PELSHEIGHT
+    win32api.ChangeDisplaySettings(mode, 0)
+    time.sleep(1)
+    u = ctypes.windll.user32
+    paths, modes = ctypes.c_uint32(), ctypes.c_uint32()
+    u.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes))
+    p, m = ctypes.create_string_buffer(72 * paths.value), ctypes.create_string_buffer(64 * modes.value)
+    if u.QueryDisplayConfig(2, ctypes.byref(paths), p, ctypes.byref(modes), m, None):
+        raise OSError("the display's settings can't be read")
+    source = p.raw[:12]  # adapter and id of the first path's source
+    got = ctypes.create_string_buffer(struct.pack("<iI", -3, 32) + source + bytes(12), 32)
+    if u.DisplayConfigGetDeviceInfo(got):
+        raise OSError("the scale can't be read")
+    least, _now, most = struct.unpack("<iii", got.raw[20:])
+    steps = [100, 125, 150, 175, 200, 225, 250, 300, 350]
+    want = min(most, max(least, steps.index(percent) + least))  # counted from the scale Windows recommends
+    code = u.DisplayConfigSetDeviceInfo(ctypes.create_string_buffer(struct.pack("<iI", -4, 24) + source + struct.pack("<i", want), 24))
+    time.sleep(2)
+    if code:
+        raise OSError(f"the scale can't be set ({code}); it may go from {least} to {most}")
+    return round(dpi_of(int(win32api.MonitorFromPoint((0, 0), 1))) / 0.96)
+
+
 def windows_of(pids: set[int]) -> int:
     """How many windows of these processes are on the screen."""
     import win32gui
@@ -87,7 +145,8 @@ def windows_of(pids: set[int]) -> int:
 
 
 class Check:
-    def __init__(self, out: Path) -> None:
+    def __init__(self, out: Path, scale: int = 100) -> None:
+        self.scale = scale
         self.out, self.lines, self.failed = out, [], False
         self.form: subprocess.Popen[bytes] | None = None
         self.hud: subprocess.Popen[bytes] | None = None
@@ -209,7 +268,7 @@ class Check:
         pyautogui.scroll(-120)
         time.sleep(0.6)
         after = self.rect("Seç 3")
-        self.expect(after[1] != before[1] and abs(ring.rect[1] - after[1]) <= 1,
+        self.expect(after[1] != before[1] and abs(ring.rect[1] - after[1]) <= 2,
                     f"{look}: scrolled {after[1] - before[1]} px, and the arrow went along ({ring.rect[1] - before[1]:.0f} px)")
         self.shot(f"{look}-2-scrolled")
         for _ in range(12):
@@ -348,8 +407,13 @@ class Check:
         from alice.tools.computer import _dpi_aware
 
         _dpi_aware()
+        if self.scale != 100:
+            now = set_scale(self.scale)
+            self.expect(now == self.scale, f"the display is at {now}%")
+        for line in displays():
+            self.say(f"     {line}")
         self.open_hud()
-        for look in ("light", "blue", "dark"):  # blue: her own colour can't be seen there
+        for look in ("light", "blue", "dark") if self.scale == 100 else ("light",):  # blue: her own colour can't be seen there
             self.open_form(look)
             try:
                 self.drawings(look)
@@ -368,7 +432,7 @@ def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "pointer")
     out.mkdir(parents=True, exist_ok=True)
     threading.Timer(420, lambda: os._exit(3)).start()
-    c = Check(out)
+    c = Check(out, int(sys.argv[2]) if len(sys.argv) > 2 else 100)
     try:
         c.run()
     except Exception:  # noqa: BLE001

@@ -154,6 +154,8 @@ class Picture:
     """Thousandths of the picture the model sees -> pixels of the desktop."""
 
     def __init__(self, area: dict[str, int] | None = None):
+        from alice.hud.style import display_scale, scale_for
+
         if area is None:
             from alice.computer_agent import Screen
             from alice.tools.computer import _dpi_aware
@@ -166,7 +168,7 @@ class Picture:
             except Exception as e:  # noqa: BLE001 - no screen to measure
                 raise ToolError(f"the screen can't be measured here: {e}") from None
         self.left, self.top, self.width, self.height = area["left"], area["top"], area["width"], area["height"]
-        self.k = max(1.0, min(2.0, self.height / 1080))
+        self.k = scale_for(self.height, display_scale())  # as the HUD's own
         self._seen: list[tuple[Any, float, float]] = []  # (picture, left, top) of the places drawn on
 
     def point(self, p: Any) -> tuple[float, float]:

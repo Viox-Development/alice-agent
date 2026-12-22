@@ -266,3 +266,12 @@ def test_nothing_is_painted_while_nothing_moves(monkeypatch):
     win.update_layered = lambda *a: count.append(a) or True
     run(w, monkeypatch, now, 1.0)
     assert not count
+
+
+def test_on_a_scaled_display_her_words_are_as_large_as_everything_else(monkeypatch):
+    assert [style.scale_for(1080, c) for c in (1.0, 1.25, 1.5, 3.0)] == [1.0, 1.25, 1.5, 2.0]
+    assert style.scale_for(1440, 1.25) == pytest.approx(4 / 3) and style.scale_for(2160, 1.5) == 2.0
+    monkeypatch.setattr(style, "display_scale", lambda: 1.5)
+    monkeypatch.setattr(style, "_chosen", 1.0)
+    style.use_display_scale()
+    assert style.scale_for(1080) == 1.5 and bubble().k == 1.0
