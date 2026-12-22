@@ -28,7 +28,7 @@ and all of them on one sheet, `sheet.jpg` (git-ignored, only on your computer). 
 - It takes your mouse and keyboard. **Esc twice** ends it, also Ctrl+C in the terminal. If you move the mouse during a job,
   that job isn't counted.
 - It opens practice windows of its own, with a backdrop behind them that covers yours. So your windows are not in the pictures
-  that go to Google, and nothing of ALICE's reaches them: an input that would land outside the practice windows is refused, and
+  that go to Google (if something of yours still shows, the run doesn't start), and nothing of ALICE's reaches them: an input that would land outside the practice windows is refused, and
   so is every tool that works elsewhere (the browser, media, notes, files).
 - Its folder, browser profile and ALICE home are temporary ones. Your key and your choices for Live are read, not changed.
 - Every job is one or more live sessions with your `GEMINI_API_KEY`. With a paid key that costs money; the report ends with
@@ -46,6 +46,9 @@ The report says it at the top, because the two answer different questions.
 
 `--habit` picks how the stand-in behaves: `good`, `talker` (says it does it and calls nothing, says "done" half way), `beside`
 (points beside the thing first) or `doubter` (does it and says that it couldn't).
+
+A stand-in doesn't read what ALICE tells the model. Better sentences in her prompt or results change nothing in its numbers: only
+`--gemini` shows those.
 
 Neither has the microphone in it: requests go in as typed ones. How fast and how well she hears is `alice voice latency`.
 
