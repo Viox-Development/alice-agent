@@ -33,6 +33,7 @@ WATCH_EVERY = 0.07  # s between two pictures while watching
 WATCH_MAX = 9  # pictures on one sheet
 DRIFT = 8.0  # px the pointer may be away from where she put it before it counts as the user's hand
 REACH = 110  # px each way round a followed thing in which it is looked for in the next picture
+WATCHED = "changes while watching"  # in the result of a call that has pictures of what it watched
 ALIKE = 48  # 0-255: a pixel whose channels are all this close to the followed colour belongs to it
 
 CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
@@ -601,7 +602,7 @@ class Hands(Tool):
         images: list[str] = []
         if seen:
             jpeg = sheet(seen)
-            notes.append(f"{len(seen) - 1} changes while watching; the pictures are side by side with their times")
+            notes.append(f"{len(seen) - 1} {WATCHED}; the pictures are side by side with their times")
             eyes = ctx.state.get("close_looks")
             if isinstance(eyes, list):  # a live model gets it with this result (voice/one_model.py)
                 eyes.append(jpeg)

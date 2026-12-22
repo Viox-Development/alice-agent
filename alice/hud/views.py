@@ -69,7 +69,7 @@ def click_target(x: float, y: float, action: str = "click", tint: str = "blue") 
     """During computer use, ALICE's cursor slides to the click target, ring spreads on click (physical pixel); it does
     not wait (see `Aim`). The pointer has ALICE Live's tint and a small tag with her name, so it is never taken for the
     user's own (#1538)."""
-    return client.active and _pointer(x, y, action, _doing(action), tint=tint)
+    return client.pointing() and _pointer(x, y, action, _doing(action), tint=tint)
 
 
 def rest(since: float | None, pause: float) -> None:
@@ -104,13 +104,13 @@ class Aim:
         self.at: float | None = None  # when it was first shown
 
     def __enter__(self) -> "Aim":
-        if self.on and client.active and _pointer(self.x, self.y, "move", _doing(self.action), self.HOLD):
+        if self.on and client.pointing() and _pointer(self.x, self.y, "move", _doing(self.action), self.HOLD):
             self.at = time.monotonic()
         return self
 
     def settle(self, pause: float) -> None:
         """Right before the input: the rest of the preview, then the ring that spreads at the click."""
-        rest(self.at, pause)
+        rest(self.at if client.active else None, pause)  # a HUD that is only there for the pointer delays nothing
         self.settled = True
         if self.at is not None:
             click_target(self.x, self.y, self.action)
@@ -294,10 +294,10 @@ FRAME_ID = "live-frame"
 def live_frame(tint: str, ttl: float = 6.0) -> bool:
     """Show (or recolour) the frame; it fades by itself `ttl` seconds after the last call, so a stopped job leaves
     nothing on the screen."""
-    if not client.active:
+    if not client.pointing():
         return False
     return client.show("frame", tint=tint, severity="info", ttl=ttl, id=FRAME_ID)
 
 
 def live_frame_clear() -> bool:
-    return client.clear(FRAME_ID) if client.active else False
+    return client.clear(FRAME_ID) if client.pointing() else False
