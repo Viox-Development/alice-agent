@@ -307,8 +307,10 @@ def screen_frame(max_width: int = 1280) -> str | None:
         with screen_capture() as sct:
             shot = sct.grab(user_monitor(sct.monitors))
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-        if img.width > max_width:
-            img = img.resize((max_width, round(img.height * max_width / img.width)))
+        # As many pixels as a 16:9 screen gets. At the same width a tab of a 3440x1440 one was 10 px high and could not be read.
+        wide = round(max_width * max(1.0, img.width / img.height * 9 / 16) ** 0.5)
+        if img.width > wide:
+            img = img.resize((wide, round(img.height * wide / img.width)))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=70)
         return base64.b64encode(buf.getvalue()).decode()

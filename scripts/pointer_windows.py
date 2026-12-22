@@ -12,6 +12,8 @@ model does: through the `draw` tool, with boxes that are a few pixels off. Then 
 - the words of a live answer stand beside the pointer, go on page after page and end by themselves;
 - "sil" leaves nothing behind;
 - none of it is in ALICE's own screenshots;
+- on the widest screen this computer offers, in a real browser with many tabs: the tab that was named gets the mark though the
+  box is a whole tab off, and a click goes to it;
 - how long it takes from the first word to the first pixel, and what the HUD costs while nothing moves.
 
 The HUD keeps itself out of every screenshot, so for the pictures in OUT_FOLDER one is started that does not; the last
@@ -131,6 +133,29 @@ def set_scale(percent: int) -> int:
     if code:
         raise OSError(f"the scale can't be set ({code}); it may go from {least} to {most}")
     return round(dpi_of(int(win32api.MonitorFromPoint((0, 0), 1))) / 0.96)
+
+
+def widest() -> tuple[int, int]:
+    """The widest picture this display offers, up to the 3440x1440 of a wide monitor."""
+    import win32api
+    import win32con
+
+    sizes, i = set(), 0
+    while True:
+        try:
+            m = win32api.EnumDisplaySettings(None, i)
+        except Exception:  # noqa: BLE001 - that was the last one
+            break
+        sizes.add((m.PelsWidth, m.PelsHeight))
+        i += 1
+    for w, h in sorted((s for s in sizes if s[0] <= 3440), key=lambda s: (s[0] / s[1] > 2, s[0]), reverse=True):
+        mode = win32api.EnumDisplaySettings(None, win32con.ENUM_CURRENT_SETTINGS)
+        mode.PelsWidth, mode.PelsHeight = w, h
+        mode.Fields = win32con.DM_PELSWIDTH | win32con.DM_PELSHEIGHT
+        if win32api.ChangeDisplaySettings(mode, 0) == 0:
+            break
+    time.sleep(1.5)
+    return win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1)
 
 
 def windows_of(pids: set[int]) -> int:
@@ -361,6 +386,101 @@ class Check:
         self.expect(not ALICE.drawn and "Sil" not in self.log.read_text(encoding="utf-8-sig"),
                     "live: \"sil\" takes the drawing off and presses nothing")
 
+    # -------------------------------------------------------------- small things on a wide screen
+    TITLES = ("Dağ yürüyüşü - YouTube", "Ekmek tarifi - YouTube", "Gelen kutusu", "Hava durumu", "Depo · GitHub", "Takvim", "Haberler",
+              "Çeviri", "Harita", "Sözlük", "Belgeler", "Fotoğraflar", "Notlar", "Forum")
+
+    def tabs(self) -> None:
+        import statistics
+
+        from pywinauto import Desktop
+
+        from alice.hud.companion import ALICE
+        from alice.tools import drawtool, hands, pointed
+        from alice.voice.live import screen_frame
+        from alice.voice.one_model import STILL_WIDTH
+
+        size = widest()
+        self.say(f"     the screen is {size[0]}x{size[1]}")
+        self.close_hud()
+        self.open_hud()  # one that knows this size
+        pages = []
+        for i, title in enumerate(self.TITLES):
+            page = HOME / f"page{i}.html"
+            page.write_text(f"<!doctype html><meta charset=utf-8><title>{title}</title><body style='font:20px sans-serif;padding:80px'>"
+                            f"<h1>{title}</h1><p>Burada <a href='#'>YouTube</a> yazan bir bağlantı var.</p>", encoding="utf-8")
+            pages.append(page.as_uri())
+        exe = next(p for p in (Path(os.environ[v]) / rest for v in ("ProgramFiles", "ProgramFiles(x86)") for rest in
+                               ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe")) if p.exists())
+        browser = subprocess.Popen([str(exe), f"--user-data-dir={HOME / 'browser'}", "--no-first-run", "--no-default-browser-check",  # noqa: S603
+                                    "--disable-features=msEdgeFirstRunExperience", "--start-maximized", *pages])
+        try:
+            win = Desktop(backend="uia").window(title_re=".*(Chrome|Edge).*", class_name="Chrome_WidgetWin_1", found_index=0)
+            win.wait("visible", 40)
+            time.sleep(4)
+            win.set_focus()
+            strip = {}
+            for t in win.descendants(control_type="TabItem"):
+                title = next((n for n in self.TITLES if n in t.window_text()), "")
+                if title:
+                    q = t.rectangle()
+                    strip[title] = (q.left, q.top, q.right, q.bottom)
+            self.say(f"     {exe.stem}: {len(strip)} tabs, one is {[(b[2] - b[0], b[3] - b[1]) for b in strip.values()][:1]} px")
+            screen = drawtool.Picture()
+
+            def box(title: str, across: float) -> list[float]:
+                l, t, r, b = strip[title]
+                by = across * (r - l)
+                return [(t - screen.top) / screen.height * 1000, max(0.0, (l + by - screen.left) / screen.width * 1000),
+                        (b - screen.top) / screen.height * 1000, min(1000.0, (r + by - screen.left) / screen.width * 1000)]
+
+            def ring() -> tuple[float, float]:
+                m = list(ALICE.follower.marks.values())[-1]
+                return (m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2
+
+            self.ctx.state["close_looks"] = []
+            blind = right = 0
+            took = []
+            for n, (title, r) in enumerate(strip.items()):
+                off = 1.0 if n % 2 == 0 and n < len(strip) - 1 else -1.0
+                self.draw({"shape": "circle", "box": box(title, off)}, clear=True)
+                blind += r[0] <= ring()[0] <= r[2]
+                t0 = time.monotonic()
+                self.draw({"shape": "circle", "box": box(title, off), "name": title, "text": "Burada"}, clear=True)
+                took.append(time.monotonic() - t0)
+                right += r[0] <= ring()[0] <= r[2] and r[1] <= ring()[1] <= r[3]
+                if n in (0, 5):
+                    time.sleep(0.8)
+                    self.shot(f"tabs-{n}-named")
+            self.expect(right == len(strip) >= 10, f"tabs: with a box one tab off, the named one is shown {right} of {len(strip)} times (without its "
+                                                   f"name {blind}); {1000 * statistics.median(took):.0f} ms, at most {1000 * max(took):.0f} ms")
+            first = self.TITLES[0]
+            text = self.draw({"shape": "circle", "box": box(first, 0.4), "name": "YouTube"}, clear=True)
+            self.expect("YouTube" in text and strip[first][0] <= ring()[0] <= strip[self.TITLES[1]][2] and ring()[1] < strip[first][3],
+                        "tabs: \"YouTube\" is one of its tabs, and not the link in the page")
+            text = self.draw({"shape": "circle", "box": [600, 400, 640, 460], "name": "Takvim"}, clear=True)
+            l, _t, r_, _b = strip["Takvim"]
+            self.expect(l <= ring()[0] <= r_ and ring()[1] < strip[first][3], f"tabs: a place half a screen away: the only thing with that name is shown ({text[:90]})")
+            on, _n = hands.the_screen()
+            hit = 0
+            for title, (l, t, r_, b) in list(strip.items())[:-1]:
+                x, _y, _is, known = pointed.settle_on(f'"{title}" sekmesine tıkla', r_ + (r_ - l) // 4, (t + b) // 2, on.holds,
+                                                      (on.left, on.top, on.left + on.width, on.top + on.height))
+                hit += known and l <= x <= r_
+            self.expect(hit == len(strip) - 1, f"tabs: a click with a point in the tab next door goes to the named one {hit} of {len(strip) - 1} times")
+            # Where nothing vouches for it, the model gets a close-up with its mark in it
+            self.ctx.state["close_looks"] = []
+            text = self.draw({"shape": "circle", "box": box("Harita", 0)}, clear=True)
+            shots = self.ctx.state["close_looks"]
+            self.expect(drawtool.SHOWN in text and len(shots) == 1, "tabs: without a name the model is shown its own mark")
+            import base64
+            (self.out / "tabs-what-the-model-sees.jpg").write_bytes(base64.b64decode(shots[0]))
+            (self.out / "tabs-whole-picture.jpg").write_bytes(base64.b64decode(screen_frame(STILL_WIDTH) or ""))
+        finally:
+            ALICE.wipe()
+            self.ctx.state.pop("close_looks", None)
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(browser.pid)], capture_output=True)  # noqa: S603, S607
+
     def cost(self) -> None:
         import psutil
 
@@ -426,12 +546,13 @@ class Check:
                     self.cost()
             finally:
                 self.close_form()
+        self.tabs()
 
 
 def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "pointer")
     out.mkdir(parents=True, exist_ok=True)
-    threading.Timer(420, lambda: os._exit(3)).start()
+    threading.Timer(600, lambda: os._exit(3)).start()
     c = Check(out, int(sys.argv[2]) if len(sys.argv) > 2 else 100)
     try:
         c.run()

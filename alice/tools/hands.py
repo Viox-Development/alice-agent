@@ -45,6 +45,10 @@ A_CLICK = 1.0  # s: Gemini fills in "seconds": 1 for every click. Holding a butt
 REACT = 0.8  # s at most for the first sign that clicks or drags did something...
 REACT_KEYS = 0.35  # s ...and that keys did: in a game many of them rightly change nothing, and the next ones wait
 CALM = 0.6  # s at most after that for the screen to come to rest
+HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
+CHANGED = "RESULT: the screen changed. The picture shows whether it is what they asked for."
+SEE = ("RESULT: sent. Something on the screen moves by itself, so this can't be measured and only your eyes can tell. If the picture "
+       "shows what they asked for, it is done, and say so; if it doesn't, it isn't.")
 NOT_SEEN = "NOT CONFIRMED"  # in the result of an input that left no mark on the screen (alice/voice/deeds.py)
 
 CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
@@ -297,36 +301,107 @@ def picture(monitor: int) -> Any:
     return computer._screen_signature(monitor)
 
 
+CELL = 120  # px: one part of the screen in which a share of the pixels must change. A fixed number of parts made them three times
+# as large on a 3440x1440 screen, and a pencil stroke was "nothing changed" there: ALICE drew it and said that she had not
+HERE = 30  # px round the place an input went to: the smallest change there counts
+SPECKS = 10  # changed pixels that are no noise
+
+
+def parts(size: tuple[int, int]) -> tuple[int, int]:
+    from alice.reflex.perceive import DIFF_GRID
+
+    return max(DIFF_GRID[0], round(size[0] / CELL)), max(DIFF_GRID[1], round(size[1] / CELL))
+
+
 def differences(before: Any, now: Any, moving: Any = ()) -> list[Any]:
     """The places that changed, without those that move by themselves. Fine enough for the ring round a colour in Paint:
     the share of the whole screen that `image_changed` asks for is a hundred times that."""
     from alice.reflex.perceive import changed_regions, touches
 
-    return [r for r in changed_regions(before, now) or [] if not touches(r, moving)]
+    return [r for r in changed_regions(before, now, parts(now.size)) or [] if not touches(r, moving)]
 
 
-def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT) -> bool | None:
-    """Wait until the screen shows that the input did something, then until it is at rest. None: it can't be told.
-    `earlier` and `before` are both from before the input: what differs between them, a video, moves by itself."""
-    from alice.reflex.perceive import moving_places
+def places(screen: Region, plan: list[Step]) -> list[tuple[float, float, float, float]]:
+    """Where these inputs go, as shares of the screen: round each point, along each line."""
+    out = []
+    for s in plan:
+        if s.do not in ("click", "double_click", "right_click", "drag"):
+            continue
+        for a, b in zip(s.points, s.points[1:] if s.do == "drag" and len(s.points) > 1 else s.points):
+            x0, x1, y0, y1 = min(a[0], b[0]) - HERE, max(a[0], b[0]) + HERE, min(a[1], b[1]) - HERE, max(a[1], b[1]) + HERE
+            out.append(((x0 - screen.left) / screen.width, (y0 - screen.top) / screen.height,
+                        (x1 - screen.left) / screen.width, (y1 - screen.top) / screen.height))
+    return out
+
+
+def touched(before: Any, now: Any, where: Any) -> bool:
+    """Did anything change right where the inputs went, be it a hairline?"""
+    from PIL import ImageChops
+
+    from alice.reflex.perceive import DIFF_PIXEL
+
+    for left, top, right, bottom in where:
+        box = (max(0, int(left * now.width)), max(0, int(top * now.height)),
+               min(now.width, round(right * now.width)), min(now.height, round(bottom * now.height)))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            continue
+        diff = ImageChops.difference(before.crop(box).convert("L"), now.crop(box).convert("L"))
+        if sum(diff.histogram()[DIFF_PIXEL + 1:]) >= SPECKS:
+            return True
+    return False
+
+
+LITTLE = "little"  # a change only at the very place
+
+
+def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, where: Any = ()) -> bool | str | None:
+    """Wait until the screen shows that the input did something, then until it is at rest. True or LITTLE: it did. None: it
+    can't be told. `earlier` and `before` are both from before the input: what differs between them, a video, moves by
+    itself. `where`: the places the input went to (`places`)."""
+    from alice.reflex.perceive import moving_places, touches
     from alice.safety.killswitch import abortable_sleep
     from alice.tools import computer
 
     if before is None:
         return None
-    moving = moving_places(earlier, before) if earlier is not None and earlier.size == before.size else []
+    twice = earlier is not None and earlier.size == before.size
+    moving = moving_places(earlier, before, parts(before.size)) if twice else []
+    still = [w for w in where if not (twice and touched(earlier, before, [w]))]  # nothing moved there by itself
     end = time.monotonic() + most
     while True:
         now = picture(monitor)
         if now is None:
             return None
-        if now.size != before.size or differences(before, now, moving):
+        if now.size != before.size:
             computer.settle_screen(monitor, max_wait=CALM)
             return True
+        here = touched(before, now, still)
+        if seen := differences(before, now, moving):
+            waited, _any = computer.settle_screen(monitor, max_wait=CALM)
+            if here or waited < 0.9 * CALM:
+                return True
+            # It never came to rest: a video that stood still between the first two pictures looks like an effect
+            one = picture(monitor)
+            abortable_sleep(0.12, time.sleep, time.monotonic)
+            two = picture(monitor)
+            if one is None or two is None or one.size != two.size:
+                return None
+            by_itself = moving_places(one, two, parts(two.size))
+            return True if any(not touches(r, by_itself) for r in seen) else None
+        if here:
+            return LITTLE
         if time.monotonic() > end:
             return None if moving else False
         if abortable_sleep(0.05, time.sleep, time.monotonic):
             return None
+
+
+def drives(ctx: ToolContext) -> bool:
+    """May the pointer go somewhere now, before the step itself, without asking?"""
+    from alice.modes import step_confirm
+    from alice.modes.policy import current_mode
+
+    return current_mode(ctx) == "drive" and not step_confirm.active(ctx)
 
 
 # ------------------------------------------------------------------ the input itself
@@ -704,7 +779,7 @@ class Hands(Tool):
     def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True) -> ToolResult:
         """`judge`: say whether the screen shows that it did something (alice/tools/pointed.py says it itself)."""
         from alice.modes import dry_run
-        from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
+        from alice.reflex.verify import needs_gate, unverified, verify_visual
         from alice.tools import computer
         from alice.tools.computer import _pyautogui
 
@@ -755,11 +830,11 @@ class Hands(Tool):
                 images.append(jpeg)
         if judge and before is not None:
             typed = all(s.do in ("key", "type") for s in acts)
-            changed = what_changed(monitor, earlier, before, REACT_KEYS if typed else REACT)
-            outcome = (unverified("click", "something there moves by itself, so only the picture can tell") if changed is None
-                       else verify_visual("click", changed=changed))
-            ctx.state["last_outcome"] = outcome
-            line = outcome_line(outcome)
+            changed = what_changed(monitor, earlier, before, REACT_KEYS if typed else REACT,
+                                   places(screen, [s for s in plan if s.do == "drag"]))  # a button lights up under the pointer too
+            ctx.state["last_outcome"] = (unverified("click", "something there moves by itself, so only the picture can tell")
+                                         if changed is None else verify_visual("click", changed=bool(changed)))
+            line = SEE if changed is None else CHANGED
             if changed is False:  # after keys, most often another window or no field had the keyboard
                 line = f"{NOT_SEEN}: it was sent, but nothing on the screen changed." + (
                     " Click the game, window or field first, then send it again." if typed else "")

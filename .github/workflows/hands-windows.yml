@@ -12,6 +12,7 @@ on:
       - "alice/tools/penplan.py"
       - "alice/tools/lettering.py"
       - "alice/tools/svg.py"
+      - "alice/tools/named.py"
       - "alice/tools/computer.py"
       - "alice/reflex/play.py"
       - "alice/reflex/agent.py"
