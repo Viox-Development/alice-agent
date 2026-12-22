@@ -6,7 +6,7 @@ one on a small Linux machine. If you only want to use an account, see [Phone](gu
 - [Set it up](#set-it-up) · [Update](#update) · [Where things are](#where-things-are)
 - [Accounts](#accounts) · [Limits](#limits) · [What the server can read](#what-the-server-can-read)
 - [Cloud chats for the phone](#cloud-chats-for-the-phone) · [Cloud workspaces](#cloud-workspaces) ·
-  [Subscription models](#subscription-models)
+  [ALICE in the browser](#alice-in-the-browser) · [Subscription models](#subscription-models)
 - [Sync](#sync) · [Passkeys](#passkeys) · [Secrets](#secrets-and-changing-them) · [Backups](#backups)
 
 How accounts are protected, and what is still open, is in [ACCOUNT-SECURITY.md](ACCOUNT-SECURITY.md).
@@ -281,6 +281,23 @@ They are in `[server]` too. After a change, run the deploy again.
 How it is locked down: the ALICE user never starts a container. The root helper `/usr/local/sbin/alice-ws` does, for a
 fixed set of operations. The container runs without root as `alice-ws`, on a read-only file system, and accounts can't
 raise their own limits.
+
+## ALICE in the browser
+
+Prepared, and off by default (`workspace_app_slots = 0`). When it is on, each account that opens ALICE in the browser
+gets a container of its own that runs the whole app: files, commands, Prism's local servers, memory and tasks. The
+account server only checks who asks and passes the requests on.
+
+| Setting | Default | |
+|---|---|---|
+| `workspace_app_slots` | `0` | how many accounts can ever have one. Set it once: each gets 2048 user ids of its own from this range |
+| `workspace_app_memory`, `workspace_app_disk` | `1g`, `2g` | for one account |
+| `workspace_app_max_running` | `20` | at once; whoever comes after that is told that the server is full |
+
+The container has a read-only system, no capabilities, a short list of system calls and no folder of the host. It can
+reach web, git and IMAP ports on the internet, never a private network, the metadata service or a mail server, and has a
+limit on speed and connections. The user ids on the host differ from account to account. Programs are installed into the
+person's own folder (`pip install`, `npm install -g`); `apt` and `sudo` don't work in it.
 
 ## Subscription models
 

@@ -11,6 +11,8 @@
 #   workspace_memory=3g  workspace_cpus=1  workspace_disk=3g  workspace_pids=512  workspace_idle=1800
 #   workspace_keep=259200 (a chat folder's life after its last use, until the chat is deleted; 1 hour to 30 days)
 #   workspace_pool_memory=9g  workspace_max_running=4  workspace_pool_disk=100g  workspace_dns=1.1.1.1,9.9.9.9
+#   workspace_app_slots=0 (ALICE in the browser: how many accounts can ever have one; 0 leaves it off, 1000 is plenty)
+#   workspace_app_memory=1g  workspace_app_disk=2g  workspace_app_max_running=20
 #
 # What it sets up: packages (podman, slirp4netns, passt, uidmap, xfsprogs, acl, nftables, catatonit), the users
 # alice (server, home /var/lib/alice 0700) and alice-ws (rootless Podman, lingering), the XFS pool image with project
@@ -29,6 +31,7 @@ declare -A C=(
   [workspace_memory]=3g [workspace_cpus]=1 [workspace_disk]=3g [workspace_pids]=512 [workspace_idle]=1800 [workspace_keep]=259200
   [workspace_pool_memory]=9g [workspace_max_running]=4 [workspace_pool_disk]=100g [workspace_dns]=1.1.1.1,9.9.9.9
   [workspace_public_ips]=''
+  [workspace_app_slots]=0 [workspace_app_memory]=1g [workspace_app_disk]=2g [workspace_app_max_running]=20
 )
 config=${ALICE_SERVER_CONFIG:-/var/lib/alice/config.toml}
 if [[ -r $config ]]; then
@@ -77,6 +80,9 @@ C[workspace_memory]=${C[workspace_memory],,} C[workspace_disk]=${C[workspace_dis
 mem_b=$(numfmt --from=iec "${C[workspace_memory]^^}") disk_b=$(numfmt --from=iec "${C[workspace_disk]^^}")
 ((mem_b >= 256 * 1024 ** 2 && mem_b <= 8 * 1024 ** 3 && disk_b >= 256 * 1024 ** 2 && disk_b <= 64 * 1024 ** 3 &&
   C[workspace_pids] >= 64 && C[workspace_pids] <= 4096)) || { echo 'invalid workspace limits' >&2; exit 2; }
+[[ ${C[workspace_app_slots]} =~ ^[0-9]{1,5}$ && ${C[workspace_app_memory]} =~ ^[0-9]+[mMgG]$ &&
+   ${C[workspace_app_disk]} =~ ^[0-9]+[mMgG]$ && ${C[workspace_app_max_running]} =~ ^[1-9][0-9]{0,2}$ ]] ||
+  { echo 'invalid app limits' >&2; exit 2; }
 # The host's public address (NAT, not on any interface) is blocked for the workspaces like its own addresses; without
 # it the containers get no network at all. Default: the address [server] public_host resolves to.
 if [[ -z ${C[workspace_public_ips]} && -r $config ]]; then
@@ -130,6 +136,19 @@ for f in /etc/subuid /etc/subgid; do
     [[ $f == /etc/subgid ]] && usermod --add-subgids "$start-$((start + 65535))" alice-ws
   fi
 done
+# ALICE in the browser: 2048 more ids for each account (alice-ws, app_slot), in one range of their own. Where it begins
+# inside alice-ws's user namespace: after its own id (0) and the 65536 from above.
+app_ids_host=0 app_ids_inner=65537 app_slots=$((10#${C[workspace_app_slots]}))
+if ((app_slots > 0)); then
+  want=$((app_slots * 2048))
+  app_ids_host=$(awk -F: -v w="$want" '$1 == "alice-ws" && $3 == w {print $2; exit}' /etc/subuid)
+  if [[ -z $app_ids_host ]]; then
+    [[ $(grep -c '^alice-ws:' /etc/subuid) == 1 ]] || {
+      echo 'workspace_app_slots can be set only once: the ids of existing accounts depend on it' >&2; exit 2; }
+    app_ids_host=$(awk -F: 'BEGIN {m = 1000000} {if ($2 + $3 > m) m = $2 + $3} END {print m}' /etc/subuid /etc/subgid)
+    usermod --add-subuids "$app_ids_host-$((app_ids_host + want - 1))" --add-subgids "$app_ids_host-$((app_ids_host + want - 1))" alice-ws
+  fi
+fi
 # The server user must never be readable by the workspace user.
 for d in /var/lib/alice /etc/alice; do
   [[ -d $d ]] && chmod o-rwx "$d"
@@ -255,7 +274,16 @@ max_running=${C[workspace_max_running]}
 dns=${C[workspace_dns]}
 ws_user=alice-ws
 server_user=alice
+app_slots=$app_slots
+app_ids_host=$app_ids_host
+app_ids_inner=$app_ids_inner
+app_memory=${C[workspace_app_memory],,}
+app_disk=${C[workspace_app_disk],,}
+app_max_running=${C[workspace_app_max_running]}
 EOF
+python3 -I "$here/app-seccomp.py" /usr/share/containers/seccomp.json >/etc/alice-ws/app-seccomp.json.new
+chmod 0644 /etc/alice-ws/app-seccomp.json.new
+mv /etc/alice-ws/app-seccomp.json.new /etc/alice-ws/app-seccomp.json
 chmod 0644 /etc/alice-ws/alice-ws.conf.new
 mv /etc/alice-ws/alice-ws.conf.new /etc/alice-ws/alice-ws.conf
 install -o root -g root -m 0755 "$here/alice-ws" "$helper"
@@ -297,6 +325,7 @@ for dep in tomllib.load(open(sys.argv[1], "rb"))["project"]["dependencies"]:
     if "win32'" in dep and "==" in dep:
         continue
     print(dep.split(";")[0].strip())
+print("websockets>=13")  # Live voice of ALICE in the browser
 PY
 chmod -R a+rX "$build"
 sum=$(cd "$build" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
@@ -313,6 +342,36 @@ if ((rebuild)) || [[ $have != "$sum" ]]; then
   for c in $(pm ps -q --filter label=alice-ws.account); do pm rm -f "$c" >/dev/null || true; done
   pm image prune -f >/dev/null || true
   log "built $image (${sum:0:12})"
+fi
+# ALICE in the browser runs on the same image, unpacked once and shared read-only by every account (alice-ws,
+# app_rootfs). An image from the store would be copied for each account, because each has user ids of its own.
+if ((app_slots > 0)); then
+  images=/var/lib/alice-app-image
+  install -d -m 0755 "$images"
+  if [[ ! -d $images/$sum ]]; then
+    log "unpacking the app image ${sum:0:12}"
+    rm -rf -- "$images"/*.new
+    mkdir "$images/$sum.new"
+    cp -a -- "$(podman image mount "$image")/." "$images/$sum.new/"
+    podman image unmount "$image" >/dev/null
+    # What podman and runc put a mount on or a link in; the folder is read-only for them.
+    r=$images/$sum.new
+    mkdir -p "$r/run/secrets" "$r/dev" "$r/proc" "$r/sys"
+    rm -f -- "$r/etc/mtab" "$r/etc/resolv.conf" "$r/etc/hosts" "$r/etc/hostname"
+    ln -s /proc/mounts "$r/etc/mtab"
+    touch "$r/etc/resolv.conf" "$r/etc/hosts" "$r/etc/hostname" "$r/run/podman-init" "$r/run/.containerenv"
+    find "$r" -xdev -perm /6000 -type f -exec chmod a-s {} +
+    chmod -R a+rX,go-w "$r"
+    chmod 0755 "$r"
+    mv "$r" "$images/$sum"
+  fi
+  ln -sfn "$sum" "$images/next" && mv -T "$images/next" "$images/current"
+  # A running ALICE keeps the version it began with until it is started again; versions nobody runs go away.
+  used=$(for c in $(pm ps -q --filter label=alice-app.account); do pm container inspect -f '{{.Rootfs}}' "$c"; done)
+  for old in "$images"/*/; do
+    old=${old%/}
+    [[ -L $old || $old == "$images/$sum" ]] || grep -qxF "$old" <<<"$used" || rm -rf -- "$old"
+  done
 fi
 systemctl restart alice-ws-egress.service
 systemctl start alice-ws-gc.timer
