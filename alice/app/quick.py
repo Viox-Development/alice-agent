@@ -39,6 +39,14 @@ def screen_size() -> tuple[int, int]:
             return u.GetSystemMetrics(0), u.GetSystemMetrics(1)
         except (OSError, AttributeError):
             pass  # user32 unavailable: use the fallback size
+    if sys.platform == "darwin":
+        try:
+            from AppKit import NSScreen  # type: ignore[import-not-found]
+
+            size = NSScreen.mainScreen().frame().size  # in points, the screen pywebview puts a window on
+            return int(size.width), int(size.height)
+        except (ImportError, AttributeError):
+            pass  # no pyobjc, or no screen: use the fallback size
     return 1920, 1080
 
 
