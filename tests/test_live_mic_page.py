@@ -50,7 +50,7 @@ class AudioContext {
     this.audioWorklet = { addModule: async (url) => { if (globalThis.noWorklet) throw new Error("no " + url); } };
     this.state = "running"; this.destination = {};
   }
-  createAnalyser() { return { fftSize: 0, getFloatTimeDomainData: (b) => b.fill(sound(now)) }; }
+  createAnalyser() { return { fftSize: 0, getFloatTimeDomainData: (b) => b.fill(sound(now), -2048) }; }
   createMediaStreamSource(mediaStream) { return { mediaStream, connect() {} }; }
   createScriptProcessor() { return { connect() {} }; }
   close() { this.state = "closed"; }
