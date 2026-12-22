@@ -46,7 +46,8 @@ order (`--refresh` measures again now).
   chain you wrote by hand, so it never ends early. `[agent] hidden_models` keeps a provider or model out of automatic
   chains.
 * **Routing.** With a TypeSafe key, `[routing]` lets Jev sort each message into strong, light or normal work; strong
-  work tries `[routing] strong` first (see [config.md](config.md)).
+  work tries `[routing] strong` first (see [config.md](config.md)). A name there without a version, like
+  `cliproxy:claude-opus`, is the newest of that family your account offers; with a version it stays on that one.
 * **A second model beside a slow one.** When the model of a light turn (a short question, voice, the Live bar's easy
   requests) has sent nothing for `[routing] hedge_after` seconds (2; 0 turns it off), the next usable model of the chain is
   asked beside it. The first to answer has the turn, the other is cancelled, and only one answer ever reaches you. It

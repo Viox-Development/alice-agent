@@ -95,6 +95,20 @@ def test_a_stroke_is_seen_on_light_and_on_dark(back):
     assert max(abs(r - back[0]), abs(g - back[1]), abs(b - back[2])) > 60
 
 
+@pytest.mark.parametrize("w,h", [(130, 36), (36, 36), (20, 200), (600, 24)])
+def test_a_ring_goes_round_the_thing_and_not_across_its_neighbours(w, h):
+    g = ink.GAP
+    pts = ink.loop(-g, -g, w + 2 * g, h + 2 * g, g)
+    assert math.dist(pts[0], pts[-1]) < 0.01
+    assert all(-g - 0.01 <= x <= w + g + 0.01 and -g - 0.01 <= y <= h + g + 0.01 for x, y in pts), "nothing beside it is touched"
+    assert not any(0 < x < w and 0 < y < h for x, y in pts), "and the thing itself is whole"
+
+
+def test_a_ring_with_room_is_round():
+    pts = ink.loop(0, 0, 100, 100, 20)
+    assert all(abs(math.dist(p, (50, 50)) - 50) < 0.5 for p in pts)
+
+
 def test_a_large_ring_fades_in_and_a_small_one_is_drawn_on():
     small = style.layout([one({"kind": "circle", "x": 100, "y": 100, "w": 120, "h": 40})], SW, SH)[0]
     large = style.layout([one({"kind": "circle", "x": 50, "y": 50, "w": 1700, "h": 900})], SW, SH)[0]

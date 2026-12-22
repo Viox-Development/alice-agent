@@ -77,6 +77,9 @@ class LiveVoice:
         self.ear: Any = None  # the open microphone
         from alice.voice import one_model
         from alice.voice.kept_line import Line
+        from alice.voice.one_model_bar import Rules
+
+        self.rules = Rules()  # the user's lasting rules; a new connection is told them
 
         # A connection of the one live model between two requests; the two ways of listening set it up differently
         self._lines = {way: Line(lambda: one_model.enabled(state.cfg), self._log) for way in (False, True)}
@@ -128,6 +131,7 @@ class LiveVoice:
 
         s = BarSession(self.state.cfg, self.state.live_chat().agent, log=self._log, open_mic=open_mic, line=self._lines[open_mic])
         s.on_words, s.on_said, s.on_stop = self._words, self._said, self._stop_said
+        s.rules = self.rules
         if open_mic:
             s.on_step = lambda step: self._heard(s, step)
             s.on_speech = self._at_work
@@ -146,6 +150,7 @@ class LiveVoice:
         from alice import session as sess
         from alice.voice import floor
 
+        self.rules.forget()  # "dur" ends everything that would go on by itself
         floor.stop_all(floor.BAR)
         self.state.stop(sess.LIVE_SID)
 
@@ -370,6 +375,17 @@ class LiveVoice:
             return {"ok": True, "pause": verdict(getattr(talk.session, "so_far", ""))}
         return {"ok": True}
 
+    def attach(self, tid: str, att: Any) -> dict[str, Any]:
+        """What the user attached in the bar goes with what they say: the live model has it before their next word."""
+        ear, talk = self._ear(tid), self._get(tid)
+        if ear is not None:
+            ear.attach(att)
+        elif hasattr(getattr(talk, "session", None), "show"):
+            talk.session.show(att)
+        else:
+            return {"ok": False}
+        return {"ok": True}
+
     def end(self, tid: str) -> dict[str, Any]:
         """The user finished. {"ok", "text", "first"}: what they said and the key of the first step ("" = none)."""
         ear = self._ear(tid)
@@ -470,8 +486,11 @@ class LiveVoice:
         if pilot is not None:
             pilot.leave()
 
+    READS = 8000  # characters: a longer text, as of a whole document, is read by the chat model, which can keep it
+
     def begin(self, chat: Any, text: str, key: str) -> None:
-        """A message starts a turn: with its first step, and with the live model that goes on after it."""
+        """A message starts a turn: with its first step, and with the live model that goes on after it. `text` "": more than
+        its words belongs to it, so no step follows from them alone."""
         from alice.voice import floor
 
         began = time.monotonic()
@@ -483,7 +502,7 @@ class LiveVoice:
             router.task_fallback = True
         with self._lock:
             pilot = self._pilots.pop(key, None)
-        chat.agent.first = first_step(chat, text, step, one=self.one_model())
+        chat.agent.first = first_step(chat, text, step, one=self.one_model()) if text else None
         if pilot is None:
             if chat.agent.first is None and self.one_model():
                 self._typed(chat)

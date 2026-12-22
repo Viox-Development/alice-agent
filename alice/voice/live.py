@@ -900,7 +900,7 @@ class LiveSession(CutIn):
                 try:
                     setup = self._setup(model, extras)["setup"]
                     ws.send(json.dumps({"setup": setup if model in self._no_resume else {**setup, "sessionResumption": {}}}))
-                    msg = decode(ws.recv(timeout=10))
+                    msg = decode(ws.recv(timeout=self.SETUP_WAIT))
                     if "setupComplete" in msg:
                         self.model = model
                         names = [d["name"] for t in setup["tools"] for d in t["functionDeclarations"]]
@@ -925,6 +925,7 @@ class LiveSession(CutIn):
                 self._refused[model] = time.monotonic() + live_models.REST
         raise LiveError("; ".join(errors) or "no live model")
 
+    SETUP_WAIT = 10.0  # s for the service to take a session
     _no_resume: set[str] = set()  # models that refused the field, in any session
     _refused: dict[str, float] = {}  # models that don't take this session's setup -> until when they are not asked
     newest = False
@@ -1766,7 +1767,7 @@ class LiveSession(CutIn):
         chain = [r for i, r in enumerate(refs) if r not in refs[:i]]
         if not chain:
             return "brain"
-        if question:  # Jev routing: heavy jobs -> [routing] voice_strong (e.g. Sonnet 5.5), the rest -> fast chain
+        if question:  # Jev routing: heavy jobs -> [routing] voice_strong (the newest Sonnet), the rest -> fast chain
             try:
                 from alice.providers import jev_route
 
