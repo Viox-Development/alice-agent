@@ -102,6 +102,7 @@ Yeri Ayarlar → ALICE → **Bilgisayar kontrolü**. En çok sorulanlar:
 | **Basılı tut, konuş** | basılı tuttuğun sürece dinleyen tuş, her programda |
 | **Sessizlikte dinlemeyi bırak** | ne kadar susarsan cümlen bitmiş sayılır |
 | **Ben konuşurken başla** | sen konuşurken hazırlanır, bitirince yapar |
+| **Önceden hazırla** | sen konuşurken penceredeki adları okur, tıklama daha çabuk gelir; bilgisayarından çıkmaz |
 | **ALICE bilgisayarını nasıl kullansın** | kendi sözlerinle, örneğin "tarayıcı sekmelerimi hiç kapatma" |
 | **Hız** | tıklamadan önce yerini ne kadar göstersin |
 | **ALICE'in görmediği uygulamalar** | aldığı her görüntüde pencereleri siyah çıkar |

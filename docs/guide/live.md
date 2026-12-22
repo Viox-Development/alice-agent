@@ -101,6 +101,7 @@ They are on Settings → ALICE → **Computer control**. The ones people ask for
 | **Hold to talk** | a key that listens for as long as you hold it, in any program |
 | **Stop listening after a pause** | how long a silence ends your sentence |
 | **Start while I'm still talking** | she gets ready while you speak, and acts when you finish |
+| **Prepare ahead** | while you speak she reads the names on your window, so a click comes sooner; it stays on your computer |
 | **How ALICE should use your computer** | your own words, for example "never close my browser tabs" |
 | **Speed** | how long she shows a click before she makes it |
 | **Apps ALICE doesn't see** | their windows are black in every picture she takes |

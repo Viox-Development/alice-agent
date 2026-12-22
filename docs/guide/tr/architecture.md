@@ -57,6 +57,7 @@ Ekran işinin yeni parçaları `config.toml` içinden tek tek kapatılır. Bir s
 |---|---|---|
 | `instant_commands` | açık | her komut modele gider |
 | `diff_perception` | açık | her adımda pencerenin tamamı okunur |
+| `guide_mode` | açık | nasıl yapıldığını yazıyla anlatır; Rehber modunu kendin seçersen yine gösterir |
 | `background_mode` | kapalı | ALICE her program için fareni ister |
 | `drive_takeover_guard` | açık | fareyi oynatman onu durdurmaz |
 | `verify_outcomes` | açık | her adımı denetlemez |

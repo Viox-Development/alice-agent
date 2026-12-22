@@ -56,6 +56,7 @@ Each newer part of the screen work can be switched off by itself in `config.toml
 |---|---|---|
 | `instant_commands` | on | every command goes to a model |
 | `diff_perception` | on | the whole window is read at each step |
+| `guide_mode` | on | she tells you how in words, unless you choose the Guide mode yourself |
 | `background_mode` | off | ALICE needs your mouse for every program |
 | `drive_takeover_guard` | on | moving your mouse doesn't stop her |
 | `verify_outcomes` | on | she doesn't check each step |
