@@ -89,6 +89,29 @@ def _ready(socks: list[Any], seconds: float) -> list[Any]:
         return [key.fileobj for key, _events in found.select(seconds)]
 
 
+class _Pace:
+    """How much one account may ask in a while: buckets that fill up again evenly. A live call posts its sound about eight
+    times a second, a page that opens asks some forty things at once, and an upload comes in pieces of 2 MB as fast as the
+    line gives them; a program that asks without end is what this stops."""
+
+    EACH = ((60.0, 900.0), (25e6, 200e6))  # requests and bytes: each second, and at most at once
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._left: dict[str, tuple[float, list[float]]] = {}
+
+    def take(self, account: str, size: int, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            then, left = self._left.get(account, (now, [most for _rate, most in self.EACH]))
+            left = [min(most, x + (now - then) * rate) for x, (rate, most) in zip(left, self.EACH, strict=True)]
+            free = left[0] >= 1 and left[1] >= size
+            self._left[account] = (now, [left[0] - 1, left[1] - size] if free else left)
+            if len(self._left) > 10_000:
+                self._left = {a: v for a, v in self._left.items() if now - v[0] < 60}
+            return free
+
+
 class _Streams:
     """The answers on their way to each browser, so that signing one out ends them at once."""
 
@@ -125,7 +148,7 @@ class Web:
         self.apps = apps or webapps.WebApps(root, conf.running, conf.idle)
         self.apps.planned, self.apps.given, self.apps.known = Plans(api.store), self.given, api.store.exists
         self.browsers = Browsers(api.store)
-        self._streams = _Streams()
+        self._streams, self._pace = _Streams(), _Pace()
         self._previews: dict[str, tuple[Browser, str]] = {}  # address part: (whose, her own key for her projects' sites)
         self._lock = threading.Lock()
         prefix = "__Host-" if conf.secure else ""  # http is development on this machine alone (settings.Web)
@@ -354,6 +377,8 @@ class Web:
 
     # What the page asks -------------------------------------------------------------------------------------------
     def _api(self, h: Any, browser: Browser, path: str, query: str) -> None:
+        if not self._pace.take(browser.account, self._size(h, MAX_BODY) if h.command == "POST" else 0):
+            raise _Refuse(429, "busy", BUSY)
         if h.command == "GET":
             opens = path == "/api/file_get"
             sites = ("same-origin", "none") if opens else ("same-origin",)

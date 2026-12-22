@@ -695,6 +695,22 @@ def test_an_upload_goes_through_in_one_piece_and_a_too_large_one_doesn_t(site, a
     assert ada.open("POST", "/api/upload", None, Transfer_Encoding="chunked", Content_Length=None).status == 411
 
 
+@unix
+def test_uploads_in_pieces_and_a_live_call_are_never_too_much(site, ada):
+    piece = json.dumps({"id": "x", "data": "A" * 2_000_000}).encode()
+    tab = ada.open("GET", "/api/events")
+    tab.readline()
+    for _n in range(20):  # 40 MB as fast as they go, and a call beside them
+        assert ada.open("POST", "/api/upload", piece, Content_Type="application/json").status == 200
+        assert ada.post("/api/call/audio", {"pcm": "A" * 8000})[0] == 200
+    tab.close()
+    pace = w._Pace()
+    assert all(pace.take("a", 12_000, now=n / 8) for n in range(8 * 3600))  # an hour's call
+    assert all(pace.take("b", 2_100_000, now=n / 10) for n in range(500))  # 1 GB at 170 Mbit/s
+    assert sum(pace.take("c", 0, now=1 + n / 1000) for n in range(5000)) < 1300  # a program that asks without end
+    assert pace.take("a", 0, now=3600) and pace.take("c", 0, now=20)
+
+
 # -------------------------------------------------------------------------------------------------------------- previews
 @unix
 def test_a_site_she_made_runs_without_an_origin_and_is_the_session_s_own(site, ada):
