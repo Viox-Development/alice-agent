@@ -750,8 +750,8 @@ def navigate_tab(target: str, title: str | None = None, new_tab: bool | None = N
     press_keys("enter")
     where = where or ("in a new tab" if new_tab else "in the front tab")
     if not is_address(target):
-        return (f"searched the web for '{target}' {where}. That is a page of search results: '{target}' itself is NOT open. Don't say that it "
-                "is; if they meant a tab or a site, open the right result or its address")
+        return (f"searched the web for '{target}' {where}: the search results are open. If they asked for a tab or a site called that, it is NOT "
+                "open: say so, or open the right result")
     return f"opened {where}: {target}"
 
 

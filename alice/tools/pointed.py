@@ -138,7 +138,7 @@ def settle_on(goal: str, x: int, y: int, on: Any, screen: tuple[float, float, fl
     want, chain = wanted(goal), under(x, y)
     named = next((r for r in chain if r[0] and r[1] not in ("Window", "Document", "Pane")), None)
     if named is not None and (word := opposite(goal, named[0])):
-        one = beside(word, x, y, screen, CLICK_REACH) if screen is not None else None
+        one = beside(word, x, y, screen, CLICK_REACH, only=True) if screen is not None else None
         if one is None or opposite(goal, one.name):
             raise ToolError(f"{NOT_DONE}: at that point is {_call(named)}, the opposite of what you want. Nothing was clicked. Look at the "
                             "newest picture and give the right point.")

@@ -621,6 +621,13 @@ class BarSession(ScreenSession):
         if self._wipes(step.heard) and step.calls:
             self._answer(step.calls, WIPED)
             step.calls, step.text = [], step.text or _("Done.")
+        if self._stops(step.heard):
+            # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
+            # rule, and she played on. An empty answer to it is the same: the word was lost with it, and she never stopped.
+            self._stopped = time.monotonic()
+            self._answer(step.calls, "not done: the user said stop. Wait for the user.")
+            threading.Thread(target=self._halt, daemon=True, name="alice-live-bar-stop").start()
+            return
         if not step.calls and not step.text.strip():
             if asked and not self.in_turn:  # a request, and the model has nothing to say to it: known now, not after the wait
                 step.at = time.monotonic()
@@ -631,13 +638,6 @@ class BarSession(ScreenSession):
             elif self.ear is not None and not (self.in_turn or self._cut):
                 self.ear.nothing()
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
-        if self._stops(step.heard):
-            # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
-            # rule, and she played on.
-            self._stopped = time.monotonic()
-            self._answer(step.calls, "not done: the user said stop. Wait for the user.")
-            threading.Thread(target=self._halt, daemon=True, name="alice-live-bar-stop").start()
-            return
         if not step.heard and time.monotonic() - self._stopped < self.REFUSE and self._voice_at < self._stopped + self.END_OF_DUR:
             # Nobody has spoken since "dur", so this belongs to what was stopped. Her "tamam" to it is no request either: it
             # began a turn that waited for words, took those of the next request, and that one was then refused.

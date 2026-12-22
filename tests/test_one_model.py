@@ -2233,7 +2233,7 @@ def test_a_remark_after_a_finished_job_is_no_request():
     s.close()
 
 
-@pytest.mark.parametrize("answer", ["step", "words"])
+@pytest.mark.parametrize("answer", ["step", "words", "nothing"])
 def test_dur_is_heard_though_she_answers_at_once(answer):
     """In a game her next step comes every third of a second. The one that came right after "dur" took the word with it."""
     s, ws = bar(lambda m, w: None, open_mic=True)
@@ -2242,7 +2242,8 @@ def test_dur_is_heard_though_she_answers_at_once(answer):
     s.on_stop = lambda: stops.append(1)
     s.enter()
     s._calls = {"a": ("c0", "hands")}  # a step runs
-    ws.say(heard("tamam dur"), calls("hands", cid="next", steps=[]) if answer == "step" else says("Tamam."))
+    ws.say(heard("tamam dur"), {"step": calls("hands", cid="next", steps=[]), "words": says("Tamam."),
+                                "nothing": {"serverContent": {"turnComplete": True}}}[answer])
     until(lambda: stops)
     time.sleep(0.5)
     assert stops == [1] and s._steps.empty()
