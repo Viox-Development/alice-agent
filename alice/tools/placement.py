@@ -43,7 +43,7 @@ ANYWHERE_TOOLS: frozenset[str] = frozenset({
 PC_TOOLS: frozenset[str] = frozenset({
     # Screen, mouse and keyboard, windows, the user's browser and apps.
     "app", "browser", "clipboard", "computer", "computer_task", "draw", "guide", "hands", "look", "reflex", "ui_act", "ui_elements", "windows",
-    "media", "youtube", "blender", "preview", "timeline",
+    "media", "pc_sound", "youtube", "blender", "preview", "timeline",
     # The user's own files and projects across the PC, and the PC's health report.
     "find_files", "projects", "report",
     # Games and flight sims.

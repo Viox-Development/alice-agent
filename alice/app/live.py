@@ -26,6 +26,7 @@ own process, so it never shares a GUI loop with the main window); on Windows its
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import sys
 import threading
@@ -601,10 +602,40 @@ def launch(url: str) -> None:
     if bar_open():
         return
     if has_webview():
-        window = subprocess.Popen(window_command(url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with _bar_log() as log:
+            window = subprocess.Popen(window_command(url), stdout=subprocess.DEVNULL, stderr=log)
         with _bar_lock:
             _bar["window"] = window
+        threading.Thread(target=_opened, args=(window, url), daemon=True, name="alice-live-bar-opened").start()
         return
+    _browser_window(url)
+
+
+def _bar_log() -> Any:
+    """What the bar's own process says when it can't open."""
+    try:
+        path = alice_home() / "logs" / "live-bar.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return open(path, "wb")
+    except OSError:
+        return open(os.devnull, "wb")
+
+
+FIRST = 8.0  # s in which a bar that can't be shown ends
+
+
+def _opened(window: Any, url: str) -> None:
+    """The bar's process that ends at once with an error opened nothing (no WebView2, a broken pywebview): then a browser
+    window does, instead of a shortcut that seems dead."""
+    try:
+        code = window.wait(FIRST)
+    except subprocess.TimeoutExpired:
+        return
+    if code:
+        _browser_window(url)
+
+
+def _browser_window(url: str) -> None:
     from alice.app.quick import screen_size
     from alice.app.window import _browser_candidates
 
@@ -748,6 +779,19 @@ class WindowApi:
         try:
             return _bring(int(self._window.native.Handle.ToInt64()))
         except Exception:  # noqa: BLE001 - a click does it
+            return False
+
+    def unseen(self, on: Any) -> bool:
+        """While ALICE works the bar is left out of pictures of the screen: she read the words in it as if they were in the
+        user's window, and clicked them. Only then, so that the user can take a picture of it at any other time."""
+        if self._window is None or sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+
+            hwnd = int(self._window.native.Handle.ToInt64())
+            return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11 if on else 0))  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - before Windows 10 2004 it can't be left out
             return False
 
     def aside(self, on: Any) -> bool:
