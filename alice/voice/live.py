@@ -574,10 +574,16 @@ class CutIn:
 
     def _stop_is_over(self) -> None:
         """A stop belonged to what was said before. The agent's flag stayed up after "Alice sus", and every tool of the next
-        conversations was refused as stopped."""
+        conversations was refused as stopped. Esc twice and a takeover of the mouse stay up the same way (a typed turn clears
+        them, a spoken one didn't)."""
+        from alice.modes import drive
+        from alice.safety.killswitch import global_kill_switch
+
         cancel = getattr(self.agent, "cancel", None)
         if isinstance(cancel, threading.Event):
             cancel.clear()
+        global_kill_switch.reset()
+        drive.new_turn()
 
     def wait_for_user(self, seconds: float) -> bool:
         """The user has started to speak: her voice and her hands wait for this long, or until it is said again; 0 = it was
@@ -1846,8 +1852,11 @@ class LiveSession(CutIn):
         self._turn = {"n": 0, "last": None, "seen": {}, "ok": 0, "errors": [], "calls": 0, "fails": {},
                       "at": time.monotonic()}
         from alice import guard
+        from alice.safety.killswitch import global_kill_switch
 
         guard.clear(getattr(self.agent, "ctx", None))
+        if global_kill_switch.aborted and not self._tool_running:  # they stopped the step before, and ask for another
+            self._stop_is_over()
 
     def _guard(self, fc: dict[str, Any]) -> str | None:
         """The reply to return to the model instead of running the tool (None = run it). Two cases:

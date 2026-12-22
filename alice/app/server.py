@@ -1032,6 +1032,9 @@ class Chat:
             except Exception:  # noqa: BLE001 - if record cannot be restored, fallback to old behavior: must read first
                 pass
         self.agent.on_step = self.save
+        self.turn_no = 0  # turns accepted so far
+        self.stopped_turn = -1  # the one Stop was pressed for: it may not have begun, and run_turn clears the stop flag
+        self.agent.stop_check = lambda: self.stopped_turn == self.turn_no
         # receipts of messages sent while it works (#1397): every page showing this chat updates the message's label
         self.agent.on_receipt = lambda mid, st: self.ui.publish({"type": "receipt", "mid": mid, "state": st})
         self.agent.on_compact = lambda old: sess.archive(self.sid, old)  # keep summarized messages on screen
@@ -2081,12 +2084,13 @@ class AppState:
         busy = chat is not None and chat.busy
         if chat is not None:
             # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
+            chat.stopped_turn = chat.turn_no
             chat.agent.stop()
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
         if busy:
-            threading.Thread(target=self._unstick, args=(chat,), daemon=True, name="alice-unstick").start()
+            threading.Thread(target=self._unstick, args=(chat, chat.turn_no), daemon=True, name="alice-unstick").start()
         return busy or waited
 
     def stop_wait(self, sid: str) -> bool:
@@ -2181,11 +2185,11 @@ class AppState:
         live = self.find_chat(sid)
         return bool(live is not None and live.busy) or bool(self.resumer.planned(sid))
 
-    def _unstick(self, chat: Chat) -> None:
+    def _unstick(self, chat: Chat, turn: int) -> None:
         deadline = time.monotonic() + self.STOP_GRACE
         while time.monotonic() < deadline:
-            if not chat.busy:
-                return
+            if not chat.busy or chat.turn_no != turn:
+                return  # over; a turn that began right after it was abandoned in its place
             time.sleep(0.2)
         self._abandon(chat)
 
@@ -3855,7 +3859,8 @@ class AppState:
                     threading.Thread(target=self._quick_reply, args=(chat, text), daemon=True,
                                      name="alice-quick-reply").start()
                 return True, None
-            return False, _("ALICE is running right now")
+            if background or not self._turn_ends(chat):
+                return False, _("ALICE is running right now")
         prompt = text
         if chat.live and not text.startswith("/"):
             # ALICE Live (#1562): a request that starts with a custom command's phrase runs that command
@@ -3894,6 +3899,17 @@ class AppState:
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
+
+    @staticmethod
+    def _turn_ends(chat: Chat, wait: float = 1.0) -> bool:
+        """The chat's turn is just ending, or was stopped: wait a moment for it, and the message starts the next one. It
+        was refused in those milliseconds, and what had been said to the Live bar was gone."""
+        end = time.monotonic() + wait
+        while chat.busy and time.monotonic() < end:
+            if chat.agent.busy and not chat.agent.cancel.is_set():
+                return False
+            time.sleep(0.01)
+        return not chat.busy
 
     def send_once(self, mid: str, text: str, images: list[str] | None = None, sid: str = "",
                   files: list[dict[str, str]] | None = None, client: str = "") -> tuple[int, dict[str, Any]]:
@@ -4320,7 +4336,9 @@ class AppState:
         elif kind == sess.TASK_RESULT and chat.ctx.state.get("quiet_reports"):
             n = int(chat.ctx.state.pop("quiet_reports"))
             prompt += self.LAST_NOTE.format(n=n, s="" if n == 1 else "s")
+        chat.turn_no += 1
         chat.queued = True
+        agent.expect_turn()
         if getattr(chat, "report_from", None) is None:
             chat.report_from = len(chat.agent.messages)
         if getattr(chat, "turn_since", None) is None:  # a turn that takes the messages left in the inbox keeps the first start
