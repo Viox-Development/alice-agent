@@ -1,0 +1,18 @@
+name: Site concept c (trial, never on main)
+on: {push: {branches: [trial/site-c]}}
+permissions: {contents: read}
+concurrency: {group: site-c, cancel-in-progress: true}
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: {sparse-checkout: "site-trial\nscripts"}
+      - run: |
+          mkdir -p /tmp/s && cd /tmp/s && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50 axe-core@4
+          cp "$GITHUB_WORKSPACE"/site-trial/concept/shots.mjs .
+          (cd "$GITHUB_WORKSPACE/site-trial/concept" && python3 -m http.server 8123 >/dev/null 2>&1 &)
+          sleep 1; node shots.mjs http://127.0.0.1:8123/ /tmp/out
+      - if: always()
+        run: python3 scripts/ui_shots_log.py /tmp/out

@@ -1,0 +1,19 @@
+/* ALICE's hand on the page (alice.js). --k is her tint: Drive blue unless a [data-tint] says otherwise. */
+.al-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; --hand: var(--k, var(--tint-blue)); }
+.al-ink { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.al-line { fill: none; stroke: var(--hand); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 2.6px color-mix(in srgb, var(--hand) 45%, transparent)); }
+.al-sketch * { stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.al-hand { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity .18s; will-change: transform; }
+.al-hand.is-on { opacity: 1; }
+.al-hand svg { display: block; margin: -4.5px 0 0 -4.5px; overflow: visible; filter: drop-shadow(1.5px 2.5px 3px rgba(0, 0, 0, .35)); }
+.al-hand path { fill: var(--hand); stroke: #fff; stroke-width: 2.2; stroke-linejoin: round; }
+.al-name { position: absolute; left: 18px; top: 24px; padding: 3px 8px; border: 1.2px solid rgba(255, 255, 255, .9); border-radius: 99px; background: #2c6fd6; color: #fff; font: 600 13px/1.25 var(--sans); white-space: nowrap; }
+.al-ring { position: absolute; width: 0; height: 0; }
+.al-ring::before { content: ""; position: absolute; left: -41px; top: -41px; width: 82px; height: 82px; border: 2.6px solid var(--hand); border-radius: 50%; animation: al-ring .55s cubic-bezier(.33, 1, .68, 1) both; }
+@keyframes al-ring { from { transform: scale(.17); opacity: .82; } to { transform: scale(1); opacity: 0; } }
+.al-note { position: absolute; margin: 0; width: max-content; max-width: min(300px, 80vw); padding: 9px 14px; border-radius: 16px; background: var(--paper); color: var(--text); font: 500 14px/20px var(--sans); box-shadow: 0 1px 2px rgba(0, 0, 0, .10), 0 6px 24px -6px rgba(0, 0, 0, .28); }
+.al-read { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.al-word { display: inline-block; white-space: pre; }
+.al-show i { font-style: inherit; opacity: 0; animation: al-letter .26s ease-out both; }
+@keyframes al-letter { from { opacity: 0; color: var(--hand, var(--tint-blue)); } 50% { opacity: 1; color: var(--hand, var(--tint-blue)); } to { opacity: 1; color: inherit; } }
+@media (prefers-reduced-motion: reduce) { .al-show i { opacity: 1; animation: none; } .al-hand { transition: none; } .al-ring { display: none; } }
