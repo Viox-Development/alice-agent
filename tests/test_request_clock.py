@@ -195,3 +195,10 @@ def test_the_summary_says_where_the_time_goes():
 def test_a_request_stopped_before_anything_showed_is_logged_but_not_a_wait():
     request.write({"id": "a", "via": "typed", "end": "stopped", "end_at": 400})
     assert "end=stopped" in _log()[-1] and latency.load() == []
+
+
+def test_something_that_happened_at_once_is_still_in_the_record(monkeypatch, tmp_path):
+    monkeypatch.setattr(latency, "log_path", lambda: tmp_path / "latency.jsonl")
+    latency.record("bar", 0.0, input_at=0, model_at=None, tools=False)
+    row = latency.load()[-1]
+    assert row["input_at"] == 0 and "model_at" not in row and "tools" not in row

@@ -31,7 +31,7 @@ def record(kind: str, seconds: float, **extra: Any) -> None:
     bar, from the last word to the first action) or "instant" (a plain command there, from its words to the action),
     or "routing" (Jev choosing the model for a Live request, which no longer waits for it: #1583)."""
     row = {"ts": round(time.time(), 1), "kind": kind, "s": round(float(seconds), 2)}
-    row.update({k: v for k, v in extra.items() if v not in (None, "", False)})
+    row.update({k: v for k, v in extra.items() if v is not False and v not in (None, "")})  # 0 ms is a time too
     path = log_path()
     try:
         with _lock:
