@@ -1,0 +1,33 @@
+/* What the web drafts need beyond the app's own stylesheets. Tokens only. */
+
+/* the sign-in page without the portrait: the title stands where it stands today */
+.wd-ap { padding-top: calc(7vh + 64px + var(--at-s-5)); }
+
+/* first run: the word mark where the rail has it, then one page of Settings on its own */
+.wd-first { height: 100%; overflow-y: auto; background: var(--at-surface); color: var(--at-text); font-family: var(--at-font); }
+.wd-top { display: flex; align-items: center; gap: var(--at-s-4); height: 52px; padding: 0 20px; }
+.wd-top > h2 { flex: 1; margin: 0; font-size: var(--at-fs-body); font-weight: 600; }
+.wd-first > .sx-page { margin: 0 auto; padding: 72px 0 40px; }
+.wd-first .sx-list { margin-top: var(--at-s-6); border-top: 1px solid var(--at-line); }
+.sx-hint.wd-quiet { margin-top: var(--at-s-5); max-width: 60ch; }
+.wd-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.wd-link:hover { color: var(--at-text); }
+.sx-key > .sx-item:has(+ .sx-sub) { border-bottom: 0; }
+.sx-key:has(> .sx-sub) { border-bottom: 1px solid var(--at-line); }
+
+/* the chat's head line without the portrait: the chat's own name */
+.lu-head.wd-head { display: flex; align-items: center; height: 52px; padding: 0 26px; }
+.wd-head > h1 { margin: 0; font-size: var(--at-fs-body); font-weight: 600; }
+.dm-head.wd-head { height: 52px; align-items: center; padding-top: calc(env(safe-area-inset-top, 0px) + 2px); }
+.dm-head.wd-head > h1 { max-width: 56vw; font-size: var(--at-fs-row); }
+
+/* a file that went with a message, over its bubble */
+.wd-sent { margin-bottom: 6px; padding-inline-end: var(--at-s-3); }
+
+/* the phone's list of chats: names only, in line with ALICE above */
+.wd-brand { padding-inline-start: var(--at-s-3); }
+.wd-chats .dm-door { padding-inline-start: 13px; }
+.dm-doors.is-end .dm-av { flex: none; }
+
+/* the one button that deletes everything is a button, not a quiet word */
+.wd-del > .sx-btn.is-d { height: 30px; padding: 0 13px; border-color: var(--at-line); color: var(--at-red); }

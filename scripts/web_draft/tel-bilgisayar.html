@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<!--#include head-tel.html-->
+</head>
+<body class="dm">
+<div id="root">
+  <div id="stage" class="dm-stage">
+    <nav id="drawer" class="dm-drawer" aria-label="Sohbetler">
+      <h2 class="dm-brand wd-brand"><b>ALICE <span>Lumière</span></b></h2>
+      <ul class="dm-doors"><li><button type="button" id="chMain" class="dm-door"><i data-ic="sun"></i><span class="lu-cut">ALICE</span></button></li></ul>
+      <h3 class="dm-drawer-h">Sohbetler</h3>
+      <ul class="dm-doors wd-chats">
+        <li><button type="button" class="dm-door"><span class="lu-cut">Fizik ödevi</span></button></li>
+        <li><button type="button" class="dm-door" aria-current=page><span class="lu-cut">Eskişehir gezisi</span></button></li>
+        <li><button type="button" class="dm-door"><span class="lu-cut">Kış lastiği karşılaştırması</span></button></li>
+        <li><button type="button" class="dm-door"><span class="lu-cut">Proje sunumu için başlıklar</span></button></li>
+        <li><button type="button" class="dm-door"><span class="lu-cut">Doğum günü pastası tarifi</span></button></li>
+      </ul>
+      <ul class="dm-doors is-end">
+        <li><button type="button" class="dm-door"><i data-ic="plus"></i><span class="lu-cut">Yeni sohbet</span></button></li>
+        <li><button type="button" class="dm-door"><span class="dm-av" aria-hidden="true">A</span><span class="lu-cut">Ada</span></button></li>
+      </ul>
+    </nav>
+    <div id="card" class="dm-card">
+      <header class="dm-head wd-head">
+        <button type="button" class="dm-hb" title="Sohbetler" aria-label="Sohbetler"><i data-ic="menu"></i></button>
+        <h1 class="lu-cut">Eskişehir gezisi</h1>
+        <div class="dm-head-r"><button type="button" class="dm-hb" title="Hesap ve ayarlar" aria-label="Hesap ve ayarlar"><span class="dm-av" aria-hidden="true">A</span></button></div>
+      </header>
+      <main id="views">
+        <section id="v-chat" class="view">
+          <div id="chatScroll" class="dm-talk"><div id="msgs" class="dm-flow">
+<article class="turn-user lu-turn dm-turn"><div class="lu-mine"><div class="lu-mine-t">Cumartesi günübirlik Eskişehir'e gidiyoruz. Kısa bir plan yapar mısın?</div></div></article>
+<article class="turn-ai lu-turn dm-turn"><div class="lu-hers"><div class="a dm-a"><p>Trenle gidip akşam dönecek şekilde yaptım.</p><table><thead><tr><th>Saat</th><th>Ne yapıyoruz</th></tr></thead><tbody><tr><td>09.00</td><td>Ankara'dan tren</td></tr><tr><td>11.00</td><td>Odunpazarı evleri</td></tr><tr><td>13.00</td><td>Çibörek</td></tr><tr><td>14.30</td><td>Porsuk kıyısında yürüyüş</td></tr><tr><td>18.00</td><td>Dönüş treni</td></tr></tbody></table><p>Bilet saatlerine bir de sen bak, hafta sonu değişebiliyor.</p></div></div></article>
+<article class="turn-user lu-turn dm-turn"><div class="lu-mine"><div class="lu-mine-t">Tamam. Bu arada ekranımdaki pencereyi kapat.</div></div></article>
+<article class="turn-ai lu-turn dm-turn"><div class="lu-hers"><div class="a dm-a"><p>Bunu buradan yapamam. Bilgisayarındaki pencerelere ancak orada kurulu olan ALICE dokunabilir.</p><p><a href="#">Bilgisayara kur</a></p></div></div></article>
+          </div></div>
+          <div class="dm-dock">
+            <div id="composer" class="dm-write">
+              <button type="button" class="lu-ib" title="Dosya ekle" aria-label="Dosya ekle"><i data-ic="plus"></i></button>
+              <textarea id="q" rows="1" placeholder="ALICE'e yaz…" aria-label="ALICE'e yaz…"></textarea>
+              <button type="button" class="lu-go" disabled title="Gönder" aria-label="Gönder"><i data-ic="arrow-up"></i></button>
+            </div>
+            <p class="dm-fine">ALICE bir yapay zekadır ve hata yapabilir.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+</div>
+<script>addEventListener("load", () => { const s = document.getElementById("chatScroll"); s.scrollTop = s.scrollHeight; });</script>
+</body>
+</html>

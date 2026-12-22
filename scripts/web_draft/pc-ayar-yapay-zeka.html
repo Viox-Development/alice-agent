@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<!--#include head-pc.html-->
+</head>
+<body>
+<div id="zoomLayer">
+<div id="app" class="lu-app">
+  <nav id="sidebar" class="lu-rail" aria-label="ALICE">
+    <div class="lu-rail-top"><button type="button" class="lu-ib" title="Kenar çubuğunu gizle" aria-label="Kenar çubuğunu gizle"><i data-ic="panel-left"></i></button><h2 class="lu-brand">ALICE <span>Lumière</span></h2></div>
+    <div class="lu-rail-body">
+      <ul id="rail" class="lu-nav"><li><button type="button" class="lu-nav-b" data-sec="chat"><i data-ic="sun"></i><span class="lu-cut">ALICE</span></button></li></ul>
+      <section class="lu-rail-part">
+        <header><h3>Sohbetler</h3><button type="button" class="lu-ib is-sm" title="Sohbetlerde ara" aria-label="Sohbetlerde ara"><i data-ic="search"></i></button><button type="button" class="lu-ib is-sm" title="Yeni sohbet" aria-label="Yeni sohbet"><i data-ic="plus"></i></button></header>
+        <ul id="sessions" class="lu-past">
+      <li><div class="sess" aria-current=page><i data-ic="message-circle"></i><span class="lu-past-t"><b class="st lu-cut">Fizik ödevi</b><small class="lu-cut">12 dk önce</small></span></div></li>
+      <li><div class="sess"><i data-ic="message-circle"></i><span class="lu-past-t"><b class="st lu-cut">Eskişehir gezisi</b><small class="lu-cut">3 sa önce</small></span></div></li>
+      <li><div class="sess"><i data-ic="message-circle"></i><span class="lu-past-t"><b class="st lu-cut">Kış lastiği karşılaştırması</b><small class="lu-cut">1 gün önce</small></span></div></li>
+      <li><div class="sess"><i data-ic="message-circle"></i><span class="lu-past-t"><b class="st lu-cut">Proje sunumu için başlıklar</b><small class="lu-cut">2 gün önce</small></span></div></li>
+      <li><div class="sess"><i data-ic="message-circle"></i><span class="lu-past-t"><b class="st lu-cut">Doğum günü pastası tarifi</b><small class="lu-cut">4 gün önce</small></span></div></li>
+        </ul>
+      </section>
+    </div>
+    <div class="lu-me">
+      <button type="button" id="accountBtn"><span class="lu-av" aria-hidden="true">A</span><span class="lu-cut">Ada</span></button><button type="button" class="lu-ib" title="Ayarlar" aria-label="Ayarlar"><i data-ic="settings"></i></button>
+    </div>
+  </nav>
+  <div class="lu-sheet">
+    <main class="lu-talk" aria-label="ALICE">
+      <header id="topbar" class="lu-head wd-head"><h1 class="lu-cut">Fizik ödevi</h1></header>
+      <div id="scroller" class="lu-scroll">
+        <div id="messages" class="lu-flow">
+<article class="turn-user lu-turn"><div class="at-file wd-sent" data-tint="red"><span class="at-file-k">PDF</span><span class="at-file-t"><b>fizik-odevi.pdf</b><small>412 KB</small></span></div><div class="lu-mine"><div class="lu-mine-t">Bu ödevi konularına göre tabloya döker misin? Nereden başlayayım?</div></div><div class="lu-acts"></div></article>
+<article class="turn-ai lu-turn"><div class="lu-hers"><div class="prose"><p>Sekiz soru var, dört konuya ayrılıyor.</p><table><thead><tr><th>Soru</th><th>Konu</th><th>Zorluk</th><th>Süre</th></tr></thead><tbody><tr><td>1, 2</td><td>Hareket</td><td>Kolay</td><td>10 dk</td></tr><tr><td>3, 4, 5</td><td>Newton'un yasaları</td><td>Orta</td><td>25 dk</td></tr><tr><td>6, 7</td><td>İş ve enerji</td><td>Orta</td><td>20 dk</td></tr><tr><td>8</td><td>Momentum</td><td>Zor</td><td>15 dk</td></tr></tbody></table><p>Newton'un yasalarından başla, enerji soruları da ona dayanıyor. Hepsi bir saat on dakika kadar sürer.</p></div></div><div class="lu-acts"></div></article>
+<article class="turn-user lu-turn"><div class="lu-mine"><div class="lu-mine-t">Perşembeye yetişmesi lazım, üç güne böler misin?</div></div><div class="lu-acts"></div></article>
+<article class="turn-ai lu-turn"><div class="lu-hers"><div class="prose"><ul><li>Pazartesi: 3, 4 ve 5</li><li>Salı: 1, 2, 6 ve 7</li><li>Çarşamba: 8, sonra hepsine bir kez daha bak</li></ul></div></div><div class="lu-acts"></div></article>
+        </div>
+      </div>
+      <div id="dock" class="lu-dock">
+        <div id="composerWrap" class="lu-write-wrap">
+          <div id="composer" class="lu-write is-tall">
+            <button type="button" class="lu-ib" title="Dosya ekle" aria-label="Dosya ekle"><i data-ic="plus"></i></button>
+            <textarea id="input" rows="1" placeholder="ALICE'e yaz…" aria-label="ALICE'e yaz…"></textarea>
+            <div class="lu-tools"><button type="button" class="lu-go" disabled title="Gönder" aria-label="Gönder"><i data-ic="arrow-up"></i></button></div>
+          </div>
+          <p class="lu-fine">ALICE bir yapay zekadır ve hata yapabilir.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+<div id="setLayer">
+  <div class="sx-scrim"></div>
+  <div id="setDlg" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <aside class="sx-side">
+      <h2 class="sx-brand">Ayarlar</h2>
+      <nav id="setNav" aria-label="Ayarlar"><div class="sx-nav-g">
+        <button type="button" class="sx-nav-i" aria-current=page>Yapay zeka hesapları</button>
+        <button type="button" class="sx-nav-i">Hesap</button>
+      </div></nav>
+    </aside>
+    <section class="sx-main"><div id="setRows">
+      <article class="sx-page">
+        <header class="sx-head"><h1 class="sx-title" id="setTitle">Yapay zeka hesapları</h1><p class="sx-lead">ALICE sana bunlarla cevap verir.</p></header>
+<section class="sx-sec"><h2 class="sx-sec-t">Bağlı olanlar</h2>
+<div class="sx-item"><div class="sx-item-w"><div class="sx-item-t"><span class="sx-dot is-ok" aria-hidden="true"></span><span>OpenRouter</span></div><div class="sx-item-m">bağlı · son kullanım bugün</div></div><div class="sx-item-a"><button type="button" class="sx-btn is-d">Kaldır</button></div></div>
+<div class="sx-item"><div class="sx-item-w"><div class="sx-item-t"><span class="sx-dot is-ok" aria-hidden="true"></span><span>Gemini</span></div><div class="sx-item-m">API anahtarı · son kullanım 3 gün önce</div></div><div class="sx-item-a"><button type="button" class="sx-btn is-q">Değiştir</button><button type="button" class="sx-btn is-d">Kaldır</button></div></div>
+</section>
+<section class="sx-sec"><h2 class="sx-sec-t">Ekleyebileceklerin</h2>
+<div class="sx-item"><div class="sx-item-w"><div class="sx-item-t"><span class="sx-dot is-off" aria-hidden="true"></span><span>Claude</span></div><div class="sx-item-m">Anthropic'ten aldığın API anahtarıyla. Kullandıkça ödersin.</div></div><div class="sx-item-a"><button type="button" class="sx-btn">Anahtar ekle</button></div></div>
+<div class="sx-item"><div class="sx-item-w"><div class="sx-item-t"><span class="sx-dot is-off" aria-hidden="true"></span><span>ChatGPT</span></div><div class="sx-item-m">OpenAI'dan aldığın API anahtarıyla. ChatGPT aboneliğinden ayrı ödenir.</div></div><div class="sx-item-a"><button type="button" class="sx-btn">Anahtar ekle</button></div></div>
+<div class="sx-item"><div class="sx-item-w"><div class="sx-item-t"><span class="sx-dot is-off" aria-hidden="true"></span><span>Groq</span></div><div class="sx-item-m">Açık modelleri çok hızlı çalıştırır. Ücretsiz kotası var.</div></div><div class="sx-item-a"><button type="button" class="sx-btn">Anahtar ekle</button></div></div>
+</section>
+<p class="sx-hint wd-quiet">Bu anahtarları sunucu okuyabilir, çünkü sana onlarla cevap verir. İstediğin an kaldırabilirsin.</p>
+      </article>
+    </div></section>
+    <button type="button" id="setClose" class="at-ib" title="Kapat" aria-label="Kapat"><i data-ic="x"></i></button>
+  </div>
+</div>
+</div>
+</body>
+</html>

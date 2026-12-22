@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<!--#include head-tel.html-->
+</head>
+<body class="dm">
+<div id="root">
+  <div id="stage" class="dm-stage">
+    <nav id="drawer" class="dm-drawer" aria-label="Sohbetler">
+      <h2 class="dm-brand wd-brand"><b>ALICE <span>Lumière</span></b></h2>
+      <ul class="dm-doors"><li><button type="button" id="chMain" class="dm-door"><i data-ic="sun"></i><span class="lu-cut">ALICE</span></button></li></ul>
+      <h3 class="dm-drawer-h">Sohbetler</h3>
+      <ul class="dm-doors wd-chats">
+        <li><button type="button" class="dm-door" aria-current=page><span class="lu-cut">Fizik ödevi</span></button></li>
+        <li><button type="button" class="dm-door"><span class="lu-cut">Eskişehir gezisi</span></button></li>
+        <li><button type="button" class="dm-door"><span class="lu-cut">Kış lastiği karşılaştırması</span></button></li>
+        <li><button type="button" class="dm-door"><span class="lu-cut">Proje sunumu için başlıklar</span></button></li>
+        <li><button type="button" class="dm-door"><span class="lu-cut">Doğum günü pastası tarifi</span></button></li>
+      </ul>
+      <ul class="dm-doors is-end">
+        <li><button type="button" class="dm-door"><i data-ic="plus"></i><span class="lu-cut">Yeni sohbet</span></button></li>
+        <li><button type="button" class="dm-door"><span class="dm-av" aria-hidden="true">A</span><span class="lu-cut">Ada</span></button></li>
+      </ul>
+    </nav>
+    <div id="card" class="dm-card">
+      <header class="dm-head wd-head">
+        <button type="button" class="dm-hb" title="Sohbetler" aria-label="Sohbetler"><i data-ic="menu"></i></button>
+        <h1 class="lu-cut">Fizik ödevi</h1>
+        <div class="dm-head-r"><button type="button" class="dm-hb" title="Hesap ve ayarlar" aria-label="Hesap ve ayarlar"><span class="dm-av" aria-hidden="true">A</span></button></div>
+      </header>
+      <main id="views">
+        <section id="v-chat" class="view">
+          <div id="chatScroll" class="dm-talk"><div id="msgs" class="dm-flow">
+<article class="turn-user lu-turn dm-turn"><div class="at-file wd-sent" data-tint="red"><span class="at-file-k">PDF</span><span class="at-file-t"><b>fizik-odevi.pdf</b><small>412 KB</small></span></div><div class="lu-mine"><div class="lu-mine-t">Bu ödevi konularına göre tabloya döker misin? Nereden başlayayım?</div></div></article>
+<article class="turn-ai lu-turn dm-turn"><div class="lu-hers"><div class="a dm-a"><p>Sekiz soru var, dört konuya ayrılıyor.</p><table><thead><tr><th>Soru</th><th>Konu</th><th>Zorluk</th><th>Süre</th></tr></thead><tbody><tr><td>1, 2</td><td>Hareket</td><td>Kolay</td><td>10 dk</td></tr><tr><td>3, 4, 5</td><td>Newton'un yasaları</td><td>Orta</td><td>25 dk</td></tr><tr><td>6, 7</td><td>İş ve enerji</td><td>Orta</td><td>20 dk</td></tr><tr><td>8</td><td>Momentum</td><td>Zor</td><td>15 dk</td></tr></tbody></table><p>Newton'un yasalarından başla, enerji soruları da ona dayanıyor. Hepsi bir saat on dakika kadar sürer.</p></div></div></article>
+<article class="turn-user lu-turn dm-turn"><div class="lu-mine"><div class="lu-mine-t">Perşembeye yetişmesi lazım, üç güne böler misin?</div></div></article>
+<article class="turn-ai lu-turn dm-turn"><div class="lu-hers"><div class="a dm-a"><ul><li>Pazartesi: 3, 4 ve 5</li><li>Salı: 1, 2, 6 ve 7</li><li>Çarşamba: 8, sonra hepsine bir kez daha bak</li></ul></div></div></article>
+          </div></div>
+          <div class="dm-dock">
+            <div id="composer" class="dm-write">
+              <button type="button" class="lu-ib" title="Dosya ekle" aria-label="Dosya ekle"><i data-ic="plus"></i></button>
+              <textarea id="q" rows="1" placeholder="ALICE'e yaz…" aria-label="ALICE'e yaz…"></textarea>
+              <button type="button" class="lu-go" disabled title="Gönder" aria-label="Gönder"><i data-ic="arrow-up"></i></button>
+            </div>
+            <p class="dm-fine">ALICE bir yapay zekadır ve hata yapabilir.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+</div>
+<script>addEventListener("load", () => { const s = document.getElementById("chatScroll"); s.scrollTop = s.scrollHeight; });</script>
+</body>
+</html>
