@@ -16,8 +16,8 @@ function sun(h) {
 // The room, in px of the viewport. W, H: the window. q: how far its top leans to the wall. t: how far it is turned from the wall
 function room(w, h) {
   const phone = w < 700, wide = Math.min(w, h * 1.9);
-  return phone ? { W: w * .92, H: h * .52, x: w * .05, y: h * .035, z: h * .1, q: .34, t: .1, k: .4, cols: [.5, .5], rows: [.2, .4, .4], bar: 8, clock: [1, 0], cat: [1, 2] }
-    : { W: wide * .73, H: h * .74, x: (w - wide) / 2 + wide * .13, y: h * .02, z: h * .1, q: .34, t: .16, k: 1, cols: [.31, .38, .31], rows: [.24, .38, .38], bar: Math.max(10, w * .0105), clock: [1, 0], cat: [2, 2] };
+  return phone ? { W: w * .92, H: h * .6, x: w * .07, y: h * .035, z: h * .1, q: .34, t: .1, k: .3, cols: [.5, .5], rows: [.2, .4, .4], bar: 8, clock: [1, 0], cat: [1, 2] }
+    : { W: wide * .73, H: h * .74, x: (w - wide) / 2 + wide * .13, y: h * .02, z: h * .1, q: .34, t: .16, k: 1, cols: [.31, .38, .31], rows: [.24, .38, .38], bar: Math.max(10, w * .009), clock: [1, 0], cat: [2, 2] };
 }
 // glass (u right, v down) to wall: x = a u + c v + e, y = b u + d v + f
 function throwOf(h, r) {
@@ -36,7 +36,7 @@ const ROOFS = [0, .1, .045];                // the roofs opposite, a step for ea
 const clockAt = (p, r) => { const em = Math.min(p.w / 2.62, p.h / .92); return { em, u: p.u + (p.w - em * 2.418) / 2, v: p.v + p.h / 2 + em * .33 }; };
 const catAt = (p) => { const k = Math.min(p.w * .84 / 570, p.h * .86 / 576); return { k, u: p.u + (p.w - 748 * k) / 2, v: p.v + p.h - 602.5 * k }; };
 
-// The light as one path. What lies on the glass is a hole in it, because path() is read even-odd.
+// The light as one path. What lies on the glass is a hole in it, because the path is read even-odd.
 function lightPath(t, r, { hour = 0, clock = true, cat = 1, dx = 0, dy = 0 } = {}) {
   if (t.up <= 0) return "";
   const m = t.m, P = [], pt = (u, v) => { const [x, y] = put(m, u, v); return (x + dx).toFixed(1) + " " + (y + dy).toFixed(1); };
@@ -57,6 +57,15 @@ function lightPath(t, r, { hour = 0, clock = true, cat = 1, dx = 0, dy = 0 } = {
       for (const x of [217, 329]) { const eye = [], pup = []; for (let i = 0; i < 20; i++) { const g = i / 10 * Math.PI; eye.push(x + 31 * Math.cos(g), 183 + 23 * Math.sin(g)); pup.push(x + open * Math.cos(g), 183 + 20 * Math.sin(g)); } ring(eye, c.u, c.v, c.k); ring(pup, c.u, c.v, c.k); }
     }
   }
+  return P.join("");
+}
+
+// the window without its bars, for the small print
+function outline(t, r, dy = 0) {
+  if (t.up <= 0) return "";
+  const P = [], at = (u, v) => { const [x, y] = put(t.m, u, v); return x.toFixed(1) + " " + (y + dy).toFixed(1); };
+  let u = 0;
+  r.cols.forEach((c, i) => { const w = c * r.W, h = Math.min(r.H, t.up >= 1 ? 1e9 : r.H * (t.up * 1.12 - ROOFS[i % 3])); if (h > 1) P.push(`M${at(u, 0)}L${at(u + w, 0)}L${at(u + w, h)}L${at(u, h)}Z`); u += w; });
   return P.join("");
 }
 

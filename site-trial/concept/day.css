@@ -2,13 +2,13 @@
    day.js lays a second, sunlit copy over it (.sun) and cuts it to the shape the window throws. */
 :root { --black: #191919; --edge: max(20px, 4vw); }
 html { background: #191919; scroll-padding-top: 0; }
-body { background: transparent; color: #fff; font-size: 19px; line-height: 1.5; }
-.page { position: relative; }
+body { position: relative; background: transparent; color: #fff; font-size: 19px; line-height: 1.5; }
+.page { position: relative; overflow-x: clip; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 a { color: inherit; }
 :focus-visible, .is-focus { outline: 3px solid currentColor; outline-offset: 4px; border-radius: 4px; }
 
-.btn { display: inline-flex; align-items: center; justify-content: center; height: 46px; padding: 0 24px; border-radius: 99px; background: #fff; color: var(--black); font: 600 17px/1 var(--sans); text-decoration: none; transition: transform .15s var(--ease); }
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 46px; padding: 0 24px; border-radius: 99px; background: #fff; color: var(--black); font: 600 17px/1 var(--sans); text-decoration: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, .14); transition: transform .15s var(--ease); }
 .btn:active { transform: scale(.96); }
 .btn.big { height: 62px; padding: 0 38px; font-size: 21px; }
 .get { position: fixed; right: var(--edge); top: 18px; z-index: 5; }
@@ -33,10 +33,10 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .crop::after { content: none; }
 .crop { overflow: visible; }
 .crop .cut { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
-.same img { filter: brightness(.62); }
+.same::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: #0f6a86; opacity: .5; }
 
 .first { min-height: 100vh; min-height: 100svh; padding: max(236px, 28.5vh) var(--edge) 40px; padding: max(150px, 27svh) var(--edge) 40px; }
-.name { display: flex; font: 560 min(29.4vw, 52vh)/.7 var(--serif); font: 560 min(29.4vw, 52svh)/.7 var(--serif); letter-spacing: 0; margin-left: -.02em; }
+.name { display: flex; font: 560 min(30.9vw, 54vh)/.7 var(--serif); font: 560 min(30.9vw, 54svh)/.7 var(--serif); letter-spacing: 0; margin-left: -.02em; }
 .name b { display: block; font-weight: inherit; }
 .name i { display: block; padding: 0 0 0 .16em; font: 500 clamp(17px, 1.75vw, 28px)/1 var(--sans); margin-top: 26px; }
 .first .say { max-width: 500px; margin-top: 44px; font-size: 20px; line-height: 1.45; }
@@ -44,7 +44,7 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .act small { font-size: 15px; line-height: 1.4; max-width: 220px; }
 
 /* the day walks across the wall, and what hangs there walks with it */
-.mail h2 { max-width: 10em; } .mail .confirm { width: min(940px, 100%); } .confirm, .confirm img { border-radius: 26px 26px 0 0; }
+.mail h2 { max-width: 10em; } .mail .confirm { width: min(940px, 100%); } .confirm, .confirm img { border-radius: 4.9% 4.9% 0 0 / 30% 30% 0 0; }
 .guide { padding-left: 11vw; } .guide h2 { max-width: 10.5em; } .guide figure { width: min(1120px, 100%); } .guide .tell { margin-left: 24vw; }
 .focus { padding-left: 13vw; } .focus figure { width: min(1180px, 100%); } .focus h2 { max-width: 9.5em; }
 .prism { padding-left: 20vw; } .prism h2 { max-width: 9.4em; } .prism figure { width: min(1100px, 100%); }
@@ -58,7 +58,9 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .phone { position: absolute; margin: 0; right: 9vw; bottom: 0; width: min(25vw, 37vh); width: min(25vw, 37svh); }
 .phone img { width: 100%; border-radius: 30px 30px 0 0; }
 .floor { position: relative; min-height: 92vh; min-height: 92svh; padding: 13vh var(--edge) 32px; background: #0e0e0e; color: var(--black); display: flex; flex-direction: column; }
-.cast { position: absolute; inset: 0; background: #cfe0ff; --pw: min(25vw, 37svh); clip-path: polygon(calc(91vw - var(--pw)) 0, 91vw 0, 100% 34%, 100% 88%, 0 88%, 0 52%); }
+.cast { position: absolute; inset: 0; background: #cfe0ff; --pw: min(25vw, 37svh); clip-path: polygon(calc(91vw - var(--pw)) 0, 91vw 0, 100% 34%, 100% 88%, 0 88%, 0 20%); }
+.lap { position: absolute; right: 13vw; bottom: 12%; width: min(29vw, 46vh); width: min(29vw, 46svh); overflow: visible; fill: var(--black); }
+.lap .shade { fill: #0e0e0e; }
 .floor .in { position: relative; margin-top: auto; padding-bottom: 14vh; }
 .floor h2 { font-size: clamp(84px, 17vw, 300px); line-height: .8; margin-left: -.03em; }
 .floor ul { display: flex; flex-wrap: wrap; gap: 8px 44px; margin-top: 54px; font: 560 clamp(28px, 3vw, 50px)/1.2 var(--serif); }
@@ -76,18 +78,27 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .sun .top { z-index: auto; }
 .sun .pic::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--shade); transform: translate(calc(var(--sx) * 20px), calc(var(--sy) * 20px)); }
 .sun .crop .cut, .sun .confirm img, .sun .same img { box-shadow: 0 0 0 1px rgba(0, 0, 0, .1); }
-.sun .same img { filter: none; }
+.sun .same::after { content: none; }
 .sun .name b { text-shadow: calc(var(--sx) * .038em) calc(var(--sy) * .038em) 0 var(--shade); }
+.sun.moon .name b { text-shadow: none; }
 .sun .night, .sun .floor { visibility: hidden; }
+/* the small print's own copy: nothing in it but the print */
+.sun.words { background: none; }
+.words .page { visibility: hidden; }
+.words .tell, .words .say > p:first-child, .words small, .words figcaption, .words .name i, .words .top { visibility: visible; }
 .sun.pill { z-index: 6; contain: none; background: none; height: auto; width: auto; left: auto; right: var(--edge); top: 18px; overflow: visible; color: #fff; }
 .sun.pill .btn { position: static; }
 .glass { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; overflow: visible; }
 .glass path { fill: none; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
 .handhost { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
 /* still: every hour keeps its own light where it is */
-.standing .sun { position: absolute; height: 100%; contain: none; }
-.standing .sun .hour { background: var(--lit); }
-.standing .sun.pill { display: none; }
+.standing .sun { position: absolute; height: auto; bottom: 0; contain: none; }
+.standing .sun .hour { background: var(--lit); } .standing .words .hour { background: none; }
+.standing /* the small print's own copy: nothing in it but the print */
+.sun.words { background: none; }
+.words .page { visibility: hidden; }
+.words .tell, .words .say > p:first-child, .words small, .words figcaption, .words .name i, .words .top { visibility: visible; }
+.sun.pill { display: none; }
 
 @media (max-width: 1000px) {
   .guide, .focus, .prism, .cat, .fly { padding-left: 8vw; } .guide .tell { margin-left: 0; } .fly { padding-left: 16vw; }
@@ -101,16 +112,20 @@ figcaption { margin-top: 26px; font-size: 15px; }
   .first { min-height: 100svh; padding-top: max(118px, 16.5svh); padding-bottom: 28px; }
   .name { flex-direction: column; font-size: min(29vw, 14.2svh); line-height: .8; }
   .name > span { display: flex; align-items: baseline; }
-  .name b { width: .78em; } .name i { font-size: 23px; margin: 0; padding: 0 0 0 .3em; }
+  .name b { width: .78em; } .name i { font-size: 22px; margin: 0; padding: 0; }
   .first .say { margin-top: 30px; font-size: 17px; }
-  .act { margin-top: 18px; gap: 16px; } .btn.big { height: 56px; padding: 0 32px; font-size: 19px; }
-  .confirm { width: calc(100% + 60px) !important; margin-right: -60px; }
+  /* the button first, beside the cat; the words under both */
+  .first .say { display: flex; flex-direction: column; align-items: flex-start; } .act { display: contents; } .btn.big { order: -1; height: 54px; padding: 0 28px; font-size: 19px; margin-bottom: 30px; } .act small { max-width: none; margin-top: 12px; }
+  .lap { right: 6vw; bottom: 37%; width: 44vw; }
+  .mail .confirm { width: calc(100% + 2 * var(--edge)); margin-left: calc(-1 * var(--edge)); }
   .guide figure .pic { overflow: hidden; } .same { aspect-ratio: 560 / 200; } .same img { position: absolute; width: 228.6%; max-width: none; right: 0; top: 0; height: auto; }
   .focus .crop { --cx: 450 !important; --cw: 640 !important; --ch: 1050 !important; }
   .prism .crop { --cx: 505 !important; --cw: 960 !important; --ch: 1040 !important; }
   .night { padding-top: 12vh; padding-bottom: 0; } .night h2, .night .tell { margin-right: 0; }
   .phone { position: static; align-self: flex-end; width: 62vw; margin-top: 44px; } .phone img { border-radius: 24px 24px 0 0; }
   .cast { clip-path: polygon(calc(100% - var(--edge) - 62vw) 0, calc(100% - var(--edge)) 0, 100% 9%, 100% 84%, 0 84%, 0 22%); }
-  .floor { min-height: 100svh; } .floor .in { padding-bottom: 20svh; } .floor h2 { font-size: 30vw; } .floor ul { flex-direction: column; margin-top: 34px; font-size: 32px; gap: 6px; }
+  .floor { min-height: 100svh; } .lap { position: absolute; right: 13vw; bottom: 12%; width: min(29vw, 46vh); width: min(29vw, 46svh); overflow: visible; fill: var(--black); }
+.lap .shade { fill: #0e0e0e; }
+.floor .in { padding-bottom: 20svh; } .floor h2 { font-size: 30vw; } .floor ul { flex-direction: column; margin-top: 34px; font-size: 32px; gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }

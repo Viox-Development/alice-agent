@@ -18,6 +18,9 @@
   for (const v of copy.querySelectorAll("video")) { const b = document.createElement("div"); b.style.aspectRatio = "900 / 534"; v.replaceWith(b); }
   sun.append(copy); sunPill.classList.add("pill"); sunPill.append(pill.cloneNode(true));
   for (const n of [sun, sunPill]) { n.setAttribute("aria-hidden", "true"); n.inert = true; document.body.append(n); }
+  // small print is cut by the window's edge but not by its bars: ink stays ink where a thin shadow crosses it
+  const words = document.createElement("div"), print = copy.cloneNode(true); words.className = "sun words"; for (const i of print.querySelectorAll("img")) i.removeAttribute("src"); words.append(print);
+  words.setAttribute("aria-hidden", "true"); words.inert = true; document.body.append(words);
   // what the mouse or the keyboard is on shows in the light too
   const all = "a, button", own = [...page.querySelectorAll(all), pill], twin = [...copy.querySelectorAll(all), sunPill.firstChild];
   own.forEach((n, i) => { for (const [on, off, c] of [["pointerenter", "pointerleave", "is-hover"], ["focus", "blur", "is-focus"]]) { n.addEventListener(on, () => { if (c === "is-hover" || n.matches(":focus-visible")) twin[i].classList.add(c); }); n.addEventListener(off, () => twin[i].classList.remove(c)); } });
@@ -31,7 +34,7 @@
     marks = y.map((v, i) => [v, h[i]]);
     marks[0][1] = start;
     if (start < 4) marks.splice(1, 0, [y[1] * .38, 2.4], [y[1] * .56, 5.4]);
-    marks.splice(-1, 0, [y.at(-1) - (y.at(-1) - y.at(-2)) * .42, 20.5]);     // the sun is down before the night's words arrive
+    marks.splice(-1, 0, [y.at(-1) - (y.at(-1) - y.at(-2)) * .2, 20.4]);     // the sun is down before the night's words arrive
     root.style.setProperty("--end", root.scrollHeight - H);
   }
   function hourAt(y) {
@@ -45,15 +48,16 @@
     const real = h > 21 && h < 25.5 && playing ? h - 24 : h, t = throwOf(real, R), wall = colour(WALL, real);
     root.style.backgroundColor = wall;
     const on = t.up > 0 && H > 0;
-    sun.style.visibility = sunPill.style.visibility = on ? "" : "hidden";
+    sun.style.visibility = words.style.visibility = sunPill.style.visibility = on ? "" : "hidden";
     if (glass) { glass.style.stroke = wall; glass.firstChild?.setAttribute("transform", glassAt(t)); }
     if (!on) return;
     const o = { hour: real, cat: drawn ? 1 : 0 };
-    sun.style.clipPath = `path("${lightPath(t, R, o) || "M0 0"}")`;
-    sun.style.backgroundColor = lit(real);
+    sun.style.clipPath = `path(evenodd, "${lightPath(t, R, o) || "M0 0"}")`;
+    words.style.clipPath = `path("${outline(t, R) || "M0 0"}")`;
+    sun.style.backgroundColor = lit(real); sun.classList.toggle("moon", t.moon);
     sun.style.setProperty("--shade", wall); sun.style.setProperty("--sx", t.k.toFixed(3)); sun.style.setProperty("--sy", t.s.toFixed(3));
     const b = pill.getBoundingClientRect();
-    sunPill.style.clipPath = `path("${lightPath(t, R, { clock: false, cat: 0, dx: -b.left, dy: -b.top }) || "M0 0"}")`;
+    sunPill.style.clipPath = `path(evenodd, "${lightPath(t, R, { clock: false, cat: 0, dx: -b.left, dy: -b.top }) || "M0 0"}")`;
   }
 
   /* ---- scrolling: the copy follows on the compositor where the browser can, else here */
@@ -61,7 +65,7 @@
   let asked = false, playing = false;
   function follow() {
     asked = false;
-    if (!byScroll) copy.style.transform = `translateY(${-scrollY}px)`;
+    if (!byScroll) copy.style.transform = print.style.transform = `translateY(${-scrollY}px)`;
     if (!playing) paint(hourAt(scrollY));
   }
   const ask = () => { if (!asked) { asked = true; requestAnimationFrame(follow); } };
@@ -100,24 +104,24 @@
 
   /* ---- standing still: one light an hour, none of it moves */
   function stand() {
-    let P = "";
+    let P = "", Q = "";
     hours.forEach((n, i) => {
       const h = i ? +n.dataset.hour : start, t = throwOf(h, R);
       n.style.setProperty("--wall", colour(WALL, h));
       const s = sunHours[i].style; s.setProperty("--lit", lit(h)); s.setProperty("--shade", colour(WALL, h)); s.setProperty("--sx", t.k); s.setProperty("--sy", t.s);
-      if (h < 21) P += lightPath(t, R, { hour: h, dy: n.offsetTop });
+      if (h < 21) { P += lightPath(t, R, { hour: h, dy: n.offsetTop }); Q += outline(t, R, n.offsetTop); }
     });
-    sun.style.clipPath = `path("${P}")`; sun.style.visibility = ""; root.style.backgroundColor = "";
+    sun.style.clipPath = `path(evenodd, "${P}")`; words.style.clipPath = `path("${Q}")`; words.style.visibility = ""; sun.style.visibility = ""; root.style.backgroundColor = "";
   }
 
   let wired = false;
   function set() {
     token.off = true; playing = false; name(); measure();
     root.classList.toggle("moving", !still.matches); root.classList.toggle("standing", still.matches);
-    copy.classList.toggle("by-scroll", byScroll && !still.matches);
-    if (still.matches) { endCat(false); copy.style.transform = "none"; return stand(); }
-    copy.style.transform = "";
-    if (!wired) { wired = true; addEventListener("scroll", () => { if (scrollY > 24 && (!drawn || hand)) endCat(false); ask(); }, { passive: true }); }
+    for (const c of [copy, print]) c.classList.toggle("by-scroll", byScroll && !still.matches);
+    if (still.matches) { endCat(false); copy.style.transform = print.style.transform = "none"; return stand(); }
+    copy.style.transform = print.style.transform = "";
+    if (!wired) { wired = true; addEventListener("scroll", () => { if (scrollY > 24 && (!drawn || hand)) endCat(false); if (playing) { token.off = true; playing = false; } ask(); }, { passive: true }); }
     follow();
   }
   hourswitch.addEventListener("click", async () => {
