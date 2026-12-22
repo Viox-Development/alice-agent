@@ -8,6 +8,10 @@ user saw. These rules are read from the words at once:
 - `says_it_acts`: the answer tells of something done or being done. Without any step behind it, it goes back to the model
   before the user sees it (`nothing_done`); if it does no better, the user is told the truth (`honest`).
 - `failed`: a step's result says that it didn't work. "Yaptım" on top of that goes back once as well.
+- `loose_ends`: every step worked, but was that all they asked for? "Yaptım" after the first of three steps was the lie that
+  the rules above let through. What the steps were about is held against the words of the request, and what no step has
+  touched goes back once to be looked for on the screen (`look_over`). It costs nothing where the steps cover the request.
+- `says_it_did_not`: "yapamadım" on top of steps that worked goes back once as well (`look_again`): it was often there.
 - `until_stop`: "ben dur diyene kadar devam et". The turn doesn't end on a sentence then (alice/agent.py).
 """
 
@@ -47,6 +51,12 @@ NOTHING_DONE = ("[A note, not the user: you said \"{said}\", but you called no t
 IT_FAILED = ("[A note, not the user: you said \"{said}\", but the last step's result says: {result}\nLook at the newest picture, it decides. "
              "If it shows what they asked for, it is done: say so, and don't do it again. If it isn't there, do it another way now, with a "
              "tool call and no words. If it can't be done, say so plainly.]")
+LOOK_OVER = ("[A note, not the user: you said \"{said}\". They asked: \"{asked}\". {left}Hold the newest picture against their words, part by "
+             "part. If anything they asked for is not there yet, it is not done: take the next step now, a tool call and no words. If all of it "
+             "is there, say so again in one short sentence. If a part of it can't be done, say which.]")
+LOOK_AGAIN = ("[A note, not the user: you said \"{said}\", but your steps worked, as far as can be told; the last one: {result}\nThey asked: \"{asked}\". "
+              "Look at the newest picture again. If what they asked for is there, it is done: say so in one short sentence and do nothing more. If "
+              "only a part is missing, take the step for it now, a tool call and no words. If it really can't be done, say what is in the way.]")
 GO_ON = ("[A note, not the user: they said \"{words}\" and have not said stop, so this is not over. Take the next step now: a tool call, no "
          "words, several moves in it if you can. Never ask whether to go on. Only if it can't go on at all, say in one sentence why.]")
 
@@ -72,6 +82,19 @@ def says_it_acts(text: str, asked: str = "") -> bool:
     return any(not _NO_DEED.match(m.group(0)) for rx in (_DID, _DOES) for m in rx.finditer(text))
 
 
+# "Açamadım", "olmadı", "I couldn't": not "anlamadım" or "bulamıyorum, hangisi?", which tell of no deed
+_DID_NOT = re.compile(r"\b\w{2,}[ae]m[ae]d[ıi]m\b|\b\w{2,}[ae]m[ıi]yorum\b|\b(ol|[çc]al[ıi][şs]|a[çc][ıi]l|kaydedil|de[ğg]i[şs])m[ae]d[ıi]\b|\bba[şs]ar[ıi]s[ıi]z\b|"
+                      r"\bi (could ?n'?t|could not|was(n'?t| not) able|failed)\b|\b(did ?n'?t|did not) (work|open|change|save)\b", re.I)
+_NOT_ABOUT_IT = re.compile(r"\b(anla|duy|g[öo]r|bil|bul|oku|hat[ıi]rla|emin ol|understand|hear|see|find|read)\w*[ae]m[ae]d[ıi]m\b|"
+                           r"\b(anla|duy|g[öo]r|bul|oku|hat[ıi]rla)\w*[ae]m[ıi]yorum\b|\bi (could ?n'?t|could not) (understand|hear|see|find|read)\b", re.I)
+
+
+def says_it_did_not(text: str) -> bool:
+    """Does this answer say that what was asked for did not work?"""
+    text = " ".join((text or "").split())
+    return bool(_DID_NOT.search(text)) and not text.endswith("?") and not _NOT_ABOUT_IT.search(text)
+
+
 def question(words: str) -> bool:
     said = _words(words)
     return (words or "").rstrip().endswith("?") and not _ORDER.search(said) or bool(_QUESTION.search(said)) and not _ORDER.search(said)
@@ -86,6 +109,38 @@ def order(words: str) -> bool:
 def failed(result: str) -> bool:
     """Does a step's result say that it did not do what it was for?"""
     return bool(_FAILED.search(result or ""))
+
+
+ON_SCREEN = ("reflex", "hands", "sketch", "ui_act")  # steps on what is on the screen; the other tools do a whole thing by themselves
+
+
+def loose_ends(asked: str, steps: list[tuple[str, str, str]], left: str = "") -> str:
+    """What of the request no step of the turn was about, "" when the steps cover it. `steps`: the tool of each, the words it was
+    given, and the first line of what came of it. `left`: what the model itself said was still to come after its last step."""
+    from alice.reflex.target import _KINDS, same_word, tokens
+    from alice.tools.pointed import meant_words
+
+    if left.strip(" .-"):
+        return " ".join(left.split())[:200]
+    if not steps:
+        return ""
+    touched = {t for step in steps for t in tokens(" ".join(step))}
+    wanted = [w for w in dict.fromkeys([*meant_words(asked), *(t for t in tokens(asked) if t.isdigit())])
+              if not _ORDER.fullmatch(w) and not any(rx.match(w) for _kind, rx in _KINDS)]
+    open_ = [w for w in wanted if not any(same_word(w, t) or same_word(t, w) for t in touched)]
+    if open_ and any(name in ON_SCREEN for name, _given, _came in steps):
+        return ", ".join(open_[:8])
+    verbs = {v for m in _ORDER.finditer(_words(asked)) for v in tokens(m.group(1))} - touched  # ("Kaydet'e bas": one of them is a name)
+    return _short(asked, 200) if len(verbs) > len(steps) else ""
+
+
+def look_over(said: str, asked: str, left: str) -> str:
+    return LOOK_OVER.format(said=_short(said, 160), asked=_short(asked, 400),
+                            left=f"None of your steps was about this yet, as far as can be told: {_short(left, 200)}. " if left else "")
+
+
+def look_again(said: str, asked: str, result: str) -> str:
+    return LOOK_AGAIN.format(said=_short(said, 160), asked=_short(asked, 400), result=_short(result, 300))
 
 
 def nothing_done(said: str) -> str:

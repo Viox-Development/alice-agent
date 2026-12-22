@@ -40,7 +40,7 @@ from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.kept_line import shut
 from alice.voice.one_alice import recent
-from alice.voice.one_model import (MARK, ONE_MODEL_PROMPT, TOOLS, WIPED, ScreenSession, enabled, finished, left_a_picture, seen_args,
+from alice.voice.one_model import (MARK, ONE_MODEL_PROMPT, STEPS, TOOLS, WIPED, ScreenSession, enabled, finished, left_a_picture, seen_args,
                                    seen_specs, stop_words)
 
 BAR_PROMPT = """
@@ -108,6 +108,9 @@ class Rules:
 
     def text(self) -> str:
         return "; ".join(f"when: {w}, do: {d}" for w, d in self.rows)
+
+
+LOOKS_ONLY = ("look", "ui_elements", "draw", "now", "ask_user")  # what they were given is no sign that anything was done about it
 
 
 class HandOver(LiveError):
@@ -192,6 +195,11 @@ class BarSession(ScreenSession):
         self._last = ""  # what the last step came to
         self._acted_until = -1e9  # when the last turn with a step in it ended
         self._wanted = ""  # what the user asked for in this turn, spoken or typed
+        self._steps_made: list[tuple[str, str, str]] = []  # what this turn's steps were about, and what came of them (deeds.loose_ends)
+        self._entered = 0.0  # when the turn began
+        self._left_over = ""  # what the model said was still to come after its last step
+        self._looked_over = 0  # times this turn's "done" went back to be held against the whole request
+        self._quiet_claim = False  # the answer that is coming in is not shown before it is checked
         self._pushed = 0  # answers in a row that went back to the model because nothing was behind them (deeds.py)
         self._mended = 0  # connections this turn has had after its first
 
@@ -471,7 +479,9 @@ class BarSession(ScreenSession):
             if not self._done:  # what still comes after its end belongs to an answer that is shown already
                 self._pointer("say", now.text)
             if self._stream is not None and not self._calls:
-                self._stream.on_delta(piece)
+                self._quiet_claim = self._quiet_claim or not self._pushed and bool(self._baseless(now) or self._half_done(now))
+                if not self._quiet_claim:  # else it is shown whole when it holds
+                    self._stream.on_delta(piece)
         for fc in (ev.get("toolCall") or {}).get("functionCalls") or []:
             if fc.get("id") and str(fc["id"]) in self._ran:
                 continue  # the same call twice is one step
@@ -565,7 +575,7 @@ class BarSession(ScreenSession):
         return False
 
     def _finish(self) -> None:
-        step, self._now = self._now, Step()
+        step, self._now, self._quiet_claim = self._now, Step(), False
         asked, self._asked = self._asked, False
         self.hold(0)
         self.sound.clear()
@@ -597,14 +607,18 @@ class BarSession(ScreenSession):
             # words for itself.
             self._pointer("quiet")
             return
-        if note := self._baseless(step):
+        note = self._baseless(step)
+        if not note and not self._pushed and (note := self._half_done(step)):
+            self._looked_over += 1
+        if note:
             self._pushed += 1
             if self._pushed == 1:
                 self._unmet, self._asked = step.heard, asked
                 self._pointer("quiet")
                 if self._stream is not None:
                     self._stream.on_reset()
-                self.log("live bar: it said it did something and had not; sent back to do it")
+                self.log("live bar: it said it did something and had not; sent back to do it" if not self._acted or deeds.failed(self._last)
+                         else "live bar: what it said does not fit its steps; sent back to hold it against the whole request")
                 try:
                     self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": note}]}], "turnComplete": True}})
                     self._no_better(step)
@@ -655,7 +669,7 @@ class BarSession(ScreenSession):
         if not step.calls:
             self.moment.drop()
         step.at = time.monotonic()
-        self._late = None if step.heard else step
+        self._late = None if step.heard or self._nobody_spoke() else step
         if self.in_turn and self._calls and step.heard and not step.calls:
             self.on_said(step.text.strip())
         elif not self.in_turn and self.on_step is not None:
@@ -700,6 +714,21 @@ class BarSession(ScreenSession):
         if not self._acted or step.heard and self.in_turn:
             return deeds.nothing_done(said)
         return deeds.it_failed(said, self._last) if self.in_turn and deeds.failed(self._last) else ""
+
+    LOOKS = 2  # times a turn's "done" goes back: once it was wrong it may be wrong again, but the user waits for each
+
+    def _half_done(self, step: Step) -> str:
+        """"Yaptım", and every step worked, but none was about a part of what they asked for; or "yapamadım", and every step
+        worked: what the model is told."""
+        if (step.calls or self._calls or self._cut or step.heard or not (self.in_turn and self._acted) or self._looked_over >= self.LOOKS
+                or str(getattr(self.agent, "lasting", "") or "") or deeds.question(self._wanted)):
+            return ""
+        if deeds.says_it_did_not(step.text):
+            return deeds.look_again(step.text.strip(), self._wanted, self._last) if self._steps_made and not deeds.failed(self._last) else ""
+        if not deeds.says_it_acts(step.text, self._wanted):
+            return ""
+        left = deeds.loose_ends(self._wanted, self._steps_made, self._left_over)
+        return deeds.look_over(step.text.strip(), self._wanted, left) if left else ""
 
     def _over_soon(self, step: Step) -> None:
         """It has its last result and says nothing: the job is over ("then the step, no words"), not 20 s later. An empty answer
@@ -801,8 +830,14 @@ class BarSession(ScreenSession):
                 raise LiveError("the model did not answer in time")
         return step
 
+    def _nobody_spoke(self) -> bool:
+        """The turn's words are here and nobody has said anything since: no transcript is on its way."""
+        return bool(self.in_turn and self._wanted and self._voice_at < self._entered)
+
     def words_of(self, step: Step) -> str:
         """What the user said for this step; its transcript may come a moment after it."""
+        if not step.heard and self._nobody_spoke():
+            return self._wanted
         args = (step.calls[0].get("args") or {}) if step.calls else {}
         meant = str(args.get("request") or args.get("goal") or "")  # good enough not to keep the step waiting
         if step.calls and not step.heard and self.rules.rows and self.open_mic:
@@ -920,6 +955,8 @@ class BarSession(ScreenSession):
 
     def _as_call(self, fc: dict[str, Any]) -> dict[str, Any]:
         name, args = fc.get("run") or (str(fc.get("name") or ""), fc.get("args") or {})
+        if name in STEPS:
+            self._left_over = str((fc.get("args") or {}).get("left") or "")
         call = _call(name, seen_args(name, args))
         call["id"] = f"{call['id']}_{len(self._calls)}"
         self._calls[call["id"]] = (str(fc.get("id") or ""), str(fc.get("name") or ""))
@@ -940,6 +977,8 @@ class BarSession(ScreenSession):
         """A turn starts with this session's step."""
         self.in_turn = True
         self._acted, self._last, self._wanted, self._pushed, self._mended = False, "", "", 0, 0
+        self._steps_made, self._left_over, self._looked_over = [], "", 0
+        self._entered = time.monotonic()
         self._listen_in()
 
     def leave(self) -> None:
@@ -992,6 +1031,7 @@ class BarSession(ScreenSession):
         self._wanted = wish = _wish(messages)
         if calls:
             self._acted, self._last = True, results[list(calls)[-1]]
+            self._steps_made = _steps(messages)
         rows: list[dict[str, Any]] = []
         shots: list[dict[str, Any]] = []  # the screen, with a note that takes a result's place
         for cid, (gid, name) in calls.items():
@@ -1079,6 +1119,25 @@ def _wish(messages: list[dict[str, Any]]) -> str:
         if not m.get("_steer"):
             break
     return " / ".join(s for s in said if s)[-500:]
+
+
+def _steps(messages: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """The steps since the user's words: the tool, what it was given (not what it was to bring about) and the first line of its result.
+    One that did not work, or only looked, is none."""
+    given: dict[str, tuple[str, str]] = {}
+    came: dict[str, str] = {}
+    for m in reversed(messages):
+        if m.get("role") == "user" and not (m.get("_nudge") or m.get("_steer")):
+            break
+        if m.get("role") == "tool":
+            came[str(m.get("tool_call_id"))] = _text(m)
+        for c in m.get("tool_calls") or []:
+            fn = c.get("function") or {}
+            if fn.get("name") not in LOOKS_ONLY:
+                args = json.loads(fn.get("arguments") or "{}")
+                words = json.dumps({k: v for k, v in args.items() if k not in ("expect", "at", "points", "svg", "target")}, ensure_ascii=False)
+                given[str(c.get("id"))] = (str(fn.get("name")), words)
+    return [(*g, (came[i].splitlines() or [""])[0][:400]) for i, g in reversed(given.items()) if i in came and not deeds.failed(came[i])]
 
 
 def _text(m: dict[str, Any]) -> str:

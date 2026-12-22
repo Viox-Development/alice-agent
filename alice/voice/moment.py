@@ -74,9 +74,9 @@ class Moment:
         read, name = self._read, named(goal)
         if read is None or not name or not on_screen_request(words):
             return ""
-        said = tokens(words)
-        if any(len(t) > 2 and any(same_word(s, t) for s in said) for t in tokens(name)):
-            return ""  # they said its name
+        said, called = tokens(words), tokens(name)
+        if any(len(t) > 2 and any(same_word(s, t) for s in said) for t in called) or all(any(same_word(s, t) for s in said) for t in called):
+            return ""  # they said its name; of a short one ("Aç", "OK") all of it
         if not read["done"].wait(WAIT) or not read["labels"] or shows(read["labels"], name):
             return ""
         if not shows(self._labels(), name):
