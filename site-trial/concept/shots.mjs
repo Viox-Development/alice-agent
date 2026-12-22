@@ -22,7 +22,7 @@ const check = async (page, name) => {
 const names = ["first", "mail", "guide", "focus", "prism", "cat", "fly", "night"];
 const day = async (page, tag, list = names) => { for (const n of list) { await page.evaluate((c) => scrollTo(0, document.querySelector(".hour." + c).offsetTop), n); await page.waitForTimeout(450); await shot(page, `${tag}-${n}`); } await page.evaluate(() => scrollTo(0, 1e6)); await page.waitForTimeout(400); await shot(page, `${tag}-z-floor`); };
 let p = await open(); await frames(p, "open", 8, 550); await check(p, "desk"); await day(p, "desk");
-const y = await p.evaluate(() => [...document.querySelectorAll(".hour")].map((n) => n.offsetTop)); log.push("tops " + y.join(" "));
+const y = await p.evaluate(() => [...document.querySelectorAll(".hour")].map((n) => n.offsetTop)); log.push("follows by " + await p.evaluate(() => document.querySelector(".by-scroll") ? "compositor" : "script")); log.push("tops " + y.join(" "));
 for (const [n, v] of [["focus2", y[3] + 480], ["prism2", y[4] + 480], ["dusk1", y[6] + (y[7] - y[6]) * .35], ["dusk2", y[6] + (y[7] - y[6]) * .6]]) { await p.evaluate((t) => scrollTo(0, t), v); await p.waitForTimeout(300); await shot(p, "mid-" + n); }
 p = await open({ theme: "dark" }); await p.waitForTimeout(6500); await shot(p, "dark-open");
 await p.click(".hourswitch"); await p.waitForTimeout(300); await frames(p, "switch", 3, 500);
@@ -35,6 +35,7 @@ p = await open({ w: 1100, h: 700 }); await p.waitForTimeout(6500); await day(p, 
 p = await open({ w: 390, h: 844, theme: "dark" }); await p.waitForTimeout(6500); await shot(p, "phone-dark");
 p = await open({ w: 768, h: 1024 }); await p.waitForTimeout(6500); await day(p, "tab", ["first", "focus", "fly"]);
 { const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, javaScriptEnabled: false }), q = await c.newPage(); await q.goto(base + "index.html"); await q.waitForTimeout(800); await shot(q, "nojs", { fullPage: true }); }
+p = await open({ still: true, theme: "dark" }); await p.waitForTimeout(500); await shot(p, "still-dark");
 p = await open(); await p.waitForTimeout(6500); for (let i = 0; i < 5; i++) await p.keyboard.press("Tab"); await shot(p, "keyboard"); log.push("focus " + await p.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
 for (const [i, d] of [0, 260, 520, 780, 1040, 1300].entries()) { await p.evaluate((v) => scrollTo(0, v), 3273 + d); await p.waitForTimeout(200); await shot(p, "walk-" + i); }
 p = await open({ still: true }); await p.waitForTimeout(600); await shot(p, "still", { fullPage: true, scale: "css" }); await check(p, "still");

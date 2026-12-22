@@ -61,13 +61,16 @@
   }
 
   /* ---- scrolling: the copy follows on the compositor where the browser can, else here */
-  const byScroll = CSS.supports("animation-timeline: scroll(root block)");
+  let byScroll = CSS.supports("animation-timeline: scroll(root block)");
   let asked = false, playing = false;
   function follow() {
     asked = false;
     if (!byScroll) copy.style.transform = print.style.transform = `translateY(${-scrollY}px)`;
     if (!playing) paint(hourAt(scrollY));
   }
+  // a phone whose bars slide in and out can count the page's length differently: when the two copies drift apart, follow by hand
+  let rest = 0;
+  const check = () => { if (byScroll && Math.abs(copy.getBoundingClientRect().top - page.getBoundingClientRect().top) > 1) { byScroll = false; for (const c of [copy, print]) c.classList.remove("by-scroll"); follow(); } };
   const ask = () => { if (!asked) { asked = true; requestAnimationFrame(follow); } };
 
   // a stretch of the day in a second and a half: when the page opens, and when the switch is pressed
@@ -100,11 +103,11 @@
     const p = catPane(), [x, y] = put(throwOf(last, R).m, p.u + p.w * (W < 700 ? .74 : 1.16), p.v + p.h * (W < 700 ? .06 : .3));
     hand.go(x, y);
   }
-  function endCat(stay) { drawn = true; if (drawing) drawing.off = true; glass?.remove(); glass = null; if (!stay && hand) { const h = hand; hand = null; h.stop(); h.hide(); setTimeout(() => h.host.remove(), 250); } if (!playing) paint(last); }
+  function endCat(stay) { drawn = true; if (drawing) drawing.off = true; glass?.remove(); glass = null; if (!stay && hand) { const h = hand; hand = null; h.stop(); h.hide(); setTimeout(() => h.host.remove(), 250); } if (!playing && last !== null && !still.matches) paint(last); }
 
   /* ---- standing still: one light an hour, none of it moves */
   function stand() {
-    let P = "", Q = ""; hourShadow.replaceChildren();
+    let P = "", Q = ""; sun.classList.remove("moon"); hourShadow.replaceChildren();
     hours.forEach((n, i) => {
       const h = i ? +n.dataset.hour : start, t = throwOf(h, R);
       n.style.setProperty("--wall", colour(WALL, h));
@@ -121,7 +124,7 @@
     for (const c of [copy, print]) c.classList.toggle("by-scroll", byScroll && !still.matches);
     if (still.matches) { endCat(false); copy.style.transform = print.style.transform = "none"; return stand(); }
     copy.style.transform = print.style.transform = "";
-    if (!wired) { wired = true; addEventListener("scroll", () => { if (scrollY > 24 && (!drawn || hand)) endCat(false); if (playing) { token.off = true; playing = false; } ask(); }, { passive: true }); }
+    if (!wired) { wired = true; addEventListener("scroll", () => { if (scrollY > 24 && (!drawn || hand)) endCat(false); if (playing) { token.off = true; playing = false; } ask(); clearTimeout(rest); rest = setTimeout(check, 160); }, { passive: true }); }
     follow();
   }
   hourswitch.addEventListener("click", async () => {

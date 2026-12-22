@@ -46,7 +46,7 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .guide, .focus, .prism { padding-top: 43vh; padding-top: 43svh; }
 /* the day walks across the wall, and what hangs there walks with it */
 .mail h2 { max-width: 10em; } .mail .confirm { width: min(940px, 100%); } .confirm, .confirm img { border-radius: 4.9% 4.9% 0 0 / 30% 30% 0 0; }
-.mail .tell { margin-left: 3vw; } .guide { padding-left: 13vw; } .guide h2 { max-width: 10.5em; } .guide figure { width: min(1120px, 100%); } .guide .tell { margin-left: 24vw; }
+.mail .tell { margin-left: 3vw; } .guide { padding-left: 13vw; } .guide h2 { max-width: 10.5em; } .guide figure { width: min(1120px, 100%); } .guide .tell { margin-left: 4vw; }
 .focus { padding-left: 15vw; } .focus figure { width: min(1160px, 100%); } .focus h2 { max-width: 9.5em; }
 .prism { padding-left: 20vw; } .prism h2 { max-width: 9.4em; } .prism figure { width: min(1100px, 100%); }
 .cat { padding-left: 23vw; } .cat h2 { font-size: clamp(56px, 10.4vw, 190px); max-width: 6em; } .cat figure { width: min(900px, 100%); } .film { z-index: 3; }
@@ -94,7 +94,7 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .handhost { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
 /* still: every hour keeps its own light where it is */
 .standing .sun { position: absolute; height: auto; bottom: 0; contain: none; }
-.standing .sun .hour { background: var(--lit); } .standing .words .hour { background: none; }
+.standing .sun .hour { background: var(--lit); } .standing .words .hour { background: none; } .standing .hourshadow { z-index: 2; }
 .standing /* the words' own copy: nothing in it but the words */
 .sun.words { background: none; }
 .words .page { visibility: hidden; }
