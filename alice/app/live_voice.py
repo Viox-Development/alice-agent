@@ -124,6 +124,7 @@ class LiveVoice:
         s.on_words, s.on_said, s.on_stop = self._words, self._said, self._stop_said
         if open_mic:
             s.on_step = lambda step: self._heard(s, step)
+            s.on_speech = self._at_work
         return s
 
     def _publish(self, ev: dict[str, Any]) -> None:
@@ -141,6 +142,13 @@ class LiveVoice:
 
         floor.stop_all(floor.BAR)
         self.state.stop(sess.LIVE_SID)
+
+    def _at_work(self) -> bool:
+        """The user speaks into the open microphone: a job that runs sends no input until the words are here (#1582)."""
+        from alice.app import live
+
+        live.listening(self.state, True)
+        return bool(self.state.live_chat().busy)
 
     def _stop_if_said(self, words: str, session: Any) -> bool:
         """"Dur" to a bar that does nothing now: it is for ALICE's voice, or for work begun elsewhere. No model is asked."""
@@ -171,12 +179,14 @@ class LiveVoice:
     def _heard(self, session: Any, step: Any) -> None:
         """The open microphone heard a request while no turn of its own runs: it goes the way of a typed one."""
         from alice import session as sess
+        from alice.app import live
         from alice.voice.live import LiveError
 
         try:
             got = session.first(step)
         except LiveError:  # an answer to nobody: a cough, the end of a stopped job
             session.leave()
+            live.listening(self.state, False)
             return
         if self._stop_if_said(got.words, session):
             return

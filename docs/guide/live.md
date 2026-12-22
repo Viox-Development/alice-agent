@@ -45,6 +45,8 @@ the sidebar.
     something changed, and right after each step. After 15 seconds of quiet neither sound nor pictures go out until you
     speak. Apps in `[safety] never_capture_apps` are black in them. On a free key Google may use what it gets to improve
     its products. The panel **What ALICE Live sends and keeps** says all this once more after you turn it on.
+  - Small text and icons: the pictures are smaller than your screen, so when it can't read something it asks for a sharp
+    close-up of that part (`look`). A close-up clicks nothing.
   - The model is the newest Gemini Live your key has that hears, sees and uses tools (now `gemini-live-1`; Settings shows
     its name), and a newer one is taken up by itself; `one_model_name` fixes one. Google counts the sessions of the newest
     on a free key (20 a day), so one session serves many requests: the connection waits for the next press or the next

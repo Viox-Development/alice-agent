@@ -174,7 +174,7 @@ scripts preview by default and act only with `--live`.
 
 Drive mode, where ALICE uses the real mouse and keyboard (`computer`, the reflex loop on a desktop window), keeps the
 user in charge (`alice/modes/drive.py`). `[drive] allow_drive_mode = false` makes every such input refuse before
-anything moves. While ALICE drives, and for 15 seconds after its last input, a listener watches the physical mouse and
+anything moves. While ALICE drives, and between two inputs of a job for up to 15 seconds (never past the end of the turn), a listener watches the physical mouse and
 keyboard: a move of more than `takeover_tolerance` pixels from where ALICE left the pointer (so a head pointer's or a
 gamepad's drift does not count), a click or a key press stops ALICE at once, with the same abort as the double Esc
 (held keys and buttons are let go, the loops stop), and the next input refuses until the user's next message. ALICE's
@@ -184,6 +184,12 @@ count before the next input of every screen job (`drive.hear_out`, `alice/modes/
 pause between typed characters. The pointer goes to the target as soon as it is known, while the checks before the click run, and only
 what is missing of that time is waited (`hud/views.py` `Aim`); a click that is not sent takes the pointer off again.
 The browser extension's real clicks and keys go through the same checks; with Drive off they are done inside the page.
+
+Small targets: the picture a model gets of the whole screen is smaller than the screen. `reflex` looks at an enlarged part
+before a click by sight, the slower screen agent (`computer_task`) can ask for a close-up up to three times per job, and the
+one-model mode has the `look` tool. `alice/reflex/close_up.py` is the one place that turns a close-up's points back into
+screen pixels, on any monitor. A close-up clicks nothing, excluded apps are black in it, and the slower agent looks at the
+spot once more before it clicks: if something else is there now, it doesn't.
 
 ### Feature flags and rollback
 

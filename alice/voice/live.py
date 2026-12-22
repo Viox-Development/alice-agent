@@ -611,6 +611,12 @@ def _close(ws) -> None:
 
 class LiveSession(CutIn):
     _bg_lock = threading.Lock()  # for (test) objects built with __new__; __init__ sets its own lock
+    # Calls that wait their turn, when the user has moved on (#1606). `_n` numbers them as they come.
+    STOP_SETTLE = 0.35  # s after the last piece of "dur": "kes" may still become "kesinlikle"
+    _cancelled: frozenset[str] = frozenset()  # the service said they are no longer wanted
+    _ran_ids: frozenset[str] = frozenset()
+    _calls_in = 0
+    _stopped_at = 0  # calls up to this number came before the user said "dur"
 
     def __init__(self, cfg, agent, log: Callable[[str], None] = lambda s: None,
                  connect: Callable[..., Any] | None = None, out_factory: Callable[[], Any] = AudioOut):
@@ -1019,6 +1025,7 @@ class LiveSession(CutIn):
         state = {"active": time.monotonic(), "said": [], "heard": [], "mute": False, "framed": True, "cur": "",
                  "pending": True, "wake_gate": bool(need_wake and first_audio), "held": [], "ended": ended}
         self.hushed = False
+        self._cancelled, self._ran_ids, self._calls_in, self._stopped_at = frozenset(), frozenset(), 0, 0
         self.log(f"live opened [{self.model}]")
         state["hud"], state["hud_detail"] = "listen", ""
 
@@ -1124,6 +1131,7 @@ class LiveSession(CutIn):
                                 threading.Thread(target=send_frame, daemon=True).start()
                             state["heard"].append(t)
                             state["cur"] += t
+                            self._heard_stop(state)
                             pipe.partial(t)  # prepares only (capture, matching); never acts
                             if ends_with_hush(state["cur"]) or not_for_me(state["cur"]):
                                 state["mute"] = True  # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): go quiet at once and close the session
@@ -1173,13 +1181,18 @@ class LiveSession(CutIn):
                                 state["cur"], state["pending"] = "", False
                                 state["turn_done_at"] = time.monotonic()
                                 state["hud"], state["hud_detail"] = "listen", ""
+                                if not msg.get("toolCall") and calls.empty():
+                                    self._hands_off()
+                    # Only the calls the service names: a noise it takes for speech must not throw away a wanted step.
+                    self._cancelled |= {str(i) for i in (msg.get("toolCallCancellation") or {}).get("ids") or []}
                     if msg.get("toolCall"):
                         if not wake_ok(final=True, end=True):
                             break
                         self.prepared = pipe.endpoint()
                         state["tooled"] = True  # the turn's Stop asks beyin whether the work needs a receipt
                         for fc in msg["toolCall"].get("functionCalls", []):
-                            calls.put(fc)
+                            self._calls_in += 1
+                            calls.put({**fc, "_n": self._calls_in})
                         touch()
                     if "goAway" in msg:
                         break
@@ -1307,6 +1320,7 @@ class LiveSession(CutIn):
             pipe.reset()
             state["hud"] = None
             hud()
+            self._hands_off()
             self.log("live closed")
 
     def _pipeline(self, state: dict[str, Any], hud: Callable[[], None]):
@@ -1859,8 +1873,67 @@ class LiveSession(CutIn):
             if read_only(fc.get("name", ""), fc.get("args") or {}):
                 turn.setdefault("seen", {})[key] = text
 
+    def _heard_stop(self, state: dict[str, Any]) -> None:
+        """"Dur", said while calls wait or a step runs. The rest of the sentence may still make it another word."""
+        from alice.modes.interject import Interjection, stop_words
+
+        cur = state["cur"]
+        if not stop_words(cur):
+            return
+        upto = self._calls_in
+
+        def settled() -> None:
+            if state["cur"] not in (cur, ""):  # "" = the turn ended with it
+                return
+            self._stopped_at = max(self._stopped_at, upto)
+            said = getattr(self.agent, "interjection", None)
+            if isinstance(said, Interjection):
+                said.halted = self._tool_running
+
+        t = threading.Timer(self.STOP_SETTLE, settled)
+        t.daemon = True
+        t.start()
+
+    def _unwanted(self, ws: Any, fc: dict[str, Any]) -> bool:
+        """A call that waited and that the user no longer wants (#1606): it is not run."""
+        cid = str(fc.get("id") or "")
+        if cid and (cid in self._cancelled or cid in self._ran_ids):
+            self.log(f"live {fc.get('name')} not run: "
+                     + ("the service cancelled it, the user spoke" if cid in self._cancelled else "the same call came twice"))
+            return True
+        if fc.get("_n", self._stopped_at + 1) <= self._stopped_at:
+            self.log(f"live {fc.get('name')} not run: the user said stop before it")
+            self._reply(ws, fc, "NOT DONE: the user said stop before this ran. Don't call it again; wait for the user.")
+            return True
+        if cid:
+            self._ran_ids |= {cid}
+        return False
+
+    def _hands_off(self) -> None:
+        """Nothing is left to do for this request: the user's next move is not a takeover (#1623)."""
+        if not self._tool_running:
+            from alice.modes import drive
+
+            drive.turn_over(getattr(self.agent, "ctx", None))
+
+    _tool_running = False
+
     def _run_call(self, ws, fc: dict[str, Any]) -> None:
+        if self._unwanted(ws, fc):
+            return
         self._hands()
+        from alice.modes.interject import Interjection
+
+        said = getattr(self.agent, "interjection", None)
+        if isinstance(said, Interjection):
+            said.halted = False
+        self._tool_running = True
+        try:
+            self._run_wanted(ws, fc)
+        finally:
+            self._tool_running = False
+
+    def _run_wanted(self, ws, fc: dict[str, Any]) -> None:
         early = self._guard(fc)
         if early is not None:
             try:

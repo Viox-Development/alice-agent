@@ -153,3 +153,37 @@ def test_taking_the_mouse_ends_it():
 def test_not_in_a_mode_that_only_shows(mode):
     _, _, decider = run(execution_mode=mode)
     assert decider.calls
+
+
+def test_a_step_is_asked_about_once_and_not_again_by_the_observer(monkeypatch):
+    allowed = []
+
+    class Obs(FixtureObserver):
+        def act(self, action, item=None, text="", keys="", drop=None):
+            allowed.append(step_confirm._allowed.get())  # the observer asks unless the loop has (#1637)
+            return super().act(action, item, text=text, keys=keys, drop=drop)
+
+    monkeypatch.setattr(step_confirm, "gate", lambda ctx, tool, verb, **kw: None)
+    res, _app, _decider = run(obs=Obs(FixtureApp()), step_ctx=NS(state={}, config=None))
+    assert res.status == "done" and allowed == [True] * 3
+
+
+@pytest.mark.parametrize("when", ["between", "at the input"])
+def test_what_the_user_says_ends_the_chain_as_interrupted(monkeypatch, when):
+    from alice.modes import drive
+
+    done = []
+
+    def spoken():
+        raise drive.UserSpoke("mode_refusal: the user said something else")
+
+    class Obs(FixtureObserver):
+        def act(self, action, item=None, text="", keys="", drop=None):
+            if when == "at the input" and done:
+                spoken()
+            done.append(action)
+            return super().act(action, item, text=text, keys=keys, drop=drop)
+
+    monkeypatch.setattr(drive, "hear_out", lambda ctx, sending=False: spoken() if when == "between" and done else None)
+    res, _app, decider = run(obs=Obs(FixtureApp()))
+    assert res.status == "interrupted" and res.steps == 1 and done == ["click"] and decider.calls == 0

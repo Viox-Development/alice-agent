@@ -85,7 +85,7 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    "wake now)",
                    r"\bbuddy|bad[iı]\b|tamagotchi|evcil|minik arkadaş|kairos|nöbet|arka plan(da)? (bak|kolla)|"
                    r"kendi kendine uyan"),
-    "desktop": ({"computer", "computer_task", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game",
+    "desktop": ({"computer", "computer_task", "look", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game",
                  "guide"},
                 "opening/closing apps and windows, screenshots, mouse/keyboard, clicking in desktop apps, clipboard, "
                 "game session (rounds, notes), showing the user where to click (Guide mode)",
@@ -190,6 +190,7 @@ TOOL_HINTS: dict[str, str] = {
     "ui_act": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
     "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl yapılır|rehber|guide|show me|where (do|is)|point",
     "computer_task": r"ekranda .*(yap|doldur|gir)|bilgisayarı kullan|oyun|kurulum yap",
+    "look": r"yakından bak|yakınlaştır|küçük (yazı|simge|ikon)|closer look|zoom in",
     "clipboard": r"pano|kopyala|yapıştır|clipboard",
     "app": r"whatsapp|instagram|insta\b|tiktok|telegram|dm at|mesaj at|discord'?a yaz",
     "youtube": r"youtube|video|klip|izle|şarkı(yı|sını)? (aç|çal)|\bçal\b",
