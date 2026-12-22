@@ -49,6 +49,9 @@ def picture(shade=0, spot=None):
     return base64.b64encode(out.getvalue()).decode()
 
 
+TICK = 0.05  # s: two reads of Windows' clock can give one time, and then the subtraction rounds up
+
+
 def until(what, timeout=5.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -542,7 +545,7 @@ def test_it_cannot_connect_and_today_answers_the_same_words():
 def test_a_drop_before_anything_was_done_goes_to_today():
     sw, today, _, _ = switch(lambda m, s: asks(m) and s.say(ConnectionError("1006")))
     sw.converse("saat kaç", queue.Queue(), threading.Event())
-    assert today.got == [("saat kaç", {})] and 0 < sw._rest - time.monotonic() <= 60
+    assert today.got == [("saat kaç", {})] and 0 < sw._rest - time.monotonic() <= 60 + TICK
 
 
 def test_at_a_limit_the_next_model_answers_the_same_words_and_the_last_one_leaves_it_to_today():
@@ -587,7 +590,7 @@ def test_an_empty_balance_goes_todays_way_after_one_try_and_is_said_once(monkeyp
     sw.converse("saat kaç", queue.Queue(), threading.Event())
     assert len(opened) == 1 and today.got == [("saat kaç", {})] and len(told) == 1 and "aistudio.google.com/billing" in told[0]
     assert not sw.uses_one() and live_models.models(sw.cfg) == live_models.KNOWN  # the models themselves are fine
-    assert 0 < sw._rest - time.monotonic() <= live_models.UNPAID
+    assert 0 < sw._rest - time.monotonic() <= live_models.UNPAID + TICK
     # Ten minutes later: one more try, not said again
     sw._rest = 0.0
     live_models._broke.update({k: (why, 0.0) for k, (why, _t) in live_models._broke.items()})
@@ -1162,7 +1165,13 @@ def test_quiet_sends_nothing_and_one_session_serves_every_command(monkeypatch):
     a, b = Sess(), Sess()
     e, _, why = ear([a, b], monkeypatch, SLEEP=0.3)
     until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])  # a microphone never stops sending
-    until(lambda: a.asleep)
+
+    def fell_asleep():  # and none of the loud pieces is still on its way, on a slow machine
+        done = e._q.empty() and a.asleep
+        time.sleep(0.05)
+        return done and e._q.empty() and a.asleep
+
+    until(fell_asleep)
     n = len(a.got)
     for _ in range(3):
         e.feed(QUIET)
@@ -1198,7 +1207,7 @@ def test_the_open_microphone_goes_on_by_text_when_the_balance_is_empty(monkeypat
     live_models.broke(a.cfg, "credits")  # as the session does it
     a.lost = "the connection ended: " + EMPTY
     until(lambda: (e.feed(QUIET), time.sleep(0.02), by_text)[2])
-    assert any(by_text[0]) and not why and 60 < e._rest_until - time.monotonic() <= live_models.UNPAID
+    assert any(by_text[0]) and not why and 60 < e._rest_until - time.monotonic() <= live_models.UNPAID + TICK
     e.close()
 
 
