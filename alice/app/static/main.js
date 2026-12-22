@@ -129,6 +129,7 @@ function onBackground(ev) {
   await refreshStatus();
   await loadHistory();
   connect();
+  if (PREFS.theme !== "system") api("/api/live/theme", { theme: PREFS.theme });  // the bar follows it
   loadSessions();
   maybeWizard();  // first start after the installer: language, a model, optional features
   await loadProjects();

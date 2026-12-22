@@ -599,6 +599,14 @@ function reached(s) {
   live.phase = "idle";
   draw();
 }
+/* light, dark or the system's, as chosen in ALICE's window; remembered here so that the bar opens in it */
+function applyTheme(theme) {
+  const page = document.documentElement;
+  if (theme === "light" || theme === "dark") page.dataset.theme = theme; else delete page.dataset.theme;
+  try { localStorage.setItem("alice.live.theme", theme); } catch (e) { /* no storage: it follows once the state is there */ }
+}
+try { applyTheme(localStorage.getItem("alice.live.theme") || "system"); } catch (e) { /* the same */ }
+
 function applyState(s) {
   if (!s || typeof s !== "object") return;
   for (const ev of s.pending || []) {  // asked before this bar was open, or while it had lost ALICE
@@ -615,6 +623,7 @@ function applyState(s) {
   if (typeof s.one === "boolean") live.one = s.one;
   if (typeof s.one_key === "boolean") live.oneKey = s.one_key;
   if (typeof s.beside === "number") live.beside = s.beside;
+  if (typeof s.theme === "string") applyTheme(s.theme);
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;

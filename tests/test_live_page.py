@@ -199,3 +199,9 @@ def test_a_window_that_is_cut_to_shape_shows_it_at_once(tmp_path):
     got = page(tmp_path, WINDOW.replace('() => "soft"', "(r) => { did.push(['cut', r.length]); return true; }") + """
       $.mode.click(); await wait(400); out(did);""")
     assert got[0] == ["window", 592, ""] and ["cut", 1] in got and not [d for d in got if d[0] == "slide"]
+
+
+def test_the_bar_wears_the_look_chosen_in_alice(tmp_path):
+    got = page(tmp_path, """const look = () => doc.documentElement.dataset.theme || "system"; const seen = [look()];
+      for (const theme of ["dark", "light", "system"]) { send({ type: "live", theme }); seen.push(look()); } out(seen);""")
+    assert got == ["system", "dark", "light", "system"]

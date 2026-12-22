@@ -98,6 +98,29 @@ def _mode(state: Any, chat: Any) -> str:
     return saved if saved in MODES else DEFAULT_MODE
 
 
+def _theme() -> str:
+    from alice import session as sess
+
+    saved = str((sess.load_meta().get(sess.LIVE_SID) or {}).get("theme") or "")
+    return saved if saved in THEMES else "system"
+
+
+THEMES = ("system", "light", "dark")
+
+
+def set_theme(state: Any, theme: str) -> bool:
+    """The look chosen in ALICE's window, which keeps it in its own browser storage: the bar is another browser, and was light
+    beside a dark ALICE."""
+    from alice import session as sess
+
+    if theme not in THEMES:
+        return False
+    if theme != _theme():
+        sess.set_meta(sess.LIVE_SID, theme=theme)
+        state.bus.publish({"type": "live", "theme": theme})
+    return True
+
+
 def live_state(state: Any) -> dict[str, Any]:
     """What the bar shows besides the event stream: Live's own chat (its id, mode and whether it works), which modes
     may be chosen now, and whether the user has taken the mouse and keyboard back (#1375)."""
@@ -134,6 +157,7 @@ def live_state(state: Any) -> dict[str, Any]:
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
         "beside": _beside(cfg),  # characters of an answer that stand beside ALICE's own pointer too; 0 = it says nothing
+        "theme": _theme(),
         "pending": _pending(chat),  # questions that wait: a bar opened after they were asked shows them too
     }
 
@@ -578,6 +602,44 @@ def set_live_mode(state: Any, mode: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------------------------------- the window
+def monitor_in_use(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Windows: the monitor with this window on it (left, top, width, height in the same units as the main one), when it is
+    another than the main one. None too when its scale differs: the bar then opens on the main one, as pywebview counts a new
+    window's place in the main one's units."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Info(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("whole", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+    try:
+        user, core = ctypes.windll.user32, ctypes.windll.shcore  # type: ignore[attr-defined]
+        user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        before = user.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # real pixels; otherwise every scale reads 100 %
+    except Exception:  # noqa: BLE001 - before Windows 10 1607
+        return None
+    try:
+        user.MonitorFromWindow.restype = user.MonitorFromPoint.restype = wintypes.HMONITOR
+        theirs = user.MonitorFromWindow(wintypes.HWND(hwnd), 2)  # the nearest one
+        main = user.MonitorFromPoint(wintypes.POINT(0, 0), 1)
+        info = Info(size=ctypes.sizeof(Info))
+        if not hwnd or theirs == main or not user.GetMonitorInfoW(wintypes.HMONITOR(theirs), ctypes.byref(info)):
+            return None
+        dots = []
+        for m in (theirs, main):
+            x, y = wintypes.UINT(), wintypes.UINT()
+            core.GetDpiForMonitor(wintypes.HMONITOR(m), 0, ctypes.byref(x), ctypes.byref(y))
+            dots.append(x.value)
+        if dots[0] != dots[1]:
+            return None
+        r, k = info.whole, dots[0] / 96
+        return tuple(round(v / k) for v in (r.left, r.top, r.right - r.left, r.bottom - r.top))  # type: ignore[return-value]
+    except Exception:  # noqa: BLE001 - the main one then
+        return None
+    finally:
+        user.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
 def window_position(screen_w: int, screen_h: int, height: int = BAR_H, width: int = WIDTH) -> tuple[int, int]:
     """Bottom centre, BOTTOM_GAP above the screen's bottom edge; never off the top."""
     x = max(0, (screen_w - width) // 2)
@@ -699,6 +761,7 @@ class WindowApi:
         # thousands of .NET properties each time the bar opened.
         self._window: Any = None
         self.screen = screen
+        self.top = 0  # where that screen begins
         self.height = BAR_H
         self.previous = 0  # Windows: the window the user was in last, the bar and ALICE's own drawings aside
         self._down = False  # what opens is below the bar
@@ -712,7 +775,7 @@ class WindowApi:
         """Where a menu or a card that makes the window `height` opens: above the bar, or below it when the bar was moved up so
         far that it has more room there. Asked while only the bar is there."""
         try:
-            need, y = int(height), int(getattr(self._window, "y", 0) or 0)
+            need, y = int(height), int(getattr(self._window, "y", 0) or 0) - self.top
         except (TypeError, ValueError):
             return "up"
         above, below = y + BAR_H, self.screen[1] - y - self.TASKBAR
@@ -729,10 +792,10 @@ class WindowApi:
             h = max(BAR_H, min(MENU_H if menu else MAX_H, int(height)))
         except (TypeError, ValueError):
             return self.height
-        y = int(getattr(self._window, "y", 0) or 0)
+        y = int(getattr(self._window, "y", 0) or 0) - self.top
         if self._down:
             h = max(BAR_H, min(h, (self.screen[1] - y - self.TASKBAR) // 4 * 4))  # (in fours, as live.js asks: whole pixels)
-        elif y >= 0:  # (below 0: a screen above the main one)
+        elif y >= 0:  # (below 0: it was moved to a screen above this one)
             h = max(BAR_H, min(h, (y + self.height) // 4 * 4))
         if h == self.height:
             return h
@@ -989,7 +1052,7 @@ def window_main(url: str) -> int:
         settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
 
     sw, sh = screen_size()
-    api = WindowApi((sw, sh))
+    api, left, top = WindowApi((sw, sh)), 0, 0
     if sys.platform == "win32":
         try:
             import ctypes
@@ -997,8 +1060,12 @@ def window_main(url: str) -> int:
             api.previous = int(ctypes.windll.user32.GetForegroundWindow() or 0)  # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001
             api.previous = 0
+        there = monitor_in_use(api.previous)  # where the user works, not always the main one
+        if there:
+            left, top, sw, sh = there
+            api.screen, api.top = (sw, sh), top
     x, y = window_position(sw, sh)
-    win = webview.create_window("ALICE Live", url + "&win=1", js_api=api, width=WIDTH, height=BAR_H, x=x, y=y, resizable=False,
+    win = webview.create_window("ALICE Live", url + "&win=1", js_api=api, width=WIDTH, height=BAR_H, x=left + x, y=top + y, resizable=False,
                                 # pywebview's own least height is 100: the bar's window stayed 28 px taller than it thought
                                 min_size=(WIDTH, BAR_H),
                                 frameless=True, easy_drag=False, on_top=True, transparent=sys.platform == "darwin",

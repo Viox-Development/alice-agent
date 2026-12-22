@@ -20,7 +20,7 @@ import os
 import sys
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 
 from alice.i18n import _
 
@@ -70,6 +70,27 @@ def parse_combo(combo: str) -> tuple[int, int] | None:
     return (mods, vk) if vk is not None else None
 
 
+def altgr_text(user32: Any, vk: int) -> str | None:
+    """What the user is typing when a Ctrl+Alt shortcut fires because of AltGr, which Windows reports as Ctrl and Alt: "" when
+    the key gives nothing, None when it is a real Ctrl+Alt. On a Turkish keyboard a space right after "#" or "{" opened ALICE."""
+    import ctypes
+
+    down = lambda key: bool(user32.GetAsyncKeyState(key) & 0x8000)  # noqa: E731
+    if not down(0xA5) or down(0xA4) or down(0xA3):  # right Alt alone (its Ctrl is the left one), or a real one with it
+        return None
+    layout = user32.GetKeyboardLayout(user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None))
+    scans = [user32.VkKeyScanExW(ord(c), layout) & 0xFFFF for c in "@#{[\\|~€"]
+    if not any(v != 0xFFFF and v >> 8 & 6 == 6 for v in scans):
+        return None  # no AltGr on this layout: right Alt is an Alt
+    keys = (ctypes.c_ubyte * 256)()
+    keys[0x11] = keys[0x12] = 0x80
+    keys[0x14] = user32.GetKeyState(0x14) & 1
+    out = ctypes.create_unicode_buffer(8)
+    n = user32.ToUnicodeEx(vk, user32.MapVirtualKeyExW(vk, 0, layout), keys, out, 8, 4, layout)  # 4: a dead key stays as it is
+    text = out.value[:n] if n > 0 else ""
+    return text if text.isprintable() else ""
+
+
 class WinHotkeys:
     """Global shortcuts via RegisterHotKey: runs on a thread with its own message loop."""
 
@@ -90,6 +111,7 @@ class WinHotkeys:
         import ctypes.wintypes as wintypes
 
         actions: dict[int, Callable[[], None]] = {}
+        both: dict[int, int] = {}  # shortcuts with Ctrl+Alt and nothing else: their key
         try:
             user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
             self._tid = kernel32.GetCurrentThreadId()
@@ -99,6 +121,8 @@ class WinHotkeys:
                     self.failed.append(combo)
                     continue
                 actions[i] = fn
+                if parsed[0] == MODS["ctrl"] | MODS["alt"]:
+                    both[i] = parsed[1]
         except Exception:  # noqa: BLE001 - start() must not report shortcuts that were never registered as working
             for i in actions:
                 user32.UnregisterHotKey(None, i)
@@ -112,6 +136,17 @@ class WinHotkeys:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == WM_HOTKEY and msg.wParam in actions:
                     try:
+                        typed = None
+                        if msg.wParam in both:
+                            try:
+                                typed = altgr_text(user32, both[msg.wParam])
+                            except Exception:  # noqa: BLE001 - can't be told: then it is the shortcut
+                                typed = None
+                        if typed is not None:  # typing, not the shortcut: Windows has taken the key, so it is typed here
+                            from alice.tools.computer import send_unicode
+
+                            send_unicode(typed)
+                            continue
                         actions[msg.wParam]()
                     except Exception:  # noqa: BLE001 - an error in one shortcut must not stop listening
                         pass

@@ -215,6 +215,11 @@ class Check:
         self.proc = subprocess.Popen([sys.executable, "-c", code, self.url], cwd=ROOT)  # noqa: S603
         page = Page()
         until(lambda: page.run("typeof live === 'object' && live.one === true"), 20, "the page does not know the live model is on")
+        # one file that is turned away, and there is no picture, or no answer is ever drawn (#1696)
+        gone = page.run("""[['marked', typeof marked], ['DOMPurify', typeof DOMPurify], ['i18n', typeof i18nApply], ['window-api', typeof winApi]].filter((x) => x[1] === 'undefined').map((x) => x[0])
+          .concat([...document.images].filter((i) => i.src && i.complete && !i.naturalWidth).map((i) => i.src.split('?')[0]))""")
+        if gone:
+            self.expect(False, f"every file of the page arrived: {gone} did not")
         return page
 
     def close(self) -> None:

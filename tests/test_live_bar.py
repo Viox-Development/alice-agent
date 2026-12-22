@@ -542,3 +542,57 @@ process.exit(0);
     html = (STATIC / "live.html").read_text(encoding="utf-8")
     assert html.index("window-api.js") < html.index("/static/live.js")
     assert "window.pywebview.api" not in (STATIC / "live.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("theirs, dots, expected", [
+    (2, {1: 120, 2: 120}, (1536, 0, 1536, 864)),  # both at 125 %
+    (2, {1: 96, 2: 144}, None),  # another scale: the main one
+    (1, {1: 120}, None),
+])
+def test_the_bar_opens_on_the_monitor_the_user_works_on(monkeypatch, theirs, dots, expected):
+    import ctypes
+
+    aware = []
+
+    class Fn:
+        def __init__(self, f):
+            self.f = f
+
+        def __call__(self, *a):
+            return self.f(*a)
+
+    def info(m, p):
+        p._obj.whole.left, p._obj.whole.top, p._obj.whole.right, p._obj.whole.bottom = 1920, 0, 3840, 1080
+        return 1
+
+    def dpi(m, kind, x, y):
+        x._obj.value = dots[m.value]
+        return 0
+
+    user = SimpleNamespace(MonitorFromWindow=Fn(lambda h, f: theirs), MonitorFromPoint=Fn(lambda p, f: 1), GetMonitorInfoW=info,
+                           SetThreadDpiAwarenessContext=Fn(lambda c: aware.append(c.value) or 7))
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user, shcore=SimpleNamespace(GetDpiForMonitor=dpi)), raising=False)
+    assert live.monitor_in_use(55) == expected
+    assert len(aware) == 2 and aware[1] == 7  # put back as it was
+
+
+def test_on_a_monitor_below_the_main_one_it_opens_as_on_the_main_one(edges):
+    api = live.WindowApi((1920, 1080))
+    api.top = 1080
+    win = api._window = FakeWindow()
+    win.y = 1080 + 100
+    assert api.side(590) == "down"
+    win.y = 1080 + 900
+    assert api.side(590) == "up" and api.fit(590, True) == 590
+
+
+def test_the_look_chosen_in_alice_is_the_bars_too(monkeypatch):
+    from alice import session as sess
+
+    meta, told = {}, []
+    monkeypatch.setattr(sess, "load_meta", lambda: {sess.LIVE_SID: dict(meta)})
+    monkeypatch.setattr(sess, "set_meta", lambda sid, **k: meta.update(k))
+    state = SimpleNamespace(bus=SimpleNamespace(publish=told.append))
+    assert live._theme() == "system"
+    assert live.set_theme(state, "dark") and live.set_theme(state, "dark") and not live.set_theme(state, "pink")
+    assert live._theme() == "dark" and told == [{"type": "live", "theme": "dark"}]

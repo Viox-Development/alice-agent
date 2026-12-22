@@ -6057,6 +6057,10 @@ def make_handler(state: AppState):
 
                     live.privacy_seen(state.cfg)
                     return self._json({"ok": True})
+                if p == "/api/live/theme":  # light, dark or the system's, as chosen in ALICE's window: the bar follows it
+                    from alice.app import live
+
+                    return self._json({"ok": live.set_theme(state, str(d.get("theme") or ""))})
                 if p == "/api/live/confirm":  # ALICE Live: ask before each step, on or off (#1560)
                     from alice.app import live
 

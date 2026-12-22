@@ -37,6 +37,11 @@ class FakeUser32:
         self.registered[i] = (mods, vk)
         return 1
 
+    down: tuple = ()  # keys held
+
+    def GetAsyncKeyState(self, vk):  # noqa: N802
+        return -32768 if vk in self.down else 0
+
     def UnregisterHotKey(self, hwnd, i):  # noqa: N802
         self.unregistered.append(i)
         return 1
@@ -189,3 +194,52 @@ def test_pynput_problem_reports_a_display_server_error_at_import(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", imp)
     assert "cannot connect to the display server" in hotkeys.pynput_problem()
+
+
+class Turkish(FakeUser32):
+    """A keyboard on which AltGr is held (Windows says: left Ctrl and right Alt)."""
+
+    down = (0xA2, 0xA5)
+    altgr = {ord(" "): " ", ord("A"): "æ"}
+
+    def GetForegroundWindow(self):  # noqa: N802
+        return 7
+
+    def GetWindowThreadProcessId(self, hwnd, p):  # noqa: N802
+        return 8
+
+    def GetKeyboardLayout(self, tid):  # noqa: N802
+        return 0x041F041F
+
+    def VkKeyScanExW(self, ch, layout):  # noqa: N802
+        return 0x0651 if self.altgr and ch == ord("@") else -1 if not self.altgr else 0x0141
+
+    def GetKeyState(self, vk):  # noqa: N802
+        return 0
+
+    def MapVirtualKeyExW(self, vk, kind, layout):  # noqa: N802
+        return 57
+
+    def ToUnicodeEx(self, vk, scan, keys, out, size, flags, layout):  # noqa: N802
+        out.value = self.altgr.get(vk, "")
+        return len(out.value)
+
+
+@pytest.mark.parametrize("held, altgr, opened, typed", [
+    ((0xA2, 0xA5), True, [], [" "]),  # AltGr+Space, right after "#"
+    ((0xA2, 0xA4), True, ["live"], []),  # Ctrl+Alt+Space
+    ((0xA3, 0xA5), True, ["live"], []),  # the right Ctrl with the right Alt: meant
+    ((0xA2, 0xA5), False, ["live"], []),  # a US keyboard has no AltGr
+])
+def test_a_space_typed_with_altgr_down_opens_nothing_and_is_typed(windll, monkeypatch, held, altgr, opened, typed):
+    user32 = Turkish(messages=[(hotkeys.WM_HOTKEY, 1)])
+    user32.down = held
+    if not altgr:
+        user32.altgr = {}
+    windll(user32)
+    did, sent = [], []
+    monkeypatch.setattr("alice.tools.computer.send_unicode", lambda t: sent.append(t) or True)
+    hk = hotkeys.WinHotkeys({"<ctrl>+<alt>+<space>": lambda: did.append("live")})
+    assert hk.start()
+    hk._thread.join(5)
+    assert (did, sent) == (opened, typed)
