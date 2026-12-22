@@ -385,6 +385,63 @@ def buttons(check: Any, do: Any, screen: Any) -> None:
         p.kill()
 
 
+FILM = """
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$f = New-Object System.Windows.Forms.Form
+$f.Text = 'Film'; $f.TopMost = $true; $f.StartPosition = 'Manual'; $f.Location = '100,100'; $f.Size = '760,460'
+$v = New-Object System.Windows.Forms.Panel
+$v.Location = '20,20'; $v.Size = '360,360'; $v.BackColor = 'White'; $f.Controls.Add($v)
+$b = New-Object System.Windows.Forms.Panel
+$b.Size = '90,360'; $b.BackColor = 'Black'; $v.Controls.Add($b)
+$t = New-Object System.Windows.Forms.Timer
+$t.Interval = 40; $t.Add_Tick({ $b.Left = ($b.Left + 14) % 270 }); $t.Start()
+$n = 0
+foreach ($w in @('Kaydet', 'Boya', 'Beklet')) {
+  $l = New-Object System.Windows.Forms.Label
+  $l.Text = $w; $l.Size = '160,60'; $l.BorderStyle = 'FixedSingle'; $l.TextAlign = 'MiddleCenter'
+  $l.Location = New-Object System.Drawing.Point(480, (30 + 110 * $n)); $n++
+  $l.Add_MouseDown({ [Console]::Out.WriteLine($this.Text); [Console]::Out.Flush()
+    if ($this.Text -eq 'Boya') { $this.BackColor = 'Green' }
+    if ($this.Text -eq 'Beklet') { $t.Stop() } })
+  $f.Controls.Add($l)
+}
+$f.ShowDialog()
+"""
+
+
+def film(check: Any, ctx: Any) -> None:
+    """A click in a window where a video plays: is "it worked" said only when it did? Nobody but the rules picks the target."""
+    import pygetwindow as gw
+
+    from alice.reflex.agent import ScreenAgent
+    from alice.reflex.observers import DesktopObserver
+
+    class Nobody:
+        supports_images = False
+
+        def decide(self, *_a: Any, **_k: Any) -> Any:
+            raise RuntimeError("a model was asked")
+
+    p = subprocess.Popen(["powershell", "-NoProfile", "-Command", FILM], stdout=subprocess.PIPE, text=True)
+    hits: list[str] = []
+    threading.Thread(target=lambda: hits.extend(iter(lambda: p.stdout.readline().strip() or "", "")), daemon=True).start()  # type: ignore[union-attr]
+    try:
+        end = time.monotonic() + 30
+        while not any(w.title == "Film" for w in gw.getAllWindows()) and time.monotonic() < end:
+            time.sleep(0.2)
+        time.sleep(1)
+        for word, worked in (("Kaydet", False), ("Boya", True), ("Beklet", True)):
+            hits.clear()
+            t = time.monotonic()
+            res = ScreenAgent(DesktopObserver(ctx(), "Film", word), Nobody()).run(f"{word}'e tıkla")
+            took = time.monotonic() - t
+            time.sleep(0.3)
+            check(f"a click beside a video: {word}", (res.status == "done") is worked and hits[:1] == [word] and (not worked or len(hits) == 1),
+                  f"{res.status}, {len(hits)} clicks, {took:.1f} s | {res.reason[:120]}")
+    finally:
+        p.kill()
+
+
 def main(out: Path) -> int:
     from alice.config import Config
     from alice.modes import drive, policy
@@ -586,6 +643,7 @@ def main(out: Path) -> int:
     if sys.platform == "win32":
         directions(check, ctx, win, do)
         buttons(check, do, screen)
+        film(check, ctx)
     win.p.stdin.write("quit\n")  # type: ignore[union-attr]
     win.p.stdin.flush()  # type: ignore[union-attr]
     if sys.platform == "win32":

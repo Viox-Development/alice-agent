@@ -27,7 +27,7 @@ import re
 import threading
 import time
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from alice.decider import Box, Choice, DeciderError, Noul, padded_fraction, prepare_image
 from alice.reflex import chain
@@ -38,8 +38,8 @@ from alice.safety.gate import IRREVERSIBLE_RX
 from alice.modes import step_confirm
 from alice.modes.drive import DriveNotAllowed, JobEnded
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
-from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
-                                   screen_changes)
+from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key,
+                                   moving_places, place, screen_changes, touches)
 from alice.reflex.recovery import FailureKind, RecoveryLadder, classify, stuck_report
 from alice.reflex.router import ActionRouter, DecisionCache, decision_cache
 from alice.reflex.target import Match, Spec, parse, resolve, which
@@ -100,6 +100,7 @@ ZOOM_MIN = 0.4
 CLICK_SURE = 0.45  # a one-click request: below this, with a close second, the user is asked instead
 KIND_MIN = 0.4  # if less sure than this about the action kind, leave it to the brain
 ITEM_CLEAR = 0.9  # ...but if the item is this clear and the most likely kind is a click, click
+STILL_AFTER = 0.15  # s: a place that moved before the click and is the same this much later has stopped
 KIND_FLOOR = 0.3  # (a click must be at least this likely)
 TRACE_MAX = 2_000_000  # bytes: if the trace file is larger than this, half of it is deleted
 _KEY_RX = re.compile(r"\b((?:ctrl|alt|shift|win)\+[\w+]+|f\d{1,2})\b", re.I)
@@ -589,6 +590,7 @@ class ScreenAgent:
                 if act.kind == "type_text" and item is not None and already_has(item.value, act.text):
                     log.append(f"{n + 1}. not typed: the field already contains '{act.text[:40]}'")
                     continue
+                moving = self._moves_already(scr) if act.kind != "type_text" else []
                 with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
                     self.obs.act(act.kind, item, text=act.text, keys=act.keys)
             except JobEnded as e:
@@ -608,7 +610,7 @@ class ScreenAgent:
                     return None, parts, n  # the text did not land: nothing goes on top of that
                 sure = outcome is not None
             else:
-                sure = bool(outcome is not None and outcome.verified) or bool(self._changed_since(scr, sig, goal))
+                sure = bool(outcome is not None and outcome.verified) or bool(self._changed_since(scr, sig, goal, item, moving))
             if not sure and not (act.kind == "click" and item is not None and item.editable):  # a click into a field shows nothing
                 unsure.append(f"{n + 1}. {act.said}")
         if unsure:
@@ -742,6 +744,7 @@ class ScreenAgent:
         start_items: list[Item] | None = None
         prev_items: list[Item] = []
         prev_image: Any = None
+        moving: list[Any] = []  # places of the window that changed by themselves before the last action
         start_image: Any = None
         # Post-action verification (issue #1362): the outcome of the last gated (mutating) action, so a "done" verdict
         # is never returned on top of an action that was not confirmed. pending_* describe the action just done,
@@ -810,7 +813,7 @@ class ScreenAgent:
                 from alice.reflex.verify import unverified, verified
 
                 did = history[-1]
-                changed = sig != last_sig or image_changed(prev_image, scr.image)
+                changed = sig != last_sig or image_changed(prev_image, scr.image, apart_from=moving)
                 obs_outcome = pending_outcome if pending_mutating else None
                 outcome = None
                 if pending_mutating:
@@ -1153,6 +1156,10 @@ class ScreenAgent:
                         history.append(f"did not type: keyboard focus is in {scr.focused}, a one-line field")
                         log.append(f"{step}. not typed: the focus is in a single-line field ({scr.focused})")
                         continue
+                # What moves by itself proves nothing about this step, except for a step on the moving thing itself.
+                moving = self._moves_already(scr) if needs_gate(choice) and not self.track_changes else []
+                if needs_item and item is not None and touches(item.rect, moving):
+                    moving = []
                 self._mark_action()
                 t_act = time.monotonic()
                 if "t_act" not in self.timing:
@@ -1209,7 +1216,7 @@ class ScreenAgent:
                 return self._aborted_result(step, log, "screen loop")
             if choice == "click" and single_click_goal(goal) and item is not None:
                 after = self._safe_screen(goal)
-                if after is not None and (after.signature() != sig or image_changed(scr.image, after.image)):
+                if after is not None and (after.signature() != sig or image_changed(scr.image, after.image, apart_from=moving)):
                     log[-1] += " (the screen changed)"
                     self.last = after
                     if self.track_changes:
@@ -1285,6 +1292,7 @@ class ScreenAgent:
                      "action": "click", "item": item.describe(), "how": "rules", "why": match.why,
                      "read_ms": self.timing.get("read_ms"), "pick_ms": self.timing["pick_ms"]})
         sig = scr.signature()
+        moving = self._moves_already(scr)
         # The second way, a real mouse click, only where the mode lets the mouse be used, and only on an observer that has
         # it itself: a preview's recorder passes unknown names on to the real observer, and it must never click.
         again = (getattr(type(obs), "act_escalated", None) is not None
@@ -1312,9 +1320,12 @@ class ScreenAgent:
             if self._settle_after_action():
                 return self._aborted_result(1, log, "screen loop")
             outcome = self._observer_outcome()
-            changed = True if outcome is not None and outcome.verified else self._changed_since(scr, sig, goal)
+            changed = (True if outcome is not None and outcome.verified
+                       else self._changed_since(scr, sig, goal, item, moving))
             if changed is None:
-                return ReflexResult("clicked", 1, f"clicked {what}; the screen could not be read after it", log,
+                why = ("something there moves by itself, so the screen does not show whether the click did anything" if moving
+                       else "the screen could not be read after it")
+                return ReflexResult("clicked", 1, f"clicked {what}; {why}", log,
                                     scr.title, scr.location)
             if changed:
                 log[-1] += " (the screen changed)"
@@ -1324,17 +1335,47 @@ class ScreenAgent:
         return ReflexResult("needs_help", 1, f"clicked {what} ({match.why}), but nothing changed on screen", log,
                             scr.title, scr.location)
 
-    def _changed_since(self, scr: Screen, sig: str, goal: str) -> bool | None:
-        """Did the screen change after a click (None: it can't be read)? The picture answers in a few ms where there is
-        one; reading all the window's elements and text again took as long as the first read."""
+    def _shot(self) -> Any:
+        """The window's picture as it is now, or None."""
         shot = getattr(self.obs, "picture", None)
-        if scr.image is not None and callable(shot):
-            try:
-                now = shot()
-            except Exception:  # noqa: BLE001
-                now = None
-            if now is not None:
-                return image_changed(scr.image, now)
+        try:
+            return shot() if callable(shot) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _moves_already(self, scr: Screen) -> list[Any]:
+        """The places of the window that changed since it was read, before anything was clicked: a video or an advert.
+        With one in the window every click "changed the screen", also one on nothing (#1686)."""
+        if scr.image is None:
+            return []
+        now = getattr(self.obs, "latest", None)
+        if now is None:
+            now = self._shot()
+        else:
+            self.obs.latest = None
+        return moving_places(scr.image, now) if now is not None else []
+
+    def _changed_since(self, scr: Screen, sig: str, goal: str, item: Item | None = None,
+                       moving: Sequence[Any] = ()) -> bool | None:
+        """Did the screen change after a click (None: nothing on it can tell)? The picture answers in a few ms where there
+        is one; reading all the window's elements and text again took as long as the first read. `moving`: the places
+        that changed before the click too. They tell only when they stop, as a video does that was paused; and a click
+        inside one is neither shown nor denied by the rest of the window, so it is not made a second time."""
+        now = self._shot() if scr.image is not None else None
+        if now is not None:
+            changed = image_changed(scr.image, now, apart_from=moving)
+            if not moving:
+                return changed
+            later = None if abortable_sleep(STILL_AFTER, time.sleep, time.monotonic) else self._shot()
+            if later is None:
+                return changed or None
+            if not image_changed(now, later):
+                return True
+            # The video goes on. It may be larger than the part of it that had moved until the click.
+            moving = [*moving, *(p for p in moving_places(now, later) if touches(p, moving))]
+            if changed and image_changed(scr.image, now, apart_from=moving):
+                return True
+            return None if item is not None and touches(item.rect, moving) else False
         after = self._safe_screen(goal)
         if after is None:
             return None

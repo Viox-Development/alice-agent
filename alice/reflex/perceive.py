@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 _WORD = re.compile(r"[\wçğıöşüÇĞİÖŞÜ]{2,}", re.U)
 MAX_ITEMS = 60
@@ -417,9 +417,23 @@ def changed_regions(prev: Any, cur: Any, grid: tuple[int, int] = DIFF_GRID) -> l
 IMAGE_CHANGE = 0.001  # screen counts as changed if this fraction of the frame changed (blinking cursor ~0.3%, card ~30%)
 
 
-def image_changed(prev: Any, cur: Any) -> bool:
+def moving_places(before: Any, now: Any) -> list[Rect]:
+    """Where the picture changes though nobody did anything: a video, an advert, a spinner. Each place is one cell larger
+    on every side, as the next frame of a video moves somewhere else in it."""
+    gw, gh = DIFF_GRID
+    return [(max(0.0, left - 1 / gw), max(0.0, top - 1 / gh), min(1.0, right + 1 / gw), min(1.0, bottom + 1 / gh))
+            for left, top, right, bottom in changed_regions(before, now) or []]
+
+
+def touches(rect: Rect | None, places: Sequence[Rect]) -> bool:
+    """Does this box lie on one of the places, also partly?"""
+    return rect is not None and any(rect[0] < p[2] and rect[2] > p[0] and rect[1] < p[3] and rect[3] > p[1] for p in places)
+
+
+def image_changed(prev: Any, cur: Any, apart_from: Sequence[Rect] = ()) -> bool:
     """Did the image change significantly? Text signature doesn't see un-texted changes: in Solitaire, clicking the deck
-    opened a card, but because OCR couldn't read the card face, it said "screen did not change", stopping repeat protection."""
+    opened a card, but because OCR couldn't read the card face, it said "screen did not change", stopping repeat protection.
+    `apart_from`: places that don't count, as they move by themselves (moving_places)."""
     if prev is None or cur is None:
         return False
     if prev.size != cur.size:
@@ -427,6 +441,8 @@ def image_changed(prev: Any, cur: Any) -> bool:
     from PIL import ImageChops
 
     diff = ImageChops.difference(prev.convert("L"), cur.convert("L")).point(lambda v: 255 if v > DIFF_PIXEL else 0)
+    for left, top, right, bottom in apart_from:
+        diff.paste(0, (int(left * cur.width), int(top * cur.height), round(right * cur.width), round(bottom * cur.height)))
     return diff.histogram()[255] / (cur.width * cur.height) >= IMAGE_CHANGE
 
 
