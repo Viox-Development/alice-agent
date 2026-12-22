@@ -69,13 +69,12 @@ def test_render_and_morning_text_summarise_the_report():
         "date": "2026-11-28",
         "findings": [{"title": "Repeated crash", "count": 2, "detail": "d", "suggestion": "s"}],
         "insights": ["short flights"],
-        "tomorrow": ["check the log"],
     }
     text = night.render(report)
     assert "Night report" in text and "Repeated crash" in text and "short flights" in text
     morning = night.morning_text(report)
-    assert "I found 1 things overnight" in morning and "check the log" in morning
-    assert night.morning_text({"date": "x", "findings": [], "insights": [], "tomorrow": []}) == ""
+    assert "I found 1 things overnight" in morning
+    assert night.morning_text({"date": "x", "findings": [], "insights": []}) == ""
 
 
 def test_maybe_tell_retries_when_notification_is_muted(tmp_path, monkeypatch):
@@ -86,7 +85,7 @@ def test_maybe_tell_retries_when_notification_is_muted(tmp_path, monkeypatch):
     day = "2026-11-28"
     (tmp_path / f"{day}.json").write_text(json.dumps({
         "date": day, "findings": [{"title": "x", "count": 1, "detail": "", "suggestion": ""}],
-        "insights": [], "tomorrow": [],
+        "insights": [],
     }), encoding="utf-8")
     night._save_state(ran=day)
     assert night.maybe_tell(lambda title, text: False, now) is False
