@@ -581,6 +581,12 @@ async function liveShots() {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`live: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error") errors.push(`live console: ${m.text()}`); });
+  // the bar asks for its state every few seconds and takes the theme from it, so the state says the theme being shot
+  let shot = "light";
+  await page.route("**/api/live/state*", async (r) => {
+    try { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...(await res.json()), theme: shot } }); }
+    catch (e) { await r.abort().catch(() => {}); }
+  });
   await page.goto(`${base}/live?t=${token}&win=1`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.LIVE && document.readyState === "complete", null, { timeout: 30000 });
   await page.waitForTimeout(800);
@@ -594,6 +600,7 @@ async function liveShots() {
         i18nApply();
       });
     }
+    shot = theme;
     await setTheme(page, theme);
     const tag = lang === "en" ? theme : `${lang}-${theme}`;
     for (const [name, steps] of Object.entries(LIVE_SCENES)) {
