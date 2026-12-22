@@ -204,7 +204,8 @@ class LiveVoice:
             return
         if self._stop_if_said(got.words, session):
             return
-        if self.state.live_chat().busy:  # a typed request is being worked on: the words join it
+        chat = self.state.live_chat()
+        if chat.busy and not self.state._turn_ends(chat):  # a typed request is being worked on: the words join it
             session.leave()
             self.state.send(got.words, sid=sess.LIVE_SID)
             return
