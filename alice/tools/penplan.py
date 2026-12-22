@@ -449,7 +449,7 @@ def make(drawing: Drawing, width: int, height: int, pen: float, paper: Colour, b
             shows = ImageChops.darker(mask, plan.wanted.point([0 if i in (0, n_paper) else 255 for i in range(256)]))
             shaded += [Line(neat(way), colour) for way in shade(shows, pen, step)]
     plan.last = [*shaded, *(ln for some in reversed(last) for ln in some)]
-    for ln in (*plan.first, *plan.last):  # each point costs time, and nobody sees a third of the pen's width
+    for ln in plan.last:  # each point costs time, and nobody sees a third of the pen's width; the bucket would, at a border
         ln.points = neat(ln.points, min(1.5, max(NEAT, 0.3 * pen)))
     return plan
 

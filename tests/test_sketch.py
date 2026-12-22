@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -39,6 +40,8 @@ class Paint:
         self.lines = self.clicks = 0
         self.on_line = lambda: None
         self.gaps = False  # an app whose bucket gets through every line
+        self.frame = self.hover = 0.0  # s between two looks at the pointer; s it must be over a colour before the click
+        self.looked = self.came = 0.0
 
     def screen(self, r: Region) -> Image.Image:
         out = Image.new("RGB", (SCREEN.width, SCREEN.height), (214, 219, 230))
@@ -63,7 +66,7 @@ class Paint:
             if abs(x - a) < 12 and abs(y - b) < 12:
                 self.tool = name
         for colour, (a, b) in PALETTE.items():
-            if abs(x - a) < 9 and abs(y - b) < 9:
+            if abs(x - a) < 9 and abs(y - b) < 9 and time.monotonic() - self.came >= self.hover:
                 self.colour = colour
         if CANVAS[0] <= x < CANVAS[2] and CANVAS[1] <= y < CANVAS[3]:
             self.undo.append(self.sheet.copy())
@@ -74,19 +77,31 @@ class Paint:
                     ImageDraw.floodfill(self.sheet, self._in((x, y)), self.colour)
 
     def moveTo(self, x, y, _pause=True):
-        self.at = (x, y)
+        if self.at != (x, y):
+            self.at, self.came = (x, y), time.monotonic()
 
     def mouseDown(self, button="left", _pause=True):
-        self.down, self.lines = True, self.lines + 1
+        self.down, self.lines, self.looked = True, self.lines + 1, time.monotonic()
+        self.drawn = self.at
         self._press(*self.at)
         self.on_line()
 
     def dragTo(self, x, y, button="left", mouseDownUp=True, _pause=True):
-        if self.tool != "bucket":
-            self._dab(self.at, (x, y))
+        if self.frame and time.monotonic() - self.looked >= self.frame:  # where it was until now, on the last of the points
+            self._to(self.at)
+        elif not self.frame:
+            self._to((x, y))
         self.at = (x, y)
 
+    def _to(self, p):
+        self.looked = time.monotonic()
+        if self.tool != "bucket":
+            self._dab(self.drawn, p)
+        self.drawn = p
+
     def mouseUp(self, button="left", _pause=True):
+        if self.frame and self.drawn != self.at:
+            self._to(self.at)
         self.down = False
 
     def click(self, x, y, clicks=1, button="left", interval=0.0, _pause=True):
@@ -308,6 +323,26 @@ def test_places_that_make_no_sense(app, args, says):
     assert not app.pg.lines
 
 
+def test_an_app_that_looks_seldom_still_gets_every_corner(app, monkeypatch):
+    """Paint on a slow computer and every page in a browser: points that came faster than a frame were left out, and circles had
+    five corners."""
+    monkeypatch.setattr(sketch, "CORNER", 0.004)
+    app.pg.frame = 0.012
+    res = draw(app, '<circle cx="100" cy="50" r="40" fill="#ed1c24" stroke="black"/>')
+    assert "NOT" not in res.text.split("RESULT")[0]
+    much, box = share(app, RED)
+    assert much / ((box[2] - box[0]) * (box[3] - box[1]) / (app.pg.sheet.width * app.pg.sheet.height)) == pytest.approx(math.pi / 4, abs=0.03)
+    assert app.ctx.state["sketch"].corner > 0.01 and app.pg.lines < 10
+
+
+def test_a_colour_the_app_did_not_take_is_chosen_again(app, monkeypatch):
+    """The ribbon of Paint takes a colour only when the pointer was over it for a moment: all was drawn in black."""
+    monkeypatch.setattr(sketch, "HOVER_LONG", 0.06)
+    app.pg.hover = 0.04
+    draw(app, '<circle cx="50" cy="50" r="35" fill="#ed1c24"/><circle cx="150" cy="50" r="35" fill="#22b14c" stroke="black"/>')
+    assert share(app, RED)[0] > 0.1 and share(app, GREEN)[0] > 0.1 and share(app, BLACK)[0] < 0.05
+
+
 # ------------------------------------------------------------- the user decides
 
 
@@ -360,8 +395,6 @@ def test_the_live_model_gets_it_and_its_picture():
 
 def test_the_plan_is_ready_before_anybody_notices():
     """Forty shapes on a large canvas."""
-    import time
-
     shapes = "".join(f'<circle cx="{20 + 40 * (i % 10)}" cy="{30 + 60 * (i // 10)}" r="28" fill="#{i * 5:02x}80c0" stroke="black"/>' for i in range(40))
     began = time.process_time()
     plan = penplan.make(svg.read(f'<svg viewBox="0 0 420 260">{shapes}</svg>'), 1600, 900, 3, WHITE, True, lambda c: c, lambda c: c)
