@@ -857,8 +857,6 @@ const secOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k][1].includes
 function markSection(sec) {
   app.dataset.sec = sec;
   for (const b of document.querySelectorAll("#sidebar [data-sec]")) b.classList.toggle("on", b.dataset.sec === sec && b.classList.contains("rbtn"));
-  $("#sideTitle").textContent = sec === "chat" ? _("Chats") : sec === "projects" ? _("Projects") : sec === "tasks" ? _("Tasks")
-    : sec === "kasa" ? _("Memory") : SECTIONS[sec][0];
   const inPage = sec in SECTIONS || sec === "tasks" || sec === "kasa" || (sec === "projects" && !S.proj);
   if (!(sec in SECTIONS)) $("#sideNav").replaceChildren();
   app.classList.toggle("in-page", inPage);

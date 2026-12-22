@@ -131,7 +131,7 @@ async function desktopLayers({ browser, base, token, out, errors, setTheme, w, h
   // 4. every dialog, then a toast and a menu over it
   const dialogs = {
     "a confirm dialog": () => { confirmDialog("Remove it?", "It can't be put back.", "Remove"); },
-    "the channel dialog": () => { dChannelDialog(null); },
+    "the scene dialog": () => { luSceneDialog(null); },
     "the task dialog": () => { taskDialog(null); },
     "the project dialog": () => { projectDialog(null); },
     "the folder picker": () => { pickFolder({ title: "Working folder", github: true }); },
@@ -158,7 +158,7 @@ async function desktopLayers({ browser, base, token, out, errors, setTheme, w, h
   await check("Settings", () => showSettings("general"), "#setDlg", "", true);
   await page.evaluate(() => { openFind(); });
   await page.waitForTimeout(150);
-  if (await page.evaluate(() => { const i = FIND.shown.findIndex((x) => x.label === _("Create") || x.label === _("Memory") || x.label === _("Tasks")); if (i < 0) return false; pickFind(i); return true; })) {
+  if (await page.evaluate(() => { const i = FIND.shown.findIndex((x) => x.label === _("Prism") || x.label === _("Focus")); if (i < 0) return false; pickFind(i); return true; })) {
     await page.waitForTimeout(400);
     if (await page.evaluate(() => !document.querySelector("#setLayer").hidden)) errors.push(`${at}: a page picked in the search opened behind Settings`);
   } else errors.push(`${at}: the search lists no page to pick`);

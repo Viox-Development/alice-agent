@@ -422,8 +422,6 @@ const _markSection = markSection;
 markSection = function (sec) {  // eslint-disable-line no-func-assign
   _markSection(sec);
   if (!(sec in SECTIONS)) LUM.lastSec = sec;
-  // ui.js names the rail's list after the open page; here it is always the scenes
-  $("#sideTitle").textContent = _("Scenes");
   luMarkNav(sec);
 };
 // The rail's row of the open page.
