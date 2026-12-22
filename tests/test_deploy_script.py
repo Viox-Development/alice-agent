@@ -21,6 +21,15 @@ def test_bash_reads_the_scripts(name):
     subprocess.run(["bash", "-n", str(ROOT / "scripts" / name)], check=True)
 
 
+@pytest.mark.parametrize("name", ["deploy_oracle.sh", "server/alice-backup", "server/alice-mail"])
+def test_an_older_bash_reads_the_scripts_too(name):
+    """bash 3.2 (macOS) counts the quotes of a here-document inside $( ): one apostrophe there breaks the rest of the file."""
+    text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+    for m in re.finditer(r"\$\([^\n]*<<'(\w+)'[^\n]*\n(.*?)\n\1\n", text, re.S):
+        odd = [line for line in m[2].splitlines() if line.count("'") % 2]
+        assert not odd, f"an apostrophe alone, in {name}: {odd}"
+
+
 def test_the_backup_comes_before_anything_changes():
     backup = SH.index('step "backup"')
     for later in ('step "packages"', "apt-get update", "useradd", 'point_to "$NEW"'):

@@ -347,7 +347,7 @@ if web := os.environ.get("WEB"):
     changed = put(changed, "host", f'host = "{web}"', "server.web")
     if not tomllib.loads(changed)["server"].get("workspace_app_slots"):  # settable once: each account has ids of its own
         changed = put(changed, "workspace_app_slots", "workspace_app_slots = 1000")
-tomllib.loads(changed)  # never leave a file that doesn't read
+tomllib.loads(changed)  # never leave a broken file
 Path(os.environ["OUT"]).write_text(changed, encoding="utf-8")
 print(host)
 PY

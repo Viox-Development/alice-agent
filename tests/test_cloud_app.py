@@ -931,6 +931,33 @@ def test_files_go_into_the_chats_workspace_and_are_read_there(app, files):
     assert gone["code"] == "file_gone" and "attach it again" in gone["error"]
 
 
+@pytest.mark.parametrize("text", ["özetle", ""])
+def test_a_chat_read_while_it_answers_shows_the_message_once_with_its_files(app, files, monkeypatch, text):
+    phone = Phone(app.server)
+    phone.signup("midway")
+    chats = app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    during = []
+
+    def answering(self, *a, **kw):
+        if not during or len(during) < turn:  # (the title is asked for with the same call)
+            during.append([i["text"] for i in chats.history(sid, True) if i["type"] == "user"])
+        return _any_tools(self, *a, **kw)
+
+    monkeypatch.setattr(Synthetic, "chat_stream", answering)
+    want = []
+    for turn in (1, 2):  # the same words twice: the second turn doesn't touch the first one's message
+        name = f"not{turn}.txt"
+        want.append((f"{text}\n\n" if text else "") + f"Attached: {name}")
+        with phone.events() as stream:
+            stream.next()
+            phone.call("send", {"sid": sid, "text": text, "client_message_id": str(uuid.uuid4()),
+                                "files": [_up(phone, name, b"Toplam 1250 TL")]})
+            assert stream.until("turn_done")[-1]["outcome"] == "done"
+        assert during[turn - 1] == want
+    assert [i["text"] for i in phone.call(f"history?sid={sid}") if i["type"] == "user"] == want
+
+
 def test_a_message_of_only_a_file_and_a_workspace_that_fails(app, files, monkeypatch):
     phone = Phone(app.server)
     phone.signup("filesonly")

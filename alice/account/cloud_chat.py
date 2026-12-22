@@ -352,16 +352,25 @@ class CloudChat:
             self.router.restore(extra.get("settings"))
             self.agent.import_stats(extra)
         self.said: tuple[str, str] | None = None  # a message with files: (what the model is asked, what the chat shows)
+        self.before: dict[str, Any] | None = None  # the last message before it: the same words again are not this one
         self.started = float(extra.get("started") or time.time())
         self.agent.on_step = self.save
 
+    def name_files(self) -> None:
+        """The running message shows the names of its files. The agent adds the message without them, so this runs before
+        the chat is read or saved, from whichever thread comes first."""
+        said = self.said
+        if said is None:
+            return
+        for m in reversed(list(self.agent.messages)):
+            if m.get("role") == "user" and not m.get("_image") and not m.get("_steer"):
+                shown = m.get("_display") or m.get("content")
+                if isinstance(shown, str) and shown.startswith(said[0]) and m is not self.before:
+                    m["_display"], self.said = said[1], None
+                break
+
     def save(self) -> None:
-        if self.said is not None:
-            for m in reversed(self.agent.messages):
-                if m.get("role") == "user" and not m.get("_image") and not m.get("_steer"):
-                    if str(m.get("_display") or m.get("content") or "").startswith(self.said[0]):
-                        m["_display"], self.said = self.said[1], None
-                    break
+        self.name_files()
         sess.save(self.sid, self.agent.messages, self.ctx.cwd,
                   {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                    "permission_mode": self.agent.permissions.mode,
@@ -625,6 +634,7 @@ class Chats:
 
         chat = self.live.get(sid)
         if chat is not None:
+            chat.name_files()
             messages, tools = list(chat.agent.messages), chat.agent.tools
         else:
             loaded = sess.load(sid) if (sess.sessions_dir() / f"{sid}.json").is_file() else None
@@ -949,6 +959,7 @@ class Chats:
             if files:
                 from alice.app import attachments
 
+                chat.before = next((m for m in reversed(agent.messages) if m.get("role") == "user"), None)
                 chat.said = (attachments.words_with_files(text, files), _shown(text, json.dumps(files)))
                 chat.ctx.state["msg_attached"], read = self._bring(chat, files, attachments.MAX_IMAGES - len(images or []))
                 text, images = chat.said[0], [*(images or []), *read]

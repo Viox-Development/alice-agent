@@ -32,7 +32,7 @@ for line in old.splitlines():
     if not inside:
         kept.append(line)
 text = "\n".join(kept).rstrip() + "\n" + ("\n" + table if table else "")
-tomllib.loads(text)  # never leave a file that doesn't read
+tomllib.loads(text)  # never leave a broken file
 new.write_text(text, encoding="utf-8")
 PY
   chown --reference="$CFG" "$WORK/config.toml"; chmod --reference="$CFG" "$WORK/config.toml"
@@ -78,9 +78,9 @@ for port in (465, 587):
         print(port)
         sys.exit(0)
     except smtplib.SMTPAuthenticationError:
-        sys.exit(f"{host} didn't take this user name and password")
+        sys.exit(f"{host} did not take this user name and password")
     except (OSError, smtplib.SMTPException) as e:
-        why = f"{host} can't be reached on 465 or 587 ({type(e).__name__})"
+        why = f"{host} cannot be reached on 465 or 587 ({type(e).__name__})"
 sys.exit(why)
 PY
 ) || { echo "Nothing was changed." >&2; exit 1; }
