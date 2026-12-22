@@ -385,3 +385,8 @@ textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: 
   .at-press:active, .at-btn:active, .at-tile:active { transform: none; }
   .at-switch, .at-switch::after, .at-seg-th, .at-hero, .at-file-p { transition: none !important; }
 }
+
+/* what needs the person's own computer, on the web (place.js): the line, and the part it speaks for, off */
+.needs-pc { margin: 4px 0 10px; font-size: var(--at-fs-small); line-height: 1.45; color: var(--at-text-2); }
+.needs-pc a { color: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.is-pc-only { opacity: .45; }
