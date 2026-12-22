@@ -169,7 +169,7 @@ def test_desktop_picker_attaches_a_txt_file_and_keeps_images_working():
         "listeners['attachBtn:click'](); const inp = $('#fileInput');"
         "inp.files = [new FakeFile('notes.txt', 'text/plain', 'merhaba'), new FakeFile('p.png', 'image/png', '..')];"
         "listeners['fileInput:change']({target: inp}); await tick();"
-        "console.log(JSON.stringify({picked: inp.clicked, reset: inp.value, files: S.textFiles, images, toasts}));"
+        "console.log(JSON.stringify({picked: inp.clicked, reset: inp.value, files: S.textFiles.map((f) => ({name: f.name, size: f.size, text: f.text})), images, toasts}));"
     )
     assert out["picked"] == 1 and out["reset"] == ""
     assert out["files"] == [{"name": "notes.txt", "size": 7, "text": "merhaba"}] and out["images"] == ["p.png"] and not out["toasts"]
@@ -220,7 +220,7 @@ def test_phone_plus_offers_a_file_and_sends_it():
         "await attachMenu(); const inp = $('#filePick');"
         "inp.files = [new FakeFile('liste.csv', '', 'a,b'), new FakeFile('foto.jpg', 'image/jpeg', '..')];"
         "listeners['filePick:change']({target: inp}); await tick();"
-        "console.log(JSON.stringify({asked, opened: inp.clicked, files: S.files, images, toasts}));"
+        "console.log(JSON.stringify({asked, opened: inp.clicked, files: S.files.map((f) => ({name: f.name, size: f.size, text: f.text})), images, toasts}));"
         "})();"
     )
     assert out["asked"] == ["image", "file"] and out["opened"] == 1

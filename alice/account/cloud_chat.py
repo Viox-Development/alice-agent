@@ -58,7 +58,9 @@ from alice.account.cloud_app import (
     SOCKET_NAME,
     TIMEOUT,
     BadRequest,
+    check_files,
     check_images,
+    check_piece,
 )
 from alice.config import Config, alice_home
 
@@ -74,6 +76,33 @@ NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answe
             "keys will come over from your PC with the account's settings sync; until then this account's model has "
             "to be set up on the server. Send the message again once it is.")
 INTERRUPTED = "This message was cut off when the server restarted; send it again."
+
+
+def _files(raw: str) -> list[dict[str, str]]:
+    try:
+        return check_files(json.loads(raw or "[]"))
+    except (ValueError, BadRequest):
+        return []
+
+
+def _shown(text: str, files: str) -> str:
+    """A message as the chat shows it: the user's words and the names of its files."""
+    from alice.app.attachments import _clean_name, display_with_files
+
+    named = [{"name": _clean_name(f["name"])} for f in _files(files)]
+    return display_with_files(text, named) if named else text
+
+
+def _drop(files: list[dict[str, str]]) -> None:
+    from alice.app import attachments
+
+    for f in files:
+        try:
+            attachments.upload({"id": f["id"], "cancel": True})
+        except attachments.UploadError:
+            pass
+
+
 def _addresses(host: str) -> list[Any]:
     """Every address host resolves to (an IP literal is itself); [] when it doesn't resolve."""
     import ipaddress
@@ -295,10 +324,17 @@ class CloudChat:
             self.agent.messages = self.agent.messages[:1] + loaded[1]
             self.router.restore(extra.get("settings"))
             self.agent.import_stats(extra)
+        self.said: tuple[str, str] | None = None  # a message with files: (what the model is asked, what the chat shows)
         self.started = float(extra.get("started") or time.time())
         self.agent.on_step = self.save
 
     def save(self) -> None:
+        if self.said is not None:
+            for m in reversed(self.agent.messages):
+                if m.get("role") == "user" and not m.get("_image") and not m.get("_steer"):
+                    if str(m.get("_display") or m.get("content") or "").startswith(self.said[0]):
+                        m["_display"], self.said = self.said[1], None
+                    break
         sess.save(self.sid, self.agent.messages, self.ctx.cwd,
                   {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                    "permission_mode": self.agent.permissions.mode,
@@ -360,6 +396,9 @@ class Chats:
             if "images" not in {r[1] for r in self.db.execute("PRAGMA table_info(turns)")}:
                 # a message's pictures (#1514), as a JSON list of data URLs; a ledger from before has none
                 self.db.execute("ALTER TABLE turns ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")
+            if "files" not in {r[1] for r in self.db.execute("PRAGMA table_info(turns)")}:
+                # and its files (#1725), as a JSON list of {id, name}
+                self.db.execute("ALTER TABLE turns ADD COLUMN files TEXT NOT NULL DEFAULT '[]'")
         self.worker = threading.Thread(target=self._work, daemon=True, name="cloud-chat")
         self.worker.start()
         self.wake.set()  # messages queued before a restart run now
@@ -427,9 +466,11 @@ class Chats:
             from alice.app.server import hello
 
             return 200, {**hello(), "host": hosts.CLOUD, "account": self.account,
-                         "capabilities": ["chat", "events", "client_message_id"]}
+                         "capabilities": ["chat", "events", "client_message_id", "files"]}
         if op == "sessions":
             return 200, self.sessions()
+        if op == "upload":
+            return self.upload(args.get("upload"))
         if op == "session/delete":
             if not sid:
                 return 400, {"ok": False, "error": "Bad chat id.", "code": "bad_request"}
@@ -457,12 +498,13 @@ class Chats:
             text, mid = args.get("text"), args.get("client_message_id")
             try:
                 images = check_images(args.get("images", []))  # checked again: the core trusts no caller
+                files = check_files(args.get("files", []))
             except BadRequest:
-                images = None
-            if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8", "replace")) > MAX_TEXT \
+                images, files = None, []
+            if not isinstance(text, str) or not (text.strip() or files) or len(text.encode("utf-8", "replace")) > MAX_TEXT \
                     or not isinstance(mid, str) or len(mid) != 36 or images is None:
                 return 400, {"ok": False, "error": "Bad message.", "code": "bad_request"}
-            return self.send(sid, text, mid, images)
+            return self.send(sid, text, mid, images, files)
         if op == "events" and events is not None:
             return self.subscribe(sid if args.get("sid") else "", sid, events)
         return 404, {"ok": False, "error": "Not found.", "code": "not_found"}
@@ -528,9 +570,10 @@ class Chats:
         if brief:  # as the PC's brief: tool calls without their results
             items = [{k: v for k, v in it.items() if k != "text"} if it.get("type") == "tool" else it for it in items]
         with self.lock:
-            rows = self.db.execute("SELECT mid, text, state FROM turns WHERE sid = ? AND state IN "
+            rows = self.db.execute("SELECT mid, text, state, files FROM turns WHERE sid = ? AND state IN "
                                    "('queued', 'running', 'interrupted') ORDER BY rowid", (sid,)).fetchall()
-        for mid, text, state in rows:
+        for mid, text, state, given in rows:
+            text = _shown(text, given)
             if state == "queued":
                 items.append({"type": "user", "text": text, "mi": None, "client_message_id": mid, "queued": True})
             elif state == "running":  # its message is in the chat once the agent has taken it
@@ -542,26 +585,45 @@ class Chats:
                 items.append({"type": "info", "level": "warn", "text": INTERRUPTED, "client_message_id": mid})
         return items
 
-    def send(self, sid: str, text: str, mid: str, images: list[str] | None = None) -> tuple[int, Any]:
+    def upload(self, data: Any) -> tuple[int, Any]:
+        """A piece of a file for one of the account's next messages. It waits in the account's folder, unread, until its
+        message runs."""
+        from alice.app import attachments
+
+        try:
+            return 200, {"ok": True, **attachments.upload(check_piece(data if isinstance(data, dict) else {}))}
+        except BadRequest as e:
+            return 400, {"ok": False, "error": str(e), "code": "bad_request"}
+        except attachments.UploadError as e:
+            return e.code, {"ok": False, "error": str(e), "code": "upload", **e.more}
+
+    def send(self, sid: str, text: str, mid: str, images: list[str] | None = None,
+             files: list[dict[str, str]] | None = None) -> tuple[int, Any]:
+        from alice.app import attachments
+
         ok = {"ok": True, "error": None, "sid": sid, "client_message_id": mid}
         pictures = json.dumps(list(images or []))
+        given = json.dumps(list(files or []))
         with self.lock, self.db:
-            old = self.db.execute("SELECT sid, text, images FROM turns WHERE mid = ?", (mid,)).fetchone()
+            old = self.db.execute("SELECT sid, text, images, files FROM turns WHERE mid = ?", (mid,)).fetchone()
             if old is not None:
-                if tuple(old) != (sid, text, pictures):
+                if tuple(old) != (sid, text, pictures, given):
                     return 409, {"ok": False, "error": "That client_message_id was already used for another message.",
                                  "code": "id_reused"}
                 return 200, {**ok, "duplicate": True}
             if self.db.execute("SELECT count(*) FROM turns WHERE state = 'queued'").fetchone()[0] >= MAX_QUEUED:
                 return 429, {"ok": False, "error": "Too many messages are waiting; try again when ALICE is done.",
                              "code": "queue_full"}
-            now = time.time()
-            self.db.execute("INSERT INTO turns (mid, sid, text, state, created, images) "
-                            "VALUES (?, ?, ?, 'queued', ?, ?)", (mid, sid, text, now, pictures))
+            _found, bad = attachments.clean_files(files)
+            if bad:
+                return 409, {"ok": False, "error": bad, "code": "file_gone"}
+            now, shown = time.time(), _shown(text, given)
+            self.db.execute("INSERT INTO turns (mid, sid, text, state, created, images, files) "
+                            "VALUES (?, ?, ?, 'queued', ?, ?, ?)", (mid, sid, text, now, pictures, given))
             self.db.execute("UPDATE chats SET updated = ?, title = CASE WHEN title = '' THEN ? ELSE title END "
-                            "WHERE id = ?", (now, " ".join(text.split())[:70], sid))
+                            "WHERE id = ?", (now, " ".join((text or shown).split())[:70], sid))
         # Only a message that is safely in the ledger is shown and acknowledged.
-        self.publish(sid, "user", text=text, mi=None, images=list(images or []), client_message_id=mid)
+        self.publish(sid, "user", text=shown, mi=None, images=list(images or []), client_message_id=mid)
         self.publish(sid, "busy", value=True)
         self.wake.set()
         return 200, {**ok, "duplicate": False}
@@ -592,9 +654,12 @@ class Chats:
         self.stop(sid)
         with self.lock:
             chat = self.live.pop(sid, None)
+            given = [r[0] for r in self.db.execute("SELECT files FROM turns WHERE sid = ?", (sid,))]
             with self.db:
                 self.db.execute("DELETE FROM turns WHERE sid = ?", (sid,))
                 self.db.execute("DELETE FROM chats WHERE id = ?", (sid,))
+        for files in given:  # what a message that never ran left waiting
+            _drop(_files(files))
         if chat is not None:
             chat.close()
         f = sess.sessions_dir() / f"{sid}.json"
@@ -645,19 +710,20 @@ class Chats:
             with self.lock:
                 if self.closing:
                     return
-                row = self.db.execute("SELECT rowid, mid, sid, text, images FROM turns WHERE state = 'queued' "
+                row = self.db.execute("SELECT rowid, mid, sid, text, images, files FROM turns WHERE state = 'queued' "
                                       "ORDER BY rowid LIMIT 1").fetchone()
                 if row is None:
                     self.wake.clear()
                     continue
                 with self.db:
                     self.db.execute("UPDATE turns SET state = 'running' WHERE rowid = ?", (row[0],))
-            n, mid, sid, text, pictures = row
+            n, mid, sid, text, pictures, given = row
             try:
                 images = [str(i) for i in json.loads(pictures or "[]")]
             except ValueError:
                 images = []
-            outcome = self._turn(mid, sid, text, images)
+            outcome = self._turn(mid, sid, text, images, _files(given))
+            _drop(_files(given))
             with self.lock:
                 if self.closing:
                     return  # the core is stopping: the turn stays "running", so it is marked interrupted next start
@@ -742,7 +808,32 @@ class Chats:
             chat.close()
         return True
 
-    def _turn(self, mid: str, sid: str, text: str, images: list[str] | None = None) -> str:
+    def _bring(self, chat: CloudChat, files: list[dict[str, str]], room: int) -> tuple[str, list[str]]:
+        """The message's files go into the chat's workspace and are read there. What the model gets of them, and the
+        pictures that came out (attachments.render). A file that can't be had says so to the model, never nothing."""
+        from alice.app import attachments
+        from alice.docread import Doc
+
+        out: list[dict[str, Any]] = []
+        for f in files:
+            src = attachments.find(f["id"])
+            item: dict[str, Any] = {"name": src.name if src is not None else f["name"]}
+            if src is None:
+                item["doc"] = Doc("file", note="it is no longer on the server; ask the user to attach it again")
+            elif not chat.confined:
+                item["doc"] = Doc("file", note="this server has no workspace to open files in, so it can't be read here")
+            else:
+                try:
+                    got = workspace().put(chat.ctx, src, src.name)
+                    item.update(got, size=src.stat().st_size)
+                except Exception as e:  # noqa: BLE001 - no slot, a full disk, an old image: the turn goes on and says it
+                    _log()
+                    item["doc"] = Doc("file", note=f"it could not be put into the workspace ({str(e)[:200]})")
+            out.append(item)
+        return attachments.render(out, pictures=room)
+
+    def _turn(self, mid: str, sid: str, text: str, images: list[str] | None = None,
+              files: list[dict[str, str]] | None = None) -> str:
         """Run one message; returns how it ended: done, stopped, no_model, model_failed, step_limit, budget, denied
         or error."""
         self.refresh_settings()
@@ -765,7 +856,7 @@ class Chats:
         except Exception:  # noqa: BLE001 - a broken role setting is the same as no model
             configured = False
         if not configured:  # (a model that is set up but failing answers with its own reasons below)
-            self._no_model(chat, text)
+            self._no_model(chat, _shown(text, json.dumps(files or [])))
             return "no_model"
         note = chat.router.begin_turn()
         if note:
@@ -774,6 +865,12 @@ class Chats:
         agent.halt_reason = ""
         raised = False
         try:
+            if files:
+                from alice.app import attachments
+
+                chat.said = (attachments.words_with_files(text, files), _shown(text, json.dumps(files)))
+                chat.ctx.state["msg_attached"], read = self._bring(chat, files, attachments.MAX_IMAGES - len(images or []))
+                text, images = chat.said[0], [*(images or []), *read]
             agent.run_turn(text, images=images or None)
             outcome = "stopped" if agent.cancel.is_set() else (agent.halt_reason or "done")
         except Exception:  # noqa: BLE001 - never put a traceback, provider URL or key on the wire
