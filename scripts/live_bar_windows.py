@@ -204,8 +204,14 @@ class Check:
                 "--disable-features=ElasticOverscroll,AudioServiceSandbox,AudioServiceOutOfProcess --no-sandbox "
                 f"--use-file-for-fake-audio-capture={mic}%noloop")
         # The bar's own process, as live.window_command starts it
-        code = (f"import sys, webview; webview.settings['REMOTE_DEBUGGING_PORT'] = {args!r}; "
-                "from alice.app.live import window_main; sys.exit(window_main(sys.argv[1]))")
+        code = (f"import sys, traceback, webview\nwebview.settings['REMOTE_DEBUGGING_PORT'] = {args!r}\n"
+                "from alice.app import live as L\nreal, under = L.WindowApi._to_the_users_window, L._window_under\n"
+                "def told(self):\n"  # give_back never raises: what went wrong is said here
+                "    try:\n        got = real(self)\n"
+                "        print('     the bar: under it', under(int(self._window.native.Handle.ToInt64())), 'gave back', got, flush=True)\n"
+                "        return got\n"
+                "    except Exception:\n        traceback.print_exc()\n        raise\n"
+                "L.WindowApi._to_the_users_window = told\nsys.exit(L.window_main(sys.argv[1]))")
         self.proc = subprocess.Popen([sys.executable, "-c", code, self.url], cwd=ROOT)  # noqa: S603
         page = Page()
         until(lambda: page.run("typeof live === 'object' && live.one === true"), 20, "the page does not know the live model is on")

@@ -69,6 +69,7 @@ const live = {
   // what the open microphone hears (Ear in alice/voice/one_model_bar.py): {state, said}; and what is wrong with the
   // microphone or the way it takes, said in the card until the next words come through: {title, text}
   hears: { state: "", said: "" }, micNote: null,
+  beside: 0,  // characters of an answer that ALICE's own pointer shows as well (alice/hud/companion.py)
   gone: false,  // ALICE herself no longer answers
   note: "",  // a line for a few seconds: another live model goes on (#1590)
 };
@@ -447,7 +448,8 @@ function draw() {
 /* An answer leaves by itself once there was time to read it: nothing of a finished job stays over the user's work. Not while
    ALICE works, and not under the pointer. */
 let leaveTimer = 0, leaveFor = "";
-const readFor = (text) => Math.min(30000, 7000 + text.length * 55);
+// a short one stands beside ALICE's pointer as well, so the bar needn't keep it for long
+const readFor = (text) => (!live.replyErr && !live.micNote && text.length <= live.beside ? 5000 : Math.min(30000, 7000 + text.length * 55));
 function leaveSoon(may) {
   const text = may && !live.busy ? live.reply + (live.micNote ? live.micNote.title + live.micNote.text : "") : "";
   if (text === leaveFor) return;
@@ -554,6 +556,7 @@ function applyState(s) {
   if (typeof s.stream === "boolean") live.stream = s.stream;
   if (typeof s.one === "boolean") live.one = s.one;
   if (typeof s.one_key === "boolean") live.oneKey = s.one_key;
+  if (typeof s.beside === "number") live.beside = s.beside;
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;

@@ -180,11 +180,11 @@ def windows(monkeypatch):
     import ctypes
 
     box = SimpleNamespace(front=1, under=7, brought=[], handed=[])
-    user32 = SimpleNamespace(GetForegroundWindow=lambda: box.front, SetForegroundWindow=lambda h: bool(box.brought.append(h) or True),
-                             AllowSetForegroundWindow=box.handed.append)
+    user32 = SimpleNamespace(GetForegroundWindow=lambda: box.front, AllowSetForegroundWindow=box.handed.append)
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
     monkeypatch.setattr(live.sys, "platform", "win32")
     monkeypatch.setattr(live, "_window_under", lambda hwnd: box.under)
+    monkeypatch.setattr(live, "_bring", lambda hwnd: bool(box.brought.append(hwnd) or True))
     api = live.WindowApi((1920, 1080))
     api._window = SimpleNamespace(native=SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 1)))
     api.previous = 5  # opened over Discord
@@ -196,6 +196,27 @@ def test_the_keyboard_goes_to_the_window_the_user_is_in_now(windows):
     assert windows.api.give_back() and windows.brought == [7]  # the browser they went on to, not Discord
     windows.under = 0  # not known: the last one that was
     assert windows.api.give_back() and windows.brought == [7, 7]
+
+
+@pytest.mark.parametrize("stubborn", [0, 1, 2])
+def test_a_window_windows_refuses_to_bring_is_asked_for_another_way(monkeypatch, stubborn):
+    import ctypes
+
+    did, state = [], {"front": 1, "left": stubborn}
+
+    def bring(h, *a):
+        did.append(getattr(h, "value", h))
+        if state["left"]:
+            state["left"] -= 1
+            return 0
+        state["front"] = 7
+        return 1
+
+    joins = []
+    user32 = SimpleNamespace(GetForegroundWindow=lambda: state["front"], SetForegroundWindow=bring, SwitchToThisWindow=bring, BringWindowToTop=lambda h: 1,
+                             GetWindowThreadProcessId=lambda h, p: 55, AttachThreadInput=lambda a, b, on: joins.append(on) or 1)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32, kernel32=SimpleNamespace(GetCurrentThreadId=lambda: 44)), raising=False)
+    assert live._bring(7) and did == [7] * (stubborn + 1) and joins == ([True, False] if stubborn else [])
 
 
 def test_the_window_below_the_bar_is_the_first_one_a_user_works_in(monkeypatch):

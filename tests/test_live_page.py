@@ -39,6 +39,15 @@ def test_the_step_is_the_line_and_the_answer_leaves_by_itself(tmp_path):
     assert got == {"working": ["Opening Mail", None, False, True], "done": ["Done", "Mail is open."], "still": "Mail is open.", "later": ["", None]}
 
 
+def test_a_short_answer_that_stands_beside_the_pointer_too_leaves_the_bar_sooner(tmp_path):
+    got = page(tmp_path, "state.beside = 160; await wait(3100);" + JOB + """
+      finish("Mail is open."); await wait(5200); const short = card();
+      send({ type: "user" }); finish("A long one. ".repeat(20)); await wait(5200); const long = card();
+      send({ type: "user" }); send({ type: "info", level: "err", text: "it broke" }); await wait(5200);
+      out([short, long !== null, card()]);""")
+    assert got == [None, True, "it broke"]
+
+
 def test_the_answer_waits_while_it_is_pointed_at(tmp_path):
     assert page(tmp_path, JOB + """finish("Mail is open."); $.card.matches = () => true; await wait(60000);
       const kept = card(); $.card.matches = () => false; await wait(4000); out([kept, card()]);""") == ["Mail is open.", None]

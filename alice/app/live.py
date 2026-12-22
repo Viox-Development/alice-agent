@@ -132,6 +132,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
+        "beside": _beside(cfg),  # characters of an answer that stand beside ALICE's own pointer too; 0 = it says nothing
         "pending": _pending(chat),  # questions that wait: a bar opened after they were asked shows them too
     }
 
@@ -250,6 +251,15 @@ def keep_focus(cfg: Any) -> bool:
     data = getattr(cfg, "data", None) or {}
     value = (data.get("live", {}) or {}).get("keep_focus", False)
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _beside(cfg: Any) -> int:
+    from alice.hud.companion import SUM, Companion
+
+    try:
+        return SUM if Companion.on(cfg) else 0
+    except Exception:  # noqa: BLE001 - no pointer here: the bar is the only place
+        return 0
 
 
 def _pending(chat: Any) -> list[dict[str, Any]]:
@@ -726,18 +736,17 @@ class WindowApi:
         if front and front != own:
             return True  # they are in it already
         target = _window_under(own) or self.previous
-        if target:
-            self.previous = target
-        return bool(target and user32.SetForegroundWindow(target))
+        if not target:
+            return False
+        self.previous = target
+        return _bring(target)
 
     def focus(self) -> bool:
         """The shortcut was pressed with the bar open: the keyboard comes to it."""
         if self._window is None or sys.platform != "win32":
             return False
         try:
-            import ctypes
-
-            return bool(ctypes.windll.user32.SetForegroundWindow(int(self._window.native.Handle.ToInt64())))  # type: ignore[attr-defined]
+            return _bring(int(self._window.native.Handle.ToInt64()))
         except Exception:  # noqa: BLE001 - a click does it
             return False
 
@@ -774,6 +783,29 @@ def ctypes_dpi_scale(hwnd: int) -> float:
         return ctypes.windll.user32.GetDpiForWindow(hwnd) / 96.0  # type: ignore[attr-defined]
     except Exception:  # noqa: BLE001
         return 1.0
+
+
+def _bring(hwnd: int) -> bool:
+    """Windows: this window to the front, with the keyboard. Windows refuses a plain request at times, as when a key is held
+    or a menu was open; asked for by the thread that has the keyboard now, it does it."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    if user32.SetForegroundWindow(wintypes.HWND(hwnd)) and int(user32.GetForegroundWindow() or 0) == hwnd:
+        return True
+    front = user32.GetWindowThreadProcessId(wintypes.HWND(int(user32.GetForegroundWindow() or 0)), None)
+    me = ctypes.windll.kernel32.GetCurrentThreadId()  # type: ignore[attr-defined]
+    joined = bool(front and front != me and user32.AttachThreadInput(me, front, True))
+    try:
+        user32.BringWindowToTop(wintypes.HWND(hwnd))
+        user32.SetForegroundWindow(wintypes.HWND(hwnd))
+        if int(user32.GetForegroundWindow() or 0) != hwnd:
+            user32.SwitchToThisWindow(wintypes.HWND(hwnd), True)  # as Alt+Tab does
+    finally:
+        if joined:
+            user32.AttachThreadInput(me, front, False)
+    return int(user32.GetForegroundWindow() or 0) == hwnd
 
 
 def _window_under(hwnd: int) -> int:
