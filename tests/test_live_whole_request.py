@@ -91,12 +91,25 @@ def test_a_no_on_top_of_steps_that_worked_is_looked_at_once_more(app, monkeypatc
     assert said == [again] and sum("your steps worked" in s for s in sent) == 1 and not any("olmadı" in t for t in shown)
 
 
-@pytest.mark.parametrize("text, yes", [("Yapamadım, olmadı.", True), ("Açamıyorum, düğme kapalı.", True), ("I couldn't save it.", True), ("It didn't work.", True),
-                                       ("Tam anlayamadım, hangisi?", False), ("Seni duyamadım.", False), ("Öyle bir düğme bulamadım.", False), ("Kaydettim.", False), ("Bastım ama olmadı: yer kalmadı.", False),
-                                       ("Dosyayı kaydedemedim, çünkü diskte yer yok.", False),
-                                       ("Seçtim, artık mavi.", False)])
-def test_what_says_that_it_did_not_work(text, yes):
-    assert deeds.says_it_did_not(text) is yes
+@pytest.mark.parametrize("text, no, reason", [
+    ("Yapamadım, olmadı.", True, False), ("Silinmedi.", True, False), ("Denedim ama olmuyor.", True, False), ("I wasn't able to mute it.", True, False),
+    ("No luck with that one.", True, False), ("Bastım ama olmadı: yer kalmadı.", True, True), ("Kaydedemedim, dosya başka bir programda açık.", True, True),
+    ("I can't delete it because the folder is still open in another program.", True, True), ("Kaydettim.", False, False), ("Sütun gitti.", False, False)])
+def test_a_no_and_a_no_with_a_reason(text, no, reason):
+    assert deeds.says_no(text) is no and deeds.with_a_reason(text) is reason
+
+
+@pytest.mark.parametrize("last", ["Gitti bile, form temiz.", "All sorted.", "Mavi artık seçili.", "Buyur."])
+def test_how_it_says_that_it_is_done_does_not_matter(app, monkeypatch, last):
+    """Of 65 such sentences that nobody had seen before, a list of verbs knew 26."""
+    ran, said, _sent, shown = run(app, monkeypatch, "Mavi'yi seç ve formu gönder", {
+        "says": [last, "Gönderildi."], "back": [calls("reflex", cid="c2", goal='"Gönder" düğmesine tıkla', at=[300, 300])]})
+    assert len(ran) == 2 and said == ["Gönderildi."] and not any(last in t for t in shown)
+
+
+def test_a_question_to_the_user_is_let_through(app, monkeypatch):
+    _ran, said, sent, _shown = run(app, monkeypatch, "Mavi'yi seç ve formu gönder", {"says": ["Hangi forma göndereyim?"], "back": []})
+    assert said == ["Hangi forma göndereyim?"] and not any("part by part" in s for s in sent)
 
 
 def test_what_it_says_is_left_is_for_the_session_and_not_for_the_tool(app, monkeypatch):

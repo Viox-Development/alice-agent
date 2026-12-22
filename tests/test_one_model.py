@@ -1167,7 +1167,7 @@ def test_one_session_serves_one_press_of_the_key_after_another(app, monkeypatch)
 
     def on(m, w):
         if "activityEnd" in m.get("realtimeInput", {}):
-            w.say(heard(f"{len(opened)} numarayı aç"), calls("reflex", cid=f"c{len(w.sent)}", goal="x", target="desktop"))
+            w.say(heard(f"{len(opened)} numarayı aç"), calls("reflex", cid=f"c{len(w.sent)}", goal=f"{len(opened)} numarayı aç", target="desktop"))
         elif "toolResponse" in m:
             w.say(says("Oldu."))
 

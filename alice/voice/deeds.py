@@ -9,9 +9,10 @@ user saw. These rules are read from the words at once:
   before the user sees it (`nothing_done`); if it does no better, the user is told the truth (`honest`).
 - `failed`: a step's result says that it didn't work. "Yaptım" on top of that goes back once as well.
 - `loose_ends`: every step worked, but was that all they asked for? "Yaptım" after the first of three steps was the lie that
-  the rules above let through. What the steps were about is held against the words of the request, and what no step has
+  the rules above let through. How it is said doesn't matter ("B sütunu gitti", "Skipped"): the turn
+  ends there, so it is looked at. What the steps were about is held against the words of the request, and what no step has
   touched goes back once to be looked for on the screen (`look_over`). It costs nothing where the steps cover the request.
-- `says_it_did_not`: "yapamadım" on top of steps that worked goes back once as well (`look_again`): it was often there.
+- `says_no`: "yapamadım" on top of steps that worked goes back once as well (`look_again`): it was often there.
 - `until_stop`: "ben dur diyene kadar devam et". The turn doesn't end on a sentence then (alice/agent.py).
 """
 
@@ -23,16 +24,19 @@ from alice.modes.interject import _QUESTION, _words
 
 # Turkish: the first person of the past and of the present, "-ildi", and "-ecek". Many of these say nothing of an action.
 _DID = re.compile(r"\b\w{1,}?[dt][ıiuü]m\b|\b(oldu|tamamland[ıi]|bitti|[çc]izildi|a[çc][ıi]ld[ıi]|se[çc]ildi|kapand[ıi]|ba[şs]lad[ıi]|"
-                  r"t[ıi]kland[ıi]|kaydedildi|g[öo]nderildi|yaz[ıi]ld[ıi]|haz[ıi]r)\b", re.I)
+                  r"t[ıi]kland[ıi]|kaydedildi|g[öo]nderildi|yaz[ıi]ld[ıi]|haz[ıi]r|tamamd[ıi]r|\w{2,}([ıiuü]l|[ıiuüae]n)d[ıiuü])\b", re.I)
 _DOES = re.compile(r"\b\w{1,}?[ıiuü]yorum\b|\b\w{2,}(aca[ğg][ıi]m|ece[ğg]im|[ıi]cam|[iı]cem|uca[mğ]\w*)\b", re.I)
 _NO_DEED = re.compile(
-    r"^(anla\w*|g[öo]r\w*|duy\w*|bil\w*|bekl\w*|dinl\w*|d[üu][şs][üu]n\w*|iste\w*|san\w*|sev\w*|be[ğg]en\w*|umu\w*|hat[ıi]rl\w*|fark\w*|"
-    r"tan[ıi]\w*|inan\w*|merak\w*|[öo]zle\w*|[öo][ğg]ren\w*|di(yor|ye)\w*|dedi\w*|s[öo]yl\w*|konu[şs]\w*|kal\w*|yard[ıi]m|ad[ıi]m|kad[ıi]m|bur\w*|"
+    r"^((anla|g[öo]r|duy|bil|bekle|dinle|d[üu][şs][üu]n|iste|san|sev|be[ğg]en|um|hat[ıi]rla|fark et|tan[ıi]|inan|merak et|[öo]zle|[öo][ğg]ren|de|s[öo]yle|"
+    r"konu[şs]|kal|bul)([dt][ıiuü]m|[ıiuü]?yorum|[a-zçğıöşü]?[ıiuü]yorum)|di(yor|ye)\w*|dedi\w*|yard[ıi]m|ad[ıi]m|kad[ıi]m|bur\w*|"
     r"et(tim|iyorum)|ediyorum|ol(du|uyor)\w*|"  # "teşekkür ederim", "rica ediyorum": with a noun that says what (below)
     r"\w*(m[ıiuü]yorum|mad[ıi]m|medim|emem|amam|amayaca\w*|emeyece\w*|mayaca\w*|meyece\w*))$", re.I)
 _WITH_NOUN = re.compile(r"\b(devam|kay[ıi]t|tercih|hareket|kontrol|iptal|test|not|teslim|y[üu]kle\w*) (ettim|ediyorum|edece[ğg]im)\b", re.I)
 _EN = re.compile(r"\b(i'?ve|i have|i|it'?s|it is|now|just)\s+(\w+\s)?(\w+ed|did|done|drew|drawn|chose|chosen|wrote|written|made|put|set|opened|opening|"
                  r"clicking|pressing|playing|drawing|selecting|typing|closing|starting|going to)\b|\bdone\b|^(ok(ay)?[,.]? )?(opening|clicking|pressing|playing|drawing|selecting|typing|closing|starting)\b|\bi'?ll\s+(?!be\b)\w+|\blet me\b", re.I)
+# "Renamed it", "Your camera's off now", "It's playing": how English says it without "I"
+_EN_STATE = re.compile(r"^(all )?(\w{3,}ed|sent|got|set|put|made|done|there you go)\b|\b(is|are|it'?s|\w+'s|you'?re|they'?re|all) (now |all |back )?"
+                       r"(\w{3,}(ed|ing)|on|off|open|up|gone|in|out|set|ready)\b", re.I)
 _NO_DEED_EN = re.compile(r"\bi (liked|loved|wanted|needed|noticed|heard|understood|guessed|assumed|believed|hoped)\b", re.I)
 
 # What the user asks for when they ask for something to be done
@@ -73,34 +77,43 @@ def says_it_acts(text: str, asked: str = "") -> bool:
     """"Tıkladım", "Hemen açıyorum", "Done": does this answer tell of something being done on the computer? `asked`: the user's
     words. "Beğendim" is an opinion, unless they said "videoyu beğen"."""
     text = " ".join((text or "").split())
-    if not text or text.endswith("?"):
+    if text.endswith("?"):  # "Açtım, böyle nasıl?" still says that it did
+        text = re.split(r"[.,;!]", text[:-1])
+        text = ", ".join(text[:-1]).strip()
+    if not text:
         return False
     if asked and _LIKE.search(text) and _LIKE.search(asked) and order(asked):
         return True
-    if _WITH_NOUN.search(text) or (_EN.search(text) and not _NO_DEED_EN.search(text)):
+    if _WITH_NOUN.search(text) or _EN_STATE.search(text) and not _NO.search(text) or (_EN.search(text) and not _NO_DEED_EN.search(text)):
         return True
     return any(not _NO_DEED.match(m.group(0)) for rx in (_DID, _DOES) for m in rx.finditer(text))
 
 
-# "Açamadım", "olmadı", "I couldn't": not "anlamadım" or "bulamıyorum, hangisi?", which tell of no deed
-_DID_NOT = re.compile(r"\b\w{2,}[ae]m[ae]d[ıi]m\b|\b\w{2,}[ae]m[ıi]yorum\b|\b(ol|[çc]al[ıi][şs]|a[çc][ıi]l|kaydedil|de[ğg]i[şs])m[ae]d[ıi]\b|\bba[şs]ar[ıi]s[ıi]z\b|"
-                      r"\bi (could ?n'?t|could not|was(n'?t| not) able|failed)\b|\b(did ?n'?t|did not) (work|open|change|save)\b", re.I)
-_NOT_ABOUT_IT = re.compile(r"\b(anla|duy|g[öo]r|bil|bul|oku|hat[ıi]rla|emin ol|understand|hear|see|find|read)\w*[ae]m[ae]d[ıi]m\b|"
-                           r"\b(anla|duy|g[öo]r|bul|oku|hat[ıi]rla)\w*[ae]m[ıi]yorum\b|\bi (could ?n'?t|could not) (understand|hear|see|find|read)\b", re.I)
+# Any "no" at all. What it is about nobody has to know here: it only decides whether the model looks once more.
+_NO = re.compile(r"\b\w+m[ae](d[ıi]|m[ıi][şs])\w*\b|\b\w+m[ıiuü]yor\w*\b|\b(yok|de[ğg]il|c[ıi]k|hay[ıi]r|olmaz|maa?lesef|imk[âa]ns[ıi]z|\w+s[ıi]z)\b|"
+                 r"\b\w+n['’]t\b|\b(cannot|not|no|nope|unable|fail\w*|unfortunately)\b", re.I)
+_NO_EN = re.compile(r"n['’]t\b|\b(cannot|not|no|nope|unable|fail\w*|unfortunately)\b", re.I)
+_WHY = re.compile(r":|\b([çc][üu]nk[üu]|y[üu]z[üu]nden|because|since)\b", re.I)
 
 
-def says_it_did_not(text: str) -> bool:
-    """Does this answer say that what was asked for did not work, and nothing more? One that says what is in the way
-    ("olmadı: bağlantı kurulamadı") has looked, and is taken at its word."""
-    text = " ".join((text or "").split())
-    if len(text.split()) > 6 or ":" in text or re.search(r"\b([çc][üu]nk[üu]|because|since)\b", text, re.I):
-        return False
-    return bool(_DID_NOT.search(text)) and not text.endswith("?") and not _NOT_ABOUT_IT.search(text)
+def says_no(text: str) -> bool:
+    """Does this answer say no, in whatever words?"""
+    return bool(_NO.search(" ".join((text or "").split())))
+
+
+def with_a_reason(text: str) -> bool:
+    """A "no" that says what is in the way ("kaydedemedim, dosya başka bir programda açık") has looked, and is taken at its word.
+    "Yapamadım, olmadı" hasn't."""
+    few = 8 if _NO_EN.search(text) else 4  # English takes more words for the same: "I wasn't able to mute it"
+    return says_no(text) and (len(text.split()) > few or bool(_WHY.search(text)))
+
+
+_ASKS = re.compile(r"\b(ne|neyi|neden|niye|ni[çc]in|nas[ıi]l|nere\w*|nerde\w*|kim\w*|hangi\w*|ka[çc]|sence|what|who|why|how|where|which|when|should i)\b", re.I)
 
 
 def question(words: str) -> bool:
     said = _words(words)
-    return (words or "").rstrip().endswith("?") and not _ORDER.search(said) or bool(_QUESTION.search(said)) and not _ORDER.search(said)
+    return bool((words or "").rstrip().endswith("?") or _QUESTION.search(said) or _ASKS.search(said)) and not _ORDER.search(said)
 
 
 def order(words: str) -> bool:
@@ -117,6 +130,14 @@ def failed(result: str) -> bool:
 ON_SCREEN = ("reflex", "hands", "sketch", "ui_act")  # steps on what is on the screen; the other tools do a whole thing by themselves
 
 
+# Words of a request that name no part of it
+_ASIDE = frozenset("ve veya sonra once ondan ardindan ayrica gibi diye icin ile artik daha geri butun tum hepsi hepsini kanka abi reis pls lutfen gitsin "
+                   "and or then also too this that these those all some any anything just from into onto out off back please got get let have need want "
+                   "your some little bit there here".split())
+_AND = re.compile(r"\b(ve|sonra|ard[ıi]ndan|bir de|and|then|also)\b", re.I)
+_WHERE = re.compile(r"\w{3,}(d[ae]|t[ae])n?$")  # "Paint'te", "takvimden": where to do it, and the step was made there
+
+
 def loose_ends(asked: str, steps: list[tuple[str, str, str]], left: str = "") -> str:
     """What of the request no step of the turn was about, "" when the steps cover it. `steps`: the tool of each, the words it was
     given, and the first line of what came of it. `left`: what the model itself said was still to come after its last step."""
@@ -128,13 +149,19 @@ def loose_ends(asked: str, steps: list[tuple[str, str, str]], left: str = "") ->
     if not steps:
         return ""
     touched = {t for step in steps for t in tokens(" ".join(step))}
+    named = {t for m in re.finditer(r"(?<=[\w,] )[A-ZÇĞİÖŞÜ][\w']*|[\"“][^\"”]+[\"”]|\b\d[\d.,:]*\b", asked) for t in tokens(m.group(0))}
     wanted = [w for w in dict.fromkeys([*meant_words(asked), *(t for t in tokens(asked) if t.isdigit())])
-              if not _ORDER.fullmatch(w) and not any(rx.match(w) for _kind, rx in _KINDS)]
+              if w in named or not (_ORDER.fullmatch(w) or w in _ASIDE or _WHERE.match(w) or any(rx.match(w) for _kind, rx in _KINDS))]
     open_ = [w for w in wanted if not any(same_word(w, t) or same_word(t, w) for t in touched)]
-    if open_ and any(name in ON_SCREEN for name, _given, _came in steps):
-        return ", ".join(open_[:8])
-    verbs = {v for m in _ORDER.finditer(_words(asked)) for v in tokens(m.group(1))} - touched  # ("Kaydet'e bas": one of them is a name)
-    return _short(asked, 200) if len(verbs) > len(steps) else ""
+    orders = [m.group(1) for m in _ORDER.finditer(_words(asked)) if not set(tokens(m.group(1))) & touched]  # ("Kaydet'e bas": one is a name)
+    rest = ", ".join(open_[:8]) or _short(asked, 200)
+    if len(orders) > len(steps) or len(steps) == 1 and open_ and _AND.search(_words(asked)):
+        return rest
+    if not any(name in ON_SCREEN for name, _given, _came in steps):
+        return ""
+    # One step for a plain request: a single word left over is most often the user's word for what the screen calls something else
+    # ("tweeti beğen", "Like"). After several steps the job is over anyway, and one more look costs less than a false "done".
+    return rest if len(open_) > 1 or open_ and (len(steps) > 1 or open_[0] in named) else ""
 
 
 def look_over(said: str, asked: str, left: str) -> str:

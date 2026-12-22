@@ -810,17 +810,20 @@ class BarSession(ScreenSession):
     LOOKS = 2  # times a turn's "done" goes back: once it was wrong it may be wrong again, but the user waits for each
 
     def _half_done(self, step: Step) -> str:
-        """"Yaptım", and every step worked, but none was about a part of what they asked for; or "yapamadım", and every step
-        worked: what the model is told."""
+        """Every step worked, and it ends the job with a sentence, in whatever words: but no step was about a part of what they
+        asked for, or it says that it didn't work. What the model is told; "" when its word can stand."""
         if (step.calls or self._calls or self._cut or step.heard or not (self.in_turn and self._acted) or self._looked_over >= self.LOOKS
                 or str(getattr(self.agent, "lasting", "") or "") or deeds.question(self._wanted)):
             return ""
-        if deeds.says_it_did_not(step.text):
-            return deeds.look_again(step.text.strip(), self._wanted, self._last) if self._steps_made and not deeds.failed(self._last) else ""
-        if not deeds.says_it_acts(step.text, self._wanted):
+        text = step.text.strip()
+        if not text or not self._steps_made or deeds.failed(self._last) or deeds.with_a_reason(text):
             return ""
+        if text.endswith("?") and not deeds.says_it_acts(text, self._wanted):
+            return ""  # it asks them something
+        if deeds.says_no(text):
+            return deeds.look_again(text, self._wanted, self._last)
         left = deeds.loose_ends(self._wanted, self._steps_made, self._left_over)
-        return deeds.look_over(step.text.strip(), self._wanted, left) if left else ""
+        return deeds.look_over(text, self._wanted, left) if left else ""
 
     def _over_soon(self, step: Step) -> None:
         """It has its last result and says nothing: the job is over ("then the step, no words"), not 20 s later. An empty answer
