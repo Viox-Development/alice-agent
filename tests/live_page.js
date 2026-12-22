@@ -73,12 +73,12 @@ const ctx = {
     if (down) throw new TypeError("Failed to fetch");
     const body = o.body ? JSON.parse(o.body) : null;
     if (body) posts.push([p, body]);
-    return { json: async () => (p.startsWith("/api/live/state") ? { ...state } : reply(p, body)) };
+    return { status: 200, json: async () => (p.startsWith("/api/live/state") ? { ...state } : reply(p, body)) };
   },
 };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
-for (const f of ["window-api.js", "live.js"]) vm.runInContext(fs.readFileSync(path.join(STATIC, f), "utf8"), ctx);
+for (const f of ["window-api.js", "attach.js", "live.js"]) vm.runInContext(fs.readFileSync(path.join(STATIC, f), "utf8"), ctx);
 const L = win.LIVE.live, send = (ev) => win.LIVE.handlers[ev.type](ev);
 const key = (t, k) => doc.fire(t, k);
 const line = () => ($.status.hidden ? "" : $.status.textContent);

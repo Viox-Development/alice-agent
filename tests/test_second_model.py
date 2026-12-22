@@ -9,7 +9,7 @@ import pytest
 
 from alice.config import ProviderConfig, default_config_dict
 from alice.providers.openai_compat import ChatResult, ProviderError, StreamCancelled, normalize_message
-from alice.providers.race import may_hedge
+from alice.providers.race import Lane, may_hedge
 from alice.providers.router import AllProvidersFailed, Router
 from tests.conftest import make_config
 
@@ -18,21 +18,24 @@ FREE = ("groq", "nvidia", "cerebras")
 
 class Model:
     """A streaming provider: silent for `wait` seconds, then `says`; it ends early when it is cancelled. `beside`: its
-    silence only starts to count once that other model was asked, however late a busy machine starts its thread (#1668)."""
+    silence only starts to count once that other model was asked, however late a busy machine starts its thread (#1668).
+    `until`: it stays silent until this is so, where a number of seconds would only be a guess at when it is (#1734)."""
 
-    def __init__(self, name, wait=0.0, says="", error=None, call=None, gap=0.0, beside=None):
+    def __init__(self, name, wait=0.0, says="", error=None, call=None, gap=0.0, beside=None, until=None):
         self.name, self.wait, self.says, self.error, self.call, self.gap = name, wait, says or name, error, call, gap
         self.asked = 0
         self.cancelled = threading.Event()
         self.beside, self.was_asked = beside, threading.Event()
+        self.until = until
 
     def chat_stream(self, model, messages, on_delta, cancel=None, on_call=None, **kw):
         self.asked += 1
         self.was_asked.set()
         if self.beside is not None:
             assert self.beside.was_asked.wait(10), "the other model was never asked"
-        end = time.monotonic() + self.wait
-        while time.monotonic() < end:
+        end, last = time.monotonic() + self.wait, time.monotonic() + 10
+        while time.monotonic() < end or self.until is not None and not self.until():
+            assert self.until is None or time.monotonic() < last, "what it waits for never came"
             if cancel():
                 self.cancelled.set()
                 raise StreamCancelled()
@@ -82,6 +85,15 @@ def _ask(r, role="fast", sink=None):
     return r.chat(role, [{"role": "user", "content": "a question of some length"}], stream=sink), sink
 
 
+def _once_lost(cancel):
+    """Wait until the other model has the turn. Seconds don't tell: a busy machine may start the other one late, and then
+    this one is the first to answer and rightly wins (#1734)."""
+    end = time.monotonic() + 10
+    while not cancel():
+        assert time.monotonic() < end, "the other model never answered"
+        time.sleep(0.005)
+
+
 def _settled(*models):
     for m in models:
         assert m.cancelled.wait(3)
@@ -128,7 +140,7 @@ def test_a_tool_call_of_the_loser_never_runs():
     class Deaf(Model):
         def chat_stream(self, model, messages, on_delta, cancel=None, on_call=None, **kw):
             self.asked += 1
-            time.sleep(0.2)  # it doesn't look at the cancel, and calls its tool afterwards
+            _once_lost(cancel)  # it doesn't stop for that, and calls its tool afterwards
             on_call({"id": "late"})
             on_delta("late")
             self.cancelled.set()
@@ -145,8 +157,8 @@ def test_a_tool_call_of_the_loser_never_runs():
 
 def test_a_loser_that_fails_later_is_not_blamed():
     class Late(Model):
-        def chat_stream(self, *a, **kw):
-            time.sleep(0.2)
+        def chat_stream(self, *a, cancel=None, **kw):
+            _once_lost(cancel)
             self.cancelled.set()
             raise ProviderError("network", "the model hasn't given its first answer for 8 s")
 
@@ -205,15 +217,23 @@ def test_a_call_without_a_stream_is_never_doubled():
 
 def test_the_second_failing_leaves_the_first_to_answer():
     b = Model("nvidia", error=ProviderError("server", "500"))
-    a = Model("groq", wait=0.3, beside=b)
+    a = Model("groq", until=lambda: r.usage.today().get("nvidia:m", {}).get("errors"))  # after the second has failed
     r = _router("fast", a, b)
     assert _ask(r)[0].text == "groq" and b.asked == 1
     assert r.usage.today()["nvidia:m"]["errors"] == 1  # a real failure still counts as one
 
 
-def test_both_failing_is_a_failed_turn_and_no_model_is_asked_twice():
-    no = ProviderError("server", "500")
-    b = Model("nvidia", wait=0.2, error=no)
+def test_both_failing_is_a_failed_turn_and_no_model_is_asked_twice(monkeypatch):
+    no, refused, trying = ProviderError("server", "500"), threading.Event(), Lane.trying
+
+    def told(lane, ref):
+        free = trying(lane, ref)
+        if not free:
+            refused.set()
+        return free
+
+    monkeypatch.setattr(Lane, "trying", told)
+    b = Model("nvidia", until=refused.is_set, error=no)  # it still works when the first one's chain comes to it
     a = Model("groq", wait=0.02, error=no, beside=b)
     r = _router("fast", a, b)
     r.max_wait = 0  # no second round
@@ -236,7 +256,12 @@ def test_a_first_model_that_breaks_off_mid_answer_goes_on_down_the_chain():
 def test_stop_ends_both_at_once():
     a, b = Model("groq", wait=5), Model("nvidia", wait=5)
     r, sink = _router("fast", a, b), Sink()
-    threading.Timer(0.2, lambda: setattr(sink, "stop", True)).start()
+
+    def stop():
+        assert b.was_asked.wait(10)
+        sink.stop = True
+
+    threading.Thread(target=stop, daemon=True).start()
     began = time.monotonic()
     with pytest.raises(StreamCancelled):
         _ask(r, sink=sink)

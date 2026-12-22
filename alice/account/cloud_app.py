@@ -16,9 +16,12 @@ account can't reach another account's core. The answers have the shapes of the P
   GET  events[?sid=]                 text/event-stream: "data: {json}" frames (a "status" frame first), ": ping"
   POST new      {detached?}          {ok, sid, ...state}
   POST resume   {id, detached?}      {ok, sid, history, ...state}
-  POST send     {sid, text, client_message_id, images?: [base64 picture], files?: []}
+  POST send     {sid, text, client_message_id, images?: [base64 picture], files?: [{id, name}]}
                                      {ok, sid, client_message_id, duplicate}; pictures: at most MAX_IMAGES PNG, JPEG,
-                                     WebP or GIF of MAX_IMAGE bytes each (#1514); files are refused for now
+                                     WebP or GIF of MAX_IMAGE bytes each (#1514); files: ids of finished uploads (#1725)
+  POST upload   {name, size, data} then {id, offset, data}, or {id, cancel: true}
+                                     {ok, id, got, done}; a file of any kind in pieces of at most MAX_PIECE bytes
+                                     (base64), as the PC's /api/upload (alice/app/attachments.py)
   POST stop     {sid?}               {ok}
 
 Errors are {"ok": false, "error": "<words for the user>", "code": "<machine code>"} with 400 (bad request), 401/403
@@ -49,6 +52,7 @@ GET_OPS: dict[str, set[str]] = {"hello": set(), "sessions": set(), "state": {"si
                                 "events": {"sid"}}
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
                                  "send": {"sid", "text", "client_message_id", "images", "files"},
+                                 "upload": {"id", "name", "size", "offset", "data", "cancel"},
                                  "session/delete": {"id"}}
 # Chat ids are alice.session.new_session_id()'s: 20261217-170000-k3f9 (older ones end in -2, -3 or nothing).
 SID_RX = re.compile(r"[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,8})?")
@@ -57,6 +61,10 @@ MAX_TEXT = 32 * 1024
 MAX_IMAGES = 4  # pictures with one message (#1514)
 MAX_IMAGE = 700 * 1024  # bytes of one picture, decoded: the phone scales them down for the cloud
 MAX_SEND_BODY = MAX_BODY + MAX_IMAGES * (MAX_IMAGE * 4 // 3 + 64)  # a send with pictures as base64 data URLs
+MAX_FILES = 20  # files with one message (#1725)
+MAX_PIECE = 700_000  # bytes of one piece of a file, decoded
+MAX_UPLOAD_BODY = MAX_PIECE * 4 // 3 + 4096
+FILE_RX = re.compile(r"[0-9a-f]{16}")
 MAX_REQUEST = MAX_SEND_BODY + 64 * 1024  # one command line to the core
 B64_RX = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 MAX_FRAME = 16 * 1024 * 1024  # one answer line from the core (a long chat's history)
@@ -121,6 +129,8 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
         data = _body(op, body)
     else:
         return None
+    if op == "upload":
+        return {"op": op, "sid": "", "upload": check_piece(data)}
     sid = data.get("id" if op in ("resume", "session/delete") else "sid", "")
     if not isinstance(sid, str) or (sid and not SID_RX.fullmatch(sid)):
         raise BadRequest("Bad chat id.")
@@ -131,7 +141,7 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
         args["brief"] = data.get("brief") == "1"
     if op == "send":
         text, mid = data.get("text"), data.get("client_message_id")
-        if not isinstance(text, str) or not (text.strip() or data.get("images")):
+        if not isinstance(text, str) or not (text.strip() or data.get("images") or data.get("files")):
             raise BadRequest("The message is empty.")
         try:
             size = len(text.encode("utf-8"))
@@ -139,18 +149,52 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
             raise BadRequest("The message isn't valid text.") from None
         if size > MAX_TEXT:
             raise BadRequest("The message is too long.")
-        if data.get("files", []) != []:  # never drop an attachment silently
-            raise BadRequest("Cloud chats take text and pictures; files can't be sent to the cloud yet.")
+        files = check_files(data.get("files", []))
         images = check_images(data.get("images", []))
-        if not text.strip() and images:
+        if not text.strip() and images and not files:
             text = "Look at this image."
         try:
             if not isinstance(mid, str) or str(uuid.UUID(mid)) != mid.lower():
                 raise ValueError
         except ValueError:
             raise BadRequest("client_message_id must be a UUID (the same one when a send is retried).") from None
-        args.update(text=text, client_message_id=mid.lower(), images=images)
+        args.update(text=text, client_message_id=mid.lower(), images=images, files=files)
     return args
+
+
+def check_files(files: Any) -> list[dict[str, str]]:
+    """The files of a send: finished uploads by their id, with the name the page showed."""
+    if not isinstance(files, list):
+        raise BadRequest("files is a list of uploaded files.")
+    if len(files) > MAX_FILES:
+        raise BadRequest(f"At most {MAX_FILES} files with one message.")
+    out = []
+    for f in files:
+        if not isinstance(f, dict) or f.keys() - {"id", "name"} or not isinstance(f.get("id"), str) \
+                or not FILE_RX.fullmatch(f["id"]) or not isinstance(f.get("name", ""), str) or len(f.get("name", "")) > 1024:
+            raise BadRequest("A file is {id, name}, with the id its upload gave.")
+        out.append({"id": f["id"], "name": f.get("name", "")})
+    return out
+
+
+def check_piece(data: dict[str, Any]) -> dict[str, Any]:
+    """One request of an upload; what it does with it is the core's (alice/app/attachments.py)."""
+    fid, piece = data.get("id"), data.get("data", "")
+    if fid is not None and (not isinstance(fid, str) or not FILE_RX.fullmatch(fid)):
+        raise BadRequest("Bad file id.")
+    if "cancel" in data:
+        if data["cancel"] is not True or fid is None:
+            raise BadRequest("cancel takes the id of a file.")
+        return {"id": fid, "cancel": True}
+    if not isinstance(piece, str) or (piece and not B64_RX.fullmatch(piece)) or len(piece) * 3 // 4 > MAX_PIECE + 2:
+        raise BadRequest(f"data is at most {MAX_PIECE} bytes as base64.")
+    if fid is not None:
+        if type(data.get("offset")) is not int:
+            raise BadRequest("offset is the number of bytes already sent.")
+        return {"id": fid, "offset": data["offset"], "data": piece}
+    if not isinstance(data.get("name"), str) or len(data["name"]) > 1024 or type(data.get("size")) is not int:
+        raise BadRequest("An upload starts with the file's name and size.")
+    return {"name": data["name"], "size": data["size"], "data": piece}
 
 
 def check_images(images: Any) -> list[str]:
@@ -262,7 +306,8 @@ def _connect_waking(home: Path) -> tuple[socket.socket, str]:
 def dispatch(root: Path | None, account: str, method: str, path: str, body: bytes,
              live: Callable[[], bool]) -> Response:
     """One signed, approved request of `account` (alice/account/api.py checked the device) to that account's core."""
-    if len(body) > (MAX_SEND_BODY if path.split("?", 1)[0] == PREFIX + "send" else MAX_BODY):
+    op = path.split("?", 1)[0].removeprefix(PREFIX)
+    if len(body) > {"send": MAX_SEND_BODY, "upload": MAX_UPLOAD_BODY}.get(op, MAX_BODY):
         return error(413, "The request is too large.", "too_large")
     try:
         args = command(method, path, body)

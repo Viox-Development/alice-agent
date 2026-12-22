@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
+import sys
 import time
 from types import SimpleNamespace
 
@@ -126,8 +128,8 @@ def test_only_the_cloud_vocabulary_goes_through(desktop):
     assert bad.status_code == 400 and bad.json()["code"] == "bad_request"
     assert page.post("/api/cloud/send", json={"sid": "x/../y", "text": "a"}).status_code == 400
     # a field the op doesn't take never reaches the server
-    assert cloud_chats.request_body("send", {"sid": SID, "text": "a", "files": [{"name": "x"}], "account": "b"}) == {
-        "sid": SID, "text": "a"}
+    assert cloud_chats.request_body("send", {"sid": SID, "text": "a", "files": [], "account": "b"}) == {
+        "sid": SID, "text": "a", "files": []}
     assert cloud_chats.request_path("history", {"sid": SID, "brief": "1", "t": "key", "x": "y"}) == \
         f"history?brief=1&sid={SID}"
     assert cloud_chats.request_path("history", {"brief": "yes"}) == "history"
@@ -177,3 +179,51 @@ def test_a_core_that_isnt_running_is_a_clear_answer(app, tmp_path):  # noqa: F81
     assert status == 503 and answer["code"] == "core_down"
     status, body, lines = cloud_chats.events(pc, {"sid": SID})
     assert status == 503 and body["code"] == "core_down" and lines is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_page_sends_a_cloud_chats_files_to_the_cloud(desktop, monkeypatch):
+    """#1725: attached in a cloud chat, and one attached in a PC chat that goes to the cloud after all."""
+    from alice.app import attachments
+    from tests.test_attach_any_file import _node
+
+    cloud_ids = []
+    real = attachments.upload
+
+    def upload(d):  # both servers run in this process: the cloud's core calls it from cloud_chat.py
+        got = real(d)
+        if sys._getframe(1).f_code.co_filename.endswith("cloud_chat.py") and not d.get("cancel"):
+            cloud_ids.append(got["id"])
+        return got
+
+    monkeypatch.setattr(attachments, "upload", upload)
+    out = _node(f"""
+      globalThis.TOKEN = {json.dumps(desktop.state.token)}; const real = fetch; let cloud = false;
+      globalThis.isCloud = () => cloud;
+      globalThis.fetch = (p, o) => real({json.dumps(str(desktop.page.base_url).rstrip("/"))} + p, o);
+      await attachFiles([new File(["selam"], "n.txt"), new File(["%PDF"], "a.pdf")], to, {{}});
+      await attachSettled(list); const pc = attachPayload(list);
+      cloud = true; attachRehome(list); const moving = attachBusy(list); await attachSettled(list); const moved = attachPayload(list);
+      await attachFiles([new File([new Uint8Array(1500000)], "b.bin"), new File(["x"], "k.txt")], to, {{}});
+      await attachSettled(list);
+      const pics = Array.from({{ length: 5 }}, (x, i) => new File(["x"], i + ".png", {{ type: "image/png" }}));
+      await attachFiles(pics, to, {{}}); await attachSettled(list);
+      await attachFiles([{{ name: "dev.iso", size: ATTACH_CLOUD_MAX + 1, type: "" }}], to, {{}});
+      globalThis.S = {{ proj: {{ id: "p" }} }}; const project = attachHome();
+      console.log(JSON.stringify({{ pc, moving, moved, all: attachPayload(list), images: images.length, fails, project }}));""")
+    assert out["pc"][0] == {"name": "n.txt", "text": "selam"} and out["moving"]
+    assert [f["name"] for f in out["all"]] == ["n.txt", "a.pdf", "b.bin", "k.txt", "4.png"] and out["images"] == 4
+    assert out["moved"] == out["all"][:2] and {f["id"] for f in out["all"]} == set(cloud_ids)
+    assert attachments.find(out["pc"][1]["id"]) is None  # the PC's copy went
+    assert out["fails"] == ["dev.iso is too large to attach (at most 100 MB)"] and out["project"] == "pc"
+
+
+def test_the_pages_cloud_limits_are_the_servers():
+    from alice.account import cloud_app
+    from alice.app import attachments
+    from alice.app.server import STATIC
+
+    js = (STATIC / "attach.js").read_text(encoding="utf-8")
+    for name, value in (("MAX", attachments.CLOUD_BYTES), ("PIECE", cloud_app.MAX_PIECE), ("IMAGES", cloud_app.MAX_IMAGES)):
+        assert f"const ATTACH_CLOUD_{name} = {value};" in js
+    assert cloud_app.MAX_FILES == attachments.MAX_FILES

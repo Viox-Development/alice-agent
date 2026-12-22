@@ -6,6 +6,10 @@ pieces, to /api/upload (upload()): it is kept in ~/.alice/attachments/<id>/<name
 alice/docread.py in a process of its own), with the file's path, so a file that can't be read as text is still one ALICE
 can work on with her tools. The chat shows only the user's words and the file names (``_display``).
 
+A cloud chat's files (#1725) come the same way into the account's own folder on the server, and only wait there: they are
+never read by the server's process. When the message runs they go into the chat's workspace and are read there
+(alice/workspace.py put()).
+
 An attached file is outside content: its name is only a label, it is never run, opened or unpacked here, on Windows it
 is marked as coming from outside, and a turn that has one asks before it runs a command (alice/guard.py)."""
 
@@ -25,7 +29,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any
 
-from alice import docread
+from alice import docread, hosts
 from alice.config import alice_home
 from alice.i18n import _
 
@@ -41,6 +45,10 @@ MAX_PIECE = 8_000_000
 KEEP_DAYS = 30
 KEEP_BYTES = 5_000_000_000
 FREE_BYTES = 1_000_000_000  # left on the disk after an upload
+CLOUD_BYTES = 100_000_000  # one file of a cloud chat
+CLOUD_KEEP = 500_000_000  # all files of an account that wait on the server for their message
+CLOUD_ENTRIES = 200
+CLOUD_DAYS = 3
 READ_WAIT = 75.0  # seconds a turn waits for a file still being read
 _ID = re.compile(r"[0-9a-f]{16}")
 
@@ -56,6 +64,10 @@ def _clean_name(raw: Any) -> str:
     stem, ext = os.path.splitext(name.strip(" ."))
     name = stem[: MAX_NAME - 20].rstrip(" .") + ext[:20]
     return _safe(name) if name else "file"
+
+
+def in_cloud() -> bool:
+    return os.environ.get("ALICE_HOST", "").strip() == hosts.CLOUD
 
 
 # ------------------------------------------------------------------------------------------------- the kept files
@@ -149,7 +161,7 @@ def upload(d: dict[str, Any]) -> dict[str, Any]:
                 with _lock:
                     _uploads.pop(fid, None)
     kept = find(fid)
-    if kept is not None:
+    if kept is not None and not in_cloud():
         _mark_outside(kept)
         _reading(kept)
     return {"id": fid, "got": up.size, "done": True, "name": up.name}
@@ -160,8 +172,9 @@ def _begin(d: dict[str, Any]) -> str:
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         raise UploadError(_("the attached files could not be read"))
     name = _clean_name(d.get("name"))
-    if size > MAX_BYTES:
-        raise UploadError(_("{name} is too large to attach (at most {mb} MB)", name=name, mb=MAX_BYTES // 1_000_000), 413)
+    most = CLOUD_BYTES if in_cloud() else MAX_BYTES
+    if size > most:
+        raise UploadError(_("{name} is too large to attach (at most {mb} MB)", name=name, mb=most // 1_000_000), 413)
     try:
         folder().mkdir(mode=0o700, parents=True, exist_ok=True)
         prune()
@@ -170,6 +183,8 @@ def _begin(d: dict[str, Any]) -> str:
         fid = secrets.token_hex(8)
         up = _Upload(name, size, folder() / f"{fid}.part")
         with _lock:  # known before its file exists: prune() of another upload takes a piece nobody knows for a leftover
+            if in_cloud():
+                _fits(size)
             _uploads[fid] = up
         try:
             os.close(os.open(up.part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
@@ -180,6 +195,16 @@ def _begin(d: dict[str, Any]) -> str:
     except OSError as e:
         raise UploadError(_("the file could not be saved: {error}", error=e.strerror or e), 500) from None
     return fid
+
+
+def _fits(size: int) -> None:
+    """The account's quota on the server: what waits there and what is on its way, by the size it was announced with."""
+    entries = [e for e in folder().iterdir() if e.stem not in _uploads]
+    used = sum(u.size for u in _uploads.values())
+    for e in entries:
+        used += sum(f.stat().st_size for f in (e.iterdir() if e.is_dir() else [e]))
+    if used + size > CLOUD_KEEP or len(entries) + len(_uploads) >= CLOUD_ENTRIES:
+        raise UploadError(_("too many files are waiting in the cloud; send their messages first, or attach fewer"), 507)
 
 
 def _cancel(fid: Any) -> dict[str, Any]:
@@ -231,8 +256,9 @@ def prune(now: float | None = None) -> None:
         except OSError:
             continue
     total = sum(size for _at, size, _p in kept)
+    days = CLOUD_DAYS if in_cloud() else KEEP_DAYS  # there a file only waits for its message; _fits() is the limit
     for at, size, p in sorted(kept, key=lambda k: k[0]):
-        if now - at > KEEP_DAYS * 86400 or total > KEEP_BYTES:
+        if now - at > days * 86400 or total > KEEP_BYTES:
             shutil.rmtree(p, ignore_errors=True)
             total -= size
 
@@ -333,8 +359,8 @@ def render(files: list[dict[str, Any]], room: int = MAX_TOTAL, pictures: int = M
     blocks: list[str] = []
     images: list[str] = []
     for f in files:
-        doc = docread.Doc("text", str(f.get("text") or ""))
-        if "path" in f:
+        doc = f.get("doc") or docread.Doc("text", str(f.get("text") or ""))  # doc: read already (a cloud chat's)
+        if "path" in f and "doc" not in f:
             try:
                 doc = _reading(Path(f["path"])).result(READ_WAIT)
             except FutureTimeout:

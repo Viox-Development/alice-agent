@@ -199,7 +199,6 @@ async function fitCloudImage(b64) {
 }
 // Sends what the composer holds to the open cloud chat. true: sent (the composer is emptied); false: it said why.
 async function cloudSubmit(text, images, files) {
-  if (files.length) { toast(_("Files can't be sent to the cloud yet; pictures can")); return false; }
   if (text.startsWith("/")) { toast(_("Commands work in this PC's chats, not in a cloud chat")); return false; }
   if (images.length > CLOUD_IMAGES) { toast(_("At most {n} pictures in one cloud message", { n: CLOUD_IMAGES })); return false; }
   const pictures = [];
@@ -210,6 +209,7 @@ async function cloudSubmit(text, images, files) {
   }
   const body = { sid: CLOUD.sid, text, client_message_id: cloudMessageId() };
   if (pictures.length) body.images = pictures;
+  if (files.length) body.files = files;
   const r = await api("/api/cloud/send", body);
   if (!r || !r.ok) { toast((r && r.error) || _("Could not send")); return false; }
   return true;

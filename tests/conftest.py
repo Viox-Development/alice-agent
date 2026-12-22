@@ -4,6 +4,8 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
+import weakref
 from pathlib import Path
 from typing import Any, Callable
 
@@ -28,6 +30,32 @@ def _serve_forever_quick_stop(self, poll_interval=0.05):
 
 socketserver.BaseServer.serve_forever = _serve_forever_quick_stop  # type: ignore[method-assign]
 
+import alice.config  # noqa: E402
+
+# ...and one that outlives its test into the next finds that one's home. A chat still ending its turn saved itself there,
+# and the next test opened it as its own: ALICE Live's chat has one fixed name, so a test found an answer of another
+# model in it that nobody had given there (#1721). Such a thread keeps the home of its own test. Set here, before
+# anything else in ALICE takes the function by name.
+_homes: "weakref.WeakKeyDictionary[threading.Thread, Path]" = weakref.WeakKeyDictionary()
+_home_now = alice.config.alice_home
+_last_home = _home_now()  # of the test before this one
+
+
+def _own_home() -> Path:
+    return _homes.get(threading.current_thread()) or _home_now()
+
+
+def leave_behind(home: Path) -> None:
+    """A test begins, with `home`: every other thread that runs by now belongs to the one before."""
+    global _last_home
+    for t in threading.enumerate():
+        if t is not threading.current_thread():
+            _homes.setdefault(t, _last_home)
+    _last_home = home
+
+
+alice.config.alice_home = _own_home
+
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 
@@ -38,7 +66,6 @@ from alice.providers.openai_compat import ChatResult, ProviderError, normalize_m
 import functools  # noqa: E402
 import inspect  # noqa: E402
 import sys  # noqa: E402
-import threading  # noqa: E402
 import types  # noqa: E402
 
 _left_behind: set[threading.Thread] = set()
@@ -267,6 +294,7 @@ def no_marks_left(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
+    leave_behind(home)
     monkeypatch.setenv("ALICE_HOME", str(home))
     from alice import sandbox
 

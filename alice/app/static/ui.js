@@ -1260,29 +1260,14 @@ function addFiles(files) {
 }
 // other: what to do when the browser can't show it after all.
 function addImageFile(file, other) {
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      // Convert to PNG and scale down to 1600 px: every provider gets the same format, and no tokens are wasted.
-      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-      const c = document.createElement("canvas");
-      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      S.attachments.push(c.toDataURL("image/png").split(",")[1]);
-      drawAttachments();
-    };
-    img.onerror = () => other && other();
-    img.src = reader.result;
-  };
-  reader.onerror = () => other && other();
-  reader.readAsDataURL(file);
+  attachPicture(file, (b64) => { S.attachments.push(b64); drawAttachments(); }, other);
 }
 
 // Send pressed while a file is still going up: the message goes by itself once all are there, unless one failed or
 // another chat was opened meanwhile. Another press while it waits adds nothing.
 async function filesReady() {
-  if (!S.textFiles.length || !attachBusy(S.textFiles)) return true;
+  attachRehome(S.textFiles);
+  if (!attachBusy(S.textFiles)) return true;
   if (S.waitingFiles) return false;
   S.waitingFiles = true;
   const at = () => (S.status || {}).session, sid = at();

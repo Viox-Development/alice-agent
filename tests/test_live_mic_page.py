@@ -25,7 +25,7 @@ globalThis.setTimeout = (f, ms, ...a) => { if (ms !== 16) return realTimeout(f, 
 globalThis.clearTimeout = (id) => { if (id === "look") frames = []; else realClear(id); };
 const root = { style: { setProperty() {}, removeProperty() {} } };
 const live = { phase: "idle", listening: false, busy: false, autoStop: 1.2, early: 0, stream: false, one: false, ear: false, steps: [], reply: "", note: "",
-  hears: { state: "", said: "" }, micNote: null, partial: "" };
+  hears: { state: "", said: "" }, micNote: null, partial: "", files: [] };
 const _ = (t, v) => (v ? t.replace(/\\{(\\w+)\\}/g, (m, k) => String(v[k])) : t);
 const over = () => {}, draw = () => {}, giveBack = () => {}, showError = (t) => shown.push(t), note = (t) => { live.note = t; };
 const send = (text) => sent.push(text);

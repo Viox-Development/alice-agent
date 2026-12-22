@@ -1069,7 +1069,6 @@ async function send() {
     const images = S.images.slice(), held = S.files.slice(), files = held.length ? attachPayload(held) : [];
     const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run send() alone)
     const cloud = AB.kind === "cloud";
-    if (cloud && files.length) return toast(_("Files can't be sent to the cloud yet; pictures can"));
     // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
     const OB = !images.length && !files.length ? AB.outbox : null;
     const seq = OB && OB.reserve ? await OB.reserve() : undefined;
@@ -1135,13 +1134,9 @@ async function attachMenu() {
   else if (pick === "file") $("#filePick").click();
 }
 function dropFile(f) { S.files = S.files.filter((x) => x !== f); drawAttachments(); updateComposer(); }
-// Picked, dropped or pasted files, of any kind (attach.js). The cloud takes pictures only.
+// Picked, dropped or pasted files, of any kind (attach.js).
 function addFiles(files) {
-  const cloud = typeof AliceBackend !== "undefined" && AliceBackend.kind === "cloud";
-  const no = () => toast(_("Files can't be sent to the cloud yet; pictures can"));
-  const list = Array.from(files || []), kept = cloud ? list.filter(attachIsImage) : list;
-  if (kept.length < list.length) no();
-  return attachFiles(kept, { image: (f, other) => addImageBlob(f, cloud ? no : other),
+  return attachFiles(files, { image: addImageBlob,
     add: (f) => { S.files.push(f); drawAttachments(); updateComposer(); const a = $("#att"); if (a) a.scrollLeft = a.scrollWidth; }, drop: dropFile, fail: (msg) => toast(msg) },
     { files: S.files.length, images: S.images.length });
 }
