@@ -175,7 +175,7 @@ def test_preview_starts_the_overlay_or_skips_quietly(monkeypatch):
     assert dry_run.preview_on_hud(step) is False
     drawn: list = []
     monkeypatch.setattr(ondemand, "ensure", lambda c=None: "")
-    monkeypatch.setattr("alice.hud.views.click_target", lambda x, y, action, wait=True: drawn.append((x, y)) or True)
+    monkeypatch.setattr("alice.hud.views.click_target", lambda x, y, action: drawn.append((x, y)) or True)
     assert dry_run.preview_on_hud(step) is True and drawn == [(10, 20)]
 
 

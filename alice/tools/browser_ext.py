@@ -260,7 +260,8 @@ class ExtKeyboard:
         if self.page.os_focus():
             from alice.tools.computer import press_keys
 
-            press_keys(_os_keys(keys))
+            with self.page.real_input():
+                press_keys(_os_keys(keys))
         else:
             self.page.run("key", keys.split("+")[-1])
 
@@ -269,7 +270,8 @@ class ExtKeyboard:
             raise ToolError("could not bring the browser window to the front; use the type action to type")
         from alice.tools.computer import type_text
 
-        type_text(text)
+        with self.page.real_input():
+            type_text(text)
 
     def down(self, key: str) -> None:
         if self.page.os_focus():
@@ -280,15 +282,16 @@ class ExtKeyboard:
             if global_kill_switch.aborted:
                 raise ToolError("aborted by the kill switch")
             pg = _pyautogui()
-            held_tracker.track_key_down(name)
-            try:
-                pg.keyDown(name)
-                if global_kill_switch.aborted:
-                    raise ToolError("aborted by the kill switch")
-            except BaseException:
-                pg.keyUp(name)
-                held_tracker.track_key_up(name)
-                raise
+            with self.page.real_input():
+                held_tracker.track_key_down(name)
+                try:
+                    pg.keyDown(name)
+                    if global_kill_switch.aborted:
+                        raise ToolError("aborted by the kill switch")
+                except BaseException:
+                    pg.keyUp(name)
+                    held_tracker.track_key_up(name)
+                    raise
 
     def up(self, key: str) -> None:
         from alice.safety.killswitch import held_tracker
@@ -317,19 +320,24 @@ class ExtMouse:
 
     def click(self, x: float, y: float, button: str = "left", click_count: int = 1) -> None:
         from alice.hud import views
+        from alice.modes import drive
         from alice.tools.computer import _dpi_aware, _pyautogui
 
         _dpi_aware()
         sx, sy = self._screen(x, y)
-        views.click_target(sx, sy, "click")
-        _pyautogui().click(sx, sy, clicks=click_count, button=button, interval=0.08)
+        action = "right_click" if button == "right" else "double_click" if click_count == 2 else "click"
+        with views.Aim(sx, sy, action) as aim:
+            aim.settle(drive.speed(getattr(self.page.s.owner, "config", None)).preview)
+            with self.page.real_input():
+                _pyautogui().click(sx, sy, clicks=click_count, button=button, interval=0.08)
 
     def move(self, x: float, y: float, steps: int = 1) -> None:
         from alice.tools.computer import _dpi_aware, _pyautogui
 
         _dpi_aware()
         sx, sy = self._screen(x, y)
-        _pyautogui().moveTo(sx, sy, duration=0.05 * max(1, steps) / 4)
+        with self.page.real_input():
+            _pyautogui().moveTo(sx, sy, duration=0.05 * max(1, steps) / 4)
         self._at = (x, y)
 
     def down(self) -> None:
@@ -339,15 +347,16 @@ class ExtMouse:
         if global_kill_switch.aborted:
             raise ToolError("aborted by the kill switch")
         pg = _pyautogui()
-        held_tracker.track_mouse_down("left")
-        try:
-            pg.mouseDown()
-            if global_kill_switch.aborted:
-                raise ToolError("aborted by the kill switch")
-        except BaseException:
-            pg.mouseUp(button="left")
-            held_tracker.track_mouse_up("left")
-            raise
+        with self.page.real_input():
+            held_tracker.track_mouse_down("left")
+            try:
+                pg.mouseDown()
+                if global_kill_switch.aborted:
+                    raise ToolError("aborted by the kill switch")
+            except BaseException:
+                pg.mouseUp(button="left")
+                held_tracker.track_mouse_up("left")
+                raise
 
     def up(self) -> None:
         from alice.safety.killswitch import held_tracker
@@ -396,7 +405,8 @@ class ExtLocator:
             from alice.tools.computer import _dpi_aware, _pyautogui
 
             _dpi_aware()
-            _pyautogui().click(*pt, clicks=click_count, button=button, interval=0.08)
+            with self.page.real_input():
+                _pyautogui().click(*pt, clicks=click_count, button=button, interval=0.08)
         else:  # window in the background or too small: use page events
             self.page.run("click", self.id, button, click_count)
 
@@ -422,18 +432,19 @@ class ExtLocator:
 
         _dpi_aware()
         pg = _pyautogui()
-        pg.moveTo(*a)
-        if global_kill_switch.aborted:
-            raise ToolError("aborted by the kill switch")
-        held_tracker.track_mouse_down("left")
-        try:
-            pg.mouseDown(button="left")
+        with self.page.real_input():
+            pg.moveTo(*a)
             if global_kill_switch.aborted:
                 raise ToolError("aborted by the kill switch")
-            pg.moveTo(*b, duration=0.5)
-        finally:
-            pg.mouseUp(button="left")
-            held_tracker.track_mouse_up("left")
+            held_tracker.track_mouse_down("left")
+            try:
+                pg.mouseDown(button="left")
+                if global_kill_switch.aborted:
+                    raise ToolError("aborted by the kill switch")
+                pg.moveTo(*b, duration=0.5)
+            finally:
+                pg.mouseUp(button="left")
+                held_tracker.track_mouse_up("left")
         if global_kill_switch.aborted:
             raise ToolError("aborted by the kill switch")
 
@@ -486,8 +497,11 @@ class ExtPage:
         self._tab = self.call("focus") or self._tab
 
     def os_focus(self) -> bool:
-        """Bring the tab and window to the front for real mouse/keyboard. False if that fails (in-page events used)."""
-        if not _os_ok():
+        """Bring the tab and window to the front for real mouse/keyboard. False if that fails, or if ALICE may not use
+        them ([drive] allow_drive_mode = false): in-page events are used."""
+        from alice.modes import drive
+
+        if not _os_ok() or not drive.drive_allowed(getattr(self.s.owner, "config", None)):
             return False
         try:
             self.bring_to_front()
@@ -499,6 +513,12 @@ class ExtPage:
         except ToolError:
             return False
         return bool(isinstance(info, dict) and info.get("visible"))
+
+    def real_input(self) -> Any:
+        """Round every real click and key: the user's takeover and what they say meanwhile count here too (#1613)."""
+        from alice.modes import drive
+
+        return drive.driving(self.s.owner)
 
     def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: float = 45000) -> None:
         self._tab = self.call("navigate", timeout / 1000 + 2, url=url, timeout=timeout) or self._tab
@@ -568,6 +588,7 @@ class ExtBrowserSession:
 
     def __init__(self, hub: ExtHub):
         self.hub = hub
+        self.owner: Any = None  # the ToolContext it works for (set by browser.bridge)
         self._pages: dict[int, ExtPage] = {}
         self.ctx = _Pages(self)
         self.page: ExtPage | None = None

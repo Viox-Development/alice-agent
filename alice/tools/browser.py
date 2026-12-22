@@ -141,7 +141,7 @@ def screen_box(info: Any) -> tuple[int, int, int, int] | None:
     return (round((ox + left) * k), round((oy + top) * k), round((right - left) * k), round((bottom - top) * k))
 
 
-def mark_on_hud(b: Any, loc: Any, label: str, ttl: float | None = None, wait: bool = False) -> bool:
+def mark_on_hud(b: Any, loc: Any, label: str, ttl: float | None = None) -> bool:
     """Frame the element on the HUD. If the HUD is off, the browser is invisible (headless), or the position cannot be
     computed, it does nothing; the browser action is never affected by this."""
     from alice.hud import client, views
@@ -154,7 +154,7 @@ def mark_on_hud(b: Any, loc: Any, label: str, ttl: float | None = None, wait: bo
         return False
     if box is None:
         return False
-    return views.page_target(*box, label=label, ttl=views.PAGE_TTL if ttl is None else ttl, wait=wait)
+    return views.page_target(*box, label=label, ttl=views.PAGE_TTL if ttl is None else ttl)
 
 # Start of a function: "function", "async function", "(a, b) =>", "x =>", "async () =>". Expressions like
 # "(() => 1)()" (immediately invoked) or ones that merely contain an arrow function don't match this; they get wrapped.
@@ -702,6 +702,7 @@ def get_browser(ctx: ToolContext, separate: bool = False) -> BrowserSession:
         if not getattr(b, "extension", False):
             drop_browser(ctx)
             b = ctx.state["browser"] = browser_ext.ExtBrowserSession(hub)
+        b.owner = ctx  # its clicks and keys are the real mouse and keyboard: Drive's checks need to know whose
         b.ensure_page()
         return b
     if b is None:
@@ -939,12 +940,16 @@ class Browser(Tool):
         if action == "snapshot":
             return snap("snapshot")
         if action == "click":
+            from alice.hud import views
+            from alice.modes import drive
             from alice.reflex.verify import verify_change
 
             loc = b.locator(element_id)
             loc.scroll_into_view_if_needed(timeout=5000)
-            mark_on_hud(b, loc, _("clicking"), wait=True)  # if the HUD is on, show where it will click first
+            # If the HUD is on, show where it will click first, as long as the Drive speed says (#1597).
+            shown = time.monotonic() if mark_on_hud(b, loc, _("clicking")) else None
             before = _dom_signature(b)
+            views.rest(shown, drive.speed(ctx.config).preview)
             loc.click(timeout=8000)
             page.wait_for_timeout(600)
             # Verified only when the URL or DOM really changed; no readable state means no verdict claimed here
