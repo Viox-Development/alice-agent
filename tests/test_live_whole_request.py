@@ -57,10 +57,10 @@ def run(app, monkeypatch, request, on):
     connect_bar(monkeypatch, line)
     chat = st.live_chat()
     ran = reflexes(chat, monkeypatch)
-    shown = []
-    delta = type(chat.ui).on_delta if hasattr(type(chat.ui), "on_delta") else None
-    if delta is not None:
-        monkeypatch.setattr(type(chat.ui), "on_delta", lambda self, t, *a, **k: shown.append(t) or delta(self, t, *a, **k))
+    shown = []  # beside the pointer, and in the bar
+    monkeypatch.setattr("alice.voice.one_model_bar.BarSession._pointer", lambda self, what, text="": shown.append(text))
+    publish = chat.ui.publish
+    monkeypatch.setattr(chat.ui, "publish", lambda ev, *a, **k: shown.append(str(ev.get("text") or "")) or publish(ev, *a, **k))
     got = talk(st)
     st.send(got["text"], sid=chat.sid, first=got["first"])
     idle(chat)
@@ -71,7 +71,7 @@ def test_done_after_half_of_it_goes_on_with_the_rest(app, monkeypatch):
     ran, said, _sent, shown = run(app, monkeypatch, "Mavi'yi seç ve formu gönder", {
         "says": ["Yaptım.", "Gönderildi."], "back": [calls("reflex", cid="c2", goal='"Gönder" düğmesine tıkla', at=[300, 300])]})
     assert ran == ['"Mavi" kutusuna tıkla', '"Gönder" düğmesine tıkla'] and said == ["Gönderildi."]
-    assert not any("Yaptım" in t for t in shown), "not for a moment either"
+    assert any("Gönderildi" in t for t in shown) and not any("Yaptım" in t for t in shown), "not for a moment either"
 
 
 def test_when_it_looked_and_all_is_there_its_word_counts(app, monkeypatch):

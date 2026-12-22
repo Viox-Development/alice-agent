@@ -499,12 +499,13 @@ class BarSession(ScreenSession):
             self._piece_at = time.monotonic()
             with self._turns:
                 now.text += piece
-                if self._stream is not None and not (self._calls or self._done):
-                    self._quiet_claim = self._quiet_claim or not self._pushed and bool(self._baseless(now) or self._half_done(now))
-                    if not self._quiet_claim:  # else it is shown whole when it holds
-                        self._stream.on_delta(piece)
+                # Not for a moment what is going back: it is shown whole when it holds, in the bar and beside the pointer
+                self._quiet_claim = self._quiet_claim or not self._pushed and bool(self._baseless(now) or self._half_done(now))
+                if self._stream is not None and not (self._calls or self._done or self._quiet_claim):
+                    self._stream.on_delta(piece)
             if not self._done:  # what still comes after its end belongs to an answer that is shown already
-                self._pointer("say", now.text)
+                if not self._quiet_claim:
+                    self._pointer("say", now.text)
                 if not now.began and now.text.strip():
                     now.began = self._piece_at
                     self._show_soon(now)
