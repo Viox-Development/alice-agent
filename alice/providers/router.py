@@ -260,6 +260,10 @@ def _accepts(fn: Any, name: str) -> bool:
     return _ACCEPTS[key]
 
 
+NOT_ANSWERED = ("[No model could answer here, so this request was not finished. Don't take it up again unless the user asks for "
+                "it or writes \"continue\".]")
+
+
 def clean_messages(messages: list[dict[str, Any]], gemini: bool = False, claude: bool = False) -> list[dict[str, Any]]:
     """Strip ALICE's internal markers (keys starting with "_") before sending to the provider. The Claude API client
     (claude=True) also gets the thinking blocks it has to send back.
@@ -267,8 +271,12 @@ def clean_messages(messages: list[dict[str, Any]], gemini: bool = False, claude:
     (otherwise Gemini 3 rejects the request with 400)."""
     out = []
     for m in messages:
+        if m.get("_error") and m.get("role") == "assistant":
+            # The provider error shown to the user ("Seçtiğin model cevap veremedi…") is not part of the conversation, but
+            # that the request came to nothing is: without it the next message was read as one more to an open one.
+            m = {"role": "assistant", "content": NOT_ANSWERED}
         if m.get("_error") or m.get("_display_only"):
-            continue  # provider error shown to the user ("Seçtiğin model cevap veremedi…"): not part of the conversation
+            continue
         m2 = {k: v for k, v in m.items() if not k.startswith("_") or (claude and k == THINKING_KEY)}
         if m.get("tool_calls"):
             calls = []

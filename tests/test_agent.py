@@ -146,8 +146,9 @@ def test_interrupt_repairs_history(workdir):
     agent, _, _ = make_agent([tool_call("boom", {})], workdir)
     agent.tools["boom"] = Boom()
     agent.run_turn("patlat")
-    last = agent.messages[-1]
-    assert last["role"] == "tool" and "stopped" in last["content"]
+    result, note = agent.messages[-2:]
+    assert result["role"] == "tool" and "stopped" in result["content"]
+    assert note["role"] == "assistant" and "stopped this" in note["content"] and note["_quiet"]  # the next message is not one more
 
 
 def test_subagent_task(workdir):

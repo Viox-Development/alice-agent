@@ -355,6 +355,14 @@ def _browser_key(keys: str) -> str:
                     for p in keys.lower().replace(" ", "").split("+") if p)
 
 
+def _never_in_preview(ctx: Any, action: str) -> None:
+    """The second lock: an input that reaches the real observer in a dry run is a bug above it, and is not sent."""
+    from alice.modes import dry_run
+
+    if dry_run.active(ctx):
+        raise dry_run.PreviewOnly(f"preview mode: '{action}' was not sent")
+
+
 def _previewed(obs: Any, action: str, item: Item | None, text: str, keys: str) -> bool:
     """A dry run recorded the step: nothing is sent. With "ask before each step" on, a step nobody has been asked about
     yet is asked here, and one that is not allowed raises: a silent return would read as done."""
@@ -478,6 +486,10 @@ class BrowserObserver:
             return  # Dry run: recorded, nothing sent (#1374)
         if action not in ("wait", "scroll_down", "scroll_up"):
             self._guard(action)  # stale_target: the page navigated after it was read (#1363)
+        if action != "wait":
+            from alice.modes import drive
+
+            drive.hear_out(getattr(self, "ctx", None))  # Stop or Esc twice while this step was being chosen
         page = self.b.page
         self.last_outcome = None
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
@@ -533,6 +545,7 @@ class BrowserObserver:
         """The recovery ladder's second way (#1364): for text, click the field, select all and type with the
         keyboard (some pages ignore fill()); for a click, dispatch the click event on the element itself."""
         self._guard(action)
+        self._may_send(action)
         self.last_outcome = None
         loc = self.b.locator(item.ref)
         if action == "type_text":
@@ -553,12 +566,24 @@ class BrowserObserver:
 
         return Image.open(io.BytesIO(self.b.page.screenshot(type="jpeg", quality=80)))
 
+    def _may_send(self, action: str) -> None:
+        """What act() checks before it, for the inputs that don't go through it: the mode, Stop and the kill switch."""
+        from alice.modes import drive
+        from alice.modes.policy import guard
+
+        ctx = getattr(self, "ctx", None)
+        guard(ctx, "reflex", action)
+        _never_in_preview(ctx, action)
+        drive.hear_out(ctx)
+
     def click_at(self, fx: float, fy: float) -> None:
+        self._may_send("click")
         size = self.b.page.viewport_size or self.b.page.evaluate("({width: innerWidth, height: innerHeight})")
         self.b.page.mouse.click(fx * size["width"], fy * size["height"])
         self.b.page.wait_for_timeout(500)
 
     def drag_at(self, fx: float, fy: float, tx: float, ty: float) -> None:
+        self._may_send("drag")
         size = self.b.page.viewport_size or self.b.page.evaluate("({width: innerWidth, height: innerHeight})")
         m = self.b.page.mouse
         m.move(fx * size["width"], fy * size["height"])
@@ -1133,6 +1158,7 @@ class DesktopObserver:
 
         ctx = getattr(self, "ctx", None)
         guard(ctx, "reflex", action)
+        _never_in_preview(ctx, action)
         with drive.driving(ctx):
             request.acted(ctx)
             yield

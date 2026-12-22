@@ -397,9 +397,15 @@ def passive_capture(ctx: Any) -> Callable[[], Any]:
     observer's first screen() moves a parked mouse out of the corner; a capture during speech must not)."""
 
     def capture() -> Any:
+        import dataclasses
+
         from alice.reflex.observers import DesktopObserver
 
-        obs = DesktopObserver(ctx)
+        # A state of its own: the element numbers of a job that runs meanwhile are in ctx.state, and a list made here put
+        # other elements under them (ALICE pressed "Delete all" for "Archive").
+        own = dataclasses.replace(ctx, state=dict(ctx.state)) if dataclasses.is_dataclass(ctx) else ctx
+        obs = DesktopObserver(own)
+        obs.quiet = True  # with the Live bar in front it brought the window behind it forward, and took the bar's keyboard
         obs._unparked = True
         return obs.screen()
 
