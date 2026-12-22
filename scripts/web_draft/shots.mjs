@@ -16,7 +16,7 @@ mkdirSync(out, { recursive: true });
 
 const PC = [1440, 900], TEL = [390, 844];
 const SHOTS = [
-  ["1-giris", "giris", "giris"], ["2-ilk-acilis", "pc-ilk", "tel-ilk"], ["3-anahtar-ekleme", "pc-anahtar", "tel-anahtar"],
+  ["1-giris", "giris", "giris"], ["1b-parmak-izi", "koru", "koru"], ["2-ilk-acilis", "pc-ilk", "tel-ilk"], ["3-anahtar-ekleme", "pc-anahtar", "tel-anahtar"],
   ["4-sohbet", "pc-sohbet", "tel-sohbet"], ["4b-sohbet-listesi", null, "tel-liste"],
   ["5-bilgisayar-gerekince", "pc-bilgisayar", "tel-bilgisayar"], ["6a-ayarlar-yapay-zeka", "pc-ayar-yapay-zeka", "tel-ayar-yapay-zeka"],
   ["6b-ayarlar-hesap", "pc-ayar-hesap", "tel-ayar-hesap"], ["7-sunucu-dolu", "dolu", "dolu"],
