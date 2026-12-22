@@ -375,19 +375,23 @@ def test_an_app_that_looks_seldom_still_gets_every_corner(app, monkeypatch):
     assert app.pg.lines < 30  # a busy computer may need another try, but it comes to an end
 
 
-def test_after_a_hitch_the_next_corners_are_not_rushed(app, monkeypatch):
-    """Seen on a busy Mac: the time that one corner lost was made up for on the next ones, and the app missed them (#1759)."""
+@pytest.mark.parametrize("seconds", [0.04, 0.0015])
+def test_each_corner_gets_its_time_and_no_more(monkeypatch, seconds):
+    """Not less after a hitch: on a busy Mac what one corner had lost was made up for on the next ones, and the app missed them
+    (#1759). Not more where the clock is coarse: Windows' monotonic goes in steps of 16 ms."""
     now, at = [0.0], []
 
     def to(x, y, **_kw):
         at.append(now[0])
         if len(at) == 3:
             now[0] += 0.5
-    monkeypatch.setattr(hands.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(hands, "_rest", lambda ctx, until: now.__setitem__(0, max(now[0], until)))
-    step = hands.Step("drag", [(i, 0) for i in range(12)], corners=pace.Pace(0.04))
+    monkeypatch.setattr(hands.time, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(hands.time, "monotonic", lambda: now[0] // 0.016 * 0.016)
+    monkeypatch.setattr(hands.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    step = hands.Step("drag", [(i, 0) for i in range(12)], corners=pace.Pace(seconds))
     hands._visit(SimpleNamespace(cancelled=lambda: False), SimpleNamespace(dragTo=to), step, step.corners)
-    assert len(at) == 11 and min(b - a for a, b in zip(at, at[1:])) >= 0.039
+    gaps = [b - a for a, b in zip(at, at[1:])]
+    assert len(at) == 11 and min(gaps) >= 0.99 * seconds and sorted(gaps)[-2] <= 1.1 * seconds
 
 
 @pytest.fixture

@@ -593,6 +593,16 @@ def _rest(ctx: ToolContext, till: float) -> None:
     _go_on(ctx)
 
 
+def _moment(ctx: ToolContext, seconds: float) -> None:
+    """`_rest` for a millisecond or two. Windows' monotonic clock goes in steps of 16 ms (before Python 3.13): by that one, 1.5 ms on
+    each corner of a drawing were 16, and a cat took 11 s instead of 5."""
+    till = time.perf_counter() + seconds
+    while (left := till - time.perf_counter()) > 0:
+        _go_on(ctx)
+        time.sleep(min(left, 0.02))
+    _go_on(ctx)
+
+
 def _go_on(ctx: ToolContext) -> None:
     from alice.modes import drive
 
@@ -657,7 +667,7 @@ def _visit(ctx: ToolContext, pg: Any, step: Step, pace: Pace) -> None:
             pacing.next_frame()
             if ctx.cancelled():
                 raise _Stopped
-        _rest(ctx, time.monotonic() + pace.seconds)  # from now: catching up after a hitch would rush past the next corners
+        _moment(ctx, pace.seconds)  # from now: catching up after a hitch would rush past the next corners
 
 
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
