@@ -1,0 +1,697 @@
+"""ALICE's hands for a model that sees the screen: several steps in one call, at the points it sees.
+
+`reflex` takes a goal and finds the target by its name, which is right for a button or a link. It can't do what has no
+name: draw a lemon, drag eight cards one after another, turn a street view, tap a beat, play 2048. For that the model
+gives the points itself, 0-1000 of the picture it has just been shown (y first, like `look` and the screen agent), and
+all steps it is already sure of go out in one call, without another answer of the model between them.
+
+What holds for every other input holds for each step here: the mode, "ask before each step", the safety gate, Stop,
+double Esc, the user's own hand and voice (alice/modes/drive.py). A step that is refused ends the call, and the answer
+says how many were done.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from dataclasses import dataclass, field, replace
+from typing import Any, Iterator
+
+from alice.reflex.close_up import Region
+from alice.tools.base import COMPUTER, Tool, ToolContext, ToolError, ToolResult, obj
+
+MAX_STEPS = 60
+MAX_TIMES = 100
+MAX_SECONDS = 60.0  # s of one call, waits included: after that the model looks again
+FRAME = 0.012  # s between two moves of a line
+DRAG = 0.35  # s for a drag that names no time
+GRIP = 0.05  # s the button is down before a drag moves, and before it lets go: drag and drop needs to notice both
+GAP = 0.03  # s between two inputs of a step that names no time
+CHUNK = 24  # characters typed at a time: between two the user can stop her
+SETTLE = 0.6  # s at most for the screen to come to rest after the last step
+WATCH_EVERY = 0.07  # s between two pictures while watching
+WATCH_MAX = 9  # pictures on one sheet
+DRIFT = 8.0  # px the pointer may be away from where she put it before it counts as the user's hand
+REACH = 110  # px each way round a followed thing in which it is looked for in the next picture
+WATCHED = "changes while watching"  # in the result of a call that has pictures of what it watched
+ALIKE = 48  # 0-255: a pixel whose channels are all this close to the followed colour belongs to it
+
+CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
+POINTED = (*CLICKS, "move", "drag", "scroll", "follow")
+DOES = (*POINTED, "key", "type", "wait", "watch")
+
+
+@dataclass
+class Step:
+    do: str
+    points: list[tuple[int, int]] = field(default_factory=list)  # pixels on the screen
+    keys: list[str] = field(default_factory=list)
+    text: str = ""
+    seconds: float | None = None
+    amount: int = 5
+    button: str = "left"
+    times: int = 1
+    every: float = 0.0
+    said: int = 0  # points as the model gave them, before a curve was laid through
+
+    def describe(self) -> str:
+        what = self.do.replace("_", " ")
+        if self.keys:
+            what += " " + " ".join(self.keys[:8]) + (" ..." if len(self.keys) > 8 else "")
+        if self.text:
+            what += f" {len(self.text)} characters"
+        if len(self.points) > 1:
+            what += f" through {self.said} points" if self.do in ("drag", "move") else f" on {len(self.points)} points"
+        return what + (f" x{self.times}" if self.times > 1 else "")
+
+    def strokes(self) -> list[Step]:
+        """The step as single inputs: each click and each key of it is checked and sent for itself."""
+        if self.do in CLICKS:
+            once = [replace(self, points=[p]) for p in self.points]
+        elif self.do == "key":
+            once = [replace(self, keys=[k]) for k in self.keys]
+        else:
+            once = [self]
+        return once * self.times
+
+
+def _number(value: Any, name: str, low: float, high: float) -> float:
+    from alice.tools.computer import as_number
+
+    return min(high, max(low, as_number(value, name)))
+
+
+def read_step(raw: Any, n: int, screen: Region) -> Step:
+    """One step as the model wrote it. ToolError says which one is wrong, before any of them is sent."""
+    if not isinstance(raw, dict):
+        raise ToolError(f"step {n} must be an object with `do`")
+    do = str(raw.get("do") or "").strip().lower()
+    if do not in DOES:
+        raise ToolError(f"step {n}: do is one of {', '.join(DOES)}, not '{do}'")
+    step = Step(do)
+    points = raw.get("points") or []
+    if points and not isinstance(points[0], (list, tuple)):  # one point, without the outer list
+        points = [points]
+    for p in points:
+        if not isinstance(p, (list, tuple)) or len(p) != 2:
+            raise ToolError(f"step {n}: a point is [y, x], each 0-1000 of the picture")
+        y, x = (_number(v, "point", -1e9, 1e9) for v in p)
+        if not (0 <= y <= 1000 and 0 <= x <= 1000):
+            raise ToolError(f"step {n}: [{y:g}, {x:g}] is outside the picture; a point is [y, x], each 0-1000 of it")
+        step.points.append(_inside(screen, *screen.point(y, x)))
+    if do in POINTED and not step.points:
+        raise ToolError(f"step {n}: {do} needs points")
+    step.said = len(step.points)
+    if raw.get("curve") is True and do in ("drag", "move"):
+        step.points = [_inside(screen, *p) for p in rounded(step.points)]
+    if do == "drag" and len(step.points) < 2:
+        raise ToolError(f"step {n}: drag needs two points or more: where it is picked up, the way, where it is let go")
+    if do == "key":
+        step.keys = str(raw.get("keys") or "").split()
+        if not step.keys:
+            raise ToolError(f"step {n}: key needs keys, e.g. 'right' or 'ctrl+s' or 'up up left'")
+    if do == "type":
+        step.text = str(raw.get("text") or "").replace("\r\n", "\n")
+        if not step.text:
+            raise ToolError(f"step {n}: type needs text")
+    if raw.get("seconds") is not None:
+        step.seconds = _number(raw["seconds"], "seconds", 0.0, MAX_SECONDS)
+    if raw.get("amount") is not None:
+        step.amount = int(_number(raw["amount"], "amount", -100, 100))
+    button = str(raw.get("button") or "left").lower()
+    if button not in ("left", "right", "middle"):
+        raise ToolError(f"step {n}: button is left, right or middle")
+    step.button = button
+    step.times = int(_number(raw.get("times") or 1, "times", 1, MAX_TIMES))
+    step.every = _number(raw.get("every") or 0, "every", 0.0, 10.0)
+    if step.times * max(1, len(step.points) if do in CLICKS else len(step.keys)) > MAX_TIMES:
+        raise ToolError(f"step {n}: at most {MAX_TIMES} clicks or keys in one step")
+    return step
+
+
+def _inside(screen: Region, x: int, y: int) -> tuple[int, int]:
+    """Never the outermost pixels: the corners are pyautogui's emergency stop."""
+    return (min(max(x, screen.left + 2), screen.left + screen.width - 3),
+            min(max(y, screen.top + 2), screen.top + screen.height - 3))
+
+
+def the_screen() -> tuple[Region, int]:
+    """The monitor the model is shown (alice/voice/live.py screen_frame), and its number."""
+    from alice.computer_agent import Screen
+    from alice.tools.computer import _dpi_aware
+    from alice.tools.imaging import screen_capture
+
+    _dpi_aware()
+    with screen_capture() as sct:
+        mon = Screen._monitor(sct)
+        number = next((n for n, m in enumerate(sct.monitors) if n and m == mon), 1)
+    return Region(mon["left"], mon["top"], mon["width"], mon["height"]), number
+
+
+# ------------------------------------------------------------------ what a point or the keyboard would touch
+def under(x: int, y: int) -> tuple[str, str]:
+    """(name, role) of what is at the point, for the safety gate. ("", "") where the app or the system doesn't say:
+    a canvas, a game, a timeline."""
+    if sys.platform != "win32":
+        return "", ""
+    try:
+        from pywinauto import Desktop
+
+        el = Desktop(backend="uia").from_point(x, y).element_info
+        for _ in range(3):  # an icon or a text inside a button has the button above it
+            name = str(el.name or "").strip()
+            if name or el.parent is None:
+                return name[:120], str(el.control_type or "")
+            el = el.parent
+    except Exception:  # noqa: BLE001 - nothing readable there
+        pass
+    return "", ""
+
+
+def typing_into() -> tuple[str, str]:
+    """(name, role) of the field that has the keyboard; the role is "password" for one that hides its text."""
+    if sys.platform != "win32":
+        return "", ""
+    try:
+        from pywinauto.uia_defines import IUIA
+
+        el = IUIA().iuia.GetFocusedElement()
+        return str(el.CurrentName or "")[:120], "password" if el.CurrentIsPassword else ""
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
+def _gate(ctx: ToolContext, step: Step) -> None:
+    """Sending, paying, deleting, a password field: the user's yes first, as for every other click and key."""
+    from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
+
+    if step.do == "key":
+        verdict = SafetyGate().check("key", keys=step.keys[0])
+    elif step.do in CLICKS or step.do == "drag":
+        name, role = under(*step.points[-1])  # of a drag, what it is dropped on
+        verdict = SafetyGate().check(step.do, label=name, role=role)
+    elif step.do == "type":
+        name, role = typing_into()
+        verdict = SafetyGate().check("type", label=name, role=role)
+    else:
+        return
+    if verdict.needs_confirmation:
+        answer = confirm(verdict, context_asker(ctx))
+        if not answer.confirmed:
+            raise ToolError(stopped_text(verdict, answer))
+
+
+def _off_limits(ctx: ToolContext, step: Step) -> None:
+    """An app the user keeps from her ([safety] never_capture_apps, private_target_only) is black in the picture, and is
+    not touched either. The administrator's windows take no input from her: said, not sent into nothing."""
+    from alice.safety import privacy, readiness
+
+    pol = privacy.policy_from(ctx.config)
+    if pol.active:
+        front = privacy.foreground_window()
+        windows = privacy.visible_windows() if step.points else None
+        found: list[privacy.WindowInfo] = [front] if front is not None and not step.points else []
+        for x, y in ((step.points[0], step.points[-1]) if step.points else ()):
+            if windows is None:  # no list here: only the one in front is known
+                found += [front] if front is not None else []
+                continue
+            found += [w for w in windows if w.rect and w.rect[0] <= x < w.rect[2] and w.rect[1] <= y < w.rect[3]][:1]
+        for w in found:
+            app = privacy.excluded_app(w, pol, front.title if front is not None else "")
+            if app:
+                raise ToolError(f"'{app}' is there, an app the user keeps from ALICE: nothing was sent. Ask the user to do "
+                                "this step themselves.")
+    if sys.platform == "win32" and not readiness._win_is_admin():
+        title, elevated = readiness._win_foreground_elevated()
+        if elevated:
+            raise ToolError(f"'{title}' runs as administrator, and Windows lets no input of ALICE's reach it. Tell the user.")
+
+
+def _not_her_own(step: Step) -> None:
+    """ALICE's bar lies above the screen the user means: a click would press her own buttons, and the keyboard may still
+    be hers from when the user spoke."""
+    from alice.modes import drive
+
+    if step.do in ("key", "type"):
+        if drive._alices_window() is True:
+            from alice.reflex import observers
+            from alice.tools.desktop import focus_window
+
+            behind = next(iter(observers.user_windows()), None)
+            if behind is None:
+                raise ToolError("ALICE's own window has the keyboard and there is no other one; click where to type first")
+            focus_window(str(behind.title))
+    elif step.do in POINTED:
+        if drive._alices_window(step.points[0]) is True:
+            raise ToolError("ALICE's own bar is at that point, not the user's app. Point beside it, or use the keyboard")
+
+
+# ------------------------------------------------------------------ the input itself
+class _Stopped(Exception):
+    pass
+
+
+class _Skipped(Exception):
+    """"Ask before each step": the user didn't allow this one, or has to be asked aloud."""
+
+
+def _rest(ctx: ToolContext, until: float) -> None:
+    """Wait for a moment on the clock; Stop and double Esc end it at once."""
+    while (left := until - time.monotonic()) > 0:
+        if ctx.cancelled():
+            raise _Stopped
+        time.sleep(min(left, 0.02))
+    if ctx.cancelled():
+        raise _Stopped
+
+
+def rounded(points: list[tuple[int, int]], between: int = 8) -> list[tuple[int, int]]:
+    """The points joined by a curve that goes through each of them (Catmull-Rom): a model draws a lemon with a dozen
+    points, and nobody wants to see the corners. A line that ends where it began is closed without a corner too."""
+    if len(points) < 3:
+        return points
+    closed = abs(points[0][0] - points[-1][0]) + abs(points[0][1] - points[-1][1]) <= 4
+    before, after = (points[-2], points[1]) if closed else (points[0], points[-1])
+    p = [before, *points, after]
+    out = [points[0]]
+    for a, b, c, d in zip(p, p[1:], p[2:], p[3:]):
+        for i in range(1, between + 1):
+            t = i / between
+            out.append(tuple(round(0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t  # type: ignore[arg-type]
+                                          + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3)) for k in (0, 1)))
+    return out
+
+
+def along(points: list[tuple[int, int]], count: int) -> Iterator[tuple[int, int]]:
+    """`count` places evenly spread over the line through the points, corners included, so that a hand-drawn curve
+    is drawn at one speed whatever the distance between its points."""
+    lengths = [((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(points, points[1:])]
+    total = sum(lengths)
+    if not total:
+        yield points[-1]
+        return
+    done = 0.0
+    for a, b, length in zip(points, points[1:], lengths):
+        n = max(1, round(count * length / total)) if length else 0
+        for i in range(1, n + 1):
+            yield round(a[0] + (b[0] - a[0]) * i / n), round(a[1] + (b[1] - a[1]) * i / n)
+        done += length
+
+
+def _glide(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move: Any) -> None:
+    count = max(len(points) - 1, round(seconds / FRAME))
+    start = time.monotonic()
+    for n, (x, y) in enumerate(along(points, count), 1):
+        move(x, y)
+        _rest(ctx, start + seconds * min(1.0, n / count))
+
+
+def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
+    from alice.safety.killswitch import mouse_button_held
+
+    seconds = DRAG if step.seconds is None else step.seconds
+    pg.moveTo(*step.points[0], _pause=False)
+    with mouse_button_held(step.button):  # an abort lifts the button by itself
+        pg.mouseDown(button=step.button, _pause=False)
+        try:
+            _rest(ctx, time.monotonic() + GRIP)
+            _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
+                   lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
+            _rest(ctx, time.monotonic() + GRIP)
+        finally:
+            pg.mouseUp(button=step.button, _pause=False)
+
+
+def _hold(ctx: ToolContext, pg: Any, x: int, y: int, button: str, seconds: float) -> None:
+    from alice.safety.killswitch import mouse_button_held
+
+    pg.moveTo(x, y, _pause=False)
+    with mouse_button_held(button):
+        pg.mouseDown(button=button, _pause=False)
+        try:
+            _rest(ctx, time.monotonic() + seconds)
+        finally:
+            pg.mouseUp(button=button, _pause=False)
+
+
+def _key(ctx: ToolContext, keys: str, seconds: float | None) -> None:
+    from alice.tools.computer import press_keys, press_keys_game
+
+    # Scan codes on Windows: a game reads nothing else, and every other app takes them too.
+    if seconds:
+        press_keys_game(keys, seconds, rest=lambda s: _rest(ctx, time.monotonic() + s))
+    elif sys.platform == "win32":
+        press_keys_game(keys, 0.03)
+    else:
+        press_keys(keys)
+
+
+def _send(ctx: ToolContext, pg: Any, step: Step) -> None:
+    """One stroke."""
+    if step.do in CLICKS:
+        button, clicks = CLICKS[step.do]
+        button = step.button if step.button != "left" else button
+        x, y = step.points[0]
+        if step.seconds and clicks == 1:
+            _hold(ctx, pg, x, y, button, step.seconds)
+        else:
+            pg.click(x, y, clicks=clicks, button=button, interval=0.06 if clicks > 1 else 0.0, _pause=False)
+    elif step.do == "drag":
+        _drag(ctx, pg, step)
+    elif step.do == "move":
+        if len(step.points) == 1:
+            pg.moveTo(*step.points[0], _pause=False)
+        else:
+            _glide(ctx, step.points, DRAG if step.seconds is None else step.seconds,
+                   lambda x, y: pg.moveTo(x, y, _pause=False))
+    elif step.do == "scroll":
+        pg.moveTo(*step.points[0], _pause=False)
+        pg.scroll(-step.amount * {"win32": 120, "darwin": 5}.get(sys.platform, 1), _pause=False)
+    elif step.do == "key":
+        _key(ctx, step.keys[0], step.seconds)
+
+
+def type_out(text: str) -> None:
+    """Characters as they are, on any keyboard layout and without the clipboard; a new line is Enter."""
+    from alice.tools.computer import press_keys, send_unicode, type_text
+
+    for n, line in enumerate(text.replace("\r\n", "\n").split("\n")):
+        if n:
+            press_keys("enter")
+        if line and not (all(ord(c) < 0x10000 for c in line) and send_unicode(line)):
+            type_text(line, interval=0.0)
+
+
+# ------------------------------------------------------------------ watching
+def watch(ctx: ToolContext, screen: Region, seconds: float) -> tuple[list[tuple[float, Any]], int]:
+    """What the screen showed for `seconds`, one picture for each change: tiles that light up for half a second stand
+    between two pictures of the stream. Returns (seconds after the start, picture) and how many changes there were."""
+    from alice.reflex.close_up import capture
+
+    start = time.monotonic()
+    out: list[tuple[float, Any]] = []
+    last = None
+    while True:
+        t = time.monotonic() - start
+        img = capture(screen)
+        small = img.convert("L").resize((160, max(1, round(160 * img.height / img.width))))
+        if last is None or _differs(small, last):
+            out.append((t, img.resize((640, max(1, round(640 * img.height / img.width))))))
+            last = small
+        if t >= seconds:
+            break
+        _rest(ctx, start + min(seconds, t + WATCH_EVERY))
+    return out, len(out) - 1
+
+
+def _differs(a: Any, b: Any) -> bool:
+    from PIL import ImageChops
+
+    # Pixels that changed clearly, not the mean: one small tile that lights up is what this is for.
+    hist = ImageChops.difference(a, b).histogram()
+    return sum(hist[24:]) >= 6
+
+
+def sheet(frames: list[tuple[float, Any]]) -> str:
+    """The pictures side by side with their times, as one JPEG (base64)."""
+    import base64
+    import io
+    import math
+
+    from PIL import Image, ImageDraw
+
+    if len(frames) > WATCH_MAX:  # evenly picked, the first and the last among them
+        frames = [frames[round(i * (len(frames) - 1) / (WATCH_MAX - 1))] for i in range(WATCH_MAX)]
+    cols = math.ceil(math.sqrt(len(frames)))
+    w, h = frames[0][1].size
+    out = Image.new("RGB", (cols * w, math.ceil(len(frames) / cols) * (h + 18)), "white")
+    d = ImageDraw.Draw(out)
+    for n, (t, img) in enumerate(frames):
+        x, y = n % cols * w, n // cols * (h + 18)
+        d.text((x + 4, y + 3), f"{n + 1}: {t:.1f} s", fill="black")
+        out.paste(img, (x, y + 18))
+    buf = io.BytesIO()
+    out.save(buf, "JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+# ------------------------------------------------------------------ following
+def _patch(screen: Region, x: int, y: int, reach: int) -> tuple[Any, int, int]:
+    """The screen round a point, and where its corner is."""
+    from alice.reflex.close_up import capture
+
+    left, top = max(screen.left, x - reach), max(screen.top, y - reach)
+    right, bottom = min(screen.left + screen.width, x + reach), min(screen.top + screen.height, y + reach)
+    return capture(Region(left, top, max(1, right - left), max(1, bottom - top))), left, top
+
+
+def _blob(img: Any, colour: tuple[int, ...], x: int, y: int) -> tuple[int, int, int] | None:
+    """(x, y, size) of the thing in `colour` nearest to (x, y) in the picture: its connected pixels, so that another one
+    of the same colour doesn't pull the pointer away. Looked for at a third of the size, which is plenty for a pointer."""
+    from PIL import Image
+
+    k = 3
+    small = img.resize((max(1, img.width // k), max(1, img.height // k)), Image.Resampling.NEAREST)
+    w, h = small.size
+    raw = small.convert("RGB").tobytes()
+    r, g, b = colour
+    alike = {i for i in range(w * h) if abs(raw[3 * i] - r) <= ALIKE and abs(raw[3 * i + 1] - g) <= ALIKE
+             and abs(raw[3 * i + 2] - b) <= ALIKE}
+    if not alike:
+        return None
+    cx, cy = x // k, y // k
+    seed = min(alike, key=lambda i: (i % w - cx) ** 2 + (i // w - cy) ** 2)
+    todo, found = [seed], {seed}
+    while todo:
+        i = todo.pop()
+        for j in (i - 1 if i % w else -1, i + 1 if i % w < w - 1 else -1, i - w, i + w):
+            if j in alike and j not in found:
+                found.add(j)
+                todo.append(j)
+    return (round(sum(i % w for i in found) / len(found) * k), round(sum(i // w for i in found) / len(found) * k), len(found))
+
+
+def follow(ctx: ToolContext, pg: Any, screen: Region, x: int, y: int, seconds: float, slack: float) -> str:
+    """Keep the pointer on the thing at (x, y) while it moves, by its colour. The model sees one picture a second, far too
+    few for this, so it only says which one. Ends early when it is gone, or when the user moves the mouse."""
+    from alice.modes.drive import UserTakeover
+    from alice.tools.computer import mouse_position
+
+    img, left, top = _patch(screen, x, y, REACH)
+    near = img.convert("RGB").crop((x - left - 2, y - top - 2, x - left + 3, y - top + 3))
+    colour = tuple(sorted(c)[len(c) // 2] for c in (list(ch.tobytes()) for ch in near.split()))
+    blob = _blob(img, colour, x - left, y - top)
+    size = blob[2] if blob else 1
+    start, seen, dx, dy = time.monotonic(), time.monotonic(), 0, 0
+    pg.moveTo(x, y, _pause=False)
+    put = (x, y)
+    while (now := time.monotonic()) - start < seconds:
+        at = mouse_position()
+        if at is not None and max(abs(at[0] - put[0]), abs(at[1] - put[1])) > slack:
+            raise UserTakeover("user_takeover: the user moved the mouse while ALICE followed something with it")
+        img, left, top = _patch(screen, x + dx, y + dy, REACH)
+        blob = _blob(img, colour, x + dx - left, y + dy - top)
+        if blob is None or blob[2] < size * 0.25:
+            if now - seen > 0.7:
+                return f"it was lost after {now - start:.1f} s; the pointer is where it was last seen"
+            _rest(ctx, now + FRAME)
+            continue
+        seen = now
+        nx, ny = left + blob[0], top + blob[1]
+        dx, dy = max(-60, min(60, nx - x)), max(-60, min(60, ny - y))  # it goes on about as fast as just now
+        x, y = nx, ny
+        put = _inside(screen, x, y)
+        pg.moveTo(*put, _pause=False)
+        _rest(ctx, now + FRAME)
+    return f"followed it for {seconds:.0f} s"
+
+
+# ------------------------------------------------------------------ the tool
+class Hands(Tool):
+    name = "hands"
+    description = (
+        "The mouse and the keyboard at the points you see, several steps in one call, sent right after each other.\n"
+        "- Use it for what has no name to click: draw, drag (cards, files, clips on a timeline, tiles), games, canvas, "
+        "maps and street view, sliders, a beat or a melody, many clicks or keys in a row.\n"
+        "- For one named button or link use reflex: it finds it by its name.\n"
+        "- Put every step you are already sure of into one call, in order. Stop where you must see the result first: the "
+        "screen as it is then comes back with the answer.\n"
+        "Points are [y, x], each 0-1000 of the newest screen picture, y first."
+    )
+    parameters = obj({
+        "steps": {"type": "array", "description": f"At most {MAX_STEPS}, done in order.", "items": {
+            "type": "object", "properties": {
+                "do": {"type": "string", "enum": list(DOES), "description":
+                       "click/double_click/right_click: on each of the points, one after another. drag: press at the first "
+                       "point, go through the others, let go at the last; two points move a thing, more draw a line."
+                       " move: the pointer only. scroll: over the point. key: press keys. type: text into "
+                       "the field that has the keyboard. wait. follow: keep the pointer on the moving thing at the point. watch: look at "
+                       "the screen and get a picture of every change, for things that show only briefly."},
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
+                           "description": "[[y, x], ...]"},
+                "curve": {"type": "boolean", "description": "For drag: a smooth curve through the points instead of straight lines "
+                                                            "with corners. For anything round; about 12 points for a closed shape."},
+                "keys": {"type": "string", "description": "For key: one key or combination, or several separated by spaces, "
+                                                          "pressed in order: 'right', 'ctrl+z', 'up up left'."},
+                "text": {"type": "string", "description": "For type. A new line presses Enter."},
+                "seconds": {"type": "number", "description": "click and key: hold it down this long. drag, move: how long the "
+                                                             "way takes (default 0.35; slower for a drawing). wait, watch, follow: how long."},
+                "amount": {"type": "integer", "description": "For scroll: notches, positive down, negative up. Default 5."},
+                "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "For drag and click."},
+                "times": {"type": "integer", "description": "Do the step this many times."},
+                "every": {"type": "number", "description": "With times, or with several points or keys: seconds from one "
+                          "to the next, kept exactly (a beat, a melody)."},
+            }, "required": ["do"]}},
+    }, ["steps"])
+    risk = COMPUTER
+
+    def summary(self, args: dict[str, Any]) -> str:
+        steps = args.get("steps")
+        does = [str(s.get("do") or "?") for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
+        return ", ".join(does[:6]) + (f" (+{len(does) - 6})" if len(does) > 6 else "")
+
+    def run(self, ctx: ToolContext, steps: Any = None) -> ToolResult:
+        from alice.modes.policy import guard
+
+        if not isinstance(steps, list) or not steps:
+            raise ToolError("steps is a list of steps, e.g. [{\"do\": \"click\", \"points\": [[500, 500]]}]")
+        if len(steps) > MAX_STEPS:
+            raise ToolError(f"at most {MAX_STEPS} steps in one call; send the first ones and look at the result")
+        guard(ctx, self.name, "hands")
+        screen, monitor = the_screen()
+        plan = [read_step(raw, n, screen) for n, raw in enumerate(steps, 1)]  # all are checked before the first is sent
+        return self._run(ctx, plan, screen, monitor)
+
+    def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int) -> ToolResult:
+        from alice.modes import dry_run
+        from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
+        from alice.tools import computer
+        from alice.tools.computer import _pyautogui, _screen_signature, settle_screen
+
+        ctx.state["last_outcome"] = None
+        planned = dry_run.active(ctx)
+        acts = [s for s in plan if s.do not in ("wait", "watch", "move", "follow")]
+        before = _screen_signature(monitor) if acts and not planned and needs_gate("click") else None
+        pg = _pyautogui()
+        if acts and not planned:  # a mouse left in a corner before the job is no emergency stop
+            computer.unpark_mouse(screen.left + screen.width // 2, screen.top + screen.height // 2)
+        started = time.monotonic()
+        seen: list[tuple[float, Any]] = []
+        notes: list[str] = []
+        for n, step in enumerate(plan, 1):
+            if time.monotonic() - started > MAX_SECONDS:
+                notes.append(f"stopped after {n - 1} of {len(plan)} steps: this took {MAX_SECONDS:.0f} s; look, then go on")
+                break
+            try:
+                note = self._one(ctx, step, screen, seen, planned)
+            except pg.FailSafeException:
+                raise ToolError(self._far(n, plan, "the mouse is in a corner of the screen, the emergency stop: nothing more "
+                                                   "was sent")) from None
+            except _Skipped as e:
+                return ToolResult(self._far(n, plan, str(e)))
+            except _Stopped:
+                raise ToolError(self._far(n, plan, "the user stopped ALICE")) from None
+            except ToolError as e:
+                e.args = (self._far(n, plan, str(e)),)  # the same kind of refusal, with how far it got
+                raise
+            if note:
+                notes.append(note)
+        if planned:
+            return ToolResult("\n".join(notes))
+        said = f"done: {', '.join(s.describe() for s in plan[:12])}" + (" ..." if len(plan) > 12 else "")
+        images: list[str] = []
+        if seen:
+            jpeg = sheet(seen)
+            notes.append(f"{len(seen) - 1} {WATCHED}; the pictures are side by side with their times")
+            eyes = ctx.state.get("close_looks")
+            if isinstance(eyes, list):  # a live model gets it with this result (voice/one_model.py)
+                eyes.append(jpeg)
+            else:
+                images.append(jpeg)
+        elif acts:
+            settle_screen(monitor, max_wait=SETTLE)
+        if acts and before is not None:
+            after = _screen_signature(monitor)
+            outcome = (verify_visual("click", before=before, after=after) if after is not None
+                       else unverified("click", "no screen capture was available to verify it"))
+            ctx.state["last_outcome"] = outcome
+            notes.append(outcome_line(outcome))
+        return ToolResult("\n".join([said, *(t for t in notes if t)]), images=images)
+
+    @staticmethod
+    def _far(n: int, plan: list[Step], why: str) -> str:
+        return why if len(plan) == 1 else f"{why}\n({n - 1} of {len(plan)} steps were done before it)"
+
+    def _one(self, ctx: ToolContext, step: Step, screen: Region, seen: list[tuple[float, Any]], planned: bool) -> str:
+        from alice.hud import views
+        from alice.modes import drive
+        from alice.modes.dry_run import intercept
+        from alice.telemetry import request
+        from alice.tools.computer import _pyautogui
+
+        if step.do in ("wait", "watch") and planned:
+            return ""
+        if step.do == "wait":
+            _rest(ctx, time.monotonic() + (0.5 if step.seconds is None else step.seconds))
+            return ""
+        if step.do == "watch":
+            frames, _changes = watch(ctx, screen, 3.0 if step.seconds is None else step.seconds)
+            offset = seen[-1][0] if seen else 0.0
+            seen += [(offset + t, img) for t, img in frames]
+            return ""
+        spot = step.points[0] if step.points else None
+        target = "" if step.said < 2 else f"{step.said} points"
+        skipped = intercept(ctx, self.name, step.do, target=target, text=step.text, keys=" ".join(step.keys), point=spot)
+        if skipped is not None:
+            if planned:
+                return skipped
+            raise _Skipped(skipped)
+        pace = drive.speed(ctx.config)
+        # Only the slow speed waits until the user has seen the pointer: here the model has already chosen every step.
+        pause = pace.preview if pace == drive.SPEED_PROFILES["deliberate"] else 0.0
+        start, note = time.monotonic(), ""
+        for i, stroke in enumerate(step.strokes()):
+            at = stroke.points[0] if stroke.points else None
+            with views.Aim(*(at or (0, 0)), step.do, on=at is not None) as aim:
+                _gate(ctx, stroke)  # right before each: an earlier one may have put another button in that place
+                _not_her_own(stroke)
+                _off_limits(ctx, stroke)
+                # Also before the first: Stop may have come while the user was asked
+                _rest(ctx, start + i * step.every if step.every else time.monotonic() + (GAP if i else 0.0))
+                aim.settle(pause)
+                if step.do == "type":
+                    self._type(ctx, stroke)
+                    continue
+                with drive.driving(ctx):
+                    request.acted(ctx)
+                    if not i:
+                        start = time.monotonic()  # the beat counts from the first one, not from the checks before it
+                    if step.do == "follow":
+                        note = follow(ctx, _pyautogui(), screen, *stroke.points[0], 5.0 if step.seconds is None else step.seconds,
+                                      max(DRIFT, drive.tolerance(ctx.config)))
+                    else:
+                        _send(ctx, _pyautogui(), stroke)
+                if ctx.cancelled():  # it was cut short (a held key), so it is not said to be done
+                    raise _Stopped
+        return note
+
+    @staticmethod
+    def _type(ctx: ToolContext, step: Step) -> None:
+        """In small pieces: between two of them she hears the user, and Stop or their own hand ends it."""
+        from alice.modes import drive
+        from alice.telemetry import request
+
+        for at in range(0, len(step.text), CHUNK):
+            try:
+                if ctx.cancelled():
+                    raise ToolError("the user stopped ALICE")
+                with drive.driving(ctx):
+                    request.acted(ctx)
+                    type_out(step.text[at:at + CHUNK])
+            except ToolError as e:
+                if at:
+                    e.args = (f"{e} ({at} of {len(step.text)} characters were typed)",)
+                raise
+
+
+TOOLS = [Hands()]

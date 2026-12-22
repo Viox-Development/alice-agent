@@ -64,8 +64,8 @@ docs = ["docs/guide/architecture.md"]
 id = "computer"
 name = "Computer control"
 area = "Core"
-summary = "Screenshots, mouse and keyboard, clipboard, app windows and UI Automation."
-code = ["alice/tools/computer.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
+summary = "Screenshots, mouse and keyboard, clipboard, app windows and UI Automation; draws, drags, plays and taps a beat at the points it sees, many steps in one call."
+code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
 extra = "computer"
 docs = ["README.md#using-it"]
 

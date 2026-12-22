@@ -195,6 +195,12 @@ one-model mode has the `look` tool. `alice/reflex/close_up.py` is the one place 
 screen pixels, on any monitor. A close-up clicks nothing, excluded apps are black in it, and the slower agent looks at the
 spot once more before it clicks: if something else is there now, it doesn't.
 
+Things without a name: `reflex` finds its target by name, so it can't draw a lemon, sort eight cards or play 2048. `hands`
+(`alice/tools/hands.py`) takes the points the model sees, up to 60 steps in one call: click, drag (also along a curve), hold,
+keys, text, a beat with exact times, `follow` for something that moves and `watch` for something that shows only briefly.
+Each step passes the mode, "ask before each step", the safety gate, the excluded apps, Stop, double Esc and the takeover.
+`scripts/hands_check.py` tries all of it on a real desktop (the "Hands on Windows" workflow runs it).
+
 ### Feature flags and rollback
 
 Each newer part of screen control can be turned off on its own in `[computer_use]`, so a regression on one system
