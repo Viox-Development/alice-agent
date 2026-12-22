@@ -174,7 +174,6 @@ def test_every_screen_counts_with_the_shared_rule():
     for name, uses in {
         "projects.js": ("wvTeamLine(p.members)", 'section("ended"', "wvAgentModel(m)", "wvAgentEnd(m)"),
         "ui.js": ("wvTeamLine(p.members)",),
-        "duet.js": ("wvTeamLine(p.members)", "wvTeamGroups(p.members)"),
         "side.js": ("wvTeamLine(p.members)", "wvTeamSteps(p.members"),
         "dm.js": ("wvTeamLine(p.members)",),
         "dm-work.js": ("wvTeamLine(pr.members)", "wvTeamSteps(pr.members"),

@@ -133,7 +133,7 @@ async function ldPeek(force) {
     const [prs, subs, tabs] = await Promise.all([api("/api/prs"), api("/api/subagents"), api("/api/browser/tabs")]);
     P.prs = prs || null; P.subs = subs || null; P.tabs = tabs || null; P.at = Date.now();
   } finally { P.busy = false; }
-  if (PREFS.panel && PREFS.tab === "plan") dChatPage();
+  if (PREFS.panel && PREFS.tab === "plan") luChatPage();
 }
 function ldPeekLoop() {
   clearInterval(LD.peekTimer);
@@ -229,7 +229,7 @@ function ldChatRow() {
   if (row) return row;
   return { id, title: S.status.title || "" };
 }
-function dChatPage() {
+function luChatPage() {
   const body = $("#panelBody");
   if (!body) return;
   const keep = body.scrollTop;
@@ -245,7 +245,7 @@ function dChatPage() {
     const plan = el("section", "ld-plan");
     const h = el("div", "ld-plan-h");
     h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", wvPlanCount(items)));
-    plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; dChatPage(); }));
+    plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; luChatPage(); }));
     page.appendChild(ldIn(plan, 1));
   }
   page.appendChild(ldIn(ldDoors(), 2));
@@ -725,7 +725,7 @@ function ldAgentForm(a, box, defs) {
     app.classList.add("ld-on");
     app.classList.toggle("panel-browser", PREFS.tab === "browser");
     const tab = PREFS.tab;
-    if (tab === "plan") dChatPage();
+    if (tab === "plan") luChatPage();
     else if (tab === "changes") ldChangesPage();
     else if (tab === "context") ldContextPage();
     else if (tab === "browser") ldBrowserPage();

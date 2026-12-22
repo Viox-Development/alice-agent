@@ -190,7 +190,7 @@ def _scripts(page: str) -> list[str]:
 
 def test_both_pages_load_the_shared_rules_before_the_pages_that_use_them():
     desk = _scripts(DESKTOP)
-    assert desk.index("duet.js") < desk.index("workview.js") < desk.index("side.js") < desk.index("main.js")
+    assert desk.index("lumiere.js") < desk.index("workview.js") < desk.index("side.js") < desk.index("main.js")
     phone = _scripts(PHONE)
     assert phone.index("dm.js") < phone.index("workview.js") < phone.index("dm-work.js")
     assert 'href="/static/side.css"' in DESKTOP
@@ -229,20 +229,20 @@ def _declared(src: str) -> list[str]:
 
 
 def test_each_page_is_written_once():
-    """The old pages are gone from duet.js and dm.js, so nothing draws the old look underneath or wins by load order."""
-    duet = _declared((STATIC / "duet.js").read_text(encoding="utf-8"))
+    """The old pages are gone from lumiere.js and dm.js, so nothing draws the old look underneath or wins by load order."""
+    desk = _declared((STATIC / "lumiere.js").read_text(encoding="utf-8"))
     for gone in (
         "dChatTitle",
         "dChatAbout",
         "dChatCard",
-        "dChatPage",
+        "luChatPage",
         "dPlanSteps",
         "dWorkPage",
         "dWorkFill",
         "dSuggestPage",
     ):
-        assert gone not in duet, gone
-    assert "dChatPage" in _declared((STATIC / "side.js").read_text(encoding="utf-8"))
+        assert gone not in desk, gone
+    assert "luChatPage" in _declared((STATIC / "side.js").read_text(encoding="utf-8"))
     dm = _declared((STATIC / "dm.js").read_text(encoding="utf-8"))
     work = _declared((STATIC / "dm-work.js").read_text(encoding="utf-8"))
     for name in ("dmWorkPage", "dmTaskPage", "dmSuggestPage", "dmTeamPage"):
@@ -315,7 +315,7 @@ def test_phone_part_pages_carry_the_desktop_actions():
 
 
 def test_the_tasks_lists_are_the_earlier_ones():
-    # the Tasks list was not to be rewritten (#1094): the round-3 lists are gone and Duet's own list draws again
+    # the Tasks list was not to be rewritten (#1094): the round-3 lists are gone and the earlier list draws again
     side = (STATIC / "side.js").read_text(encoding="utf-8")
     phone = (STATIC / "dm-work.js").read_text(encoding="utf-8")
     for gone in ("function ltDraw(", "drawPane = function", "LT_GROUPS"):

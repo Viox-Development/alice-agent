@@ -127,7 +127,8 @@ button.lu-tile:hover { background: color-mix(in srgb, var(--k) calc(var(--at-ink
 .lu-scene-door b { font-weight: 600; }
 .lu-scene-door:hover { background: var(--at-ghost); }
 .lu-scene-mark { flex: none; display: grid; }
-#chanSub { grid-column: 1 / -1; padding-inline-start: 37px; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.lu-scene-head > .lu-ib { grid-area: 1 / 2; }
+#chanSub { grid-area: 2 / 1 / auto / -1; padding-inline-start: 37px; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
 
 .lu-scroll { flex: 1; min-height: 0; overflow-y: auto; outline: 0; }
 .lu-flow { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: var(--lu-col); min-height: 100%; margin: 0 auto; padding: 8px 26px 20px; }

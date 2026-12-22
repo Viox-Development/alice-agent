@@ -397,7 +397,7 @@ JS = (STATIC / "live.js").read_text(encoding="utf-8")
 
 def test_page_is_drawn_with_the_design_language():
     assert HTML.index('href="/static/alice-ui.css"') < HTML.index('href="/static/atelier.css"') < HTML.index('href="/static/live.css"')
-    assert "duet-mode.js" in HTML  # light and dark follow the app's setting
+    assert "mode.js" in HTML  # light and dark follow the app's setting
     # no colour of its own: every colour is a token, a tint or a mix of them
     rules = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
     assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", rules)

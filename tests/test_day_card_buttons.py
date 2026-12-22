@@ -2,7 +2,7 @@
 
 On the phone, "Show me" on the "Tool of the day" card for channels called show("chat"), the tab the card already
 sits on, so nothing happened; the phone card opened Settings on the phone itself, and "Not now" gave no sign at all.
-Each "go" in work.TOOLS_OF_DAY must reach a real action on the desktop (duet.js luToolGo) and on the phone
+Each "go" in work.TOOLS_OF_DAY must reach a real action on the desktop (lumiere.js luToolGo) and on the phone
 (dm.js dmToolGo), and an answer that fails must say so and give the buttons back.
 """
 
@@ -55,7 +55,7 @@ def _run(tmp_path, file: str, name: str) -> dict:
 
 
 def test_every_tool_of_the_day_has_a_go_both_screens_know():
-    for file, name in (("dm.js", "dmToolGo"), ("duet.js", "luToolGo")):
+    for file, name in (("dm.js", "dmToolGo"), ("lumiere.js", "luToolGo")):
         body = _function((STATIC / file).read_text(encoding="utf-8"), name)
         for g in GOES:
             assert f'card.go === "{g}"' in body, (file, g)
@@ -76,7 +76,7 @@ def test_show_me_on_the_phone_changes_something_for_every_tool(tmp_path):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
 def test_show_me_on_the_desktop_changes_something_for_every_tool(tmp_path):
-    out = _run(tmp_path, "duet.js", "luToolGo")
+    out = _run(tmp_path, "lumiere.js", "luToolGo")
     for g in GOES:
         assert out[g], g
     assert out["channels"] == [["luSceneDialog", "object"]]
@@ -87,12 +87,12 @@ def test_an_answer_shows_at_once_and_a_failed_one_gives_the_buttons_back():
     phone = _function((STATIC / "dm.js").read_text(encoding="utf-8"), "dmTool")
     assert "delete DM_CHOICE[card.id]; redraw(); toast(" in phone
     assert phone.index("redraw();") < phone.index('api("/api/feed/answer"')  # the choice line shows before the answer
-    desk = (STATIC / "duet.js").read_text(encoding="utf-8")
+    desk = (STATIC / "lumiere.js").read_text(encoding="utf-8")
     m = re.search(r"^async function luAnswerCard\(card, choice\) {\n.*?^}\n", desk, re.M | re.S)
     assert m and "delete LU_CHOICE[card.id]; redraw(); toast(" in m.group(0)
 
 
 def test_not_now_says_it_was_heard():
-    for file, name in (("dm.js", "dmTool"), ("duet.js", "luToolCard")):
+    for file, name in (("dm.js", "dmTool"), ("lumiere.js", "luToolCard")):
         body = _function((STATIC / file).read_text(encoding="utf-8"), name)
         assert "toast(_(\"Okay. There's a new one tomorrow\"))" in body, file

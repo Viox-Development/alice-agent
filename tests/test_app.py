@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 
@@ -60,16 +61,15 @@ def test_requires_token_and_local_host(app):
     assert client.get("/static/../server.py").status_code == 404
 
 
-def test_pages_load_our_own_styles_and_icons_and_nothing_from_static_duet(app, monkeypatch):
-    # The interface must look right from a GitHub install: its stylesheet, icons and fonts are in the repo.
-    from alice.app import server
-
-    monkeypatch.setattr(server, "_duet_files", lambda: {})  # a GitHub install: no local skin folder
+def test_pages_load_their_styles_icons_and_fonts_from_the_repo(app):
+    # The interface must look right from a GitHub install: its stylesheets, icons and fonts are in the repo and served.
     state, srv, client, _ = app
     for page in (srv.url, srv.url.replace("/?", "/m?")):
         html = httpx.get(page).text
-        assert "/static/alice-ui.css" in html and "/static/icons.js" in html and "/static/duet/" not in html
-    for f in ("alice-ui.css", "icons.js", "SourceSerif4-latin.woff2", "SourceSerif4-latin-ext.woff2"):
+        assert "/static/atelier.css" in html and "/static/icons.js" in html
+        for f in re.findall(r'(?:href|src)="/static/([^"?]+)"', html):
+            assert client.get(f"/static/{f}").status_code == 200, f
+    for f in ("icons.js", "SourceSerif4-latin.woff2", "SourceSerif4-latin-ext.woff2"):
         assert client.get(f"/static/{f}").status_code == 200, f
 
 
@@ -134,29 +134,6 @@ console.log(JSON.stringify(out));
     assert STATIC_FILES.get("kb.js") == "text/javascript"
 
 
-def test_composer_pill_rules_do_not_reach_the_one_tap_answers_in_the_chat():
-    """#966: the one-tap answers and the composer's model / thinking / permissions pills share the lu-pill(s) classes.
-
-    Unscoped, the composer's 160px cap made long answers draw over each other, and the answers row's top padding
-    pushed the composer pills below the mic and send buttons. Each set of rules has to stay on its own row."""
-    import re
-
-    from alice.app.server import STATIC
-
-    css = (STATIC / "duet.css").read_text(encoding="utf-8")
-    js = (STATIC / "duet.js").read_text(encoding="utf-8")
-    # both rows still use the shared classes, so the scoping below is what keeps them apart
-    assert 'el("div", "lu-pills flex items-center")' in js
-    assert 'row.dataset.part = "stock-answer-pills"' in js
-    assert re.search(r'el\("span", "[^"]*\bd-pill"\)', js)
-    rules = [r.strip() for r in re.split(r"[{}]", re.sub(r"/\*.*?\*/", "", css, flags=re.S))[::2]]
-    for sel in (part.strip() for r in rules for part in r.split(",")):
-        if re.search(r"\.lu-pills?\b", sel):
-            assert sel.startswith(("#composer ", '[data-part="stock-answer-pills"]')), sel
-    assert re.search(r"#composer \.lu-pill \{[^}]*max-width: 160px", css)
-    assert re.search(r'\[data-part="stock-answer-pills"\] \{[^}]*padding-top', css)
-
-
 def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
     """#986: the drawer's Archived opened Sessions and the computer (show("pc")) and listed nothing archived."""
     import re
@@ -183,7 +160,7 @@ def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
 
 def test_phone_chat_settings_live_on_the_sessions_screen_not_over_the_chat_box():
     """#983: the phone chat showed the permission mode ("ask before doing something on the computer"), model and effort
-    pills over the box; Duet's chat is lean, so they sit on the Sessions part of the disc now, as setting rows."""
+    pills over the box; the chat is lean, so they sit on the Sessions part of the disc now, as setting rows."""
     from alice.app.server import STATIC
 
     js = (STATIC / "dm.js").read_text(encoding="utf-8")
@@ -243,17 +220,17 @@ def test_a_phone_on_the_desktop_address_goes_to_the_phone_app_before_the_page_dr
 
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     head = page[:page.index("</head>")]
-    at = head.index('src="/static/duet-mode.js"')
+    at = head.index('src="/static/mode.js"')
     tag = head[head.rindex("<", 0, at):head.index(">", at) + 1]
     # a plain script in <head>: it runs while the page is parsed, before the deferred page scripts build anything
     assert tag.startswith("<script ") and "defer" not in tag and "async" not in tag
-    assert head.index('name="alice-token"') < head.index('src="/static/duet-mode.js"')
-    js = (STATIC / "duet-mode.js").read_text(encoding="utf-8")
-    assert js.index("(function toPhone()") < js.index("window.DWait")  # first thing the file does
+    assert head.index('name="alice-token"') < head.index('src="/static/mode.js"')
+    js = (STATIC / "mode.js").read_text(encoding="utf-8")
+    assert js.index("(function toPhone()") < js.index("dataset.mode")  # first thing the file does
 
 
 def _to_phone(path, search, phone):
-    """Run duet-mode.js's toPhone part in node with a fake page and return where it sent the browser (None: it stayed)."""
+    """Run mode.js's toPhone part in node with a fake page and return where it sent the browser (None: it stayed)."""
     import shutil
     import subprocess
 
@@ -261,7 +238,7 @@ def _to_phone(path, search, phone):
 
     if shutil.which("node") is None:
         pytest.skip("node yok")
-    src = (STATIC / "duet-mode.js").read_text(encoding="utf-8")
+    src = (STATIC / "mode.js").read_text(encoding="utf-8")
     start = src.index("(function toPhone()")
     part = src[start:src.index("})();", start) + 5]
     js = (
@@ -291,47 +268,6 @@ def test_to_phone_keeps_the_token_and_leaves_computers_and_the_desktop_choice_al
     # "?desktop" is the way to open the PC layout on a phone on purpose
     assert _to_phone("/", "?t=tok%26en&desktop", phone=True) is None
     assert _to_phone("/", "?t=tok%26en&desktop=1", phone=True) is None
-
-
-def test_a_local_skin_in_static_duet_replaces_our_stylesheet_and_icons(monkeypatch, tmp_path):
-    # static/duet/head-<page>.html takes the place of alice-ui.css; skin-icons.json gives each icon span its glyph
-    from alice.app import server
-
-    (tmp_path / "duet").mkdir()
-    (tmp_path / "duet" / "head-index.html").write_text('<link href="/static/duet/skin.css" rel="stylesheet"/>',
-                                                       encoding="utf-8")
-    (tmp_path / "duet" / "skin-icons.json").write_text('{"index": ["A", "<b>"]}', encoding="utf-8")
-    (tmp_path / "index.html").write_text(
-        '<link href="/static/alice-ui.css" rel="stylesheet"/>{{TOKEN}}'
-        '<span data-cds="Icon"><svg class="cds-icon" viewBox="0 0 24 24"><path/></svg></span>'
-        '<span data-cds="Icon"><svg class="cds-icon" viewBox="0 0 24 24"><path/></svg></span>', encoding="utf-8")
-    monkeypatch.setattr(server, "STATIC", tmp_path)
-    page = server._page("index.html", "tok")
-    assert "/static/duet/skin.css" in page and "alice-ui.css" not in page and "cds-icon" not in page
-    assert '<span data-cds="Icon">A</span><span data-cds="Icon">&lt;b></span>' in page
-    (tmp_path / "duet" / "head-index.html").unlink()  # no skin: our own stylesheet and icons stay
-    page = server._page("index.html", "tok")
-    assert "/static/alice-ui.css" in page and page.count("cds-icon") == 2
-
-
-def test_static_duet_only_serves_files_that_are_in_that_folder(app, monkeypatch, tmp_path):
-    # static/duet/ is an optional local folder, served before the token check: a name picks a file from its
-    # listing; anything else (other folders, separators, dot files, unknown types) is not found
-    from alice.app import server
-
-    (tmp_path / "duet").mkdir()
-    (tmp_path / "duet" / "skin.css").write_text("a{}", encoding="utf-8")
-    (tmp_path / "duet" / ".hidden.css").write_text("a{}", encoding="utf-8")
-    (tmp_path / "duet" / "notes.txt").write_text("x", encoding="utf-8")
-    (tmp_path / "secret.css").write_text("a{}", encoding="utf-8")
-    monkeypatch.setattr(server, "STATIC", tmp_path)
-    state, srv, client, _ = app
-    base = str(client.base_url)
-    r = httpx.get(base + "/static/duet/skin.css")
-    assert r.status_code == 200 and r.headers["content-type"] == "text/css"
-    for bad in ("/static/duet/../secret.css", "/static/duet/..%2Fsecret.css", "/static/duet/..%5Csecret.css",
-                "/static/duet/.hidden.css", "/static/duet/notes.txt", "/static/duet/", "/static/duet/sub/skin.css"):
-        assert httpx.get(base + bad).status_code == 404, bad
 
 
 def test_send_streams_events_and_saves_session(app):

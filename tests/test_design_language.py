@@ -34,9 +34,8 @@ def test_both_pages_load_the_design_language_after_the_base_styles():
     for page in ("index.html", "m.html"):
         html = (STATIC / page).read_text(encoding="utf-8")
         assert html.count('href="/static/atelier.css"') == 1, page
-        # after the base stylesheet, before the screens' own stylesheets, which may build on it
-        assert html.index('href="/static/alice-ui.css"') < html.index('href="/static/atelier.css"'), page
-        for own in re.findall(r'href="/static/((?:duet|kasa|dm|dm-create|side|settings)\.css)"', html):
+        # before the screens' own stylesheets, which build on it
+        for own in re.findall(r'href="/static/((?:lumiere|kasa|dm|dm-create|side|settings)\.css)"', html):
             assert html.index('href="/static/atelier.css"') < html.index(f'href="/static/{own}"'), (page, own)
 
 
@@ -114,7 +113,7 @@ def test_both_pages_load_the_motion_script_before_the_screens():
     for page in ("index.html", "m.html"):
         html = (STATIC / page).read_text(encoding="utf-8")
         assert html.count('src="/static/atelier.js"') == 1, page
-        first_screen = min(html.index(f'src="/static/{s}"') for s in ("ui.js", "m.js", "duet.js", "dm.js") if f'src="/static/{s}"' in html)
+        first_screen = min(html.index(f'src="/static/{s}"') for s in ("ui.js", "m.js", "lumiere.js", "dm.js") if f'src="/static/{s}"' in html)
         assert html.index('src="/static/atelier.js"') < first_screen, page
 
 

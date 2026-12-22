@@ -227,9 +227,9 @@ out.again = rows.filter((x) => !x.tag).length;
     assert out["again"] == 120  # the flag didn't stay on
 
 
-def test_duet_wrappers_keep_the_one_argument_renderhistory():
-    """duet.js wraps renderHistory(items) twice and passes only the items: "load earlier" must not rely on a second
+def test_the_desktop_wrappers_keep_the_one_argument_renderhistory():
+    """lumiere.js wraps renderHistory(items) twice and passes only the items: "load earlier" must not rely on a second
     argument."""
-    duet = (STATIC / "duet.js").read_text(encoding="utf-8")
-    assert "renderHistory = function (items)" in duet
+    js = (STATIC / "lumiere.js").read_text(encoding="utf-8")
+    assert "renderHistory = function (items)" in js
     assert "HIST.more = true" in _app()
