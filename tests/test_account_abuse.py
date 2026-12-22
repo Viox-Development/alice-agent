@@ -317,7 +317,7 @@ def test_a_full_disk_takes_nothing_new_but_lets_go(server, tmp_path, monkeypatch
     phone.delete("cloud", "a")
     assert server.api.links.offered()["signup"] == "full"
     with pytest.raises(st.FullError):
-        server.store.create(crypto.DeviceKeys.generate().public, "x", "pc", "a", identity=st.Identity("email", b"1" * 32, "x"))
+        server.store.create(crypto.DeviceKeys.generate().public, "x", "pc", "a", identities=[st.Identity("email", b"1" * 32, "x")])
 
 
 def test_an_account_that_signed_up_by_itself_gets_less_room(server, tmp_path):
@@ -384,7 +384,7 @@ def test_mailboxes_are_counted_as_one_whatever_they_are_called():
 def test_an_account_nobody_set_up_goes_and_one_that_is_used_stays(server, tmp_path):
     phone, _, _ = sign_up(server, tmp_path)
     half = [server.store.create(crypto.DeviceKeys.generate().public, "x", "pc", "a",
-                                identity=st.Identity("email", bytes([n]) * 32, "x"))[0] for n in range(2)]
+                                identities=[st.Identity("email", bytes([n]) * 32, "x")])[0] for n in range(2)]
     server.clock.now += st.UNUSED_KEPT + 1
     server.store._db.execute("UPDATE devices SET last_seen = ? WHERE account = ?", (server.clock.now, half[1]))
     assert server.store.unused_accounts() == [half[0]] and phone.account not in half
@@ -404,7 +404,7 @@ def with_folder(server, tmp_path):
 def test_tidying_removes_what_nobody_set_up_but_never_chats(server, tmp_path):
     root, _ = with_folder(server, tmp_path)
     made = [server.store.create(crypto.DeviceKeys.generate().public, "x", "pc", "a",
-                                identity=st.Identity("email", bytes([n]) * 32, "x"))[0] for n in range(2)]
+                                identities=[st.Identity("email", bytes([n]) * 32, "x")])[0] for n in range(2)]
     for account in made:
         (cloud.add_account(account, root) / "sessions").mkdir()
     (hosts.account_home(made[1], root) / "sessions" / "chat.json").write_text("{}")

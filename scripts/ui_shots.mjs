@@ -492,7 +492,8 @@ async function desktopCloud() {
 
 // ALICE in the cloud on the desktop: Settings → Cloud and phone in every state an account can be in, its windows, the
 // sidebar's Cloud row, a cloud chat with and without a model, and the first run's last step. The shots server has no
-// account, so what the page asks for is answered here. English and Turkish, light and dark.
+// account, so what the page asks for is answered here. English and Turkish, light and dark. (The phone has no such page:
+// its account screens are the Android app's own; a phone's browser meets the sign-in page, signInPage below.)
 const PC = { ok: true, signed_in: true, url: "https://alice.example", account: "a1", state: "approved", device: "d1", name: "Workstation",
   fingerprint: "AB12-CD34-EF56-7890", own_server: false, recovery_unseen: false };
 const PREVIEW = {
@@ -505,7 +506,7 @@ const WAYS = { identities: [{ kind: "google", id: "g", hint: "a•••@example
 const accountAnswers = (qr) => ({
   "/api/account": PC,
   "/api/cloud/state": { ok: true, model_ready: false },
-  about: { ok: true, info: { ways: WAYS, usage: { items: 61, bytes: 1900000, most_items: 5000, most_bytes: 50000000 }, limited: true, reset: null, fresh: true } },
+  about: { ok: true, info: { ways: WAYS, usage: { items: 61, bytes: 1900000, most_items: 5000, most_bytes: 50000000 }, limited: true, reset: null, fresh: true, offers: { google: true, email: true } } },
   upload: (b) => ({ ok: true, state: "ask", preview: b.preview ? PREVIEW : undefined }),
   secrets: { ok: true, logins: PREVIEW.logins.map((x, i) => ({ ...x, where: i ? "devices" : "cloud", moving_to: "", here: true })),
     env: [{ name: "GEMINI_API_KEY", marked: true, in_cloud: true }, { name: "GROQ_API_KEY", marked: false, in_cloud: false }] },
@@ -524,46 +525,86 @@ const accountAnswers = (qr) => ({
 });
 const ON = { upload: (b) => ({ ok: true, state: "on", memory: true, new_logins: "devices", preview: b.preview ? { ...PREVIEW, memory: { ...PREVIEW.memory, in_cloud: 42 }, logins: PREVIEW.logins.map((x, i) => ({ ...x, where: i ? "devices" : "cloud" })) } : undefined }) };
 const PRINT = "5F2A-91C0-77D4-0B1E";
+const press = (words) => async (page) => {  // a button by its English words, in the page's language; of the open window, if there is one
+  const why = await page.evaluate((w) => {
+    const t = _(w), box = document.getElementById("overlay").hidden ? "#setRows" : "#dialog";
+    const b = [...document.querySelectorAll(box + " button")].find((n) => n.offsetParent && n.textContent === t);
+    if (!b) return `no button in ${box}: ${w}`;
+    if (b.disabled) return `the button can't be pressed: ${w}`;
+    b.click();
+    return "";
+  }, words);
+  if (why) throw new Error(why);
+};
+const pause = (ms) => (page) => page.waitForTimeout(ms);
+const title = (words) => (page) => page.waitForFunction((w) => !document.getElementById("overlay").hidden && [...document.querySelectorAll("#dialog h2")].some((h) => h.textContent === _(w)), words, { timeout: 12000 });
+const unfold = (page) => page.evaluate(() => { document.querySelector("#setRows .acct-scene details.sx-more").open = true; });
 const letIn = async (page) => {  // Approve, the two values from the other screen, Approve
   await press("Approve")(page);
   await page.evaluate(() => { const [code, print] = document.querySelectorAll("#dialog input"); code.value = "K7MP-3XQR"; print.value = "0C44-8E21-B7F0-6A19"; });
   await press("Approve")(page);
-};
-const press = (words) => async (page) => {  // a button by its English words, in the page's language
-  const ok = await page.evaluate((w) => { const t = _(w); const b = [...document.querySelectorAll("#dialog button, #setRows button")].filter((n) => n.offsetParent && n.textContent === t); if (b.length) b[0].click(); return b.length; }, words);
-  if (!ok) throw new Error("no button: " + words);
 };
 // a PC that waits until its first "check", which says that it is in
 const justIn = () => {
   let state = "pending";
   return { "/api/account": () => ({ ...PC, state }), check: () => ({ ok: true, state: (state = "approved"), account_fingerprint: PRINT }) };
 };
-// name: [what differs from accountAnswers (or a function that makes it afresh), what is pressed on the page, true: shot over its whole length]
+const IN_FOUR_DAYS = Math.round(Date.now() / 1000) + 4 * 86400;
+const OUT = { ok: true, signed_in: false, url: "", state: "", own_server: false };
+const ABOUT = accountAnswers({}).about;
+const aboutWith = (more) => ({ ok: true, info: { ...ABOUT.info, ...more } });
+// A new person's whole way in, in one walk: the browser's window, the recovery code, what the cloud may use, getting ready.
+let walk = "";
+const newAccount = () => {
+  walk = "out";
+  return {
+    "/api/account": () => (walk === "in" || walk === "given" ? PC : OUT),
+    connect_state: () => (walk === "out" ? { ok: true, state: "opened" } : walk === "done" ? { ok: true, state: "done" }
+      : { ok: true, state: "finished", result: { ok: true, state: "approved", new: true, recovery_code: "7KQP-M2XW-94TD-RB6H-CVJ8-3FNY-A5ZE-KS1G" } }),
+    upload: (b) => (walk === "given" ? ON.upload(b) : { ok: true, state: "ask", preview: b.preview ? PREVIEW : undefined }),
+    give: () => { walk = "given"; return { ok: true }; },
+  };
+};
+const NEW_ACCOUNT = [
+  press("Continue with your account"), title("Go on in your browser"), (page, shoot) => shoot("browser"),
+  () => { walk = "done"; }, (page) => page.waitForSelector("#dialog .acct-typed:not([hidden])", { timeout: 12000 }), (page, shoot) => shoot("browser-code"),
+  () => { walk = "in"; }, title("Keep your recovery code"), pause(300), (page, shoot) => shoot("recovery-new"),
+  press("I wrote it down on paper"), (page, shoot) => shoot("recovery-kept"),
+  press("Continue"), title("Which one should work in the cloud?"), (page, shoot) => shoot("give-empty"),
+  (page) => page.click("#dialog .acct-tick input"), (page, shoot) => shoot("give-ticked"),
+  press("Begin"), title("Your first cloud chat is getting ready"),
+];
+// name: [what differs from accountAnswers (or a function that makes it afresh), what is pressed on the page (a step may
+// take a picture of its own: shoot(name)), "whole": shot over its whole length, "light": in the light theme only]
 const ACCOUNT_SCENES = {
-  "signed-out": [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false } }, [], true],
-  browser: [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false } }, [press("Continue with your account")]],
-  unreachable: [{ "/api/account": { ok: true, signed_in: false, url: "", state: "", own_server: false }, connect: { ok: false, code: "unreachable", error: "" } }, [press("Continue with your account")]],
-  "old-server": [{ "/api/account": { ok: true, signed_in: false, url: "https://alice.example", state: "", own_server: true }, connect: { ok: false, code: "old", error: "" } }, [press("Continue with your account")], true],
-  pending: [{ "/api/account": { ...PC, state: "pending" }, about: { ok: true, info: { reset: null } } }, [], true],
-  "pending-reset": [{ "/api/account": { ...PC, state: "pending" }, about: { ok: true, info: { reset: { mine: true, at: 1798300000 } } } }, [], true],
-  "no-model": [{ "/api/account": { ...PC, recovery_unseen: true } }, [], true],
-  choosing: [{}, [press("Choose")]],
+  "signed-out": [{ "/api/account": OUT }, [], "whole"],
+  "getting-ready": [newAccount, NEW_ACCOUNT],
+  unreachable: [{ "/api/account": OUT, connect: { ok: false, code: "unreachable", error: "" } }, [press("Continue with your account"), title("The server can't be reached")]],
+  "ran-out": [{ "/api/account": OUT, connect_state: { ok: true, state: "gone" } }, [press("Continue with your account"), title("The page ran out")], "light"],
+  "old-server": [{ "/api/account": { ...OUT, url: "https://alice.example", own_server: true }, connect: { ok: false, code: "old", error: "" } }, [press("Continue with your account"), pause(600)], "whole"],
+  pending: [{ "/api/account": { ...PC, state: "pending" }, about: { ok: true, info: { reset: null } } }, [], "whole"],
+  "pending-other": [{ "/api/account": { ...PC, state: "pending" }, about: { ok: true, info: { reset: null } } }, [unfold], "whole"],
+  "pending-reset": [{ "/api/account": { ...PC, state: "pending" }, about: { ok: true, info: { reset: { mine: true, at: IN_FOUR_DAYS } } } }, [unfold], "whole light"],
+  "approved-here": [justIn, [title("This computer was added")]],
+  "no-model": [{}, [], "whole"],
+  "recovery-unseen": [{ "/api/account": { ...PC, recovery_unseen: true } }, [], "light"],
+  "no-ai": [{ upload: (b) => ({ ok: true, state: "ask", preview: b.preview ? { ...PREVIEW, logins: [], keys_left: [] } : undefined }) }, [press("Choose")], "light"],
   "getting-model": [ON, []],
-  "nothing-ticked": [{ upload: (b) => ({ ok: true, state: "ask", preview: b.preview ? { ...PREVIEW, memory: { on: false } } : undefined }) }, [press("Choose")]],
-  "take-back": [ON, [press("Choose again"), (page) => page.evaluate(() => { for (const i of document.querySelectorAll("#dialog .acct-tick input")) if (i.checked) i.click(); })]],
-  "memory-off": [ON, [(page) => page.evaluate(() => { const l = [...document.querySelectorAll("#setRows .sx-line")].find((n) => n.textContent.includes(_("What ALICE remembers about you"))); l.querySelector("button, input").click(); })]],
-  "old-server-in": [{ ...ON, about: { ok: true, old: true, info: {} } }, [], true],
-  "removal-unfinished": [{ ...ON, devices: { ...accountAnswers({}).devices, rotate: true } }, [], true],
-  ready: [{ ...ON, "/api/cloud/state": { ok: true, model_ready: true, model: "claude:claude-sonnet" } }, [], true],
-  "cloud-down": [{ ...ON, "/api/cloud/state": { ok: false, code: "unreachable", error: "" } }, []],
-  invite: [ON, [press("Show the code")]],
-  "let-in": [{ ...ON, invite_state: { ok: true, found: { name: "Pixel 8", kind: "phone" } } }, [press("Show the code"), (page) => page.waitForTimeout(1800)]],
+  ready: [{ ...ON, "/api/cloud/state": { ok: true, model_ready: true, model: "claude:claude-sonnet" } }, [], "whole"],
+  "cloud-down": [{ ...ON, "/api/cloud/state": { ok: false, code: "unreachable", error: "unreachable" } }, []],
+  "add-address": [{ ...ON, about: aboutWith({ ways: { identities: [], passkeys: [], password: true, name: "ada" } }) }, []],
+  "add-way": [ON, [press("Add another way"), title("Go on in your browser")], "light"],
+  "take-back": [ON, [press("Choose again"), (page) => page.evaluate(() => { for (const i of document.querySelectorAll("#dialog .acct-tick input")) if (i.checked) i.click(); })], "light"],
+  "memory-off": [ON, [(page) => page.evaluate(() => { const l = [...document.querySelectorAll("#setRows .sx-line")].find((n) => n.textContent.includes(_("What ALICE remembers about you"))); l.querySelector("button, input").click(); })], "light"],
+  "old-server-in": [{ ...ON, about: { ok: true, old: true, info: {} } }, [], "whole light"],
+  "removal-unfinished": [{ ...ON, devices: { ...accountAnswers({}).devices, rotate: true } }, [], "whole light"],
+  invite: [ON, [press("Add my phone"), title("Scan this square with your phone")]],
+  "let-in": [{ ...ON, invite_state: { ok: true, found: { name: "Pixel 8", kind: "phone" } } }, [press("Add my phone"), title("Add this phone?")]],
   "approve-pc": [ON, [press("Approve")]],
-  "approved-there": [{ ...ON, approve: { ok: true, account_fingerprint: PRINT } }, [letIn]],
-  "approved-here": [justIn, [(page) => page.waitForTimeout(4600)]],
-  recovery: [ON, [press("New recovery code"), press("Make a new one")]],
-  "reset-asked": [{ ...ON, about: { ok: true, info: { ways: WAYS, usage: { bytes: 1900000, most_bytes: 50000000 }, limited: false, reset: { mine: false, at: 1798300000 }, fresh: true } } }, []],
-  delete: [ON, [press("Delete")]],
+  "approved-there": [{ ...ON, approve: { ok: true, account_fingerprint: PRINT } }, [letIn], "light"],
+  recovery: [ON, [press("New recovery code"), press("Make a new one")], "light"],
+  "reset-asked": [{ ...ON, about: aboutWith({ limited: false, reset: { mine: false, at: IN_FOUR_DAYS } }) }, [], "light"],
+  delete: [ON, [press("Delete")], "light"],
 };
 // The page in Turkish: the server gives one language to every page, so its answer is changed on the way.
 async function inTurkish(page) {
@@ -580,12 +621,12 @@ async function accountShots() {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
     const page = await ctx.newPage();
     page.on("pageerror", (e) => errors.push(`desktop account ${lang}: ${e.message}`));
-    let now = accountAnswers(qr), cloudIs = { ok: true, signed_in: false, state: "" };
+    let now = accountAnswers(qr), cloudIs = null;  // cloudIs: what the sidebar is told, when it isn't the scene's own account
     const answer = (key, body) => { const a = now[key]; return typeof a === "function" ? a(body) : a || { ok: true }; };
     await page.route("**/api/account", (r) => r.fulfill({ json: answer("/api/account", {}) }));
     await page.route("**/api/account/action", (r) => { const b = JSON.parse(r.request().postData() || "{}"); return r.fulfill({ json: answer(b.action, b) }); });
     await page.route("**/api/cloud/state*", (r) => r.fulfill({ json: answer("/api/cloud/state", {}) }));
-    await page.route("**/api/cloud/status", (r) => r.fulfill({ json: cloudIs }));
+    await page.route("**/api/cloud/status", (r) => { const a = answer("/api/account", {}); return r.fulfill({ json: cloudIs || { ok: true, signed_in: a.signed_in, state: a.state } }); });
     await page.route("**/api/cloud/sessions", (r) => r.fulfill({ json: [] }));
     await page.route("**/api/cloud/new", (r) => r.fulfill({ json: { ok: true, sid: "20261221-091500-c1d2", session: "20261221-091500-c1d2", model_ready: false } }));
     await page.route("**/api/cloud/history*", (r) => r.fulfill({ json: [] }));
@@ -598,20 +639,32 @@ async function accountShots() {
     for (const theme of THEMES) {
       const tag = `account-${lang}-${theme}`;
       await setTheme(page, theme);
-      for (const [name, [differs, steps, whole]] of Object.entries(ACCOUNT_SCENES)) {
+      cloudIs = null;
+      for (const [name, [differs, steps, how = ""]] of Object.entries(ACCOUNT_SCENES)) {
+        if (how.includes("light") && theme !== "light") continue;
         now = { ...accountAnswers(qr), ...(typeof differs === "function" ? differs() : differs) };
+        const fits = async (what) => {
+          const wide = await page.evaluate(() => ["setRows", "dialog"].filter((id) => { const r = document.getElementById(id); return r.offsetParent && r.scrollWidth > r.clientWidth + 1; }));
+          if (wide.length) errors.push(`${tag} ${what}: wider than its window: ${wide.join(", ")}`);
+        };
+        const shoot = async (what) => {
+          await page.waitForTimeout(200);
+          await fits(what);
+          await page.screenshot({ path: join(out, `${tag}-${what}.jpg`), type: "jpeg", quality: 78 });
+        };
         try {
           await page.evaluate(async () => {
             SX_ACCOUNT.old = null;
+            localStorage.removeItem("acctNoAddress");
             closeDialog();
             document.getElementById("toast").hidden = true;  // what the state before said
+            await refreshCloudSessions(true);
             await showSettings("account");
           });
           await page.waitForTimeout(250);
-          for (const step of steps) { await step(page); await page.waitForTimeout(350); }
-          if (await page.evaluate(() => { const r = document.getElementById("setRows"); return r.scrollWidth > r.clientWidth + 1; })) errors.push(`${tag} ${name}: the page is wider than its window`);
-          if (whole) await shotScroll(page, "#setRows", `${tag}-${name}`);
-          else await page.screenshot({ path: join(out, `${tag}-${name}.jpg`), type: "jpeg", quality: 78 });
+          for (const step of steps) { await step(page, shoot); await page.waitForTimeout(350); }
+          if (how.includes("whole")) { await fits(name); await shotScroll(page, "#setRows", `${tag}-${name}`); }
+          else await shoot(name);
         } catch (e) { errors.push(`${tag} ${name}: ${e.message}`); }
       }
       // the sidebar: signed out, waiting, in; and a cloud chat's line over the composer
@@ -641,65 +694,93 @@ async function accountShots() {
         await page.evaluate(() => closeWizard());
       } catch (e) { errors.push(`${tag} wizard: ${e.message}`); }
     }
-    if (lang === "en") {  // what the browser shows when it comes back to a sign-in nobody started
-      try {
-        await page.goto(`${base}/account/linked?link=none&code=ABCDEFGH`, { waitUntil: "load" });
-        await page.screenshot({ path: join(out, "account-en-light-linked-too-late.jpg"), type: "jpeg", quality: 78 });
-      } catch (e) { errors.push(`account linked: ${e.message}`); }
+    if (lang === "en") {  // what the browser shows when it comes back: signed in, or to a sign-in nobody started. In the server's language
+      for (const theme of THEMES) for (const [name, link] of [["linked", "shots"], ["linked-too-late", "none"]]) {
+        try {
+          await page.emulateMedia({ colorScheme: theme });
+          await page.goto(`${base}/account/linked?link=${link}&code=ABCDEFGH`, { waitUntil: "load" });
+          await page.screenshot({ path: join(out, `account-en-${theme}-${name}.jpg`), type: "jpeg", quality: 78 });
+        } catch (e) { errors.push(`account ${name}: ${e.message}`); }
+      }
     }
     await ctx.close();
   }
 }
 
 // The account server's own sign-in page (account.html), on a computer and on a phone, in every view. The page and its
-// files come from the fake cloud; what it asks is answered here.
-const DOOR = { device: "Workstation", mode: "signin", google: true, email: true, passkey: true, password: true, signup: "open", notice: "x", error: "" };
+// files come from the fake cloud; what it asks is answered here, in the server's own words (alice/account/link.py).
+const DOOR = { mode: "signin", google: true, email: true, passkey: true, password: true, invites: false, signup: "open", notice: true, logo: "", error: "" };
+const DOOR_BARE = { google: false, email: false, passkey: false, signup: "soon" };  // the server before mail and Google are set up
 const DOOR_DONE = { next: "done", code: "K7MP-3XQR", back: "http://127.0.0.1:5123/account/linked?link=x&code=y" };
+const DOOR_MAIL = "ada@example.com";
+const no = (status, code, error) => ({ status, json: { error, code } });
 const tap = (id) => (page) => page.click("#" + id);
+const type = (id, text, enter) => async (page) => { await page.fill("#" + id, text); if (enter) await page.press("#" + id, "Enter"); };
+const signUp = [tap("new-password"), type("nuser", "ada"), type("nsecret", "correct horse battery", true), (page) => page.waitForSelector("#qr svg")];
+// name: [what /v1/link/open says beside DOOR (a function of status and json: it refuses), what is done on the page,
+// {action: another answer}, "light": in the light theme only]
 const DOOR_VIEWS = {
   ways: [{}, []],
-  "ways-error": [{ error: "Google didn't confirm who you are. Try again, or sign in another way." }, []],
-  "passkey-refused": [{}, [tap("passkey")]],
-  code: [{ next: "code", hint: "a•••@example.com" }, []],
-  "code-wrong": [{ next: "code", hint: "a•••@example.com" }, [(page) => page.fill("#digits", "123456"), (page) => page.press("#digits", "Enter")]],
-  create: [{ next: "create", hint: "a•••@example.com" }, []],
-  password: [{}, [tap("password")]],
-  new: [{}, [tap("to-new")]],
-  newpass: [{}, [tap("to-new"), tap("new-password")]],
-  totp: [{}, [tap("to-new"), tap("new-password"), (page) => page.fill("#nuser", "ada"), (page) => page.fill("#nsecret", "correct horse battery"), (page) => page.press("#nsecret", "Enter")]],
-  confirm: [{ mode: "confirm" }, []],
-  add: [{ mode: "add" }, []],
+  "ways-logo": [{ logo: "/account/google-logo" }, [(page) => page.waitForFunction(() => document.getElementById("logo").naturalWidth > 0)]],
+  "ways-error": [{ error: "Google didn't confirm who you are. Try again, or sign in another way." }, [], {}, "light"],
+  "ways-full": [{ signup: "full" }, [], {}, "light"],
+  other: [{ invites: true }, [tap("to-other")]],
+  "passkey-refused": [{}, [tap("to-other"), tap("passkey")], {}, "light"],
+  code: [{ next: "code", address: DOOR_MAIL }, []],
+  "code-wrong": [{ next: "code", address: DOOR_MAIL }, [type("digits", "123456", true)]],
+  create: [{ next: "create", address: DOOR_MAIL }, []],
   done: [DOOR_DONE, []],
-  "done-typed": [{ ...DOOR_DONE, back: "" }, []],
-  "stop-full": [null, []],
+  "done-fallback": [DOOR_DONE, [(page) => page.waitForSelector("#fallback:not([hidden])", { timeout: 9000 })]],
+  "done-typed": [{ ...DOOR_DONE, back: "" }, [], {}, "light"],
+  password: [DOOR_BARE, []],
+  "password-otp": [DOOR_BARE, [type("user", "ada"), type("secret", "correct horse battery", true)]],
+  "password-wrong": [DOOR_BARE, [type("user", "ada"), type("secret", "correct horse battery", true), type("otp", "123456", true)], {}, "light"],
+  invite: [{ ...DOOR_BARE, invites: true }, [tap("login-back"), tap("to-invite")]],
+  "invite-wrong": [{ ...DOOR_BARE, invites: true }, [tap("login-back"), tap("to-invite"), type("ticket", "ABCD-EFGH", true)], { invite: no(400, "invite", "That invitation isn't right, or it was already used.") }, "light"],
+  new: [{ next: "new" }, []],
+  newpass: [{ next: "new" }, [tap("new-password")]],
+  totp: [{ next: "new" }, signUp],
+  add: [{ mode: "add" }, []],
+  "add-other": [{ mode: "add" }, [tap("to-other")]],
+  confirm: [{ mode: "confirm" }, []],
+  "stop-gone": [no(410, "gone", "This page ran out. Go back to ALICE and start again."), []],
+  "stop-tries": [{ next: "code", address: DOOR_MAIL }, [type("digits", "123456", true)], { "email/code": no(410, "tries", "Too many wrong codes. Go back to ALICE and start again.") }],
+  "stop-full": [{ next: "create", address: DOOR_MAIL }, [tap("create")], { create: no(403, "full", "There is no room for new accounts right now. ALICE on your computer works without one.") }],
+  "stop-elsewhere": [no(403, "elsewhere", ""), [], {}, "light"],
 };
 async function signInPage() {
   const origin = new URL(cloudBase).origin;
   const qr = await (await fetch(`${origin}/__qr`)).json();
-  for (const [size, viewport, more] of [["wide", { width: 1440, height: 900 }, {}], ["phone", { width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 }]]) {
+  const usual = {  // what the page's own actions get when a view says nothing else
+    totp: { status: 200, json: { text: "JBSW Y3DP EHPK 3PXP", uri: "", modules: qr.modules } },
+    passkey: { status: 200, json: { publicKey: { challenge: "AAAA", rpId: "127.0.0.1", allowCredentials: [], userVerification: "required" } } },
+    picked: { status: 200, json: { picked: false } },
+    password: no(401, "", "Sign-in failed. Check the name, password and code, or try again later."),
+  };
+  for (const [size, viewport, more] of [["wide", { width: 1280, height: 800 }, {}], ["phone", { width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 }]]) {
     for (const lang of ["en", "tr"]) for (const theme of THEMES) {
       const ctx = await browser.newContext({ viewport, ...more, locale: lang === "tr" ? "tr-TR" : "en-US", colorScheme: theme, reducedMotion: "reduce", bypassCSP: true });
       const page = await ctx.newPage();
       const tag = `signin-${size}-${lang}-${theme}`;
       page.on("pageerror", (e) => errors.push(`${tag}: ${e.message}`));
-      let open = {};
-      await page.route("**/v1/link/*", (r) => {
+      let open = {}, answers = {};
+      await page.route("**/v1/link/**", (r) => {
         const action = r.request().url().split("/v1/link/")[1];
-        if (action === "open") return open ? r.fulfill({ json: { ...DOOR, ...open } }) : r.fulfill({ status: 403, json: { error: "This server has no room for new accounts right now.", code: "full" } });
-        if (action === "totp") return r.fulfill({ json: { text: "JBSW Y3DP EHPK 3PXP", uri: "", modules: qr.modules } });
-        if (action === "passkey") return r.fulfill({ json: { publicKey: { challenge: "AAAA", rpId: "127.0.0.1", allowCredentials: [], userVerification: "required" } } });
-        return r.fulfill({ status: 400, json: { error: "That code isn't right.", code: "code" } });
+        if (action === "open") return r.fulfill(open.status ? open : { json: { ...DOOR, ...open } });
+        return r.fulfill(answers[action] || usual[action] || no(400, "code", "That code isn't right."));
       });
       await page.route("**/account/linked*", (r) => r.fulfill({ status: 204, body: "" }));  // the page stays, so it can be seen
       await ctx.addInitScript(() => {  // nobody answers the browser's own passkey window here
         if (window.PublicKeyCredential) navigator.credentials.get = async () => { throw new DOMException("no", "NotAllowedError"); };
       });
-      for (const [name, [differs, steps]] of Object.entries(DOOR_VIEWS)) {
+      for (const [name, [differs, steps, said = {}, how = ""]] of Object.entries(DOOR_VIEWS)) {
+        if (how === "light" && theme !== "light") continue;
         open = differs;
+        answers = said;
         try {
           await page.goto("about:blank");
           await page.goto(`${origin}/account#shots`, { waitUntil: "load" });
-          await page.waitForSelector("section:not([hidden])", { timeout: 10000 });
+          await page.waitForSelector("section:not([hidden])", { state: "attached", timeout: 10000 });
           for (const step of steps) { await step(page); await page.waitForTimeout(150); }
           await page.waitForTimeout(350);
           const wrong = await page.evaluate(() => {

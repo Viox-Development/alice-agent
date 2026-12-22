@@ -110,13 +110,21 @@ starts when the phone asks and ends `core_idle_minutes` after the last request. 
 
 ## Accounts
 
-The account page is `https://<your address>/account`. ALICE opens it, the person signs in or makes an account there, and
-ALICE goes on by itself.
+The account page is `https://<your address>/account`. ALICE opens it, the person signs in there, and ALICE goes on by
+itself. A new account needs a mail address that was proven with a code or with Google, so set up at least one of the two
+below. Until then the page only signs in the people who have an account, with a name and a password.
+
+For a few people of your own you can do without both. This prints a code that opens one account within seven days, with a
+passkey or a password. They type it on the sign-in page under **Sign in another way** → **I have an invitation**:
+
+```bash
+sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server invite
+```
 
 | `[server]` setting | Default | Meaning |
 |---|---|---|
 | `max_accounts` | `50` | accounts this server takes; when it is full the page says so, and everyone who has one goes on. `0`: no limit |
-| `signup` | `true` | `false`: no new accounts |
+| `signup` | `true` | `false`: no new accounts, except with an invitation |
 | `new_account_tools` | `false` | may a new account's cloud chats run commands and edit files |
 | `account_max_bytes` | `2000000000` | what an account may keep in its folder |
 | `max_cores` | `60` | account cores at once; the ones used last keep theirs |
@@ -164,7 +172,18 @@ for `openid` and `email` only:
 [server.google]
 client_id = "....apps.googleusercontent.com"
 client_secret_file = "/etc/alice/google.secret"
+logo = "/etc/alice/google.svg"
 ```
+
+Google asks that its button carries Google's own logo, unchanged. Fetch it once; without the file the button has only its
+words:
+
+```bash
+sudo curl -fsSL https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg -o /etc/alice/google.svg
+```
+
+With Google alone, only addresses that Google runs itself (Gmail and Google Workspace) can open an account. For every
+other address the server sends a code too, so set up mail as well.
 
 A button shows only while its part is set up; `journalctl -u alice-api` says at the start what is missing.
 

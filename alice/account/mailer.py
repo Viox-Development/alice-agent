@@ -62,10 +62,13 @@ def clean_address(text: object) -> str:
 
 
 def same(address: str) -> str:
-    """The one spelling an address is looked up by. Gmail reads past dots, and googlemail.com is gmail.com: without
-    this, one mailbox could have two accounts, and Google's spelling could miss the account a typed one made."""
+    """The one spelling an address is looked up by. Gmail reads past dots and
+    whatever follows a plus, and googlemail.com is gmail.com: without this, one mailbox could have many accounts, and
+    Google's spelling could miss the account a typed one made."""
     local, _, domain = address.partition("@")
-    return f"{local.replace('.', '')}@gmail.com" if domain in ("gmail.com", "googlemail.com") else address
+    if domain not in ("gmail.com", "googlemail.com"):
+        return address
+    return f"{(local.partition('+')[0] or local).replace('.', '')}@gmail.com"
 
 
 def mailbox(address: str) -> str:
@@ -85,7 +88,7 @@ class Mailer:
     def __init__(self, settings: Mail, smtp=None):
         self.settings = settings
         self._smtp = smtp or self._connect  # tests: a stand-in
-        self._queue: queue.Queue[tuple[str, EmailMessage]] = queue.Queue(WAITING)
+        self._queue: queue.Queue[tuple[str, EmailMessage, bool]] = queue.Queue(WAITING)
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._closed = threading.Event()
@@ -119,10 +122,11 @@ class Mailer:
         m.set_content(body.format(code=code))
         return m
 
-    def send(self, address: str, code: str, lang: str) -> bool:
-        """Queue the mail. False when too many already wait (the mail server is down)."""
+    def send(self, address: str, code: str, lang: str, really: bool = True) -> bool:
+        """Queue the mail. False when too many already wait (the mail server is down). really: False for one that is
+        only made and then dropped, so that the time the answer takes doesn't say so."""
         try:
-            self._queue.put_nowait((address, self.message(address, code, lang)))
+            self._queue.put_nowait((address, self.message(address, code, lang), really))
         except queue.Full:
             return False
         with self._lock:
@@ -135,7 +139,7 @@ class Mailer:
         idle = 0
         while not self._closed.is_set():
             try:
-                address, message = self._queue.get(timeout=1)
+                address, message, really = self._queue.get(timeout=1)
                 idle = 0
             except queue.Empty:
                 idle += 1
@@ -144,16 +148,21 @@ class Mailer:
                         self._thread = None
                         return
                 continue
-            for attempt in (1, 2):
+            if really:
+                self._deliver(address, message)
+            self._queue.task_done()
+
+    def _deliver(self, address: str, message: EmailMessage) -> None:
+        for attempt in (1, 2):
+            try:
+                server = self._smtp()
                 try:
-                    server = self._smtp()
-                    try:
-                        server.send_message(message, from_addr=self.settings.sender, to_addrs=[address])
-                    finally:
-                        server.quit()
+                    server.send_message(message, from_addr=self.settings.sender, to_addrs=[address])
+                finally:
+                    server.quit()
+                break
+            except (OSError, smtplib.SMTPException) as e:
+                if attempt == 2 or isinstance(e, smtplib.SMTPRecipientsRefused):
+                    # the kind of error only: an SMTP error's text repeats the address
+                    log.warning("a sign-in mail couldn't be sent: %s", type(e).__name__)
                     break
-                except (OSError, smtplib.SMTPException) as e:
-                    if attempt == 2 or isinstance(e, smtplib.SMTPRecipientsRefused):
-                        # the kind of error only: an SMTP error's text repeats the address
-                        log.warning("a sign-in mail couldn't be sent: %s", type(e).__name__)
-                        break

@@ -167,7 +167,7 @@ class FakeCloud:
     makes it answer 503 like a server that can't be reached, so the page's outbox has something to wait out.
     GET /__stats says how many messages arrived, and how many times each client_message_id. The account server's own
     sign-in page is here too (/account, alice/account/pages.py), and GET /__qr a real QR code for the pictures; what the
-    page asks (/v1/link/...) is answered by ui_shots.mjs."""
+    page asks (/v1/link/...) is answered by ui_shots.mjs, so no account is made and no mail is sent."""
 
     def __init__(self) -> None:
         import queue
@@ -205,7 +205,10 @@ class FakeCloud:
         from alice.account import pages
 
         cloud = self
+        # A plain grey square where the server's owner puts Google's own picture, which isn't ours to draw.
+        logo = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" rx="4" fill="#8a8a8a"/></svg>'
         door = SimpleNamespace(links=SimpleNamespace(host=""), passkeys=None, settings=SimpleNamespace(
+            google=SimpleNamespace(logo=logo),
             notice="A sample of the text the server's owner writes here.\n\nWhat is kept, and who can read it."))
 
         class Handler(BaseHTTPRequestHandler):
@@ -360,6 +363,8 @@ def main() -> None:
         mode = "auto"
         sent_samples(work)
     state = AppState(cfg, work, mode, provider_factory=factory)
+    # /account/linked?link=shots is the browser's way back from a sign-in that worked; any other link ran out
+    state.account.linked = lambda link, code: link == "shots"
     bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
     # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs), and

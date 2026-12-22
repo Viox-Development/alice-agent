@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
@@ -423,12 +423,19 @@ class AccountAPI:
 
     def make_account(self, keys: crypto.PublicKeys, device_name: str, kind: str, address: str, *, account: str = "",
                      name: str = "", password: store.Password | None = None, passkey: store.Passkey | None = None,
-                     identity: store.Identity | None = None, invite: bytes = b"") -> tuple[str, store.Tokens]:
+                     identities: Iterable[store.Identity] = (), invite: bytes = b"") -> tuple[str, store.Tokens]:
         made, tokens = self.store.create(keys, device_name, kind, address, name=name, account=account, password=password,
-                                         identity=identity, passkey=passkey, most=self.max_accounts, invite=invite)
-        self.store.attempt("signup-all", "", self.settings.signups_per_day, 24 * 3600)
+                                         identities=identities, passkey=passkey, most=self.max_accounts, per_hour=SIGNUPS_PER_HOUR,
+                                         per_day=self.settings.signups_per_day, invite=invite)
         if self._on_signup:
-            self._on_signup(made)
+            try:
+                self._on_signup(made)
+            except Exception:
+                try:  # no half-made account: the next try starts from nothing
+                    self.drop_account(made)
+                except Exception:
+                    self.store.remove_account(made)
+                raise
         return made, tokens
 
     def _signin(self, method, path, headers, body, data, address) -> dict[str, Any]:

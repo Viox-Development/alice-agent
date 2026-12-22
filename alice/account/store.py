@@ -70,6 +70,7 @@ DISK_AGE = 5.0  # seconds a look at the free space is used again
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 KINDS = dl.KINDS
 APPROVAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to misread
+FAILED_KEPT = 50  # failed passkeys and codes of one account that are written down a day
 INVITATION = 7 * 24 * 3600.0  # seconds the server owner's invitation works
 APPROVAL_LENGTH = 8  # 40 bits: five tries in five minutes can't guess it
 ORPHAN_PART_AGE = 86400.0  # s before the parts of a multi-part item with no head are deleted (a write still going on
@@ -171,7 +172,7 @@ class LimitError(AccountError):
 
 class FullError(AccountError):
     def __init__(self) -> None:
-        super().__init__("There is no room for new accounts right now. ALICE works on this computer without one.")
+        super().__init__("There is no room for new accounts right now. ALICE on your computer works without one.")
 
 
 class NameTaken(AccountError):
@@ -281,6 +282,10 @@ def normalize_code(code: str) -> str:
     return re.sub(r"[\s-]", "", code).upper().replace("0", "O").replace("1", "I")
 
 
+def _mark(password: str) -> bytes:
+    return hashlib.sha256(password.encode()).digest()
+
+
 def _invite_hash(code: str) -> bytes:
     return hashlib.sha256(b"invite\0" + normalize_code(code).encode()).digest()
 
@@ -364,13 +369,16 @@ class AccountStore:
 
     def create(
         self, device: crypto.PublicKeys, device_name: str, kind: str, address: str, *, name: str = "",
-        account: str = "", password: Password | None = None, identity: Identity | None = None,
-        passkey: Passkey | None = None, most: int = 0, invite: bytes = b"",
+        account: str = "", password: Password | None = None, identities: Iterable[Identity] = (),
+        passkey: Passkey | None = None, most: int = 0, per_hour: int = 0, per_day: int = 0, invite: bytes = b"",
     ) -> tuple[str, Tokens]:
         """Make an account with its first device, which is approved at once, and the way its owner proved who they
         are: a password with an authenticator, an identity or a passkey. Everything in one transaction. most: the
-        server's limit on accounts (0: none). invite: the server owner's invitation it is made with, spent here."""
-        if password is None and identity is None and passkey is None:
+        server's limit on accounts; per_hour: on new ones from this address; per_day: on all new ones (0: none). They
+        are counted here, so that sign-ins prepared earlier can't all be finished at once. invite: the server owner's
+        invitation it is made with, spent here."""
+        identities = tuple(identities)
+        if password is None and not identities and passkey is None:
             raise AccountError("An account needs a way to sign in.")
         account = account or self.new_account_id()
         name = check_name(name) if name else "u-" + secrets.token_hex(8)
@@ -378,6 +386,9 @@ class AccountStore:
         with self._tx() as db:
             if (most and db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] >= most) or self.disk_full():
                 raise FullError()
+            if (per_hour and self.signups_from(address, now - 3600) >= per_hour) \
+                    or (per_day and not self._attempt(db, "signup-all", "", per_day, 24 * 3600)):
+                raise LimitError("Too many new accounts were made. Try again later.")
             if invite and not db.execute("DELETE FROM server_invites WHERE hash = ? AND ends > ?", (invite, now)).rowcount:
                 raise AccountError("That invitation was already used, or it ran out.")
             if db.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
@@ -391,7 +402,7 @@ class AccountStore:
                 (account, name, password.hashed if password else NO_PASSWORD, totp,
                  password.totp_step if password else -1, now),
             )
-            if identity is not None:
+            for identity in identities:
                 self._add_identity(db, account, identity, now)
             if passkey is not None:
                 self._add_passkey(db, account, device.device_id, passkey, now)
@@ -453,15 +464,15 @@ class AccountStore:
         ).rowcount:
             raise AccountError("That passkey is already in use.")
 
-    def add_way(self, account: str, device: str, address: str, identity: Identity | None = None,
+    def add_way(self, account: str, device: str, address: str, identities: Iterable[Identity] = (),
                 passkey: Passkey | None = None) -> None:
         """Another way to sign in, for an approved device whose user has just proven who they are."""
         now = self._clock()
         with self._tx() as db:
             self._approved(account, device)
-            if identity is not None:
-                self._add_identity(db, account, identity, now)
-                self._log(db, now, account, device, identity.kind + "-added", True, address)
+            for identity in identities:
+                if self._add_identity(db, account, identity, now):
+                    self._log(db, now, account, device, identity.kind + "-added", True, address)
             if passkey is not None:
                 self._add_passkey(db, account, device, passkey, now)
                 self._log(db, now, account, device, "passkey-register", True, address)
@@ -566,29 +577,51 @@ class AccountStore:
             if not db.execute("DELETE FROM identities WHERE account = ? AND kind = ? AND subject = ?",
                               (account, kind, subject)).rowcount:
                 raise AccountError("That isn't a way to sign in to this account.")
+            if kind == "email" and not db.execute("SELECT 1 FROM identities WHERE account = ? AND kind = 'email'",
+                                                  (account,)).fetchone():
+                # The account belongs to its address. Without one, the same mailbox could open a second account.
+                raise AccountError("Add another mail address first: the account needs one.")
             if self._count_ways(db, account) < 1:
                 raise AccountError("Add another way to sign in first: this is the only one.")
             self._log(db, now, account, device, kind + "-removed", True, address)
 
     def admit(self, account: str, method: str, device: crypto.PublicKeys, device_name: str, kind: str, address: str,
-              identity: Identity | None = None, same_device: bool = False) -> tuple[str, Device, Tokens]:
+              via: Identity | str | bytes | None = None, new: Iterable[Identity] = (),
+              same_device: bool = False) -> tuple[str, Device, Tokens]:
         """Sign a device in after something else proved who its user is (a mailed code, Google, a passkey on the
         sign-in page). A device the account doesn't know is pending, as after a password. same_device: only a device
-        the account already has (proving it once more for something important)."""
+        the account already has (proving it once more for something important). via: what the proof was (an identity, a
+        passkey's id, what use_step() gave); it must still open this account now, since its owner may have removed it after
+        the proof. new: identities proven together with it, which the account gets."""
         now = self._clock()
         try:
             with self._tx() as db:
                 if same_device and self.device(account, device.device_id) is None:
                     raise SignInError("That is another account than the one this device is signed in to.")
-                if identity is not None:
+                if not self._opens(db, account, via):
+                    raise SignInError("That way to sign in was removed or changed meanwhile. Start again.")
+                for identity in new:
                     if self._add_identity(db, account, identity, now):
                         self._log(db, now, account, device.device_id, identity.kind + "-added", True, address)
+                if isinstance(via, Identity):
                     db.execute("UPDATE identities SET last_used = ? WHERE kind = ? AND subject = ?",
-                               (now, identity.kind, identity.subject))
+                               (now, via.kind, via.subject))
                 db.execute("UPDATE accounts SET failures = 0 WHERE id = ?", (account,))
                 return self._admit(db, account, device, device_name, kind, address, now, method)
         except _ForeignDevice:
             raise SignInError(_KEYS_USED_UP) from None
+
+    @staticmethod
+    def _opens(db, account: str, via: Identity | str | bytes | None) -> bool:
+        if isinstance(via, Identity):
+            row = db.execute("SELECT account FROM identities WHERE kind = ? AND subject = ?", (via.kind, via.subject)).fetchone()
+        elif isinstance(via, str):
+            row = db.execute("SELECT account FROM passkeys WHERE id = ?", (via,)).fetchone()
+        else:
+            row = db.execute("SELECT id, password FROM accounts WHERE id = ?", (account,)).fetchone()
+            if row is not None and via is not None and not hmac.compare_digest(_mark(row[1]), via):
+                return False
+        return row is not None and row[0] == account
 
     def fresh(self, device: str, within: float) -> bool:
         """Did this device's user prove who they are in the last `within` seconds?"""
@@ -837,12 +870,14 @@ class AccountStore:
                 rehash = passwords.hash_password(password, self._pepper)
         return row[0], step, rehash
 
-    def use_step(self, account: str, step: int, rehash: str | None) -> None:
-        """Spend a TOTP step a sign-in page's check_password() accepted. SignInError when it was spent meanwhile."""
+    def use_step(self, account: str, step: int, rehash: str | None) -> bytes:
+        """Spend a TOTP step a sign-in page's check_password() accepted; the password it was accepted with, for
+        admit(via=). SignInError when the step was spent, or the password changed, meanwhile."""
         with self._tx() as db:
             if not db.execute("UPDATE accounts SET totp_last = ?, failures = 0, password = COALESCE(?, password)"
                               " WHERE id = ? AND totp_last < ?", (step, rehash, account, step)).rowcount:
                 raise SignInError()
+            return _mark(db.execute("SELECT password FROM accounts WHERE id = ?", (account,)).fetchone()[0])
 
     def _signed_in(self, account, step, rehash, device: crypto.PublicKeys, device_name, kind, address, now):
         with self._tx() as db:
@@ -873,6 +908,8 @@ class AccountStore:
         with self._tx() as db:
             if account is not None and method == "password":
                 db.execute("UPDATE accounts SET failures = failures + 1 WHERE id = ?", (account,))
+            elif method != "password" and (account is None or not self._attempt(db, "failed", account, FAILED_KEPT, 24 * 3600)):
+                return  # nobody would ever read it, and a stranger could fill the disk with such rows
             self._log(db, now, account, device, method, False, address)
 
     def sign_ins(self, account: str, limit: int = 50) -> list[SignIn]:

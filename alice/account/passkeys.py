@@ -339,7 +339,7 @@ class Passkeys:
             raise store.SignInError(FAILED)
         account = self.verify_login(data, binding, keys.device_id, address)
         try:
-            _, device, tokens = self.store.admit(account, "passkey", keys, name, kind, address)
+            _, device, tokens = self.store.admit(account, "passkey", keys, name, kind, address, data["credential"]["id"])
         except store.AccountError:  # a revoked device, or another account's
             self.store._failed(account, keys.device_id, address, self.api._clock(), "passkey")
             raise store.SignInError(FAILED) from None

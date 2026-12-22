@@ -40,6 +40,10 @@ class Post:
     def quit(self):
         pass
 
+    def wait(self, mail):
+        """Until the mail thread has nothing left to do."""
+        mail._queue.join()
+
     def code(self, address):
         for _ in range(200):
             if self.sent and self.sent[-1][0] == address:
@@ -158,11 +162,11 @@ def test_a_mailed_code_makes_the_account_and_the_app_makes_the_vaults(server, tm
     done = page.call("create")
     back = urllib.parse.urlsplit(done["back"])
     assert (back.scheme, back.netloc, back.path) == ("http", "127.0.0.1:5123", "/account/linked")
-    assert page.call("picked") == {"picked": False} and "again" not in done
+    assert page.call("picked") == {"picked": False, "failed": ""} and "again" not in done
     assert page.call("open")["again"]  # loaded once more: the way back didn't work
     done = page.call("open")
     assert app.finish_link(begun["link"], done["code"]) == {"state": "approved", "new": True}
-    assert page.call("picked") == {"picked": True} and page.call("open")["next"] == "picked"
+    assert page.call("picked") == {"picked": True, "failed": ""} and page.call("open")["next"] == "picked"
     page.call("email", 410, email="ada@example.com")
     recovery = app.set_up()
     assert recovery and app.set_up() == ""  # made once
@@ -256,9 +260,15 @@ def test_the_server_sends_no_more_than_its_mails_a_day(tmp_path):
     assert known == {"next": "code", "address": "ada@example.com", "note": link.MAIL_FEW}
     server.post.code("ada@example.com")
     assert [to for to, _ in server.post.sent] == ["ada@example.com"]
-    page.call("email", email="ada@example.com")
-    for address in ("b@example.com", "ada@example.com"):
-        assert page.call("email", 503, email=address)["code"] == "limit"
+    # Also when nothing is left at all, the answers are the same: how much is left says who has an account.
+    for n, address in enumerate(["ada@example.com"] * 2 + ["b@example.com"] * 2):
+        page.address = f"9.9.8.{n}"
+        assert page.call("email", email=address) == {"next": "code", "address": address, "note": link.MAIL_FEW}
+    server.post.wait(server.api.links.mail)
+    assert [to for to, _ in server.post.sent] == ["ada@example.com"] * 2
+    # The account's own computer still gets its code, however many mails strangers asked for.
+    server.post.sent.clear()
+    assert by_mail(server, owner, mode="confirm") == {"state": "approved", "new": False}
     server.store.close()
 
 
@@ -403,6 +413,176 @@ def test_one_mailbox_never_gets_a_second_account_through_another_ones_settings(s
     assert "another ALICE account" in seen["error"] and "next" not in seen
 
 
+def google_joins(server, app, address):
+    """Google says it knows someone with this address, and whoever reads that mailbox typed the code: the way back."""
+    server.google.person = {"sub": "g-9", "email": address, "email_verified": True}
+    begun = app.begin_link()
+    page = Page(server, begun, "6.6.6.6")
+    page.call("open")
+    page.google()
+    server.post.wait(server.api.links.mail)
+    return begun, page, page.call("email/code", code=server.post.code(address))
+
+
+def test_the_mailbox_is_told_that_google_was_added_whatever_happens_on_the_page_after(tmp_path):
+    server = Server(tmp_path, per_day=5)
+    by_mail(server, device(server, tmp_path, "ada", "pc"), "ada@work.example")
+    eve = device(server, tmp_path, "eve", "pc")
+    begun, page, done = google_joins(server, eve, "ada@work.example")
+    page.call("email", 400, email="eve@evil.example")  # the page is done: nobody else can be told instead
+    page.call("google", 400)
+    while server.store.attempt("mail-all", "", 5, link.DAY):
+        pass  # and a used-up day doesn't silence it
+    server.post.sent.clear()
+    assert eve.finish_link(begun["link"], done["code"]) == {"state": "pending", "new": False}
+    server.post.wait(server.api.links.mail)
+    assert [(to, m["Subject"]) for to, m in server.post.sent] == [
+        ("ada@work.example", "Google was added to your ALICE Lumière account")]
+    server.store.close()
+
+
+def test_a_proof_ends_with_the_way_it_was_given_with(server, tmp_path):
+    """What its owner removes, or changes, opens nothing any more, also not for someone who proved it just before."""
+    ada, eve = device(server, tmp_path, "ada", "pc"), device(server, tmp_path, "eve", "pc")
+    by_mail(server, ada, "ada@old.example")
+    ada.set_up()
+    page = Page(server, begun := ada.begin_link(mode="add"))
+    page.call("open")
+    page.call("email", email="ada@new.example")
+    ada.finish_link(begun["link"], page.call("email/code", code=server.post.code("ada@new.example"))["code"])
+
+    begun = eve.begin_link()
+    page = Page(server, begun, "6.6.6.6")
+    page.call("open")
+    page.call("email", email="ada@old.example")
+    done = page.call("email/code", code=server.post.code("ada@old.example"))
+    old = next(w for w in ada.account_info()["ways"]["identities"] if w["hint"].endswith("old.example"))
+    ada.remove_way("email", old["id"])
+    with pytest.raises(cl.AccountClientError, match="removed or changed"):
+        eve.finish_link(begun["link"], done["code"])
+    assert "removed or changed" in page.call("picked")["failed"] and page.call("open")["next"] == "failed"
+    page.call("email", 410, email="ada@old.example")
+    assert [w["hint"] for w in ada.account_info()["ways"]["identities"]] == ["a•••@new.example"]
+
+    begun, page, done = google_joins(server, eve, "ada@new.example")
+    server.clock.now += 1
+    ada.delete_account()
+    with pytest.raises(cl.AccountClientError, match="removed or changed"):
+        eve.finish_link(begun["link"], done["code"])
+    assert server.store.account_count() == 0
+
+
+def test_a_password_changed_meanwhile_ends_the_proof_the_old_one_gave(server, tmp_path):
+    app = device(server, tmp_path, "pc", "pc")
+    by_mail(server, app)
+    account, keys = app.account, app.keys.device_id
+    secret = pw.new_totp_secret()
+
+    def step():
+        server.clock.now += 30
+        return pw.totp_at(secret, int(server.clock.now // 30))
+
+    server.store.set_password(account, keys, "x", "ada", server.store.new_password("ada", PASSWORD, secret, step()))
+    eve = device(server, tmp_path, "eve", "pc")
+    begun = eve.begin_link()
+    page = Page(server, begun)
+    page.call("open")
+    done = page.call("password", name="ada", password=PASSWORD, totp_code=step())
+    server.store.set_password(account, keys, "x", "ada",
+                              server.store.new_password("ada", "another long password 9", secret, step()))
+    with pytest.raises(cl.AccountClientError, match="removed or changed"):
+        eve.finish_link(begun["link"], done["code"])
+
+
+def test_sign_ins_prepared_together_cannot_pass_the_limits_on_new_accounts(tmp_path):
+    server = Server(tmp_path, signups_per_day=3)
+    ready = []
+    for n in range(5):
+        app = device(server, tmp_path, f"d{n}")
+        begun = app.begin_link()
+        page = Page(server, begun, f"8.8.8.{n}")
+        page.call("open")
+        page.call("email", email=f"a{n}@example.com")
+        page.call("email/code", code=server.post.code(f"a{n}@example.com"))
+        ready.append((app, begun["link"], page.call("create")["code"]))
+    refused = 0
+    for app, begun, code in ready:
+        try:
+            app.finish_link(begun, code)
+        except cl.AccountClientError as e:
+            assert e.code == "limit"
+            refused += 1
+    assert (server.store.account_count(), refused) == (3, 2)
+    server.store.close()
+
+
+def test_an_address_opens_an_account_without_spending_the_owners_invitation(server, tmp_path):
+    app = device(server, tmp_path, "pc", "pc")
+    begun = app.begin_link()
+    page = Page(server, begun)
+    page.call("open")
+    page.call("invite", code=server.store.make_invite())
+    page.call("email", email="ada@example.com")
+    assert page.call("email/code", code=server.post.code("ada@example.com"))["next"] == "create"  # asked, as always
+    assert app.finish_link(begun["link"], page.call("create")["code"])["new"] and server.store.has_invites()
+
+
+def test_an_invited_address_gets_in_where_new_accounts_are_closed_and_spends_it(tmp_path):
+    server = Server(tmp_path, signup=False)
+    app = device(server, tmp_path, "pc", "pc")
+    begun = app.begin_link()
+    page = Page(server, begun)
+    page.call("open")
+    page.call("invite", code=server.store.make_invite())
+    page.call("email", email="ada@example.com")
+    page.call("email/code", code=server.post.code("ada@example.com"))
+    assert app.finish_link(begun["link"], page.call("create")["code"])["new"] and not server.store.has_invites()
+    server.store.close()
+
+
+def test_a_page_that_keeps_sending_made_up_passkeys_ends_and_leaves_nothing_behind(server, tmp_path):
+    page = Page(server, device(server, tmp_path, "d").begin_link())
+    page.call("open")
+    for _ in range(link.PAGE_TRIES):
+        page.call("passkey/finish", 401, credential={})
+    page.call("passkey/finish", 410, credential={})
+    assert not server.store._row("SELECT COUNT(*) FROM signins")[0]
+
+
+def test_pages_nobody_opened_make_room_when_every_place_is_taken(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(link, "MAX_LINKS", 3)
+    apps = [device(server, tmp_path, f"d{n}") for n in range(5)]
+    used = Page(server, apps[0].begin_link())
+    used.call("open")
+    idle = Page(server, apps[1].begin_link())
+    pages = [Page(server, a.begin_link()) for a in apps[2:4]]
+    idle.call("open", 410)
+    for page in pages:
+        page.call("open")
+    with pytest.raises(cl.AccountClientError, match="busy"):
+        apps[4].begin_link()
+    used.call("email", email="ada@example.com")
+
+
+def test_an_account_whose_folder_cannot_be_made_is_not_half_made(server, tmp_path):
+    def broken(account):
+        raise OSError("disk")
+
+    server.api._on_signup = broken
+    app = device(server, tmp_path, "pc", "pc")
+    with pytest.raises(cl.AccountClientError):
+        by_mail(server, app)
+    assert server.store.account_count() == 0
+    server.api._on_signup = None
+    assert by_mail(server, app)["new"]
+
+
+@pytest.mark.parametrize("address,same", [("a.d.a+x@googlemail.com", "ada@gmail.com"), ("+x@gmail.com", "+x@gmail.com"),
+                                          ("a.d.a+x@example.com", "a.d.a+x@example.com")])
+def test_one_gmail_mailbox_is_one_address(address, same):
+    assert mailer.same(address) == same
+
+
 @pytest.mark.parametrize("change", [{"aud": "2-b.apps.googleusercontent.com"}, {"iss": "https://evil.example"}, {"exp": 1},
                                     {"nonce": "other"}, {"sub": ""}])
 def test_a_google_answer_that_does_not_check_out_is_refused(server, tmp_path, change):
@@ -437,7 +617,7 @@ def test_a_passkey_and_a_password_open_an_account_only_with_the_owners_invitatio
     page = Page(server, begun)
     assert page.call("open")["invites"] is False
     page.call("passkey/new", 400, name="Ada")
-    page.call("totp", name="ada")
+    page.call("totp", 400, name="ada")
     page.call("password/new", 400, name="ada", password=PASSWORD, totp_code="000000")
     assert page.call("invite", 400, code="AAAA-BBBB-CCCC")["code"] == "invite"
     ticket = server.store.make_invite()
@@ -522,7 +702,7 @@ def test_important_steps_ask_for_a_fresh_proof_and_another_way_can_be_added(serv
     assert sorted(w["kind"] for w in ways) == ["email", "email", "google"]
     for w in ways[1:]:
         app.remove_way(w["kind"], w["id"])
-    with pytest.raises(cl.AccountClientError, match="only one"):
+    with pytest.raises(cl.AccountClientError, match="another mail address"):
         app.remove_way(ways[0]["kind"], ways[0]["id"])
 
 

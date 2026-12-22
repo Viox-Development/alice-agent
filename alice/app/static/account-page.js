@@ -89,6 +89,7 @@
     if (answer.address !== undefined) info.address = answer.address;
     if (answer.next === "done") return done(answer);
     if (answer.next === "picked") return show("done");
+    if (answer.next === "failed") return refused(answer.error);
     if (answer.next === "code") {
       wait = Date.now() + 30000;
       show("code");
@@ -118,12 +119,16 @@
   }
 
   async function arrived(late) {
-    let picked = false;
-    try { ({ picked } = await post("picked", {})); } catch (e) { if (e.code === "gone") return; }
+    let picked = false, failed = "";
+    try { ({ picked, failed } = await post("picked", {})); } catch (e) { if (e.code === "gone") return; }
     if (picked) { $("fallback").hidden = true; return show("done"); }
+    if (failed) return refused(failed);
     if (late === true) stuck();
     setTimeout(() => arrived(false), 2000);
   }
+
+  /* ALICE came for the sign-in, and the server couldn't finish it: there is nothing left to do here. */
+  function refused(why) { stop(_("That didn't work"), _(why) + " " + _("Go back to ALICE and start again.")); }
 
   function failed(e) {
     if (!(e instanceof Refused)) return say("Something went wrong on this page. Load it again.");
@@ -270,7 +275,7 @@
     $("other-back").hidden = first === "other";
     $("notice").hidden = !info.notice;
     if (info.next) next(info); else show("ways");
-    if (info.error) say(info.error);
+    if (info.error && info.next !== "failed") say(info.error);
     if (!info.next && first === "ways" && info.mode !== "add" && info.email && info.passkey) offerPasskey();
   }
 

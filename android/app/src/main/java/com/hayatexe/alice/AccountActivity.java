@@ -384,7 +384,10 @@ public class AccountActivity extends Activity {
         if (l == null) return false;
         i.setData(null);  // once: not again when the screen is made anew
         if (l.what.equals("linked")) {
-            if (!l.link.equals(AccountHome.link(this))) { enter(); return true; }  // no sign-in was started here, or another one
+            if (!l.link.equals(AccountHome.link(this))) {  // no sign-in was started here, or another one: it disturbs none
+                if (!linking) enter();
+                return true;
+            }
             if (!linking) showLinking();
             finishLink(l.code);
             return true;
