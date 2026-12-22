@@ -382,8 +382,14 @@ class Check:
 
     def moving(self, page: Page) -> None:
         """The menu while it opens and while it closes, picture by picture: does the bar stay, is anything there for a moment?"""
+        import ctypes
+
         from PIL import Image, ImageGrab
 
+        # a Windows server has its animations off, and what opens is then simply there
+        on = ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 2)  # type: ignore[attr-defined]
+        time.sleep(1)
+        self.say(f"     animations on: {bool(on)}, less motion asked for: {page.run('matchMedia(\"(prefers-reduced-motion: reduce)\").matches')}")
         page.run(f"(() => {{ {self.RESET}; draw(); }})()")
         time.sleep(0.6)
         left, _top, right, bottom = self.rect(self.window())

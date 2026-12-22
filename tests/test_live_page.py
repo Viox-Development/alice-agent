@@ -168,7 +168,7 @@ def test_the_menu_grows_out_of_the_bar_and_goes_back_into_it(tmp_path):
       const open = [$.shell.dataset.open, $.top.style.height]; did.length = 0;
       $.mode.click(); await wait(100); const closing = did.slice(); await wait(300);
       out({ half, open, closing, closed: did, end: [$.shell.dataset.open, $.top.style.height, win.innerHeight] });""")
-    assert got == {"half": [["window", 590, "0px"], ["slide", "0px", "518px"]], "open": ["true", ""],
+    assert got == {"half": [["window", 592, "0px"], ["slide", "0px", "518px"]], "open": ["true", ""],
                    "closing": [["slide", "518px", "0px"]], "closed": [["slide", "518px", "0px"], ["window", 72, ""]],
                    "end": ["false", "", 72]}
 
@@ -177,7 +177,7 @@ def test_closed_while_it_still_opens_it_goes_back_from_where_it_is(tmp_path):
     got = page(tmp_path, WINDOW + """
       $.mode.click(); await wait(100); $.top.style.height = "200px"; $.mode.click(); await wait(500);
       out([did, win.innerHeight, $.top.style.height]);""")
-    assert got == [[["window", 590, "0px"], ["slide", "0px", "518px"], ["slide", "200px", "0px"], ["window", 72, ""]], 72, ""]
+    assert got == [[["window", 592, "0px"], ["slide", "0px", "518px"], ["slide", "200px", "0px"], ["window", 72, ""]], 72, ""]
 
 
 def test_what_opens_below_a_bar_at_the_top_is_laid_out_there_before_the_window_grows(tmp_path):
@@ -191,4 +191,4 @@ def test_what_opens_below_a_bar_at_the_top_is_laid_out_there_before_the_window_g
 def test_a_window_that_is_cut_to_shape_shows_it_at_once(tmp_path):
     got = page(tmp_path, WINDOW.replace('() => "soft"', "(r) => { did.push(['cut', r.length]); return true; }") + """
       $.mode.click(); await wait(400); out(did);""")
-    assert got[0] == ["window", 590, ""] and ["cut", 1] in got and not [d for d in got if d[0] == "slide"]
+    assert got[0] == ["window", 592, ""] and ["cut", 1] in got and not [d for d in got if d[0] == "slide"]

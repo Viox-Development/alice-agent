@@ -473,7 +473,8 @@ function over() {  // the last request is done with
 
 /* the window follows the page (live.py WindowApi): its height, from the natural height of what is shown. What opens grows out
    of the bar and goes back into it: the window is made taller first, and smaller only when nothing is left up there. Where the
-   window can't be see-through (`soft`), it is cut to the shape of the page instead, and what opens is simply there. */
+   window can't be see-through (`soft`), it is cut to the shape of the page instead, and what opens is simply there.
+   Heights go in fours: at 125, 150 and 175 % those are whole pixels, and the bar doesn't move by one. */
 const PAD = 8, BAR = 56, OPEN_MS = 180;
 let fitTimer = 0, tall = 0, moving = null, soft = false;  // tall: the height of what is open, as it is on the screen now
 function fitWindow() {
@@ -485,7 +486,7 @@ async function settle() {
   if (moving) { tall = Math.round(topBox.getBoundingClientRect().height); moving.cancel(); }
   const mine = moving = { cancel() { this.gone = true; if (this.run) this.run.cancel(); } };
   shell.dataset.open = String(Boolean(up));
-  const want = up ? up.scrollHeight : 0, need = Math.ceil(PAD + BAR + want + PAD), slide = soft && tall !== want && !still();
+  const want = up ? up.scrollHeight : 0, need = Math.ceil((PAD + BAR + want + PAD) / 4) * 4, slide = soft && tall !== want && !still();
   const hold = (h) => { topBox.style.height = h === null ? "" : h + "px"; topBox.classList.toggle("is-moving", h !== null); };
   hold(slide ? tall : null);
   try {
@@ -505,11 +506,18 @@ async function settle() {
       if (need < room - 1) await resize(api, need);
     }
     tall = want;
-    if (!mine.gone) shapeWindow();
+    if (!mine.gone) { more(); shapeWindow(); }
   } finally {
     if (moving === mine) { moving = null; hold(null); }
   }
 }
+// more of it is further down
+function more() {
+  const up = menu.hidden ? card : menu;
+  topBox.dataset.more = String(!up.hidden && up.scrollTop + up.clientHeight < up.scrollHeight - 4);
+}
+menu.addEventListener("scroll", more);
+card.addEventListener("scroll", more);
 const still = () => typeof topBox.animate !== "function" || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 // the height the window has now
 async function resize(api, need) {

@@ -700,9 +700,9 @@ class WindowApi:
             return self.height
         y = int(getattr(self._window, "y", 0) or 0)
         if self._down:
-            h = max(BAR_H, min(h, self.screen[1] - y - self.TASKBAR))
+            h = max(BAR_H, min(h, (self.screen[1] - y - self.TASKBAR) // 4 * 4))  # (in fours, as live.js asks: whole pixels)
         elif y >= 0:  # (below 0: a screen above the main one)
-            h = max(BAR_H, min(h, y + self.height))
+            h = max(BAR_H, min(h, (y + self.height) // 4 * 4))
         if h == self.height:
             return h
         from webview.window import FixPoint  # type: ignore[import-not-found]
