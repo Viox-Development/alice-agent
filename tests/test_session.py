@@ -53,10 +53,13 @@ def test_a_saved_chat_says_its_images_were_not_kept_not_that_the_model_is_blind(
 # -- Windows file sharing (#1442) ------------------------------------------------------------------------------------
 def _denied(monkeypatch, method: str, times: int) -> list[Path]:
     """Path.<method> raises PermissionError the first `times` calls, as Windows does while the other side of a save
-    holds the session file."""
-    real, calls = getattr(Path, method), []
+    holds the session file. Only files of the sessions folder count: a thread that an earlier test left behind may read
+    files of its own meanwhile."""
+    real, calls, folder = getattr(Path, method), [], session.sessions_dir()
 
     def flaky(self, *args, **kw):
+        if self.parent != folder:
+            return real(self, *args, **kw)
         calls.append(self)
         if len(calls) <= times:
             raise PermissionError(13, "Permission denied", str(self))
