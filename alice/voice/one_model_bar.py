@@ -609,8 +609,7 @@ class BarSession(ScreenSession):
                 if self._stream is not None:
                     self._stream.on_reset()
                 step.text = deeds.honest()
-        else:
-            self._pushed = 0
+        self._pushed = 0  # answered, one way or the other: the next claim gets its own chance
         if not (self.in_turn or step.calls):
             self._acted = False  # (a rule that was kept) the next request has nothing behind it yet
         self._pointer("said" if step.text.strip() else "quiet", step.text)
@@ -929,7 +928,7 @@ class BarSession(ScreenSession):
 
     def leave(self) -> None:
         """The turn is over, or goes on without this session. An open microphone stays open."""
-        if self._acted:
+        if self._acted or self._calls:  # (a first step that ended the turn by itself has not come to `chat`)
             self._acted_until = time.monotonic()
         self.in_turn = self._acted = False
         self._wanted = ""

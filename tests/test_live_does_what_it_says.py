@@ -159,6 +159,32 @@ def test_a_word_about_the_last_job_does_not_take_the_next_request(monkeypatch):
     s.close()
 
 
+def test_a_claim_that_was_given_up_leaves_the_next_one_its_chance(app, monkeypatch):
+    st, _ = app
+    monkeypatch.setattr("alice.voice.one_model_bar.BarSession.BETTER", 0.2)
+    first = []
+
+    def on(m, w):
+        if "called no tool" in json.dumps(m) and first:
+            w.say(calls("reflex", goal="paint", at=[1, 1]))
+        elif "toolResponse" in m:
+            w.say(says("Oldu."))
+
+    ws = connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch)
+    v, tid = ear_of(st, monkeypatch)
+    v.mic(tid, LOUD)
+    until(lambda: v.ear.session is not None and v.ear.session.usable)
+    ws.say(heard("ayarları aç"), says("Açıyorum."))  # and nothing better comes
+    until(lambda: chat.agent.messages[-1].get("content") == deeds.honest() and not chat.busy)
+    time.sleep(0.4)
+    first.append(1)
+    ws.say(heard("Paint'i aç"), says("Hemen açıyorum."))
+    until(lambda: ran == ["paint"])
+    v.end(tid)
+
+
 def test_what_was_typed_as_a_question_is_answered_as_it_is(app, monkeypatch):
     st, _ = app
     sent = []
