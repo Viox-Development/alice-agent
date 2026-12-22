@@ -1,0 +1,15 @@
+# What the site is built from. Change this file, not the pages, when something new comes out.
+base = "https://alicelabs.app"
+repo = "Viox-Development/alice-agent"     # ALICE Lumière: its releases fill the download and version pages
+hf_author = "hayatexe"                    # every public model of this Hugging Face account gets a page by itself
+first_notes = "0.8.0"                     # releases from this one on get a page here; older ones link to GitHub
+
+web_app = ""                              # address of ALICE in the browser. Empty: no page mentions it.
+privacy_approved = false                  # true only after the text in text/privacy.*.md is approved and complete
+
+# The products under ALICE. A new one is a new block and a page of its own.
+[[product]]
+id = "lumiere"
+name = "ALICE Lumière"
+en = "An AI agent that uses your computer for you. You ask by typing or talking, and she opens the programs, clicks, types and works with your files."
+tr = "Bilgisayarını senin yerine kullanan bir yapay zekâ ajanı. Yazarak ya da konuşarak istersin; o da programları açar, tıklar, yazar ve dosyalarınla çalışır."

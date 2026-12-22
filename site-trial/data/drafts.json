@@ -1,0 +1,1 @@
+[{"id": "example/Example", "name": "Example", "draft": true, "url": "", "updated": "2026-12-02", "created": "2026-12-02", "license": "", "gated": false, "base": ["example/base-model"], "languages": [], "task": "text-generation", "params": null, "params_label": "7B", "context": null, "tests": [], "datasets": [], "files": [{"name": "example-7b-Q4_K_M.gguf", "size": 4000000000}]}]

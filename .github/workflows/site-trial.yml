@@ -1,0 +1,56 @@
+name: Site pictures (trial, never on main)
+on:
+  push:
+    branches: [trial/site-shots]
+permissions:
+  contents: read
+concurrency:
+  group: site-trial
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
+      - run: |
+          pip install pillow
+          mkdir -p /tmp/s && cd /tmp/s && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50 axe-core@4
+          cp "$GITHUB_WORKSPACE"/site-trial/*.mjs /tmp/s/
+      - if: ${{ contains(github.event.head_commit.message, '[app]') }}
+        run: |
+          pip install -e ".[dev]"
+          for L in en tr; do
+            LOGNAME=ada USER=ada SHOTS_USER=ada SHOTS_LANG=$L python scripts/ui_shots_server.py > url-$L.txt 2> server-$L.log &
+            for i in $(seq 1 60); do [ -s url-$L.txt ] && break; sleep 1; done
+            sleep 2
+            cp /tmp/s/feed-$L.mjs /tmp/s/feed.mjs
+            (cd /tmp/s && node app.mjs "$(head -1 "$GITHUB_WORKSPACE/url-$L.txt")" /tmp/app $L)
+            kill %% || true
+          done
+          python - <<'P'
+          from pathlib import Path
+          from PIL import Image
+          for f in sorted(Path("/tmp/app").glob("*.png")):
+              im = Image.open(f).convert("RGB")
+              if f.name.startswith("prism"): im = im.resize((2000, 1250), Image.LANCZOS)
+              im.save(f"site-trial/static/img/{f.stem}.webp", quality=84, method=6)
+              print(f.stem, im.size)
+          P
+          mkdir -p img-out && cp /tmp/app/*.txt img-out/
+          python - <<'P'
+          import base64, pathlib
+          for f in sorted(pathlib.Path("site-trial/static/img").glob("*.webp")):
+              if not f.name.startswith(("prism", "phone", "confirm")): continue
+              d = base64.b64encode(f.read_bytes()).decode(); n = -(-len(d) // 48000)
+              for i in range(n): print(f"SHOT {f.name} {i + 1}/{n} {d[i * 48000:(i + 1) * 48000]}", flush=True)
+          P
+      - run: |
+          python site-trial/build.py /tmp/site --draft
+          (cd /tmp/site && python -m http.server 8123 >/dev/null 2>&1 &)
+          sleep 2
+          cd /tmp/s && node pages.mjs http://127.0.0.1:8123/ /tmp/pages
+      - if: always()
+        run: python scripts/ui_shots_log.py /tmp/pages
