@@ -120,7 +120,7 @@ function showKasa(path) {
   const root = el("div", "kasa");
   root.id = "kasaPage";
   page.appendChild(root);
-  // the explorer slides in from its side, the note rises beside it (duet.css, motion)
+  // the explorer slides in from its side, the note rises beside it (lumiere.css, motion)
   atEnter(root, undefined, "fade");
   kasaDraw();
   kasaLoad().then(() => {
@@ -1171,7 +1171,7 @@ async function kasaChart(holder, text, path) {
   }
 }
 
-// Light/dark switched (duet-mode.js sets <html data-mode>): draw the charts on screen again in the new colours.
+// Light/dark switched (mode.js sets <html data-mode>): draw the charts on screen again in the new colours.
 new MutationObserver(() => {
   for (const holder of document.querySelectorAll(".kasa-chart")) {
     const c = holder._kasaChart;

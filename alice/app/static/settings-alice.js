@@ -1112,7 +1112,7 @@ function sxDcs(page, dc) {
 // On a Mac the Ctrl key is shown as ⌘.
 const IS_MAC = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "");
 const macKeys = (k) => (IS_MAC ? k.replace(/\bCtrl\b/g, "⌘") : k);
-// Every key here has its handler in ui.js, duet.js or procs.js; tests/test_settings_shortcuts.py checks the two agree (#1148).
+// Every key here has its handler in ui.js, lumiere.js or procs.js; tests/test_settings_shortcuts.py checks the two agree (#1148).
 const SHORTCUTS = [
   ["Ctrl+K", _("Go to: chats, pages and commands")], ["Ctrl+Shift+P", _("Go to (the same window)")],
   ["Ctrl+,", _("Settings")], ["Ctrl+B", _("Sidebar")], ["Ctrl+Shift+O", _("New chat")],

@@ -1,0 +1,102 @@
+// Pictures of the desktop window's own screens with made-up content, light and dark: the chat, Focus as a pane and as a
+// page, a task, This chat, Prism, Memory, a scene, the menus and dialogs, a narrow window. scripts/ui_shots.mjs runs it
+// (SHOTS_ONLY=desktop runs only this). Text wider than its box, where nothing cuts it on purpose, goes into notes.txt.
+import { join } from "node:path";
+import { appendFileSync } from "node:fs";
+
+const now = Date.now() / 1000;
+const task = (id, title, state, ago, text, outcome, phase, reason, plan) => ({ id, title, state, updated: now - ago, started: now - ago - 300,
+  steps: 3, summary: text, outcome, archived: 0, plan: plan || [], phase, reason: reason || "", activity: { kind: "answer", text, at: now - ago } });
+const WORK = { done: [task("z", "Rename the holiday photos", "done", 90000, "214 files renamed.", "done", "done")],
+  suggested: [{ id: "q1", title: "Back up the notes folder", prompt: "Back up my notes", why: "Nothing has been saved since Monday.", ts: now - 9000 }],
+  tasks: [
+    task("a", "Send the pull request text?", "ready", 240, "The draft is ready and waits for your word.", "needs_user", "needs_answer", "Waiting for your reply"),
+    task("b", "Fit the portfolio site to a phone", "running", 20, "Trying the menu on a narrow screen.", "", "working", "", [3, 5]),
+    task("c", "Put December's expenses in a table", "running", 120, "Read 7 of the 12 invoices.", "", "working", "", [1, 4]),
+    task("d", "Fix the failing date test", "ready", 2280, "Both tests pass.", "done", "finished"),
+    task("e", "A cold start checklist with quite a long name that does not fit on one line", "ready", 3700, "One page, ready to print.", "done", "finished")] };
+const FILES = [["Cold start.md", 3600], ["December expenses.csv", 120], ["Test times.html", 90000], ["portfolio.html", 91000], ["Slides for Friday.pptx", 200000], ["cat.png", 400000]]
+  .map(([name, ago]) => ({ path: "/home/ada/" + name, name, size: 8400, ts: now - ago, sid: "d" }));
+const scene = (id, title, tint) => ({ id, title, cwd: "", updated: now - 500, channel: { tint, purpose: "What we are building and why" } });
+const SESSIONS = [scene("k1", "Portfolio site", "mineral"), scene("k2", "Flight notes", "cornflower"), scene("k3", "House budget", "cactus"),
+  { id: "s1", title: "Fix the failing date test", cwd: "/home/ada/dates", updated: now - 2280 }, { id: "s2", title: "Plan the week", cwd: "/home/ada", updated: now - 90000 }];
+const HISTORY = [{ type: "user", text: "test_dates.py fails, can you fix it?" }, { type: "assistant", text: "Let me run the tests first to see what fails." },
+  { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", is_error: true, text: "2 failed" }, { type: "tool", name: "read_file", summary: "dates.py", text: "ok" },
+  { type: "tool", name: "edit_file", summary: "dates.py", text: "ok" }, { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", text: "2 passed" },
+  { type: "assistant", text: "Fixed. `days_between` counted only the days in between, now it counts both ends.\n\n| | Before | After |\n|---|---|---|\n| Same day | 0 | 1 |\n| Jan 1 to Jan 7 | 6 | 7 |\n\n```python\nreturn (end - start).days + 1\n```\n\nBoth tests pass." },
+  { type: "user", text: "great, now fit the site to a phone too" }];
+const TEXT = { "Cold start.md": "# Cold start\n\n1. Battery: ON\n2. APU: ON, wait for the green light\n3. Right engine: CRANK\n4. At 10% throttle: IDLE", "December expenses.csv": "Groceries,6420\nPower,1180\nInternet,649\nTravel,1350" };
+
+async function feed(page) {
+  await page.route("**/api/**", (r) => {
+    const p = new URL(r.request().url());
+    const send = (json) => r.fulfill({ json });
+    if (r.request().method() === "GET") {
+      if (p.pathname.endsWith("/api/work")) return send(WORK);
+      if (p.pathname.endsWith("/api/created")) return send(FILES);
+      if (p.pathname.endsWith("/api/sessions")) return send(SESSIONS);
+      if (p.pathname.endsWith("/api/history")) return send(HISTORY);
+      if (p.pathname.endsWith("/api/file_preview")) {
+        const n = (p.searchParams.get("path") || "").split("/").pop();
+        return send(TEXT[n] ? { ok: true, kind: n.endsWith(".md") ? "markdown" : "text", text: TEXT[n] } : { ok: false });
+      }
+    }
+    return r.continue();
+  });
+}
+
+export async function desktopShots(browser, url, out, errors, setTheme) {
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.25 })).newPage();
+  page.on("pageerror", (e) => errors.push(`desktop: ${e.message}`));
+  await feed(page);
+  const theme = process.env.SHOTS_THEMES ? process.env.SHOTS_THEMES.split(",") : ["light", "dark"];
+  const click = (sel) => page.click(sel, { timeout: 4000 });
+  const sec = (s) => click(`#rail [data-sec="${s}"]`);
+  const close = async () => { await page.keyboard.press("Escape"); await page.waitForTimeout(120); };
+  const paneOff = async () => { if (await page.isVisible("#paneClose")) await click("#paneClose"); };
+  const main = async () => { await sec("chat"); await paneOff(); };
+  const SCREENS = [
+    ["main", main],
+    ["steps", async () => { await click("#messages .lu-steps > .steps-head"); }],
+    ["pane-focus", async () => { await main(); await click("#tasksBtn"); }],
+    ["pane-task", async () => { await click('#tpList .lu-job-b >> nth=1'); }],
+    ["pane-chat", async () => { await main(); await click("#panelBtn"); }],
+    ["busy", async () => { await main(); await page.evaluate(() => { showWorking(_("Running a command")); }); }],
+    ["model", async () => { await main(); await click("#modelBtn"); }, close],
+    ["account", async () => { await click("#accountBtn"); }, close],
+    ["search", async () => { await page.keyboard.press("Control+k"); await page.fill("#findDlg input", "te"); }, close],
+    ["scene-new", async () => { await click("#newProjectRow"); }, close],
+    ["scene", async () => { await click("#projects .lu-scene >> nth=0"); }],
+    ["focus", async () => { await sec("tasks"); }],
+    ["focus-task", async () => { await click('#tpList .lu-job-b >> nth=3'); }],
+    ["prism", async () => { await sec("projects"); }],
+    ["memory", async () => { await sec("kasa"); }],
+    ["narrow", async () => { await page.setViewportSize({ width: 860, height: 700 }); await sec("chat"); }],
+    ["narrow-pane", async () => { await click("#tasksBtn"); }],
+    ["no-rail", async () => { await paneOff(); await page.setViewportSize({ width: 1100, height: 760 }); await page.keyboard.press("Control+b"); }],
+    ["no-rail-focus", async () => { await page.keyboard.press("Control+b"); await sec("tasks"); await page.keyboard.press("Control+b"); }],
+  ];
+  for (const t of theme) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(url);
+    await page.waitForTimeout(900);
+    await setTheme(page, t);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [name, go, after] of SCREENS) {
+      try {
+        await go();
+        await page.waitForTimeout(500);
+        await page.screenshot({ path: join(out, `desk-${name}-${t}.jpg`), type: "jpeg", quality: 82 });
+        const wide = await page.evaluate(() => [...document.querySelectorAll("#app *, #findDlg *, #menu *, #dialog *")].filter((n) => {
+          if (n.scrollWidth <= n.clientWidth + 1 || !n.clientWidth) return false;
+          const c = getComputedStyle(n);
+          return c.display !== "inline" && c.textOverflow !== "ellipsis" && !["auto", "scroll"].includes(c.overflowX) && !n.closest("svg, .lu-thumb");
+        }).slice(0, 6).map((n) => `${n.id || n.className || n.tagName} ${n.scrollWidth}>${n.clientWidth}`));
+        if (wide.length) appendFileSync(join(out, "notes.txt"), `desk-${name}-${t}: wider than its box: ${wide.join(" | ")}\n`);
+        if (after) await after();
+      } catch (e) { errors.push(`desktop ${name} ${t}: ${String(e.message).split("\n")[0]}`); await close(); }
+    }
+    await page.keyboard.press("Control+b");
+  }
+  await page.context().close();
+}

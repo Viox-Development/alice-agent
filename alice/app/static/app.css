@@ -1,4 +1,4 @@
-/* ALICE — Duet: warm charcoal surfaces, one clay accent, one font family (Geist). Color, spacing, radius and font size
+/* ALICE: warm charcoal surfaces, one clay accent, one font family (Geist). Color, spacing, radius and font size
    come only from here; components write no fixed values. The phone (m.css) and the HUD (hud/style.py) use the same palette. */
 @font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
@@ -153,7 +153,7 @@ code, pre, .mono, kbd { font-family: var(--mono); }
 
 body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var(--bg); }
 
-/* The sidebar (#sidebar), the thread bar (#topbar) and the tasks pane live in duet.css. */
+/* The sidebar (#sidebar), the thread bar (#topbar) and the tasks pane live in lumiere.css. */
 #sideNav { display: none; flex-direction: column; gap: 1px; padding-top: var(--s1); }
 .side-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r-sm); color: var(--muted); font-size: var(--t-sm); text-align: left; width: 100%; }
 .side-item svg { width: 16px; height: 16px; }
@@ -200,7 +200,7 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
 .new-chat .plus svg { width: 15px; height: 15px; stroke-width: 2.2; }
 .side-label { font-size: 12px; color: var(--faint); padding: 18px 12px 6px; }
 #sessions { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding-bottom: 8px; }
-/* Duet: two-line rows (icon, title, "3 d · folder" under it) */
+/* two-line rows (icon, title, "3 d · folder" under it) */
 .sess {
   position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 7px 10px; border-radius: var(--r-md); color: var(--text);
   font-size: 13.5px; text-align: left; width: 100%;
@@ -285,7 +285,7 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
 .act:hover { background: var(--hover); color: var(--text); }
 
 .turn-ai { margin: 6px 0; }
-/* Duet: the final answer sits on a soft card instead of bare text. */
+/* the final answer sits on a soft card instead of bare text. */
 .turn-ai.final > .prose { background: var(--ai-card); border-radius: 24px; padding: 12px 16px; font-size: 14.5px; }
 .prose { font: 15px/1.65 var(--sans); color: var(--text); word-wrap: break-word; }
 .prose > :first-child { margin-top: 0; }

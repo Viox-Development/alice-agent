@@ -887,7 +887,7 @@ class SendFile(Tool):
 
 
 class SuggestTask(Tool):
-    """Duet's Suggested tasks: a proposal the user accepts or dismisses in Tasks."""
+    """A suggested task: a proposal the user accepts or dismisses in Tasks."""
 
     name = "suggest_task"
     parallel_safe = True

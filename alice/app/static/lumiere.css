@@ -206,6 +206,7 @@ button.lu-tile:hover { background: color-mix(in srgb, var(--k) calc(var(--at-ink
 @keyframes lu-glow { from { opacity: 1; } to { opacity: .5; } }
 /* ALICE's loader (Hayat's dots animation), wherever something is on its way */
 :root { --lu-loader: url(/static/loader.webp); }
+:root[data-mode=dark] { --panel: var(--at-side); }
 :root[data-mode=dark] { --lu-loader: url(/static/loader-light.webp); }
 .lu-loader { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: -3px; background: var(--lu-loader) center / contain no-repeat; }
 .lu-loader-inline { width: 13px; height: 13px; margin-inline-end: 5px; vertical-align: -2px; }
@@ -346,9 +347,9 @@ button.lu-tile:hover { background: color-mix(in srgb, var(--k) calc(var(--at-ink
 .lu-empty b { font-weight: 500; color: var(--at-text); }
 #app.tasks-max:not(.task-page-open) .lu-empty { display: flex; }
 /* with the rail away, the pages without a head line still need the way back to it */
-#app:is(.tasks-max, .create-max, .in-page).side-hidden .lu-talk { display: block; position: absolute; top: 0; inset-inline-start: 0; z-index: 3; }
-#app:is(.tasks-max, .create-max).side-hidden .lu-talk > :not(.lu-head), #app:is(.tasks-max, .create-max, .in-page) .lu-head > :not(.lu-head-l) { display: none; }
-#app:is(.tasks-max, .create-max, .in-page) .lu-head { display: block; height: auto; }
+#app:is(.tasks-max, .create-max).side-hidden .lu-talk { display: block; position: absolute; top: 0; inset-inline-start: 0; z-index: 3; }
+#app:is(.tasks-max, .create-max).side-hidden .lu-talk > :not(.lu-head), #app:is(.tasks-max, .create-max) .lu-head > :not(.lu-head-l) { display: none; }
+#app:is(.tasks-max, .create-max) .lu-head { display: block; height: auto; }
 
 /* the chat's page (side.js) */
 #panel { flex: 1; width: auto !important; min-height: 0; display: flex; flex-direction: column; border: 0; background: none; box-shadow: none; position: static !important; }
@@ -479,8 +480,10 @@ button.lu-tile:hover { background: color-mix(in srgb, var(--k) calc(var(--at-ink
 
 /* ================================================================== pages drawn by ui.js and tasks.js */
 #pageView { flex: 1; min-height: 0; overflow-y: auto; }
-#app.in-page :is(#scroller, #dock), #app.in-project :is(#scroller) { display: none; }
-#app.in-page .lu-head { position: absolute; z-index: 2; }
+#app.in-page :is(#scroller, #dock), #app.in-project #scroller, #app.in-project:not(.chan) #dock, #statusbar { display: none; }
+/* the head line stands over the page; only what is in it takes a click */
+#app.in-page .lu-head { position: absolute; inset: 0 0 auto; z-index: 2; pointer-events: none; }
+#app.in-page .lu-head :is(button, .lu-face) { pointer-events: auto; }
 .page { padding-top: 40px; }
 .page-head h1, .page > h2 { font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
 .card-list { border: 0; border-radius: var(--at-r-md); background: none; box-shadow: inset 0 0 0 1px var(--at-line); }

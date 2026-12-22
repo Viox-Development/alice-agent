@@ -13,10 +13,10 @@
 
    A task in the Tasks list opens as the same kind of page: "3 of 18" with arrows to walk the list, the task's title,
    its state, its request, what it did, its answer and files. The reply box under it keeps talking to the task's chat
-   (duet.js).
+   (lumiere.js).
 
    The rules (titles, the state sentence, states, folding, order) live in workview.js, shared with the phone. Loaded
-   after duet.js, ui.js and atelier.js; it takes over the pane's drawing (renderPanel and the three live views). */
+   after lumiere.js, ui.js and atelier.js; it takes over the pane's drawing (renderPanel and the three live views). */
 
 const LD = { planOpen: false, taskOpen: {}, hist: {}, files: {}, prFold: {}, prHist: {},
   peek: { prs: null, subs: null, tabs: null, at: 0, busy: false }, peekTimer: 0, prTimer: 0, prBusy: false };

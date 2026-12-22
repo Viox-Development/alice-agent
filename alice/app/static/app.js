@@ -1313,7 +1313,7 @@ function earlierButton(hidden) {
     if (S.busy) { toast(_("Wait until the reply finishes")); return; }
     const fromBottom = scroller.scrollHeight - scroller.scrollTop;
     HIST.shown += HISTORY_WINDOW;
-    HIST.more = true;  // a flag, not an argument: duet.js wraps renderHistory(items)
+    HIST.more = true;  // a flag, not an argument: lumiere.js wraps renderHistory(items)
     try { renderHistory(fresh); } finally { HIST.more = false; }
     const keep = () => { scroller.scrollTop = scroller.scrollHeight - fromBottom; updateJump(); };
     keep();
