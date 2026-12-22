@@ -49,7 +49,7 @@ const scenes = {
     (function draw() {for (let i = 0; i < 80; i++) {g.fillStyle = `hsl(${Math.random() * 360} 70% ${Math.random() * 90}%)`;
       g.fillRect(Math.random() * 320, Math.random() * 180, 30, 30)} if (me == run) setTimeout(draw, 40)})();
     add('button', 500, 80, 'Arttır'); add('button', 500, 140, 'Azalt'); add('input', 500, 220).focus()},
-  F8: () => {const g = add('div', 40, 80, 'oyun'); g.style.cssText += 'width:600px;height:400px;background:#222;color:#fff'; g.onclick = () => g.requestPointerLock()},
+  F8: () => {const g = add('div', 40, 80, 'oyun'); g.style.cssText += 'width:600px;height:400px;background:#222;color:#fff'; g.onclick = () => document.pointerLockElement || g.requestPointerLock()},
   F7: () => {                                                        // fields
     add('input', 40, 80, '', {id: 'a', oninput: e => tell({ev: 'a', v: e.target.value})});
     add('input', 40, 130, '', {id: 'b', type: 'password', oninput: e => tell({ev: 'b', n: e.target.value.length})});
@@ -65,13 +65,29 @@ addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', e => {e.preventDefault(); tell({ev: 'in', what: 'wheel ' + (e.deltaX > 0 ? 'right' : e.deltaX < 0 ? 'left' : e.deltaY > 0 ? 'down' : 'up'), mod: e.ctrlKey ? 'c' : ''})}, {passive: false});
 addEventListener('click', e => {if (e.detail > 1) tell({ev: 'in', what: 'click no. ' + e.detail})});
 let turned = [0, 0]; document.addEventListener('pointerlockchange', () => {turned = [0, 0]; tell({ev: 'lock', on: !!document.pointerLockElement})});
-document.addEventListener('pointerlockerror', () => tell({ev: 'nolock'}));
 addEventListener('mousemove', e => {if (document.pointerLockElement) {turned[0] += e.movementX; turned[1] += e.movementY; tell({ev: 'turn', x: turned[0], y: turned[1]}); return} tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}); tell({ev: 'go', mod: (e.shiftKey ? 's' : ''), b: e.buttons})});
 tell({ev: 'up'});
 </script>"""
 
 COVER = ("import tkinter as t; r = t.Tk(); r.title('Bildirim'); r.geometry('260x120+%d+%d'); r.attributes('-topmost', True); "
          "t.Label(r, text='Yeni bir ileti var').pack(); r.after(6000, r.destroy); print('up', flush=True); r.mainloop()")
+
+# A game as games are: SDL catches the pointer and is told only how far the mouse went
+GAME = """import os
+os.environ['SDL_VIDEO_WINDOW_POS'] = '200,150'
+import pygame as p
+p.init(); w = p.display.set_mode((700, 450)); p.event.set_grab(True); p.mouse.set_visible(False); w.fill((30, 60, 90)); p.display.flip()
+x = y = 0; seen = []; end = p.time.get_ticks() + 20000
+print('up', flush=True)
+while p.time.get_ticks() < end:
+    for e in p.event.get():
+        if e.type == p.MOUSEMOTION: x += e.rel[0]; y += e.rel[1]
+        elif e.type in (p.MOUSEBUTTONDOWN, p.MOUSEBUTTONUP): seen.append(('down ' if e.type == p.MOUSEBUTTONDOWN else 'up ') + str(e.button))
+        elif e.type == p.KEYDOWN and e.key == p.K_F12: end = 0
+        elif e.type in (p.KEYDOWN, p.KEYUP): seen.append(('down ' if e.type == p.KEYDOWN else 'up ') + p.key.name(e.key))
+    p.time.wait(5)
+print(__import__('json').dumps([x, y, seen]), flush=True)
+"""
 
 
 def main(out: Path) -> int:
@@ -219,16 +235,19 @@ def main(out: Path) -> int:
     page.rows.clear()
     text, took = do(ctx, {"do": "move", "by": [-50, 200], "seconds": 0.5}, {"do": "click", "here": True}, {"do": "move", "by": [0, -100], "hold": "right_button"})
     turn = (page.got("turn", wait=1) or [{"x": 0, "y": 0}])[-1]
-    want = (screen.width * 0.1 / page.k, -screen.height * 0.05 / page.k)
-    check("mouse: looking round in a page that has caught the pointer", locked == [True] and abs(turn["x"] - want[0]) < 12 and abs(turn["y"] - want[1]) < 12,
-          f"caught {locked}, refused {len(page.got('nolock'))} times, turned {turn['x']}, {turn['y']} of {want}, {inputs()} in {took:.2f} s | {text[:100]}")
+    want = (screen.width * 0.1 / page.k, -screen.height * 0.05 / page.k)  # Windows' own pointer speed is in what a page is told, as with a real mouse
+    check("mouse: looking round in a page that has caught the pointer", locked == [True] and all(0.5 < g / w < 2 for g, w in zip((turn["x"], turn["y"]), want)),
+          f"caught {locked}, turned {turn['x']}, {turn['y']} of {want}, {inputs()} in {took:.2f} s | {text[:100]}")
     press_keys("esc")
-    ctx = scene("F2")
-    do(ctx, {"do": "move", "points": [at(300, 300)]})
-    a = _pyautogui().position()
-    do(ctx, {"do": "move", "by": [100, 200], "seconds": 0.5})
-    b = _pyautogui().position()
-    print(f"      a free pointer moved by {b[0] - a[0]}, {b[1] - a[1]} for {0.2 * screen.width:.0f}, {0.1 * screen.height:.0f}", flush=True)
+    game = subprocess.Popen([sys.executable, "-c", GAME], stdout=subprocess.PIPE, text=True, env={**os.environ, "PYGAME_HIDE_SUPPORT_PROMPT": "1"})
+    assert game.stdout is not None and game.stdout.readline().strip() == "up"
+    time.sleep(1)
+    text, took = do(ToolContext(cwd=Path.cwd(), config=cfg, state={"agent": SimpleNamespace(cancel=cancel)}),
+                    {"do": "move", "by": [-50, 200], "seconds": 0.5}, {"do": "click", "here": True}, {"do": "move", "by": [0, -100], "hold": "right_button w"})
+    press_keys("f12")
+    x, y, seen = json.loads(game.stdout.readline())
+    check("mouse: looking round in a game, then with the right button and W down", abs(x - 0.1 * screen.width) < 3 and abs(y + 0.05 * screen.height) < 3 and
+          seen[:2] == ["down 1", "up 1"] and sorted(seen[2:]) == ["down 3", "down w", "up 3", "up w"], f"turned {x}, {y}, {seen} in {took:.2f} s | {text[:100]}")
     ctx = scene("F2")
     do(ctx, {"do": "key", "keys": "right", "seconds": 1.5})
     again = sum(bool(r.get("rep")) for r in page.rows if r["ev"] == "in")
