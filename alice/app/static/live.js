@@ -54,7 +54,7 @@ const live = {
   confirmEach: false,
   // what Live sends and keeps (#1559): the server's answer, and whether the panel is open
   privacy: null, privacyOpen: false,
-  // the window attached to the next message (#1558): {title, app, image, text}
+  // what goes with the next message (#1558, #1588): {kind: "window" | "selection" | "area", title, app, image, text}
   attached: null,
   // the user's own commands (#1562): [{name, description, phrases}] while the list is open, else null
   commands: null,
@@ -215,25 +215,52 @@ function drawCommands() {
   }
 }
 
-/* ------------------------------------------------------------------ attach the window in front (#1558) */
+/* ------------------------------------------------------------------ attach the window in front (#1558), the text
+   selected in it or a part of the screen (#1588) */
 function drawAttached() {
   const box = $("#att"), a = live.attached;
   box.hidden = !a;
   if (!a) return;
-  $("#attImg").src = "data:image/png;base64," + a.image;
-  $("#attTitle").textContent = a.title || a.app || _("The window");
-  const n = (a.text || "").length;
-  $("#attText").textContent = n ? _("Picture and {n} characters of its text", { n }) : _("Picture only: its text couldn't be read");
+  const n = (a.text || "").length, name = a.title || a.app;
+  $("#attImg").hidden = !a.image;
+  if (a.image) $("#attImg").src = "data:image/png;base64," + a.image;
+  $("#attIcon").hidden = $("#attWhole").hidden = a.kind !== "selection";
+  if (a.kind === "selection") {
+    $("#attTitle").textContent = a.text.trim().replace(/\s+/g, " ").slice(0, 160);
+    $("#attText").textContent = (a.cut ? _("The first {n} characters of the selected text", { n }) : _("Selected text, {n} characters", { n })) + (name ? " · " + name : "");
+  } else if (a.kind === "area") {
+    $("#attTitle").textContent = _("A part of the screen");
+    $("#attText").textContent = _("Picture, {w} × {h}", { w: a.w, h: a.h });
+  } else {
+    $("#attTitle").textContent = name || _("The window");
+    $("#attText").textContent = n ? _("Picture and {n} characters of its text", { n }) : _("Picture only: its text couldn't be read");
+  }
 }
-async function attachWindow() {
-  if (live.busy) return;
-  const r = await api("/api/live/attach", {});
+// ask: {} the window or what is selected in it, {whole: true} the window anyway, {part: "area"} picked with the mouse
+async function attach(ask) {
+  if (live.busy || live.attaching) return;
+  live.attaching = true;
+  const win = ask.part === "area" && winApi();
+  let r;
+  try {
+    if (win && win.aside) {  // the bar is not in the picture, nor over what the user picks
+      win.aside(true);
+      await new Promise((ok) => setTimeout(ok, 150));
+    }
+    r = await api("/api/live/attach", ask);
+  } finally {
+    live.attaching = false;
+    if (win && win.aside) win.aside(false);
+  }
+  if (r && r.cancelled) { q.focus(); return; }  // Esc: what was attached before stays
   if (!r || r.ok === false) { showError((r && r.error) || _("could not attach the window")); return; }
-  live.attached = { title: r.title || "", app: r.app || "", image: r.image, text: r.text || "" };
+  live.attached = { kind: r.kind || "window", title: r.title || "", app: r.app || "", image: r.image || "", text: r.text || "", cut: Boolean(r.cut), w: r.w, h: r.h };
   live.cardHidden = false;
   draw();
   q.focus();
 }
+const attachWindow = () => attach({});
+const attachArea = () => attach({ part: "area" });
 
 /* ------------------------------------------------------------------ what Live sends and keeps (#1559) */
 const speechName = (s) => (s === "local" ? _("Whisper on this computer") : s);
@@ -433,7 +460,7 @@ const PAD = 8, BAR = 56;
 function fitWindow() {
   cancelAnimationFrame(fitTimer);
   fitTimer = requestAnimationFrame(() => {
-    const api = window.pywebview && window.pywebview.api;
+    const api = winApi();
     const cardH = card.hidden ? 0 : card.scrollHeight + 2;
     const menuH = menu.hidden ? 0 : menu.scrollHeight + 2;
     const need = Math.ceil(Math.max(PAD + BAR + PAD + (cardH ? cardH + PAD : 0), menuH ? BAR + PAD * 3 + menuH : 0));
@@ -447,7 +474,7 @@ function fitWindow() {
   });
 }
 function shapeWindow() {
-  const api = window.pywebview && window.pywebview.api;
+  const api = winApi();
   if (!api || !api.shape) return;
   api.shape([bar, card, menu].filter((n) => !n.hidden).map((n) => {
     const r = n.getBoundingClientRect();
@@ -595,11 +622,13 @@ async function send(text, first, spoken) {
     const { last, ...timing } = spoken;
     if (last) timing.since_ms = Math.round(performance.now() - last);
     body.timing = timing;
+    if (last && live.busy) body.word_ms = timing.since_ms;  // more words for the job that runs (#1582)
   }
   const att = live.attached;
-  if (att) {  // the window the user attached goes with this message: its picture, and its text as a file (#1558)
-    body.images = [att.image];
-    if (att.text) body.files = [{ name: (att.title || "window").slice(0, 60) + ".txt", text: att.text }];
+  if (att) {  // what the user attached goes with this message: its picture, and its text as a file (#1558)
+    if (att.image) body.images = [att.image];
+    const name = (att.title || att.app || "window").slice(0, 60);
+    if (att.text) body.files = [{ name: (att.kind === "selection" ? "Selected text - " : "") + name + ".txt", text: att.text }];
   }
   const r = await api("/api/send", body);
   if (r.ok && att) { live.attached = null; draw(); }
@@ -609,7 +638,7 @@ async function send(text, first, spoken) {
 }
 // Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
 function giveBack() {
-  const win = window.pywebview && window.pywebview.api;
+  const win = winApi();
   if (!live.keepFocus && win && win.give_back) { q.blur(); win.give_back(); }
 }
 
@@ -847,6 +876,7 @@ function openVoice(ctx, src, open, opened) {
 let ear = null;
 function openEar(voice, ctx, stream) {
   if (!rec) return;  // pressed again before the answer came
+  hold(false);  // from here on it hears for itself when they speak
   rec.onstop = null;
   rec.stop();
   rec = null;
@@ -870,10 +900,23 @@ function openEar(voice, ctx, stream) {
   giveBack();  // what the user talks about is in their window, not in the bar
 }
 
+/* While ALICE works and the user talks to her she sends no input (#1582). Said again as long as it records, so a bar that
+   is closed in the middle holds nothing up; `words`: they have finished and the words are on their way. */
+let holding = 0;
+function hold(on, words) {
+  if (!on && !holding) return;
+  clearInterval(holding);
+  holding = 0;
+  const tell = () => api("/api/live/listening", { on, words: Boolean(words) });
+  tell();
+  if (on) holding = setInterval(tell, 1500);
+}
+
 async function startRec(open) {
   wantRec = true;
   if (rec || opening || ear) return;
   opening = true;
+  if (live.busy) hold(true);
   live.partial = "";
   lastPartial = performance.now();
   api("/api/live/prewarm", {});  // Live's chat and speech-to-text get ready while the user talks (#1555)
@@ -918,10 +961,13 @@ async function startRec(open) {
       ctx.close();
       stream.getTracks().forEach((t) => t.stop());
       const blob = new Blob(chunks, { type: rec.mimeType });
+      const said = blob.size >= 2000, held = holding > 0;
+      hold(false, said);
+      const nothing = () => { if (held) api("/api/live/listening", { on: false }); };
       rec = null;
       live.listening = false;
       live.partial = "";
-      if (blob.size < 2000) {
+      if (!said) {
         if (voice) voice.cancel();
         live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
         draw();
@@ -931,6 +977,7 @@ async function startRec(open) {
       draw();
       const got = await asked;
       if (got && got.done) {  // the job that runs heard it itself (#1582)
+        nothing();
         if (!live.busy) live.phase = live.steps.length || live.reply ? "done" : "idle";
         draw();
         giveBack();
@@ -953,6 +1000,7 @@ async function startRec(open) {
       const tail = last ? Math.round(performance.now() - last) : 0;
       const r = await api("/api/transcribe", { audio: b64, mime: blob.type, source: "live", tail_ms: tail });
       if (!live.busy && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle";
+      if (!r.ok || !r.text) nothing();
       if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
       if (r.text) send(r.text, "", { via: "stt", last, upload_ms: tail, stt_ms: r.stt_ms });
     };
@@ -964,6 +1012,7 @@ async function startRec(open) {
     if (!wantRec) stopRec();
   } catch (e) {
     opening = false;
+    hold(false);
     showError(_("could not open the microphone: {error}", { error: e }));
   }
 }
@@ -974,7 +1023,7 @@ $("#mode").addEventListener("click", () => openMenu(menu.hidden));
 mic.addEventListener("click", () => { if (ear) ear.stop(); else if (rec) stopRec(); else startRec(true); });
 $("#stop").addEventListener("click", stop);
 $("#close").addEventListener("click", () => {
-  const api = window.pywebview && window.pywebview.api;
+  const api = winApi();
   if (api && api.hide) api.hide(); else window.close();
 });
 $("#cardHide").addEventListener("click", () => {
@@ -983,6 +1032,8 @@ $("#cardHide").addEventListener("click", () => {
   live.cardHidden = true; live.histOpen = false; draw();
 });
 $("#attachBtn").addEventListener("click", attachWindow);
+$("#areaBtn").addEventListener("click", attachArea);
+$("#attWhole").addEventListener("click", () => attach({ whole: true }));
 $("#attDrop").addEventListener("click", () => { live.attached = null; draw(); });
 $("#histBtn").addEventListener("click", () => toggleHistory());
 $("#histNew").addEventListener("click", newConversation);
@@ -1005,6 +1056,9 @@ document.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && e.shiftKey && e.code === "KeyA") {
     e.preventDefault();
     attachWindow();
+  } else if (e.ctrlKey && e.shiftKey && e.code === "KeyS") {
+    e.preventDefault();
+    attachArea();
   } else if (e.ctrlKey && e.code === "Space" && !spaceHeld) {
     e.preventDefault();
     spaceHeld = true;
@@ -1017,7 +1071,7 @@ document.addEventListener("keyup", (e) => {
 document.addEventListener("pointerdown", (e) => {
   if (!menu.hidden && !menu.contains(e.target) && !$("#mode").contains(e.target)) openMenu(false);
 });
-window.addEventListener("pywebviewready", fitWindow);
+whenWinApi(fitWindow);
 
 /* ------------------------------------------------------------------ start */
 (async function boot() {

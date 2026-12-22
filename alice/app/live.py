@@ -277,6 +277,19 @@ def prewarm(state: Any) -> None:
     threading.Thread(target=run, daemon=True, name="alice-live-prewarm").start()
 
 
+def listening(state: Any, on: bool, words: bool = False) -> None:
+    """The bar records while ALICE works: she sends no input until the words are here (#1582). `words`: the user has
+    finished and speech-to-text has them. A bar that says neither again holds her up for a few seconds at most."""
+    from alice.modes import drive
+
+    chat = _live_chat(state)
+    if chat is None or not chat.busy:
+        return
+    chat.agent.interjection.listen(on, words)
+    if on:
+        drive.listening()
+
+
 def partial(state: Any, data: bytes, filename: str) -> str:
     """The words of the recording so far; the tool groups they point to are opened in Live's chat."""
     text = _stt(state).transcribe_file(data, filename)
@@ -507,41 +520,47 @@ def _shape_windows(hwnd: int, rects: list[tuple[int, int, int, int, int]], scale
         user.SetWindowRgn(hwnd, region, True)  # the system owns the region from here
 
 
+ASIDE_SECONDS = 100  # a little longer than an area may take to pick (live_attach.PICK_SECONDS)
+
+
 class WindowApi:
     """What live.js may ask of its window: fit it to the page's shapes, hide it, move it while dragged."""
 
     def __init__(self, screen: tuple[int, int]):
-        self.window: Any = None
+        # Private: pywebview walks everything public here to build the page's API, and through a window it reached
+        # thousands of .NET properties each time the bar opened.
+        self._window: Any = None
         self.screen = screen
         self.height = BAR_H
         self.previous = 0  # Windows: the window in front when the bar opened
+        self._back: threading.Timer | None = None  # brings the bar back when it stepped aside
 
     def fit(self, height: Any, menu: Any = False) -> bool:
         """Grow or shrink the window upwards to `height`: the bar stays where it is, the card (or the menu) opens above
         it, no higher than the screen has room (the page scrolls then)."""
-        if self.window is None:
+        if self._window is None:
             return False
         try:
             h = max(BAR_H, min(MENU_H if menu else MAX_H, int(height)))
         except (TypeError, ValueError):
             return False
-        x, y = int(getattr(self.window, "x", 0) or 0), int(getattr(self.window, "y", 0) or 0)
+        x, y = int(getattr(self._window, "x", 0) or 0), int(getattr(self._window, "y", 0) or 0)
         bottom = y + self.height
         if y >= 0:  # (below 0: a screen above the main one)
             h = max(BAR_H, min(h, bottom))
         if h == self.height:
             return True
-        self.window.resize(WIDTH, h)
-        self.window.move(x, max(0, bottom - h))
+        self._window.resize(WIDTH, h)
+        self._window.move(x, max(0, bottom - h))
         self.height = h
         return True
 
     def shape(self, rects: Any) -> bool:
         """Windows: cut the window to the shapes the page draws (live.js sends them once the window has its height)."""
-        if self.window is None or sys.platform != "win32":
+        if self._window is None or sys.platform != "win32":
             return False
         try:
-            hwnd = int(self.window.native.Handle.ToInt64())
+            hwnd = int(self._window.native.Handle.ToInt64())
             _shape_windows(hwnd, region_rects(rects, WIDTH, self.height), ctypes_dpi_scale(hwnd))
         except Exception:  # noqa: BLE001 - an unshaped window is square, never broken
             return False
@@ -563,9 +582,26 @@ class WindowApi:
             return False
         return False
 
+    def aside(self, on: Any) -> bool:
+        """Out of the way while the user picks a part of the screen, and back after it (#1588)."""
+        if self._window is None:
+            return False
+        if self._back is not None:
+            self._back.cancel()
+            self._back = None
+        if on:
+            self._window.hide()
+            # comes back by itself if the page never says so (it was reloaded, ALICE stopped)
+            self._back = threading.Timer(ASIDE_SECONDS, self._window.show)
+            self._back.daemon = True
+            self._back.start()
+        else:
+            self._window.show()
+        return True
+
     def hide(self) -> bool:
-        if self.window is not None:
-            self.window.destroy()
+        if self._window is not None:
+            self._window.destroy()
         return True
 
 
@@ -601,8 +637,10 @@ def window_main(url: str) -> int:
     x, y = window_position(sw, sh)
     win = webview.create_window("ALICE Live", url + "&win=1", js_api=api, width=WIDTH, height=BAR_H, x=x, y=y, resizable=False,
                                 frameless=True, easy_drag=False, on_top=True, transparent=sys.platform == "darwin",
+                                # Windows draws the shadow's frame around the whole square, also where the shape is cut away
+                                shadow=sys.platform != "win32",
                                 background_color="#000000" if sys.platform == "darwin" else "#FFFFFF")
-    api.window = win
+    api._window = win
     webview.start()
     return 0
 

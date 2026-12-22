@@ -39,6 +39,7 @@ from alice.i18n import _, pick
 from alice.i18n import language as ui_language
 from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
+from alice.modes.interject import stop_words
 from alice.modes.state_machine import turn_outcome
 from alice.permissions import MODES, Permissions
 from alice.providers.router import (DEFAULT_MODEL_KEY, PINNABLE_ROLES, ChatRouter, Router, default_model, parse_ref,
@@ -52,7 +53,7 @@ STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
-                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "live.css": "text/css",
+                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "live.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript", "backend.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
@@ -3820,6 +3821,11 @@ class AppState:
         if chat.busy and files:
             # A steered message carries no files, and the chat would show their whole content: the page queues it.
             return False, _("ALICE is running right now; send the file when the work is done")
+        if chat.busy and chat.live and stop_words(text):  # "dur": no model is asked, and nothing waits for a step (#1582)
+            chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
+            chat.agent.interjection.took_effect("stop")
+            self.stop(chat.sid)
+            return True, None
         if chat.busy:
             # If ALICE is waiting for an answer on a question card, the sent message is the answer to that question.
             # Previously message went to inbox; since agent waited in question tool, inbox unread, message was "lost".
@@ -5370,6 +5376,10 @@ def make_handler(state: AppState):
                         kw["first"] = str(d["first"])[:64]
                     if isinstance(d.get("timing"), dict):  # the Live bar: from the last word to here (#1584)
                         kw["timing"] = d["timing"]
+                    if isinstance(d.get("word_ms"), (int, float)):  # spoken: how long ago the user's last word was
+                        live_now = state.find_chat(sid)
+                        if live_now is not None:
+                            live_now.agent.interjection.said(float(d["word_ms"]))
                     ok, err = state.send(text, images, sid, **kw)
                     return self._json({"ok": ok, "error": err}, 200 if ok else 409)
                 if p == "/api/remote/action":
@@ -5615,6 +5625,11 @@ def make_handler(state: AppState):
 
                     live.prewarm(state)
                     return self._json({"ok": True})
+                if p == "/api/live/listening":  # the user speaks to a Live that works: no input meanwhile (#1582)
+                    from alice.app import live
+
+                    live.listening(state, bool(d.get("on")), bool(d.get("words")))
+                    return self._json({"ok": True})
                 if p == "/api/live/partial":  # what was said so far, while the user still talks (#1555)
                     import base64
 
@@ -5643,13 +5658,16 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.pause(state, data, f"speech.{ext}")})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
-                if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
+                if p == "/api/live/attach":  # ALICE Live: the window in front (#1558), its selection or an area (#1588)
                     from alice.app import live_attach
 
                     if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
                         return self._json({"ok": False, "error": "local only"}, 403)  # this computer's own screen
                     try:
-                        return self._json({"ok": True, **live_attach.capture(state.cfg)})
+                        if d.get("part") == "area":
+                            got = live_attach.area(state.cfg)
+                            return self._json({"ok": True, **got} if got else {"ok": True, "cancelled": True})
+                        return self._json({"ok": True, **live_attach.capture(state.cfg, whole=d.get("whole") is True)})
                     except live_attach.AttachError as e:
                         return self._json({"ok": False, "error": str(e)}, 409)
                 if p == "/api/live/privacy":  # the user read the panel: the bar doesn't open it by itself again

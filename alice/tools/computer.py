@@ -669,7 +669,7 @@ class ComputerTask(Tool):
 
             agent = ComputerAgent(Screen(ctx, monitor=max(0, as_number(monitor or 0, "monitor", int))),
                                   router_asker(ctx.router, str(ctx.config.agent.get("computer_role", "vision"))),
-                                  emit=emit, stop=ctx.cancelled)
+                                  emit=emit, stop=ctx.cancelled, hear=lambda: drive.hear_out(ctx))
             res = agent.run(goal, max_steps=max(1, min(as_number(max_steps or 30, "max_steps", int), 60)))
             log_line(f"bitti: {res.status}: {res.summary}")
         finally:

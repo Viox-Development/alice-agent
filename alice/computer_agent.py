@@ -262,10 +262,15 @@ class Screen:
         return mon
 
     def act(self, a: dict[str, Any], shot: Shot) -> str:
-        from alice.safety.killswitch import abortable_sleep, mouse_button_held
-        from alice.tools.computer import _pyautogui, press_keys, type_text
+        from alice.safety.killswitch import abortable_sleep
 
         kind = a.get("action")
+        from alice.modes import drive
+
+        if kind not in ("open", "wait"):
+            with drive.driving(self.ctx):  # the same checks as every other real input, for each one (#1613)
+                return self._send(str(kind), a, shot)
+        drive.hear_out(self.ctx)
         if kind == "open":
             from alice.tools.desktop import open_app
 
@@ -294,10 +299,14 @@ class Screen:
                 except Exception:  # noqa: BLE001 - no such window (yet): open_app's own answer stands
                     pass
             return res
-        if kind == "wait":
-            if abortable_sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)), time.sleep, time.monotonic):
-                return "aborted"
-            return "waited"
+        if abortable_sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)), time.sleep, time.monotonic):
+            return "aborted"
+        return "waited"
+
+    def _send(self, kind: str, a: dict[str, Any], shot: Shot) -> str:
+        from alice.safety.killswitch import mouse_button_held
+        from alice.tools.computer import _pyautogui, press_keys, type_text
+
         if kind == "type":
             type_text(str(a.get("text", "")))
             if a.get("enter"):
@@ -416,12 +425,14 @@ def recipe_hint(goal: str) -> str:
 
 class ComputerAgent:
     def __init__(self, screen, ask: Callable[[list[dict[str, Any]]], str], emit: Callable[[str], None] = lambda s: None,
-                 settle: float = 0.5, stop: Callable[[], bool] = lambda: False, learn: bool = True):
+                 settle: float = 0.5, stop: Callable[[], bool] = lambda: False, learn: bool = True,
+                 hear: Callable[[], None] | None = None):
         self.screen = screen
         self.ask = ask  # messages -> model response (text)
         self.emit = emit
         self.settle = settle
         self.stop = stop
+        self.hear = hear  # waits while the user speaks; raises JobEnded when they stopped this or want something else
         self.learn = learn  # persist steps of finished task, provide hints on similar tasks
         self.trace_dir: Any = None  # Six Clocks JSONL directory (None: ~/.alice/tmp/traces)
         self._clocks: SixClocksTracker | None = None
@@ -465,6 +476,32 @@ class ComputerAgent:
                                      meta={"result": res.status, "summary": res.summary})
         return res
 
+    def _answer(self, messages: list[dict[str, Any]]) -> str:
+        """The model's answer. It takes seconds, and what the user says meanwhile must not wait for it (#1582): the
+        call is left behind when they end the job."""
+        if self.hear is None:
+            return self.ask(messages)
+        import contextvars
+
+        box: dict[str, Any] = {}
+        done = threading.Event()
+        context = contextvars.copy_context()
+
+        def work() -> None:
+            try:
+                box["answer"] = context.run(self.ask, messages)
+            except BaseException as e:  # noqa: BLE001 - raised again below, in the loop's thread
+                box["error"] = e
+            finally:
+                done.set()
+
+        threading.Thread(target=work, daemon=True, name="alice-screen-model").start()
+        while not done.wait(0.05):
+            self.hear()
+        if "error" in box:
+            raise box["error"]
+        return box["answer"]
+
     EXTEND_STEPS = 10  # extend once by this much if step limit is reached while making progress
     STUCK_NOTE = ("NOTE: you repeated the same action 3 times without success. Do NOT repeat it. Try a different "
                   "approach: keyboard shortcut, search box, scrolling, another element.\n")
@@ -472,6 +509,7 @@ class ComputerAgent:
                  "element, use a keyboard shortcut, or scroll first.\n")
 
     def _run(self, goal: str, max_steps: int, max_seconds: float, hint: str = "") -> TaskResult:
+        from alice.modes.drive import DriveNotAllowed, JobEnded, UserResumed, UserTakeover
         from alice.safety.killswitch import abortable_sleep, global_kill_switch
 
         steps: list[str] = []
@@ -513,7 +551,11 @@ class ComputerAgent:
                         {"role": "user", "content": [{"type": "text", "text": text}, {"type": "image_url", "image_url": {
                             "url": f"data:image/jpeg;base64,{shot.png_b64}"}}]}]
             try:
-                answer = self.ask(messages)
+                answer = self._answer(messages)
+                if self.hear is not None:
+                    self.hear()
+            except JobEnded as e:
+                return TaskResult("stopped", str(e), steps)
             except Exception as e:  # noqa: BLE001 - quota/connection: do not continue blindly
                 model_errors += 1
                 self._say(f"vision model error: {str(e)[:200]}")
@@ -556,20 +598,34 @@ class ComputerAgent:
                 self._say(steps[-1])
                 continue
             results = []
+            over = ""
             for b in batch:
                 if b.get("action") in ("done", "fail"):
                     break
                 try:
                     if self._clocks is not None:
                         self._clocks.mark_first_action()
-                    if b.get("action") != "wait":
-                        request.acted(getattr(self.screen, "ctx", None))
+                    t_act = time.monotonic()
                     results.append(self.screen.act(b, shot))
+                    if b.get("action") != "wait":
+                        request.acted(getattr(self.screen, "ctx", None), t_act)
+                except (JobEnded, UserTakeover, DriveNotAllowed) as e:  # not a failed step: there is no other way
+                    over = str(e)
+                    break
+                except UserResumed as e:  # nothing was sent: the same step on the next screen is not a repetition
+                    results.append(str(e))
+                    last.pop()
+                    deadline += time.monotonic() - t_act
+                    break
                 except Exception as e:  # noqa: BLE001
                     results.append(f"ERROR {e}")
                     break  # subsequent actions might depend on this step
                 if abortable_sleep(0.25, time.sleep, time.monotonic):  # abort between batched actions
                     break
+            if over:
+                if results:
+                    steps.append(f"{n}. {key[:160]} -> {'; '.join(results)}")
+                return TaskResult("stopped", over, steps)
             line = f"{n}. {key[:160]} -> {'; '.join(results)} ({str(a.get('thought', ''))[:100]})"
             steps.append(line)
             self._say(line)

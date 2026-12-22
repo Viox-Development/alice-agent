@@ -36,6 +36,7 @@ from alice.reflex.observers import KEYS, WAIT_SECONDS
 from alice.reflex.verify import needs_gate
 from alice.safety.gate import IRREVERSIBLE_RX
 from alice.modes import step_confirm
+from alice.modes.drive import DriveNotAllowed, JobEnded
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
@@ -189,7 +190,7 @@ def _trace_status(res: ReflexResult) -> str:
         return "needs_confirmation"
     if s in ("acted", "likely_done", "unverified"):
         return "unverified"
-    if s in ("stopped", "aborted", "refused"):
+    if s in ("stopped", "aborted", "refused", "interrupted"):
         return "stopped"
     return "failed"  # error, needs_help, max_steps
 
@@ -471,6 +472,20 @@ class ScreenAgent:
         log.append(f"KILL SWITCH: aborted by the user (double Esc) during {where}")
         return ReflexResult("aborted", max(0, step), "aborted by the user (double Esc kill switch)", log)
 
+    def _ended(self, step: int, log: list[str], scr: Screen) -> ReflexResult | None:
+        """Did the user stop this job or ask for something else meanwhile (#1582)? Waits while they speak."""
+        from alice.modes import drive
+
+        try:
+            drive.hear_out(self.step_ctx)
+        except drive.JobEnded as e:
+            return self._interrupted(e, step, log, scr)
+        return None
+
+    @staticmethod
+    def _interrupted(e: Exception, step: int, log: list[str], scr: Screen) -> ReflexResult:
+        return ReflexResult("interrupted", max(0, step), str(e).removeprefix("mode_refusal: "), log, scr.title, scr.location)
+
     def run(self, goal: str, max_steps: int = 25, inputs: dict[str, str] | None = None,
             notes: str | Callable[[Screen], str] = "", text: str = "", keys: list[str] | None = None,
             press_first: list[str] | None = None, plan: list[str] | None = None, start: int = 0) -> ReflexResult:
@@ -647,7 +662,7 @@ class ScreenAgent:
                 unsure.append(n)
                 continue
             where = f"step {n} of the plan ({n}/{len(parts)}) could not be done: {part} - {res.reason}"
-            status = (res.status if res.status in ("error", "needs_confirmation", "needs_login", "needs_choice")
+            status = (res.status if res.status in ("error", "needs_confirmation", "needs_login", "needs_choice", "interrupted")
                       else "needs_help")
             return ReflexResult(status, used, where, log, res.title, res.location, plan=list(parts), plan_at=n - 1)
         if unsure:
@@ -690,7 +705,7 @@ class ScreenAgent:
             sub = self._run(hint, min(CONSULT_STEPS, max_steps - steps), inputs, notes)
             log += sub.log
             steps += sub.steps
-            if sub.status in ("error", "needs_confirmation", "needs_login", "needs_choice"):
+            if sub.status in ("error", "needs_confirmation", "needs_login", "needs_choice", "interrupted"):
                 res = sub
                 break
             res = self._run(goal, max(1, max_steps - steps), inputs, notes)
@@ -754,6 +769,8 @@ class ScreenAgent:
         for step in range(1, max_steps + 1):
             if global_kill_switch.aborted:  # double Esc while the previous step ran (#1378)
                 return self._aborted_result(step - 1, log, "screen loop")
+            if (ended := self._ended(step - 1, log, scr)) is not None:
+                return ended
             t_obs = time.monotonic()
             try:
                 scr = self.obs.screen(goal)
@@ -880,6 +897,8 @@ class ScreenAgent:
                     self.obs.act("type_keys", None, text=self._keyboard_text)
                 except step_confirm.StepSkipped as e:
                     return ReflexResult("needs_confirmation", step - 1, str(e), log, scr.title, scr.location)
+                except JobEnded as e:
+                    return self._interrupted(e, step - 1, log, scr)
                 except Exception as e:  # noqa: BLE001
                     log.append(f"{step}. typing on the keyboard -> ERROR {e}")
                     history.append(f"type_keys failed: {str(e)[:120]}")
@@ -1000,6 +1019,8 @@ class ScreenAgent:
                                         scr.title, scr.location)
                 self._mark_verified()  # only after the action verification gate passes
                 return ReflexResult("done", step - 1, "goal reached", log, scr.title, scr.location)
+            if (ended := self._ended(step - 1, log, scr)) is not None:  # said while the decision was made
+                return ended
             choice = act.value
             if missing >= MISSING_MIN and choice in ("click", "double_click", "right_click", "type_text", "drag"):
                 choice = (VISUAL_DRAG if choice == "drag" and "drag_source" in a else VISUAL_ACTION) if see else ""
@@ -1035,7 +1056,7 @@ class ScreenAgent:
                                             f"done (done? {done:.2f})", log, scr.title, scr.location)
                     return res
                 pending_mutating, pending_outcome = _visual_acted(history), None
-                if single_click_goal(goal):
+                if single_click_goal(goal) and pending_mutating:
                     return ReflexResult("clicked", step, "clicked where the goal was seen on screen", log, scr.title,
                                         scr.location)
                 if self._settle_after_action():
@@ -1137,6 +1158,8 @@ class ScreenAgent:
                                  item.describe(False)) if pending_mutating and needs_item and item is not None else None)
                 pending_input = ((item.describe(False) if item is not None else (scr.focused or "the focused field"))
                                  if pending_mutating and text and choice in ("type_text", "type_keys") else None)
+            except JobEnded as e:
+                return self._interrupted(e, step - 1, log, scr)
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {choice} -> ERROR {e}")
                 history.append(f"{choice} failed: {str(e)[:120]}")
@@ -1265,6 +1288,8 @@ class ScreenAgent:
                 with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
                     act("click", item)
                 self.timing.setdefault("act_ms", round((time.monotonic() - t_act) * 1000, 1))
+            except JobEnded as e:
+                return self._interrupted(e, 0, log, scr)
             except Exception as e:  # noqa: BLE001
                 log.append(f"1. click {what} -> ERROR {e}")
                 if classify(error=e) is FailureKind.MODE_REFUSED:
@@ -1348,6 +1373,8 @@ class ScreenAgent:
                 try:
                     self._mark_action()
                     escalate(choice, item, text)
+                except JobEnded as e:
+                    return self._interrupted(e, step - 1, log, scr)
                 except Exception as e:  # noqa: BLE001 - the fallback failed too: the next rung decides
                     log.append(f"{step}. recovery: escalation failed: {e}")
                     return None if not dirty else self._stuck(goal, scr, choice, label, kind, str(e), step, log)
@@ -1385,6 +1412,21 @@ class ScreenAgent:
         except Exception:  # noqa: BLE001
             return None
 
+    def _ask_seen(self, verb: str, target: str) -> None:
+        """"Ask before each step" for something seen in the picture: it has no name to pass the gate with (#1613)."""
+        if self.step_ctx is not None and (skipped := step_confirm.gate(self.step_ctx, "reflex", verb, target=target)):
+            raise step_confirm.StepSkipped(skipped)
+
+    def _not_sent(self, e: Exception, step: int, log: list[str], scr: Screen) -> ReflexResult | None:
+        """The end of the run when an input was refused by the user or the settings; None: it only failed."""
+        if isinstance(e, JobEnded):
+            return self._interrupted(e, step - 1, log, scr)
+        if isinstance(e, step_confirm.StepSkipped):
+            return ReflexResult("needs_confirmation", step - 1, str(e), log, scr.title, scr.location)
+        if isinstance(e, DriveNotAllowed) or classify(error=e) is FailureKind.MODE_REFUSED:
+            return ReflexResult("refused", step - 1, str(e), log, scr.title, scr.location)
+        return None
+
     def _visual_click(self, step: int, scr: Screen, goal: str, a: dict[str, Any], log: list[str],
                       history: list[str]) -> ReflexResult | None:
         """Target not in the list: Jev's visual answer (is it there? + Box); if unsure, look again up close."""
@@ -1404,9 +1446,12 @@ class ScreenAgent:
             return ReflexResult("needs_help", step - 1, f"nothing to click found on screen (there? {seen:.2f})",
                                 log, scr.title, scr.location)
         try:
+            self._ask_seen("click", f"what is seen at {place(fx, fy)}")
             self._mark_action()
             self.obs.click_at(fx, fy)
         except Exception as e:  # noqa: BLE001
+            if (over := self._not_sent(e, step, log, scr)) is not None:
+                return over
             log.append(f"{step}. click on screen -> ERROR {e}")
             history.append(f"click on screen failed: {str(e)[:120]}")
             return None
@@ -1433,9 +1478,12 @@ class ScreenAgent:
         l, t, r, b_ = area
         fx, fy, tx, ty = l + 0.25 * (r - l), t + 0.25 * (b_ - t), l + 0.75 * (r - l), t + 0.75 * (b_ - t)
         try:
+            self._ask_seen("drag", f"from {place(fx, fy)} to {place(tx, ty)}")
             self._mark_action()
             self.obs.drag_at(fx, fy, tx, ty)
         except Exception as e:  # noqa: BLE001
+            if (over := self._not_sent(e, step, log, scr)) is not None:
+                return over
             log.append(f"{step}. full-width drag -> ERROR {e}")
             history.append(f"draw across failed: {str(e)[:120]}")
             return None
@@ -1462,9 +1510,12 @@ class ScreenAgent:
         if close is not None and close[0] >= VISIBLE_MIN:
             fx, fy = close[1], close[2]
         try:
+            self._ask_seen("drag", f"from {place(fx, fy)} to {place(tx, ty)}")
             self._mark_action()
             self.obs.drag_at(fx, fy, tx, ty)
         except Exception as e:  # noqa: BLE001
+            if (over := self._not_sent(e, step, log, scr)) is not None:
+                return over
             log.append(f"{step}. drag on screen -> ERROR {e}")
             history.append(f"drag on screen failed: {str(e)[:120]}")
             return None

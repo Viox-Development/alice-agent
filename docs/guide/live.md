@@ -103,6 +103,11 @@ the sidebar.
   - **Preview:** ALICE plans the steps and lists them. Nothing runs until you press **Run live**.
   - **Background:** ALICE works without taking your screen, pointer or focus; the bar only shows what she is doing.
     Needs Background actions on in Settings → ALICE → Computer control.
+- **Talk or type while she works:** ALICE sends no input while you speak to the bar. "Dur", "vazgeç" or "stop", said or
+  typed alone, stops the job at once, without a model. Something else ("yok, öbürü", "ikinci videoyu aç") ends the step she
+  is on before its next click and she goes on with that, without repeating what is done. "Tamam", a question or "bir de ..."
+  lets the job go on. Reaching for the bar, its microphone or the talk key to speak is not taking control. The time from your
+  last word to the stop or the change goes to `logs/voice-timing.log`.
 - **Ask before each step** (the switch under the modes in the mode menu; off by default): in Drive and Background,
   every click, key, typing, browser command or screen action waits in the card for your **Allow**, once. **Skip**, or no
   answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept
@@ -116,6 +121,13 @@ the sidebar.
   a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
   so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures
   (`[safety] never_capture_apps`) is never taken.
+- **Attach the selected text:** when text is selected in that window, the same button takes only that text, without a
+  picture; **Whole window** in the card takes the window instead. The text is read through accessibility, so it needs an
+  app that says what is selected in it; in one that doesn't, the whole window is attached. ALICE doesn't press Ctrl+C
+  for you and leaves the clipboard alone. At most 20,000 characters.
+- **Attach a part of the screen** (the button next to it, or Ctrl+Shift+S in the bar): the screen dims, you draw a box
+  with the mouse, and only that part goes with your next message; Esc cancels. An excluded app inside the box is painted
+  black.
 - **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
   is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to
   ChatGPT's live voice model when that is set up and otherwise to the speech-to-text services of this computer, and the screen, when ALICE looks at it, to the chat model or the

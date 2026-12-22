@@ -638,6 +638,8 @@ def reflex_verdict(status: str) -> str:
                        "same goal on your own; ask the user what to do next.",
             "refused": "RESULT: REFUSED by the execution mode (for example Guide mode only shows, it never acts); the "
                        "goal was NOT done and retrying will not help. Tell the user, or ask them to switch modes.",
+            "interrupted": "RESULT: ENDED EARLY by the user, who stopped you or said something else. The steps above were done: "
+                           "don't repeat them. Read what the user said and do that.",
             "error": "RESULT: error; the goal was NOT done."}.get(status, "")
 
 
