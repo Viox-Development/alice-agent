@@ -97,13 +97,17 @@ def paint(c):
         while not stop.wait(3):
             if n < 14: ImageGrab.grab().save(OUT / f"paint-{n:02}.png", optimize=True)
             n += 1
+    import imageio_ffmpeg
+    rec = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "gdigrab", "-framerate", "25", "-draw_mouse", "1",
+                            "-offset_x", "0", "-offset_y", "0", "-video_size", "1560x780", "-i", "desktop", "-c:v", "libx264", "-preset", "veryfast",
+                            "-crf", "20", "-pix_fmt", "yuv420p", str(OUT / "cat.mp4")], stdin=subprocess.PIPE)
+    time.sleep(1.5)
     drive.monitor.reset()
-    threading.Thread(target=watch, daemon=True).start()
     t = time.monotonic()
     svg = (ROOT / "scripts/sketches/cat.svg").read_text(encoding="utf-8")
     res = Sketch().run(ctx, svg=svg, box=[*abs_pt(x0 + 10, y0 + 6), *abs_pt(x - 10, y - 10)], colours=colours, pen={"at": pt(343, 78)}, bucket={"at": pt(276, 79)})
     c.say(f"cat {time.monotonic() - t:.1f} s: {' '.join(res.text.split())[:300]}")
-    stop.set(); time.sleep(1); grab("paint-done")
+    time.sleep(2); rec.communicate(b'q', timeout=30); grab("paint-done")
 
 
 c = pw.Check(OUT, 100) if hasattr(pw, "Check") else None
@@ -113,7 +117,7 @@ try:
     c.say(f"scale {pw.set_scale(100)}")
     quiet_desk(); time.sleep(1); grab("desk")
     c.open_hud()
-    guide(c)
+    if 'guide' in sys.argv: guide(c)
     c.close_hud()
     paint(c)
 except Exception:

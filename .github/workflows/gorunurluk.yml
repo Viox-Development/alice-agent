@@ -19,17 +19,20 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: |
           mkdir -p /tmp/s && cd /tmp/s && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
-          cp "$GITHUB_WORKSPACE"/promo/*.mjs "$GITHUB_WORKSPACE"/scripts/ui_desktop.mjs /tmp/s/
+          cp "$GITHUB_WORKSPACE"/promo/*.mjs /tmp/s/
           cd "$GITHUB_WORKSPACE"
           for L in en tr; do
             LOGNAME=ada USER=ada SHOTS_USER=ada SHOTS_LANG=$L python scripts/ui_shots_server.py > url-$L.txt 2> server-$L.log &
             for i in $(seq 1 60); do [ -s url-$L.txt ] && break; sleep 1; done
             sleep 2
+            cp /tmp/s/feed-$L.mjs /tmp/s/feed.mjs
             node /tmp/s/ui.mjs "$(head -1 url-$L.txt)" "$GITHUB_WORKSPACE/promo-out" $L
             kill %% || true
           done
       - if: always()
         run: python scripts/ui_shots_log.py promo-out
+      - uses: actions/upload-artifact@v7
+        with: {name: ui, path: promo-out, retention-days: 3}
   win:
     if: ${{ contains(github.event.head_commit.message, '[win]') }}
     runs-on: windows-latest
@@ -38,8 +41,26 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
-      - run: pip install -e ".[dev,app,computer]" pynput
+      - run: pip install -e ".[dev,app,computer]" pynput imageio-ffmpeg
       - env: {PYTHONUTF8: "1"}
         run: python -u promo/win.py win-out
       - if: always()
-        run: python scripts/ui_shots_log.py win-out
+        run: python promo/log.py win-out
+      - uses: actions/upload-artifact@v7
+        with: {name: win, path: win-out, retention-days: 3}
+  page:
+    needs: [ui, win]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {path: got}
+      - run: |
+          pip install pillow
+          python -c "from PIL import Image; Image.open('got/win/paint-done.png').crop((0,0,1560,780)).save('got/win/paint-done-crop.png')"
+          mkdir -p /tmp/s && cd /tmp/s && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50 marked github-markdown-css
+          cp "$GITHUB_WORKSPACE"/promo/page.mjs /tmp/s/
+          node page.mjs "$GITHUB_WORKSPACE/promo/page" "$GITHUB_WORKSPACE/got/ui" "$GITHUB_WORKSPACE/got/win" "$GITHUB_WORKSPACE/page-out"
+      - if: always()
+        run: python scripts/ui_shots_log.py page-out
