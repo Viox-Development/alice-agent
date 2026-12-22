@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import re
 import sys
+import threading
 import time
 from typing import Any, Callable
 
@@ -387,25 +388,19 @@ def _hold(seconds: float) -> None:
     abortable_sleep(seconds, time.sleep, time.monotonic)
 
 
-def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[float], Any] = _hold) -> None:
-    """Press keys as hardware scan codes (Windows). Games read raw input/DirectInput and ignore the virtual-key
-    events pyautogui sends; scan codes reach them like a real keyboard. seconds: hold that long (None = a tap).
-    rest: the wait while they are down; what it raises lifts them.
-    Elsewhere: pyautogui (press_keys / hold_keys)."""
-    if not SCANCODES:
-        if seconds is None:
-            press_keys(keys)
-        else:
-            hold_keys(keys, seconds, *(() if rest is _hold else (rest,)))
-        return
+def unknown_keys(names: list[str]) -> list[str]:
+    """Which of these no key is called."""
+    known = getattr(_pyautogui(), "KEYBOARD_KEYS", None)
+    return [n for n in names if n not in known] if isinstance(known, (list, tuple, set, frozenset)) else []
+
+
+def _scan_codes(names: list[str]) -> tuple[list[int], Callable[[int, bool], None]]:
+    """Windows: the keys, and what sends one of them down or up as a hardware scan code."""
     import ctypes
     import ctypes.wintypes as wintypes
 
     from pyautogui import _pyautogui_win as pw
 
-    names = split_keys(keys, KEY_NAMES)
-    if not names:
-        raise ToolError("no key given")
     vks = []
     for n in names:
         vk = pw.keyboardMapping.get(n)
@@ -432,6 +427,56 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
         scan = user32.MapVirtualKeyW(vk & 0xFF, 0)
         inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, scan, flags, 0, None)))
         user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+    return vks, send
+
+
+def key_down(name: str) -> Callable[[], None]:
+    """Press one key and keep it down; what comes back lifts it, once. The kill switch and the user's own hand lift it
+    without that (alice/tools/held.py)."""
+    if not SCANCODES:
+        pg = _pyautogui()
+        held_tracker.track_key_down(name)
+        pg.keyDown(name)
+        if name not in held_tracker.held_keys:  # double Esc came between the two
+            pg.keyUp(name)
+
+        def up() -> None:
+            if name in held_tracker.held_keys:
+                held_tracker.track_key_up(name)
+                pg.keyUp(name)
+
+        return up
+    (vk,), send = _scan_codes([name])
+    once = threading.Lock()
+
+    def release() -> None:
+        if once.acquire(blocking=False):
+            held_tracker.unregister_callback(release)
+            send(vk, True)
+
+    held_tracker.register_callback(release)
+    send(vk, False)
+    if once.locked():  # double Esc came between the two lines above: its "up" went out before the "down"
+        send(vk, True)
+    return release
+
+
+def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[float], Any] = _hold) -> None:
+    """Press keys as hardware scan codes (Windows). Games read raw input/DirectInput and ignore the virtual-key
+    events pyautogui sends; scan codes reach them like a real keyboard. seconds: hold that long (None = a tap).
+    rest: the wait while they are down; what it raises lifts them.
+    Elsewhere: pyautogui (press_keys / hold_keys)."""
+    if not SCANCODES:
+        if seconds is None:
+            press_keys(keys)
+        else:
+            hold_keys(keys, seconds, *(() if rest is _hold else (rest,)))
+        return
+    names = split_keys(keys, KEY_NAMES)
+    if not names:
+        raise ToolError("no key given")
+    vks, send = _scan_codes(names)
 
     hold = 0.06 if seconds is None else max(0.03, min(float(seconds), 10.0))
 

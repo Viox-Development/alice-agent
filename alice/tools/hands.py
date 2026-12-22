@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Iterator
 
 from alice.reflex.close_up import Region
+from alice.tools import held, stale, typed, until, why
 from alice.tools.base import COMPUTER, Tool, ToolContext, ToolError, ToolResult, obj
 
 MAX_STEPS = 60
@@ -71,16 +72,20 @@ class Step:
     colour: tuple[int, int, int] | None = None  # of the thing to follow
     said: int = 0  # points as the model gave them, before a curve was laid through
     grip: float = GRIP  # s it holds on at the end of a drag
+    hold: list[str] = field(default_factory=list)  # keys and buttons that stay down meanwhile (alice/tools/held.py)
+    until: str = ""  # wait: what for (alice/tools/until.py)
 
     def describe(self) -> str:
         what = self.do.replace("_", " ")
         if self.keys:
             what += " " + " ".join(self.keys[:8]) + (" ..." if len(self.keys) > 8 else "")
-        if self.text:
+        if self.until:
+            what += f" until {self.until}"
+        elif self.text:
             what += f" {len(self.text)} characters"
         if len(self.points) > 1:
             what += f" through {self.said} points" if self.do in ("drag", "move") else f" on {len(self.points)} points"
-        return what + (f" x{self.times}" if self.times > 1 else "")
+        return what + (f" x{self.times}" if self.times > 1 else "") + (f" holding {'+'.join(self.hold)}" if self.hold else "")
 
     def strokes(self) -> list[Step]:
         """The step as single inputs: each click and each key of it is checked and sent for itself."""
@@ -126,12 +131,15 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
         step.keys = str(raw.get("keys") or "").split()
         if not step.keys:
             raise ToolError(f"step {n}: key needs keys, e.g. 'right' or 'ctrl+s' or 'up up left'")
+    _held(step, raw, n)
+    if do == "wait" and raw.get("until"):
+        _until(step, raw, n)
     if do == "type":
         step.text = str(raw.get("text") or "").replace("\r\n", "\n")
         if not step.text:
             raise ToolError(f"step {n}: type needs text")
     if raw.get("seconds") is not None:
-        step.seconds = _number(raw["seconds"], "seconds", 0.0, MAX_SECONDS)
+        step.seconds = _number(raw["seconds"], "seconds", 0.0, until.MOST if step.until else MAX_SECONDS)
         if do in CLICKS and step.seconds <= A_CLICK:
             step.seconds = None
     if raw.get("amount") is not None:
@@ -150,6 +158,32 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
     if step.times * max(1, len(step.points) if do in CLICKS else len(step.keys)) > MAX_TIMES:
         raise ToolError(f"step {n}: at most {MAX_TIMES} clicks or keys in one step")
     return step
+
+
+def _held(step: Step, raw: dict[str, Any], n: int) -> None:
+    from alice.tools.computer import KEY_NAMES, split_keys
+
+    step.hold = held.read(raw.get("hold"), n)
+    if not step.hold:
+        return
+    if step.do in ("type", "watch", "follow"):
+        raise ToolError(f"step {n}: {step.do} goes without hold; for a combination use key, e.g. 'ctrl+a'")
+    if step.do in ("drag", *CLICKS) and any(held.button(k) for k in step.hold):
+        raise ToolError(f"step {n}: {step.do} presses the button itself; hold only keys there")
+    # "shift+w" while shift is held is w: pressed again it would come up in the middle
+    left = [[k for k in split_keys(combo, KEY_NAMES) if k not in step.hold] for combo in step.keys]
+    if not all(left):
+        raise ToolError(f"step {n}: a key that is held can't be pressed as well")
+    step.keys = ["+".join("+" if k == "+" else k for k in names) for names in left]
+
+
+def _until(step: Step, raw: dict[str, Any], n: int) -> None:
+    step.until = str(raw["until"]).strip().lower()
+    if step.until not in until.KINDS:
+        raise ToolError(f"step {n}: until is one of {', '.join(until.KINDS)}; the name of what you wait for goes in text")
+    step.text = " ".join(str(raw.get("text") or "").split())
+    if step.until in (until.THERE, until.GONE) and not step.text:
+        raise ToolError(f"step {n}: wait until {step.until} needs text: the name of the window or thing, as it is written there")
 
 
 def pairs(points: Any, do: str) -> list[Any]:
@@ -225,12 +259,15 @@ def _gate(ctx: ToolContext, step: Step) -> None:
     from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
 
     if step.do == "key":
-        verdict = SafetyGate().check("key", keys=step.keys[0])
+        keys = [k for k in step.hold if not held.button(k)]
+        verdict = SafetyGate().check("key", keys="+".join([*keys, step.keys[0]]))
     elif step.do in CLICKS or step.do == "drag":
         name, role = under(*step.points[-1])  # of a drag, what it is dropped on
         verdict = SafetyGate().check(step.do, label=name, role=role)
     elif step.do == "type":
         name, role = typing_into()
+        if role == "password":  # before the question: it may stay open until the call is given up and logged
+            ctx.state[why.SECRET] = True
         verdict = SafetyGate().check("type", label=name, role=role)
     else:
         return
@@ -423,18 +460,29 @@ class _Stopped(Exception):
     pass
 
 
+class _TakenOver(Exception):
+    """The user has taken the mouse or the keyboard."""
+
+
 class _Skipped(Exception):
     """"Ask before each step": the user didn't allow this one, or has to be asked aloud."""
 
 
-def _rest(ctx: ToolContext, until: float) -> None:
-    """Wait for a moment on the clock; Stop and double Esc end it at once."""
-    while (left := until - time.monotonic()) > 0:
-        if ctx.cancelled():
-            raise _Stopped
+def _rest(ctx: ToolContext, till: float) -> None:
+    """Wait for a moment on the clock; Stop, double Esc and the user's own hand end it at once."""
+    while (left := till - time.monotonic()) > 0:
+        _go_on(ctx)
         time.sleep(min(left, 0.02))
+    _go_on(ctx)
+
+
+def _go_on(ctx: ToolContext) -> None:
+    from alice.modes import drive
+
     if ctx.cancelled():
         raise _Stopped
+    if drive.monitor.taken:
+        raise _TakenOver
 
 
 def rounded(points: list[tuple[int, int]], between: int = 8) -> list[tuple[int, int]]:
@@ -479,7 +527,7 @@ def _glide(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move
 
 
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
-    from alice.safety.killswitch import mouse_button_held
+    from alice.safety.killswitch import lift, mouse_button_held
 
     seconds = DRAG if step.seconds is None else step.seconds
     pg.moveTo(*step.points[0], _pause=False)
@@ -491,11 +539,11 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
                    lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
             _rest(ctx, time.monotonic() + step.grip)
         finally:
-            pg.mouseUp(button=step.button, _pause=False)
+            lift(pg, step.button)
 
 
 def _hold(ctx: ToolContext, pg: Any, x: int, y: int, button: str, seconds: float) -> None:
-    from alice.safety.killswitch import mouse_button_held
+    from alice.safety.killswitch import lift, mouse_button_held
 
     pg.moveTo(x, y, _pause=False)
     with mouse_button_held(button):
@@ -503,7 +551,7 @@ def _hold(ctx: ToolContext, pg: Any, x: int, y: int, button: str, seconds: float
         try:
             _rest(ctx, time.monotonic() + seconds)
         finally:
-            pg.mouseUp(button=button, _pause=False)
+            lift(pg, button)
 
 
 def _key(ctx: ToolContext, keys: str, seconds: float | None) -> None:
