@@ -4,6 +4,11 @@
 pictures of the screen, made smaller; it gives places the way it is used to, as thousandths of the picture with the top
 first, and several marks in one call. Each one is put on the control under it and goes along when the page is scrolled
 (alice/hud/follow.py). Nothing is ever clicked or typed.
+
+Such a place is only as good as the picture, and on a wide screen a tab or an icon is a few pixels in it. So a mark comes
+with the name of its thing, and goes on what has that name (alice/tools/named.py). Where nothing can say whether it is right
+(a game, a picture, a program that doesn't tell), the model gets a close-up with its mark in it: ALICE's own pictures of
+the screen never show her marks, so it could not see that it had pointed at the thing next door.
 """
 
 from __future__ import annotations
@@ -11,6 +16,7 @@ from __future__ import annotations
 import itertools
 import math
 import threading
+import time
 from typing import Any
 
 from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
@@ -21,6 +27,7 @@ PLAIN = ("point", "note")  # these don't depend on what is under them
 LOOK_WAIT = 0.25  # s: a slower picture of the screen is not waited for
 MOST = 8  # marks in one call: more than this nobody can take in
 KEEP, KEEP_MAX = 12.0, 60.0  # s
+SHOWN = "The picture with this shows your mark"  # alice/voice/one_model.py knows by it that there is one
 TAIL = 104  # px at k=1: how far away an arrow begins when only its target is given
 _ids = itertools.count(1)
 
@@ -32,28 +39,34 @@ class Draw(Tool):
         "- Use it: when they ask where something is, how something is done, what something means or which one you mean, and "
         "whenever pointing is quicker than describing. Also when they ask you to draw or write on the screen.\n"
         "- Places are 0-1000 of the newest whole picture of the screen, top first: box = [top, left, bottom, right], a point = "
-        "[y, x]. Fit the box tightly to the one thing you mean.\n"
+        "[y, x]. Fit the box tightly to the one thing, and give its name.\n"
         "- circle, box, highlight: round or over a thing (box). arrow: to a thing (box), or from the first point to the last. "
-        "line, pen: through the points, pen is freehand. number: a numbered dot at a thing, for steps. note: a few "
-        "lines beside a thing or at a point; lines may begin with \"- \", \"1. \", \"[ ] \" or \"[x] \". "
-        "point: your own pointer goes there, and what you say appears beside it.\n"
+        "line, pen: through the points. number: a numbered dot at a thing, for steps. note: a few "
+        "lines beside a thing or at a point; they may begin with \"- \", \"1. \", \"[ ] \" or \"[x] \". "
+        "point: your own pointer goes there.\n"
         "- The marks fade by themselves. clear = true takes the earlier ones off first; alone, it only does that."
     )
     parameters = obj({
         "marks": {"type": "array", "description": f"At most {MOST}, drawn together.", "items": {"type": "object", "properties": {
             "shape": {"type": "string", "enum": list(SHAPES), "description": "What to draw."},
+            "name": {"type": "string", "description": "What is written on the thing, as you read it there ('Kaydet', the title of a "
+                                                      "tab): the mark goes on the thing with this name even if the box is a little off. "
+                                                      "Leave it out only for something without words."},
             "box": {"type": "array", "items": {"type": "number"}, "description": "[top, left, bottom, right]"},
             "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "[[y, x], ...]"},
             "text": {"type": "string", "description": "A short label in the user's language; the lines of a note; the number."},
             "color": {"type": "string", "enum": ["aqua", "blue", "green", "yellow", "orange", "pink", "violet", "red"],
                       "description": "Only when the user asks for one: your marks have your pointer's colour."},
         }, "required": ["shape"]}},
+        "picture": {"type": "string", "enum": ["screen", "close_up"],
+                    "description": "Which picture the places are 0-1000 of: the whole screen (default), or the last close-up you got."},
         "seconds": {"type": "number", "description": "How long they stay, up to 60. Default 12."},
         "clear": {"type": "boolean", "description": "Take your earlier marks off first."},
     })
     risk = READ  # draws on ALICE's own layer only: allowed in every mode
 
-    def run(self, ctx: ToolContext, marks: Any = None, seconds: float | None = None, clear: bool = False) -> ToolResult:
+    def run(self, ctx: ToolContext, marks: Any = None, seconds: float | None = None, clear: bool = False,
+            picture: str = "screen") -> ToolResult:
         from alice.hud import client, ondemand
         from alice.hud.companion import ALICE
 
@@ -71,6 +84,10 @@ class Draw(Tool):
         ALICE.hook()
         life = KEEP if seconds is None else max(2.0, min(as_number(seconds, "seconds"), KEEP_MAX))
         see = Picture()
+        if str(picture or "").strip().lower() == "close_up":
+            from alice.reflex import close_up
+
+            see.of = close_up.last(ctx)
         drawn, wrong = [], []
         for i, raw in enumerate(marks[:MOST], 1):
             try:
@@ -87,6 +104,10 @@ class Draw(Tool):
         if eyes is not None:  # beside the search for the controls: the user waits for the longer of the two only
             eyes.start()
         follower.place([m.about for m in drawn])
+        for m in [m for m in drawn if m.about.far]:  # it is called that somewhere else, and in more than one place
+            drawn.remove(m)
+            follower.forget([m.about.key])
+            wrong.append(see.elsewhere(m))
         if eyes is not None:
             eyes.join(LOOK_WAIT)
         look = {**ondemand.guide_label(ctx.config), "label_near": True, "top": False}  # its label stands at the mark only
@@ -98,13 +119,23 @@ class Draw(Tool):
             if not m.tint and m.shape not in PLAIN and see.hides(m.about.rect, tint):
                 fields["ink"] = "white"
             client.show(m.kind, ttl=m.life, id=m.about.key, severity="info", **fields)
-            on = f' on "{m.about.name}"' if m.about.name else ""
-            said.append(m.shape + on)
+            m.about.drawn = m.used
+            said.append(m.shape + see.landed(m))
         if not drawn:
             return ToolResult("; ".join(wrong), is_error=True)
-        text = "drawn: " + ", ".join(said) + ". The user sees it now; your pictures of the screen don't show your marks."
-        if any(m.about.name for m in drawn):
-            text += " If a name is not the thing you meant, clear and draw again with a tighter box."
+        text = "drawn: " + ", ".join(said) + ". The user sees it now"
+        unsure = [m for m in drawn if not m.about.sure and m.shape not in ("note", "pen")]
+        shots = ctx.state.get("close_looks")
+        if unsure and isinstance(shots, list) and (proof := see.proof(drawn, unsure)) is not None:  # a live model
+            jpeg, part = proof
+            shots.append(jpeg)
+            ctx.state["close_up"] = (part, time.monotonic())  # as close_up.keep
+            text += (f". {SHOWN} (pink, only for you). If it is on the thing you mean, say your sentence and don't draw it again. If "
+                     'not, draw once more with clear = true and the right place; with picture = "close_up" you can point into this picture')
+        else:
+            text += "; your pictures of the screen don't show your marks."
+            if any(m.about.name and not m.about.sure for m in drawn):
+                text += " If a name is not the thing you meant, clear and draw again with a tighter box."
         return ToolResult(". ".join([text.rstrip("."), *wrong]) + ".")
 
 
@@ -113,11 +144,11 @@ class _Drawn:
                  grow: float = 0.0):
         self.shape, self.kind, self.text, self.tint = shape, kind, text, tint
         self.about, self.life, self.fields, self.grow = about, life, fields, grow
-        self.asked = about.rect
+        self.asked = self.used = about.rect
 
     def settle(self) -> None:
         """The control's own box is known now: the mark goes on it."""
-        l, t, r, b = self.about.rect
+        l, t, r, b = self.used = self.about.rect
         if self.kind in ("circle", "box", "highlight"):
             g = self.grow  # a circle keeps close to the thing: what stands beside it stays free
             if g and max(r - l, b - t) < 1.6 * min(r - l, b - t):  # room to be round, where the thing is about square
@@ -130,6 +161,8 @@ class _Drawn:
             self.fields.update(x=round(l + fx * (r - l)), y=round(t + fy * (b - t)))
         elif self.shape == "number":
             self.fields.update(x=round(l + min(10, 0.2 * (r - l))), y=round(t)) if r - l > 8 else self.fields.update(x=round((l + r) / 2), y=round((t + b) / 2))
+        elif self.shape == "line" and self.about.sure:  # under the words themselves
+            self.fields.update(x1=round(l), y1=round(b), x2=round(r), y2=round(b))
         elif self.shape == "note" and "beside" in self.fields:
             self.fields["beside"] = [round(v) for v in self.about.rect]
         elif self.shape == "arrow" and "from" in self.fields:
@@ -169,25 +202,28 @@ class Picture:
                 raise ToolError(f"the screen can't be measured here: {e}") from None
         self.left, self.top, self.width, self.height = area["left"], area["top"], area["width"], area["height"]
         self.k = scale_for(self.height, display_scale())  # as the HUD's own
+        self.of: Any = None  # the close-up (alice/reflex/close_up.py Region) its places are in, instead of the whole picture
         self._seen: list[tuple[Any, float, float]] = []  # (picture, left, top) of the places drawn on
 
     def point(self, p: Any) -> tuple[float, float]:
         if not isinstance(p, (list, tuple)) or len(p) != 2:
             raise ToolError("a point is [y, x], each 0-1000 of the picture")
         y, x = (min(1000.0, max(0.0, as_number(v, "points"))) for v in p)
-        return self.left + x / 1000 * self.width, self.top + y / 1000 * self.height
+        o = self.of or self
+        return o.left + x / 1000 * o.width, o.top + y / 1000 * o.height
 
     def box(self, v: Any) -> tuple[float, float, float, float]:
         if not isinstance(v, (list, tuple)) or len(v) != 4:
             raise ToolError("box is [top, left, bottom, right], each 0-1000 of the picture")
         (x0, y0), (x1, y1) = self.point(v[:2]), self.point(v[2:])
+        if x1 >= x0 and y1 >= y0:  # a little above the top of the screen: a thin box and no mistake
+            mx, my = 3 * (x1 - x0 < 1), 3 * (y1 - y0 < 1)
+            x0, y0, x1, y1 = x0 - mx, y0 - my, x1 + mx, y1 + my
         if x1 - x0 < 1 or y1 - y0 < 1:
             raise ToolError("the box is empty: [top, left, bottom, right]")
         return x0, y0, x1, y1
 
     def mark(self, m: dict[str, Any], life: float) -> _Drawn:
-        import time
-
         from alice.hud.follow import Mark
         from alice.hud.ink import GAP
         from alice.hud.model import MAX_POINTS, read_seconds
@@ -197,6 +233,7 @@ class Picture:
             raise ToolError(f"unknown shape {shape!r}: one of {', '.join(SHAPES)}")
         text = str(m.get("text") or "").strip()
         tint = str(m.get("color") or "")
+        name = " ".join(str(m.get("name") or "").split())[:120]
         box = self.box(m["box"]) if m.get("box") else None
         raw = m.get("points") or []
         pts = [self.point(p) for p in (raw if isinstance(raw[0], (list, tuple)) else [raw])[:MAX_POINTS]] if raw else []
@@ -217,6 +254,8 @@ class Picture:
                 (x1, y1), (x2, y2) = pts[0], pts[-1]
                 if math.dist(pts[0], pts[-1]) < 10:
                     raise ToolError("the arrow has no length")
+                if name:  # it ends at the thing with this name
+                    fields["from"] = pts[0]
                 fields.update(x1=round(x1), y1=round(y1), x2=round(x2), y2=round(y2))
             else:
                 raise ToolError("arrow needs box, or two points")
@@ -226,6 +265,10 @@ class Picture:
             if len(pts) < 2 or max(math.dist(p, pts[0]) for p in pts) < 4:
                 raise ToolError(f"{shape} needs at least two points")
             about, snap = _around(pts, 6), False
+            if shape == "pen" or box is None:
+                name = ""  # a line through points is not about one thing
+            elif name:
+                about = box
             if shape == "line" and len(pts) == 2:
                 fields.update(x1=round(pts[0][0]), y1=round(pts[0][1]), x2=round(pts[1][0]), y2=round(pts[1][1]))
             else:
@@ -251,7 +294,55 @@ class Picture:
                 fields.update(action="point", name="ALICE")
         if shape != "note":
             text = " ".join(text.split())[:90]
-        return _Drawn(shape, kind, text, tint, Mark(key, about, time.monotonic() + life, snap=snap), life, fields, grow)
+        return _Drawn(shape, kind, text, tint, Mark(key, about, time.monotonic() + life, snap=snap, want=name, screen=self.screen), life, fields, grow)
+
+    @property
+    def screen(self) -> tuple[float, float, float, float]:
+        return self.left, self.top, self.left + self.width, self.top + self.height
+
+    # -------------------------------------------------------------- what the model is told about it
+    def landed(self, m: _Drawn) -> str:
+        """On what a mark is now, as far as Windows says it."""
+        a = m.about
+        if not a.name:
+            return ""
+        if a.want and not a.sure:
+            return f' on "{a.name}", and nothing there is called "{a.want}"'
+        (x0, y0, x1, y1), (cx, cy) = a.rect, ((m.asked[0] + m.asked[2]) / 2, (m.asked[1] + m.asked[3]) / 2)
+        moved = a.sure and not (x0 <= cx <= x1 and y0 <= cy <= y1)
+        return f' on "{a.name}"' + (", which is not at the place you gave" if moved else "")
+
+    def elsewhere(self, m: _Drawn) -> str:
+        from alice.tools.named import MOST_FAR
+
+        def box(r: tuple[float, float, float, float]) -> str:
+            return str([round((r[1] - self.top) / self.height * 1000), round((r[0] - self.left) / self.width * 1000),
+                        round((r[3] - self.top) / self.height * 1000), round((r[2] - self.left) / self.width * 1000)])
+
+        some = "; ".join(f'"{n}" at {box(r)}' for n, r in m.about.far[:MOST_FAR])
+        return (f'{m.shape} not drawn: "{m.about.want}" is not at the place you gave, but there is {some} of the whole screen. Draw it '
+                "with the box of the one you mean, or without a name if it is none of them")
+
+    def proof(self, drawn: list[_Drawn], unsure: list[_Drawn]) -> tuple[str, Any] | None:
+        """A close-up of the marks nothing vouches for, as they are on the screen now: (JPEG, the part it shows)."""
+        from alice.reflex import close_up
+
+        rects = [m.used for m in unsure]
+        l, t, r, b = (f(v[i] for v in rects) for i, f in enumerate((min, min, max, max)))
+        w = min(self.width, max(close_up.AROUND[0] * self.k, 1.8 * (r - l), r - l + 160 * self.k))
+        h = min(self.height, max(close_up.AROUND[1] * self.k, 1.8 * (b - t), b - t + 120 * self.k))
+        x0 = min(max(self.left, (l + r - w) / 2), self.left + self.width - w)
+        y0 = min(max(self.top, (t + b - h) / 2), self.top + self.height - h)
+        part = close_up.Region(round(x0), round(y0), round(w), round(h))
+        try:
+            img = close_up.capture(part)
+        except Exception:  # noqa: BLE001 - no picture of this screen: the words have to do
+            return None
+        k = min(close_up.ENLARGE, close_up.WIDE / img.width)
+        img = img.resize((round(img.width * k), round(img.height * k)))
+        for m in drawn:
+            _sketch(img, m, part)
+        return close_up.jpeg(img), part
 
     def way_to(self, box: tuple[float, float, float, float]) -> dict[str, Any]:
         """An arrow to this thing that ends at the middle of one of its sides, coming straight at it. Of the ways that fit on
@@ -347,6 +438,30 @@ class Picture:
             return sum(found) / 255 / max(1, len(found))
 
         return along
+
+
+def _sketch(img: Any, m: _Drawn, part: Any) -> None:
+    """A mark as the user sees it, roughly, in a colour nothing else has."""
+    from PIL import ImageDraw
+
+    kx, ky = img.width / part.width, img.height / part.height
+    d, f = ImageDraw.Draw(img), m.fields
+
+    def at(x: float, y: float) -> tuple[float, float]:
+        return (x - part.left) * kx, (y - part.top) * ky
+
+    for ink, wide in (((255, 255, 255), 7), ((255, 0, 170), 3)):
+        if m.kind in ("circle", "box", "highlight"):
+            box = (*at(f["x"], f["y"]), *at(f["x"] + f["w"], f["y"] + f["h"]))
+            (d.ellipse if m.kind == "circle" else d.rectangle)(box, outline=ink, width=wide)
+        elif "x1" in f:
+            a, b = at(f["x1"], f["y1"]), at(f["x2"], f["y2"])
+            d.line((a, b), fill=ink, width=wide)
+            if m.kind == "guide_arrow":
+                d.ellipse((b[0] - wide - 4, b[1] - wide - 4, b[0] + wide + 4, b[1] + wide + 4), fill=ink)
+        elif "x" in f and m.kind != "note":
+            x, y = at(f["x"], f["y"])
+            d.ellipse((x - wide - 5, y - wide - 5, x + wide + 5, y + wide + 5), fill=ink)
 
 
 def _bend(x1: float, y1: float, x2: float, y2: float) -> float:

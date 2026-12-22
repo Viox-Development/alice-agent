@@ -21,6 +21,7 @@ from typing import Any, Iterator
 
 from alice.reflex.close_up import Region
 from alice.tools.base import COMPUTER, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.carried import Carry
 
 MAX_STEPS = 60
 MAX_TIMES = 100
@@ -45,6 +46,11 @@ A_CLICK = 1.0  # s: Gemini fills in "seconds": 1 for every click. Holding a butt
 REACT = 0.8  # s at most for the first sign that clicks or drags did something...
 REACT_KEYS = 0.35  # s ...and that keys did: in a game many of them rightly change nothing, and the next ones wait
 CALM = 0.6  # s at most after that for the screen to come to rest
+HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
+CHANGED = "RESULT: the screen changed."
+ASKED_FOR = "The picture shows whether it is what they asked for."
+SEE = ("RESULT: UNCLEAR: sent. Something on the screen moves by itself, so this can't be measured and only your eyes can tell. If the "
+       "picture shows what they asked for, it is done, and say so; if it doesn't, it isn't. Look before you do it again.")
 NOT_SEEN = "NOT CONFIRMED"  # in the result of an input that left no mark on the screen (alice/voice/deeds.py)
 
 CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
@@ -66,6 +72,10 @@ class Step:
     colour: tuple[int, int, int] | None = None  # of the thing to follow
     said: int = 0  # points as the model gave them, before a curve was laid through
     grip: float = GRIP  # s it holds on at the end of a drag
+    press: float = GRIP  # s the button is down before it moves
+    corners: bool = False  # go from point to point and stay on each, nothing between them
+    carry: Carry | None = None  # it moves a thing from one place to another: was it picked up? (alice/tools/carried.py)
+    number: int = 0  # which step of the call
 
     def describe(self) -> str:
         what = self.do.replace("_", " ")
@@ -289,10 +299,37 @@ def _the_bar(at: tuple[int, int]) -> bool:
 
 
 # ------------------------------------------------------------------ did it do anything?
+def expected(expect: str) -> str:
+    """What the model said would be seen if the step worked, given back to it with the picture: it judges by that, and not by
+    "something changed". A step that opened the wrong thing changes the screen too."""
+    expect = " ".join(str(expect or "").split())[:200]
+    if not expect:
+        return ""
+    return (f'You expected: "{expect}". Look for that in the picture. If it is there, the step is done, whatever else is said here. If it '
+            "isn't, it is not done: say so, or put it right.")
+
+
+def unclear(result: str) -> bool:
+    """Must somebody look before anything else is done? It had no effect that was seen, or that could be told."""
+    return "RESULT: UNCLEAR" in (result or "") or NOT_SEEN in (result or "")
+
+
 def picture(monitor: int) -> Any:
     from alice.tools import computer
 
     return computer._screen_signature(monitor)
+
+
+CELL = 120  # px: one part of the screen in which a share of the pixels must change. A fixed number of parts made them three times
+# as large on a 3440x1440 screen, and a pencil stroke was "nothing changed" there: ALICE drew it and said that she had not
+HERE = 30  # px round the place an input went to: the smallest change there counts
+SPECKS = 10  # changed pixels that are no noise
+
+
+def parts(size: tuple[int, int]) -> tuple[int, int]:
+    from alice.reflex.perceive import DIFF_GRID
+
+    return max(DIFF_GRID[0], round(size[0] / CELL)), max(DIFF_GRID[1], round(size[1] / CELL))
 
 
 def differences(before: Any, now: Any, moving: Any = ()) -> list[Any]:
@@ -300,31 +337,90 @@ def differences(before: Any, now: Any, moving: Any = ()) -> list[Any]:
     the share of the whole screen that `image_changed` asks for is a hundred times that."""
     from alice.reflex.perceive import changed_regions, touches
 
-    return [r for r in changed_regions(before, now) or [] if not touches(r, moving)]
+    return [r for r in changed_regions(before, now, parts(now.size)) or [] if not touches(r, moving)]
 
 
-def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT) -> bool | None:
-    """Wait until the screen shows that the input did something, then until it is at rest. None: it can't be told.
-    `earlier` and `before` are both from before the input: what differs between them, a video, moves by itself."""
-    from alice.reflex.perceive import moving_places
+def places(screen: Region, plan: list[Step]) -> list[tuple[float, float, float, float]]:
+    """Where these inputs go, as shares of the screen: round each point, along each line."""
+    out = []
+    for s in plan:
+        if s.do not in ("click", "double_click", "right_click", "drag"):
+            continue
+        for a, b in zip(s.points, s.points[1:] if s.do == "drag" and len(s.points) > 1 else s.points):
+            x0, x1, y0, y1 = min(a[0], b[0]) - HERE, max(a[0], b[0]) + HERE, min(a[1], b[1]) - HERE, max(a[1], b[1]) + HERE
+            out.append(((x0 - screen.left) / screen.width, (y0 - screen.top) / screen.height,
+                        (x1 - screen.left) / screen.width, (y1 - screen.top) / screen.height))
+    return out
+
+
+def touched(before: Any, now: Any, where: Any) -> bool:
+    """Did anything change right where the inputs went, be it a hairline?"""
+    from PIL import ImageChops
+
+    from alice.reflex.perceive import DIFF_PIXEL
+
+    for left, top, right, bottom in where:
+        box = (max(0, int(left * now.width)), max(0, int(top * now.height)),
+               min(now.width, round(right * now.width)), min(now.height, round(bottom * now.height)))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            continue
+        diff = ImageChops.difference(before.crop(box).convert("L"), now.crop(box).convert("L"))
+        if sum(diff.histogram()[DIFF_PIXEL + 1:]) >= SPECKS:
+            return True
+    return False
+
+
+LITTLE = "little"  # a change only at the very place
+
+
+def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, where: Any = ()) -> bool | str | None:
+    """Wait until the screen shows that the input did something, then until it is at rest. True or LITTLE: it did. None: it
+    can't be told. `earlier` and `before` are both from before the input: what differs between them, a video, moves by
+    itself. `where`: the places the input went to (`places`)."""
+    from alice.reflex.perceive import moving_places, touches
     from alice.safety.killswitch import abortable_sleep
     from alice.tools import computer
 
     if before is None:
         return None
-    moving = moving_places(earlier, before) if earlier is not None and earlier.size == before.size else []
+    twice = earlier is not None and earlier.size == before.size
+    moving = moving_places(earlier, before, parts(before.size)) if twice else []
+    still = [w for w in where if not (twice and touched(earlier, before, [w]))]  # nothing moved there by itself
     end = time.monotonic() + most
     while True:
         now = picture(monitor)
         if now is None:
             return None
-        if now.size != before.size or differences(before, now, moving):
+        if now.size != before.size:
             computer.settle_screen(monitor, max_wait=CALM)
             return True
+        here = touched(before, now, still)
+        if seen := differences(before, now, moving):
+            waited, _any = computer.settle_screen(monitor, max_wait=CALM)
+            if here or waited < 0.9 * CALM:
+                return True
+            # It never came to rest: a video that stood still between the first two pictures looks like an effect
+            one = picture(monitor)
+            abortable_sleep(0.12, time.sleep, time.monotonic)
+            two = picture(monitor)
+            if one is None or two is None or one.size != two.size:
+                return None
+            by_itself = moving_places(one, two, parts(two.size))
+            return True if any(not touches(r, by_itself) for r in seen) else None
+        if here:
+            return LITTLE
         if time.monotonic() > end:
             return None if moving else False
         if abortable_sleep(0.05, time.sleep, time.monotonic):
             return None
+
+
+def drives(ctx: ToolContext) -> bool:
+    """May the pointer go somewhere now, before the step itself, without asking?"""
+    from alice.modes import step_confirm
+    from alice.modes.policy import current_mode
+
+    return current_mode(ctx) == "drive" and not step_confirm.active(ctx)
 
 
 # ------------------------------------------------------------------ the input itself
@@ -387,20 +483,39 @@ def _glide(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move
         _rest(ctx, start + seconds * min(1.0, n / count))
 
 
+def _visit(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move: Any) -> None:
+    """An app asks where the pointer is some 60 times a second and joins what it gets with straight lines: what counts for a
+    drawing is that it finds the pointer on every corner, not that it moves evenly."""
+    start = time.monotonic()
+    for n, (x, y) in enumerate(points[1:], 1):
+        move(x, y)
+        _rest(ctx, start + seconds * n / (len(points) - 1))
+
+
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
     from alice.safety.killswitch import mouse_button_held
 
-    seconds = DRAG if step.seconds is None else step.seconds
+    seconds, carried = DRAG if step.seconds is None else step.seconds, False
     pg.moveTo(*step.points[0], _pause=False)
     with mouse_button_held(step.button):  # an abort lifts the button by itself
         pg.mouseDown(button=step.button, _pause=False)
         try:
-            _rest(ctx, time.monotonic() + GRIP)
-            _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
-                   lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
-            _rest(ctx, time.monotonic() + step.grip)
+            _rest(ctx, time.monotonic() + step.press)
+            if step.corners:
+                _visit(ctx, step.points, seconds, lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
+            else:
+                _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
+                       lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
+            if step.carry is not None:
+                x, y = step.points[-1]
+                carried = step.carry.hold(step.number, step.grip, lambda until: _rest(ctx, until), lambda px: pg.dragTo(
+                    x - px, y, button=step.button, mouseDownUp=False, _pause=False))
+            else:
+                _rest(ctx, time.monotonic() + step.grip)
         finally:
             pg.mouseUp(button=step.button, _pause=False)
+    if carried and step.carry is not None:
+        step.carry.put_down(lambda until: _rest(ctx, until))
 
 
 def _hold(ctx: ToolContext, pg: Any, x: int, y: int, button: str, seconds: float) -> None:
@@ -634,9 +749,9 @@ class Hands(Tool):
     name = "hands"
     description = (
         "The mouse and the keyboard at the points you see, several steps in one call, sent right after each other.\n"
-        "- Use it for what has no name to click: draw, drag (cards, files, clips on a timeline, tiles), games, canvas, "
+        "- Use it for what has no name to click: drag (cards, files, clips on a timeline, tiles), games, canvas, "
         "maps and street view, sliders, a beat or a melody, many clicks or keys in a row.\n"
-        "- For one named button or link use reflex: it finds it by its name.\n"
+        "- For one named button or link use reflex: it finds it by its name. For a drawing use sketch.\n"
         "- Put every step you are already sure of into one call, in order. Stop where you must see the result first: the "
         "screen as it is then comes back with the answer.\n"
         "Points are [y, x], each 0-1000 of the newest screen picture, y first."
@@ -667,6 +782,7 @@ class Hands(Tool):
                 "every": {"type": "number", "description": "With times, or with several points or keys: seconds from one "
                           "to the next, kept exactly (a beat, a melody)."},
             }, "required": ["do"]}},
+        "expect": {"type": "string", "description": "What will be seen on the screen if it works, in a few words. Not needed in a game."},
     }, ["steps"])
     risk = COMPUTER
 
@@ -675,7 +791,7 @@ class Hands(Tool):
         does = [str(s.get("do") or "?") for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
         return ", ".join(does[:6]) + (f" (+{len(does) - 6})" if len(does) > 6 else "")
 
-    def run(self, ctx: ToolContext, steps: Any = None) -> ToolResult:
+    def run(self, ctx: ToolContext, steps: Any = None, expect: str = "") -> ToolResult:
         from alice.modes.policy import guard
 
         if not isinstance(steps, list) or not steps:
@@ -685,21 +801,23 @@ class Hands(Tool):
         guard(ctx, self.name, "hands")
         screen, monitor = the_screen()
         plan = [read_step(raw, n, screen) for n, raw in enumerate(steps, 1)]  # all are checked before the first is sent
-        return self._run(ctx, plan, screen, monitor)
+        return self._run(ctx, plan, screen, monitor, expect=expect)
 
-    def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True) -> ToolResult:
+    def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True, expect: str = "") -> ToolResult:
         """`judge`: say whether the screen shows that it did something (alice/tools/pointed.py says it itself)."""
         from alice.modes import dry_run
-        from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
+        from alice.reflex.verify import needs_gate, unverified, verify_visual
         from alice.tools import computer
         from alice.tools.computer import _pyautogui
 
         ctx.state["last_outcome"] = None
         planned = dry_run.active(ctx)
         acts = [s for s in plan if s.do not in ("wait", "watch", "move", "follow")]
-        moved = next((s for s in plan if s.do == "drag" and len(s.points) == 2), None)
-        if moved is not None:
-            moved.grip = FIRST_GRIP
+        moved, carry = [(n, s) for n, s in enumerate(plan, 1) if s.do == "drag" and len(s.points) == 2], Carry()
+        for n, s in moved:
+            s.carry, s.number = carry, n
+        if moved:
+            moved[0][1].grip = FIRST_GRIP
         judge = judge and bool(acts) and not planned
         earlier = picture(monitor) if judge and needs_gate("click") else None
         before = picture(monitor) if earlier is not None else None
@@ -741,15 +859,18 @@ class Hands(Tool):
                 images.append(jpeg)
         if judge and before is not None:
             typed = all(s.do in ("key", "type") for s in acts)
-            changed = what_changed(monitor, earlier, before, REACT_KEYS if typed else REACT)
-            outcome = (unverified("click", "something there moves by itself, so only the picture can tell") if changed is None
-                       else verify_visual("click", changed=changed))
-            ctx.state["last_outcome"] = outcome
-            line = outcome_line(outcome)
+            changed = what_changed(monitor, earlier, before, REACT_KEYS if typed else REACT,
+                                   places(screen, [s for s in plan if s.do == "drag"]))  # a button lights up under the pointer too
+            ctx.state["last_outcome"] = (unverified("click", "something there moves by itself, so only the picture can tell")
+                                         if changed is None else verify_visual("click", changed=bool(changed)))
+            line = f"{SEE} {expected(expect)}" if changed is None else f"{CHANGED} {expected(expect) or ASKED_FOR}"
             if changed is False:  # after keys, most often another window or no field had the keyboard
                 line = f"{NOT_SEEN}: it was sent, but nothing on the screen changed." + (
-                    " Click the game, window or field first, then send it again." if typed else "")
-            notes.append(line)
+                    " Click the game, window or field first, then send it again." if typed else "") + (" " + expected(expect) if expect else "")
+            if missed := carry.missed():
+                line = f"{NOT_SEEN}: {missed}. {expected(expect)}"
+                ctx.state["last_outcome"] = unverified("drag", missed)
+            notes.append(line.rstrip())
         elif acts and not seen and judge:
             computer.settle_screen(monitor, max_wait=SETTLE)
         return ToolResult("\n".join([said, *(t for t in notes if t)]), images=images)

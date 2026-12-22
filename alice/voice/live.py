@@ -55,7 +55,7 @@ LIVE_GROUPS = {"desktop", "browser", "personal", "system", "automation"}
 # The memory vault's context sent after a spoken turn: bounded, so a long session does not flood the context.
 KASA_CONTEXT_CHARS = 4000
 # Detail on the Island while a tool runs: "Çalışıyorum · ..." (Working...)
-HUD_TOOLS = {"reflex": "ekranda", "hands": "ekranda", "computer_task": "ekranda", "computer": "ekranda", "ui_act": "ekranda",
+HUD_TOOLS = {"reflex": "ekranda", "hands": "ekranda", "sketch": "ekranda", "computer_task": "ekranda", "computer": "ekranda", "ui_act": "ekranda",
              "browser": "tarayıcıda", "windows": "pencerelerde", "web_search": "arıyorum", "web_fetch": "okuyorum"}
 # live_screen = "auto": send a frame when the user talks about the screen ("şuna tıkla", "ekrandaki", "bu ne").
 SCREEN_WORDS = re.compile(
@@ -307,8 +307,10 @@ def screen_frame(max_width: int = 1280) -> str | None:
         with screen_capture() as sct:
             shot = sct.grab(user_monitor(sct.monitors))
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-        if img.width > max_width:
-            img = img.resize((max_width, round(img.height * max_width / img.width)))
+        # As many pixels as a 16:9 screen gets. At the same width a tab of a 3440x1440 one was 10 px high and could not be read.
+        wide = round(max_width * max(1.0, img.width / img.height * 9 / 16) ** 0.5)
+        if img.width > wide:
+            img = img.resize((wide, round(img.height * wide / img.width)))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=70)
         return base64.b64encode(buf.getvalue()).decode()
@@ -1550,6 +1552,7 @@ class LiveSession(CutIn):
     # the agent's refusal, step_confirm.gate's question, and the refusal of old builds (Turkish)
     DENIED = ("The user denied this call", "approval needed (ask before each step", "reddetti")
     TOOL_TIMEOUT = 25.0  # sec: if a tool hangs, return an error to the model so the conversation doesn't freeze
+    LONG_TOOLS = {"hands": 75.0, "sketch": 125.0}  # these may take that long by their own limit, and Stop ends them at once
     BACKGROUND = {"computer_task", "run_plan"}  # can take minutes: runs in background, result goes to chat when done
     # No filler for these: background jobs already say "başladım" (started); the rest are silent bookkeeping.
     NO_FILLER = BACKGROUND | {"task_control", "feedback", "memory"}
@@ -1881,7 +1884,7 @@ class LiveSession(CutIn):
             threading.Thread(target=self._tool_worker, args=(q,), daemon=True, name="alice-live-tools").start()
         job: dict[str, Any] = {"call": call, "done": threading.Event()}
         self._tools_q.put(job)
-        if not job["done"].wait(self.TOOL_TIMEOUT + 1):
+        if not job["done"].wait(self.LONG_TOOLS.get(call["function"]["name"], self.TOOL_TIMEOUT) + 1):
             self.log(f"live tool stuck, tools moved to a new thread: {call['function']['name']}")
             self._tools_q = None
             state = getattr(getattr(self.agent, "ctx", None), "state", None)
@@ -2123,12 +2126,14 @@ class LiveSession(CutIn):
             except Exception:  # noqa: BLE001 - connection may already be closed
                 pass
 
+        limit = self.LONG_TOOLS.get(str(fc.get("name")), self.TOOL_TIMEOUT)
+
         def too_slow() -> None:
             self.log(f"live tool timed out: {fc.get('name')} {json.dumps(fc.get('args') or {}, ensure_ascii=False)[:120]}")
-            respond(f"ERROR: the tool did not finish within {self.TOOL_TIMEOUT:.0f} s; the job was NOT done. Tell the user "
+            respond(f"ERROR: the tool did not finish within {limit:.0f} s; the job was NOT done. Tell the user "
                     "briefly that it didn't happen (don't say it's done); try another way (e.g. computer_task).")
 
-        timer = threading.Timer(self.TOOL_TIMEOUT, too_slow)
+        timer = threading.Timer(limit, too_slow)
         timer.daemon = True
         timer.start()
         late = getattr(self, "_late_filler", None)
@@ -2166,7 +2171,7 @@ class LiveSession(CutIn):
                          "or briefly tell the user it didn't work. Don't ask the user to change a setting."))
         else:
             fails[name] = 0
-            if name in ("reflex", "hands", "ui_act") and deeds.failed(text):  # it ran, and did not do what it was for
+            if name in ("reflex", "hands", "sketch", "ui_act") and deeds.failed(text):  # it ran, and did not do what it was for
                 turn.setdefault("errors", []).append(f"{name}: {text[:120]}")
             else:
                 turn["ok"] = turn.get("ok", 0) + 1

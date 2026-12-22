@@ -39,7 +39,9 @@ games or read their memory: it only draws its own window, like the Discord or OB
   numbers, notes with a checklist, and her pointer. A mark goes on the control under it and moves along when the page is
   scrolled or the window dragged; when that thing is covered, closed or replaced the mark goes away. On Windows the
   controls are found through UI Automation; where there is none (a picture, a game, macOS, Linux) a mark is taken off
-  when what is under it changes. "Sil", "çizimleri temizle", "dur", the Stop button and double Esc take everything off.
+  when what is under it changes. A mark comes with the name of its thing ("the YouTube tab"): on Windows it goes on the
+  thing that has this name, also when the model points at the one next door, as happens with small tabs on a wide screen.
+  Where nothing can tell the name, the live model is shown a close-up with its own mark in it and puts it right. "Sil", "çizimleri temizle", "dur", the Stop button and double Esc take everything off.
   They have the colour of her pointer, or the one chosen for drawings in Settings, and are white where that colour would
   not be seen.
 - **Voice**: "I'm listening", "I'm thinking", "I'm speaking" or "I'm working" while a [voice](voice.md) session runs,
@@ -47,6 +49,14 @@ games or read their memory: it only draws its own window, like the Discord or OB
 - **Now playing**: the song and artist for a few seconds when the track changes.
 - **System gauges**: a small bar when the CPU or GPU temperature, RAM or graphics memory gets close to its limit,
   without speaking.
+
+- **What ALICE writes appears as it is written**: the letters of a note, of a label, of Guide's sentence and of the words
+  beside her pointer come one after the other, with her colour in the newest ones. The card has its final size and place
+  from the first moment, a word takes a third of a second and the longest note 1.2 s, and ALICE goes on meanwhile. With
+  animations switched off in the system's own settings (Windows: Accessibility → Visual effects → Animation effects;
+  macOS: Accessibility → Display → Reduce motion; GNOME: Accessibility → Reduce Animation), all of it is there at once.
+  Then her marks are not drawn on either, her pointer does not glide, and the Island changes its size without a spring:
+  things only fade in and out.
 
 At most six items are on the screen at once, and 24 drawings beside them; each disappears after its time.
 

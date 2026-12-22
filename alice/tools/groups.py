@@ -85,7 +85,7 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    "wake now)",
                    r"\bbuddy|bad[iı]\b|tamagotchi|evcil|minik arkadaş|kairos|nöbet|arka plan(da)? (bak|kolla)|"
                    r"kendi kendine uyan"),
-    "desktop": ({"computer", "computer_task", "look", "hands", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows",
+    "desktop": ({"computer", "computer_task", "look", "hands", "sketch", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows",
                  "game", "guide", "draw"},
                 "opening/closing apps and windows, screenshots, mouse/keyboard, clicking in desktop apps, clipboard, "
                 "game session (rounds, notes), showing the user where to click (Guide mode)",
@@ -193,7 +193,8 @@ TOOL_HINTS: dict[str, str] = {
             r"point (to|at|out)|highlight|annotat|mark (it|the)",
     "pc_sound": r"yazıya dök|altyazı|ne (diyor|söylüyor|anlatıyor)|video(yu|da|nun)?\b|dinle|podcast|transcri|what (is|are) .* saying|subtitle",
     "computer_task": r"ekranda .*(yap|doldur|gir)|bilgisayarı kullan|oyun|kurulum yap",
-    "hands": r"sürükle|\bçiz|oyna|ritim|melodi|zaman çizgisi|kurgula|drag|draw|play (it|the game)|timeline",
+    "hands": r"sürükle|oyna|ritim|melodi|zaman çizgisi|kurgula|drag|play (it|the game)|timeline",
+    "sketch": r"\bçiz|karala|resmini|resim yap|şema|diyagram|el yazısı|\bboya|draw|sketch|paint|diagram|handwrit",
     "look": r"yakından bak|yakınlaştır|küçük (yazı|simge|ikon)|closer look|zoom in",
     "clipboard": r"pano|kopyala|yapıştır|clipboard",
     "app": r"whatsapp|instagram|insta\b|tiktok|telegram|dm at|mesaj at|discord'?a yaz",

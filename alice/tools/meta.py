@@ -381,8 +381,9 @@ class Reflex(Tool):
             inputs: dict[str, str] | None = None, notes: str = "", max_steps: int = 20, text: str = "",
             keys: list[str] | None = None, hold_seconds: float | None = None,
             press_first: list[str] | None = None, allow_irreversible: bool = False,
-            dry_run: bool = False, at: Any = None) -> ToolResult:
-        """`at`: where a live model, which sees the screen, points (alice/tools/pointed.py). Only such a model is told of it."""
+            dry_run: bool = False, at: Any = None, expect: str = "", picture: str = "screen") -> ToolResult:
+        """`at`: where a live model, which sees the screen, points (alice/tools/pointed.py); `expect` and `picture` belong to it.
+        Only such a model is told of them."""
         from alice.modes import dry_run as preview
         from alice.modes.policy import guard
         from alice.tools.computer import as_bool
@@ -439,7 +440,7 @@ class Reflex(Tool):
         guard(ctx, "reflex", "run")
         if target == "desktop" and not inputs and not as_bool(dry_run, "dry_run") \
                 and pointed.direct(goal, at, text, keys, press_first, sees):
-            return pointed.run(ctx, goal, at, text, keys, press_first, hold_seconds, title or "")
+            return pointed.run(ctx, goal, at, text, keys, press_first, hold_seconds, title or "", expect=str(expect or ""), place=str(picture or "screen"))
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
         if as_bool(dry_run, "dry_run") or preview.active(ctx):

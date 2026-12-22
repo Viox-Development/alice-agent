@@ -419,6 +419,7 @@ def _clip(text: str, limit: int) -> str:
     return text[:head] + "\n…\n" + text[-(limit - head):]
 
 
+CLICKED = "RESULT: clicked, and the screen answered."  # the same when the model said what it expects to see
 CLICK_DONE = "RESULT: goal done."  # what the reflex tool says of a click that changed the screen (tools/meta.py)
 
 
@@ -2181,6 +2182,10 @@ class Agent:
                 results[i] = prep
                 i += 1
                 continue
+            if i and self._look_first(prep, calls[i - 1], results[i - 1]):
+                results[i] = ToolResult(self.LOOK_FIRST)
+                i += 1
+                continue
             batch = [(i, prep)]
             j = i + 1
             if self._parallel_ok(prep):
@@ -2214,6 +2219,18 @@ class Agent:
                     pool.shutdown(wait=False)
             i = j
         return [r if r is not None else ToolResult("not run", is_error=True) for r in results]
+
+    LOOK_FIRST = ("not run: the step before it in the same answer had no clear effect. Look at the newest picture first. If that step did "
+                   "what they asked for, don't do it a second way; if it didn't, put it right, then go on.")
+
+    def _look_first(self, prep: Any, before: dict[str, Any], result: ToolResult | None) -> bool:
+        """A live model sent several steps in one answer, and the last one had no clear effect: the next was planned for a
+        screen that isn't there, or is a second way to do the same and undoes it."""
+        if not isinstance(self.ctx.state.get("close_looks"), list) or result is None or self.lasting:
+            return False  # close_looks: a live model, which is shown the screen. In a game a key that changes nothing is normal
+        from alice.tools.hands import unclear
+
+        return before["function"]["name"] in ("reflex", "hands", "ui_act") and unclear(result.text or "") and prep[0].risk_for(prep[1]) != "read"
 
     def _await(self, fut: Any) -> ToolResult:
         """Wait for the result of a parallel or early-started tool; if Durdur (Stop) is pressed, return
@@ -2478,7 +2495,7 @@ class Agent:
         return None
 
     # They ask for themselves, step by step (the first five), or send the computer no input (the rest).
-    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "ui_act", "browser", "ui_elements",
+    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "sketch", "ui_act", "browser", "ui_elements",
                              "run_plan", "clipboard", "app"})
 
     def _step_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
@@ -2527,7 +2544,7 @@ class Agent:
 
         if not outcome.IS_WIN:
             return None
-        if tool.name in ("hands", "reflex"):  # it has waited for the screen itself, and is called again and again in a game
+        if tool.name in ("hands", "reflex", "sketch"):  # it has waited for the screen itself, and is called again and again in a game
             return outcome.Watch(settled=True)
         return outcome.Watch(opening=tool.name in ("windows", "app") and args.get("action") in ("open", "launch"))
 
@@ -2604,7 +2621,7 @@ class Agent:
             }
             if res.is_error:
                 entry["err"] = (res.text or "")[:150]
-            elif name in ("reflex", "hands", "ui_act", "windows"):  # "clicked, and nothing changed" looked like a success
+            elif name in ("reflex", "hands", "sketch", "ui_act", "windows", "draw"):  # "clicked, and nothing changed" looked like a success
                 entry["said"] = " | ".join((res.text or "").splitlines())[:400]
             with open(log_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
