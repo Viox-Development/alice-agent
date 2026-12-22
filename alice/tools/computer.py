@@ -11,7 +11,7 @@ import contextlib
 import re
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 from alice.safety.killswitch import abortable_sleep, global_kill_switch, held_tracker, mouse_button_held
 from alice.tools.base import COMPUTER, READ, Tool, ToolContext, ToolError, ToolResult, obj
@@ -380,15 +380,20 @@ SCANCODES = sys.platform == "win32"
 _EXTENDED_VK = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5}
 
 
-def press_keys_game(keys: str, seconds: float | None = None) -> None:
+def _hold(seconds: float) -> None:
+    abortable_sleep(seconds, time.sleep, time.monotonic)
+
+
+def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[float], Any] = _hold) -> None:
     """Press keys as hardware scan codes (Windows). Games read raw input/DirectInput and ignore the virtual-key
     events pyautogui sends; scan codes reach them like a real keyboard. seconds: hold that long (None = a tap).
+    rest: the wait while they are down; what it raises lifts them.
     Elsewhere: pyautogui (press_keys / hold_keys)."""
     if not SCANCODES:
         if seconds is None:
             press_keys(keys)
         else:
-            hold_keys(keys, seconds)
+            hold_keys(keys, seconds, *(() if rest is _hold else (rest,)))
         return
     import ctypes
     import ctypes.wintypes as wintypes
@@ -436,13 +441,13 @@ def press_keys_game(keys: str, seconds: float | None = None) -> None:
         try:
             for vk in vks:
                 send(vk, False)
-            abortable_sleep(hold, time.sleep, time.monotonic)
+            rest(hold)
         finally:
             held_tracker.unregister_callback(release)
             release()
 
 
-def hold_keys(keys: str, seconds: float) -> None:
+def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -> None:
     """Hold keys such as 'shift+w' down together, then release them in reverse order: running, walking in games.
     The kill switch (double Esc) or Stop releases them at once and cuts the wait short (#1378)."""
     pg = _pyautogui()
@@ -455,7 +460,7 @@ def hold_keys(keys: str, seconds: float) -> None:
     try:
         for k in parts:
             pg.keyDown(k)
-        abortable_sleep(max(0.05, min(float(seconds), 10.0)), time.sleep, time.monotonic)
+        rest(max(0.05, min(float(seconds), 10.0)))
     finally:
         for k in reversed(parts):
             pg.keyUp(k)

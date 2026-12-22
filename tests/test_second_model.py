@@ -17,15 +17,20 @@ FREE = ("groq", "nvidia", "cerebras")
 
 
 class Model:
-    """A streaming provider: silent for `wait` seconds, then `says`; it ends early when it is cancelled."""
+    """A streaming provider: silent for `wait` seconds, then `says`; it ends early when it is cancelled. `beside`: its
+    silence only starts to count once that other model was asked, however late a busy machine starts its thread (#1668)."""
 
-    def __init__(self, name, wait=0.0, says="", error=None, call=None, gap=0.0):
+    def __init__(self, name, wait=0.0, says="", error=None, call=None, gap=0.0, beside=None):
         self.name, self.wait, self.says, self.error, self.call, self.gap = name, wait, says or name, error, call, gap
         self.asked = 0
         self.cancelled = threading.Event()
+        self.beside, self.was_asked = beside, threading.Event()
 
     def chat_stream(self, model, messages, on_delta, cancel=None, on_call=None, **kw):
         self.asked += 1
+        self.was_asked.set()
+        if self.beside is not None:
+            assert self.beside.was_asked.wait(10), "the other model was never asked"
         end = time.monotonic() + self.wait
         while time.monotonic() < end:
             if cancel():
@@ -103,7 +108,8 @@ def test_a_first_model_that_is_quick_enough_is_asked_alone():
 
 
 def test_the_first_may_still_win():
-    a, b = Model("groq", wait=0.2, says="first"), Model("nvidia", wait=5)
+    b = Model("nvidia", wait=5)
+    a = Model("groq", wait=0.02, says="first", beside=b)
     r = _router("fast", a, b)
     res, sink = _ask(r)
     assert res.text == "first" and res.raced == "first" and sink.text == ["first"]
@@ -119,12 +125,10 @@ def test_only_one_answer_reaches_the_stream_word_by_word():
 
 
 def test_a_tool_call_of_the_loser_never_runs():
-    answered = threading.Event()
-
     class Deaf(Model):
         def chat_stream(self, model, messages, on_delta, cancel=None, on_call=None, **kw):
             self.asked += 1
-            answered.wait(10)  # it doesn't look at the cancel, and calls its tool afterwards
+            time.sleep(0.2)  # it doesn't look at the cancel, and calls its tool afterwards
             on_call({"id": "late"})
             on_delta("late")
             self.cancelled.set()
@@ -133,7 +137,6 @@ def test_a_tool_call_of_the_loser_never_runs():
     slow, quick = Deaf("groq"), Model("nvidia", call={"id": "good"})
     r = _router("fast", slow, quick)
     res, sink = _ask(r)
-    answered.set()
     _settled(slow)
     time.sleep(0.05)
     assert sink.calls == [{"id": "good"}] and sink.text == [] and r.last_ref["fast"] == "nvidia:m"
@@ -141,18 +144,15 @@ def test_a_tool_call_of_the_loser_never_runs():
 
 
 def test_a_loser_that_fails_later_is_not_blamed():
-    answered = threading.Event()
-
     class Late(Model):
         def chat_stream(self, *a, **kw):
-            answered.wait(10)
+            time.sleep(0.2)
             self.cancelled.set()
             raise ProviderError("network", "the model hasn't given its first answer for 8 s")
 
     slow = Late("groq")
     r = _router("fast", slow, Model("nvidia"))
     assert _ask(r)[0].text == "nvidia"
-    answered.set()
     _settled(slow)
     time.sleep(0.05)
     assert r.available("groq:m")[0] and r.usage.today()["groq:m"]["errors"] == 0
@@ -188,7 +188,7 @@ def test_a_model_picked_by_hand_answers_alone_but_a_routed_turn_does_not():
     r.role_overrides["voice"] = ["groq:m", "nvidia:m"]
     assert _ask(r, "voice")[0].text == "groq" and b.asked == 0
     r.role_overrides["route-light"] = ["groq:m", "nvidia:m"]
-    a.wait = 10  # it is cancelled long before
+    a.beside, a.wait = b, 5
     assert _ask(r, "route-light")[0].text == "nvidia"
 
 
@@ -204,7 +204,8 @@ def test_a_call_without_a_stream_is_never_doubled():
 
 
 def test_the_second_failing_leaves_the_first_to_answer():
-    a, b = Model("groq", wait=0.3), Model("nvidia", error=ProviderError("server", "500"))
+    b = Model("nvidia", error=ProviderError("server", "500"))
+    a = Model("groq", wait=0.3, beside=b)
     r = _router("fast", a, b)
     assert _ask(r)[0].text == "groq" and b.asked == 1
     assert r.usage.today()["nvidia:m"]["errors"] == 1  # a real failure still counts as one
@@ -212,7 +213,8 @@ def test_the_second_failing_leaves_the_first_to_answer():
 
 def test_both_failing_is_a_failed_turn_and_no_model_is_asked_twice():
     no = ProviderError("server", "500")
-    a, b = Model("groq", wait=0.2, error=no), Model("nvidia", wait=0.4, error=no)
+    b = Model("nvidia", wait=0.2, error=no)
+    a = Model("groq", wait=0.02, error=no, beside=b)
     r = _router("fast", a, b)
     r.max_wait = 0  # no second round
     with pytest.raises(AllProvidersFailed) as e:

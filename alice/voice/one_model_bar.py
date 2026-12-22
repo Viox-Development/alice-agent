@@ -38,7 +38,7 @@ from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.kept_line import shut
 from alice.voice.one_alice import recent
-from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, WIPED, ScreenSession, enabled, finished, stop_words
+from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, WIPED, ScreenSession, enabled, finished, left_a_picture, stop_words
 
 BAR_PROMPT = """
 # The bar
@@ -623,7 +623,7 @@ class BarSession(ScreenSession):
                 if calls:  # the screen the last step left, with its result
                     last = rows[-1] if rows else {}
                     for row in rows[:-1]:
-                        if row["name"] == "look":  # each close-up with its own result
+                        if left_a_picture(row["name"], row["response"]["result"]):  # each close-up with its own result
                             self._show(row)
                     self._show(last)
                     shots = [] if rows else last.get("parts", [])
