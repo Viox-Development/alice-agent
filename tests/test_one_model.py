@@ -1145,7 +1145,7 @@ def test_the_panel_names_who_gets_the_screen_and_asks_to_be_read_again(app):
     assert not live.live_state(st)["privacy_seen"]
     info = live.privacy(st)["one_model"]
     assert info.pop("today")["answers"] == 0
-    assert info == {"on": True, "key": True, "provider": "Google Gemini", "model": "gemini-live-1", "unpaid": ""}
+    assert info == {"on": True, "one_alice": False, "key": True, "provider": "Google Gemini", "model": "gemini-live-1", "unpaid": ""}
     live.privacy_seen(st.cfg)
     assert live.live_state(st)["privacy_seen"]
 

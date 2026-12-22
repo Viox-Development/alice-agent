@@ -287,7 +287,7 @@ def confirm(verdict: GateVerdict, ask: Asker | None, target: dict[str, Any] | No
             from alice.hud import views
 
             views.confirm_pill_clear()
-    answer = answer if answer in ("now", "cancel", "timeout") else "cancel"
+    answer = answer if answer in ("now", "cancel", "timeout", "unavailable") else "cancel"
     return PillResult(answer == "now", answer, time.monotonic() - started)
 
 

@@ -39,6 +39,18 @@ the sidebar.
   API key, one Google Gemini Live model hears you, watches the screen and clicks, in one stream, instead of recognition,
   routing, screen reading and clicking one after the other. It serves "Hey Alice" and this bar in **Drive**; Guide,
   Preview, Background and typed requests stay as they are.
+  - **"Hey Alice" and the bar are one** (`[live] one_alice`, off by default, the line under it in Settings; it turns the one
+    live model on as well). Two ways to call the same ALICE, in one conversation: "now the other one" said by voice can be
+    about what the bar did, and the other way round.
+    - Opened with its shortcut the bar works silently and writes. Called with "Hey Alice" no window opens, also when you are
+      in a game; she does it and says in a sentence what came of it, after a single click too.
+    - The bar's mode (Drive, Guide, ...), permissions and **Ask before each step** count for both; by voice she asks aloud
+      and waits for your "evet". What can't be undone is not done on a spoken yes: she says what she was about to do.
+    - One at a time: a request to the bar ends the voice conversation, with what it did already known; "Hey Alice" while the
+      bar works gives your words to that job, and she tells its end aloud.
+    - What you say by voice is kept in Live's conversation, until you start it over with the pen button. If Gemini can't be
+      reached, the usual voice answers and knows the same conversation. Phone calls stay as they are. It needs the app to run
+      in the core, as it does unless `[app] in_core = false`.
   - One press of the microphone keeps it open (a ring round the button) until you press it again. Talk whenever you want,
     also while ALICE works: she sends no input while you speak, goes on with the new wish, and "dur" or "stop" ends the
     job. Holding Ctrl+Space or the talk key still sends one request, or a correction to the job that runs. With an
@@ -62,7 +74,8 @@ the sidebar.
     "Hey Alice" conversation that moment is when she hears her name.
   - `python scripts/live_screen_check.py`, from ALICE's folder, asks Google's models whether they really use the pictures:
     drawn ones, nothing of your screen. It uses twelve sessions unless you say otherwise.
-  - One plain step ("aşağı kaydır", "şuna tıkla") that worked ends there: "Hey Alice" says nothing, the bar shows "Done.".
+  - One plain step ("aşağı kaydır", "şuna tıkla") that worked ends there: "Hey Alice" says nothing (unless the two are one,
+    above), the bar shows "Done.".
     ALICE speaks when there is something to say: a question, a step that failed or one that waits for your yes.
   - Google ends every connection after a while (10 minutes to an hour) and says so shortly before. ALICE then opens the next
     one in the first quiet moment and the same conversation goes on, also in the ordinary "Hey Alice" on Gemini. What you

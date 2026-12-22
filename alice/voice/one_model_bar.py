@@ -34,6 +34,7 @@ from alice.voice.audio import Audio
 from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.kept_line import shut
+from alice.voice.one_alice import recent
 from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, finished, rest_after, stop_words
 
 BAR_PROMPT = """
@@ -118,9 +119,9 @@ class BarSession(ScreenSession):
         rule = on_screen.RULE.replace("`on_screen`", "`reflex`").replace("hand it to `think`", "`hand_over` it")
         system = (self.agent.messages[0]["content"] + "\n" + ONE_MODEL_PROMPT + (BAR_PROMPT + (OPEN_PROMPT if self.open_mic else ""))
                   .replace("{on_screen}", rule).replace("{language}", speech_language_name(voice.get("language", "auto"))))
-        recent = self._recent()
-        if recent:
-            system += "\n# Before this (read \"it\", \"the other one\" in its light)\n" + recent
+        before = self._recent()
+        if before:
+            system += "\n# Before this (read \"it\", \"the other one\" in its light)\n" + before
         hearing = ({"startOfSpeechSensitivity": "START_SENSITIVITY_LOW", "prefixPaddingMs": 200,  # "dur" is short
                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": self.silence_ms}
                    if self.open_mic else {"disabled": True})  # the key says when they are done: no guess from silence
@@ -135,12 +136,7 @@ class BarSession(ScreenSession):
 
     def _recent(self, limit: int = 6) -> str:
         """The last few lines of Live's own chat."""
-        rows = []
-        for m in list(getattr(self.agent, "messages", None) or [])[1:]:
-            text = m.get("_display") or m.get("content")
-            if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not m.get("_nudge"):
-                rows.append(f"{'User' if m['role'] == 'user' else 'ALICE'}: {' '.join(text.split())[:200]}")
-        return "\n".join(rows[-limit:])
+        return recent(getattr(self.agent, "messages", None), limit)
 
     # ------------------------------------------------------------------ the connection
     def connect(self) -> None:
@@ -157,11 +153,11 @@ class BarSession(ScreenSession):
         if row is None:
             return None
         self.model = row.model
-        recent = self._recent()
-        if recent and len(self.agent.messages) != row.facts["said"]:
+        before = self._recent()
+        if before and len(self.agent.messages) != row.facts["said"]:
             try:
                 row.ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
-                    {"text": "[A note, not the user. The conversation so far:\n" + recent + "]"}]}], "turnComplete": False}},
+                    {"text": "[A note, not the user. The conversation so far:\n" + before + "]"}]}], "turnComplete": False}},
                     ensure_ascii=False))
             except Exception:  # noqa: BLE001 - it has just ended
                 shut(row.ws)

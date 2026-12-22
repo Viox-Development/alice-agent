@@ -21,7 +21,7 @@ from alice.config import alice_home
 from alice.voice import floor
 from alice.voice.live_command import Decision
 from tests.test_call import FakeRealtime, setup, wait_for  # noqa: F401 - setup is a fixture
-from tests.test_live_direct_voice import app, voice, wait_idle  # noqa: F401 - app is a fixture
+from tests.test_live_direct_voice import app, voice  # noqa: F401 - app is a fixture
 from tests.test_voice_assistant_paths import listening_va
 
 STATIC = Path(live_voice.__file__).parent / "static"
@@ -48,10 +48,10 @@ def test_the_bar_comes_before_a_call_and_both_before_hey_alice():
 
 
 def test_a_listener_that_is_gone_loses_the_floor():
-    floor.take(floor.BAR, 0.2)
+    floor.take(floor.BAR, 1.5)
     assert floor.taken()
-    time.sleep(0.3)
-    assert not floor.taken() and floor.take(floor.CALL)
+    until(lambda: not floor.taken())
+    assert floor.take(floor.CALL)
     os.utime(alice_home() / "voice" / "floor", (time.time() + 9999,) * 2)  # the clock was changed: nobody goes deaf
     assert not floor.taken()
 

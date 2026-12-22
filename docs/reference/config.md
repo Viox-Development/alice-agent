@@ -775,6 +775,11 @@ direct_voice = true
 # never_capture_apps are black in them); on a free key Google may use what it gets to improve its products. When it fails
 # or reaches a limit, the request goes the way it goes without it. false: nothing of it runs. Works from the next request.
 one_model = false
+# The bar and "Hey Alice" as one ALICE (#1643): one conversation, one memory, one "dur". Opened with its shortcut the bar works
+# silently and writes; called with "Hey Alice" no window opens and she says in a sentence what came of it. The bar's mode and
+# "ask before each step" count for both. Turns one_model on as well. false: the two know nothing of each other. Works from
+# the next request.
+one_alice = false
 # Which Gemini Live model: "auto" = the newest your key has that hears, sees and uses tools; a name fixes one.
 one_model_name = "auto"
 # Start while you are still talking (#1555): the bar sends what you have said so far every two seconds, shows what it

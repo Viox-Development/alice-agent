@@ -760,6 +760,11 @@ SX_DRAW.computer = async () => {
       ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in Drive mode. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
       : _("Needs a Gemini API key (Settings > Model keys and accounts). One Google model would hear you, watch your screen and click, all at once"),
       sxOnOff(v, "live", "one_model", _("One live model does it all"))),
+    // #1643: the same chat, memory and "dur" for the bar and for "Hey Alice"
+    sxLine(_("“Hey Alice” and the bar are one"), om.key
+      ? _("Both know what the other did, and “dur” said to either stops everything. The bar works silently and writes; “Hey Alice” opens no window and says briefly what came of it. What you say to either is kept in Live's conversation. While this is on, so is the one live model above. Off: they are separate again, from your next request")
+      : _("Needs a Gemini API key too"),
+      sxOnOff(v, "live", "one_alice", _("“Hey Alice” and the bar are one"))),
     ...(om.on && om.unpaid ? [sxLine(_("Not answering now"), om.unpaid === "cap"
       ? _("Your Gemini spend cap is reached, so the old way answers. Raise it at aistudio.google.com/spend.")
       : _("The Gemini balance is empty, so the old way answers. Top it up at aistudio.google.com/billing."))] : []),

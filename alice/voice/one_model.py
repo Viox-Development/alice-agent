@@ -31,9 +31,9 @@ from typing import Any, Callable
 from alice.i18n import _
 from alice.modes.interject import stop_words
 from alice.tools.base import ToolResult
-from alice.voice import live_models, live_usage
+from alice.voice import live_models, live_usage, one_alice
 from alice.voice.kept_line import Line, Row, shut
-from alice.voice.live import LiveError, LiveSession, screen_frame
+from alice.voice.live import LiveError, LiveSession, LiveUI, screen_frame
 from alice.voice.moment import Moment
 from alice.voice.screen_feed import ScreenFeed
 
@@ -89,7 +89,7 @@ def finished(words: str, result: str) -> bool:
 
 
 # ------------------------------------------------------------------ the setting
-_disk: dict[str, Any] = {"path": None, "stamp": None, "value": None}
+_disk: dict[str, Any] = {"path": None, "stamp": None, "live": {}}
 _disk_lock = threading.Lock()
 
 
@@ -98,7 +98,12 @@ def _yes(value: Any) -> bool:
 
 
 def enabled(cfg: Any) -> bool:
-    """[live] one_model as it is now. The app and the voice assistant may be two processes, so config.toml is read
+    """[live] one_model as it is now; one_alice (alice/voice/one_alice.py) needs it and so turns it on."""
+    return setting(cfg, "one_model") or setting(cfg, "one_alice")
+
+
+def setting(cfg: Any, key: str) -> bool:
+    """A switch of [live] as it is now. The app and the voice assistant may be two processes, so config.toml is read
     again whenever it changes; without the key there, the loaded configuration counts."""
     from alice.config import alice_home
 
@@ -110,18 +115,18 @@ def enabled(cfg: Any) -> bool:
         stamp = None
     with _disk_lock:
         if (_disk["path"], _disk["stamp"]) != (path, stamp):
-            value = None
+            live: dict[str, Any] = {}
             if stamp is not None:
                 import tomllib
 
                 try:
-                    value = (tomllib.loads(path.read_text(encoding="utf-8-sig")).get("live") or {}).get("one_model")
-                except (OSError, ValueError, AttributeError):  # being written, or broken: ask again next time
+                    live = dict(tomllib.loads(path.read_text(encoding="utf-8-sig")).get("live") or {})
+                except (OSError, ValueError, TypeError):  # being written, or broken: ask again next time
                     stamp = object()
-            _disk.update(path=path, stamp=stamp, value=value)
-        value = _disk["value"]
+            _disk.update(path=path, stamp=stamp, live=live)
+        value = _disk["live"].get(key)
     if value is None:
-        value = ((getattr(cfg, "data", None) or {}).get("live", {}) or {}).get("one_model", False)
+        value = ((getattr(cfg, "data", None) or {}).get("live", {}) or {}).get(key, False)
     return _yes(value)
 
 
@@ -513,6 +518,11 @@ class OneModelSession(ScreenSession):
         self.line = Line(lambda: enabled(cfg), self.log)
         self._talked = time.time()
         self._stop_all: threading.Event | None = None
+        self.shared: one_alice.OneAlice | None = None  # the bar's chat, when the two are one ALICE (#1643)
+        self.chat: Any = None  # ...while this conversation has it
+        self.aside = False  # the bar goes on with it
+        self._did: list[tuple[dict[str, Any], str]] = []  # steps since the last words that went into the chat
+        self._shown = False  # the request these belong to is on the page
         self.tool_budget = max(self.tool_budget, 25)  # a step on the screen is a call
         self._clean()
 
@@ -535,7 +545,8 @@ class OneModelSession(ScreenSession):
 
     def _setup(self, model: str, extras: bool = False) -> dict[str, Any]:
         out = super()._setup(model, extras)
-        self._shape(out["setup"])["systemInstruction"]["parts"][0]["text"] += "\n" + ONE_MODEL_PROMPT
+        self._shape(out["setup"])["systemInstruction"]["parts"][0]["text"] += (
+            "\n" + ONE_MODEL_PROMPT + (one_alice.PROMPT if self.joined else ""))
         return out
 
     def _specs(self) -> list[dict[str, Any]]:
@@ -547,6 +558,73 @@ class OneModelSession(ScreenSession):
         wire.change, wire.keep = self._result, self._park
         return wire
 
+    # -------------------------------------------------------------- one ALICE with the bar (alice/voice/one_alice.py)
+    @property
+    def joined(self) -> bool:
+        return self.shared is not None and self.shared.on
+
+    def history_text(self, limit: int = 8) -> str:
+        if self.shared is None or not self.joined:
+            return super().history_text(limit)
+        return one_alice.recent(self.shared.chat().agent.messages, one_alice.RECENT, 300)
+
+    def _ui(self) -> LiveUI:
+        return one_alice.SharedUI(self.agent.ui, self._show_words) if self.chat is not None else super()._ui()
+
+    def _show_words(self, words: str = "") -> None:
+        """What was asked, on the page before its steps."""
+        words = words or self._now or self._request
+        if not self._shown and self.chat is not None and words.strip():
+            self._shown = True
+            self.chat.ui.publish({"type": "user", "text": one_alice.request(words), "mi": None, "images": [], "steer": True})
+
+    def _flush_log(self, state: dict[str, Any], ui: LiveUI) -> None:
+        heard, said = "".join(state["heard"]).strip(), "".join(state["said"]).strip()
+        doubt = "[unverified] " if said and state.get("unverified") else ""  # "done" with no result behind it: not a fact there
+        super()._flush_log(state, ui)
+        if self.chat is None or self.shared is None:
+            return
+        steps, self._did = self._did, []
+        if heard:
+            self._show_words(heard)
+        self.shared.write(self.chat, one_alice.request(heard), steps, doubt + said)
+        if said:
+            self.chat.ui.publish({"type": "live_said", "text": said})
+        self._shown = False
+
+    def step_aside(self) -> None:
+        """The user goes on in the bar: silent now, without the "listen only after Alice" of a "dur"."""
+        self.aside = self.hushed = True
+        out = self._out
+        if out is not None:
+            out.clear()
+        if self.running:
+            self.agent.stop()
+
+    def _do(self, call: dict[str, Any]) -> ToolResult | None:
+        chat = self.chat
+        if chat is None or self.shared is None:
+            return super()._execute(call)
+        if getattr(chat, "abandoned", False):  # a step hung, and the chat was opened again without this conversation
+            return ToolResult("not done: an earlier step hung. Tell the user to ask again in a moment.", is_error=True)
+        agent, name = chat.agent, call["function"]["name"]
+
+        def step() -> ToolResult:
+            agent._enable_groups_for(tool_names=(name,))
+            return agent._execute_calls([call])[0]
+
+        res = self.shared.run(chat, step, self.TOOL_TIMEOUT + 1)
+        if res is None:
+            self.log(f"live tool stuck, the chat goes on without it: {name}")
+        self._did.append((call, res.text if res is not None else "it did not finish"))
+        return res
+
+    def _on_tool_thread(self, fn: Callable[[], ToolResult], timeout: float = 600.0) -> ToolResult:
+        chat = self.chat
+        if chat is None or self.shared is None:
+            return super()._on_tool_thread(fn, timeout)
+        return self.shared.run(chat, fn, timeout) or ToolResult(f"the tool did not finish within {timeout:.0f} s", is_error=True)
+
     # -------------------------------------------------------------- the connection between two conversations
     def _park(self, wire: Wire) -> bool:
         """The conversation is over: keep its connection for the next one, unless something is unfinished on it."""
@@ -557,13 +635,16 @@ class OneModelSession(ScreenSession):
         return True
 
     def _store(self, ws: Any) -> None:
-        self.line.put(ws, self.model, voice=self.current_voice(), said=self._last_said())
+        self.line.put(ws, self.model, voice=self.current_voice(), said=self._last_said(), joined=self.joined)
 
     def _last_said(self) -> float:
+        if self.shared is not None and self.joined:
+            return self.shared.elsewhere()
         return self._history[-1][0] if self._history else 0.0
 
     def _fits(self, row: Row) -> bool:
-        return row.facts["voice"] == self.current_voice() and row.model == MARK + live_models.models(self.cfg)[0]
+        return (row.facts["voice"] == self.current_voice() and row.facts["joined"] == self.joined
+                and row.model == MARK + live_models.models(self.cfg)[0])
 
     def _unpark(self) -> Any:
         row = self.line.take(self._fits)
@@ -626,8 +707,9 @@ class OneModelSession(ScreenSession):
         shoot, self._shoot = self._shoot, False
         if shoot:
             self._show(row)
-        self._quiet = (row.get("name") == "reflex" and self._steps == 1 and self._waiting <= 0 and not self.asked
-                       and str(row.get("id")) not in self.gone and finished(self._request, str(row["response"].get("result") or "")))
+        # Who called ALICE by name may not see that it worked, so there she says it.
+        self._quiet = (self.chat is None and row.get("name") == "reflex" and self._steps == 1 and self._waiting <= 0
+                       and not self.asked and str(row.get("id")) not in self.gone and finished(self._request, str(row["response"].get("result") or "")))
         if self._quiet:  # the model knows of it, so "a bit more" works, and says nothing
             row["scheduling"] = "SILENT"
             return json.dumps(msg)
@@ -644,6 +726,11 @@ class OneModelSession(ScreenSession):
 
         self._clean()
         self._talked = time.time()
+        self.aside, self._did, self._shown = False, [], False
+        mind = self.agent
+        self.chat = self.shared.begin(self) if self.shared is not None else None
+        if self.chat is not None:  # the chat's hands; the prompt and the memory vault stay the voice agent's
+            self._mind, self.agent = mind, self.chat.agent
         self.asked = self.first = bool(first_text or first_audio)
         self._request = first_text
         self.over = not self.asked
@@ -659,8 +746,21 @@ class OneModelSession(ScreenSession):
             self._let_go()
             if self.feed is not None:
                 self.feed.stop()
-        if self.killed:
+            self._leave_chat()
+            self.agent, self._mind = mind, None
+        if self.aside:
+            self.hushed = False
+        if self.killed or self.aside:
             self.lost = ""
+
+    def _released(self) -> None:
+        self._leave_chat()
+
+    def _leave_chat(self) -> None:
+        """Nothing of this conversation uses the chat any more. Said as early as that is true: the bar may be waiting."""
+        if self.chat is not None and self.shared is not None:
+            self.chat = None
+            self.shared.ended(self)
 
     def prefetch(self, owner: Any = None) -> None:
         """Opened ahead for any sentence that may be for ALICE, except where each session counts."""
@@ -751,9 +851,9 @@ class OneModelSession(ScreenSession):
     def _execute(self, call: dict[str, Any]) -> ToolResult | None:
         fn = call["function"]
         if self.feed is None or self._is_read({"name": fn["name"], "args": json.loads(fn.get("arguments") or "{}")}):
-            return super()._execute(call)
+            return self._do(call)
         with self.feed.hold():
-            res = super()._execute(call)
+            res = self._do(call)
         self._shoot = True  # the model reads the result with the screen it left in front of it
         return res
 
@@ -820,7 +920,17 @@ class OneModelSwitch:
             if before and (not mine or before[-1][0] > mine[-1][0]):
                 live._history = list(before)
         self.active = self._last = live
-        return live.converse(*a, **kw)
+        shared = getattr(self.one, "shared", None)
+        if live is self.one or shared is None or not shared.on:
+            return live.converse(*a, **kw)
+        # One ALICE with the bar, but today's session has to answer: it knows the chat, and the chat what it said
+        live._history, began = shared.history(), time.time()
+        try:
+            return live.converse(*a, **kw)
+        finally:
+            for at, heard, said in list(getattr(live, "_history", None) or []):
+                if at > began:
+                    shared.write(shared.chat(), one_alice.request(heard), [], said)
 
     def converse(self, first_text: str, frames: "queue.Queue[bytes]", stop: threading.Event, **kw: Any) -> Any:
         try:

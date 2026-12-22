@@ -89,6 +89,11 @@ def core_cmd(argv: list[str]) -> int:
         # MCP servers are initialized once.
         windows = _start_windows(host)
         shared = getattr(host, "state", None)
+        if voice is not None and shared is not None:
+            from alice.voice.assistant import voice_log
+            from alice.voice.one_alice import attach
+
+            attach(cfg, voice, shared, log=voice_log)  # [live] one_alice: "Hey Alice" and the bar in one chat (#1643)
         phone = _start_phone(cfg, core, shared) if cfg.data.get("phone", {}).get("enabled") and \
             "--once" not in argv else None
         if phone is not None and shared is not None and host is not None:

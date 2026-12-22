@@ -1591,6 +1591,7 @@ class AppState:
         self._chats_lock = threading.RLock()
         self.background: dict[str, Chat] = {}  # chats that continue running after navigating away from foreground
         self._live_voice: Any = None
+        self.hey_alice: Any = None  # "Hey Alice" as a second way into Live's chat (alice/voice/one_alice.py), set by the core
         self.live: Chat | None = None  # ALICE Live's own chat (#1546), made on first use and kept open
         self._report_lock = threading.Lock()  # a task's answer is marked reported once (_report_to_parent, #1400)
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
@@ -2828,6 +2829,7 @@ class AppState:
         ("live", "stream"): (True, False),
         ("live", "direct_voice"): (True, False),
         ("live", "one_model"): (True, False),
+        ("live", "one_alice"): (True, False),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("hud", "start_for_guide"): (True, False),
@@ -3857,6 +3859,8 @@ class AppState:
             from alice.app.attachments import display_with_files, prompt_with_files
 
             prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
+        if chat.live and self.hey_alice is not None:
+            self.hey_alice.step_aside()  # a voice conversation in this chat ends; what it did is in the chat by now
         if chat.live and not background and prompt == text and not images and not files:
             # The first step is already known: the turn starts with it, not with a model call
             self.live_voice.begin(chat, text, first)
