@@ -23,6 +23,7 @@ from alice.hud.ondemand import SLOW
 
 SAY_ID = "say"
 MOST = 1200  # characters; the whole answer is in the bar
+SUM = 280  # characters of an answer that was written, not said: its beginning, as a longer one is read in the bar
 STREAM_TTL = 20.0  # s: words that stop coming and are never finished go away after this
 HEARD_TTL = 12.0  # s: the longest she is seen thinking
 OPEN_AGAIN = 30.0  # s: a HUD that could not open is not tried at every word
@@ -74,6 +75,7 @@ class Companion:
         self._began = 0.0
         self._open = False  # an answer is being said
         self._shut_until = 0.0
+        self._said = ""  # the last whole answer
         self._hooked = False
         self._words = False  # something of hers may be beside the pointer
 
@@ -99,14 +101,25 @@ class Companion:
             text = text[:MOST].rsplit(" ", 1)[0] + "…"
         ttl = STREAM_TTL
         if final:
-            self._open = False
+            self._open, self._said = False, text
             ttl = max(2.0, read_seconds(text) - (now - self._began))  # some of it has been read while it came
         self._show(cfg, {"text": text, "state": "say", "ttl": ttl, "tint": tint})
+
+    def answered(self, cfg: Any, text: str, tint: str = "blue") -> None:
+        """The answer a request in the bar ended with, whoever gave it. The live model's own is beside the pointer already."""
+        text = " ".join(_MARKUP.sub("", text or "").split())
+        if not text or text == self._said or (self._said and text.startswith(self._said.rstrip("…"))):
+            return
+        if len(text) > SUM:
+            end = max(text.rfind(mark, 0, SUM) for mark in (". ", "! ", "? "))
+            text = text[:end + 1] if end > SUM // 3 else text[:SUM].rsplit(" ", 1)[0] + "…"
+        self._open = False
+        self.say(cfg, text, final=True, tint=tint)
 
     def heard(self, cfg: Any, tint: str = "blue") -> None:
         """The user said something, and the answer is on its way."""
         if self.on(cfg):
-            self._open = False
+            self._open, self._said = False, ""
             self._turn += 1
             self._show(cfg, {"text": "", "state": "heard", "ttl": HEARD_TTL, "tint": tint})
 

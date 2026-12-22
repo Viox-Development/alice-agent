@@ -615,10 +615,10 @@ hotkey = "<ctrl>+<alt>+<space>"
 keep_focus = false
 # How you want ALICE to use your computer, in your own words; she reads it in every chat (up to 1500 characters).
 instructions = ""
-# Stop listening on its own after this many seconds of silence once you have spoken (#1553). 0: only when you let go
-# of Ctrl+Space or press the microphone again (push-to-talk). After a whole command ("scroll down") it ends sooner,
-# after half a sentence ("open Spotify and") a second later (#1595). While a key is held, only letting go ends it.
-auto_stop = 0
+# After a press of the microphone: stop listening on its own after this many seconds of silence once you have spoken
+# (#1553). 0: only when you press the microphone again; until then nothing you said is sent. After a whole command ("scroll
+# down") it ends sooner, after half a sentence ("open Spotify and") a second later (#1595). While a key is held, only letting go ends it.
+auto_stop = 1.2
 # A key to hold in any app (#1554): the bar opens if it is closed and listens while the key is down, with no need to
 # click it first. One key, as "<f9>", "<f10>", "<pause>" or "<scroll_lock>" (voice mode's push-to-talk key too).
 # "" = off. Takes effect at ALICE's next start.
@@ -628,10 +628,10 @@ talk_key = ""
 # Without the proxy, or when it doesn't answer, the recording is transcribed as before. false: always transcribe.
 direct_voice = true
 # One live model does it all (#1590): with a Gemini API key, one Gemini Live session hears you, watches the screen and
-# clicks, for "Hey Alice" and for this bar's microphone in Drive mode; one press of the microphone then keeps it open until
-# you press it again. While it listens or works, the screen goes to Google, up to one picture a second (apps in [safety]
-# never_capture_apps are black in them); on a free key Google may use what it gets to improve its products. When it fails
-# or reaches a limit, the request goes the way it goes without it. false: nothing of it runs. Works from the next request.
+# clicks, for "Hey Alice" and for this bar in every mode; one press of the microphone then keeps it open until you press it
+# again. Your voice goes straight to it and to nothing else: no speech-to-text, no other model. While it listens or works, the screen goes to Google, up to one picture a second (apps in [safety]
+# never_capture_apps are black in them); on a free key Google may use what it gets to improve its products. When it
+# can't answer, ALICE says why. false: nothing of it runs. Works from the next request.
 one_model = false
 # The bar and "Hey Alice" as one ALICE (#1643): one conversation, one memory, one "dur". Opened with its shortcut the bar works
 # silently and writes; called with "Hey Alice" no window opens and she says in a sentence what came of it. The bar's mode and

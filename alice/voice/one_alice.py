@@ -161,6 +161,19 @@ class OneAlice:
         if not ok:
             self._say(str(why or ""))
             return
+        self._wait_for_the_end()
+
+    def join_sound(self, sound: Any) -> None:
+        """What was said to "Hey Alice", for the job that runs: the live model hears it, not speech-to-text."""
+        got = self.state.live_voice.sentence(sound)
+        if got.get("done"):
+            self._wait_for_the_end()
+        elif got.get("text"):
+            self.join(request(got["text"]))
+        else:
+            self._say(got.get("why") or _("I made out no words. Say it again"))
+
+    def _wait_for_the_end(self) -> None:
         with self._lock:
             if self._told:
                 return

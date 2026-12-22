@@ -248,3 +248,30 @@ def test_a_mark_has_its_label_beside_it_and_not_at_the_top_too(screen):
 def test_her_pointer_leaves_the_words_on_a_button_free(screen):
     draw(screen, {"shape": "point", "box": [98, 98, 142, 152]})
     assert (screen.sent[0]["x"], screen.sent[0]["y"]) == (260, 129)
+
+
+def test_the_main_models_answer_is_beside_the_pointer_and_the_live_ones_only_once(screen):
+    screen.her.heard(CFG)
+    screen.her.say(CFG, "Kaydettim.", final=True)
+    screen.her.answered(CFG, "**Kaydettim.**")
+    assert [m["text"] for m in says(screen.sent)] == ["", "Kaydettim."]
+    screen.her.answered(CFG, "Dosyayı buldum ve düzelttim. " + "Ayrıntılar burada uzun uzun duruyor. " * 20, "aqua")
+    last = says(screen.sent)[-1]
+    assert last["text"].startswith("Dosyayı buldum") and last["text"].endswith("duruyor.") and len(last["text"]) <= comp.SUM
+    assert last["tint"] == "aqua" and last["turn"] == 3
+
+
+def test_what_comes_after_the_end_of_an_answer_does_not_take_its_place(screen, monkeypatch):
+    """The words are complete at generationComplete; the sound's own end, and a last piece, come later."""
+    from alice.voice import one_model
+    from alice.voice.one_model_bar import BarSession
+
+    monkeypatch.setattr(one_model, "ALICE", screen.her)
+    s = BarSession(CFG, SimpleNamespace(ctx=screen.ctx, tools={}, messages=[]), open_mic=True)
+    s.on_step, s.TAIL = (lambda step: None), 0.01
+    s._saw({"serverContent": {"outputTranscription": {"text": "Merhaba, buradayım"}}})
+    s._saw({"serverContent": {"generationComplete": True}})
+    time.sleep(0.1)
+    s._saw({"serverContent": {"outputTranscription": {"text": "."}}})
+    s._saw({"serverContent": {"turnComplete": True}})
+    assert [m["text"] for m in says(screen.sent)] == ["Merhaba, buradayım"] * 2

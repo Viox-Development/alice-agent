@@ -764,7 +764,7 @@ SX_DRAW.computer = async () => {
   live.append(
     // #1590: one live model instead of recognition, routing, screen reading and clicking one after the other
     sxLine(_("One live model does it all"), om.key
-      ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in Drive mode. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
+      ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in every mode. Your voice goes straight to it and to nothing else; when it can't answer, ALICE says why. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
       : _("Needs a Gemini API key (Settings > Model keys and accounts). One Google model would hear you, watch your screen and click, all at once"),
       sxOnOff(v, "live", "one_model", _("One live model does it all"))),
     // #1643: the same chat, memory and "dur" for the bar and for "Hey Alice"
@@ -773,8 +773,8 @@ SX_DRAW.computer = async () => {
       : _("Needs a Gemini API key too"),
       sxOnOff(v, "live", "one_alice", _("“Hey Alice” and the bar are one"))),
     ...(om.on && om.unpaid ? [sxLine(_("Not answering now"), om.unpaid === "cap"
-      ? _("Your Gemini spend cap is reached, so the old way answers. Raise it at aistudio.google.com/spend.")
-      : _("The Gemini balance is empty, so the old way answers. Top it up at aistudio.google.com/billing."))] : []),
+      ? _("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend.")
+      : _("The Gemini balance is empty. Top it up at aistudio.google.com/billing."))] : []),
     ...(om.on && om.key && om.today ? [sxLine(_("Used today"), om.today.answers
       ? _("{answers} answers, {tokens} tokens: about ${usd} with a paid key, nothing with a free one. An estimate from Google's prices; Google AI Studio has the bill",
         { answers: om.today.answers, tokens: om.today.tokens.toLocaleString(), usd: om.today.usd.toFixed(2) })
@@ -793,7 +793,7 @@ SX_DRAW.computer = async () => {
       sxOnOff(v, "live", "keep_focus", _("Keep the keyboard in the bar"))),
     // #1553: end of speech without letting go of the key
     sxLine(_("Stop listening after a pause"), _("Off: ALICE listens until you let go of Ctrl+Space or press the microphone again"),
-      sxOptions([["0", _("Off")], ["0.8", "0.8 s"], ["1.2", "1.2 s"], ["2", "2 s"]], String(v["live.auto_stop"] ?? 0),
+      sxOptions([["0", _("Off")], ["0.8", "0.8 s"], ["1.2", "1.2 s"], ["2", "2 s"]], String(v["live.auto_stop"] ?? 1.2),
         (x) => sxSet("live", "auto_stop", Number(x), _("Stop listening after a pause")), _("Stop listening after a pause"))),
     sxLine(_("How ALICE should use your computer"), _("In your own words; ALICE follows it whenever she uses the screen, mouse or keyboard"),
       sxNote(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
@@ -806,14 +806,16 @@ SX_DRAW.computer = async () => {
     const sec = sxSection(page, _("What ALICE Live sends and keeps"), _("ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps."));
     const one = om.on && om.key;
     if (one) {
-      sec.append(sxLine(_("Your screen and voice, live"),
-        _("To {provider} ({model}), up to one picture a second while ALICE listens or works. Nothing goes while she waits for you to speak. On a free key Google may use it to improve its products", om)));
+      sec.append(sxLine(_("Your voice, your words and your screen, live"),
+        _("To {provider} ({model}): your voice while the microphone is on, and up to one picture a second while ALICE listens or works. On a free key Google may use it to improve its products", om)),
+        sxLine(_("A job the live model hands over"), _("To the chat model: {models}", { models })));
+    } else {
+      sec.append(sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
+        sxLine(_("Your voice, while you talk"), pv.voice
+          ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: pv.voice, speech })
+          : _("To speech-to-text: {speech}", { speech })));
     }
     sec.append(
-      sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
-      sxLine(one ? _("Your voice, when the live model can't be used") : _("Your voice, while you talk"), pv.voice
-        ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: pv.voice, speech })
-        : _("To speech-to-text: {speech}", { speech })),
       sxLine(_("The screen, when ALICE looks at it"), pv.vision
         ? _("To {vision}, which describes it for the chat model", { vision: pv.vision }) : _("To the chat model: {models}", { models })),
       sxLine(_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")),

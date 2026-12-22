@@ -54,7 +54,7 @@ STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
-                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "live.css": "text/css",
+                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript", "backend.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
@@ -3195,7 +3195,9 @@ class AppState:
     def live_voice_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         voice, tid = self.live_voice, str(d.get("id") or "")
         if action == "start":
-            return voice.start(open_mic=d.get("open") is True)
+            return voice.start(open_mic=d.get("open") is True, one=d.get("one") is True, mic=str(d.get("mic") or ""), rate=d.get("rate"))
+        if action == "note":
+            return voice.note(d)
         if action == "mic":
             try:
                 return voice.mic(tid, base64.b64decode(str(d.get("pcm", "")), validate=True))
@@ -4356,6 +4358,10 @@ class AppState:
                     chat.last_final = agent.run_turn(prompt, images=images or None) or ""
                 finally:
                     agent.ui = shown
+                if chat.live and not quiet and not agent.cancel.is_set():
+                    from alice.hud.companion import ALICE, tint_of
+
+                    ALICE.answered(self.cfg, chat.last_final, tint_of(chat.ctx))
                 # A progress reply or a pause for confirmation never ends the task as done (#1349, #1382); a Stop
                 # that came while the turn ran into a usage limit wins over "limit" (#1284).
                 chat.outcome = turn_outcome(halt_reason=agent.halt_reason, cancelled=agent.cancel.is_set(),
@@ -4487,7 +4493,10 @@ class AppState:
             from alice.voice.stt import make_stt
 
             self._stt = make_stt(self.cfg)
-        return self._stt.transcribe_file(data, filename)
+        from alice.voice.stt import nothing_said
+
+        text = self._stt.transcribe_file(data, filename)
+        return "" if nothing_said(text) else text  # "Altyazı M.K." is what Whisper writes when nobody spoke
 
     def set_cwd(self, path: Path, chat: Chat | None = None) -> None:
         """Change working directory, update directory in system prompt, and remember for next launch.

@@ -4,13 +4,14 @@ Today a spoken request passes through parts that wait for each other: recognitio
 With `[live] one_model` on, a single Gemini Live session has all of it at once: the microphone, the screen (up to one
 picture a second, alice/voice/screen_feed.py) and ALICE's tools. It can say something while a tool runs.
 
-It is a separate path beside today's, never in its place:
+It is a separate path beside today's, chosen by the user:
 
 - `OneModelSwitch` sits in front of today's "Hey Alice" session and reads the setting at every conversation, so the
   switch works both ways from the next one, without a restart. The ALICE Live bar does the same in
   alice/app/live_voice.py, with alice/voice/one_model_bar.py.
-- A conversation that can't open goes to today's path with the same words. One that drops in the middle of a request goes
-  there too, with what the user had said, but only when nothing was done for that request yet: a click is never made twice.
+- While it is on, nothing else takes its place: when it can't open, reaches its limit or drops, ALICE says why
+  (`why_text`). At a limit the next live model of the key hears the same words, unless a step was made for them already: a
+  click is never made twice.
 - The hands are today's: `reflex` with the rules of alice/reflex/target.py, through the agent's own tool calls. The safety
   gate, the kill switch, the user's takeover and "ask before each step" are met in the same places as before.
 
@@ -40,8 +41,6 @@ from alice.voice.screen_feed import ScreenFeed
 
 PROVIDER = "Google Gemini"
 MARK = "one-model "  # in front of the model's name in voice.log and the latency records
-FAIL_REST = 60.0  # s: after a failure the next conversations go today's way for this long
-LIMIT_REST = 3600.0  # s: the same after a usage limit
 SILENCE_MS = 500  # the longest wait for the end of a sentence; below this others saw words cut off
 STILL_WIDTH = 1536  # px of a still picture; those of the stream have 1280
 PAUSE = 1.0  # s without speech: what comes next is a new sentence
@@ -152,9 +151,17 @@ def ready(cfg: Any) -> bool:
     return enabled(cfg) and has_key(cfg)
 
 
-def rest_after(cfg: Any, limited: bool) -> float:
-    """How long today's way goes on after a failure."""
-    return live_models.UNPAID if live_models.unpaid(cfg) else LIMIT_REST if limited else FAIL_REST
+def why_text(cfg: Any, why: str) -> str:
+    """Why the live model can't be used now, for the user."""
+    unpaid = live_models.unpaid(cfg)
+    if unpaid:
+        return (_("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend.") if unpaid == "cap" else
+                _("The Gemini balance is empty. Top it up at aistudio.google.com/billing."))
+    if LiveError(why).limited:
+        return _("Gemini Live is at its limit for now.")
+    if "could not connect" in why:
+        return _("Gemini Live couldn't be reached. Is the internet working?")
+    return _("Gemini Live refused: {error}", error=why[:160])
 
 
 # ------------------------------------------------------------------ what both sessions share
@@ -445,9 +452,9 @@ class ScreenSession(LiveSession):
         """An empty balance or a spend cap stops every model of the key: none of them is asked, and the user is told once."""
         kind = live_models.money(why)
         if kind and live_models.broke(self.cfg, kind):
-            self._tell(_("The Gemini balance is empty, so the old way answers. Top it up at aistudio.google.com/billing.")
+            self._tell(_("The Gemini balance is empty. Top it up at aistudio.google.com/billing.")
                        if kind == "credits" else
-                       _("Your Gemini spend cap is reached, so the old way answers. Raise it at aistudio.google.com/spend."))
+                       _("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend."))
         return bool(kind)
 
     def _rest(self, model: str, why: str) -> None:
@@ -929,15 +936,15 @@ class OneModelSession(ScreenSession):
 
 class OneModelSwitch:
     """Today's "Hey Alice" session with the one-model session beside it. `[live] one_model` picks one at the start of
-    every conversation; everything else asked of this object goes to the one picked."""
+    every conversation; everything else asked of this object goes to the one picked. While it is on nothing else answers in
+    its place, neither today's session nor speech-to-text: when it can't, ALICE says why."""
 
-    _OWN = frozenset({"today", "one", "cfg", "log", "active", "_last", "_rest"})
+    _OWN = frozenset({"today", "one", "cfg", "log", "active", "_last"})
     # Read by the assistant after a conversation: they belong to the session that had it.
     _AFTER = frozenset({"hushed", "last_active", "declined"})
 
     def __init__(self, cfg: Any, today: Any, one: OneModelSession, log: Callable[[str], None] = lambda s: None):
-        for name, value in (("cfg", cfg), ("today", today), ("one", one), ("log", log), ("active", None),
-                            ("_last", None), ("_rest", 0.0)):
+        for name, value in (("cfg", cfg), ("today", today), ("one", one), ("log", log), ("active", None), ("_last", None)):
             object.__setattr__(self, name, value)
 
     def _pick(self) -> Any:
@@ -946,7 +953,7 @@ class OneModelSwitch:
         return self.one if self.uses_one() else self.today
 
     def uses_one(self) -> bool:
-        return ready(self.cfg) and time.monotonic() >= self._rest and not live_models.unpaid(self.cfg) and self.one.available
+        return ready(self.cfg)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._last if name in self._AFTER and self._last is not None else self._pick(), name)
@@ -961,7 +968,8 @@ class OneModelSwitch:
 
     @property
     def available(self) -> bool:
-        return self.uses_one() or bool(self.today is not None and self.today.available)
+        live = self._pick()
+        return bool(live is not None and live.available)
 
     def prefetch(self, owner: Any = None) -> None:
         live = self._pick()
@@ -974,7 +982,7 @@ class OneModelSwitch:
                 live.discard(owner=owner)
 
     def keep_warm(self, should: Callable[[], bool], stop: threading.Event) -> Any:
-        self.one.keep_warm(lambda: self.uses_one() and should(), stop)
+        self.one.keep_warm(lambda: self.uses_one() and not live_models.unpaid(self.cfg) and should(), stop)
         keep = getattr(self.today, "keep_warm", None)
         return keep(lambda: not self.uses_one() and should(), stop) if callable(keep) else None
 
@@ -1012,16 +1020,14 @@ class OneModelSwitch:
             while True:
                 try:
                     self._run(one, words, frames, stop, **args)
-                except Exception as e:  # noqa: BLE001 - whatever it was, the user still wants an answer
+                except Exception as e:  # noqa: BLE001 - whatever it was, the user is told
                     one.lost = one.lost or f"{type(e).__name__}: {e}"
                     self.log(f"live one model could not go on: {one.lost[:200]}")
                 if not one.lost or stop.is_set() or getattr(one, "hushed", False):
                     return None
-                limited = LiveError(one.lost).limited
-                if not (limited and live_models.fresh(self.cfg)):
-                    break
-                if not one.asked or one.acted:  # nothing to say again; the next conversation has the next model
-                    return self._go_on(first_text, frames, stop, kw)
+                if not (LiveError(one.lost).limited and live_models.fresh(self.cfg)) or not one.asked or one.acted:
+                    self._say_why()
+                    return None
                 # The next model hears the same words
                 sound = bytes(one.sound)
                 if one.first:
@@ -1029,27 +1035,17 @@ class OneModelSwitch:
                         args["first_audio"] = sound
                 else:
                     words, args = "", {"first_audio": sound}
-            self._rest = time.monotonic() + rest_after(self.cfg, limited)
-            return self._go_on(first_text, frames, stop, kw)
         finally:
             self.active = None
 
-    def _go_on(self, first_text: str, frames: "queue.Queue[bytes]", stop: threading.Event, kw: dict[str, Any]) -> Any:
-        """The connection ended by itself: what the user is still waiting for goes today's way."""
+    def _say_why(self) -> None:
+        """The connection ended by itself. A step that was begun is never done again."""
         one = self.one
-        if one.asked and not one.acted:
-            self.log("live one model: this request goes on over today's path")
-            if one.first:  # as it came in, with everything the assistant knows about it
-                if kw.get("first_audio") and len(one.sound) > len(kw["first_audio"]):
-                    kw = {**kw, "first_audio": bytes(one.sound)}  # ...and what they said since
-                return self._run(self.today, first_text, frames, stop, **kw)
-            if self.today is not None and self.today.available:
-                return self._run(self.today, "", frames, stop, first_audio=bytes(one.sound))
-        if one.asked or (one.acted and not one.over):  # begun, or nobody to hand it to: say so, don't do it again
-            announce = getattr(one, "announce", None)
-            if announce is not None:
-                announce(_("The live connection dropped in the middle. Check the screen, and tell me again what is left."))
-        return None
+        announce = getattr(one, "announce", None)
+        if announce is None or not (one.asked or (one.acted and not one.over)):
+            return  # nobody waits for anything: the next conversation opens a new one
+        announce(_("The live connection dropped in the middle. Check the screen, and tell me again what is left.")
+                 if one.acted else why_text(self.cfg, one.lost))
 
 
 def with_one_model(cfg: Any, agent: Any, today: Any, log: Callable[[str], None] = lambda s: None) -> Any:

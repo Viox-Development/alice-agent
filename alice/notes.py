@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-LEVELS = ("", "warn", "err")
+LEVELS = ("", "warn", "err", "live")  # "live": for ALICE Live's bar, which shows it for a few seconds; plain elsewhere
 
 
 class Note(str):

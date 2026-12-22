@@ -60,7 +60,8 @@ button { font: inherit; }
 .lv-mode > .lv-chev { width: 13px; height: 13px; opacity: .7; transition: transform var(--at-fast) var(--at-ease); }
 .lv-mode[aria-expanded=true] > .lv-chev { transform: rotate(180deg); }  /* the menu opens upwards */
 
-#mic[aria-pressed=true] { background: color-mix(in srgb, var(--at-red) 14%, transparent); color: var(--at-red); }
+/* the microphone is on: filled red for as long as it is, whatever else the bar shows */
+#mic[aria-pressed=true], #mic[aria-pressed=true]:hover { background: var(--at-red); color: var(--at-on-primary); }
 /* the microphone stays open (#1590): a steady ring, also while ALICE works */
 #mic[data-open=true] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--at-red) 45%, transparent); }
 .lv-stop { flex: none; }
@@ -152,6 +153,7 @@ button { font: inherit; }
 .lv-perm[data-status=warn] > .at-chip { color: var(--at-yellow); }
 
 /* a line of state: a tinted icon tile, a title and a grey line under it */
+.lv-note[hidden] { display: none; }
 .lv-note { display: flex; align-items: flex-start; gap: var(--at-s-3); padding: 10px 12px; border-radius: var(--at-r-lg);
   background: color-mix(in srgb, var(--k) 10%, transparent); }
 .lv-note-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
