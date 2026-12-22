@@ -139,6 +139,11 @@ def test_the_shortcut_brings_the_keyboard_to_an_open_bar(tmp_path):
     assert page(tmp_path, """asked.length = 0; send({ type: "live", focus: true }); out([asked.some((a) => a[0] === "focus"), doc.activeElement === $.q]);""") == [True, True]
 
 
+def test_the_bar_is_left_out_of_pictures_only_while_alice_works(tmp_path):
+    assert page(tmp_path, "asked.length = 0;" + JOB + """finish("Mail is open."); out(asked.filter((a) => a[0] === "unseen"));""") == [
+        ["unseen", True], ["unseen", False]]
+
+
 def test_one_place_says_what_alice_has_to_say(tmp_path):
     """For whatever else shows it: a pointer of her own on the screen."""
     got = page(tmp_path, JOB + """const during = win.LIVE.said(); finish("Mail is open."); out([during, win.LIVE.said()]);""")

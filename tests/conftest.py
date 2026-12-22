@@ -188,6 +188,18 @@ def no_real_hud(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_marks_left(monkeypatch):
+    """What one test draws is not looked after in the next: the follower's own thread would go on taking pictures of the
+    screen there, for as long as the marks live (#1679). In a test it sees no desktop at all."""
+    from alice.hud.companion import ALICE
+    from alice.hud.follow import Eyes
+
+    monkeypatch.setattr(ALICE.follower, "eyes", Eyes())
+    yield
+    ALICE.follower.forget()
+
+
+@pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
     monkeypatch.setenv("ALICE_HOME", str(home))

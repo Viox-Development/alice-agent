@@ -963,10 +963,12 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
     sev = sp.item.data.get("severity", "info")
     rgb = GLOW.get(sev, GLOW["info"]) if sp.item.kind == "edge" else BLUE  # edge light is vivid; the ring is brand blue
     if sp.item.kind == "box" and sp.item.data.get("tint"):
-        rgb = tint_rgb(sp.item.data.get("tint"))  # Guide's drawings in ALICE Live's Guide tint (#1538)
+        rgb = ink.ink_of(sp.item)  # Guide's drawings in ALICE Live's Guide tint (#1538)
     if sp.item.kind == "tag":  # Guide's label beside a shape, on the background chosen for it (#1572)
         lines, w, h, ek = _tag_layout(sp.item.data, k)
         bg = label_style(sp.item.data)[1]
+        if bg == "glass" and sp.item.data.get("top") is False:  # one of her own marks: the surface her words stand on
+            bg = "light"
         m = round(MARGIN * k)
         img.alpha_composite(_glass(w, h, round(min(12 * ek, h / 2)), False, 0.0, k, None, bg))
         dr = ImageDraw.Draw(img)

@@ -56,9 +56,16 @@ the sidebar.
     - What you say by voice is kept in Live's conversation, until you start a new conversation in the bar's menu. Phone calls stay as they are. It needs the app to run
       in the core, as it does unless `[app] in_core = false`.
   - One press of the microphone keeps it open (a ring round the button) until you press it again. What you said just before that press
-    is still answered, and a job she is doing goes on. Talk whenever you want, also while ALICE works: she sends no input while you speak, goes on with the new wish, and "dur" or "stop" ends the
-    job. Holding Ctrl+Space or the talk key still sends one request, or a correction to the job that runs. A
+    is still answered, and a job she is doing goes on. Talk whenever you want, also while ALICE works: she waits for a
+    correction ("no, the other one") and goes on with the new wish, goes on working while you talk about something else, and
+    "dur" or "stop" ends the job. Holding Ctrl+Space or the talk key still sends one request, or a correction to the job that runs. A
     minute without a word closes the microphone, and the bar says so.
+  - A plain command ("aşağı kaydır", "sesi kıs", "Spotify'ı aç") is done as soon as its words are there, before you have
+    finished the sentence; the rest of the sentence follows. Closing something always waits for the whole of it.
+  - **A lasting rule:** "bundan sonra her parmak şıklattığımda Gönder'e bas". She keeps to it, also when a sound starts it,
+    until you say "dur" or that she should forget it, or close ALICE. Only what you say makes a rule, never a page or a video.
+  - What you attach (a window, selected text, a part of the screen) goes to the live model too, with the microphone open as
+    well: attach, then ask "bu ne?". A text of more than 8,000 characters is read by the chat model.
   - The screen goes to Google, up to one picture a second (the service's limit, so she doesn't see motion), only when
     something changed, and right after each step. After 15 seconds of quiet no more pictures go out until you
     speak; the sound goes on while the microphone is open. Apps in `[safety] never_capture_apps` are black in them. On a free key Google may use what it gets to improve
@@ -68,11 +75,11 @@ the sidebar.
   - The model is the newest Gemini Live your key has that hears, sees and uses tools (now `gemini-live-1`; Settings shows
     its name), and a newer one is taken up by itself; `one_model_name` fixes one. Google counts the sessions of the newest
     on a free key (20 a day), so one session serves many requests: the connection waits for the next press or the next
-    "Alice" (nothing goes over it meanwhile) until Google ends it after about an hour. At the limit the next newest
+    "Alice" (nothing goes over it meanwhile) for up to two minutes, which is as long as Google keeps a silent one. At the limit the next newest
     (Gemini 4 Live, with no daily limit) hears the same words, and the bar says so. All of them take 65,000 tokens a
     minute on a free key; the stream of pictures is about 17,000 of them at most.
   - Made for speed: the bar connects while you talk, "Hey Alice" has a connection ready until two hours after the last
-    conversation, a sharp picture goes along as you begin to speak and with the result of every step, steps she is sure of
+    conversation (a few minutes with a model whose sessions Google counts), a sharp picture goes along as you begin to speak and with the result of every step, steps she is sure of
     come together in one answer, and "aşağı kaydır" or "yeni sekme aç" with the key runs without waiting for the model.
   - "Şuna tıkla" and "ikinci video" mean the screen as you began to speak. If something else came up in that place
     meanwhile, ALICE doesn't click it: she finds the thing you meant where it is now, or asks. For this the names on the
@@ -158,6 +165,10 @@ the sidebar.
 - **Attach a part of the screen** (in the menu, or Ctrl+Shift+S in the bar): the screen dims, you draw a box
   with the mouse, and only that part goes with your next message; Esc cancels. An excluded app inside the box is painted
   black.
+- **What the computer plays:** "bu videoyu yazıya dök", "adam ne diyor?", "sum up this podcast": ALICE listens to the sound
+  of the computer itself, not to the microphone, and writes the words down as they come. What a video says is never taken as a
+  request of yours. It listens only while she is asked to, saves nothing, and the sound goes to your speech-to-text service
+  (Settings → Voice). Windows and Linux (`parec`); not on macOS yet.
 - **What ALICE Live sends and keeps** (in the menu, and shown once the first time the bar opens; the same list
   is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to
   ChatGPT's live voice model when that is set up and otherwise to the speech-to-text services of this computer, and the screen, when ALICE looks at it, to the chat model or the
