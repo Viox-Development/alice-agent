@@ -205,6 +205,17 @@ def test_a_step_that_was_refused_is_tried_again_but_not_for_ever():
     assert s.refused == ["NOT DONE: it was not there"] * 3
 
 
+def test_a_drawing_goes_to_the_tool_that_draws_whole_ones():
+    from alice.tools.sketch import Sketch, read
+    from evals.screen import live
+
+    shapes = [[(0.2, 0.2), (0.8, 0.2), (0.5, 0.7), (0.2, 0.2)], [(0.1, 0.9), (0.9, 0.8)]]
+    text = cases.svg(shapes, ["#ff0000", "#0000ff"])
+    assert len(read(text).shapes) == 2 and text.count('fill="#ff0000"') == 1
+    assert Sketch.name in live.WORKS
+    assert set(cases.sketch(text, ("a", "b"), {"#ff0000": "pen"})) == {"do", "svg", "at", "colours"}
+
+
 # ------------------------------------------------------------------ what it may touch
 def test_the_run_asks_no_other_model_and_leaves_the_users_settings_alone(tmp_path, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(tmp_path))
