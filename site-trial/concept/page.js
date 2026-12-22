@@ -131,10 +131,10 @@
     if (job) { const j = job; job = null; return j; }
     if (stopped || calm) return null;
     const v = view(), low = v.y + v.h;
-    for (const s of stations) { const b = her.box(s); if (!s.matches(".done") && b.y + b.h < v.y + 60) finish(s); }                      // what you have passed is simply there
+    for (const s of stations) { const b = her.box(s); if (!s.matches(".done") && b.y + b.h < v.y + v.h * .22) finish(s); }                      // what you have passed is simply there
     const passed = until(v.y - 80); if (passed > tail.L) grow(passed);
     if (!begun) { begun = true; if (v.y < 200) return intro; finish(stations[0]); }
-    const s = stations.find((n) => !n.matches(".done") && low > top(n) + Math.min(n.offsetHeight * .3, v.h * .4));
+    const s = stations.find((n) => !n.matches(".done") && !("after" in n.dataset && tail.L < tail.all - 2) && low > top(n) + Math.min(n.offsetHeight * .3, v.h * .4));
     const goal = Math.min(until(low - 30), s ? until(top(s) + 90) : Infinity);
     if (goal - tail.L > 30) return (t) => chase(Math.min(goal, tail.L + 2600), t);
     return s ? (t) => play(s, t) : null;
