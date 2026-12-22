@@ -53,11 +53,13 @@ SPOKEN = [
     ("press the enter key", ("key", "enter", "")), ("en alta in", ("key", "ctrl+end", "")),
     ("scroll to the top", ("key", "ctrl+home", "")), ("masaüstünü göster", ("window", "desktop", "")),
     ("pencereyi kapat", ("window", "close", "")), ("videoyu durdur", ("media", "pause", "")),
+    ("müzik durdur", ("media", "pause", "")), ("sesi arttır", ("key", "volumeup", "")),
+    ("sesi biraz arttırır mısın", ("key", "volumeup", "small")),
     ("müziği duraklatır mısın", ("media", "pause", "")), ("sonraki şarkıya geç", ("media", "next", "")),
 ]
 # One word away from the ones above.
 NEAR = [
-    "biraz", "biraz para gönder", "biraz daha detay ver", "tekrar dene", "tekrar anlat", "bir daha söyle", "geri gel",
+    "bana geri dön", "geri dön bana", "bana geri döner misin", "biraz", "biraz para gönder", "biraz daha detay ver", "tekrar dene", "tekrar anlat", "bir daha söyle", "geri gel",
     "mesajı geri al", "videoyu geri al", "undo the last commit", "delete'e bas", "enter'a bas ve gönder",
     "aşağı kaydır ve ilk videoya tıkla", "aşağıdaki linke tıkla", "en alta tıkla", "en alttaki mesajı oku", "sayfayı kapat",
     "Spotify'ı kapat", "ekranı kapat", "tüm pencereleri kapat", "pencereyi kapat ve kaydet",
@@ -228,6 +230,35 @@ def test_known_app_uses_path_and_open_windows(monkeypatch):
     monkeypatch.setattr(instant, "_open_windows", lambda: ["Spotify Premium"])
     monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gedit" if n == "gedit" else None)
     assert instant.known_app("gedit") and instant.known_app("Spotify") and not instant.known_app("Nonexistent")
+
+
+@pytest.mark.parametrize("said, kind, app", [
+    ("spotifyı aç", "open", "spotify"), ("Hesap makinesini aç", "open", "Hesap makinesi"), ("chromeu açar mısın", "open", "chrome"),
+    ("discorda geç", "focus", "discord"), ("chromea geç", "focus", "chrome")])
+def test_a_name_said_without_its_apostrophe(monkeypatch, tmp_path, said, kind, app):
+    """Speech recognition never writes "Spotify'ı"."""
+    apps = [("Spotify", "s"), ("Hesap Makinesi", "h"), ("Google Chrome", "c")]
+    wins = ["#genel | Sunucu - Discord", "Yeni Sekme - Google Chrome"]
+    monkeypatch.setattr(instant, "_start_apps", lambda: apps)
+    monkeypatch.setattr(instant, "_open_windows", lambda: wins)
+    monkeypatch.setattr(instant, "_windows", lambda: [])
+    plan = match_instant_command(said)
+    assert plan is not None and plan.kind == kind and instant.resolvable(plan)
+    took = []
+    run_instant(plan, trace_dir=tmp_path, actions={kind: took.append, "active": lambda: ""})
+    assert took == [app]
+
+
+def test_an_ending_is_taken_off_only_for_an_app_there_is(monkeypatch):
+    monkeypatch.setattr(instant, "_start_apps", lambda: [("Kamera", "k"), ("Opera", "o")])
+    monkeypatch.setattr(instant, "_open_windows", lambda: ["Kapı fiyatları - Opera", "ikinci bölüm - Opera"])
+    monkeypatch.setattr(instant, "_windows", lambda: [])
+    for said in ("kapıyı aç", "ikinciye geç", "mektubu aç", "diğerine geç"):
+        plan = match_instant_command(said)
+        assert plan is None or not instant.resolvable(plan)
+    plan = match_instant_command("operaya geç")
+    assert instant.resolvable(plan) and instant._as_called(plan).arg == "opera"
+    assert instant._as_called(match_instant_command("opera aç")).arg == "opera"  # a name that ends in a vowel itself
 
 
 # ------------------------------------------------------------------------------------------------- #1594

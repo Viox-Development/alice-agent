@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 from alice import __version__
 from alice import session as sess
-from alice.agent import Agent, _HiddenUI, parse_args, tool_is_off
+from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.config import Config, alice_home
 from alice.decider import Decider
@@ -1010,7 +1010,7 @@ class Chat:
         # Messages from background to this chat (monitor events, detached results) and starting detached sessions.
         self.ctx.state["deliver"] = lambda text: app.deliver(self.sid, text)
         self.ctx.state["deliver_to"] = app.deliver  # (chat, text): route subagent result to the initiating chat
-        self.ctx.state["procs_idle"] = lambda: app._drop_if_idle(self)  # its last background command ended unannounced
+        self.ctx.state["procs_idle"] = lambda: app._helper_gone(self)  # a background command or helper ended unannounced
         self.ctx.state["sessions"] = SessionsAPI(app, self)
         self.ctx.state["builtin_browser"] = app.builtin_browser  # used by browser tool and preview
         if not live:  # a spoken command from the bar doesn't carry the vault's context; `memory` opens by name
@@ -1021,6 +1021,14 @@ class Chat:
         # Where the turns that end next began: a task reports only the answer they wrote (#1400). The turns that take
         # the inbox's leftovers keep the first start, like turn_since.
         self.report_from: int | None = None
+        # A task whose helpers (subagents, workflows) still work when its turn ends isn't finished (#1390): its answer is
+        # kept here until the last of them is in, and the parent hears once. None: nothing is kept back.
+        self.held: str | None = None
+        self.told = ""  # how the end the parent was last told of went; "" while it still has a report coming
+        self.trouble = ""  # an error, limit or question already told while helpers still work
+        self.late = False  # this turn: something came in after the report was told, it may have nothing to add
+        self.woken = False  # this turn was started by background work, not by a message
+        self.quiet = False  # this turn's answer stays out of the chat: other work still runs (QUIET_NOTE)
         self._ckpt_sig = (0, 0)
         if messages is not None:
             self.agent.messages = self.agent.messages[:1] + messages
@@ -1045,6 +1053,7 @@ class Chat:
         # chat showed them as the user's pending message.
         self.later: list[str] = []
         self.later_lock = threading.Lock()
+        self.delivering = False  # they left the queue and are about to start their turn
         self.abandoned = False  # unstoppable job: thread abandoned, no longer saves or writes to the UI
         # How the last turn ended (done | step_limit | budget | denied | error | stopped) and its answer: a task's end
         # is reported to the chat that started it with this, not guessed from the history (#966).
@@ -1103,6 +1112,7 @@ class Chat:
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
         for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title"):
             self.ctx.state.pop(k, None)
+        self.held, self.told, self.trouble = None, "", ""
         self.set_sid(sid)
         getattr(self.app, "deleted_sids", set()).discard(sid)
         self.started = time.time()
@@ -1198,12 +1208,13 @@ class Chat:
 
     @property
     def working(self) -> bool:
-        """Agents of this chat still work although its turn is over (a workflow, background subagents). Their permission
-        questions are shown in it and their results come to it, so it is neither closed nor reused for another chat."""
+        """Agents of this chat still work although its turn is over (a workflow, background subagents), or a task's report
+        waits for them. Their permission questions are shown in it and their results come to it, so it is neither closed
+        nor reused for another chat."""
         from alice import subagents
         from alice.tools import workflow
 
-        return workflow.active(self.ctx) or any(s.status == "running" for s in list(subagents.registry(self.ctx).values()))
+        return self.held is not None or workflow.active(self.ctx) or any(s.status == "running" for s in list(subagents.registry(self.ctx).values()))
 
     def close(self, wait: float | None = None) -> None:
         """Clean up tool resources (browser connections, background commands) in its own thread, terminate thread."""
@@ -1261,12 +1272,28 @@ OUTCOME_TEXT = {  # how a task's turn ended, as the session tool and the parent 
     "limit": "stopped at a short usage limit; it continues by itself when the limit resets",
     "unfinished": "stopped with unfinished steps, the work is not done (action=message resumes it)",
     "needs_user": "waiting for user input (action=message answers it)",
+    # read only when its chat is gone: ALICE was closed and the helpers with it (tell_lost_helpers)
+    "waiting": "stopped when ALICE was closed while its helpers still worked, the work is not done (action=message "
+               "resumes it)",
 }
+# Ends a task's report tells for good: what comes in afterwards is told only if it changes the report (#1390).
+TOLD = ("done", "unfinished", "needs_user")
 # "limit" kept with no resume planned: its wait was cancelled (the card's Cancel) or its plan lost, so nothing will
 # continue it; saying "continues by itself" left such a task waiting forever and unstoppable (#1272).
 LIMIT_CANCELLED_TEXT = ("stopped at a short usage limit; its automatic resume was cancelled, so it stays stopped "
                         "(action=message resumes it)")
 QUIET_AFTER = 15 * 60  # s: a running task with no step for this long is shown as possibly stuck
+
+
+def says_nothing(text: Any) -> bool:
+    """The agreed answer of a task that has nothing to add to its report (LATE_NOTE, WAITED_NOTE)."""
+    return isinstance(text, str) and text.strip(" .`*\"'\n").upper() == CHECK_OK
+
+
+class _HeldTextUI(_HiddenUI):
+    """The UI of a turn that may end with "nothing changed": its tool steps show, its text only once it is known."""
+
+    _SILENT = frozenset({"stream_start", "stream_delta", "stream_reset", "stream_end"})
 
 
 class _ParentPermissions:
@@ -1431,6 +1458,9 @@ class SessionsAPI:
                 return (f"running, but no step for {_ago(quiet)}: it may be stuck or waiting for an answer "
                         f"(action=stop stops it){later}")
             return "running" + later
+        if live is not None and live.held is not None:
+            return (f"waiting for its helpers: {', '.join(self.app._helpers(live)) or 'their results are coming in'}; its "
+                    "report comes here when the last one is done (action=stop stops them)")
         outcome = live.outcome if live is not None and live.outcome else ""
         if not outcome:
             t = (sess.load_meta().get(sid) or {}).get("task")
@@ -1561,6 +1591,10 @@ class SessionsAPI:
         if sid not in self._ids():
             return "no such session was started from this chat"
         live = self.app.find_chat(sid)
+        if live is not None and live.held is not None and not live.busy:
+            self.app.stop(sid)
+            self.last_stop = "it was waiting for its helpers; they are stopped and no report comes"
+            return ""
         if live is None or not live.busy:
             planned = bool(self.app.resumer.planned(sid))
             if self.app.stop_wait(sid):  # the planned resume, or a wait whose plan was already gone (#1272)
@@ -1901,6 +1935,7 @@ class AppState:
                 chat.router.task_fallback = bool(self.cfg.agent.get("task_model_fallback", True))
                 chat.ctx.state["report_to"] = task["parent"]
                 chat.ctx.state["report_title"] = str(meta.get("title") or sid)
+                chat.told = str(task.get("outcome") or "") if task.get("outcome") in TOLD else ""
                 # the mode saved with it (a pick on its own pill), else the one ALICE picked when it started it
                 picked = str(sess.load_extra(sid).get("permission_mode") or task.get("permission_mode") or "")
                 link_task(self, chat, str(task["parent"]), str(meta.get("title") or sid),
@@ -2098,6 +2133,9 @@ class AppState:
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
+        if not busy and chat.held is not None:
+            self._stop_helpers(chat)
+            return True
         if busy:
             threading.Thread(target=self._unstick, args=(chat, chat.turn_no), daemon=True, name="alice-unstick").start()
         return busy or waited
@@ -2211,6 +2249,9 @@ class AppState:
         except Exception:  # noqa: BLE001 - better than hanging even if save fails
             log_error()
         msgs = chat.agent.messages[1:]
+        if chat.held is not None:  # stopped by hand: no report comes, now or at the next start
+            chat.held, chat.outcome = None, "stopped"
+            self._note_outcome(chat)
         with self._chats_lock:
             chat.abandoned = True
             chat.ui.publish = lambda event: None
@@ -3609,10 +3650,12 @@ class AppState:
 
     def watch_updates(self, first: Any = None) -> None:
         """Periodic background update check; notifies UI when an update is found. Also starts the planned
-        usage-limit resumes (alice/limitwait.py): both run only in the real app, not in tests."""
+        usage-limit resumes (alice/limitwait.py) and tells of tasks whose helpers ended with the last run: these run
+        only in the real app, not in tests."""
         from alice import updater
 
         self.resumer.start()
+        self.tell_lost_helpers()
         if updater.settings(self.cfg).get("mode") == "off":
             return
         self.update = first
@@ -4196,6 +4239,15 @@ class AppState:
                   "When the last one reports, you give the user one summary of all the results.]")
     LAST_NOTE = ("\n\n[This was the last of the background work you were waiting for; {n} earlier report{s} came in "
                  "while the user saw nothing. Give the user one summary of all the results now, not a reply per task.]")
+    # What a task reads with a result that comes in after its turn ended (#1390). Its report goes to the chat that started
+    # it once, so it either stands or is written again as a whole.
+    WAITED_NOTE = ("\n\n[No helper of this task works any more, and your earlier answer has not been sent to the chat "
+                   "that started the task yet. Write the complete report now, everything in one. If your earlier answer "
+                   f"still stands as it is, reply only {CHECK_OK} and that one is sent.]")
+    LATE_NOTE = ("\n\n[You already gave the chat that started this task your report. Do what this asks of you, if "
+                 "anything. If it changes the report, write the complete updated report, everything in one. If it doesn't, "
+                 f"reply only {CHECK_OK}: nobody is told then.]")
+    NOTHING_NEW = "(nothing changed in the report it gave before)"
     _REPORT_ABOUT = (re.compile(r"\[Session finished\] '[\s\S]*?' \(([^)\s]*)\)"),
                      re.compile(r"\[Subagent (\S+) · "), re.compile(r"\[Workflow (\S+) · "))
 
@@ -4217,10 +4269,79 @@ class AppState:
                 left.append(f"{snap.get('id')} ({snap.get('name')})")
         with self._chats_lock:
             chats = self._open_chats()
+        # a task that may have nothing to add (late) isn't waited for: no last report might come
         left += [f"'{c.ctx.state.get('report_title') or c.sid}'" for c in chats
-                 if c is not chat and c.sid != about and c.ctx.state.get("report_to") == chat.sid and c.busy
-                 and not c.abandoned]
+                 if c is not chat and c.sid != about and c.ctx.state.get("report_to") == chat.sid
+                 and ((c.busy and not c.late) or c.held is not None) and not c.abandoned]
         return left
+
+    @staticmethod
+    def _helpers(chat: Chat) -> list[str]:
+        """The helpers whose results this chat still gets: subagents and workflows that work, that are handing in their
+        result, or whose result waits for the turn to end."""
+        from alice import subagents
+        from alice.tools import workflow
+
+        out = [f"{s.id} ({s.label})" for s in list(subagents.registry(chat.ctx).values())
+               if s.background and (s.status == "running" or s.telling)]
+        for e in list(workflow.registry(chat.ctx).values()):
+            if e.status == "running" or e.telling:
+                snap = e.snapshot() or {}
+                out.append(f"{snap.get('id')} ({snap.get('name')})")
+        with chat.later_lock:
+            waiting = chat.delivering or any(sess.injected_kind(t) == sess.TASK_RESULT for t in chat.later)
+        return out or (["a result that just came in"] if waiting else [])
+
+    def _helper_gone(self, chat: Chat) -> None:
+        """A helper ended without starting a turn (stopped, its result could not be delivered): if the task's report
+        waited only for it, it goes out now. Then the chat closes if nothing keeps it open."""
+        if self._update_stop.is_set():
+            return  # ALICE is closing: the next start tells it (tell_lost_helpers)
+        if chat.held is not None and not chat.busy and not chat.abandoned and not self._helpers(chat):
+            with self._report_lock:
+                held, chat.held, chat.trouble = chat.held, None, ""
+            if held is not None:
+                from alice import subagents
+
+                gone = [f"{s.id} ({s.label})" for s in list(subagents.registry(chat.ctx).values())
+                        if s.background and s.status == "stopped"]
+                chat.outcome = chat.told = "done"
+                self._note_outcome(chat)
+                self._tell_parent(chat, held, f" (stopped before they reported: {', '.join(gone)})" if gone else "")
+                self._notify_done(chat)
+        self._drop_if_idle(chat)
+
+    def _stop_helpers(self, chat: Chat) -> None:
+        """Stop on a task that only waits for its helpers: they stop, and nobody waits for its report any more."""
+        from alice import subagents
+        from alice.tools import workflow
+
+        with self._report_lock:
+            chat.held, chat.told, chat.trouble = None, "", ""
+        chat.turn_since, chat.turn_background = None, False
+        chat.outcome = "stopped"
+        self._note_outcome(chat)
+        for s in list(subagents.registry(chat.ctx).values()):
+            subagents.stop(s)
+        for e in list(workflow.registry(chat.ctx).values()):
+            workflow.stop(e)
+
+    def tell_lost_helpers(self) -> None:
+        """At the start: tasks whose report waited for helpers that ended with the last run of ALICE. No result comes for
+        them any more, so the parent gets the answer kept back, with why it isn't complete."""
+        for sid, m in sess.load_meta().items():
+            t = m.get("task") if isinstance(m, dict) else None
+            if not isinstance(t, dict) or "held" not in t or self.find_chat(sid) is not None:
+                continue
+            held, parent = str(t.get("held") or ""), str(t.get("parent") or "")
+            try:
+                sess.set_meta(sid, task={**{k: v for k, v in t.items() if k != "held"}, "outcome": "unfinished"})
+            except OSError:
+                continue  # it would be told at every start
+            if parent and all((sess.sessions_dir() / f"{x}.json").exists() for x in (sid, parent)):  # not deleted
+                text = (f"[Session finished] '{m.get('title') or sid}' ({sid}) {OUTCOME_TEXT['waiting']}:\n"
+                        f"{(held or '(no answer)')[:3000]}")
+                threading.Thread(target=self.deliver, args=(parent, text), daemon=True, name="alice-report").start()
 
     def deliver(self, sid: str, text: str, tries: int = 30) -> str:
         """Message to chat from background (watch event, detached session result): steered into work if chat is running,
@@ -4237,43 +4358,87 @@ class AppState:
             time.sleep(1.0)
         return err or _("could not deliver")
 
-    def _report_to_parent(self, chat: Chat) -> None:
-        """If detached session finished its turn, report result to parent chat (do not report if user stopped).
+    def _report_to_parent(self, chat: Chat) -> bool:
+        """If detached session finished its turn, report result to parent chat (do not report if user stopped). True if
+        the parent was told.
 
         One answer is reported once (#1400): only an answer the turns that just ended wrote counts, and it is marked
         when reported (kept in the saved chat). Before, a later turn that wrote nothing of its own (ALICE's follow-up
         on a command's report or a watch event, the task reopened from disk) reported the last answer in the history
-        again, and the parent stored the same report three times."""
+        again, and the parent stored the same report three times.
+
+        A piece of work is reported once too (#1390): while helpers of the task still work, its answer is kept back and
+        the end of the last one's turn reports. Every result a helper brought used to end in a report of its own. An
+        error, a limit or a question goes through at once. What comes in after the report is told only if the task has
+        something new to say (LATE_NOTE)."""
         since, chat.report_from = chat.report_from, None
+        late, chat.late = chat.late, False
         parent = chat.ctx.state.get("report_to")
         if not parent or parent == chat.sid or chat.agent.cancel.is_set() or chat.abandoned:
-            return  # never to itself: its own report would start a turn whose end reports again
+            if not self._update_stop.is_set():  # closing isn't the user's Stop: the next start tells what was kept back
+                chat.held, chat.trouble = None, ""
+                self._note_outcome(chat)
+            return False  # never to itself: its own report would start a turn whose end reports again
         msgs = chat.agent.messages
         low = since if since is not None and since <= len(msgs) else 0  # a summary shortened the history: look at all
         answer = next((m for m in reversed(msgs[low:]) if m.get("role") == "assistant"
                        and isinstance(m.get("content"), str) and m["content"].strip()), None)
+        steered = any(m.get("_steer") for m in msgs[low:])  # a message joined the turn: it gets its report
+        late = late and not steered
         outcome = chat.outcome or "done"
+        new = "" if answer is None or says_nothing(answer["content"]) else str(answer["content"])
+        stands = late and outcome == chat.told and (chat.quiet or not new)  # the question told before is still open
+        trouble = "" if stands or outcome in ("done", "unfinished") else outcome
+        waits = self._helpers(chat)
         with self._report_lock:  # the end-of-turn callback running twice for one answer delivers it once
+            if answer is not None and answer.get("_reported"):
+                return False
+            if waits:
+                # An answer to a result is ALICE's working note while others work: the kept answer stays the last full one.
+                if not late or trouble or (new and not chat.quiet):
+                    if chat.held is None or not chat.woken:
+                        chat.held = "\n\n".join(t for t in (chat.held, new) if t)
+                tell = bool(trouble) and trouble != chat.trouble
+                chat.trouble = trouble or chat.trouble
+                final = new
+            else:
+                if not new and not trouble and chat.held is None and (late or (chat.turn_background and not steered)):
+                    return False  # ALICE's own follow-up wrote nothing new: the parent already has the task's answer
+                kept, chat.held, chat.trouble = chat.held, None, ""
+                # An error or question doesn't replace the answer kept back, nor does a quiet turn's working note (it is the
+                # last one only when the helper it waited for was stopped).
+                final = "\n\n".join(t for t in (new, kept) if t) if trouble or chat.quiet else new or kept or ""
+                if not final and answer is not None:
+                    final = self.NOTHING_NEW
+                chat.told = outcome if outcome in TOLD else ""
+                tell = True
             if answer is not None:
-                if answer.get("_reported"):
-                    return
                 answer["_reported"] = True
-            elif outcome == "done" and chat.turn_background:
-                return  # ALICE's own follow-up wrote nothing new: the parent already has the task's answer
+        if waits and chat.held is not None and not trouble:
+            chat.outcome = "waiting"
+        self._note_outcome(chat)
         if answer is not None:
             try:
                 chat.save()  # the mark outlives the chat: reopened from disk, it doesn't report the answer again
             except OSError:
                 pass  # best effort, like the save at the end of the turn
-        final = answer["content"] if answer is not None else chat.last_final
-        title = chat.ctx.state.get("report_title") or chat.sid
+        if not tell:
+            return False
+        # Every end is reported (done, step limit, budget, refused actions, provider or unexpected error), with how it
+        # ended: a task that stopped half done used to look the same as a finished one, or not report at all.
         how = "" if outcome == "done" else f" {OUTCOME_TEXT.get(outcome, outcome)}"
         if chat.last_error:
             how += f" ({chat.last_error[:300]})"
-        # Every end is reported (done, step limit, budget, refused actions, provider or unexpected error), with how it
-        # ended: a task that stopped half done used to look the same as a finished one, or not report at all.
+        if waits:
+            how += " (its helpers still work; one report follows when they are done)"
+        self._tell_parent(chat, final or chat.last_final, how)
+        return True
+
+    def _tell_parent(self, chat: Chat, final: str, how: str = "") -> None:
+        title = chat.ctx.state.get("report_title") or chat.sid
         text = f"[Session finished] '{title}' ({chat.sid}){how}:\n{(final or '(no answer)')[:3000]}"
-        threading.Thread(target=self.deliver, args=(parent, text), daemon=True, name="alice-report").start()
+        threading.Thread(target=self.deliver, args=(chat.ctx.state.get("report_to"), text), daemon=True,
+                         name="alice-report").start()
 
     def _plan_resume(self, chat: Chat, reset: float) -> None:
         """Plan the automatic "continue" after a short usage limit and show it in the chat as a card with Continue
@@ -4322,11 +4487,20 @@ class AppState:
             pass  # only the card's look; the plan itself is done
 
     def _note_outcome(self, chat: Chat) -> None:
-        """A task chat keeps how its last turn ended in its meta, for the session tool after the chat was closed."""
+        """A task chat keeps how its last turn ended in its meta, for the session tool after the chat was closed, and the
+        answer kept back for its helpers, for tell_lost_helpers."""
+        if chat.held is not None and self._update_stop.is_set():
+            return  # closing stopped the turn, not the user: the meta keeps saying what it waited for
         try:
             t = (sess.load_meta().get(chat.sid) or {}).get("task")
-            if isinstance(t, dict) and chat.outcome and t.get("outcome") != chat.outcome:
-                sess.set_meta(chat.sid, task={**t, "outcome": chat.outcome})
+            if not isinstance(t, dict):
+                return
+            new = {**t, "outcome": chat.outcome or t.get("outcome") or ""}
+            new.pop("held", None)
+            if chat.held is not None:
+                new["held"] = chat.held[:3000]
+            if new != {"outcome": "", **t}:
+                sess.set_meta(chat.sid, task=new)
         except OSError:
             pass  # best effort: the live chat still knows its outcome until it is closed
 
@@ -4348,13 +4522,23 @@ class AppState:
         kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else ""
         lead = note  # run() has its own "note" (the model's switch)
         left = self._work_left(chat, text) if kind == sess.TASK_RESULT else []
-        quiet = bool(left)
+        quiet, noted = bool(left), prompt
         if quiet:
             prompt += self.QUIET_NOTE.format(left=", ".join(left))
             chat.ctx.state["quiet_reports"] = int(chat.ctx.state.get("quiet_reports") or 0) + 1
         elif kind == sess.TASK_RESULT and chat.ctx.state.get("quiet_reports"):
             n = int(chat.ctx.state.pop("quiet_reports"))
             prompt += self.LAST_NOTE.format(n=n, s="" if n == 1 else "s")
+        chat.woken, chat.quiet = background, quiet
+        task = bool(chat.ctx.state.get("report_to"))
+        chat.late = task and background and bool(chat.told) and chat.held is None
+        maybe_silent = False  # the turn may end with "nothing changed", which nobody should see
+        if not background:
+            chat.told = chat.trouble = ""  # a message: its answer is a report of its own
+        elif not quiet and chat.late:
+            prompt, maybe_silent = noted + self.LATE_NOTE, True
+        elif not quiet and task and chat.held is not None and kind == sess.TASK_RESULT:
+            prompt, maybe_silent = noted + self.WAITED_NOTE, True
         chat.turn_no += 1
         chat.queued = True
         agent.expect_turn()
@@ -4367,8 +4551,8 @@ class AppState:
             start: int | None = None
             try:
                 self._tell_cards(chat)
-                if quiet:
-                    pass  # neither the report nor anything of this turn reaches the chat (#1390)
+                if quiet or maybe_silent:
+                    pass  # neither the report nor anything of this turn reaches the chat (#1390); or not yet
                 elif kind:  # only ALICE's reply shows; the page may hang the task's label on it (duet.js addReport)
                     pub({"type": "report", "kind": kind, "text": text})
                 else:
@@ -4387,6 +4571,8 @@ class AppState:
                 shown = agent.ui
                 if quiet:  # its text and tool steps stay out of the chat; permission questions still reach the user
                     agent.ui = _HiddenUI(shown)
+                elif maybe_silent:
+                    agent.ui = _HeldTextUI(shown)
                 turn_started = time.time()
                 try:
                     chat.last_final = agent.run_turn(prompt, images=images or None) or ""
@@ -4402,6 +4588,17 @@ class AppState:
                                             detached=bool(chat.ctx.state.get("report_to")),
                                             todos=chat.ctx.state.get("todos"), final=chat.last_final,
                                             state=chat.ctx.state, since=turn_started)
+                silent = task and says_nothing(chat.last_final)
+                if silent:
+                    chat.last_final = ""
+                if chat.late and (silent or quiet) and chat.outcome in ("done", "unfinished"):
+                    chat.outcome = chat.told  # nothing new ended: it still stands as it was told
+                if maybe_silent and not silent:
+                    pub({"type": "report", "kind": kind, "text": text})
+                    if chat.last_final:
+                        shown.stream_start()
+                        shown.stream_delta(chat.last_final)
+                        shown.stream_end(chat.last_final, "")
                 if prompt != text:  # for custom commands, display what the user actually typed (not injected text)
                     for m in agent.messages[start:]:
                         if m.get("role") == "user" and not m.get("_image") and not m.get("_steer"):
@@ -4413,8 +4610,22 @@ class AppState:
                 log_error()
             finally:
                 if quiet and start is not None:
+                    asked = False  # a message joined the quiet turn and no quick reply answered it: this answer does
                     for m in agent.messages[start:]:
-                        m["_quiet"] = True  # and it stays out when the chat is opened again (display_history)
+                        if m.get("_steer"):
+                            asked = not m.get("_reply")
+                        else:
+                            m["_quiet"] = True  # and it stays out when the chat is opened again (display_history)
+                    if asked and chat.last_final:
+                        pub({"type": "reply", "text": chat.last_final})
+                        for m in reversed(agent.messages[start:]):
+                            if m.get("role") == "assistant" and m.get("content"):
+                                m.pop("_quiet", None)
+                                break
+                elif maybe_silent and start is not None and not chat.last_final:
+                    for m in agent.messages[start:]:
+                        if m.get("_kind") or (m.get("role") == "assistant" and says_nothing(m.get("content"))):
+                            m["_quiet"] = True
                 if isinstance(chat.router, ChatRouter):
                     chat.router.end_turn()
                 try:  # a model asked for while this turn ran takes over now, between turns (#1398)
@@ -4443,13 +4654,15 @@ class AppState:
                     for rid in agent.taken_ids:  # stopped before the turn took them: say so, never "delivered"
                         chat.ui.publish({"type": "receipt", "mid": rid, "state": "dropped"})
                     agent.taken_ids = []
-                    self._report_to_parent(chat)
-                    self._notify_done(chat)
+                    told = self._report_to_parent(chat)
+                    self._notify_done(chat, told)
                     self._finished(chat)
+                    if chat.held is not None:  # its last helper may have been stopped while this turn ended
+                        self._helper_gone(chat)
                     self._deliver_later(chat)
                     chat.ui.publish({"type": "busy", "value": False})
                     self.bus.publish({"type": "status", **self.status()})
-                    if not agent.cancel.is_set() and not quiet and self.cfg.agent.get("suggestions", True):
+                    if not agent.cancel.is_set() and not quiet and chat.last_final and self.cfg.agent.get("suggestions", True):
                         threading.Thread(target=self._suggest, args=(chat,), daemon=True,
                                          name="alice-suggest").start()
 
@@ -4474,24 +4687,42 @@ class AppState:
 
     def _deliver_later(self, chat: Chat) -> None:
         """The turn is over: the results and notes that waited for it go in, each as a turn of its own (#1219). Also
-        after a Stop: the user stopped this turn, not the task whose result was waiting."""
+        after a Stop: the user stopped this turn, not the task whose result was waiting. A task reads the results that
+        came in together in one turn (#1390)."""
         with chat.later_lock:
             later, chat.later = chat.later, []
-        if later and not chat.abandoned:
-            threading.Thread(target=lambda: [self.deliver(chat.sid, t) for t in later], daemon=True,
-                             name="alice-later").start()
+            chat.delivering = bool(later) and not chat.abandoned
+        if not chat.delivering:
+            return
+        results = [t for t in later if sess.injected_kind(t) == sess.TASK_RESULT]
+        if chat.ctx.state.get("report_to") and len(results) > 1:
+            later = ["\n\n".join(results), *(t for t in later if t not in results)]
 
-    def _notify_done(self, chat: Chat) -> None:
+        def run() -> None:
+            try:
+                for t in later:
+                    self.deliver(chat.sid, t)
+            finally:
+                chat.delivering = False
+                if chat.held is not None:
+                    self._helper_gone(chat)
+
+        threading.Thread(target=run, daemon=True, name="alice-later").start()
+
+    def _notify_done(self, chat: Chat, told: bool = True) -> None:
         """The chat's work ended: a notification if you are not looking (alice/app/reply_notify.py, #1018). Not for a
         Stop you pressed, and not for a turn ALICE's own background work started (a PR watch event, a task's report
-        coming back): the task itself already notified when it finished."""
+        coming back): the task itself already notified when it finished. A task notifies when its parent is told
+        (`told`), not each time one of its helpers reports to it (#1390)."""
+        if chat.held is not None and not told:
+            return  # still the same work: its clock goes on
         since, background = getattr(chat, "turn_since", None), getattr(chat, "turn_background", False)
         chat.turn_since, chat.turn_background = None, False
         if since is None or chat.agent.cancel.is_set() or chat.abandoned or chat.outcome == "stopped":
             return
         parent = chat.ctx.state.get("report_to")
         task_title = str(chat.ctx.state.get("report_title") or chat.sid) if parent and parent != chat.sid else ""
-        if background and not task_title:
+        if (background and not task_title) or (task_title and not told):
             return
         args = {"sid": chat.sid, "text": chat.last_final or "", "seconds": time.monotonic() - since,
                 "task_title": task_title, "outcome": chat.outcome or "done"}

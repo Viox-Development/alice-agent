@@ -162,7 +162,7 @@ def _top_windows() -> list[Any]:
             return True
         buf = ctypes.create_unicode_buffer(256)
         u32.GetWindowTextW(h, buf, 256)
-        out.append(WindowInfo(buf.value, "", (r.left, r.top, r.right, r.bottom), h == fg))
+        out.append(WindowInfo(buf.value, "", (r.left, r.top, r.right, r.bottom), h == fg, int(h)))
         return True
 
     u32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
@@ -674,6 +674,7 @@ class DesktopObserver:
         state = getattr(getattr(self, "ctx", None), "state", None)
         return state.get("ui_elems") if isinstance(state, dict) else None
 
+    latest: Any = None  # the picture moved_on compared, taken right before the click: it need not be taken twice
     READY_FOR = 4.0  # s: an older read is not used
 
     @property
@@ -694,7 +695,7 @@ class DesktopObserver:
         before = self._warm_img
         if before is None:  # no pictures on this system: only a control can still be found where it is now
             return item is None or item.source == "ocr"
-        now = self.picture()
+        now = self.latest = self.picture()
         if now is None or now.size != before.size:
             return True
         if item is not None and item.rect is not None:
@@ -709,6 +710,7 @@ class DesktopObserver:
         from alice.telemetry import request
 
         self.goal = goal or self.goal
+        self.latest = None
         self.warm = self.ready
         kept, self._ready = self._ready, None
         if self.warm and kept is not None:

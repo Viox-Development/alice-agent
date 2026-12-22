@@ -1,9 +1,10 @@
 """session: start a task in a separate chat, or hand an unfinished task off to one (equivalent of
 start_session and hand_off in Claude Code).
 
-A separate chat runs on its own (shown in the sidebar, the user can steer it). When its turn ends, it reports
-the result here as a "[Session finished]" message. fork=true also gives the new chat this conversation's history,
-so work based on what was learned here is not researched again. Runs only inside the app (ctx.state["sessions"]).
+A separate chat runs on its own (shown in the sidebar, the user can steer it). When its turn ends and
+none of its own subagents works any more, it reports the result here as one "[Session finished]" message. fork=true
+also gives the new chat this conversation's history, so work based on what was learned here is not researched again.
+Runs only inside the app (ctx.state["sessions"]).
 """
 
 from __future__ import annotations

@@ -56,6 +56,7 @@ class Sub:
     setup: list[str] = field(default_factory=list)  # what start() chose for it (model, mode, folder), for the result
     options: dict[str, Any] = field(default_factory=dict)  # the picked options, to rebuild it the same way
     workdir: str = ""  # its own working folder (cwd or worktree); empty: the parent's
+    telling: bool = False  # in the background: its result is not in the chat yet
     model: str = ""  # the first model of its chain when it started (subagents list/show, #1389); empty: not known
 
     def snapshot(self) -> dict[str, Any]:
@@ -418,7 +419,9 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
     sid = str(ctx.state.get("session_id") or "")
     to_sid = ctx.state.get("deliver_to")  # (chat, text): to the chat that started it, even if the main chat moved on
     deliver = (lambda t: to_sid(sid, t)) if callable(to_sid) and sid else ctx.state.get("deliver")
+    idle = ctx.state.get("procs_idle")  # a task that waited for it (or a chat kept open for it) hears it is over
     parent = ctx.state.get("agent")
+    sub.telling = sub.background
 
     def run() -> None:
         try:
@@ -436,9 +439,16 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
         lock, owner = state.get("desktop_lock"), state.get("lock_owner")
         if lock is not None and owner is not None and not getattr(parent, "busy", False):
             lock.release(owner)
-        if sub.background and sub.status != "stopped" and callable(deliver):
-            deliver((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
-                    f"{sub.result[:6000]}\n\n(To continue it: task id={sub.id} prompt=...)"))
+        if not sub.background:
+            return
+        try:
+            if sub.status != "stopped" and callable(deliver):
+                deliver((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
+                        f"{sub.result[:6000]}\n\n(To continue it: task id={sub.id} prompt=...)"))
+        finally:
+            sub.telling = False
+            if callable(idle):
+                idle()
 
     sub.thread = threading.Thread(target=run, daemon=True, name=f"alice-sub-{sub.id}")
     sub.thread.start()
