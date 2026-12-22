@@ -23,6 +23,11 @@ jobs:
   pointer:
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # A pull request runs the two ends; started by hand it runs all three.
+        scale: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[100, 125, 150]' || '[100, 150]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -34,7 +39,7 @@ jobs:
       - name: Point, write and draw on a real desktop
         env:
           PYTHONUTF8: "1"
-        run: python scripts/pointer_windows.py pointer
+        run: python scripts/pointer_windows.py pointer ${{ matrix.scale }}
       # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
       - name: Pictures in the log
         if: always()
@@ -42,6 +47,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pointer-windows
+          name: pointer-windows-${{ matrix.scale }}
           path: pointer/
           retention-days: 7
