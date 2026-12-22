@@ -137,9 +137,7 @@ console.log("OK");
 def test_the_list_at_the_composer_opens_where_the_room_is():
     """An empty chat's composer stands high: the list for / ran out of the window's top (#1642)."""
     ui_js = (STATIC / "ui.js").read_text(encoding="utf-8")
-    m = re.search(r"const BAR_FADE = .*?
-function besideComposer\(p, tall\)\s*\{.*?
-\}", ui_js, re.S)
+    m = re.search(r"const BAR_FADE = .*?\nfunction besideComposer\(p, tall\)\s*\{.*?\n\}", ui_js, re.S)
     assert m is not None
     script = """
 let composer, band = 0, full = 400;
