@@ -11,6 +11,7 @@ Every capture goes through alice.tools.imaging.screen_capture, so apps in [safet
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,6 +59,48 @@ class Region:
 
     def holds(self, x: float, y: float) -> bool:
         return self.left <= x < self.left + self.width and self.top <= y < self.top + self.height
+
+
+FOR = 90.0  # s a close-up can be pointed into
+AROUND = (420, 236)  # px at 1080p: what stands next to a thing must be in its close-up, or it can't be recognised
+
+
+def keep(ctx: Any, region: Region) -> None:
+    """The model has been shown this part: its next point may be one of this picture."""
+    ctx.state["close_up"] = (region, time.monotonic())
+
+
+def last(ctx: Any) -> Region:
+    from alice.tools.base import ToolError
+
+    part, at = ctx.state.get("close_up") or (None, 0.0)
+    if part is None or time.monotonic() - at > FOR:
+        raise ToolError("you have no close-up to point into: give the place in the newest whole picture of the screen, or call look first")
+    return part
+
+
+def show_point(ctx: Any, screen: Region, x: int, y: int) -> bool:
+    """Leave a live model a close-up of the place it points at, with the point in it. False: it isn't one, or no picture."""
+    from PIL import ImageDraw
+
+    shots = ctx.state.get("close_looks")
+    if not isinstance(shots, list):
+        return False
+    k = max(1.0, screen.height / 1080)
+    w, h = min(screen.width, round(AROUND[0] * k)), min(screen.height, round(AROUND[1] * k))
+    part = Region(min(max(screen.left, x - w // 2), screen.left + screen.width - w),
+                  min(max(screen.top, y - h // 2), screen.top + screen.height - h), w, h)
+    try:
+        img = enlarged(capture(part))
+    except Exception:  # noqa: BLE001 - no picture of this screen
+        return False
+    px, py = (x - part.left) * img.width / w, (y - part.top) * img.height / h
+    draw = ImageDraw.Draw(img)
+    for ink, r, wide in (((255, 255, 255), 17, 7), ((255, 0, 170), 15, 3)):
+        draw.ellipse((px - r, py - r, px + r, py + r), outline=ink, width=wide)
+    shots.append(jpeg(img))
+    keep(ctx, part)
+    return True
 
 
 def capture(region: Region) -> Any:
