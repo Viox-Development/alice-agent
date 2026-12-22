@@ -47,6 +47,11 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev,computer]" pynput
+      - name: Can an input leave the practice windows?
+        if: matrix.habit == 'good'
+        env:
+          PYTHONUTF8: "1"
+        run: python -u -m evals.screen --fence-check
       - name: Do the jobs
         env:
           PYTHONUTF8: "1"

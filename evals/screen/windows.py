@@ -395,10 +395,12 @@ def backdrop(d: dict[str, Any]) -> None:
     if sys.platform == "win32":
         import ctypes
 
+        from ctypes import wintypes
+
         u32 = ctypes.windll.user32
-        hwnd = u32.GetAncestor(root.winfo_id(), 2)
+        hwnd = wintypes.HWND(u32.GetAncestor(wintypes.HWND(root.winfo_id()), 2))
         u32.SetWindowLongW(hwnd, -20, u32.GetWindowLongW(hwnd, -20) | 0x08000000 | 0x80)  # never in front, not in Alt+Tab
-        u32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x13)  # over the taskbar; the practice windows open on top of it
+        root.attributes("-topmost", True)  # over the taskbar too; the practice windows open on top of it
     else:
         root.lower()
     listen(lambda what: None)

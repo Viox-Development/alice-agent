@@ -12,19 +12,21 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import threading
 import time
 from typing import Any, Callable, Iterator
 
 HABITS = ("good", "talker", "beside", "doubter")
 THINKS = 0.3  # s before it answers
+REFUSED = re.compile(r"^not |NOT DONE|nothing was sent|user_resumed", re.I)  # the step wasn't made: any model tries it once more
 Calls = list[tuple[str, dict[str, Any]]]
 
 
 class Line:
     """The connection, as ALICE's own session uses it: she sends, it answers."""
 
-    def __init__(self, answer: Callable[[], None]) -> None:
+    def __init__(self, answer: Callable[[str], None]) -> None:
         self.answer, self.closed = answer, False
         self.inbox: queue.Queue[dict[str, Any]] = queue.Queue()
 
@@ -34,7 +36,8 @@ class Line:
         m = json.loads(raw)
         rows = (m.get("toolResponse") or {}).get("functionResponses") or []
         if (m.get("clientContent") or {}).get("turnComplete") or any(r.get("scheduling") != "SILENT" for r in rows):
-            threading.Thread(target=self.answer, daemon=True).start()
+            said = " ".join(str((r.get("response") or {}).get("result") or "") for r in rows)
+            threading.Thread(target=self.answer, args=(said,), daemon=True).start()
 
     def recv(self, timeout: float | None = None) -> str:
         end = time.monotonic() + (60 if timeout is None else timeout)
@@ -79,6 +82,8 @@ class StandIn:
         self._calls: Callable[[list[dict[str, Any]]], Calls] = lambda steps: []
         self._n = 0
         self._one = threading.Lock()
+        self._last: Any = None
+        self._again = 0
         self.trouble = ""
 
     def begin(self, plan: Iterator[Any], calls: Callable[[list[dict[str, Any]]], Calls]) -> None:
@@ -88,12 +93,13 @@ class StandIn:
         self.line = Line(self._go)
         return self.line
 
-    def _go(self) -> None:
+    def _go(self, result: str = "") -> None:
         line = self.line
         time.sleep(THINKS)
         with self._one:
             try:
-                answer = next(self._answers)
+                self._again = self._again + 1 if isinstance(self._last, list) and REFUSED.search(result) else 0
+                self._last = answer = self._last if 0 < self._again <= 2 else next(self._answers)
                 if isinstance(answer, str):
                     msg: dict[str, Any] = {"serverContent": {"outputTranscription": {"text": answer}, "turnComplete": True}}
                 else:

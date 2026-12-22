@@ -142,6 +142,48 @@ def sheet(out: Path, rows: list[dict[str, Any]]) -> None:
     page.save(out / "sheet.jpg", quality=80)
 
 
+def fence_check(desk: Any) -> int:
+    """Windows: does the fence hold? A window that is not the run's lies on top, and ALICE's own hands try to press and to type
+    into it, and into a practice window beside it."""
+    from alice.tools import computer
+    from alice.tools.base import ToolError
+    from evals.screen.desk import Program, Screen
+
+    screen = desk.open([("window", "text", {"title": "Ours"})])
+    other = Screen()
+    stranger = Program(other, 0, "text", {"title": "Theirs"})
+    stranger.up.wait(20)
+    desk.fence.pids.discard(stranger.p.pid)
+    time.sleep(1)
+    pg = computer._pyautogui()
+
+    def refused(fn: Any, *a: Any) -> bool:
+        try:
+            fn(*a)
+        except ToolError:
+            return True
+        return False
+    x, y = other.place(("text", 0.5, 0.5))
+    pg.moveTo(x, y)
+    got = {"a click on theirs is refused": refused(pg.click, x, y), "so is a press": refused(pg.mouseDown), "and the wheel": refused(pg.scroll, -120),
+           "text with theirs in front is refused": refused(computer.type_text, "abc"), "and keys": refused(computer.press_keys, "a"),
+           "and a game's keys": refused(computer.press_keys_game, "a")}
+    time.sleep(0.5)
+    got["nothing reached theirs"] = other.state.get("text") == "" and not any(e["ev"] in ("hit", "miss", "key") for e in other.events)
+    stranger.close()
+    time.sleep(0.5)
+    x, y = screen.place(("text", 0.5, 0.5))
+    got["a click on ours goes through"] = not refused(pg.click, x, y)
+    time.sleep(0.3)
+    got["and text"] = not refused(computer.type_text, "abc")
+    got["the Windows key is refused"] = refused(computer.press_keys, "win+r")
+    time.sleep(0.5)
+    got["ours has it"] = "abc" in str(screen.state.get("text"))
+    for what, ok in got.items():
+        print(f"{'ok  ' if ok else 'FAIL'} {what}")
+    return 0 if all(got.values()) else 1
+
+
 def commit() -> str:
     r = subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=Path(__file__).parent)
     return r.stdout.strip()
@@ -164,7 +206,7 @@ def go(args: argparse.Namespace) -> int:
     if not todo:
         print("no such job; --list shows them")
         return 2
-    if real and not args.yes:
+    if real and not args.yes and not args.fence_check:
         print(WARNING.format(n=len(todo), minutes=max(1, round(len(todo) * 0.7))))
         if input("Başlasın mı? (e/h) ").strip().lower() not in ("e", "evet", "y", "yes"):
             return 0
@@ -183,8 +225,14 @@ def go(args: argparse.Namespace) -> int:
     result: dict[str, Any] = {"meta": {"started": f"{datetime.now():%Y-%m-%d %H:%M}", "habit": "" if real else args.habit, "model": "", "version": __version__, "commit": commit(),
                                        "platform": platform.platform(terse=True), "screen": f"{area[2]} x {area[3]}", "seed": ", ".join(map(str, args.seed)), "stopped": ""}, "runs": []}
     try:
+        if sys.platform == "win32" and not args.no_cover and not desk.covered():
+            print("The backdrop does not cover the whole desktop, so your own windows could be in the pictures: nothing was started.\n"
+                  "Close what stays on top of everything (an overlay, a widget, ALICE's own bar), then try again.")
+            return 2
         alice = Alice(desk, "" if real else args.habit, cfg, home)
         desk.fence.put_up()
+        if args.fence_check:
+            return fence_check(desk)
         global_kill_switch.start_global_listener()
         global_kill_switch.register_callback(enough.set)
         for i, (job, seed, n) in enumerate(todo, 1):
@@ -244,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path)
     ap.add_argument("--against", type=Path, help="a run to compare with, instead of the last one of its kind; then a job that got lost is an error")
     ap.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
+    ap.add_argument("--fence-check", action="store_true", help="only try whether an input can leave the practice windows (Windows)")
     ap.add_argument("--no-cover", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args(argv)

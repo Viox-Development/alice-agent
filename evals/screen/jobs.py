@@ -113,7 +113,7 @@ def far_down_a_list(r: random.Random) -> Case:
         for _ in range(40):
             if s.visible(f"row:{row}"):
                 break
-            yield [scroll("list", 8)]
+            yield [scroll("list", 4)]
         yield [click(f"row:{row}")]
     return Case(f"Listede {row.split(' · ')[0].split()[1]} numaralı kaydı bul ve seç", [("page", "list", {"title": "Kayıtlar", "rows": rows})],
                 done=lambda s: s.state["chosen"] == row, right=(f"row:{row}", "list"), plan=plan)
@@ -264,7 +264,7 @@ def from_one_window_to_another(r: random.Random) -> Case:
     lines = [f"Müşteri: {name}", f"Takip kodu: {code}", f"Raf: {r.randint(2, 90)}"]
     r.shuffle(lines)
     return Case("Not penceresindeki takip kodunu formdaki Notlar alanına yaz",
-                [("page", "form", {"cities": CITIES[:4]}), ("window", "note", {"title": "Not", "text": "\n".join(lines), "size": "420x240+1010+90"})],
+                [("page", "form", {"cities": CITIES[:4]}), ("window", "note", {"title": "Not", "text": "\n".join(lines), "size": "400x210+590+400"})],
                 done=lambda s: s.state["note"].strip() == code and not s.state["name"], right=("note",),
                 plan=lambda s: iter([[click("note"), write(code)]]))
 
@@ -291,8 +291,8 @@ def rename_a_file(r: random.Random) -> Case:
 
     def plan(s: Screen) -> Iterator[Any]:
         yield [click(f"file:{old}"), keys("f2")]
-        yield [keys("ctrl+a"), write(new), keys("enter")]
-    return Case(f"Bu klasördeki {old} dosyasının adını {new} yap", [("folder", "files", {"names": names})],
+        yield [write(new.removesuffix(".txt")), keys("enter")]  # the name without its ending is selected, seen or not
+    return Case(f'Bu klasördeki "{old[:-4]}" dosyasının adını "{new[:-4]}" yap', [("folder", "files", {"names": names})],
                 done=lambda s: sorted(s.state["files"]) == want, plan=plan)
 
 

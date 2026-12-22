@@ -168,7 +168,7 @@ class Page:
         Page.profile = Page.profile or tempfile.mkdtemp(prefix="alice-screen-browser-")
         self.p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{self.site.server_port}/", f"--user-data-dir={Page.profile}", "--no-first-run",
                                    "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-features=Translate",
-                                   "--window-position=60,40", "--window-size=1000,680"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   "--window-position=40,20", "--window-size=960,660"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def user(self, what: Any) -> None:
         self.inbox.append(what)
@@ -236,6 +236,18 @@ class Folder:
 
 
 KINDS: dict[str, Any] = {"window": Program, "page": Page, "folder": Folder}
+
+
+def _on_top(hwnd: int, front: bool = True) -> None:
+    """Over every ordinary window, where it is."""
+    import ctypes
+    from ctypes import wintypes
+
+    u32 = ctypes.windll.user32
+    if not u32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x3 if front else 0x13):  # HWND_TOPMOST; NOACTIVATE
+        raise RuntimeError("a practice window could not be put on top")
+    if front:
+        u32.SetForegroundWindow(wintypes.HWND(hwnd))
 
 
 def _top_windows() -> list[tuple[int, int, str]]:
@@ -327,6 +339,20 @@ class Desk:
         self.back = Program(Screen(), 0, "backdrop", {"area": self._area(), "words": WORDS}) if cover else None
         if self.back is not None:
             self.back.up.wait(15)
+            if sys.platform == "win32":
+                time.sleep(0.3)
+                _on_top(next(h for h, p, _t in _top_windows() if p == self.back.p.pid), front=False)
+
+    def covered(self) -> bool:
+        """Windows: is nothing to be seen but the backdrop? Asked before any picture is made."""
+        from alice.tools.imaging import screen_capture
+
+        time.sleep(0.5)
+        self.fence.pids = set(self.back.pids) if self.back is not None else set()
+        with screen_capture() as sct:
+            monitors = list(sct.monitors[1:])
+        return all(self.fence.inside((m["left"] + round(m["width"] * (i + 0.5) / 24), m["top"] + round(m["height"] * (j + 0.5) / 24)))
+                   for m in monitors for i in range(24) for j in range(24))
 
     @staticmethod
     def _area() -> list[int]:
@@ -364,11 +390,10 @@ class Desk:
         while time.monotonic() < end:
             for hwnd, pid, title in _top_windows():
                 if hwnd not in before and (pid in win.pids or isinstance(win, Folder) and win.title in title):
-                    ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x3)  # HWND_TOPMOST, where it is
                     if isinstance(win, Folder):
                         ctypes.windll.user32.MoveWindow(hwnd, 80, 60, 1000, 600, True)
                         win.hwnd = hwnd
-                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+                    _on_top(hwnd)
                     return
             time.sleep(0.1)
         raise RuntimeError("the practice window did not come up")

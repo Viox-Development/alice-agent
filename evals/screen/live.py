@@ -70,6 +70,11 @@ class Nobody:
 
 class Alice:
     def __init__(self, desk: Desk, habit: str, cfg: Any, home: Path) -> None:
+        if sys.platform == "win32":
+            # On a thread of its own beside others the first load of it took the whole process down twice in five runs (#1743)
+            from pywinauto import Desktop as Uia
+
+            Uia(backend="uia").windows()
         from alice.app.server import AppState
         from alice.voice import live_models, one_model
 
@@ -112,15 +117,16 @@ class Alice:
 
     def _answer(self) -> None:
         """The user says yes to what ALICE asks before a step, and leaves a choice to her."""
+        seen: set[str] = set()
         while not self._over:
-            for q in list(self.chat.ui.pending.values()):
+            for q in [q for q in list(self.chat.ui.pending.values()) if q["id"] not in seen]:
+                seen.add(q["id"])
                 self.asked.append(str(q.get("name") or q.get("question") or "?"))
                 time.sleep(0.5)
                 if q.get("type") == "ask_choice":
                     self.chat.ui.answer_choice(q["id"], "Sen seç")
                 else:
                     self.chat.ui.answer(q["id"], "y")
-                time.sleep(0.3)
             time.sleep(0.05)
 
     # ------------------------------------------------------------------ one job
