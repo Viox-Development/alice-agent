@@ -17,18 +17,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[dev]"
       - run: |
-          SHOTS_LANG=tr SHOTS_USER=ada LOGNAME=ada USER=ada python scripts/ui_shots_server.py > url.txt 2> server.log &
-          python -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1 &
-          for i in $(seq 1 60); do [ -s url.txt ] && break; sleep 1; done
+          python3 -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1 &
           mkdir -p /tmp/t && cd /tmp/t && npm init -y > /dev/null && npm i --no-audit --no-fund playwright-core@1.50
           cp "$GITHUB_WORKSPACE/design/look/shots.mjs" /tmp/t/
-          node shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" http://127.0.0.1:8123 "$GITHUB_WORKSPACE/look-shots"
+          node shots.mjs "http://127.0.0.1/?t=x" http://127.0.0.1:8123 "$GITHUB_WORKSPACE/look-shots"
       - if: always()
-        run: python scripts/ui_shots_log.py look-shots
+        run: python3 scripts/ui_shots_log.py look-shots

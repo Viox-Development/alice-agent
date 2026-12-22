@@ -10,7 +10,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 const snap = (page, name) => page.screenshot({ path: join(out, name + ".jpg"), type: "jpeg", quality: 88 });
 const DESK = { viewport: { width: 1440, height: 900 } }, PHONE = { viewport: { width: 390, height: 844 } };
 
-for (const mode of ["light", "dark"]) for (const v of ["main", "focus", "prism", "p-chat", "p-focus", "p-prism", "p-rooms"]) {
+for (const mode of ["light", "dark"]) for (const v of ["main", "focus", "prism-a", "prism-b", "prism-c", "p-chat", "p-focus", "p-prism-a", "p-prism-b", "p-prism-c", "p-rooms"]) {
   const ph = v.startsWith("p-");
   const ctx = await browser.newContext({ ...(ph ? PHONE : DESK), deviceScaleFactor: ph ? 2 : 1.5 });
   const page = await ctx.newPage();
@@ -59,6 +59,7 @@ async function feed(page) {
 const theme = (page, t) => page.evaluate((x) => { try { localStorage.setItem("alice-theme", x); } catch (e) { /* none */ } document.documentElement.dataset.theme = x; document.documentElement.dataset.mode = x; }, t);
 const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(`${name}: ${e.message.split("\n")[0]}`); } };
 
+if (process.env.LOOK_OLD === "1") {
 { // today's desktop
   const ctx = await browser.newContext({ ...DESK, deviceScaleFactor: 1.5, reducedMotion: "reduce", bypassCSP: true });
   const page = await ctx.newPage();
@@ -87,6 +88,7 @@ const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(`
     await step("old rooms " + mode, async () => { await page.evaluate(() => { show("chat"); dmDrawChannels(); dmDrawer(true); }); await page.waitForTimeout(900); await snap(page, `old-p-rooms-${mode}`); await page.evaluate(() => dmDrawer(false)); await page.waitForTimeout(400); });
   }
   await ctx.close();
+}
 }
 await browser.close();
 writeFileSync(join(out, "notes.txt"), ["errors:", ...errors, "overflow:", ...log].join("\n"));
