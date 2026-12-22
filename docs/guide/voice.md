@@ -85,6 +85,8 @@ whether a microphone was found and which speech recognition is ready, and has a 
   goes on where it stopped. A step on the screen that is running waits too. "Dur" and the like end the answer, the step
   and the conversation; in live conversation the local Whisper also listens for such a short word, so it doesn't depend
   on the service. `barge_in = false` turns this off; on Discord and in a game only "Alice" cuts in.
+- While the ALICE Live bar's microphone is on, or a phone call is open, "Hey Alice" hears nothing: the words are for the one
+  you opened. A stop said to any of the three stops all of them ([ALICE Live](live.md)).
 - With speakers, ALICE doesn't take its own voice for yours: it compares what the microphone hears with what it plays.
   It needs about a second of its own voice after a start to learn how your speakers sound in the room; until then the
   ChatGPT voice can only be cut off with an enrolled voiceprint. If the speakers are much louder at the microphone than
