@@ -567,6 +567,7 @@ def test_a_full_server_says_so_and_ends_nobody_who_is_there(tmp_path):
 def test_hers_ends_when_nobody_is_there_and_starts_again(site, ada):
     ada.get("/api/sessions")
     app = site.web.apps._apps[ada.session.account]
+    assert until(lambda: not app.uses)  # the answer is here a moment before its request is over there
     site.web.apps.look()
     assert app.proc.poll() is None
     app.last -= 901

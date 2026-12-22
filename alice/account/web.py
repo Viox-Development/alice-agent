@@ -327,9 +327,9 @@ class Web:
         except store.AccountError as e:
             raise _Refuse(400, "refused", str(e)) from None
         except Exception as e:
-            if not hasattr(e, "status"):
+            if not (status := getattr(e, "status", 0)):
                 raise
-            raise _Refuse(e.status, getattr(e, "code", ""), str(e)) from None
+            raise _Refuse(status, getattr(e, "code", ""), str(e)) from None  # what the account page would have been told
         links.tell(link, proof)
         if before is not None:
             self.end(before.account, before.id)

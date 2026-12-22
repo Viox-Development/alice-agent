@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -61,7 +62,7 @@ def demo_command(account: str, root: Path, path: Path, token: str, lang: str) ->
     return [sys.executable, str(ROOT / "scripts" / "ui_shots_server.py")], env
 
 
-def account_server(port: int, launch: webapps.Launch) -> tuple[api.AccountAPI, object]:
+def account_server(port: int, launch: webapps.Launch) -> tuple[web.Web, Any]:
     root = STATE / "server"
     accounts = store.AccountStore(root / "server" / "accounts.sqlite3", os.urandom(32))
     mail = settings.Mail("mail.invalid", 465, "", "", "alice@example.com")
@@ -71,38 +72,39 @@ def account_server(port: int, launch: webapps.Launch) -> tuple[api.AccountAPI, o
     httpd = api.make_server(server, port=port)
     port = httpd.server_address[1]
     # Two names for this machine stand for the two addresses: the app at 127.0.0.1, the account page at localhost.
-    server.settings = settings.Settings(max_accounts=0, mail=mail, web=settings.Web(f"http://127.0.0.1:{port}"))
+    own = settings.Web(f"http://127.0.0.1:{port}")
+    server.settings = settings.Settings(max_accounts=0, mail=mail, web=own)
     server.links = link.Links(server, server.settings, mail=mailer.Mailer(mail, smtp=Mail(STATE / "code.txt")))
     server.app_root = root
-    server.web = web.Web(server, server.settings.web, root, f"http://localhost:{port}",
-                         webapps.WebApps(root, launch=launch))
-    server.web.cloud = lambda browser, live: None  # no cloud cores here: the page shows none, as the demo's desktop
-    server.web.apps.begin()
+    server.web = site = web.Web(server, own, root, f"http://localhost:{port}", webapps.WebApps(root, launch=launch))
+    site.cloud = lambda browser, live: None  # no cloud cores here: the page shows none, as the demo's desktop
+    site.apps.begin()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    return server, httpd
+    return site, httpd
 
 
-def signed_in(server: api.AccountAPI) -> dict[str, str]:
+def signed_in(site: web.Web) -> dict[str, str]:
     """An account for ADDRESS, and a browser signed in to it."""
+    server = site.api
     who = store.Identity("email", server.store.subject("email", mailer.same(ADDRESS)), mailer.hint(ADDRESS))
     account, _tokens = server.make_account(None, "", "web", "127.0.0.1", identities=[who])
-    _browser, secret = server.web.browsers.sign_in(account, "email", "Demo", True, LANG, "127.0.0.1", who)
-    return {"name": server.web.cookie, "value": secret}
+    _browser, secret = site.browsers.sign_in(account, "email", "Demo", True, LANG, "127.0.0.1", who)
+    return {"name": site.cookie, "value": secret}
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.partition("\n\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").partition("\n\n")[0])
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--real", action="store_true", help="the ALICE a server runs, without the demo and its model")
     options = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
-    server, httpd = account_server(options.port, webapps.web_app_command if options.real else demo_command)
+    site, httpd = account_server(options.port, webapps.web_app_command if options.real else demo_command)
     desktop = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "ui_shots_server.py")], stdout=subprocess.PIPE,
                                text=True, env={**os.environ, **SHOTS, "SHOTS_HOME": str(STATE / "desktop"),
                                                "SHOTS_WORK": str(STATE / "desktop-work")})
     try:
-        cookie = signed_in(server)
-        print(json.dumps({"url": server.settings.web.origin + "/", "cookie": cookie,
+        cookie = signed_in(site)
+        print(json.dumps({"url": site.conf.origin + "/", "cookie": cookie,
                           "desktop_url": (desktop.stdout.readline() if desktop.stdout else "").strip(),
                           "sign_in": {"address": ADDRESS, "codes": str(STATE / "code.txt")}, "state": str(STATE)}), flush=True)
         threading.Event().wait()
@@ -110,9 +112,9 @@ def main() -> None:
         pass
     finally:
         httpd.shutdown()
-        server.web.apps.stop()
+        site.apps.stop()
         desktop.terminate()
-        server.store.close()
+        site.api.store.close()
 
 
 if __name__ == "__main__":

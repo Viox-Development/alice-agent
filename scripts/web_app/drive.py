@@ -33,7 +33,7 @@ class Browser:
         self.token, self.bad = "", []
 
     def open(self, method: str, url: str, body: bytes | None = None, site: str = "same-origin", dest: str = "empty",
-             agent: str = UA, **headers: str) -> http.client.HTTPResponse:
+             agent: str = UA, **headers: Any) -> http.client.HTTPResponse:
         u = urllib.parse.urlsplit(urllib.parse.urljoin(self.url.geturl(), url))
         conn = http.client.HTTPConnection(u.hostname or "", u.port or 80, timeout=20)
         jar = self.jar.setdefault(u.hostname or "", {})
@@ -49,7 +49,7 @@ class Browser:
         return answer
 
     def api(self, path: str, data: Any = None) -> tuple[int, Any]:
-        headers = {"X_Alice_Token": self.token}
+        headers: dict[str, Any] = {"X_Alice_Token": self.token}
         r = self.open("GET", path, **headers) if data is None else \
             self.open("POST", path, json.dumps(data).encode(), Content_Type="application/json", **headers)
         raw = r.read()
