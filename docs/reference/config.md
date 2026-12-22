@@ -97,9 +97,6 @@ parallel_commands = true
 # runs out or it fails, it falls back to DuckDuckGo/Bing.
 search_grounding = true
 grounding_model = "gemini-flash-latest"
-# In a live conversation you wait for the answer, so there a lighter model looks it up on Google while DuckDuckGo and Bing are
-# asked too; after 4 s without Google's summary their results do. "" = grounding_model there as well.
-grounding_quick_model = "gemini-flash-lite-latest"
 # When the conversation passes this many tokens, the old part is summarised. "auto": 60% of the context window of the
 # model in use (a 1M window on GLM 5.3 and Gemini, the provider's max_input_tokens on narrow free tiers like Groq).
 compact_at_tokens = "auto"
@@ -379,10 +376,6 @@ Feature: [Reflex (System One)](../FEATURES.md#reflex-system-one)
 [drive]
 # false: ALICE refuses to use the mouse and keyboard and shows the steps instead (Guide).
 allow_drive_mode = true
-# Windows: ALICE clicks, types and drags with a mouse and a keyboard of her own, so yours stay free while she works. Where
-# an app doesn't take that, she uses yours for that one step. false: always yours. Off by default: some menus
-# and copying by dragging don't work with hers yet (#1747).
-own_pointer = false
 # How deliberately ALICE drives: "deliberate" (longer click preview, slower typing), "balanced" or "fast".
 speed = "balanced"
 # Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over.

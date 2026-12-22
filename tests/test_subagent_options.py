@@ -102,7 +102,7 @@ def test_model_auto_role_and_reference(workdir):
 
 def test_model_with_nothing_to_offer_is_refused(workdir, monkeypatch):
     agent, _ = _parent(workdir)
-    monkeypatch.setattr(type(agent.router), "_role_chain", lambda self, role: [])
+    monkeypatch.setattr(picker, "chain_for", lambda *a, **k: [])
     with pytest.raises(ToolError, match="no model available"):
         _start(agent, model="auto")
 

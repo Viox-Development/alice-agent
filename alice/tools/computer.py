@@ -82,18 +82,11 @@ def _pyautogui():
     corners = _desktop_corners()
     if corners:
         pyautogui.FAILSAFE_POINTS = corners
-    from alice.modes import own
-
-    return own.wrap(pyautogui)  # ALICE's own mouse while she sends with it (Windows, #1747)
+    return pyautogui
 
 
 def mouse_position() -> tuple[int, int] | None:
-    """Where the pointer is on the screen (physical pixels, as the screenshots); None when it can't be read. ALICE's own while
-    she sends with that."""
-    from alice.modes import own
-
-    if (hand := own.current()) is not None and hand.at is not None:
-        return hand.at
+    """Where the pointer is on the screen (physical pixels, as the screenshots); None when it can't be read."""
     try:
         if sys.platform == "win32":
             import ctypes
@@ -281,10 +274,6 @@ def send_unicode(text: str, pace: float = 0.01) -> bool:
     lost the '*'. Returns False outside Windows (the caller types another way). `pace`: seconds after each character."""
     if sys.platform != "win32":
         return False
-    from alice.modes import own
-
-    if own.typed(text, 0.0, lambda: send_unicode(text, pace)):
-        return True
     import ctypes
     import ctypes.wintypes as wintypes
 
@@ -313,10 +302,6 @@ def send_unicode(text: str, pace: float = 0.01) -> bool:
 
 def type_text(text: str, interval: float = 0.01) -> None:
     """interval: seconds between typed characters (the Drive speed, #1375)."""
-    from alice.modes import own
-
-    if own.typed(text, 0.0, lambda: type_text(text, interval)):
-        return
     pg = _pyautogui()
     short = "\n" not in text and len(text) <= PASTE_OVER
     if short and not text.isascii() and send_unicode(text):
@@ -377,23 +362,7 @@ KEY_NAMES = {"control": "ctrl", "windows": "win", "return": "enter", "esc": "esc
                 {"cmd": "ctrl", "command": "ctrl", "meta": "win", "super": "win", "option": "alt"})}
 
 
-def _by_her_own_hand(names: list[str], seconds: float | None, rest: Any, other: Callable[[], Any]) -> bool:
-    """The keys by ALICE's own keyboard, where she sends with that (alice/modes/own/). False: the caller presses them."""
-    from alice.modes import own
-
-    if own.current() is None:
-        return False
-    from pyautogui import _pyautogui_win as pw
-
-    vks = [pw.keyboardMapping.get(n) for n in names]
-    if not names or not all(vks):
-        return False  # the caller says which name is wrong
-    return own.pressed(names, vks, seconds, rest, other)
-
-
 def press_keys(keys: str) -> None:
-    if _by_her_own_hand(split_keys(keys, KEY_NAMES), None, None, lambda: press_keys(keys)):
-        return
     pg = _pyautogui()
     parts = split_keys(keys, KEY_NAMES)
     if not parts:
@@ -468,10 +437,6 @@ def _scan_codes(names: list[str]) -> tuple[list[int], Callable[[int, bool], None
 def key_down(name: str) -> Callable[[], None]:
     """Press one key and keep it down; what comes back lifts it, once. The kill switch and the user's own hand lift it
     without that (alice/tools/held.py)."""
-    from alice.modes import own
-
-    if (hand := own.current()) is not None and name in hand.HOLDS:
-        return hand.hold(name)
     if not SCANCODES:
         pg = _pyautogui()
         held_tracker.track_key_down(name)
@@ -513,8 +478,6 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
     events pyautogui sends; scan codes reach them like a real keyboard. seconds: hold that long (None = a tap).
     rest: the wait while they are down; what it raises lifts them.
     Elsewhere: pyautogui (press_keys / hold_keys)."""
-    if _by_her_own_hand(split_keys(keys, KEY_NAMES), seconds, None if rest is _hold else rest, lambda: press_keys_game(keys, seconds, rest)):
-        return
     if not SCANCODES:
         if seconds is None:
             press_keys(keys)
@@ -555,8 +518,6 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
 def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -> None:
     """Hold keys such as 'shift+w' down together, then release them in reverse order: running, walking in games.
     The kill switch (double Esc) or Stop releases them at once and cuts the wait short (#1378)."""
-    if _by_her_own_hand(split_keys(keys, KEY_NAMES), seconds, None if rest is _hold else rest, lambda: hold_keys(keys, seconds, rest)):
-        return
     pg = _pyautogui()
     alias = {"control": "ctrl", "win": "win", "windows": "win", "return": "enter", "esc": "escape"}
     parts = split_keys(keys, alias)

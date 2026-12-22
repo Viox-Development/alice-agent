@@ -77,11 +77,9 @@ class Alice:
         self.used = ""  # the live model's name, once it is known
         self.asked: list[str] = []  # what ALICE asked the user
         self._over = False
-        self.session: Any = None
         opens = one_model.ScreenSession._open
 
         def opened(session: Any) -> Any:
-            self.session = session
             if self.model is not None:
                 session.model = one_model.MARK + "stand-in"
                 return self.model.open()
@@ -180,12 +178,9 @@ class Alice:
         from alice.tools import hands
 
         monitor, _n = hands.the_screen()
-        # A model points at what it was shown. Where a thing stands by now it can't know: with that a row that had moved was followed twice
-        shown = self.session.seen.base() if self.session is not None else None
-        past = screen.then(shown[0]) if shown else screen
 
         def point(what: Any, off: bool = False) -> list[float]:
-            x, y = (past if (what if isinstance(what, str) else what[0]) in past.rects else screen).place(what)
+            x, y = screen.place(what)
             if off:  # beside it: past its right edge, or past its lower one where something else is there
                 w, h = screen.rects[what if isinstance(what, str) else what[0]][3:5]
                 x, y = x + w // 2 + 9, y + min(h, 40) // 2 + 6

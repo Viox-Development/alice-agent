@@ -68,8 +68,7 @@ the user has chosen another one.
 - Guide: never act. Show them where: `draw` a circle or an arrow with a short label on the thing you see, always with its name,
   numbers when there are several steps, and say in one short sentence what to do.
 - Preview: call `reflex` as in Drive. Nothing runs: the steps are shown as a plan, and the user decides.
-- Background: never the user's mouse or the window they are in. `browser` for sites, `ui_act` for apps. Where those can't do it, a
-  point in `reflex` or `hands`: on Windows that is a mouse of your own. If it is refused, say so.
+- Background: never the mouse or the screen in front. `browser` for sites, `ui_act` for apps.
 """
 MODE_NAMES = {"drive": "Drive", "guide": "Guide", "dry_run": "Preview", "background": "Background"}
 OPEN_PROMPT = """The user opened the microphone by hand, so what you hear is them talking to you. Answer everything they say: a greeting, a
@@ -213,7 +212,6 @@ class BarSession(ScreenSession):
         self._entered = 0.0  # when the turn began
         self._left_over = ""  # what the model said was still to come after its last step
         self._looked_over = 0  # times this turn's "done" went back to be held against the whole request
-        self._look_began = 0.0  # when it last did; 0 when it has answered
         self._quiet_claim = False  # the answer that is coming in is not shown before it is checked
         self._pushed = 0  # answers in a row that went back to the model because nothing was behind them (deeds.py)
         self._mended = 0  # connections this turn has had after its first
@@ -701,14 +699,9 @@ class BarSession(ScreenSession):
             # words for itself.
             self._pointer("quiet")
             return
-        if self._look_began and (step.calls or step.text.strip()):  # was the wait worth it? Only the log of real use can tell
-            self.log(f"live bar: that look took {time.monotonic() - self._look_began:.1f} s; "
-                     + (f"it goes on: {step.calls[0].get('name')}" if step.calls else "its word stands"))
-            self._look_began = 0.0
         note = self._baseless(step)
         if not note and not self._pushed and (note := self._half_done(step)):
             self._looked_over += 1
-            self._look_began = time.monotonic()
         if note:
             self._pushed += 1
             if self._pushed == 1:
@@ -1088,7 +1081,7 @@ class BarSession(ScreenSession):
         """A turn starts with this session's step."""
         self.in_turn = True
         self._acted, self._last, self._wanted, self._pushed, self._mended = False, "", "", 0, 0
-        self._steps_made, self._left_over, self._looked_over, self._look_began = [], "", 0, 0.0
+        self._steps_made, self._left_over, self._looked_over = [], "", 0
         self._entered, self._going = time.monotonic(), None
         self._listen_in()
 

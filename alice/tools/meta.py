@@ -163,7 +163,7 @@ class Task(Tool):
         "model": {"type": "string", "description": "New subagent's model. Prefer small, medium or large: a model of "
                                                    "your own family, small for mechanical work (search, rename, "
                                                    "format), medium for ordinary code and writing, large for hard "
-                                                   "design, debugging or review. auto (the main order, any "
+                                                   "design, debugging or review. auto (best for the job in any "
                                                    "family) or provider:model only when another family is clearly "
                                                    "better (e.g. vision) or the user asked. Also a role (brain, fast). "
                                                    "Empty: your model."},
@@ -437,10 +437,10 @@ class Reflex(Tool):
                 return ToolResult(res_i.report() + "\n" + verdict, card=plan_i.card())
             return ToolResult(res_i.report() + ("\n" + verdict if verdict else ""), is_error=res_i.status == "error")
         # Anything past the fast path acts on the screen through the loop: never in Guide mode (#1366).
+        guard(ctx, "reflex", "run")
         if target == "desktop" and not inputs and not as_bool(dry_run, "dry_run") \
                 and pointed.direct(goal, at, text, keys, press_first, sees):
             return pointed.run(ctx, goal, at, text, keys, press_first, hold_seconds, title or "", expect=str(expect or ""), place=str(picture or "screen"))
-        guard(ctx, "reflex", "run")
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
         if as_bool(dry_run, "dry_run") or preview.active(ctx):

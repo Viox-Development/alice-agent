@@ -175,8 +175,7 @@ def test_long_speech_with_pauses_arrives_whole(app, monkeypatch, no_stt, gemini)
         while st.live_voice.ear._q.qsize() > 300:
             time.sleep(0.01)
         assert st.live_voice.mic(got["id"], said[i:i + 4096])["ok"]
-    # not "nothing waits any more": the last piece is in neither place while it is on its way from one to the other
-    until(lambda: len(sound_of(ws)) >= len(said), 20)
+    until(lambda: st.live_voice.ear._q.empty() and not st.live_voice.ear._wait, 20)
     assert sound_of(ws) == said
     st.live_voice.end(got["id"])
 

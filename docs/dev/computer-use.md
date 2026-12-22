@@ -76,33 +76,16 @@ again before any input call.
 | Drive | the takeover guard and the kill switch must be there |
 | Guide | everything that writes, runs, sends or touches the screen is refused with `guide_mode_refusal` |
 | Preview (`dry_run`) | the same tools record each step in a `PreviewPlan` right before the input call instead of making it (`dry_run.py`) |
-| Background | only actions that need no focus, pointer or keyboard of the user's; anything else is `background_mode_refusal`. On Windows `hands`, `sketch` and a click on a point use ALICE's own mouse |
+| Background | only actions that need no focus, pointer or keyboard; anything else is `background_mode_refusal` |
 
 ### Drive
 
 `alice/modes/drive.py` watches the physical mouse and keyboard while ALICE works and for up to 15 seconds between two
 inputs. A move past `[drive] takeover_tolerance` pixels, a click or a key stops her like a double Esc: everything held is
-let go. While she uses a mouse of her own, only a click or a key in the window she works in counts. Her own events don't count, and neither does the user answering her question. What the user says is heard before
+let go. Her own events don't count, and neither does the user answering her question. What the user says is heard before
 the next input (`alice/modes/interject.py`).
 
 Before a step that can't be undone, `alice/safety/` shows the confirmation pill. `killswitch.py` is the double Esc.
-
-### Her own mouse and keyboard
-
-On Windows `drive.driving(ctx)` picks a hand of ALICE's own (`alice/modes/own/`, `[drive] own_pointer`, off by default), and
-`alice/tools/computer.py` sends through it. Windows has one pointer and one keyboard focus for a desktop, and `SendInput`
-drives those, so the hand gives each input to the window it is meant for:
-
-| Way | For |
-|---|---|
-| window messages, the button or modifier held in that window's own thread only | Chrome, Edge, Electron, classic windows |
-| a finger of her own (`InjectSyntheticPointerInput`) | WinUI and Store apps, such as Paint and Settings of Windows 11, and WPF |
-| UI Automation | buttons, scrolling and fields the other two don't reach |
-
-The window is kept from coming to the front, and one that does goes back. A way that shows nothing on the screen twice is
-followed by the next. `NotOwn` is raised for what can't be hers: drag and drop between two things (Windows carries it with
-its one pointer), dragging in WPF and Tk, a full-screen game, side buttons, keys held through other steps, the Windows key.
-Drive then uses the real mouse for that stroke and gives it back; Background refuses with the reason. All the checks lie in front of both.
 
 ### Guide
 

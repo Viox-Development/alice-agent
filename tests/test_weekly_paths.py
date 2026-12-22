@@ -37,6 +37,24 @@ def outage(minutes, title=watchdogs.OUTAGE):
     return SimpleNamespace(title=title, body=f"{minutes} min")
 
 
+class FakeMem:
+    def __init__(self, summaries=(), followups=(), broken=False):
+        self._sums = list(summaries)
+        self._fups = list(followups)
+        self.broken = broken
+        self.asked: list = []
+
+    def summaries(self, n, within_days):
+        self.asked.append((n, within_days))
+        if self.broken:
+            raise RuntimeError("db locked")
+        return [SimpleNamespace(text=t) for t in self._sums]
+
+    def followups(self, include_done):
+        assert include_done is True
+        return list(self._fups)
+
+
 def fup(text, done=True, kind="remind", due=SUNDAY_EVENING - 3600):
     return SimpleNamespace(text=text, done=done, kind=kind, due=due)
 
@@ -133,6 +151,40 @@ def test_gather_modes_need_half_an_hour():
     assert data == {"game/flight mode": "1.0 h"}
 
 
+def test_gather_memory_summaries_and_completed_reminders():
+    long = "x" * 200
+    mem = FakeMem(
+        summaries=[long] + [f"s{i}" for i in range(13)],
+        followups=[
+            fup("su iç"),
+            fup("açık", done=False),
+            fup("not", kind="note"),
+            fup("eski", due=SUNDAY_EVENING - 8 * 86400),
+            fup("tarihsiz", due=None),
+        ]
+        + [fup(f"r{i}") for i in range(6)],
+    )
+    data = weekly.gather(None, mem, now=SUNDAY_EVENING, flights=[])
+    assert mem.asked == [(30, 7)]
+    convs = data["conversations"].split(" | ")
+    assert len(convs) == 12 and convs[0] == "x" * 160 and convs[-1] == "s10"
+    assert data["completed reminders"] == "su iç; r0; r1; r2; r3; r4"
+
+
+def test_gather_without_memory_content_adds_nothing():
+    assert weekly.gather(None, FakeMem(), now=SUNDAY_EVENING, flights=[]) == {}
+
+
+def test_gather_survives_a_broken_memory():
+    data = weekly.gather(
+        None,
+        FakeMem(broken=True),
+        now=SUNDAY_EVENING,
+        flights=[{"aircraft": "A", "start_wall": SUNDAY_EVENING, "duration_s": 60}],
+    )
+    assert list(data) == ["flights"]
+
+
 def test_compose_uses_the_fast_model_with_persona_and_data(monkeypatch):
     import alice.config
 
@@ -163,9 +215,9 @@ def test_compose_falls_back_to_the_template(router, monkeypatch):
     import alice.config
 
     monkeypatch.setattr(alice.config, "personality_text", lambda: "calm")
-    text = weekly.compose({"flights": "2 flights"}, router)
-    assert text == weekly.compose({"flights": "2 flights"})
-    assert "2 flights" in text
+    text = weekly.compose({"flights": "2 flights", "conversations": "secret"}, router)
+    assert text == weekly.compose({"flights": "2 flights", "conversations": "secret"})
+    assert "2 flights" in text and "secret" not in text
 
 
 def test_compose_template_capitalizes_labels_and_skips_empty_values():
@@ -182,6 +234,7 @@ def test_maybe_send_waits_for_sunday_evening(when, tmp_path):
     result = weekly.maybe_send(
         None,
         None,
+        None,
         lambda t, b: sent.append(b) or True,
         now=when.timestamp(),
         path=tmp_path / "w.json",
@@ -195,7 +248,7 @@ def test_maybe_send_with_nothing_to_say_still_marks_the_week(tmp_path):
     path = tmp_path / "w.json"
     sent = []
     result = weekly.maybe_send(
-        None, None, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=path, flights=[]
+        None, None, None, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=path, flights=[]
     )
     assert result is None
     assert sent == [] and json.loads(path.read_text(encoding="utf-8")) == {"week": WEEK_KEY}
@@ -206,11 +259,11 @@ def test_maybe_send_retries_when_the_mode_mutes_it(tmp_path):
     flights = [{"aircraft": "A", "start_wall": SUNDAY_EVENING, "duration_s": 60}]
     titles = []
     result = weekly.maybe_send(
-        None, None, lambda t, b: titles.append(t) and False, now=SUNDAY_EVENING, path=path, flights=flights
+        None, None, None, lambda t, b: titles.append(t) and False, now=SUNDAY_EVENING, path=path, flights=flights
     )
     assert result is None
     assert titles == [weekly._("Your week in summary")] and not path.exists()
-    text = weekly.maybe_send(None, None, lambda t, b: True, now=SUNDAY_EVENING + 60, path=path, flights=flights)
+    text = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING + 60, path=path, flights=flights)
     assert "1 flights" in text and json.loads(path.read_text(encoding="utf-8"))["week"] == WEEK_KEY
 
 
@@ -218,18 +271,18 @@ def test_maybe_send_keeps_other_state_and_reads_a_bad_file_as_empty(tmp_path):
     path = tmp_path / "w.json"
     path.write_text(json.dumps({"week": "2026-10-19", "other": 1}), encoding="utf-8")
     flights = [{"aircraft": "A", "start_wall": SUNDAY_EVENING, "duration_s": 60}]
-    result = weekly.maybe_send(None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
     assert result
     assert json.loads(path.read_text(encoding="utf-8")) == {"week": WEEK_KEY, "other": 1}
     path.write_text("{not json", encoding="utf-8")
-    result = weekly.maybe_send(None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
     assert result
 
 
 def test_maybe_send_creates_the_folder_and_survives_a_write_error(tmp_path, monkeypatch):
     path = tmp_path / "deep" / "w.json"
     flights = [{"aircraft": "A", "start_wall": SUNDAY_EVENING, "duration_s": 60}]
-    result = weekly.maybe_send(None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
     assert result
     assert path.is_file()
 
@@ -238,12 +291,12 @@ def test_maybe_send_creates_the_folder_and_survives_a_write_error(tmp_path, monk
 
     other = tmp_path / "ro" / "w.json"
     monkeypatch.setattr(type(other), "write_text", no_write)
-    result = weekly.maybe_send(None, None, lambda t, b: True, now=SUNDAY_EVENING, path=other, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=other, flights=flights)
     assert result
 
 
 def test_maybe_send_uses_the_default_state_path(tmp_path, monkeypatch):
     monkeypatch.setattr(weekly, "alice_home", lambda: tmp_path)
-    result = weekly.maybe_send(None, None, lambda t, b: True, now=SUNDAY_EVENING, flights=[])
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, flights=[])
     assert result is None
     assert json.loads((tmp_path / "weekly-state.json").read_text(encoding="utf-8")) == {"week": WEEK_KEY}

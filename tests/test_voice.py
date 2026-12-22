@@ -1700,6 +1700,18 @@ def test_live_window_does_not_extend_after_idle_close():
     assert va.muted and va.armed_until == 0
 
 
+def test_old_girlfriend_personality_is_upgraded_to_assistant(tmp_path, monkeypatch):
+    from alice import config
+
+    monkeypatch.setattr(config, "alice_home", lambda: tmp_path)
+    (tmp_path / "personality.md").write_text(config.PERSONALITY_TEMPLATE_V3, encoding="utf-8")
+    body = config.personality_text()
+    assert "kişisel asistanı" in body and "JARVIS" in body and "Mommy öyle dedi" not in body
+    assert "JARVIS" in (tmp_path / "personality.md").read_text(encoding="utf-8")
+    (tmp_path / "personality.md").write_text("# kendi kişiliğim", encoding="utf-8")
+    assert config.personality_text() == "# kendi kişiliğim"  # user-written content is left untouched
+
+
 def test_speaking_over_alice_counts_as_follow_up():
     agent, sp = FakeAgent(), FakeSpeaker()
     va = VoiceAssistant(agent, sp, stt=None)

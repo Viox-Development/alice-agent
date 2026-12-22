@@ -425,9 +425,12 @@ class Council:
         agent.ui = _QuietUI(ui, self, role)
         model, think = self.model_for(role)
         rname = f"council:{self.id}:{role}"
-        chain = list(router.chain(model))
-        if model == "vision":  # no model that sees pictures answers: the review still goes on
-            chain += [r for r in router.chain("brain") if r not in chain]
+        if model in ("brain", "vision"):
+            from alice.providers import picker
+
+            chain = picker.chain_for(router, model)
+        else:
+            chain = list(router.chain(model))
         router.role_overrides[rname] = chain
         router.thinking_overrides[rname] = think
         self._roles_router.append(rname)

@@ -38,7 +38,7 @@ Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler
 
 | Mod | Ne yapar |
 |---|---|
-| **Sür** | farenle ve klavyenle tıklar, yazar, çizer; Windows'ta kendininki de olabilir |
+| **Sür** | fareni ve klavyeni kullanır |
 | **Rehber** | yalnız nereye tıklayacağını gösterir, kendisi tıklamaz |
 | **Önizleme** | önce adımları listeler; **Gerçekten yap** demeden bir şey olmaz |
 | **Arka plan** | fareni ve pencereni almadan bir programda çalışır; önce ayarlardan **Arka plan işlemleri** açılır |
@@ -46,17 +46,9 @@ Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler
 Mod menüsündeki **Her adımdan önce sor** açıkken Sür ve Arka plan her tıklama ve tuştan önce **İzin ver** demeni
 bekler.
 
-### Kendi faresi (deneme aşamasında)
-
-Windows'ta ALICE'in kendi faresi ve klavyesi olabilir: Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve
-klavyesi** seçeneğini aç. O bir pencerede tıklayıp yazarken sen başka bir pencerede çalışmaya devam edersin. Bazı adımlarda kısa süre seninkini kullanır: bir dosyayı ya da kartı sürüklemek, çoğu oyun, Windows tuşu.
-Hemen ardından fareni ve pencereni geri verir. Arka planda seninkini hiç almaz, yapamadığı adımı söyler.
-
-Kapalı gelir: bazı sağ tık menüleri ve sürükleyerek kopyalama onunla henüz çalışmıyor.
-
 ### Kontrolü al
 
-Fareyi oynat ya da bir tuşa bas, ALICE bırakır. Kendi faresini kullanırken yalnız çalıştığı pencereye tıklaman ya da orada tuşa basman sayılır. 2,5 saniye bir şeye dokunmazsan ekrana yeniden bakıp devam
+Sür modunda fareyi oynat ya da bir tuşa bas, ALICE bırakır. 2,5 saniye bir şeye dokunmazsan ekrana yeniden bakıp devam
 eder. Devam mı etsin dursun mu, ne kadar beklesin, sen seçersin: ayarlarda **Kontrolü aldığında** ve **Devam etmeden
 önce**.
 
@@ -78,7 +70,7 @@ Bilgisayarda çalan sesi de dinleyebilir: "bu videoda ne diyor, yazıya dök" (W
 ## Çizdir
 
 Paint, bir beyaz tahta ya da tuvali olan başka bir program açıkken "bir kedi çiz", "akış şeması çiz" ya da "el yazısıyla
-doğum günün kutlu olsun yaz" de. Resmin tamamını önceden planlar, sonra çizer.
+doğum günün kutlu olsun yaz" de. Resmin tamamını önceden planlar, sonra farenle çizer.
 
 ![ALICE Microsoft Paint'te kedi çiziyor](../../media/alice-paint-cat.gif)
 

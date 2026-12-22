@@ -60,6 +60,7 @@ from alice.team_store import (  # noqa: F401
 )
 
 LEAD = "alice"  # the project's lead
+ORCHESTRATOR = LEAD  # old name
 USER = "kullanıcı"  # the user, writing from the Projects page
 SYSTEM = "sistem"
 # Markers in the agents' conversations. The project page reads them; it also recognises the old Turkish ones.
@@ -132,7 +133,7 @@ class Member:
     task: str
     constraints: str = ""
     scope: list[str] = field(default_factory=list)  # paths it may write to (empty: the whole working folder)
-    model: str = "auto"  # auto (the main order), a role name (brain, fast...) or provider:model
+    model: str = "auto"  # auto (smart pick by task), a role name (brain, fast...) or provider:model
     thinking: str = "default"
     isolation: str = "shared"
     max_steps: int = 60
@@ -1176,12 +1177,19 @@ class Team:
         self._changed(save=True)
 
     # --------------------------------------------------------------- agents
-    def _role(self, name: str, model: str, thinking: str) -> str:
-        """The agent's router role. model=auto: the main order."""
+    def _role(self, name: str, model: str, thinking: str, text: str = "", domain: str = "") -> str:
+        """The agent's router role. model=auto: the order for the kind of task (small jobs: the quick one)."""
+        from alice.providers import picker
+
         role = f"team:{self.id}:{name}"
         router = self.parent_ctx.router
-        chain = list(router.chain("brain" if model == "auto" else model))
-        self.picks[name] = chain[0].split(":", 1)[-1].split("/")[-1] if model == "auto" and chain else ""
+        if model == "auto":
+            domain = domain or picker.classify(text)
+            chain = picker.chain_for(router, domain)
+            self.picks[name] = chain[0].split(":", 1)[-1].split("/")[-1] if chain else ""
+        else:
+            chain = list(router.chain(model))
+            self.picks[name] = ""
         router.role_overrides[role] = chain
         if thinking != "default":
             router.thinking_overrides[role] = thinking
@@ -1211,7 +1219,7 @@ class Team:
                       is_child=True)
         agent.stream = bool(parent.config.agent.get("stream", True))  # the answer streams live while it is written
         agent.compact_cap = team_compact_cap(parent.config)
-        agent.role = self._role(m.name, m.model, m.thinking)
+        agent.role = self._role(m.name, m.model, m.thinking, text=f"{m.task}\n{m.constraints}")
         m.picked = self.picks.get(m.name, "")
         agent.on_usage = lambda u, _n=m.name: self._use(_n, u)
         agent.tool_specs = lambda _a=agent: [t.spec() for t in _a.tools.values()]  # no groups: all are open
@@ -1447,7 +1455,7 @@ Rules:
                       is_child=True)
         agent.stream = bool(parent.config.agent.get("stream", True))  # the answer streams live while it is written
         agent.compact_cap = team_compact_cap(parent.config)
-        agent.role = self._role(LEAD, self.lead_model, self.lead_thinking)
+        agent.role = self._role(LEAD, self.lead_model, self.lead_thinking, domain="review")
         agent.on_usage = lambda u: self._use(LEAD, u)
         agent.tool_specs = lambda _a=agent: [t.spec() for t in _a.tools.values()]
         ctx.state["agent"] = agent
@@ -1640,9 +1648,9 @@ Your jobs:
 1. Plan: if there are no agents, look over the code briefly (glob, grep, read_file), split the work into
    non-overlapping parts and submit all the agents at once with the plan tool (at most {MAX_MEMBERS}){council_plan}.
    Use assign for an extra agent later. Give each agent a task, a way to verify it and a write scope (scope) clear
-   enough for someone who hasn't seen the conversation; scopes must not overlap. Leave model empty (auto) for the
-   main models; write fast for purely mechanical work, another one only if a specific model is needed. Hard
-   design/debugging: thinking=high; mechanical work: thinking=low. For dependent jobs use after
+   enough for someone who hasn't seen the conversation; scopes must not overlap. Leave model empty (auto): the system
+   picks the best model for the job's domain (design, code, review, text, simple work); write one only if a specific
+   model is needed. Hard design/debugging: thinking=high; mechanical work: thinking=low. For dependent jobs use after
    (e.g. tests after the backend). For large changes that may touch the same files, isolation=worktree. For review/
    research only, isolation=readonly.
 2. Watch: events come to you as an "[events]" message. If an agent asks a question, answer with message.
@@ -1675,8 +1683,10 @@ Your jobs:
 
     def is_design(self) -> bool:
         """Is the project's look an important part of the work (website, interface)?"""
-        return bool(re.search(r"web ?site|internet sitesi|arayüz|landing|tasarım|design|\bu[ix]\b|frontend|ön ?yüz|css|"
-                              r"figma|responsive|görsel kimlik|tipografi", self.goal.lower()))
+        from alice.providers import picker
+
+        return picker.classify(self.goal) == "design" or bool(re.search(r"web ?site|internet sitesi|arayüz|landing",
+                                                                         self.goal.lower()))
 
     def _design_note(self) -> str:
         if not self.is_design():

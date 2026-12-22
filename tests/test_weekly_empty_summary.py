@@ -42,7 +42,7 @@ def test_short_program_use_adds_no_empty_line():
 def test_short_program_use_sends_no_summary_and_asks_no_model(tmp_path):
     sent, router = [], Router()
     text = weekly.maybe_send(
-        ShortUseStore(), router, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=tmp_path / "w.json"
+        ShortUseStore(), None, router, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=tmp_path / "w.json"
     )
     assert text is None and sent == [] and router.calls == 0
 
@@ -62,7 +62,7 @@ def test_a_state_file_with_other_json_is_read_as_empty(content, tmp_path):
     flights = [{"aircraft": "F-16C", "start_wall": SUNDAY_EVENING - 60, "duration_s": 600}]
     sent = []
     text = weekly.maybe_send(
-        None, None, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=path, flights=flights
+        None, None, None, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=path, flights=flights
     )
     assert text and "F-16C 1" in text and sent == [text]
     assert json.loads(path.read_text(encoding="utf-8")) == {"week": "2026-10-26"}

@@ -132,6 +132,15 @@ def test_insights_skip_broken_flights(bad):
     assert night.insights(good + [bad] * 30) == night.insights(good)
 
 
+# ------------------------------------------------------------------- tomorrow
+def test_tomorrow_memory_error():
+    class Mem:
+        def due_followups(self, *a, **k):
+            raise RuntimeError("db locked")
+
+    assert night.tomorrow(Mem(), 0.0) == []
+
+
 # ------------------------------------------------------------------ analyze/run
 def test_analyze_finds_false_wakes(tmp_path):
     now = ts(2, 9, month=11)
@@ -144,7 +153,7 @@ def test_analyze_finds_false_wakes(tmp_path):
 
 def test_run_loads_flight_history(tmp_path, monkeypatch):
     monkeypatch.setattr("alice.sims.flight.load_history", lambda limit: [{"start_wall": "x"}])
-    r = night.run(Store(), ts(3, 4), voice_log=tmp_path / "y", core_log=tmp_path / "y", sessions=tmp_path / "s")
+    r = night.run(Store(), None, ts(3, 4), voice_log=tmp_path / "y", core_log=tmp_path / "y", sessions=tmp_path / "s")
     assert r["insights"] == [] and r["path"].endswith(".md")
 
 
@@ -154,7 +163,7 @@ def test_maybe_tell_without_report_or_text(tmp_path):
     night._save_state(ran=day)
     assert night.maybe_tell(lambda t, b: True, ts(5, 9)) is False  # no report file
     night.reports_dir().mkdir(parents=True, exist_ok=True)
-    (night.reports_dir() / f"{day}.json").write_text('{"findings": [], "insights": []}',
+    (night.reports_dir() / f"{day}.json").write_text('{"findings": [], "insights": [], "tomorrow": []}',
                                                      encoding="utf-8")
     assert night.maybe_tell(lambda t, b: True, ts(5, 9)) is False  # nothing to say
     assert night._state()["told"] == day
@@ -162,7 +171,9 @@ def test_maybe_tell_without_report_or_text(tmp_path):
 
 
 
-def test_night_cmd_writes_the_report(monkeypatch, capsys):
-    monkeypatch.setattr(night, "run", lambda st: {"date": "2026-10-01", "findings": [], "insights": [], "path": "r"})
-    assert night.night_cmd([]) == 0
+def test_night_cmd_runs_without_the_old_memory(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(night, "run", lambda st, mem: seen.append(mem) or {"date": "2026-10-01", "findings": [],
+                                                                            "insights": [], "tomorrow": [], "path": "r"})
+    assert night.night_cmd([]) == 0 and seen == [None]
     assert "(rapor: r)" in capsys.readouterr().out

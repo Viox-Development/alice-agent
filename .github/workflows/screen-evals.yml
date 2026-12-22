@@ -11,8 +11,6 @@ on:
       - "alice/tools/named.py"
       - "alice/tools/carried.py"
       - "alice/tools/draw*.py"
-      - "alice/tools/sketch.py"
-      - "alice/tools/pace.py"
       - "alice/tools/held.py"
       - "alice/tools/until.py"
       - "alice/tools/stale.py"

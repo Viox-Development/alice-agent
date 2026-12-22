@@ -72,11 +72,6 @@ def click_target(x: float, y: float, action: str = "click", tint: str = "blue") 
     return client.pointing() and _pointer(x, y, action, _doing(action), tint=tint)
 
 
-def pointer_at(x: float, y: float) -> bool:
-    """ALICE's pointer goes along with a drag of her own mouse (alice/modes/own/)."""
-    return client.pointing() and _pointer(x, y, "move", _doing("drag"))
-
-
 def rest(since: float | None, pause: float) -> None:
     """Wait for what is still missing of a preview that has been on the screen since `since` (monotonic); None: nothing
     is shown, so there is nothing to wait for. The kill switch ends the wait, and the input with it."""

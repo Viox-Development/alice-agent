@@ -971,9 +971,7 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
 
     # Its fallbacks are the real mouse and keyboard, so it is a Drive step like any other: not with Drive off, not
     # after the user has taken the mouse, not after Stop. (Another mode passes through.)
-    from alice.modes import own
-
-    with drive.driving(ctx), own.quiet(ctx.state.get("ui_window")):
+    with drive.driving(ctx):
         return _ui_act(ctx, element_id, action, text)
 
 
@@ -988,17 +986,6 @@ def _with_mouse(el: Any, how: str = "click_input") -> None:
             at = ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
         except Exception:  # noqa: BLE001 - the click itself says what is wrong with the element
             pass
-    from alice.modes import own
-
-    if own.current() is not None:  # ALICE's own mouse (Windows, #1747)
-        from alice.tools.computer import _pyautogui
-
-        r = el.rectangle()
-        at = ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
-        with drive.clear_of_bar(at):
-            _pyautogui().click(*at, clicks=2 if how == "double_click_input" else 1, button="right" if how == "right_click_input" else "left",
-                               interval=0.06)
-        return
     with drive.clear_of_bar(at):
         getattr(el, how)()
 

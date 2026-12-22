@@ -217,6 +217,11 @@ def legacy_levels(caps: ReasoningCaps) -> tuple[list[str], str]:
     return (["off"] if "off" in caps.modes else []) + list(caps.efforts) + ["default"], "graded"
 
 
+def levels_for(provider: str, model: str) -> tuple[list[str], str]:
+    """Single-axis levels from the fallback table (kept for callers that predate reasoning_caps.caps)."""
+    return legacy_levels(static_caps(provider, model))
+
+
 def fit(level: str, levels: list[str]) -> str:
     """Nearest supported level if the selected level is not in this model (so settings don't silently break on model change)."""
     if level in levels:

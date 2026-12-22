@@ -77,10 +77,10 @@ def test_run_writes_report_and_morning_flow(tmp_path, monkeypatch):
     evs = [ev(now - 3000 + i * 20, body=f"Yere yaklaşıyorsun, burnu kaldır! {i}") for i in range(5)]
     st = Store(evs)
     kw = dict(voice_log=tmp_path / "yok.log", core_log=tmp_path / "yok.log")
-    assert night.maybe_run(st, now=ts(30, 2), flights=[], **kw) is None  # not before 3 a.m.
-    r = night.maybe_run(st, now=now, flights=[], **kw)
+    assert night.maybe_run(st, None, now=ts(30, 2), flights=[], **kw) is None  # not before 3 a.m.
+    r = night.maybe_run(st, None, now=now, flights=[], **kw)
     assert r is not None and r["findings"][0]["kind"] == "noisy"
-    assert night.maybe_run(st, now=now + 600, flights=[], **kw) is None  # once per night
+    assert night.maybe_run(st, None, now=now + 600, flights=[], **kw) is None  # once per night
     md = (night.reports_dir() / "2026-10-30.md").read_text(encoding="utf-8")
     assert "# Night report: 2026-10-30" in md and "Suggestion:" in md
     assert st.added[0][1] == "Night report ready"
@@ -104,22 +104,22 @@ def test_failed_night_is_retried_three_times(monkeypatch):
     monkeypatch.setattr(night, "run", boom)
     for i in range(4):
         try:
-            night.maybe_run(Store([]), now=ts(29, 4, i * 10))
+            night.maybe_run(Store([]), None, now=ts(29, 4, i * 10))
         except ValueError:
             pass
     assert len(calls) == 3  # after 3 attempts that night is abandoned
 
 
 def test_render_when_all_is_well():
-    assert "Everything looks fine" in night.render({"date": "x", "findings": [], "insights": []})
-    assert night.morning_text({"findings": [], "insights": []}) == ""
+    assert "Everything looks fine" in night.render({"date": "x", "findings": [], "insights": [], "tomorrow": []})
+    assert night.morning_text({"findings": [], "insights": [], "tomorrow": []}) == ""
 
 
 def test_core_runs_night_step(monkeypatch):
     from alice.core import service
 
     calls = []
-    monkeypatch.setattr(night, "maybe_run", lambda store: calls.append("run"))
+    monkeypatch.setattr(night, "maybe_run", lambda store, mem: calls.append("run"))
     monkeypatch.setattr(night, "maybe_tell", lambda send: calls.append("tell"))
     core = SimpleNamespace(cfg=SimpleNamespace(data={}), store=None, notifier=None)
     service.Core._night(core)
@@ -235,7 +235,7 @@ def test_night_cmd_prints_the_rendered_report(monkeypatch, capsys):
         def __exit__(self, *args):
             return False
 
-    report = {"date": "2026-11-28", "findings": [], "insights": [], "path": "/tmp/night.md"}
+    report = {"date": "2026-11-28", "findings": [], "insights": [], "tomorrow": [], "path": "/tmp/night.md"}
     from alice.core import store as store_module
 
     monkeypatch.setattr(store_module, "Store", FakeStore)

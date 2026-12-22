@@ -248,9 +248,7 @@ def voice_env(monkeypatch, out):
         "alice.voice.vocab": types.SimpleNamespace(known_names=lambda cfg: None),
         "alice.voice.corpus": types.SimpleNamespace(attach=lambda va, log=None: setattr(va, "corpus", True)),
     }
-    # _start_voice imports this one for real. It must be loaded before the stand-ins are in place: afterwards it would
-    # look for names they don't have, or keep one of them for the tests that follow (#1758).
-    import alice.voice.one_model
+    import alice.voice
 
     for name, mod in mods.items():
         monkeypatch.setitem(sys.modules, name, mod)

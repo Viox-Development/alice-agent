@@ -122,28 +122,6 @@ def run(rows, habit="good", model=""):
     return {"meta": {"started": "now", "habit": habit, "model": model, "version": "0", "commit": "", "platform": "x", "screen": "1 x 1", "seed": "1"}, "runs": rows}
 
 
-def test_the_screen_knows_how_it_stood_a_moment_ago(monkeypatch):
-    """A stand-in points at what it was shown: a row that has moved since is ALICE's to follow."""
-    from types import SimpleNamespace as NS
-
-    from evals.screen import live
-    from evals.screen.cases import click
-
-    s, clock = Screen(), [10.0]
-    monkeypatch.setattr("evals.screen.desk.time.monotonic", lambda: clock[0])
-    monkeypatch.setattr("alice.tools.hands.the_screen", lambda: (NS(left=0, top=0, width=1000, height=1000), 1))
-    for clock[0], y in ((10.0, 100), (12.0, 200)):
-        s.take(0, {"ev": "rects", "rects": {"open": [500, y, 40, 20, True, "Aç"]}})
-    s.take(0, {"ev": "rects", "rects": {"open": [500, 200, 40, 20, True, "Aç"], "new": [0, 0, 40, 20, True, "Yeni"]}})
-    assert s.then(11.0).place("open", 0) == (520, 110) and s.place("open", 0) == (520, 210) and not s.then(9.0).rects
-
-    def at(what, shown):
-        alice = NS(session=NS(seen=NS(base=lambda: shown)))
-        return live.Alice.calls(alice, [click(what)], s)[0][1]["at"]
-    assert at("open", (11.0, "")) == [110, 520] and at("open", None) == [210, 520]
-    assert at("new", (11.0, "")) == [10, 20], "what it was not shown yet it finds where it is"
-
-
 def test_the_report_names_what_was_used_and_no_job_that_is_kept_apart():
     text = score.report(run([row(job="open-one"), row(job="secret-one", apart=True, reached=False)]))
     assert "stand-in" in text and "open-one" in text and "secret-one" not in text
