@@ -337,7 +337,7 @@ def no_real_keyboard(monkeypatch):
     put in its own fake."""
     from alice.tools import computer
 
-    monkeypatch.setattr(computer, "send_unicode", lambda text: False)
+    monkeypatch.setattr(computer, "send_unicode", lambda text, pace=0.01: False)
     monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)  # and must not move the real mouse
     from alice.modes import drive
 

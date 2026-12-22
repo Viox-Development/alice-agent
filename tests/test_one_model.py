@@ -695,7 +695,10 @@ def test_words_during_a_step_hold_the_next_input_and_new_ones_end_it():
 
 
 @pytest.mark.parametrize("text, yes", [("dur", True), ("Alice, dur!", True), ("tamam bırak", True), ("vazgeçtim artık", True), ("Stop it", True),
-                                       ("İptal", True), ("durdurulan videoyu aç", False), ("dur bir saniye, öbürü", False), ("", False)])
+                                       ("İptal", True), ("durdurulan videoyu aç", False), ("dur bir saniye, öbürü", False), ("", False),
+                                       ("Tamam, yeterli.", True), ("tamam yeter, durabilirsin", True), ("tamam bu yeterli", True),
+                                       ("artık durabilirsin", True), ("that's enough", True), ("yeterli mi", False),
+                                       ("yeterince hızlı değil", False), ("bu kadar", False)])
 def test_stop_words(text, yes):
     assert stop_words(text) is yes
 
@@ -1716,3 +1719,24 @@ def test_hands_gets_the_pictures_it_watched_and_no_other_ones(app, monkeypatch):
     assert rows["l"]["parts"][0]["inlineData"]["data"] == close
     assert rows["h2"]["parts"][0]["inlineData"]["data"] == seen
     assert rows["h3"]["parts"][0]["inlineData"]["data"] not in (seen, close)  # the screen as it is now
+
+
+def test_the_request_after_dur_is_done_though_she_answered_the_dur():
+    """"Dur", she says "Tamam.", and the next request comes: its words went to that "Tamam." and its step was refused."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    took = []
+    s.on_step = took.append
+    s.enter()
+    ws.say(heard("dur"))
+    until(lambda: s._stopped > 0)
+    s.leave()
+    ws.say(says("Tamam."))
+    time.sleep(0.1)
+    assert not took  # no request: nothing to answer
+    s.hear(LOUD)
+    ws.say(calls("hands", cid="next", steps=[]), heard("limon çiz"))  # the call may come before its words
+    until(lambda: took)
+    assert took[0].calls[0]["id"] == "next" and s.words_of(took[0]) == "limon çiz"
+    assert not ws.of("toolResponse")
+    s.close()

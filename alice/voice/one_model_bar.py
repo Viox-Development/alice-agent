@@ -345,7 +345,9 @@ class BarSession(ScreenSession):
                 self._late = None if step.heard else step
                 self._steps.put(step)
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
-        if step.calls and not step.heard and time.monotonic() - self._stopped < self.REFUSE:
+        if not step.heard and time.monotonic() - self._stopped < self.REFUSE and self._voice_at < self._stopped:
+            # Nobody has spoken since "dur", so this belongs to what was stopped. Her "tamam" to it is no request either: it
+            # began a turn that waited for words, took those of the next request, and that one was then refused.
             self._answer(step.calls, "not done: the user said stop. Wait for the user.")
             return
         if not step.calls:

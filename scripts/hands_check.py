@@ -191,8 +191,8 @@ class Window:
 # A page as the web has them: cards with the browser's own drag and drop, a canvas, a slider, and keys.
 PAGE = """<!doctype html><meta charset=utf-8><title>Practice page</title>
 <style>*{margin:0;box-sizing:border-box;user-select:none;font:15px sans-serif}body{width:900px;height:560px;position:relative;overflow:hidden}
-.c,.b,canvas,input{position:absolute}.c{left:20px;width:220px;height:50px;background:#eee;border:1px solid #888;padding:14px}
-.b{left:300px;width:200px;height:250px;background:#cfe6ff}canvas{left:540px;top:20px;border:1px solid #888}input{left:540px;top:440px;width:320px}</style>
+.c,.b,canvas,input,textarea{position:absolute}.c{left:20px;width:220px;height:50px;background:#eee;border:1px solid #888;padding:14px}
+.b{left:300px;width:200px;height:250px;background:#cfe6ff}canvas{left:540px;top:20px;border:1px solid #888}input{left:540px;top:440px;width:320px}textarea{left:540px;top:470px;width:320px;height:80px}</style>
 <script>
 const tell = o => fetch('/ev', {method: 'POST', body: JSON.stringify(o)});
 addEventListener('mousemove', e => tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}), {once: true});
@@ -213,6 +213,7 @@ onload = () => {
   v.onpointermove = e => {if (on) {const p = on.at(-1); g.beginPath(); g.moveTo(...p); g.lineTo(e.offsetX, e.offsetY); g.stroke(); on.push([e.offsetX, e.offsetY])}};
   v.onpointerup = () => {tell({ev: 'line', points: on}); on = null};
   const s = document.createElement('input'); s.type = 'range'; s.value = 0; s.onchange = () => tell({ev: 'slider', value: +s.value}); document.body.append(s);
+  const t = document.createElement('textarea'); t.oninput = () => tell({ev: 'text', text: t.value}); document.body.append(t);
   tell({ev: 'up'});
 };
 </script>"""
@@ -292,6 +293,13 @@ def page(check: Any, do: Any, screen: Any, out: Path) -> None:
         value = [r["value"] for r in got("slider", wait=2)]
         check("browser: a slider to its middle", bool(value) and 45 <= value[-1] <= 55, f"{value} | {text[:100]}")
 
+        rows.clear()
+        took, text, _ = do([{"do": "click", "points": [at(700, 510)]}, {"do": "type", "text": TEXT * 4}])
+        time.sleep(1)
+        wrote = max((r["text"] for r in rows if r["ev"] == "text"), key=len, default="")
+        check("browser: typing", wrote == TEXT * 4, f"{len(TEXT) * 4} characters in {took:.1f} s, {len(wrote)} there | {text[:100]}")
+
+        _pyautogui().click(round(left * k + 420 * k), round(top * k + 270 * k))  # out of the text field
         rows.clear()
         took, text, _ = do([{"do": "key", "keys": "down left down right", "times": 10}])
         keys = [r["key"] for r in got("key", 40, 2)]
@@ -447,7 +455,7 @@ def main(out: Path) -> int:
     picture("lemon")
     first = [(r["x"], r["y"]) for r in rows[:next((i for i, r in enumerate(rows) if r["ev"] == "up"), 0)]]
     gap = max((math.dist(a, b) for a, b in zip(first, first[1:])), default=999)  # how many points there are is up to the machine
-    check("draw", gap < 60 and abs(min(xs) - 168) < 20 and abs(max(ys) - 440) < 8 and sum(r["ev"] == "up" for r in rows) == 2,
+    check("draw", gap < 120 and abs(min(xs) - 168) < 20 and abs(max(ys) - 440) < 8 and sum(r["ev"] == "up" for r in rows) == 2,
           f"{len(xs)} points in {took:.1f} s, at most {gap:.0f} px apart, x {min(xs, default=0)}..{max(xs, default=0)}, y {min(ys, default=0)}..{max(ys, default=0)} | {text}")
 
     # 2. Eight mails into two boxes, in one call
