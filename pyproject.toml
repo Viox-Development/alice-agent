@@ -78,7 +78,7 @@ include = ["alice*"]
 
 [tool.uv]
 # What builds ALICE itself is pinned like everything else in uv.lock (the server installs with `uv sync --locked`).
-build-constraint-dependencies = ["setuptools==80.9.0"]
+build-constraint-dependencies = ["setuptools==84.1.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
