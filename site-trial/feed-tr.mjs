@@ -7,7 +7,7 @@ import { appendFileSync } from "node:fs";
 const now = Date.now() / 1000;
 const task = (id, title, state, ago, text, outcome, phase, reason, plan) => ({ id, title, state, updated: now - ago, started: now - ago - 300,
   steps: 3, summary: text, outcome, archived: 0, plan: plan || [], phase, reason: reason || "", activity: { kind: "answer", text, at: now - ago } });
-const WORK = { done: [task("z", "Tatil fotoğraflarını yeniden adlandır", "done", 90000, "214 dosyanın adı değişti.", "done", "done")],
+const WORK = { done: [task("z", "Tatil fotoğraflarını yeniden adlandır", "done", 180000, "214 dosyanın adı değişti.", "done", "done")],
   suggested: [{ id: "q1", title: "Notlar klasörünü yedekle", prompt: "Back up my notes", why: "Nothing has been saved since Monday.", ts: now - 9000 }],
   tasks: [
     task("a", "Pull request metni gönderilsin mi?", "ready", 240, "Taslak hazır, senin sözünü bekliyor.", "needs_user", "needs_answer", "Cevabını bekliyor"),
@@ -15,22 +15,22 @@ const WORK = { done: [task("z", "Tatil fotoğraflarını yeniden adlandır", "do
     task("c", "Aralık harcamalarını tabloya dök", "running", 120, "12 faturanın 7'sini okudu.", "", "working", "", [1, 4]),
     task("d", "Kırılan tarih testini düzelt", "ready", 2280, "İki test de geçiyor.", "done", "finished"),
     task("e", "F-16C soğuk çalıştırma listesi", "ready", 3700, "Tek sayfa, yazdırmaya hazır.", "done", "finished")] };
-const FILES = [["Cold start.md", 3600], ["December expenses.csv", 120], ["Test times.html", 90000], ["portfolio.html", 91000], ["Slides for Friday.pptx", 200000], ["cat.png", 400000], ["Old plan.pdf", 500000]]
+const FILES = [["Soğuk çalıştırma.md", 3600], ["Aralık harcamaları.csv", 120], ["Test süreleri.html", 180000], ["portfolyo.html", 190000], ["Cuma sunumu.pptx", 200000], ["kedi.png", 400000], ["Eski plan.pdf", 500000]]
   .map(([name, ago]) => ({ path: "/home/ada/" + name, name, size: 8400, ts: now - ago, sid: "d" }));
 const scene = (id, title, tint) => ({ id, title, cwd: "", updated: now - 500, channel: { tint, purpose: "What we are building and why" } });
 const SESSIONS = [scene("k1", "Portfolyo sitesi", "mineral"), scene("k2", "Uçuş notları", "cornflower"), scene("k3", "Ev bütçesi", "cactus"),
-  { id: "s1", title: "Kırılan tarih testini düzelt", cwd: "/home/ada/dates", updated: now - 2280 }, { id: "s2", title: "Haftayı planla", cwd: "/home/ada", updated: now - 90000 }];
+  { id: "s1", title: "Kırılan tarih testini düzelt", cwd: "/home/ada/dates", updated: now - 2280 }, { id: "s2", title: "Haftayı planla", cwd: "/home/ada", updated: now - 180000 }];
 export const HISTORY = [{ type: "user", text: "test_dates.py kırılıyor, düzeltir misin?" }, { type: "assistant", text: "Önce testleri çalıştırıp neyin kırıldığına bakayım." },
   { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", is_error: true, text: "2 failed" }, { type: "tool", name: "read_file", summary: "dates.py", text: "ok" },
   { type: "tool", name: "edit_file", summary: "dates.py", text: "ok" }, { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", text: "2 passed" },
   { type: "assistant", text: "Düzelttim. `days_between` yalnız aradaki günleri sayıyordu, artık iki ucu da sayıyor.\n\n| | Önce | Sonra |\n|---|---|---|\n| Aynı gün | 0 | 1 |\n| 1 Ocak ile 7 Ocak | 6 | 7 |\n\n```python\nreturn (end - start).days + 1\n```\n\nİki test de geçiyor." },
   { type: "user", text: "harika, şimdi siteyi telefona da uydur" }];
-const TEXT = { "Cold start.md": "# Cold start\n\n1. Battery: ON\n2. APU: ON, wait for the green light\n3. Right engine: CRANK\n4. At 10% throttle: IDLE", "December expenses.csv": "Groceries,6420\nPower,1180\nInternet,649\nTravel,1350",
-  "portfolio.html": "<body style='margin:0;font:18px/1.5 sans-serif;color:#222'><header style='padding:48px 40px;background:#fff3ea'><h1 style='margin:0 0 8px;font-size:44px'>Hi, I'm Ada.</h1><p>I build games and small tools. My latest work is below, all of it open.</p></header><main style='padding:32px 40px'><h2>Latest work</h2><p>A cockpit panel, a date library and a cat that types.</p></main></body>",
-  "Test times.html": "<body style='margin:0;padding:36px;font:18px sans-serif'><h1>Test times, seconds</h1><div style='display:flex;align-items:end;gap:18px;height:330px'>" + [92, 80, 84, 55, 41, 34].map((h) => `<i style='flex:1;height:${h}%;background:#9a7cff;border-radius:8px 8px 0 0'></i>`).join("") + "</div></body>" };
+const TEXT = { "Soğuk çalıştırma.md": "# Soğuk çalıştırma\n\n1. Akü: AÇIK\n2. APU: AÇIK, yeşil ışığı bekle\n3. Sağ motor: ÇEVİR\n4. %10'da gaz: RÖLANTİ", "Aralık harcamaları.csv": "Market,6420\nElektrik,1180\nİnternet,649\nYol,1350",
+  "portfolyo.html": "<body style='margin:0;font:18px/1.5 sans-serif;color:#222'><header style='padding:48px 40px;background:#fff3ea'><h1 style='margin:0 0 8px;font-size:44px'>Merhaba, ben Ada.</h1><p>Oyun ve küçük araçlar yapıyorum. Son işlerim aşağıda, hepsi açık kaynak.</p></header><main style='padding:32px 40px'><h2>Son işler</h2><p>Bir kokpit paneli, bir tarih kütüphanesi ve klavyede gezen bir kedi.</p></main></body>",
+  "Test süreleri.html": "<body style='margin:0;padding:36px;font:18px sans-serif'><h1>Test süreleri, saniye</h1><div style='display:flex;align-items:end;gap:18px;height:330px'>" + [92, 80, 84, 55, 41, 34].map((h) => `<i style='flex:1;height:${h}%;background:#9a7cff;border-radius:8px 8px 0 0'></i>`).join("") + "</div></body>" };
 const CAT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><rect width="320" height="200" fill="#f6c28b"/><circle cx="250" cy="52" r="24" fill="#fff1d6"/><path d="M0 160q80-26 160-8t160-6v54H0z" fill="#7a9e7e"/><path d="M112 84l8-34 24 18h32l24-18 8 34q8 20 0 40-14 30-48 30t-48-30q-8-20 0-40z" fill="#3b3a42"/><circle cx="141" cy="100" r="7" fill="#f7e27a"/><circle cx="179" cy="100" r="7" fill="#f7e27a"/><path d="M156 114h8l-4 5z" fill="#f29ca3"/></svg>`;
-const LOOKS = { "cat.png": { kind: "image", mime: "image/svg+xml", b64: Buffer.from(CAT).toString("base64") },
-  "Slides for Friday.pptx": { kind: "office", html: "<section><h2>Friday review</h2><p>What we shipped this week</p><ul><li>The date library counts both ends</li><li>The site fits a phone</li></ul></section>" } };
+const LOOKS = { "kedi.png": { kind: "image", mime: "image/svg+xml", b64: Buffer.from(CAT).toString("base64") },
+  "Cuma sunumu.pptx": { kind: "office", html: "<section><h2>Cuma özeti</h2><p>Bu hafta bitirdiklerimiz</p><ul><li>Tarih kütüphanesi iki ucu da sayıyor</li><li>Site telefona sığıyor</li></ul></section>" } };
 
 export async function feed(page) {
   await page.route("**/api/**", (r) => {

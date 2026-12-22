@@ -7,7 +7,7 @@ import { appendFileSync } from "node:fs";
 const now = Date.now() / 1000;
 const task = (id, title, state, ago, text, outcome, phase, reason, plan) => ({ id, title, state, updated: now - ago, started: now - ago - 300,
   steps: 3, summary: text, outcome, archived: 0, plan: plan || [], phase, reason: reason || "", activity: { kind: "answer", text, at: now - ago } });
-const WORK = { done: [task("z", "Rename the holiday photos", "done", 90000, "214 files renamed.", "done", "done")],
+const WORK = { done: [task("z", "Rename the holiday photos", "done", 180000, "214 files renamed.", "done", "done")],
   suggested: [{ id: "q1", title: "Back up the notes folder", prompt: "Back up my notes", why: "Nothing has been saved since Monday.", ts: now - 9000 }],
   tasks: [
     task("a", "Send the pull request text?", "ready", 240, "The draft is ready and waits for your word.", "needs_user", "needs_answer", "Waiting for your reply"),
@@ -15,11 +15,11 @@ const WORK = { done: [task("z", "Rename the holiday photos", "done", 90000, "214
     task("c", "Put December's expenses in a table", "running", 120, "Read 7 of the 12 invoices.", "", "working", "", [1, 4]),
     task("d", "Fix the failing date test", "ready", 2280, "Both tests pass.", "done", "finished"),
     task("e", "F-16C cold start checklist", "ready", 3700, "One page, ready to print.", "done", "finished")] };
-const FILES = [["Cold start.md", 3600], ["December expenses.csv", 120], ["Test times.html", 90000], ["portfolio.html", 91000], ["Slides for Friday.pptx", 200000], ["cat.png", 400000], ["Old plan.pdf", 500000]]
+const FILES = [["Cold start.md", 3600], ["December expenses.csv", 120], ["Test times.html", 180000], ["portfolio.html", 190000], ["Slides for Friday.pptx", 200000], ["cat.png", 400000], ["Old plan.pdf", 500000]]
   .map(([name, ago]) => ({ path: "/home/ada/" + name, name, size: 8400, ts: now - ago, sid: "d" }));
 const scene = (id, title, tint) => ({ id, title, cwd: "", updated: now - 500, channel: { tint, purpose: "What we are building and why" } });
 const SESSIONS = [scene("k1", "Portfolio site", "mineral"), scene("k2", "Flight notes", "cornflower"), scene("k3", "House budget", "cactus"),
-  { id: "s1", title: "Fix the failing date test", cwd: "/home/ada/dates", updated: now - 2280 }, { id: "s2", title: "Plan the week", cwd: "/home/ada", updated: now - 90000 }];
+  { id: "s1", title: "Fix the failing date test", cwd: "/home/ada/dates", updated: now - 2280 }, { id: "s2", title: "Plan the week", cwd: "/home/ada", updated: now - 180000 }];
 export const HISTORY = [{ type: "user", text: "test_dates.py fails, can you fix it?" }, { type: "assistant", text: "Let me run the tests first to see what fails." },
   { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", is_error: true, text: "2 failed" }, { type: "tool", name: "read_file", summary: "dates.py", text: "ok" },
   { type: "tool", name: "edit_file", summary: "dates.py", text: "ok" }, { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", text: "2 passed" },

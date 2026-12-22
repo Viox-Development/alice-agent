@@ -35,7 +35,7 @@ jobs:
           from PIL import Image
           for f in sorted(Path("/tmp/app").glob("*.png")):
               im = Image.open(f).convert("RGB")
-              if f.name.startswith("prism"): im = im.resize((2000, 1250), Image.LANCZOS)
+              if f.name.startswith(("prism", "focus")): im = im.resize((2000, 1250), Image.LANCZOS)
               im.save(f"site-trial/static/img/{f.stem}.webp", quality=84, method=6)
               print(f.stem, im.size)
           P
@@ -43,7 +43,7 @@ jobs:
           python - <<'P'
           import base64, pathlib
           for f in sorted(pathlib.Path("site-trial/static/img").glob("*.webp")):
-              if not f.name.startswith(("prism", "phone", "confirm")): continue
+              if not f.name.startswith(("prism", "focus", "phone", "confirm")): continue
               d = base64.b64encode(f.read_bytes()).decode(); n = -(-len(d) // 48000)
               for i in range(n): print(f"SHOT {f.name} {i + 1}/{n} {d[i * 48000:(i + 1) * 48000]}", flush=True)
           P

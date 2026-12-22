@@ -12,6 +12,8 @@ for (const t of ["light", "dark"]) {
     await feed(page); await page.goto(url); await page.waitForTimeout(1200); await theme(page, t); await page.evaluate(() => document.fonts.ready);
     await page.click('#rail [data-sec="projects"]'); await page.waitForTimeout(1500); await page.mouse.move(2, 2); await page.waitForTimeout(500);
     await page.screenshot({ path: `${out}/prism-${lang}-${t}.png` });
+    await page.click('#rail [data-sec="tasks"]'); await page.click('#tpList .lu-job-b >> nth=3'); await page.waitForTimeout(1500); await page.mouse.move(2, 2); await page.waitForTimeout(500);
+    await page.screenshot({ path: `${out}/focus-${lang}-${t}.png` });
   });
   await run("phone " + t, async () => {
     const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,

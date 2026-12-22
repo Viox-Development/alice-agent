@@ -88,7 +88,7 @@ def shot(name: str, w: int, h: int, alt: str, cap: str = "", cls: str = "", lang
     load = "" if eager else ' loading="lazy"'
     stem = f"img/{name}-{LANG}" if lang else f"img/{name}"
     pics = "".join(f'<img class="{t}" src="{asset(f"{stem}-{t}.webp")}" width="{w}" height="{h}" alt="{e(alt)}"{load}>' for t in ("light", "dark"))
-    return f'<figure class="shot {cls}">{pics}{f"<figcaption>{cap}</figcaption>" if cap else ""}</figure>'
+    return f'<figure class="shot {cls or name}"><div class="pic">{pics}</div>{f"<figcaption>{cap}</figcaption>" if cap else ""}</figure>'
 
 
 ICONS = {
@@ -146,7 +146,7 @@ def prose(md: str) -> str:
 
 
 def cmd(text: str) -> str:
-    return (f'<div class="cmd"><pre><code>{e(text)}</code></pre>'
+    return (f'<div class="cmd"><pre tabindex="0"><code>{e(text)}</code></pre>'
             f'<button type="button" class="copy" data-done="{L("Copied", "Kopyalandı")}">{L("Copy", "Kopyala")}</button></div>')
 
 
@@ -270,7 +270,7 @@ def lumiere() -> tuple[str, str, str]:
 <figcaption>{L("Guide mode in Windows' settings. ALICE drew the pointer and the note; the sentence is an example.", "Windows ayarlarında Rehber modu. İmleci ve notu ALICE çizdi, cümle örnektir.")}</figcaption></figure></section>
 
 <section class="band"><div class="wrap"><div class="two"><h2 class="serif">{L("You stay in charge", "Kontrol sende")}</h2>
-{shot("confirm", 1232, 336, L("ALICE is about to send a mail and waits: Cancel or Confirm, with a countdown from 10", "ALICE bir mail göndermek üzere ve bekliyor: Vazgeç ya da Onayla, 10'dan geri sayım"), L("Before she sends, deletes or pays, she waits ten seconds. If you do nothing, nothing happens.", "Göndermeden, silmeden ya da ödemeden önce on saniye bekler. Hiçbir şeye basmazsan bir şey olmaz."), "ask")}</div>
+{shot("confirm", 1248, 206, L("ALICE is about to send a mail and waits: Cancel or Confirm, with a countdown from 10", "ALICE bir mail göndermek üzere ve bekliyor: Vazgeç ya da Onayla, 10'dan geri sayım"), L("Before she sends, deletes or pays, she waits ten seconds. If you do nothing, nothing happens.", "Göndermeden, silmeden ya da ödemeden önce on saniye bekler. Hiçbir şeye basmazsan bir şey olmaz."), "ask")}</div>
 <div class="grid4">{keeps}</div></div></section>
 
 <section class="wrap"><div class="two"><h2 class="serif">{L("What she needs from you", "Senden ne ister")}</h2><div class="text">
@@ -377,8 +377,8 @@ def blank() -> str:
     return f'<span class="none">{L("The card doesn&#39;t say", "Kartta yazmıyor")}</span>'
 
 
-def model_rows() -> str:
-    rows = "".join(f'<li><h3><a href="{url("models/" + slug(m["name"]))}">{e(m["name"])}</a>{" <mark>taslak</mark>" if m.get("draft") else ""}</h3>'
+def model_rows(h: str = "h3") -> str:
+    rows = "".join(f'<li><{h}><a href="{url("models/" + slug(m["name"]))}">{e(m["name"])}</a>{f" <mark>{L('draft', 'taslak')}</mark>" if m.get("draft") else ""}</{h}>'
                    f'<span>{count(m["params"]) + L(" parameters", " parametre") if m.get("params") else e(m.get("params_label") or "")}</span>'
                    f'<span>{L("From", "Temeli:")} {e(", ".join(b.split("/")[-1] for b in m["base"])) or blank()}</span><span>{day(m["created"])}</span></li>' for m in MODELS)
     return f'<ul class="vers models">{rows}</ul>'
@@ -387,7 +387,7 @@ def model_rows() -> str:
 def models() -> tuple[str, str, str]:
     body = f"""<section class="wrap top"><h1 class="serif">{L("Models", "Modeller")}</h1>
 <p class="lead">{L("The language models published under the ALICE name. You can run them on your own computer, with or without ALICE Lumière.", "ALICE adıyla yayınlanan dil modelleri. Kendi bilgisayarında çalıştırabilirsin, ALICE Lumière ile ya da onsuz.")}</p></section>
-<section class="wrap">{model_rows()}</section>"""
+<section class="wrap">{model_rows("h2")}</section>"""
     return (L("Models", "Modeller"), L("Language models published under the ALICE name.", "ALICE adıyla yayınlanan dil modelleri."), body)
 
 
