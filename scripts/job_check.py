@@ -9,6 +9,7 @@ connection breaks. Here two requests of the user's are done with such a model, f
 
 - "2048 oyna, ben dur diyene kadar devam et", in a real browser: does it start, does it go on, how fast, and does "dur" end it?
 - "yeni tuval aç, siyahı seç, basit bir uçak çiz", on a paint page and in Windows' own Paint: is it all there at the end?
+- small steps beside a video that never rests: is each result true, a hairline that was drawn, a like, a dead button, the wrong arrow?
 
 The page tells what really reached it. What this can't show is what the real model hears and sees.
 """
@@ -73,6 +74,24 @@ s.onclick = () => tell({ev: 'button', name: 'Kaydet'}); d.onclick = () => tell({
 c.onpointerdown = e => {c.setPointerCapture(e.pointerId); on = [[e.offsetX, e.offsetY]]};
 c.onpointermove = e => {if (on) {const l = on.at(-1); q.strokeStyle = colour; q.beginPath(); q.moveTo(...l); q.lineTo(e.offsetX, e.offsetY); q.stroke(); on.push([e.offsetX, e.offsetY])}};
 c.onpointerup = () => {tell({ev: 'line', colour, points: on}); on = null};
+tell({ev: 'up'});
+</script>"""
+
+
+SHORTS = """<!doctype html><meta charset=utf-8><title>Kısa videolar</title><style>*{margin:0;user-select:none;font:15px sans-serif}
+body{padding:10px;height:3000px}button{width:120px;height:32px;border:1px solid #888;background:#eee}canvas{border:1px solid #888}
+#v{position:absolute;left:480px;top:70px}#d:hover{background:#ddd}</style>
+<button id=p aria-label="Önceki video">^</button> <button id=n aria-label="Sonraki video">v</button> <button id=b aria-label="Beğen">o</button>
+<button id=d aria-label="Bozuk">Bozuk</button><br><br><canvas id=c width=400 height=380></canvas><canvas id=v width=360 height=380></canvas><script>
+const tell = o => fetch('/ev', {method: 'POST', body: JSON.stringify(o)});
+addEventListener('mousemove', e => tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}), {once: true});
+const f = v.getContext('2d'), q = c.getContext('2d'); let t = 0, on = null, still = true;
+const film = () => {t += 9; f.fillStyle = '#223'; f.fillRect(0, 0, 360, 380); f.fillStyle = '#e94'; f.fillRect(t % 300, 60, 90, 220)}; film();
+setInterval(() => still || film(), 60);
+for (const x of [p, n, b]) x.onclick = () => {tell({ev: 'button', name: x.ariaLabel}); if (x == b) {b.style.color = '#fff'; b.style.background = '#06f'}};
+v.onclick = () => {still = !still; tell({ev: 'video', still})}; addEventListener('scroll', () => tell({ev: 'scrolled', y: scrollY}));
+c.onpointerdown = e => {on = [e.offsetX, e.offsetY]; c.setPointerCapture(e.pointerId)};
+c.onpointermove = e => {if (on) {q.beginPath(); q.moveTo(...on); on = [e.offsetX, e.offsetY]; q.lineTo(...on); q.stroke()}}; c.onpointerup = () => {on = null; tell({ev: 'line'})};
 tell({ev: 'up'});
 </script>"""
 
@@ -322,6 +341,39 @@ def main(out: Path) -> int:
     took = live.ask("kaydet düğmesine tıkla", near)
     pressed = [r["name"] for r in page.got("button", wait=1)]
     check("paint page: the one named, not the one beside it", pressed == ["Kaydet"], f"{pressed}, {took:.1f} s; {times()}")
+    page.close()
+
+    # ------------------------------------------------------------------ is what it is told true?
+    page = Page(SHORTS)
+
+    def told(name: str, **args: Any) -> str:
+        """One step, and what the live model hears of it."""
+        def one() -> Iterator[Any]:
+            yield [(name, args)]
+            yield "Bak."
+        live.results.clear()
+        live.ask("şunu bir yap", one, 20)
+        return str(((live.results or [{}])[-1].get("response") or {}).get("result"))
+
+    line = {"do": "drag", "points": [at(120, 200), at(138, 190)]}
+    text = told("hands", steps=[line])
+    check("truth: a hairline that was drawn", bool(page.got("line", wait=1)) and hands.NOT_SEEN not in text, text)
+    text = told("hands", steps=[{"do": "drag", "points": [at(120, 500), at(160, 520)]}])
+    check("truth: a drag over an empty place", hands.NOT_SEEN in text, text)
+    text = told("reflex", goal='"Bozuk" düğmesine tıkla', at=at(454, 26))
+    check("truth: a button that does nothing", hands.NOT_SEEN in text or "whether" in text or "decides" in text, text)
+    told("reflex", goal="videoyu oynat", at=at(660, 260))
+    page.got("video", wait=1)
+    text = told("reflex", goal='"Beğen" düğmesine tıkla', at=at(328, 26))
+    check("truth: a like beside a video that plays", [r["name"] for r in page.got("button", wait=1)] == ["Beğen"] and hands.NOT_SEEN not in text
+          and "moves by itself" not in text, text)
+    page.rows[:] = [r for r in page.rows if r["ev"] != "button"]
+    text = told("reflex", goal="Sonraki videoya geç", at=at(70, 26))
+    check("truth: the arrow that was meant, not its opposite", [r["name"] for r in page.got("button", wait=1)] == ["Sonraki video"], text)
+    videos = len(page.got("video"))
+    text = told("reflex", goal="aşağı kaydır", at=at(660, 260), keys=["down"])
+    check("truth: scrolling over a video doesn't stop it", bool(page.got("scrolled", wait=1)) and len(page.got("video")) == videos, text)
+    shot("shorts")
     page.close()
 
     # ------------------------------------------------------------------ Windows' own Paint

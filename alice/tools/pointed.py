@@ -26,12 +26,12 @@ from typing import Any, Callable
 from alice.reflex.target import norm, parse, same_word, tokens
 from alice.tools import hands
 from alice.tools.base import ToolContext, ToolError, ToolResult
-from alice.tools.hands import NOT_SEEN, Step, picture, what_changed
+from alice.tools.hands import HOVER, LITTLE, NOT_SEEN, SEE, Step, drives, picture, places, what_changed
 
-HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
 REACT = 1.0  # s at most for the first sign that a click did something: a page takes a moment
 NEAR = ((0, -14), (0, 14), (-16, 0), (16, 0), (0, -28), (0, 28), (-34, 0), (34, 0), (-26, -22), (26, -22), (-26, 22), (26, 22))
 CLICK_REACH = 40.0  # thousandths of the screen: how far from the point the thing with that name is still the one to click
+SCROLL = 6  # notches: about a screenful less a few lines
 LOOK_NEAR = 0.35  # s at most for looking round a point
 
 NOT_DONE = "NOT DONE"  # alice/voice/deeds.py knows a step that failed by it
@@ -43,6 +43,19 @@ WHICH = (f"RESULT: {NOT_DONE}: nothing was clicked, as several things have that 
 
 NOTHING_MOVED = (f"RESULT: {NOT_SEEN}: it was sent, but nothing on the screen changed. It may be at its end already, or the pointer is over "
                  "something that doesn't scroll: look at the picture, and use hands with a scroll step over the right place.")
+
+# Two things that often stand side by side and are each other's opposite. "Sonraki videoya geç" with a point on "Önceki video" was
+# clicked and came back as sent, and the user heard "geçtim".
+_OPPOSITES = [(re.compile(a), re.compile(b)) for a, b in (
+    (r"\b(sonraki|next|ileri|forward)\w*\b", r"\b(onceki|previous|prev|geri|back)\w*\b"),
+    (r"\b(kabul|accept|allow|izin ver|onayla)\w*\b", r"\b(reddet|decline|reject|deny|engelle|block|iptal|cancel)\w*\b"),
+    (r"\b(buyut|yakinlastir|zoom in|artir|increase)\w*\b", r"\b(kucult|uzaklastir|zoom out|azalt|decrease)\w*\b"),
+    (r"\b(geri al|undo)\w*\b", r"\b(yinele|redo)\w*\b"),
+    (r"\b(begenme|dislike)\w*\b", r"\b(begen(?!me)|like)\w*\b"),
+    (r"\b(kaydetme|don.?t save)\w*\b", r"\b(kaydet(?!me)|(?<!don't )(?<!don’t )save)\w*\b"))]
+_SCROLLS = re.compile(r"\b(kaydir\w*|scroll\w*)\b")
+_UP = re.compile(r"\b(yukari\w*|up|page ?up)\b")
+_PLAYS = re.compile(r"\b(oynat\w*|duraklat\w*|play|pause|resume)\b")
 
 _PRESS = re.compile(r"\b(press\w*|hit|tap|spam\w*|tus\w*|ok tus\w*|bas|basar\w*|basip|basmaya|tusla\w*)\b")
 _DOUBLE = re.compile(r"\b(double[- ]?click\w*|cift tikla\w*|iki kere tikla\w*)\b")
@@ -93,6 +106,16 @@ def is_it(want: tuple[str, ...], chain: list[Under]) -> Under | None:
     return None
 
 
+def opposite(goal: str, name: str) -> str:
+    """The word of the goal whose opposite this thing is ("" = it isn't)."""
+    said, there = norm(goal), norm(name)
+    for one, other in _OPPOSITES:
+        for a, b in ((one, other), (other, one)):
+            if (word := a.search(said)) and not b.search(said) and b.search(there) and not a.search(there):
+                return word.group(0)
+    return ""
+
+
 def _call(row: Under) -> str:
     return f"'{row[0][:70]}'" + (f" ({row[1]})" if row[1] else "")
 
@@ -110,8 +133,16 @@ def settle_on(goal: str, x: int, y: int, on: Any, screen: tuple[float, float, fl
     `screen`: its edges."""
     from alice.reflex.observers import is_window_chrome
 
+    from alice.tools.named import beside
+
     want, chain = wanted(goal), under(x, y)
     named = next((r for r in chain if r[0] and r[1] not in ("Window", "Document", "Pane")), None)
+    if named is not None and (word := opposite(goal, named[0])):
+        one = beside(word, x, y, screen, CLICK_REACH) if screen is not None else None
+        if one is None or opposite(goal, one.name):
+            raise ToolError(f"{NOT_DONE}: at that point is {_call(named)}, the opposite of what you want. Nothing was clicked. Look at the "
+                            "newest picture and give the right point.")
+        return round((one.rect[0] + one.rect[2]) / 2), round((one.rect[1] + one.rect[3]) / 2), f"'{one.name[:70]}'", True
     if not want or named is None:
         return x, y, _call(named) if named is not None else "", False
     hit = is_it(want, chain)
@@ -123,11 +154,10 @@ def settle_on(goal: str, x: int, y: int, on: Any, screen: tuple[float, float, fl
             break
         if on(x + dx, y + dy) and (hit := is_it(want, under(x + dx, y + dy))) is not None:
             return *_inside(hit, x + dx, y + dy), _call(hit), True
-    # On a wide screen the thing next door is further away than that
-    from alice.tools.named import beside
-
+    # On a wide screen the thing next door is further away than that. What was written between quotes and is only once in the
+    # window is meant wherever it is: in Paint "Fırça" was given with a point on the rubber.
     quoted = re.search(r"[\"“]([^\"“”]{1,120})[\"”]", goal)
-    one = beside(quoted[1], x, y, screen, CLICK_REACH) if quoted and screen is not None else None
+    one = beside(quoted[1], x, y, screen, CLICK_REACH, only=True) if quoted and screen is not None else None
     if one is not None:
         mid = round((one.rect[0] + one.rect[2]) / 2), round((one.rect[1] + one.rect[3]) / 2)
         if on(*mid) and (hit := is_it(want, under(*mid))) is not None:  # it can really be seen there
@@ -183,7 +213,7 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
         press_first: list[str] | None = None, hold_seconds: float | None = None, title: str = "") -> ToolResult:
     """Click the point, then press, type and press again: whichever of them were given, in this order."""
     from alice.agent import CLICK_DONE
-    from alice.modes import dry_run, step_confirm
+    from alice.modes import dry_run
     from alice.modes.policy import current_mode, guard
 
     guard(ctx, "reflex", "run")
@@ -202,12 +232,16 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     if at not in (None, [], ""):
         y, x = _point(at)
         px, py = screen.point(y, x)
+        if _SCROLLS.search(said) and not text and not press_first and not re.search(r"\b(tikla\w*|click\w*)\b", said):
+            # It gives the place to scroll at. A click there first stopped the video the user was watching
+            up = bool(_UP.search(said)) or any(norm(str(k)).replace(" ", "") in ("up", "pageup") for k in keys or [])
+            return tool._run(ctx, [Step("scroll", [(px, py)], amount=-SCROLL if up else SCROLL, said=1)], screen, monitor)
         px, py, here, known = settle_on(goal, px, py, screen.holds,
                                           (screen.left, screen.top, screen.left + screen.width, screen.top + screen.height))
         spot = (px, py)
         do = "double_click" if _DOUBLE.search(said) else "right_click" if _RIGHT.search(said) else "click"
         if not planned:
-            if current_mode(ctx) == "drive" and not step_confirm.active(ctx):  # what lights up under the pointer is not what the click did
+            if drives(ctx):  # what lights up under the pointer is not what the click did
                 tool._run(ctx, [Step("move", [spot], said=1)], screen, monitor, judge=False)
                 time.sleep(HOVER)
             # Both from now: a button that lit up under the pointer would count as something that moves by itself
@@ -216,13 +250,15 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
         if planned or "not sent" in res.text or not res.text.startswith("done:"):
             return res  # a preview, or the user said no to this step
         did.append(f"{do.replace('_', ' ')} on {here or 'the point'}")
+        if do == "click" and _PLAYS.search(said):
+            ctx.state["played_at"] = time.monotonic()  # alice/tools/extras.py: the play key right after it would undo it
     rest: list[Step] = [Step("key", keys=[str(k)], said=0) for k in press_first or [] if str(k).strip()]
     if text:
         rest.append(Step("type", text=str(text).replace("\r\n", "\n")))
     pressed = [k for combo in keys or [] for k in str(combo).split()]
     if pressed:
         rest.append(Step("key", keys=pressed, seconds=hold_seconds))
-    changed: bool | None = None
+    changed: bool | str | None = None
     if rest:
         if spot is not None:
             time.sleep(0.12)  # the field takes the keyboard
@@ -232,17 +268,17 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
         if planned or not res.text.startswith("done:"):
             return res
         did += [s.describe() for s in rest]
-    changed = what_changed(monitor, earlier, before, REACT)
+    changed = what_changed(monitor, earlier, before, REACT, places(screen, [Step("click", [spot])]) if spot is not None else ())
     line = "done: " + ", then ".join(did)
     if here and not known and wanted(goal):
         notes.append(f"What is at that point is called {here}. If that is not what they meant, the picture shows it: put it right.")
     if changed:
-        single = spot is not None and known and not rest
+        single = spot is not None and known and not rest and changed != LITTLE
         notes.append(CLICK_DONE if single else "RESULT: sent, and the screen changed. Look at the picture that comes with this: does it show "
                      "what they asked for? Only this was done; if more is left, take the next step.")
     elif changed is None:
-        notes.append("RESULT: sent. The screen can't tell by itself whether it worked: look at the picture.")
+        notes.append(SEE)
     else:
-        notes.append(f"RESULT: {NOT_SEEN}: it was sent, but nothing on the screen changed. Unless the picture shows that it was so "
-                     "already, it did not work: try another point or another way, and don't say it is done.")
+        notes.append(f"RESULT: {NOT_SEEN}: it was sent, and no change on the screen was measured. The picture decides: if it shows "
+                     "what they asked for, it is done, and say so. If it doesn't, it did not work: try another point or another way, and don't say it is done.")
     return ToolResult("\n".join([line, *notes]))

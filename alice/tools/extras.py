@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any
 
 import httpx
@@ -11,6 +12,7 @@ import httpx
 from alice.tools.base import COMPUTER, DANGER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
+AFTER_A_CLICK = 1.5  # s: a click on a play button and the play key in one answer are two actions for one request
 _WHOLE_DAY = re.compile(r"^(?:today|bugün|yesterday|dün|\d{4}-\d{2}-\d{2})$")
 
 
@@ -151,12 +153,13 @@ class Media(Tool):
             return ToolResult(media.cancel_shutdown())
         from alice.extras import nowplaying
 
+        if action == "play_pause" and time.monotonic() - ctx.state.get("played_at", -1e9) < AFTER_A_CLICK:
+            return ToolResult("not run: your click on the play button a moment ago did this already, and doing both undoes it. Look at the "
+                              "picture; only if it shows that nothing happened, call this again in the next step.")
         if action == "now":
             return ToolResult(nowplaying.describe(nowplaying.now()))
         if action in nowplaying.CONTROL and nowplaying.control(action):
             # Goes to the app actually playing (the media key used to hit the last-focused one); report, don't assume
-            import time
-
             time.sleep(0.7)
             return ToolResult(f"done; now: {nowplaying.describe(nowplaying.now())}")
         return ToolResult(media.key(action, times if action.startswith("volume") else 1))

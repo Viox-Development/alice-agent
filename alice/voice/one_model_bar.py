@@ -605,9 +605,14 @@ class BarSession(ScreenSession):
                 except LiveError:
                     pass  # known by `lost`
             elif not self._acted and deeds.order(step.heard or self._wanted):
-                self.log("live bar: it said it did something and had not, twice; the user is told")
                 if self._stream is not None:
                     self._stream.on_reset()
+                if self._pushed == 2:  # its step may be on the way: "I couldn't do that" was followed by the deed, 0.7 s later
+                    self._unmet, self._asked = step.heard, asked
+                    self._pointer("quiet")
+                    self._no_better(step, self.COMING)
+                    return
+                self.log("live bar: it said it did something and had not, twice; the user is told")
                 step.text = deeds.honest()
         self._pushed = 0  # answered, one way or the other: the next claim gets its own chance
         if not (self.in_turn or step.calls):
@@ -656,7 +661,10 @@ class BarSession(ScreenSession):
     AFTER = 3.0  # s after a job in which a claim without the user's words is about that job
     BETTER = 3.5  # s: how long a claim that went back may stay without another answer
 
-    def _no_better(self, step: Step) -> None:
+    COMING = 1.5  # s after the second claim: the step for it may still come
+    LATELY = 60.0  # s: what it says without having been asked for anything is about what it did just now
+
+    def _no_better(self, step: Step, wait: float | None = None) -> None:
         """It went back, and nothing comes: then it counts as said twice, and the user isn't left without a word."""
         now = self._now
 
@@ -665,13 +673,13 @@ class BarSession(ScreenSession):
                 now.text = step.text
                 self._finish()
 
-        timer = threading.Timer(self.BETTER, check)
+        timer = threading.Timer(self.BETTER if wait is None else wait, check)
         timer.daemon = True
         timer.start()
 
     def _baseless(self, step: Step) -> str:
         """"Tıkladım", "hemen açıyorum", with no step behind it, or on top of a step that failed: what the model is told."""
-        if (step.calls or self._calls or self._cut or not deeds.says_it_acts(step.text) or self._stops(step.heard)
+        if (step.calls or self._calls or self._cut or not deeds.says_it_acts(step.text, step.heard or self._wanted) or self._stops(step.heard)
                 or time.monotonic() - self._stopped < self.REFUSE):
             return ""
         if self.open_mic and not self.in_turn and not step.heard and self._voice_at < self._left:
@@ -679,8 +687,9 @@ class BarSession(ScreenSession):
         if ALICE.drawn and wipe_words(step.heard):
             return ""  # they are off the screen already
         said = step.text.strip()
-        if deeds.question(step.heard or self._wanted) or step.heard and self.in_turn and not deeds.order(step.heard):
-            return ""  # "yaptın mı?", or a word beside the job
+        lately = self.in_turn or time.monotonic() - self._acted_until < self.LATELY
+        if deeds.question(step.heard or self._wanted) or step.heard and lately and not deeds.order(step.heard):
+            return ""  # "yaptın mı?", a word beside the job, or "tamam, güzel" after it: "evet, açtım" is true then
         if not self._acted or step.heard and self.in_turn:
             return deeds.nothing_done(said)
         return deeds.it_failed(said, self._last) if self.in_turn and deeds.failed(self._last) else ""

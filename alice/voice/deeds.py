@@ -35,6 +35,7 @@ _NO_DEED_EN = re.compile(r"\bi (liked|loved|wanted|needed|noticed|heard|understo
 _ORDER = re.compile(
     r"\b(a[çc]|kapat|t[ıi]kla|bas|yaz|[çc]iz|se[çc]|git|gir|ge[çc]|oyna|oynat|ba[şs]la|ba[şs]lat|durdur|kayd[ıi]r|sil|kaydet|g[öo]nder|[çc]al|bul|ara|getir|"
     r"yap|devam et|de[ğg]i[şs]tir|indir|kur|koy|ta[şs][ıi]|s[üu]r[üu]kle|b[üu]y[üu]t|k[üu][çc][üu]lt|k[ıi]s|y[üu]kselt|al|boya|ekle|temizle|yenile|"
+    r"be[ğg]en|g[öo]ster|kapa|payla[şs]|izlet|dinlet|atla|ilerlet|kopyala|yap[ıi][şs]t[ıi]r|kes|d[öo]nd[üu]r|uygula|[çc]ek|abone ol|"
     r"open|close|click|press|tap|play|pause|draw|type|write|select|choose|pick|go to|start|scroll|move|drag|delete|save|send|find|search|make|put|turn)"
     r"(ar m[ıi]s[ıi]n|er misin|[ıi]r m[ıi]s[ıi]n|ur musun|[üu]r m[üu]s[üu]n|sana|sene|abilir misin|ebilir misin|[ıiuü]n|y[ıiuü]n)?\b", re.I)
 
@@ -43,9 +44,9 @@ _FAILED = re.compile(r"^ERROR\b|NOT DONE|NOT CONFIRMED|NOT RUN|NOT TYPED|the goa
 
 NOTHING_DONE = ("[A note, not the user: you said \"{said}\", but you called no tool, so nothing happened on their computer. If they asked "
                 "for something to be done, do it now: answer with the tool call and no words. If they didn't, give your answer again.]")
-IT_FAILED = ("[A note, not the user: you said \"{said}\", but the last step's result says: {result}\nLook at the newest picture. If what they "
-             "asked for isn't there, do it another way now, with a tool call and no words. If it can't be done, say so plainly. Only if "
-             "the picture shows it, say that it is done.]")
+IT_FAILED = ("[A note, not the user: you said \"{said}\", but the last step's result says: {result}\nLook at the newest picture, it decides. "
+             "If it shows what they asked for, it is done: say so, and don't do it again. If it isn't there, do it another way now, with a "
+             "tool call and no words. If it can't be done, say so plainly.]")
 GO_ON = ("[A note, not the user: they said \"{words}\" and have not said stop, so this is not over. Take the next step now: a tool call, no "
          "words, several moves in it if you can. Never ask whether to go on. Only if it can't go on at all, say in one sentence why.]")
 
@@ -55,11 +56,17 @@ def _short(text: str, n: int) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
-def says_it_acts(text: str) -> bool:
-    """"Tıkladım", "Hemen açıyorum", "Done": does this answer tell of something being done on the computer?"""
+_LIKE = re.compile(r"\bbe[ğg]en(i[rl]\w*|di\w*|iyor\w*|ece\w*)?\b", re.I)
+
+
+def says_it_acts(text: str, asked: str = "") -> bool:
+    """"Tıkladım", "Hemen açıyorum", "Done": does this answer tell of something being done on the computer? `asked`: the user's
+    words. "Beğendim" is an opinion, unless they said "videoyu beğen"."""
     text = " ".join((text or "").split())
     if not text or text.endswith("?"):
         return False
+    if asked and _LIKE.search(text) and _LIKE.search(asked) and order(asked):
+        return True
     if _WITH_NOUN.search(text) or (_EN.search(text) and not _NO_DEED_EN.search(text)):
         return True
     return any(not _NO_DEED.match(m.group(0)) for rx in (_DID, _DOES) for m in rx.finditer(text))

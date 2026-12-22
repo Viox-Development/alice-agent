@@ -417,12 +417,12 @@ def changed_regions(prev: Any, cur: Any, grid: tuple[int, int] = DIFF_GRID) -> l
 IMAGE_CHANGE = 0.001  # screen counts as changed if this fraction of the frame changed (blinking cursor ~0.3%, card ~30%)
 
 
-def moving_places(before: Any, now: Any) -> list[Rect]:
+def moving_places(before: Any, now: Any, grid: tuple[int, int] = DIFF_GRID) -> list[Rect]:
     """Where the picture changes though nobody did anything: a video, an advert, a spinner. Each place is one cell larger
     on every side, as the next frame of a video moves somewhere else in it."""
-    gw, gh = DIFF_GRID
+    gw, gh = grid
     return [(max(0.0, left - 1 / gw), max(0.0, top - 1 / gh), min(1.0, right + 1 / gw), min(1.0, bottom + 1 / gh))
-            for left, top, right, bottom in changed_regions(before, now) or []]
+            for left, top, right, bottom in changed_regions(before, now, grid) or []]
 
 
 def touches(rect: Rect | None, places: Sequence[Rect]) -> bool:

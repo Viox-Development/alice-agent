@@ -150,8 +150,9 @@ class Search:
         return out
 
 
-def beside(want: str, x: int, y: int, screen: Rect, reach: float) -> Thing | None:
-    """For a click: the thing with this name at the point or right beside it. None where it can't be asked."""
+def beside(want: str, x: int, y: int, screen: Rect, reach: float, only: bool = False) -> Thing | None:
+    """For a click: the thing with this name at the point or right beside it. `only`: also further away, when nothing else has
+    the name. None where it can't be asked."""
     import sys
 
     if sys.platform != "win32":
@@ -162,6 +163,7 @@ def beside(want: str, x: int, y: int, screen: Rect, reach: float) -> Thing | Non
         from alice.hud.follow import _Windows
 
         box = (x - 8.0, y - 8.0, x + 8.0, y + 8.0)
-        return Search(IUIA().iuia, _Windows().window)(box, want, screen, reach).near
+        found = Search(IUIA().iuia, _Windows().window)(box, want, screen, reach)
+        return found.near or (found.far[0] if only and len(found.far) == 1 else None)
     except Exception:  # noqa: BLE001 - no UI Automation here: the point is all there is
         return None
