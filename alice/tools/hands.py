@@ -21,6 +21,7 @@ from typing import Any, Iterator
 
 from alice.reflex.close_up import Region
 from alice.tools.base import COMPUTER, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.carried import Carry
 
 MAX_STEPS = 60
 MAX_TIMES = 100
@@ -71,6 +72,8 @@ class Step:
     colour: tuple[int, int, int] | None = None  # of the thing to follow
     said: int = 0  # points as the model gave them, before a curve was laid through
     grip: float = GRIP  # s it holds on at the end of a drag
+    carry: Carry | None = None  # it moves a thing from one place to another: was it picked up? (alice/tools/carried.py)
+    number: int = 0  # which step of the call
 
     def describe(self) -> str:
         what = self.do.replace("_", " ")
@@ -481,7 +484,7 @@ def _glide(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
     from alice.safety.killswitch import mouse_button_held
 
-    seconds = DRAG if step.seconds is None else step.seconds
+    seconds, carried = DRAG if step.seconds is None else step.seconds, False
     pg.moveTo(*step.points[0], _pause=False)
     with mouse_button_held(step.button):  # an abort lifts the button by itself
         pg.mouseDown(button=step.button, _pause=False)
@@ -489,9 +492,14 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
             _rest(ctx, time.monotonic() + GRIP)
             _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
                    lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
-            _rest(ctx, time.monotonic() + step.grip)
+            if step.carry is not None:
+                carried = step.carry.hold(step.number, step.grip, lambda until: _rest(ctx, until))
+            else:
+                _rest(ctx, time.monotonic() + step.grip)
         finally:
             pg.mouseUp(button=step.button, _pause=False)
+    if carried and step.carry is not None:
+        step.carry.put_down(lambda until: _rest(ctx, until))
 
 
 def _hold(ctx: ToolContext, pg: Any, x: int, y: int, button: str, seconds: float) -> None:
@@ -789,9 +797,11 @@ class Hands(Tool):
         ctx.state["last_outcome"] = None
         planned = dry_run.active(ctx)
         acts = [s for s in plan if s.do not in ("wait", "watch", "move", "follow")]
-        moved = next((s for s in plan if s.do == "drag" and len(s.points) == 2), None)
-        if moved is not None:
-            moved.grip = FIRST_GRIP
+        moved, carry = [(n, s) for n, s in enumerate(plan, 1) if s.do == "drag" and len(s.points) == 2], Carry()
+        for n, s in moved:
+            s.carry, s.number = carry, n
+        if moved:
+            moved[0][1].grip = FIRST_GRIP
         judge = judge and bool(acts) and not planned
         earlier = picture(monitor) if judge and needs_gate("click") else None
         before = picture(monitor) if earlier is not None else None
@@ -841,6 +851,9 @@ class Hands(Tool):
             if changed is False:  # after keys, most often another window or no field had the keyboard
                 line = f"{NOT_SEEN}: it was sent, but nothing on the screen changed." + (
                     " Click the game, window or field first, then send it again." if typed else "") + (" " + expected(expect) if expect else "")
+            if missed := carry.missed():
+                line = f"{NOT_SEEN}: {missed}. {expected(expect)}"
+                ctx.state["last_outcome"] = unverified("drag", missed)
             notes.append(line.rstrip())
         elif acts and not seen and judge:
             computer.settle_screen(monitor, max_wait=SETTLE)
