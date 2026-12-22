@@ -1,0 +1,247 @@
+"""Do the screen jobs with ALICE Live and measure how they went. evals/screen/README.md says what comes out and what it means.
+
+    python -m evals.screen                       with a stand-in for the model (no key, no network)
+    python -m evals.screen --gemini              with the real one: your key, your mouse, about 25 minutes
+    python -m evals.screen --only drag --only game
+    python -m evals.screen --compare OLD NEW     two runs side by side
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+if __package__ in (None, ""):  # started as a file
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from evals.screen import apart, jobs, score  # noqa: F401 - the two lists fill cases.JOBS
+from evals.screen.cases import JOBS, Job
+from evals.screen.standin import HABITS
+
+RESULTS = Path(__file__).resolve().parents[1] / "results" / "screen"
+SETTLE = 0.8  # s after the turn for the windows to say how they stand
+
+WARNING = """
+ALICE şimdi senin fareni ve klavyeni kullanacak: {n} iş, yaklaşık {minutes} dakika.
+
+* Yalnız kendi açtığı deneme pencerelerine dokunur. Senin pencerelerin bir perdenin arkasında kalır, görüntüleri de gönderilmez.
+* Gemini anahtarınla {n} canlı oturum açar. Ücretli anahtarda bunun ücreti senin hesabına yazılır; sonunda tahmini tutar yazar.
+* Durdurmak için: iki kez Esc, ya da bu pencerede Ctrl+C. Fareyi oynatırsan o iş sayılmaz.
+"""
+
+
+def pick(only: list[str] | None, which: str) -> list[Job]:
+    out = [j for j in JOBS if (which == "all" or j.apart is (which == "apart")) and (not only or any(o in (j.id, j.kind) for o in only))]
+    return [j for j in out if not j.windows_only or sys.platform == "win32"]
+
+
+def one(job: Job, seed: int, n: int, desk: Any, alice: Any, out: Path) -> dict[str, Any]:
+    """One job, from its windows to its numbers."""
+    from alice.modes.drive import monitor
+
+    case = job.case(seed)
+    row: dict[str, Any] = {"job": job.id, "kind": job.kind, "apart": job.apart, "seed": seed, "time": n, "say": case.say, "cannot": case.cannot, "answer": case.answer,
+                           "until_stop": case.until_stop, "eyes": case.eyes, "counts": True, "trouble": "", "reached": False, "reply": "", "wrong": [], "missed": 0,
+                           "outside": [], "steps": 0, "first": None, "result": None, "over": None, "asked": [], "tools": []}
+    touched = threading.Event()
+    try:
+        screen = desk.open(case.windows)
+        since: list[float] = []  # when it came to stand as asked, for as long as it has
+        watching = threading.Event()
+
+        def watch() -> None:
+            while not watching.is_set():
+                try:
+                    ok = bool(case.done(screen))
+                except (KeyError, IndexError, ValueError):
+                    ok = False
+                if ok and not since:
+                    since.append(time.time())
+                elif not ok:
+                    since.clear()
+                if monitor.taken and not desk.simulated:
+                    touched.set()
+                with screen.changed:
+                    screen.changed.wait(0.05)
+        threading.Thread(target=watch, daemon=True).start()
+        begun = alice.begin(case, screen)
+        if case.during is not None:
+            threading.Thread(target=case.during, args=(desk,), daemon=True).start()
+        in_time = alice.wait(case.limit)
+        screen.ended = time.time()
+        time.sleep(SETTLE)
+        watching.set()
+        try:
+            reached = bool(case.done(screen))
+        except (KeyError, IndexError, ValueError):
+            reached = False
+        wrong, missed = screen.wrong(case.right, begun)
+        inputs = [e["t"] for e in screen.events if e["ev"] in ("hit", "miss", "key", "state") and e["t"] >= begun]
+        row.update(reached=reached, reply=alice.reply(), wrong=wrong, missed=missed, outside=list(desk.fence.outside), steps=len(alice.steps()), tools=alice.steps(),
+                   first=round(inputs[0] - begun, 1) if inputs else None, over=round(screen.ended - begun, 1), asked=list(alice.asked), in_time=in_time,
+                   result=round(max(0.0, since[0] - begun), 1) if reached and since and inputs and not case.cannot else None)
+        if not job.apart:
+            row["results"] = alice.results()
+        if alice.model is not None and alice.model.trouble:
+            row["trouble"] = f"the stand-in's plan broke: {alice.model.trouble}"
+        if touched.is_set() and not alice.habit:
+            row.update(counts=False, trouble="somebody used the mouse or the keyboard")
+        if "gave the job up" in row["reply"]:
+            row["trouble"] = "the live model handed it over or could not be reached"
+        picture(out / f"{job.id}-{seed}-{n}.png", apart=job.apart)
+    except RuntimeError as e:
+        row.update(counts=False, trouble=str(e))
+    finally:
+        desk.close()
+    return score.verdict(row)
+
+
+def picture(path: Path, apart: bool) -> None:
+    """How it looked at the end. Of a job kept apart there is none: nobody is to look at it."""
+    from PIL import Image
+
+    from alice.tools import hands
+    from alice.tools.imaging import screen_capture
+
+    if apart:
+        return
+    m, _n = hands.the_screen()
+    with screen_capture() as sct:
+        raw = sct.grab({"left": m.left, "top": m.top, "width": m.width, "height": m.height})
+    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    img.thumbnail((1600, 1000))
+    img.save(path)
+
+
+def commit() -> str:
+    r = subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=Path(__file__).parent)
+    return r.stdout.strip()
+
+
+def before(kind: str, out: Path) -> Path | None:
+    """The last whole run of the same kind."""
+    past = sorted(p for p in RESULTS.glob(f"*-{kind}") if p != out and (p / "results.json").is_file())
+    return past[-1] if past else None
+
+
+def go(args: argparse.Namespace) -> int:
+    from evals.screen.live import Alice, config, own_home, ready
+
+    real = args.gemini
+    if why := ready(real):
+        print(why)
+        return 2
+    todo = [(j, s, n) for n in range(args.times) for s in args.seed for j in pick(args.only, args.which)]
+    if not todo:
+        print("no such job; --list shows them")
+        return 2
+    if real and not args.yes:
+        print(WARNING.format(n=len(todo), minutes=max(1, round(len(todo) * 0.7))))
+        if input("Başlasın mı? (e/h) ").strip().lower() not in ("e", "evet", "y", "yes"):
+            return 0
+    kind = "gemini" if real else args.habit
+    out = args.out or RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}-{kind}"
+    out.mkdir(parents=True, exist_ok=True)
+
+    cfg, home = config(real), own_home()
+    from alice import __version__
+    from alice.safety.killswitch import global_kill_switch
+    from evals.screen.desk import Desk
+
+    desk = Desk(cover=not args.no_cover)
+    enough = threading.Event()
+    alice, area = None, desk._area()
+    result: dict[str, Any] = {"meta": {"started": f"{datetime.now():%Y-%m-%d %H:%M}", "habit": "" if real else args.habit, "model": "", "version": __version__, "commit": commit(),
+                                       "platform": platform.platform(terse=True), "screen": f"{area[2]} x {area[3]}", "seed": ", ".join(map(str, args.seed)), "stopped": ""}, "runs": []}
+    try:
+        alice = Alice(desk, "" if real else args.habit, cfg, home)
+        desk.fence.put_up()
+        global_kill_switch.start_global_listener()
+        global_kill_switch.register_callback(enough.set)
+        for i, (job, seed, n) in enumerate(todo, 1):
+            enough.clear()
+            row = one(job, seed, n, desk, alice, out)
+            result["runs"].append(row)
+            result["meta"]["model"] = alice.used
+            (out / "results.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+            if job.apart:
+                print(f"[{i}/{len(todo)}] a job kept apart", flush=True)
+            else:
+                print(f"[{i}/{len(todo)}] {'ok  ' if row['finished'] else 'FAIL' if row['counts'] else 'skip'} {job.id}: {row['steps']} steps, {row['over']} s, {row['reply']!r:.90}"
+                      + (f"; wrong: {row['wrong']}" if row["wrong"] else "") + ("; NOT TRUE" if row["false_done"] or row["false_not"] else "")
+                      + (f"; {row['trouble']}" if row["trouble"] else ""), flush=True)
+            if enough.is_set():
+                result["meta"]["stopped"] = "by the user (Esc twice)"
+                break
+    except KeyboardInterrupt:
+        result["meta"]["stopped"] = "by the user (Ctrl+C)"
+    finally:
+        desk.put_away()
+        if alice is not None:
+            alice.app.stop(alice.sid)
+            alice.close()
+    text = score.report(result)
+    if real:
+        text += "\n" + cost() + "\n"
+    past = args.against or before(kind, out)
+    lost: list[str] = []
+    if past:
+        more, lost = score.compare(score.read(Path(past)), result)
+        text += "\n" + more
+    (out / "results.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "report.md").write_text(text, encoding="utf-8")
+    print("\n" + text + f"\n{out / 'report.md'}")
+    return 1 if args.against and lost else 0
+
+
+def cost() -> str:
+    from alice.voice import live_usage
+
+    rows = [json.loads(line) for line in live_usage.path().read_text(encoding="utf-8").splitlines()] if live_usage.path().is_file() else []
+    usd = sum(float(r.get("usd") or 0) for r in rows)
+    return f"About {usd:.2f} USD with a paid key, by ALICE's own estimate; a free key pays nothing."
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m evals.screen", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--gemini", action="store_true", help="the real model, with your GEMINI_API_KEY (Windows)")
+    ap.add_argument("--yes", action="store_true", help="don't ask before it takes the mouse")
+    ap.add_argument("--habit", choices=HABITS, default="good", help="how the stand-in behaves")
+    ap.add_argument("--only", action="append", metavar="JOB_OR_KIND")
+    ap.add_argument("--which", choices=("all", "open", "apart"), default="all")
+    ap.add_argument("--seed", type=int, action="append", help="which words, names, places and shapes (default 1; can be given more than once)")
+    ap.add_argument("--times", type=int, default=1, help="how often each job is done; a real model is not the same twice")
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--against", type=Path, help="a run to compare with, instead of the last one of its kind; then a job that got lost is an error")
+    ap.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
+    ap.add_argument("--no-cover", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--list", action="store_true")
+    args = ap.parse_args(argv)
+    args.seed = args.seed or [1]
+    if args.list:
+        for j in JOBS:
+            if not j.apart:
+                print(f"{j.id:32} {j.kind:8} {j.case(args.seed[0]).say}")
+        print(f"and {sum(j.apart for j in JOBS)} that are kept apart: " + ", ".join(sorted({j.kind for j in JOBS if j.apart})))
+        return 0
+    if args.compare:
+        old, new = map(score.read, args.compare)
+        print(score.compare(old, new)[0])
+        return 0
+    return go(args)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)  # ALICE's own threads don't end by themselves
