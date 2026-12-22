@@ -718,6 +718,7 @@ const DOOR_MAIL = "ada@example.com";
 const no = (status, code, error) => ({ status, json: { error, code } });
 const tap = (id) => (page) => page.click("#" + id);
 const type = (id, text, enter) => async (page) => { await page.fill("#" + id, text); if (enter) await page.press("#" + id, "Enter"); };
+const tapJoin = (page) => page.click("section:not([hidden]) [data-join]");
 const signUp = [tap("new-password"), type("nuser", "ada"), type("nsecret", "correct horse battery", true), (page) => page.waitForSelector("#qr svg")];
 // name: [what /v1/link/open says beside DOOR (a function of status and json: it refuses), what is done on the page,
 // {action: another answer}, "light": in the light theme only]
@@ -725,8 +726,12 @@ const DOOR_VIEWS = {
   ways: [{}, []],
   "ways-logo": [{ logo: "/account/google-logo" }, [(page) => page.waitForFunction(() => document.getElementById("logo").naturalWidth > 0)]],
   "ways-error": [{ error: "Google didn't confirm who you are. Try again, or sign in another way." }, [], {}, "light"],
-  "ways-full": [{ signup: "full" }, [], {}, "light"],
-  other: [{ invites: true }, [tap("to-other")]],
+  join: [{}, [tapJoin]],
+  "ways-mail": [{ google: false }, []],
+  "join-mail": [{ google: false }, [tapJoin]],
+  "join-full": [{ signup: "full" }, [tapJoin], {}, "light"],
+  "join-closed": [{ signup: "closed" }, [tapJoin], {}, "light"],
+  other: [{}, [tap("to-other")]],
   "passkey-refused": [{}, [tap("to-other"), tap("passkey")], {}, "light"],
   code: [{ next: "code", address: DOOR_MAIL }, []],
   "code-wrong": [{ next: "code", address: DOOR_MAIL }, [type("digits", "123456", true)]],
@@ -734,11 +739,12 @@ const DOOR_VIEWS = {
   done: [DOOR_DONE, []],
   "done-fallback": [DOOR_DONE, [(page) => page.waitForSelector("#fallback:not([hidden])", { timeout: 9000 })]],
   "done-typed": [{ ...DOOR_DONE, back: "" }, [], {}, "light"],
-  password: [DOOR_BARE, []],
-  "password-otp": [DOOR_BARE, [type("user", "ada"), type("secret", "correct horse battery", true)]],
-  "password-wrong": [DOOR_BARE, [type("user", "ada"), type("secret", "correct horse battery", true), type("otp", "123456", true)], {}, "light"],
-  invite: [{ ...DOOR_BARE, invites: true }, [tap("login-back"), tap("to-invite")]],
-  "invite-wrong": [{ ...DOOR_BARE, invites: true }, [tap("login-back"), tap("to-invite"), type("ticket", "ABCD-EFGH", true)], { invite: no(400, "invite", "That invitation isn't right, or it was already used.") }, "light"],
+  start: [DOOR_BARE, []],
+  password: [{ ...DOOR_BARE, passkey: true }, [tap("to-password")]],
+  "password-otp": [DOOR_BARE, [tap("to-password"), type("user", "ada"), type("secret", "correct horse battery", true)]],
+  "password-wrong": [DOOR_BARE, [tap("to-password"), type("user", "ada"), type("secret", "correct horse battery", true), type("otp", "123456", true)], {}, "light"],
+  invite: [DOOR_BARE, [tap("join")]],
+  "invite-wrong": [DOOR_BARE, [tap("join"), type("ticket", "ABCD-EFGH", true)], { invite: no(400, "invite", "That invitation isn't right, or it was already used.") }, "light"],
   new: [{ next: "new" }, []],
   newpass: [{ next: "new" }, [tap("new-password")]],
   totp: [{ next: "new" }, signUp],

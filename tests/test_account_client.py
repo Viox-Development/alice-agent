@@ -109,6 +109,28 @@ def test_the_session_survives_a_restart_sealed_to_the_device(server, tmp_path):
     assert not stranger.signed_in
 
 
+def test_a_sign_in_goes_along_when_the_server_gets_a_new_address(server, tmp_path, monkeypatch):
+    def at(url, keys, name="phone"):
+        return cl.AccountClient(url, keys, "phone", name, transport=server.transport, clock=server.clock,
+                                path=tmp_path / name / "session.json")
+
+    phone, _, _ = sign_up(server, tmp_path)
+    phone.put("cloud", "k", b"v")
+    monkeypatch.setattr(cl, "DEFAULT_SERVER", "https://new.example")
+    assert not at("https://new.example", phone.keys).signed_in  # just another server: nothing is taken over
+    monkeypatch.setattr(cl, "FORMER_SERVERS", (URL,))
+    moved = at(URL, phone.keys)
+    assert moved.url == "https://new.example" and moved.signed_in and moved.get("cloud", "k") == b"v"
+    assert moved._server == phone._server and moved._pin == phone._pin and moved._vault_pins == phone._vault_pins
+    saved = json.loads((tmp_path / "phone" / "session.json").read_text())
+    assert saved["url"] == "https://new.example"
+    again = at("https://new.example", phone.keys)
+    assert again.signed_in and again.get("cloud", "k") == b"v"
+    old_code = moved.invite()["text"].replace("new.example", "alice.example")  # shown by an ALICE from before the move
+    joined = at("https://new.example", crypto.DeviceKeys.generate(), "tablet")
+    assert joined.join(old_code) == "pending"
+
+
 def test_an_expired_access_token_is_refreshed_once(server, tmp_path):
     phone, _, _ = sign_up(server, tmp_path)
     server.clock.now += st.ACCESS_TTL + 1

@@ -43,8 +43,10 @@ from alice.account import envelope as ev
 from alice.config import alice_home
 
 # The server every ALICE uses unless its owner names another one (Settings, under "Your own server"). The Android app has
-# the same address (Prefs.java); tests/test_account_panel.py keeps the two together.
-DEFAULT_SERVER = "https://204-216-213-242.sslip.io"
+# the same address (AccountClient.java); tests/test_account_panel.py keeps the two together.
+DEFAULT_SERVER = "https://account.alicelabs.app"
+# What DEFAULT_SERVER was before: the same server, so whoever signed in there is signed in at DEFAULT_SERVER (today()).
+FORMER_SERVERS: tuple[str, ...] = ("https://204-216-213-242.sslip.io",)
 SESSION_VERSION = 1
 TIMEOUT = 30
 POLL_WAIT = 20  # seconds one gateway poll waits; under TIMEOUT
@@ -90,6 +92,11 @@ def _batches(sizes: dict[str, int]) -> list[list[str]]:
 def default_server() -> str:
     """DEFAULT_SERVER, or ALICE_ACCOUNT_SERVER for a test or a company's own."""
     return os.environ.get("ALICE_ACCOUNT_SERVER", "").strip() or DEFAULT_SERVER
+
+
+def today(url: str) -> str:
+    """The address a server has now: DEFAULT_SERVER for one of its former addresses, any other as it is."""
+    return DEFAULT_SERVER if url in FORMER_SERVERS else url
 
 
 def folder() -> Path:
@@ -168,7 +175,7 @@ class AccountClient:
                  path: Path | None = None):
         if kind not in store.KINDS or kind == vault.SERVER_KIND:
             raise AccountClientError("Unknown device kind.")
-        self.url = check_url(url)
+        self.url = today(check_url(url))
         self.keys, self.kind, self.name = keys, kind, name
         self._call = transport or http_transport(self.url)
         self._clock = clock
@@ -199,9 +206,10 @@ class AccountClient:
             data = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        if not isinstance(data, dict) or data.get("version") != SESSION_VERSION or data.get("url") != self.url \
+        if not isinstance(data, dict) or data.get("version") != SESSION_VERSION or today(str(data.get("url"))) != self.url \
                 or data.get("device") != self.keys.device_id:
             return  # another server or another device's file: start clean rather than trust it
+        saved = str(data["url"])
         try:
             self._server = crypto.PublicKeys.from_dict(data["server"]) if data.get("server") else None
             self.account = str(data.get("account") or "")
@@ -219,12 +227,15 @@ class AccountClient:
             sealed = data.get("tokens")
             if sealed:
                 self._tokens = json.loads(self.keys.open(crypto.unb64(sealed), "account-session",
-                                                         aad=self._session_aad()))
+                                                         aad=self._session_aad(saved)))
         except (KeyError, ValueError, TypeError, crypto.CryptoError):
             self._tokens = {}
+            return
+        if saved != self.url:  # the server moved: kept under its new address from here on, with the keys it had
+            self._save()
 
-    def _session_aad(self) -> bytes:
-        return f"{self.url}\0{self.keys.device_id}".encode()
+    def _session_aad(self, url: str = "") -> bytes:
+        return f"{url or self.url}\0{self.keys.device_id}".encode()
 
     def _save(self) -> None:
         with self._lock:
@@ -535,7 +546,7 @@ class AccountClient:
             key, invite, root = crypto.unb64(fields["k"]), fields["i"], crypto.unb64(fields["r"]).hex()
         except (KeyError, ValueError):
             raise AccountClientError("That isn't a code from ALICE.") from None
-        if parts.scheme != "alice" or parts.netloc != "join" or check_url(fields.get("s", "")) != self.url:
+        if parts.scheme != "alice" or parts.netloc != "join" or today(check_url(fields.get("s", ""))) != self.url:
             raise AccountClientError("That isn't a code from ALICE.")
         self.server_keys()
         answer = self._request("POST", "/v1/devices/join", {"invite": invite, **self._device_fields()}, auth=False)

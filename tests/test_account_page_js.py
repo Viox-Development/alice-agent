@@ -33,7 +33,7 @@ def test_a_mailed_code_leads_to_a_new_account_and_back_to_the_app():
         answers.picked = { next: [{ picked: true }] };
         await load();
         eq(view(), "ways");
-        has("Sign in to ALICE Lumière", "Continue with Google", "If you don't have an account yet, we open one for you.", "Sign in another way");
+        has("Sign in to ALICE Lumière", "Continue with Google", "No account yet?", "Create an account", "Sign in another way");
         hasNot("Fingerprint", "Name and password", "invitation");  // two ways first, the rest behind one line
         eq(doc.documentElement.attrs["data-mode"], "light");
         $("address").value = "ada@example.com";
@@ -214,19 +214,22 @@ def test_a_browser_or_a_server_without_passkeys_doesnt_offer_them():
         """)
 
 
-def test_until_mail_and_google_are_set_up_the_page_signs_in_with_a_password_only():
+def test_until_mail_and_google_are_set_up_the_page_asks_first_whether_there_is_an_account():
     run("""
         passkeys({ id: "x" });
         answers.open = { ...OPEN, passkey: false, google: false, email: false, signup: "soon" };
         answers.password = { next: [[401, { error: "The name, password or code is wrong." }], DONE] };
         await load();
+        eq(view(), "start");
+        has("need an ALICE account", "Create an account", "Sign in");
+        await press("to-password");
         eq(view(), "password");
-        has("Sign in to ALICE Lumière", "New accounts can't be opened yet.");
-        hasNot("Continue with Google", "invitation", "Back", "Fingerprint");
-        eq($("login-back").hidden, true);
+        has("Sign in to ALICE Lumière", "No account yet?", "Create an account");
+        hasNot("Continue with Google", "Fingerprint");
         $("user").value = "ada"; $("secret").value = "correct horse battery";
         await press("login");
         eq(view(), "otp");
+        has("If you never made one, create it first.");  // said to everyone: the server isn't asked whether the name exists
         eq(sent("password"), []);
         $("otp").value = "123456";
         await press("second");
@@ -247,9 +250,12 @@ def test_an_invitation_opens_an_account_with_a_password():
         answers.totp = { text: "ABCD EFGH", uri: "otpauth://x", modules: ["101", "010", "101"] };
         answers["password/new"] = { next: [[400, { error: "That name is taken." }], DONE] };
         await load();
-        await press("login-back");
-        await press("to-invite");
+        await press("join");
         eq(view(), "invite");
+        has("Create an account", "an account opens with an invitation code");
+        await press("invite-back");
+        eq(view(), "start");
+        await press("join");
         $("ticket").value = "AAAA-BBBB-CCCC";
         await press("invite");
         has("That invitation isn't right");
@@ -273,6 +279,52 @@ def test_an_invitation_opens_an_account_with_a_password():
         """)
 
 
+def test_creating_an_account_uses_what_the_server_has():
+    run("""
+        answers.open = OPEN;
+        await load();
+        has("Sign in to ALICE Lumière", "No account yet?");
+        hasNot("invitation");
+        const join = [...$("v-ways").all()].find((n) => "join" in n.dataset);
+        join.fire("click");
+        eq(view(), "ways");
+        has("Create an account", "With Google, or with a code we send to your e-mail.", "If this address has an account already");
+        hasNot("No account yet?", "Sign in another way");
+        await press("have");
+        has("Sign in to ALICE Lumière", "No account yet?");
+        join.fire("click");
+        await press("to-invite");
+        eq(view(), "invite");
+        await press("invite-back");
+        has("With Google, or with a code");
+        """)
+    run("""
+        answers.open = { ...OPEN, signup: "closed" };  // an invitation opens an account there too
+        await load();
+        [...$("v-ways").all()].find((n) => "join" in n.dataset).fire("click");
+        eq(view(), "invite");
+        """)
+    run("""
+        answers.open = { ...OPEN, google: false, email: false, signup: "full" };
+        await load();
+        await press("join");
+        eq(view(), "full");
+        has("No room for new accounts");
+        await press("full-back");
+        eq(view(), "start");
+        """)
+    run("""
+        passkeys({ id: "cred" });
+        answers.open = { ...OPEN, google: false, email: false, signup: "soon" };
+        answers.passkey = { publicKey: { challenge: "ch" } };
+        answers["passkey/finish"] = DONE;
+        await load();
+        await press("to-password");
+        await press("login-passkey");
+        eq(view(), "done");
+        """)
+
+
 def test_adding_a_way_and_confirming_make_no_account():
     run("""
         passkeys({ id: "cred" });
@@ -281,7 +333,7 @@ def test_adding_a_way_and_confirming_make_no_account():
         answers["passkey/new/finish"] = DONE;
         await load();
         has("Another way to sign in", "Choose what you want to add to your account.");
-        hasNot("we open one for you");
+        hasNot("No account yet?", "Create an account");
         await press("to-other");
         hasNot("These only open", "invitation");
         await press("password");
@@ -304,7 +356,7 @@ def test_adding_a_way_and_confirming_make_no_account():
         answers.open = { ...OPEN, mode: "confirm" };
         await load();
         has("Is it you?", "so that nobody else who has your device can do this");
-        hasNot("we open one for you");
+        hasNot("No account yet?", "Create an account");
         await press("to-other");
         await press("password");
         eq(view(), "password");
@@ -354,7 +406,9 @@ def test_a_full_server_still_signs_its_people_in():
         answers.open = { ...OPEN, signup: "full", notice: true };
         await load();
         eq(view(), "ways");
-        has("There is no room for new accounts right now.", "What does the server keep?");
+        has("Sign in to ALICE Lumière", "What does the server keep?");
+        [...$("v-ways").all()].find((n) => "join" in n.dataset).fire("click");
+        has("No room for new accounts", "you can still sign in");
         """)
 
 

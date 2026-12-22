@@ -108,17 +108,29 @@ machine and prints them. A core, or the API, that runs out of memory ends alone 
 An account in which nothing runs by itself (no sign-in, key, rule, task or feed) has no core most of the time. The core
 starts when the phone asks and ends `core_idle_minutes` after the last request. `0` keeps every core running.
 
+## A new name
+
+Add an A record for the new name first. Then the usual command with `-PublicHost` moves the server:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 -Server my-server -PublicHost account.example.com
+```
+
+If the name doesn't lead to this server yet, it stops before anything changes. The old name goes into `former_hosts`: the apps
+that know it go on there, and its pages send people on to the new one, so keep its DNS record. Accounts and chats stay as they
+are. Passkeys belong to the old name and have to be added again. With Google sign-in, add the new redirect address first.
+
 ## Accounts
 
 The account page is `https://<your address>/account`. ALICE opens it, the person signs in there, and ALICE goes on by
 itself. A new account needs a mail address that was proven with a code or with Google, so set up at least one of the two
-below. Until then the page only signs in the people who have an account, with a name and a password.
+below. Until then **Create an account** asks for an invitation code.
 
 For a few people of your own you can do without both. This prints a code that opens one account within seven days, with a
-passkey or a password. They type it on the sign-in page under **Sign in another way** → **I have an invitation**:
+passkey or a password. They press **Create an account** on the sign-in page and type it there:
 
 ```bash
-sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server invite
+sudo -u alice env ALICE_HOME=/var/lib/alice ALICE_KEY_FILE=/etc/alice/device.key /opt/alice/venv/bin/alice server invite
 ```
 
 | `[server]` setting | Default | Meaning |
@@ -128,6 +140,7 @@ sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server inv
 | `new_account_tools` | `false` | may a new account's cloud chats run commands and edit files |
 | `account_max_bytes` | `2000000000` | what an account may keep in its folder |
 | `max_cores` | `60` | account cores at once; the ones used last keep theirs |
+| `former_hosts` | none | names this server had before `public_host`, see [below](#a-new-name) |
 | `notice` | none | a text file shown at `/privacy` and linked from the sign-in page |
 
 They are read when `alice-api` and `alice-server` start: `sudo systemctl restart alice-api alice-server`. A
@@ -152,6 +165,15 @@ that finishes the job. `accounts-removed/<id>` stays, so that nothing brings the
 account until they are 7 days old, the copies an update makes up to 14 days.
 
 ### Codes by e-mail
+
+Any mailbox or mail service with SMTP over TLS does. This asks for the address and its password, signs in once to see that
+they are right, and only then writes them down:
+
+```powershell
+ssh -t my-server sudo alice-mail
+```
+
+`sudo alice-mail off` turns the codes off again. What it writes:
 
 ```toml
 [server.mail]
@@ -298,7 +320,7 @@ A passkey signs in; it never approves a new device, which an approved device has
 
 | Setting | |
 |---|---|
-| `public_host` | the name passkeys belong to. If it changes, the old ones are useless. |
+| `public_host` | the name passkeys belong to. If it changes, the old ones are useless: sign in another way and add a new one. |
 | `android_cert_sha256` | for passkeys in the Android app: the fingerprint from `python -m alice.app.apk_cert ALICE.apk` |
 
 The calls are `/v1/passkeys` (list), `/register/begin` and `/finish`, `/remove`, `/login/begin` and `/finish`. A question

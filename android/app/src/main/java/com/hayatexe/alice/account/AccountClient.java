@@ -34,6 +34,17 @@ import org.json.JSONObject;
  * to this device's own key, so the stored session is useless without the keys (which KeyVault keeps).
  */
 public final class AccountClient {
+    /** The account server every ALICE uses unless its owner names another one, and what its address was before: the same as
+     *  alice.account.client.DEFAULT_SERVER and FORMER_SERVERS (tests/test_account_panel.py keeps them together). */
+    public static final String DEFAULT_SERVER = "https://account.alicelabs.app";
+    public static final String[] FORMER_SERVERS = {"https://204-216-213-242.sslip.io"};
+
+    /** The address a server has now: DEFAULT_SERVER for one of its former addresses, any other as it is. */
+    public static String today(String url) {
+        for (String was : FORMER_SERVERS) if (was.equals(url)) return DEFAULT_SERVER;
+        return url;
+    }
+
     static final int SESSION = 1;
     public static final int POLL_WAIT = 20;
     private static final int TIMEOUT_MS = 30_000;
@@ -130,7 +141,7 @@ public final class AccountClient {
 
     public AccountClient(String url, AccountCrypto.DeviceKeys keys, String kind, String name, Store store,
                          Transport transport) throws AccountError {
-        this.url = AccountCrypto.checkUrl(url);
+        this.url = today(AccountCrypto.checkUrl(url));
         this.keys = keys;
         this.kind = kind;
         this.name = name;
@@ -151,11 +162,12 @@ public final class AccountClient {
     static long now() { return System.currentTimeMillis() / 1000; }
 
     // --------------------------------------------------------------------------------------------- the session
-    private byte[] aad() { return utf8(url + "\0" + keys.deviceId); }
+    private byte[] aad(String server) { return utf8(server + "\0" + keys.deviceId); }
 
     private synchronized void load() {
         JSONObject d = store.load();
-        if (d == null || d.optInt("version") != SESSION || !url.equals(d.optString("url"))) return;
+        if (d == null || d.optInt("version") != SESSION || !url.equals(today(d.optString("url")))) return;
+        String saved = d.optString("url");
         // Signed in with other keys (the phone made new ones after it was removed): only what it knows of the server stays.
         boolean mine = keys.deviceId.equals(d.optString("device"));
         try {
@@ -174,11 +186,13 @@ public final class AccountClient {
             given = mine ? d.optString("given") : "";
             String t = d.optString("tokens");
             if (mine && !t.isEmpty()) {
-                tokens = new JSONObject(new String(keys.open(unb64(t), "account-session", aad()), StandardCharsets.UTF_8));
+                tokens = new JSONObject(new String(keys.open(unb64(t), "account-session", aad(saved)), StandardCharsets.UTF_8));
             }
         } catch (AccountError | JSONException e) {
             tokens = new JSONObject();
+            return;
         }
+        if (mine && !saved.equals(url)) save();  // the server moved: kept under its new address, with the keys it had
     }
 
     private synchronized void save() {
@@ -194,7 +208,7 @@ public final class AccountClient {
             if (vaultPins != null) d.put("vaults", vaultPins);
             if (!given.isEmpty()) d.put("given", given);
             d.put("tokens", tokens.length() == 0 ? ""
-                    : b64(AccountCrypto.seal(keys.publicKeys, utf8(tokens.toString()), "account-session", aad())));
+                    : b64(AccountCrypto.seal(keys.publicKeys, utf8(tokens.toString()), "account-session", aad(url))));
         } catch (JSONException | AccountError e) {
             throw new IllegalStateException(e);
         }

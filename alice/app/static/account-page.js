@@ -11,10 +11,11 @@
 
   const $ = (id) => document.getElementById(id);
   const link = location.hash.slice(1);
-  const LIT = { stop: 0, ways: .25, other: .3, password: .35, invite: .4, otp: .5, new: .4, newpass: .5, totp: .6, code: .6, create: .8, done: 1 };
+  const LIT = { stop: 0, start: .2, full: .2, ways: .25, other: .3, password: .35, invite: .4, otp: .5, new: .4, newpass: .5, totp: .6, code: .6, create: .8, done: 1 };
   const AWAY = 4500;      // how long ALICE has to come to the front before the page shows the code to type there
   let info = {};          // what /v1/link/open said
   let first = "ways";     // the view the page begins with
+  let joining = false;    // "Create an account" was pressed: the same ways, said for someone who has none yet
   let wait = 0;           // when a new code may be asked for
   let account = {};       // name and password until the authenticator's code is there too
   let filling = null;     // the browser's offer of a passkey in the address field
@@ -50,13 +51,17 @@
     const t = {
       ways: info.mode === "confirm" ? [_("Is it you?"), _("Sign in once more, so that nobody else who has your device can do this.")]
         : info.mode === "add" ? [_("Another way to sign in"), _("Choose what you want to add to your account.")]
-          : [_("Sign in to ALICE Lumière"), ""],
+          : joining ? [_("Create an account"), !info.email ? "" : info.google ? _("With Google, or with a code we send to your e-mail.")
+            : _("We send a code to your e-mail address.")]
+            : [_("Sign in to ALICE Lumière"), ""],
+      start: ["ALICE Lumière", _("The cloud and your phone need an ALICE account. Create one, or sign in if you have one.")],
+      full: [_("No room for new accounts"), _("This server is full right now. If you have an account, you can still sign in.")],
       other: signin ? [_("Sign in another way"), _("These only open an account you already have.")] : [_("Another way to sign in"), ""],
       code: [_("Enter the code from your e-mail"), _("We sent a 6-digit code to {it}."), info.address],
       create: [_("Open your new account?"), _("There is no ALICE account for {it} yet."), info.address],
-      password: [first === "password" ? _("Sign in to ALICE Lumière") : _("Name and password"), ""],
+      password: [info.google || info.email ? _("Name and password") : _("Sign in to ALICE Lumière"), ""],
       otp: [_("Enter the code from your authenticator"), _("The 6 digits that the authenticator app on your phone shows now.")],
-      invite: [_("Enter your invitation code"), _("The owner of this server gave it to you.")],
+      invite: [_("Create an account"), _("On this server an account opens with an invitation code. You get one from the server's owner.")],
       new: [_("Open your new account"), _("Choose how you want to sign in from now on.")],
       newpass: [_("Choose a name and a password"), ""],
       totp: [_("Add the second step"), _("Scan this with an authenticator app, for example Google Authenticator.")],
@@ -69,6 +74,8 @@
 
   function show(view, error) {
     if (view === "ways") view = first;
+    if (view === "start" || view === "password") joining = false;
+    sides();
     for (const s of document.querySelectorAll("section")) s.hidden = s.id !== "v-" + view;
     $("lamp").style.setProperty("--lit", LIT[view]);
     $("foot").hidden = !info.notice || view !== first;
@@ -76,6 +83,21 @@
     say(error || "");
     const field = $("v-" + view).querySelector("input");
     if (field && !("ontouchstart" in window)) field.focus();
+  }
+
+  /* "Create an account": with whatever this server has. Without mail and Google an invitation is the only way in. */
+  function join() {
+    joining = true;
+    if (info.signup === "full") return show("full");
+    show(info.signup === "open" ? "ways" : "invite");
+  }
+
+  /* What differs between signing in and creating an account on the page that serves both. */
+  function sides() {
+    const signin = info.mode === "signin";
+    for (const n of document.querySelectorAll("[data-swap]")) n.hidden = !signin || joining;
+    $("to-other").hidden = joining;
+    $("have").hidden = $("to-invite").hidden = $("ways-note").hidden = !joining;
   }
 
   function stop(title, lead) {
@@ -242,6 +264,9 @@
     on("prove", "submit", async () => {
       try { next(await post("password/new", { ...account, totp_code: $("notp").value })); } finally { $("notp").value = ""; }
     });
+    on("login-passkey", "click", () => ceremony("passkey", false));
+    for (const b of document.querySelectorAll("[data-join]")) b.addEventListener("click", join);
+    $("have").addEventListener("click", () => { joining = false; show("ways"); });
     $("password").addEventListener("click", () => show(info.mode === "add" ? "newpass" : "password"));
     $("new-password").addEventListener("click", () => show("newpass"));
     for (const b of document.querySelectorAll("[data-to]")) {
@@ -257,7 +282,7 @@
     if (!link) return stop("ALICE Lumière", _("Open ALICE on your computer or phone and choose “Continue with your account”. It brings you here."));
     try { info = await post("open", {}); } catch (e) { return failed(e); }
     const signin = info.mode === "signin", address = info.google || info.email;
-    first = address ? "ways" : info.mode === "add" ? "other" : "password";
+    first = address ? "ways" : info.mode === "add" ? "other" : signin ? "start" : "password";
     $("google").hidden = !info.google;
     if (info.logo) { $("logo").src = info.logo; $("logo").hidden = false; }
     $("mail").hidden = !info.email;
@@ -265,14 +290,9 @@
     $("passkey").hidden = !info.passkey || !window.PublicKeyCredential;
     $("new-passkey").hidden = $("passkey").hidden;
     if (info.mode === "add") $("to-other").textContent = _("Add your fingerprint or a password");
-    $("to-invite").hidden = !signin || !info.invites;
-    $("password").hidden = first === "password";
-    $("ways-note").hidden = !signin || info.signup === "closed";
-    $("ways-note").textContent = info.signup === "full" ? _("There is no room for new accounts right now.")
-      : _("If you don't have an account yet, we open one for you.");
-    $("soon").hidden = !signin || first !== "password" || info.signup === "closed";
-    $("login-back").hidden = first === "password" && $("passkey").hidden && $("to-invite").hidden;
-    if (first === "password") $("login-back").textContent = _("Sign in another way");
+    $("login-passkey").hidden = !!address || $("passkey").hidden;
+    $("login-back").dataset.to = address ? "other" : "ways";
+    $("login-back").hidden = first === "password";
     $("other-back").hidden = first === "other";
     $("notice").hidden = !info.notice;
     if (info.next) next(info); else show("ways");

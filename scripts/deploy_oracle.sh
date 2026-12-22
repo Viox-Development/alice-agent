@@ -81,6 +81,21 @@ if [ -z "$HOST" ] && ! grep -qs '^[[:space:]]*public_host' "$CFG"; then
   echo "no public host yet: run with --host <name>" >&2; exit 2
 fi
 
+# A new name has to lead here before anything changes: without that there is no certificate, and Let's Encrypt stops
+# answering after a few failed tries. A machine behind another address (NAT) can't tell, so only a name that leads to
+# another place than the present one is refused.
+if [ -n "$HOST" ]; then
+  now=$(sed -n 's/^[[:space:]]*public_host[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$CFG" 2>/dev/null | head -n 1) || true
+  to=$(getent ahostsv4 "$HOST" | awk 'NR == 1 {print $1}') || true
+  if [ -z "$to" ]; then
+    echo "$HOST leads nowhere yet: add its A record, wait a few minutes and run this again. Nothing was changed." >&2; exit 1
+  fi
+  from=$(if [ -n "$now" ]; then getent ahostsv4 "$now" | awk 'NR == 1 {print $1}'; fi) || true
+  if [ -n "$from" ] && [ "$from" != "$to" ]; then
+    echo "$HOST leads to $to, but this server is $from: correct its A record and run this again. Nothing was changed." >&2; exit 1
+  fi
+fi
+
 step() { echo "== $(date '+%F %T') $*"; }
 apt_install() { apt-get install -y -qq -o=Dpkg::Use-Pty=0 "$@"; }
 
@@ -288,7 +303,7 @@ rm -rf -- "${READY:?}"
 install -d -m 0700 "$READY" "$READY/alice.slice.d" "$READY/alice-api.service.d" "$READY/alice-server.service.d"
 # [server] public_host: kept from the last run unless --host is given.
 HOST="$(NOW="$CFG" OUT="$READY/config.toml" WANT="$HOST" MOST="$MAX_ACCOUNTS" "$NEW/venv/bin/python" - <<'PY'
-import os, re, tomllib
+import json, os, re, tomllib
 from pathlib import Path
 p, new = Path(os.environ["NOW"]), os.environ["WANT"]
 text = p.read_text(encoding="utf-8") if p.exists() else ""
@@ -316,6 +331,9 @@ def put(text, key, line):
 changed = text
 if new and new != old:
     changed = put(changed, "public_host", f'public_host = "{new}"')
+    if old:  # an ALICE that still knows the old name goes on there; the pages send people on to the new one
+        former = [h for h in tomllib.loads(text)["server"].get("former_hosts", []) if h != new] + [old]
+        changed = put(changed, "former_hosts", f"former_hosts = {json.dumps(former)}")
 if os.environ["MOST"]:
     changed = put(changed, "max_accounts", f"max_accounts = {int(os.environ['MOST'])}")
 tomllib.loads(changed)  # never leave a file that doesn't read
@@ -326,7 +344,10 @@ PY
 # The server's processes read their settings; only root changes them (a core must not be able to point the mail
 # password at another host).
 chown root:alice "$READY/config.toml"; chmod 0640 "$READY/config.toml"
-echo "public host: $HOST"
+FORMER=$("$NEW/venv/bin/python" -I -c 'import sys, tomllib
+print(*tomllib.load(open(sys.argv[1], "rb"))["server"].get("former_hosts", []))' "$READY/config.toml")
+[[ "$FORMER" =~ ^[A-Za-z0-9.\ -]*$ ]] || { echo "[server] former_hosts: host names only" >&2; exit 1; }
+echo "public host: $HOST${FORMER:+ (also answers at: $FORMER)}"
 
 cat > "$READY/alice.env" <<EOF
 ALICE_HOME=$HOME_DIR
@@ -568,6 +589,7 @@ step "backups"
 # scripts/server/alice-backup (#1280): consistent SQLite copies of every database, encrypted with age, a restore check of
 # each new backup, and an off-box copy once /etc/alice/backup.conf names one.
 install -m 0700 -o root -g root "$CODE/scripts/server/alice-backup" /usr/local/sbin/alice-backup
+install -m 0700 -o root -g root "$CODE/scripts/server/alice-mail" /usr/local/sbin/alice-mail
 if [ ! -e "$ETC/backup.conf" ]; then
   cat > "$ETC/backup.conf" <<'EOF'
 # Off-box copy of each nightly backup (docs/SERVER.md, Backups). Off while rclone_remote is empty.
@@ -652,7 +674,7 @@ caddy version
 	}
 }
 
-$HOST {
+$(printf '%s' "$HOST"; for h in $FORMER; do printf ', %s' "$h"; done) {
 	request_body {
 		max_size 5MB
 	}

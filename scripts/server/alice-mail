@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The mailbox that ALICE's sign-in codes go out from: asks for it, signs in to it once, and only then writes it down.
+#
+#   ssh -t <this server> sudo alice-mail            set it up or change it
+#   ssh <this server> sudo alice-mail off           no more codes by e-mail
+#
+# The password goes to /etc/alice/mail.password (root and the account server only), the rest to [server.mail] in
+# /var/lib/alice/config.toml. Any mail service with SMTP over TLS works; docs/SERVER.md, "Codes by e-mail".
+set -euo pipefail
+umask 077
+CFG=${ALICE_CONFIG:-/var/lib/alice/config.toml}
+SECRET=${ALICE_MAIL_SECRET:-/etc/alice/mail.password}
+
+[ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 2; }
+[ -f "$CFG" ] || { echo "$CFG is missing: deploy the server first" >&2; exit 1; }
+WORK=$(mktemp -d)
+trap 'rm -rf -- "${WORK:?}"' EXIT
+
+restart() { [ -n "${ALICE_CONFIG:-}" ] || systemctl restart alice-api.service; }
+
+# config.toml without its [server.mail] table; what is on the standard input comes at the end.
+write() {
+  python3 -I - "$CFG" "$WORK/config.toml" "$1" <<'PY'
+import sys, tomllib
+from pathlib import Path
+old, new, table = Path(sys.argv[1]).read_text(encoding="utf-8"), Path(sys.argv[2]), Path(sys.argv[3]).read_text(encoding="utf-8")
+kept, inside = [], False
+for line in old.splitlines():
+    head = line.split("#")[0].strip()
+    if head.startswith("["):
+        inside = head.replace(" ", "") == "[server.mail]"
+    if not inside:
+        kept.append(line)
+text = "\n".join(kept).rstrip() + "\n" + ("\n" + table if table else "")
+tomllib.loads(text)  # never leave a file that doesn't read
+new.write_text(text, encoding="utf-8")
+PY
+  chown --reference="$CFG" "$WORK/config.toml"; chmod --reference="$CFG" "$WORK/config.toml"
+  cp -p -- "$WORK/config.toml" "$CFG.new"; mv -- "$CFG.new" "$CFG"
+}
+
+if [ "${1:-}" = off ]; then
+  : > "$WORK/table"; write "$WORK/table"; rm -f -- "${SECRET:?}"; restart
+  echo "Codes by e-mail are off."
+  exit 0
+fi
+[ $# = 0 ] || { echo "usage: alice-mail [off]" >&2; exit 2; }
+
+read -rp "Address the codes come from: " address
+[[ "$address" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || { echo "that isn't a mail address" >&2; exit 2; }
+domain=${address##*@}
+guess=smtp.purelymail.com
+[[ "$domain" =~ ^(gmail|googlemail)\.com$ ]] && guess=smtp.gmail.com
+read -rp "Mail server [$guess]: " host; host=${host:-$guess}
+[[ "$host" =~ ^[A-Za-z0-9.-]{1,253}$ ]] || { echo "that isn't a server name" >&2; exit 2; }
+read -rp "User name [$address]: " user; user=${user:-$address}
+[[ "$user" =~ ^[^\"\\[:space:][:cntrl:]]{1,254}$ ]] || { echo "that isn't a user name" >&2; exit 2; }
+read -rsp "Password (it doesn't show while you type): " password; echo
+[ "$host" = smtp.gmail.com ] && password=${password// /}  # Google shows an app password in four groups
+[ -n "$password" ] || { echo "no password: nothing was changed" >&2; exit 2; }
+printf '%s\n' "$password" > "$WORK/password"
+
+# 465 first, then 587 with STARTTLS: whichever takes the sign-in.
+port=$(python3 -I - "$host" "$user" "$WORK/password" <<'PY'
+import smtplib, ssl, sys
+from pathlib import Path
+host, user, password = sys.argv[1], sys.argv[2], Path(sys.argv[3]).read_text(encoding="utf-8").rstrip("\n")
+context, why = ssl.create_default_context(), ""
+for port in (465, 587):
+    try:
+        if port == 465:
+            server = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
+        else:
+            server = smtplib.SMTP(host, port, timeout=15)
+            server.starttls(context=context)
+        server.login(user, password)
+        server.quit()
+        print(port)
+        sys.exit(0)
+    except smtplib.SMTPAuthenticationError:
+        sys.exit(f"{host} didn't take this user name and password")
+    except (OSError, smtplib.SMTPException) as e:
+        why = f"{host} can't be reached on 465 or 587 ({type(e).__name__})"
+sys.exit(why)
+PY
+) || { echo "Nothing was changed." >&2; exit 1; }
+
+cat > "$WORK/table" <<EOF
+[server.mail]
+host = "$host"
+port = $port
+user = "$user"
+from = "$address"
+password_file = "$SECRET"
+EOF
+if getent group alice >/dev/null; then chgrp alice "$WORK/password"; fi
+chmod 0640 "$WORK/password"
+cp -p -- "$WORK/password" "$SECRET.new"; mv -- "$SECRET.new" "$SECRET"
+write "$WORK/table"
+restart
+echo "Done: codes go out from $address ($host:$port)."

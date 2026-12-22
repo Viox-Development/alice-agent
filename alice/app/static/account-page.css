@@ -50,6 +50,8 @@ form + .ap-center, .ap-more + .ap-center { margin: var(--at-s-3) 0 0; }
 .ap-or { display: flex; align-items: center; gap: var(--at-s-3); margin: var(--at-s-5) 0; font-size: var(--at-fs-small); color: var(--at-text-2); }
 .ap-or::before, .ap-or::after { content: ""; flex: 1; height: 1px; background: var(--at-line); }
 .ap-more { display: grid; gap: var(--at-s-2); }
+.ap-next { margin-top: var(--at-s-2); }
+.ap-swap > .at-note { margin: var(--at-s-5) 0 var(--at-s-3); }
 .ap-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 var(--at-s-5); margin-top: var(--at-s-3); }
 .ap-link { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--at-text-2); font-size: var(--at-fs-small);
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

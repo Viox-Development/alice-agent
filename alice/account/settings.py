@@ -44,6 +44,7 @@ class Settings:
     max_accounts: int = DEFAULT_ACCOUNTS  # 0: no limit
     signups_per_day: int = DEFAULT_SIGNUPS
     new_account_tools: bool = False  # may a new account's cloud chats run commands and edit files
+    former_hosts: tuple[str, ...] = ()  # names this server had before public_host; its pages send people on to that one
     notice: str = ""  # a text file shown on the sign-in page: what is kept and who can read it
     mail: Mail | None = None
     google: Google | None = None
@@ -136,6 +137,10 @@ def load(root: Path) -> Settings:
             notice = Path(str(t["notice"])).read_text(encoding="utf-8")[:20_000]
         except (OSError, UnicodeDecodeError) as e:
             problems.append(f"[server] notice can't be read: {e}")
-    return Settings(signup=t.get("signup", True) is not False, max_accounts=most, signups_per_day=daily,
+    former = t.get("former_hosts", [])
+    if not isinstance(former, list) or not all(isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", h) for h in former):
+        problems.append("[server] former_hosts must be a list of host names")
+        former = []
+    return Settings(former_hosts=tuple(h.lower() for h in former), signup=t.get("signup", True) is not False, max_accounts=most, signups_per_day=daily,
                     new_account_tools=t.get("new_account_tools", False) is True, notice=notice,
                     problems=tuple(problems), **parts)
