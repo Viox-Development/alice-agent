@@ -91,7 +91,6 @@ button { font: inherit; }
 .lv-card { position: relative; flex: 0 1 auto; min-height: 0; overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column;
   gap: var(--at-s-2); padding: var(--at-s-2) var(--at-s-4) var(--at-s-4); user-select: text; }
 .lv-card[hidden], .lv-menu[hidden] { display: none; }
-.lv-top > .is-leaving[hidden] { display: flex; pointer-events: none; }
 /* its title, and the way to put it away: always in the same place, right above the bar's last button */
 .lv-card-head { display: flex; align-items: center; min-height: 32px; padding-inline-end: 36px; }
 #cardHide { position: absolute; top: var(--at-s-2); right: var(--at-s-3); }

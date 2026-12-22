@@ -401,6 +401,11 @@ class Check:
         for i, f in enumerate(small):
             sheet.paste(f, (i % 8 * f.width, i // 8 * f.height))
         sheet.save(self.out / "moving.png")
+        page.run("document.querySelector('#mode').click()")
+        time.sleep(0.5)
+        tall, text = page.run("""(async () => { document.querySelector('#mode').click(); await new Promise((r) => setTimeout(r, 80));
+          return [topBox.offsetHeight, topBox.innerText.length]; })()""")
+        self.expect(less or (tall > 0 and text > 0), f"the menu goes back into the bar with its rows on it ({tall} px, {text} letters)")
 
     def keyboard(self) -> None:
         """Opened over one window, used over another: the keyboard goes to the second."""

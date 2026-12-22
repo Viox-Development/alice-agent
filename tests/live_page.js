@@ -12,7 +12,9 @@ class Node_ {
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(" "); }
   set innerHTML(v) { this.textContent = String(v).split("<").map((p, i) => (i ? p.slice(p.indexOf(">") + 1) : p)).join(""); }  // the words
-  append(...n) { this.children.push(...n); }
+  append(...n) { this.children.push(...n); for (const c of n) c.parent = this; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); }
+  cloneNode() { const n = new Node_(this.tagName); n.hidden = this.hidden; n.text = this.textContent; return n; }
   replaceChildren(...n) { this.text = ""; this.children = n; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
