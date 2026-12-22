@@ -77,7 +77,7 @@ function setOnline(v) {
 
 let connectedOnce = false;
 function connect() {
-  const es = new EventSource("/api/events?t=" + encodeURIComponent(TOKEN));
+  const es = new EventSource(aliceKeyed("/api/events", TOKEN));
   es.onopen = () => {
     setOnline(true);
     if (connectedOnce) {
@@ -91,7 +91,7 @@ function connect() {
   es.onerror = () => {
     setOnline(false);
     // The browser retries by itself; if the connection closed for good, we retry.
-    if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }
+    if (es.readyState === EventSource.CLOSED) { es.close(); if (ALICE_WEB) api("/api/hello"); setTimeout(connect, 3000); }
   };
   es.onmessage = (m) => {
     let ev;

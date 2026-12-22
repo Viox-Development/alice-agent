@@ -184,7 +184,7 @@ def test_the_page_after_a_sign_in_uses_the_fonts_this_app_serves():
     assert "Geist.woff2" in fonts and any(f.startswith("SourceSerif4") for f in fonts)
     for name in fonts:
         assert (Path(server.__file__).parent / "static" / name).is_file()
-        assert f'"{name}": "font/woff2"' in (Path(server.__file__).parent / "server.py").read_text(encoding="utf-8")
+        assert server.STATIC_FILES[name] == "font/woff2"
 
 
 def test_the_sign_in_pages_small_links_are_large_enough_for_a_finger():

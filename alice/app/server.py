@@ -19,6 +19,8 @@ import os
 import re
 import queue
 import secrets
+import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -30,10 +32,12 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from alice import __version__
+from alice import __version__, hosts
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
+from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answer
+from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _, pick
@@ -51,24 +55,6 @@ from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools import sessions as sessions_tool
 from alice.tools.base import DesktopLock, ToolError, ToolResult
 
-STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "lumiere.css": "text/css", "parts.css": "text/css", "parts.js": "text/javascript", "prism.css": "text/css", "prism.js": "text/javascript", "pane.js": "text/javascript", "mode.js": "text/javascript", "lumiere.js": "text/javascript",
-                "marked.min.js": "text/javascript",
-                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css", "linked.css": "text/css",
-                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-cloud.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
-                "attach.js": "text/javascript", "backend.js": "text/javascript",
-                "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
-                "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
-                "icons.js": "text/javascript",
-                "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
-                "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
-# media-src: "Listen" sample in Settings → ALICE → Voice is played from a data: URL. Missing; default-src 'none' caused
-# the browser was silently blocking audio.
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-       "media-src 'self' data: blob:; "
-       "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-       "frame-src 'self' blob:; worker-src 'self' blob:")
 # The phone app's own interface (#1214) is bundled into the APK and runs from APP_ORIGIN (Android's
 # WebViewAssetLoader), so it reaches this core across origins, through the versioned API: /api/v1/<x> is /api/<x>.
 # The hello (/api/v1/hello) says which API versions this core speaks and the oldest app it works with; the app compares
@@ -98,25 +84,9 @@ def hello() -> dict[str, Any]:
 
     lang = ui_language()
     return {"ok": True, "app": "alice", "api_version": API_VERSION, "api_versions": list(API_VERSIONS),
-            "min_app_version": MIN_APP_VERSION, "core_version": __version__, "lang": lang, "locale": locale(lang),
+            "min_app_version": MIN_APP_VERSION, "core_version": __version__, "place": hosts.place(), "lang": lang,
+            "locale": locale(lang),
             "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]}
-
-
-# frame-src blob: In file preview, a PDF opens in an iframe from a blob: URL; 'self' does not cover blob:, so the PDF
-# preview stayed blank. Only the page itself can generate blob: URLs.
-# worker-src blob: G2Plot (Memory charts) starts its label-layout worker from a blob: URL; without it the
-# browser blocked the worker on load.
-
-
-# Static files the server may compress: text formats only (fonts, PNG and WebP are already compressed).
-_COMPRESSIBLE = ("text/", "image/svg+xml", "application/json", "application/manifest+json")
-# Smaller bodies fit in one packet anyway; compressing them costs time and saves nothing.
-_GZIP_MIN = 1400
-# name -> (mtime_ns, size, etag, raw, gzipped or None). Every page load asked for ~1.6 MB of scripts and styles
-# with no-store, so the browser and the phone WebView downloaded all of it again each time. Now each file is read
-# and compressed once per change on disk, and a reload with the same ETag gets an empty 304.
-_STATIC_CACHE: dict[str, tuple[int, int, str, bytes, bytes | None]] = {}
-_STATIC_LOCK = threading.Lock()
 
 
 # The permission mode new chats in the app start with (#1207), set in Settings. Each chat keeps its own mode in its
@@ -158,94 +128,6 @@ def short_description(text: str, limit: int = 220) -> str:
     if end >= limit // 3:
         return head[: end + 1]
     return head[: head.rfind(" ")].rstrip(",;:(") + "…" if " " in head else head + "…"
-
-
-def _static_entry(name: str, ctype: str) -> tuple[str, bytes, bytes | None]:
-    """ETag, bytes and gzipped bytes (None if not worth it) of static/<name>; re-read only when the file changes,
-    so an edit to a static file still shows on the next load. Only names of STATIC_FILES are served: the path is
-    built from the list's own entry, never from the requested text."""
-    known = next((k for k in STATIC_FILES if k == name), None)
-    if known is None:
-        raise KeyError(name)
-    name = known
-    f = STATIC / known
-    st = f.stat()
-    with _STATIC_LOCK:
-        hit = _STATIC_CACHE.get(name)
-    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-        return hit[2], hit[3], hit[4]
-    raw = f.read_bytes()
-    etag = '"' + hashlib.blake2b(raw, digest_size=12).hexdigest() + '"'
-    packed = None
-    if ctype.startswith(_COMPRESSIBLE) and len(raw) >= _GZIP_MIN:
-        packed = gzip.compress(raw, 6, mtime=0)
-        if len(packed) >= len(raw):
-            packed = None
-    with _STATIC_LOCK:
-        _STATIC_CACHE[name] = (st.st_mtime_ns, st.st_size, etag, raw, packed)
-    return etag, raw, packed
-
-
-def _accepts_gzip(header: str | None) -> bool:
-    """True if Accept-Encoding allows gzip; "gzip;q=0" is a refusal."""
-    for part in (header or "").split(","):
-        token, *params = [p.strip() for p in part.split(";")]
-        if token.lower() not in ("gzip", "*"):
-            continue
-        for param in params:
-            key, _sep, value = param.partition("=")
-            if key.strip().lower() == "q":
-                try:
-                    return float(value) > 0
-                except ValueError:
-                    return False
-        return True
-    return False
-
-
-# lang -> (the catalog dict it was built from, ETag, script bytes, gzipped bytes or None)
-_CATALOG_CACHE: dict[str, tuple[dict[str, str], str, bytes, bytes | None]] = {}
-
-
-def _catalog_script(lang: str) -> tuple[str, bytes, bytes | None]:
-    """static/i18n/<lang>.js: the language's translations as a script that sets window.ALICE_CATALOG for i18n.js.
-
-    The catalog used to be written into every page (#1045): ~300 KB of the Turkish pages, downloaded again on each
-    load because pages are no-store. As its own file the browser keeps it; the page asks for it by its ETag, so a
-    changed catalog (an update) is a new address. Built once per catalog: i18n.catalog() keeps its dict, so the
-    same dict means the same script."""
-    from alice.i18n import catalog
-
-    cat = catalog(lang)
-    with _STATIC_LOCK:
-        hit = _CATALOG_CACHE.get(lang)
-    if hit is not None and hit[0] is cat:
-        return hit[1], hit[2], hit[3]
-    raw = ("window.ALICE_CATALOG = " + json.dumps(cat, ensure_ascii=False).replace("</", "<\\/") + ";\n").encode("utf-8")
-    etag = '"' + hashlib.blake2b(raw, digest_size=12).hexdigest() + '"'
-    packed = gzip.compress(raw, 6, mtime=0) if len(raw) >= _GZIP_MIN else None
-    if packed is not None and len(packed) >= len(raw):
-        packed = None
-    with _STATIC_LOCK:
-        _CATALOG_CACHE[lang] = (cat, etag, raw, packed)
-    return etag, raw, packed
-
-
-def _page(name: str, token: str) -> str:
-    """An app page with its token, language and translations filled in (static/i18n.js reads the JSON block, and
-    the catalog from the script tag that follows it, see _catalog_script)."""
-    from alice.i18n import DEFAULT, languages, locale
-
-    lang = ui_language()
-    data = json.dumps({"lang": lang, "locale": locale(lang), "catalog": {},
-                       "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]},
-                      ensure_ascii=False).replace("</", "<\\/")
-    if lang != DEFAULT:
-        # Right after the JSON block, so it runs before i18n.js (the next script in every page) reads it.
-        version = _catalog_script(lang)[0].strip('"')
-        data += f'</script>\n<script src="/static/i18n/{lang}.js?v={version}">'
-    page = (STATIC / name).read_text(encoding="utf-8")
-    return page.replace("{{TOKEN}}", token).replace("{{LANG}}", lang).replace("{{I18N}}", data)
 
 
 # The previewed site runs in a sandboxed frame (separate origin): it cannot touch ALICE's page or API.
@@ -2297,6 +2179,7 @@ class AppState:
         out = {
             "main": work.main_sid(),
             "version": __version__,
+            "place": hosts.place(),
             "mode": a.permissions.mode,
             "ctx_tokens": a.context_tokens(),
             "ctx_limit": a.compact_at,
@@ -5107,43 +4990,16 @@ def make_handler(state: AppState):
                 extra["Content-Encoding"] = "gzip"
             return self._send(200, body, "text/html; charset=utf-8", extra)
 
-        def _static(self, name: str, ctype: str) -> None:
-            """A file of static/: "no-cache" lets the browser keep it but ask each time, so a changed file is never
-            served stale; an unchanged one costs a 304 with no body. Gzipped when the client takes it."""
-            etag, raw, packed = _static_entry(name, ctype)
-            cache = "no-cache"
-            if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+        def _static(self, name: str, q: dict[str, list[str]]) -> None:
+            """/static/<name> (statics.py static_answer)."""
+            code, body, headers = static_answer(name, (q.get("v") or [""])[0], self.headers)
+            if code == 304:
                 self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", cache)
+                for k, v in headers.items():
+                    self.send_header(k, v)
                 self.end_headers()
                 return None
-            if packed is not None and _accepts_gzip(self.headers.get("Accept-Encoding")):
-                return self._send(200, packed, ctype, {"ETag": etag, "Content-Encoding": "gzip",
-                                                       "Vary": "Accept-Encoding"}, cache=cache)
-            return self._send(200, raw, ctype, {"ETag": etag, "Vary": "Accept-Encoding"}, cache=cache)
-
-        def _catalog(self, file: str, q: dict[str, list[str]]) -> None:
-            """/static/i18n/<lang>.js (#1045). Asked for with ?v=<its ETag> the address names one exact catalog, so
-            the browser keeps it a year without asking again; any other request revalidates like a static file."""
-            from alice.i18n import DEFAULT, languages
-
-            lang = file.removesuffix(".js")
-            if not file.endswith(".js") or lang == DEFAULT or lang not in languages():
-                return self._send(404, b"not found", "text/plain")
-            etag, raw, packed = _catalog_script(lang)
-            ctype = "text/javascript; charset=utf-8"
-            cache = "max-age=31536000, immutable" if q.get("v") == [etag.strip('"')] else "no-cache"
-            if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
-                self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", cache)
-                self.end_headers()
-                return None
-            if packed is not None and _accepts_gzip(self.headers.get("Accept-Encoding")):
-                return self._send(200, packed, ctype, {"ETag": etag, "Content-Encoding": "gzip",
-                                                       "Vary": "Accept-Encoding"}, cache=cache)
-            return self._send(200, raw, ctype, {"ETag": etag, "Vary": "Accept-Encoding"}, cache=cache)
+            return self._send(code, body, headers.pop("Content-Type"), headers, cache=headers.pop("Cache-Control", "no-store"))
 
         def _fail(self) -> None:
             """Unexpected error: details logged to app.log, client receives a short message instead of traceback."""
@@ -5245,12 +5101,7 @@ def make_handler(state: AppState):
             if u.path.startswith("/preview/"):
                 return self._preview(u.path)
             if u.path.startswith("/static/"):
-                name = u.path[len("/static/"):]
-                if name.startswith("i18n/"):
-                    return self._catalog(name[5:], q)
-                if name not in STATIC_FILES:
-                    return self._send(404, b"not found", "text/plain")
-                return self._static(name, STATIC_FILES[name])
+                return self._static(u.path[len("/static/"):], q)
             if u.path == "/api/file_get" and "k" in q and not self._token_ok(q):
                 # a signed short-lived link (/api/file_link) instead of the key: the phone's browser or viewer
                 return self._file_get(q, signed=True)
@@ -6522,11 +6373,28 @@ class QuietHTTPServer(LocalThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+class UnixHTTPServer(QuietHTTPServer):
+    """The app on a Unix socket instead of a port, for the web (alice/account/web.py): only who may open the socket's
+    folder reaches it, and nothing listens on the network."""
+
+    address_family = getattr(socket, "AF_UNIX", socket.AF_INET)  # Python on Windows has none; nothing runs this there
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", 0
+
+    def get_request(self) -> tuple[Any, Any]:
+        return super().get_request()[0], ("unix", 0)  # a Unix client has no address, and the handler asks for one
+
+
 class AppServer:
-    def __init__(self, state: AppState, port: int = 0, host: str = "127.0.0.1", owns_state: bool = True):
+    def __init__(self, state: AppState, port: int = 0, host: str = "127.0.0.1", owns_state: bool = True,
+                 path: str = ""):
+        """path: a Unix socket to listen on instead of host and port."""
         self.state = state
         self.owns_state = owns_state  # in core, quick bar/phone share state: shutdown is owner's responsibility
-        self.httpd = QuietHTTPServer((host, port), make_handler(state))
+        self.httpd = UnixHTTPServer(path, make_handler(state)) if path else \
+            QuietHTTPServer((host, port), make_handler(state))
         self.httpd.daemon_threads = True
         self._thread = threading.Thread(target=self.httpd.serve_forever, daemon=True, name="alice-http")
 

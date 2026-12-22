@@ -1,6 +1,18 @@
 "use strict";
 /* Runs in <head>, before anything is drawn: which page this screen gets, and light or dark. */
 
+/* In a browser away from home (place "web", alice/account/web.py) a cookie that no script can read says who asks, so an
+   address never carries the page's key. On the computer itself there is no cookie, and an address that the browser asks for
+   by itself (the events, another page) has it. */
+const ALICE_WEB = document.documentElement.dataset.place === "web";
+function aliceKeyed(path, key) {
+  return ALICE_WEB ? path : path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(key);
+}
+/* The session in the browser is over (signed out here or from another device, or unused for long): the sign-in page. */
+function aliceSignedOut(status) {
+  if (ALICE_WEB && status === 401) location.replace("/");
+}
+
 /* A phone that opens the desktop address goes to the phone app (#983). `/` is the PC page: the rail, the side pane and
    the message box's chips are laid out for a wide screen. `/m` is built for the phone, so a narrow touch screen is sent
    there with the page's token. A mouse, or a narrow PC window, keeps the PC page; "?desktop" in the address keeps it on
@@ -13,7 +25,7 @@
   const touch = "(hover: none) and (pointer: coarse)";
   if (!window.matchMedia(`${touch} and (max-width: 760px), ${touch} and (max-height: 500px)`).matches) return;
   const meta = document.querySelector('meta[name="alice-token"]');
-  location.replace("/m?t=" + encodeURIComponent(meta ? meta.content : q.get("t") || ""));
+  location.replace(aliceKeyed("/m", meta ? meta.content : q.get("t") || ""));
 })();
 
 /* The user's choice is <html data-theme> ("dark" / "light", none = follow the system). The styles read <html data-mode>,

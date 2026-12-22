@@ -227,7 +227,7 @@ def test_a_phone_on_the_desktop_address_goes_to_the_phone_app_before_the_page_dr
     assert js.index("(function toPhone()") < js.index("dataset.mode")  # first thing the file does
 
 
-def _to_phone(path, search, phone):
+def _to_phone(path, search, phone, place=""):
     """Run mode.js's toPhone part in node with a fake page and return where it sent the browser (None: it stayed)."""
     import shutil
     import subprocess
@@ -237,13 +237,13 @@ def _to_phone(path, search, phone):
     if shutil.which("node") is None:
         pytest.skip("node yok")
     src = (STATIC / "mode.js").read_text(encoding="utf-8")
-    start = src.index("(function toPhone()")
-    part = src[start:src.index("})();", start) + 5]
+    part = src[:src.index("})();", src.index("(function toPhone()")) + 5]
     js = (
         "const went = [];"
         f"global.location = {{pathname: {json.dumps(path)}, search: {json.dumps(search)}, replace: (u) => went.push(u)}};"
         f"global.window = {{matchMedia: (q) => ({{matches: {json.dumps(phone)} && /pointer: coarse/.test(q)}})}};"
-        "global.document = {querySelector: (s) => s === 'meta[name=\"alice-token\"]' ? {content: 'tok&en'} : null};"
+        f"global.document = {{documentElement: {{dataset: {{place: {json.dumps(place)}}}}}}};"
+        "global.document.querySelector = ((s) => s === 'meta[name=\"alice-token\"]' ? {content: 'tok&en'} : null);"
         f"{part}"
         "process.stdout.write(JSON.stringify(went));"
     )
@@ -266,6 +266,8 @@ def test_to_phone_keeps_the_token_and_leaves_computers_and_the_desktop_choice_al
     # "?desktop" is the way to open the PC layout on a phone on purpose
     assert _to_phone("/", "?t=tok%26en&desktop", phone=True) is None
     assert _to_phone("/", "?t=tok%26en&desktop=1", phone=True) is None
+    # in a browser away from home a cookie says who asks: no address carries a key (alice/account/web.py)
+    assert _to_phone("/", "", phone=True, place="web") == "/m"
 
 
 def test_send_streams_events_and_saves_session(app):

@@ -363,7 +363,7 @@ function connect() {
   es.onerror = () => {
     esCut = true;
     setOnline(false);
-    if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 2500); }
+    if (es.readyState === EventSource.CLOSED) { es.close(); if (ALICE_WEB) api("/api/hello"); setTimeout(connect, 2500); }
   };
   es.onmessage = (m) => {
     let ev;

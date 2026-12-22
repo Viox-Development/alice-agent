@@ -199,7 +199,22 @@ def _strict(db: sqlite3.Connection) -> None:
     _script(db, _V2_NEW)
 
 
-STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_first, _strict)
+# Step 3: the browsers signed in to ALICE on the web (browsers.py). Not in devices: a browser has no keys, opens no
+# vault and must never pass for one of the devices that the signed device log lists.
+_V3 = f"""
+CREATE TABLE browsers (
+    id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE CHECK (length(hash) = 32), account {_OWNER}, name TEXT NOT NULL,
+    own INTEGER NOT NULL CHECK (own IN (0, 1)), lang TEXT NOT NULL, born REAL NOT NULL, used REAL NOT NULL
+) STRICT;
+CREATE INDEX browsers_account ON browsers(account);
+"""
+
+
+def _browsers(db: sqlite3.Connection) -> None:
+    _script(db, _V3)
+
+
+STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_first, _strict, _browsers)
 LATEST = len(STEPS)
 
 

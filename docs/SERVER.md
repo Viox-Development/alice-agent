@@ -7,7 +7,7 @@ one on a small Linux machine. If you only want to use an account, see [Phone](gu
 - [Accounts](#accounts) · [Limits](#limits) · [What the server can read](#what-the-server-can-read)
 - [Cloud chats for the phone](#cloud-chats-for-the-phone) · [Cloud workspaces](#cloud-workspaces) ·
   [Subscription models](#subscription-models)
-- [Sync](#sync) · [Passkeys](#passkeys) · [Secrets](#secrets-and-changing-them) · [Backups](#backups)
+- [ALICE in the browser](#alice-in-the-browser) · [Sync](#sync) · [Passkeys](#passkeys) · [Secrets](#secrets-and-changing-them) · [Backups](#backups)
 
 How accounts are protected, and what is still open, is in [ACCOUNT-SECURITY.md](ACCOUNT-SECURITY.md).
 
@@ -292,6 +292,32 @@ with that subscription. It listens on 127.0.0.1 only and ends when the last sign
 | Program | `<ALICE_SERVER_ROOT>/bin/cliproxy-<version>/`, downloaded once and checked |
 | Its files | `accounts/<id>/cliproxy/`: `config.yaml`, `keys.txt`, `auths/`, `cliproxy.log` |
 | Settings | `[cliproxy]` `version`, `auto_install`, `auto_start` |
+
+## ALICE in the browser
+
+In progress: `[server.web]` gives the server a second name at which people use the whole app in a browser, with nothing
+installed. It stays off, and says so in `journalctl -u alice-api`, until this version can start each person's ALICE in a
+container of their own (`web_app_command()` in `alice/account/webapps.py`).
+
+```toml
+[server.web]
+host = "app.example.com"   # a name of its own, beside public_host
+max_running = 8            # people's ALICEs at once
+idle_minutes = 15          # how long one runs on after its last tab was closed
+```
+
+| | |
+|---|---|
+| The page | the app's own files, sent by `alice-api` (`alice/account/web.py`) |
+| What it asks | goes on to that person's ALICE over a Unix socket; a few things the server answers itself or refuses (`alice/account/web_rules.py`) |
+| Sign-in | on the account page, which comes back only to this name |
+| A session | half an hour unused and eight hours in all; on a computer the person says is their own, 7 and 30 days. It is listed with the account's devices and can be ended there |
+| A full server | says so. Nobody with an open tab, and no ALICE at work, is stopped for somebody else |
+
+The reverse proxy passes the name through unchanged, without buffering, and takes requests up to 32 MB there.
+
+To see it on your own machine, with a demo behind it: `python scripts/web_app/run.py`; `scripts/web_app/drive.py` then goes
+through it as a browser would.
 
 ## Sync
 

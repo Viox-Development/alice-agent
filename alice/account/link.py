@@ -30,6 +30,10 @@ What each part is for:
 A link that is proven for an account the device is already in ("confirm") counts as a fresh proof, which adding a
 phone, another way to sign in or deleting the account ask for. "add" gives the account another way to sign in.
 
+ALICE on the web (web.py) signs a browser in the same way, with PKCE (RFC 7636) in place of a device's keys: the server
+begins the link itself, the page goes back to the one web address in the server's settings and to no other, and the code
+it carries works once, in the browser that began.
+
 Links live in memory only: ten minutes, single use, a limited number in all and per address.
 """
 
@@ -52,6 +56,7 @@ if TYPE_CHECKING:
 
 PAGE = "/account"
 BACK = PAGE + "/google"  # where Google sends the browser back
+WEB_BACK = "/signin/return"  # of ALICE on the web (web.py), where the page sends a browser back
 TTL = 600.0
 LOGO = PAGE + "/google-logo"  # Google's own picture for its button, when the server has it
 MAX_LINKS = 2000
@@ -107,7 +112,7 @@ class Link:
     device_name: str
     kind: str
     mode: str
-    back: str  # "app", a loopback port, or ""
+    back: str  # "app", a loopback port, "web" (only begin_web() sets it), or ""
     account: str  # confirm and add: the account the device is in
     ends: float
     new_account: str = ""  # the id a new account would get: a passkey is made for it before it exists
@@ -132,6 +137,8 @@ class Link:
     told: bool = False  # the page has the way back: when it is loaded again, the way back didn't work
     error: str = ""
     lang: str = ""  # the page's language, for a mail that goes out on the way back from Google
+    challenge: bytes = b""  # web: the hash of the browser's verifier, and what it is sent back with
+    state: str = ""
 
 
 class Links:
@@ -239,10 +246,7 @@ class Links:
         if mode not in MODES or not isinstance(name, str) or len(name) > 128 or kind not in ("phone", "desktop", "pc") \
                 or not (back in ("", "app") or (type(back) is int and 1024 <= back <= 65535)):
             raise self.fail(400, "Bad request.")
-        wide = ":".join(address.split(":")[:3]) if ":" in address else ""  # whoever has one /64 often has a whole /48
-        if not self.store.attempt("link", address[:64], LINKS_FROM_ADDRESS, 3600) \
-                or (wide and not self.store.attempt("link-wide", wide, 5 * LINKS_FROM_ADDRESS, 3600)):
-            raise store.LimitError()
+        self._count(address)
         account = ""
         if mode != "signin":
             account, device = self.api._auth(method, path, headers, body, proven=True)
@@ -253,8 +257,19 @@ class Links:
         now = self.api._clock()
         link = Link(secrets.token_urlsafe(16), keys, " ".join(name.split())[:64] or kind, kind, mode,
                     back if isinstance(back, str) else str(back), account, now + TTL, self.store.new_account_id())
+        self._keep(link)
+        return {"link": link.id, "path": PAGE, "ends": link.ends, **self.offered()}
+
+    def _count(self, address: str) -> None:
+        wide = ":".join(address.split(":")[:3]) if ":" in address else ""  # whoever has one /64 often has a whole /48
+        if not self.store.attempt("link", address[:64], LINKS_FROM_ADDRESS, 3600) \
+                or (wide and not self.store.attempt("link-wide", wide, 5 * LINKS_FROM_ADDRESS, 3600)):
+            raise store.LimitError()
+
+    def _keep(self, link: Link) -> None:
+        now = self.api._clock()
         with self._lock:
-            for key in [k for k, x in self._links.items() if x.ends <= now or x.keys == keys]:
+            for key in [k for k, x in self._links.items() if x.ends <= now or x.keys == link.keys]:
                 del self._links[key]  # one link per device: a new one ends the old page
             if len(self._links) >= MAX_LINKS:
                 # Somebody fills the places. A browser opens its page within seconds, so the oldest that none has.
@@ -263,7 +278,30 @@ class Links:
                     raise self.fail(429, "The server is busy. Try again in a few minutes.")
                 del self._links[idle]
             self._links[link.id] = link
-        return {"link": link.id, "path": PAGE, "ends": link.ends, **self.offered()}
+
+    # A browser signs in to ALICE on the web: web.py calls these two, no request does -------------------------------
+    def begin_web(self, challenge: bytes, state: str, name: str, address: str) -> str:
+        """A link for the sign-in page. challenge: the SHA-256 of the verifier that only this browser's cookie holds."""
+        self._count(address)
+        nobody = crypto.PublicKeys(secrets.token_bytes(32), secrets.token_bytes(32))  # a browser has no device keys
+        link = Link(secrets.token_urlsafe(16), nobody, name, "web", "signin", "web", "", self.api._clock() + TTL,
+                    self.store.new_account_id(), challenge=challenge, state=state)
+        self._keep(link)
+        return link.id
+
+    def redeem(self, code: str, verifier: str) -> tuple[Link, Proof]:
+        """Who signed in, for the code the page brought back. It is spent by the first try, right or wrong."""
+        link_id, _, secret = code.partition(".")
+        with self._lock:
+            link = self._find(link_id)
+            if link.back != "web" or link.done is None:
+                raise self._gone()
+            proof = link.done
+            del self._links[link.id]
+            right = hmac.compare_digest(link.finish, _hash(secret))
+            if not (hmac.compare_digest(link.challenge, _hash(verifier)) and right):
+                raise self._gone()
+        return link, proof
 
     def need_fresh(self, account: str, device: store.Device, within: float = FRESH) -> None:
         """For what a left-open computer must not be enough for: an approved device whose user proved who they are in
@@ -303,11 +341,15 @@ class Links:
                 link.picked, link.failed = False, str(e) if isinstance(e, store.AccountError) or hasattr(e, "status") \
                     else "Something went wrong on the server."
             raise
+        self.tell(link, proof)
+        return out
+
+    def tell(self, link: Link, proof: Proof) -> None:
+        """The news to the mailbox that Google was added, once the sign-in that added it is through."""
         if proof.tell and self.mail is not None and (
                 self.store.attempt("mail-all", "", self.mail.settings.per_day, DAY)
                 or self.store.attempt("mail-spare", "", MAIL_SPARE, DAY)):
             self.mail.send(proof.tell, "", link.lang)
-        return out
 
     def _finished(self, link: Link, proof: Proof, keys: crypto.PublicKeys, address: str) -> dict[str, Any]:
         from alice.account.api import _device, _tokens
@@ -322,13 +364,17 @@ class Links:
             account, device, tokens = self.store.admit(proof.account, proof.method, keys, link.device_name, link.kind,
                                                        address, proof.via, proof.new, same_device=link.mode == "confirm")
             return {"account": account, "device": _device(device), "tokens": _tokens(tokens), "new": False}
-        # Someone who has proven an address needs no invitation where everyone may come: it stays for somebody else.
-        invite = b"" if proof.new and self.offered()["signup"] == "open" else link.invite
-        account, tokens = self.api.make_account(keys, link.device_name, link.kind, address, account=link.new_account,
-                                                name=proof.name, password=proof.password, passkey=proof.passkey,
-                                                identities=proof.new, invite=invite)
+        account, tokens = self.make_account(link, proof, keys, address)
         return {"account": account, "device": _device(self.store._device(keys.device_id)), "tokens": _tokens(tokens),
                 "new": True}
+
+    def make_account(self, link: Link, proof: Proof, keys: crypto.PublicKeys | None, address: str) -> tuple[str, Any]:
+        """The account that a proof of nobody we know opens, with the device of these keys (none: a browser)."""
+        # Someone who has proven an address needs no invitation where everyone may come: it stays for somebody else.
+        invite = b"" if proof.new and self.offered()["signup"] == "open" else link.invite
+        return self.api.make_account(keys, link.device_name, link.kind, address, account=link.new_account,
+                                     name=proof.name, password=proof.password, passkey=proof.passkey,
+                                     identities=proof.new, invite=invite)
 
     # ----------------------------------------------------------------------------------------------- the page's side
     def _open(self, link: Link, data, headers, address) -> Any:
@@ -364,6 +410,12 @@ class Links:
         return Response(200, out, headers=extra)
 
     def _way_back(self, link: Link) -> dict[str, Any]:
+        if link.back == "web":
+            assert self.settings.web is not None  # begin_web() is only called with one
+            secret = secrets.token_urlsafe(32)
+            link.finish, link.told = _hash(secret), True
+            fields = urllib.parse.urlencode({"code": f"{link.id}.{secret}", "state": link.state})
+            return {"next": "done", "code": "", "back": f"{self.settings.web.origin}{WEB_BACK}?{fields}"}
         code = _finish_code()
         link.finish, link.finish_tries, link.told = _hash(code), 0, True
         fields = urllib.parse.urlencode({"link": link.id, "code": code})

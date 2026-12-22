@@ -364,12 +364,12 @@ class AccountStore:
         return "acc_" + secrets.token_hex(12)
 
     def create(
-        self, device: crypto.PublicKeys, device_name: str, kind: str, address: str, *, name: str = "",
+        self, device: crypto.PublicKeys | None, device_name: str, kind: str, address: str, *, name: str = "",
         account: str = "", password: Password | None = None, identities: Iterable[Identity] = (),
         passkey: Passkey | None = None, most: int = 0, per_hour: int = 0, per_day: int = 0, invite: bytes = b"",
-    ) -> tuple[str, Tokens]:
-        """Make an account with its first device, which is approved at once, and the way its owner proved who they
-        are: a password with an authenticator, an identity or a passkey. Everything in one transaction. most: the
+    ) -> tuple[str, Tokens | None]:
+        """Make an account with its first device, which is approved at once (None: made in a browser, which is no device;
+        browsers.py signs it in), and the way its owner proved who they are: a password with an authenticator, an identity or a passkey. Everything in one transaction. most: the
         server's limit on accounts; per_hour: on new ones from this address; per_day: on all new ones (0: none). They
         are counted here, so that sign-ins prepared earlier can't all be finished at once. invite: the server owner's
         invitation it is made with, spent here."""
@@ -389,7 +389,8 @@ class AccountStore:
                 raise AccountError("That invitation was already used, or it ran out.")
             if db.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
                 raise NameTaken()
-            known = db.execute("SELECT state FROM devices WHERE id = ?", (device.device_id,)).fetchone()
+            who = device.device_id if device is not None else "web"
+            known = db.execute("SELECT state FROM devices WHERE id = ?", (who,)).fetchone()
             if known is not None:
                 raise AccountError(_KEYS_USED_UP if known[0] == "revoked" else KNOWN_DEVICE)
             totp = crypto.encrypt(self._totp_key, password.totp_secret, "totp", aad=account.encode()) if password else b""
@@ -401,10 +402,12 @@ class AccountStore:
             for identity in identities:
                 self._add_identity(db, account, identity, now)
             if passkey is not None:
-                self._add_passkey(db, account, device.device_id, passkey, now)
-            self._insert_device(db, account, device, device_name, kind, "approved", None, now)
-            tokens = self._issue(db, account, device.device_id, secrets.token_hex(16), now)
-            self._log(db, now, account, device.device_id, "sign-up", True, address)
+                self._add_passkey(db, account, who, passkey, now)
+            tokens = None
+            if device is not None:
+                self._insert_device(db, account, device, device_name, kind, "approved", None, now)
+                tokens = self._issue(db, account, who, secrets.token_hex(16), now)
+            self._log(db, now, account, who, "sign-up", True, address)
         return account, tokens
 
     def create_account(
@@ -594,18 +597,24 @@ class AccountStore:
             with self._tx() as db:
                 if same_device and self.device(account, device.device_id) is None:
                     raise SignInError("That is another account than the one this device is signed in to.")
-                if not self._opens(db, account, via):
-                    raise SignInError("That way to sign in was removed or changed meanwhile.")
-                for identity in new:
-                    if self._add_identity(db, account, identity, now):
-                        self._log(db, now, account, device.device_id, identity.kind + "-added", True, address)
-                if isinstance(via, Identity):
-                    db.execute("UPDATE identities SET last_used = ? WHERE kind = ? AND subject = ?",
-                               (now, via.kind, via.subject))
-                db.execute("UPDATE accounts SET failures = 0 WHERE id = ?", (account,))
+                self.accept_proof(db, account, device.device_id, address, via, new)
                 return self._admit(db, account, device, device_name, kind, address, now, method)
         except _ForeignDevice:
             raise SignInError(_KEYS_USED_UP) from None
+
+    def accept_proof(self, db, account: str, who: str, address: str, via: Identity | str | bytes | None,
+                     new: Iterable[Identity] = ()) -> None:
+        """Inside the transaction that signs `who` in (a device, or a browser of browsers.py): what was proven still opens
+        this account, and what was proven with it is added."""
+        now = self._clock()
+        if not self._opens(db, account, via):
+            raise SignInError("That way to sign in was removed or changed meanwhile.")
+        for identity in new:
+            if self._add_identity(db, account, identity, now):
+                self._log(db, now, account, who, identity.kind + "-added", True, address)
+        if isinstance(via, Identity):
+            db.execute("UPDATE identities SET last_used = ? WHERE kind = ? AND subject = ?", (now, via.kind, via.subject))
+        db.execute("UPDATE accounts SET failures = 0 WHERE id = ?", (account,))
 
     @staticmethod
     def _opens(db, account: str, via: Identity | str | bytes | None) -> bool:
@@ -709,12 +718,13 @@ class AccountStore:
 
     def _reset_ends(self, db, account: str, device: str) -> tuple[float, float, float] | None:
         """(when the device may start over, when it asked, when it began to), or None when it didn't ask. The wait counts
-        from the last time any approved device was used: a device in use says its owner has it, so nothing was lost."""
+        from the last time any approved device or signed-in browser was used: one in use says its owner has it, so nothing
+        was lost."""
         row = db.execute("SELECT at, started FROM resets WHERE account = ? AND device = ?", (account, device)).fetchone()
         if row is None:
             return None
-        seen = db.execute("SELECT MAX(last_seen) FROM devices WHERE account = ? AND state = 'approved'",
-                          (account,)).fetchone()[0]
+        seen = db.execute("SELECT MAX(at) FROM (SELECT last_seen AS at FROM devices WHERE account = ? AND state = 'approved'"
+                          " UNION ALL SELECT used FROM browsers WHERE account = ?)", (account, account)).fetchone()[0]
         return max(row[0], seen or 0.0) + RESET_WAIT, row[0], row[1]
 
     def ask_reset(self, account: str, device: str) -> float:
@@ -777,6 +787,7 @@ class AccountStore:
                 raise AccountError("Another device is starting this account over right now.")
             db.execute("UPDATE resets SET started = ? WHERE account = ? AND device = ?", (now, account, device))
             db.execute("DELETE FROM tokens WHERE account = ? AND device != ?", (account, device))
+            db.execute("DELETE FROM browsers WHERE account = ?", (account,))
 
     def resets_begun(self) -> list[tuple[str, str, float]]:
         """(account, device, when) of every start over between begin_start_over() and start_over()."""

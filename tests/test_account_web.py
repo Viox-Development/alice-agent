@@ -1,0 +1,695 @@
+"""ALICE in the browser (alice/account/web.py): who gets in, what passes on to a person's ALICE and back, over real HTTP.
+Her part is played by a small program that does what an ALICE taken over by someone would: it sets cookies, sends pages
+and says which key it was asked with. The real one is started once."""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+import pytest
+
+from alice import cloud, hosts
+from alice.account import api as ap
+from alice.account import crypto, serve, settings, web_rules, webapps
+from alice.account import web as w
+from tests.test_account_client import device, fast_argon  # noqa: F401 (autouse fixture)
+from tests.test_account_link import HOST, Server, by_mail
+
+APP = "app.example"
+ORIGIN = f"https://{APP}"
+UA = "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36"
+unix = pytest.mark.skipif(sys.platform != "linux", reason="the server runs on Linux")
+
+HER = r'''
+import json, os, socket, socketserver, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class S(ThreadingHTTPServer):
+    address_family = socket.AF_UNIX
+    def server_bind(self): socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = "x", 0
+    def get_request(self): return super().get_request()[0], ("x", 0)
+here = os.environ["HOME"]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def say(self, body, kind="application/json", **head):
+        self.send_response(200); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body)))
+        for k, v in head.items(): self.send_header(k.replace("_", "-"), v)
+        self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        n = int(self.headers["Content-Length"]); got = 0
+        while got < n:
+            part = self.rfile.read(min(65536, n - got)); got += len(part)
+        self.say(json.dumps({"got": got, "path": self.path, "head": dict(self.headers.items())}).encode())
+    def do_GET(self):
+        p = self.path.partition("?")[0]
+        if p == "/api/hello": return self.say(b'{"lang": "tr"}')
+        if p == "/api/state": return self.say(json.dumps({"busy": os.path.exists(here + "/busy")}).encode())
+        if p == "/api/events":
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            try:
+                for i in range(1000):
+                    self.wfile.write(b"data: %d\n\n" % i); self.wfile.flush(); time.sleep(0.2)
+            except OSError: open(here + "/left", "w").close()
+            return
+        if p == "/api/away": self.send_response(302); self.send_header("Location", "https://evil.example"); self.end_headers(); return
+        if p.startswith("/preview/") or p in ("/api/file_get", "/api/page"):
+            return self.say(b"<script>alert(1)</script>", "text/html", Set_Cookie="__Host-alice-web=evil; Path=/; Secure",
+                            Content_Security_Policy="default-src *", Access_Control_Allow_Origin="https://evil.example",
+                            Location="https://evil.example", Clear_Site_Data='"*"', Service_Worker_Allowed="/", Refresh="0;url=//evil.example")
+        self.say(json.dumps({"who": os.environ["ALICE_ACCOUNT"], "path": self.path, "head": dict(self.headers.items())}).encode())
+os.chdir(os.path.dirname(sys.argv[1])); S(os.path.basename(sys.argv[1]), H).serve_forever()
+'''
+
+
+def her(account, root, path, token, lang):
+    _command, env = webapps.web_app_command(account, root, path, token, lang)
+    return [sys.executable, "-c", HER, str(path)], env
+
+
+class Site:
+    """The account server with a web address, on a port of this machine."""
+
+    def __init__(self, tmp_path, launch=her, **conf):
+        self.server = Server(tmp_path, web=settings.Web(ORIGIN, **conf))
+        self.api, self.store, self.clock, self.root = self.server.api, self.server.store, self.server.clock, tmp_path
+        self.api._on_signup = lambda account: cloud.add_account(account, tmp_path)
+        self.api.app_root = tmp_path
+        self.logs = []
+        self.web = self.api.web = w.Web(self.api, self.server.settings.web, tmp_path, f"https://{HOST}", webapps.WebApps(
+            tmp_path, conf.get("running", 8), conf.get("idle", 900.0), launch=launch, log=self.logs.append))
+        self.httpd = ap.make_server(self.api, "127.0.0.1", 0)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.web.apps.stop()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.store.close()
+
+
+class Browser:
+    def __init__(self, site, cookies=()):
+        self.site, self.cookies, self.token = site, dict(cookies), ""
+
+    def open(self, method, path, body=None, host=APP, **headers):
+        """The answer, still open. Header names with _ for -; None leaves one out."""
+        given = {"Host": host, "User-Agent": UA, "Sec-Fetch-Site": "same-origin",
+                 "Cookie": "; ".join(f"{k}={v}" for k, v in self.cookies.items()),
+                 **({"Origin": ORIGIN, "X-Alice-Token": self.token} if method == "POST" else {}),
+                 **{k.replace("_", "-"): v for k, v in headers.items()}}
+        conn = http.client.HTTPConnection("127.0.0.1", self.site.httpd.server_address[1], timeout=20)
+        conn.request(method, path, body, {k: v for k, v in given.items() if v is not None})
+        self.sock = conn.sock
+        answer = conn.getresponse()
+        for cookie in answer.headers.get_all("Set-Cookie") or []:
+            name, _sep, value = cookie.partition(";")[0].partition("=")
+            self.cookies[name] = value
+            if not value:
+                del self.cookies[name]
+        return answer
+
+    def get(self, path, **headers):
+        r = self.open("GET", path, **headers)
+        return r.status, r.headers, r.read()
+
+    def post(self, path, data=None, **headers):
+        r = self.open("POST", path, json.dumps(data or {}).encode(), **{"Content_Type": "application/json", **headers})
+        raw = r.read()
+        return r.status, json.loads(raw) if raw else None
+
+    def begin(self, own=True):
+        r = self.open("POST", "/signin/start", b"own=1" if own else b"")
+        assert r.status == 303, r.read()
+        there, _sep, found = r.headers["Location"].partition("#")
+        assert there == f"https://{HOST}/account"
+        return found, r
+
+    def prove(self, found, address="ada@example.com"):
+        """The account page's part, in the same browser: the way back it gives."""
+        def page(action, **data):
+            jar = Browser.open(self, "POST", "/v1/link/" + action, json.dumps({"link": found, **data}).encode(), host=HOST,
+                               Origin=f"https://{HOST}", X_Alice_Token=None)
+            answer = json.loads(jar.read())
+            assert jar.status == 200, answer
+            return answer
+
+        page("open")
+        self.site.server.post.sent.clear()  # the code of an earlier sign-in isn't this one's
+        page("email", email=address)
+        answer = page("email/code", code=self.site.server.post.code(address))
+        return (page("create") if answer["next"] == "create" else answer)["back"]
+
+    def sign_in(self, address="ada@example.com", own=True):
+        back = self.prove(self.begin(own)[0], address)
+        r = self.open("GET", back.removeprefix(ORIGIN), Sec_Fetch_Site="same-site")
+        assert r.status == 303, r.read()
+        self.token = w.csrf(self.cookies["__Host-alice-web"])
+        return self
+
+    @property
+    def session(self):
+        return self.site.web.browsers.check(self.cookies["__Host-alice-web"])
+
+
+@pytest.fixture
+def site(tmp_path):
+    made = Site(tmp_path)
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def ada(site):
+    return Browser(site).sign_in()
+
+
+def signed_up(server, tmp_path):
+    """The computer of ada@example.com, whose account it made."""
+    pc = device(server, tmp_path, "pc", "pc")
+    by_mail(server, pc)
+    pc.set_up()
+    return pc
+
+
+def until(true, seconds=10.0):
+    ends = time.monotonic() + seconds
+    while time.monotonic() < ends:
+        if true():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+# ------------------------------------------------------------------------------------------------------ off, and where
+def test_without_an_address_nothing_is_there(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALICE_KEY_FILE", str(tmp_path / "key"))
+    (tmp_path / "key").write_bytes(os.urandom(32))
+    (tmp_path / "key").chmod(0o600)
+    (tmp_path / "config.toml").write_text(f'[server]\npublic_host = "{HOST}"\n', encoding="utf-8")
+    api = serve.build(tmp_path)
+    assert api.web is None and api.settings.web is None
+    api.store.close()
+    with open(tmp_path / "config.toml", "a", encoding="utf-8") as f:
+        f.write(f'[server.web]\nhost = "{APP}"\n')
+    api = serve.build(tmp_path)
+    assert api.web is None  # never a person's ALICE beside the server's own files
+    api.store.close()
+    monkeypatch.setattr(webapps, "CONTAINED", True)
+    api = serve.build(tmp_path)
+    assert api.web is not None and api.web.account == f"https://{HOST}" and api.web.cookie.startswith("__Host-")
+    api.store.close()
+    text = (tmp_path / "config.toml").read_text(encoding="utf-8")
+    (tmp_path / "config.toml").write_text(text.replace(APP, HOST), encoding="utf-8")  # one name for both
+    api = serve.build(tmp_path)
+    assert api.web is None
+    api.store.close()
+
+
+def test_the_settings(tmp_path):
+    def load(text):
+        (tmp_path / "config.toml").write_text(text, encoding="utf-8")
+        return settings.load(tmp_path)
+
+    web = load('[server.web]\nhost = "app.example.com"\nmax_running = 3\nidle_minutes = 5\n').web
+    assert web == settings.Web("https://app.example.com", 3, 300.0) and web.secure and web.host == "app.example.com"
+    for bad in ('host = "http://app.example.com"', 'host = "App.example.com/x"', 'host = "localhost"', "", 'host = "a.b"\nmax_running = 0'):
+        found = load("[server.web]\n" + bad + "\n")
+        assert found.web is None and "[server.web]" in found.problems[0], bad
+    with pytest.raises(ValueError):
+        settings.Web("http://app.example.com")  # plain http is for this machine alone
+
+
+@unix
+def test_each_name_answers_only_its_own(site, ada):
+    assert ada.get("/v1/server")[0] == 404 and ada.get("/account")[0] == 404
+    for path in ("/api/state", "/static/app.js", "/m", "/signin"):
+        assert ada.get(path, host=HOST)[0] == 404, path
+        assert ada.get(path, host="evil.example")[0] == 404, path
+
+
+# ------------------------------------------------------------------------------------------------------------ signing in
+@unix
+def test_signing_in_and_what_the_cookies_are(site):
+    b = Browser(site)
+    status, head, _body = b.get("/")
+    assert status == 303 and head["Location"] == "/signin"
+    status, head, body = b.get("/signin")
+    assert status == 200 and "form-action 'self' https://" + HOST in head["Content-Security-Policy"] and b"<form" in body
+    found, r = b.begin()
+    begun = r.headers["Set-Cookie"]
+    assert begun.startswith("__Host-alice-signin=") and all(x in begun for x in ("Secure", "HttpOnly", "Path=/", "SameSite=Lax", "Max-Age=600"))
+    back = b.prove(found)
+    assert back.startswith(ORIGIN + "/signin/return?")
+    r = b.open("GET", back.removeprefix(ORIGIN), Sec_Fetch_Site="same-site")
+    made, gone = r.headers.get_all("Set-Cookie")
+    assert made.startswith("__Host-alice-web=") and all(x in made for x in ("; Secure", "; HttpOnly", "; Path=/", "; SameSite=Strict"))
+    assert "Domain" not in made and "Max-Age=0" in gone and r.headers["Location"] == "/"
+    secret = b.cookies["__Host-alice-web"]
+    kept = site.store._row("SELECT hash, name FROM browsers")
+    assert len(secret) >= 43 and secret.encode() not in kept[0] and kept[1] == "Chrome, Windows"
+    assert b.get("/")[0] == 200 and b.get("/signin")[0] == 303
+    account = b.session.account
+    assert site.store.devices(account) == []  # a browser is no device, also when it made the account
+    assert [s.method for s in site.store.sign_ins(account)][-1] == "sign-up"
+    again = Browser(site).sign_in(own=False)
+    assert again.session.account == account  # the same mailbox: the same account
+
+
+@unix
+def test_a_code_works_once_and_only_in_the_browser_that_began(site):
+    b, thief = Browser(site), Browser(site)
+    back = b.prove(b.begin()[0]).removeprefix(ORIGIN)
+    thief.begin()
+    assert thief.get(back)[0] == 400 and "__Host-alice-web" not in thief.cookies  # another state
+    thief.cookies["__Host-alice-signin"] = urllib.parse.parse_qs(back)["state"][0] + ".guessed-verifier.1"
+    assert thief.get(back)[0] == 410  # the state was seen, the verifier never was; and that ended the code
+    assert b.get(back)[0] == 410 and "__Host-alice-web" not in b.cookies
+
+    b = Browser(site)
+    back = b.prove(b.begin()[0]).removeprefix(ORIGIN)
+    kept = dict(b.cookies)
+    assert b.get(back)[0] == 303
+    b.cookies = kept
+    assert b.get(back)[0] == 410
+
+
+@unix
+def test_nobody_else_can_begin_or_finish_a_sign_in(site, tmp_path):
+    b = Browser(site)
+    assert b.open("POST", "/signin/start", b"", Origin="https://evil.example").status == 403
+    assert b.open("POST", "/signin/start", b"", Origin=None).status == 403
+    assert b.get("/signin/start")[0] == 404
+    keys = crypto.DeviceKeys.generate()
+
+    def signed(path, **data):
+        body = json.dumps({"device": keys.public.to_dict(), "device_name": "x", "kind": "pc", **data}).encode()
+        return site.api.handle("POST", path, ap.sign_request(keys, "POST", path, body, now=site.clock()), body, "9.9.9.9")
+
+    for back in ("web", ORIGIN, "https://evil.example/", "http://127.0.0.1:1", 80):  # an app can't name an address
+        assert signed("/v1/link/begin", back=back).status == 400, back
+    assert signed("/v1/link/begin", back="", kind="web").status == 400
+    found = b.begin()[0]
+    code = urllib.parse.parse_qs(urllib.parse.urlsplit(b.prove(found)).query)["code"][0]
+    assert signed("/v1/link/finish", link=found, code=code.partition(".")[2]).status == 400
+    assert site.store._row("SELECT COUNT(*) FROM browsers")[0] == 0
+
+
+@unix
+def test_coming_from_another_site_asks_once_more_by_itself(site, ada):
+    kept, ada.cookies = ada.cookies, {}  # what SameSite=Strict does
+    status, _head, body = ada.get("/", Sec_Fetch_Site="cross-site")
+    assert status == 200 and b'http-equiv="refresh" content="0;url=/"' in body and b"alice-token" not in body
+    ada.cookies = kept
+    assert ada.get("/")[0] == 200
+
+
+# ------------------------------------------------------------------------------------------------------------- the page
+@unix
+def test_the_page_is_the_app_s_own_with_a_token_of_the_session(site, ada):
+    status, head, body = ada.get("/")
+    text = body.decode()
+    assert status == 200 and '<html data-place="web" lang="' in text and "{{" not in text
+    assert f'content="{ada.token}"' in text and ada.cookies["__Host-alice-web"] not in text
+    assert head["Cache-Control"] == "no-store" and head["X-Content-Type-Options"] == "nosniff"
+    assert "max-age" in head["Strict-Transport-Security"] and head["Cross-Origin-Opener-Policy"] == "same-origin"
+    for path in set(re.findall(r'(?:src|href)="(/[^"]+)"', text)):
+        assert ada.get(path)[0] == 200, path
+    # a phone gets its own page, and either can be chosen
+    phone = {"User_Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Mobile/15E148 Safari/604.1"}
+    status, head, _body = ada.get("/", **phone)
+    assert status == 303 and head["Location"] == "/m"
+    assert b'id="tabs"' in ada.get("/m", **phone)[2] or ada.get("/m")[2] != body
+    assert ada.get("/?desktop", **phone)[0] == 200
+    assert "t=" not in json.loads(ada.get("/m.webmanifest")[2])["start_url"]
+    for path in ("/static/server.py", "/static/../server.py", "/static/%2e%2e/server.py", "/quick", "/live", "/etc/passwd"):
+        assert ada.get(path)[0] == 404, path
+    # once she runs, the page speaks the language set in her Settings
+    assert until(lambda: site.web.apps.language(ada.session.account) == "tr")
+    assert 'lang="tr"' in ada.get("/")[2].decode() and ada.session.lang == "tr"
+
+
+def test_the_page_s_policy_is_at_least_the_app_s():
+    from alice.app.statics import CSP
+
+    def rules(text):
+        return {r.split()[0]: set(r.split()[1:]) for r in text.split("; ")}
+
+    own, page = rules(CSP), rules(web_rules.page_policy(ORIGIN, False))
+    assert page.keys() == own.keys()
+    for name, sources in page.items():
+        for source in sources - own[name]:  # only something narrower than 'self', in its place
+            assert source.startswith(ORIGIN + "/") and "'self'" in own[name] and "'self'" not in sources, (name, source)
+    assert page["script-src"] == {ORIGIN + "/static/"}
+
+
+# --------------------------------------------------------------------------------------------------- what a request needs
+@unix
+def test_a_change_needs_the_page_s_token_and_origin(site, ada):
+    assert ada.post("/api/send", {"text": "hi"})[0] == 200
+    for wrong in ({"X_Alice_Token": None}, {"X_Alice_Token": "x"}, {"X_Alice_Token": ada.cookies["__Host-alice-web"]},
+                  {"Origin": None}, {"Origin": "null"}, {"Origin": "https://evil.example"}, {"Origin": f"https://{HOST}"},
+                  {"Origin": "http://" + APP}, {"Origin": ORIGIN + ".evil.example"}, {"Sec_Fetch_Site": "cross-site"},
+                  {"Sec_Fetch_Site": "same-site"}):
+        status, answer = ada.post("/api/send", {"text": "hi"}, **wrong)
+        assert status == 403 and answer["code"] == "foreign", wrong
+    assert ada.post("/api/send?t=" + ada.token, {}, X_Alice_Token=None)[0] == 403  # a token in an address isn't one
+    other = Browser(site).sign_in("bo@example.com")
+    assert ada.post("/api/send", {}, X_Alice_Token=other.token)[0] == 403
+    assert Browser(site).post("/api/send", {}, Origin=ORIGIN)[0] == 401
+
+
+@unix
+def test_reading_needs_the_session_and_this_site(site, ada):
+    assert ada.get("/api/sessions", Sec_Fetch_Site=None)[0] == 200  # an old browser: the Strict cookie alone
+    assert ada.get("/api/sessions", Sec_Fetch_Dest="image")[0] == 200
+    for wrong in ({"Sec_Fetch_Site": "cross-site"}, {"Sec_Fetch_Site": "same-site"}, {"Sec_Fetch_Site": "none"},
+                  *({"Sec_Fetch_Dest": d} for d in ("script", "style", "worker", "serviceworker", "document", "iframe", "manifest"))):
+        assert ada.get("/api/sessions", **wrong)[0] == 403, wrong
+    assert ada.get("/api/file_get?path=x&inline=1", Sec_Fetch_Dest="document")[0] == 200  # a file the person opens
+    assert ada.get("/api/file_get?path=x", Sec_Fetch_Dest="script")[0] == 403
+    status, _head, body = Browser(site).get("/api/state")
+    assert status == 401 and json.loads(body)["code"] == "signed_out"
+
+
+@unix
+def test_what_reaches_her_and_what_never_does(site, ada):
+    status, _head, body = ada.get("/api/sessions?sid=1&t=" + ada.token, Range="bytes=0-1", X_Forwarded_For="1.1.1.1", Referer="https://x")
+    got = json.loads(body)
+    assert status == 200 and got["path"] == "/api/sessions?sid=1"  # the key in the address is dropped on the way
+    app = site.web.apps._apps[ada.session.account]
+    assert got["head"] == {"Host": "localhost", "X-Alice-Token": app.token, "Accept-Encoding": "identity", "Range": "bytes=0-1"} or \
+        got["head"] == {"Host": "localhost", "X-Alice-Token": app.token, "Range": "bytes=0-1"}
+    assert app.token not in ada.get("/")[2].decode()
+    _status, got = ada.post("/api/send", {"text": "hi"}, X_Alice_Client="phone", X_Evil="1")
+    assert set(got["head"]) == {"Host", "X-Alice-Token", "Content-Type", "Content-Length", "X-Alice-Client"}
+
+
+@unix
+def test_her_pages_and_headers_never_become_the_app_s(site, ada):
+    kept = dict(ada.cookies)
+    for path in ("/api/page", "/api/file_get?path=a.html", "/api/file_get?path=a.html&inline=1"):
+        status, head, body = ada.get(path)
+        policy = head["Content-Security-Policy"]
+        assert status == 200 and b"<script>" in body and "sandbox" in policy and "allow-same-origin" not in policy, path
+        assert ("default-src 'none'" in policy) == ("inline" not in path) and policy.count("sandbox") == 1
+        for name in ("Set-Cookie", "Location", "Clear-Site-Data", "Service-Worker-Allowed", "Refresh", "Access-Control-Allow-Origin"):
+            assert head[name] is None, name
+        assert head["Cache-Control"] == "no-store" and head["Cross-Origin-Resource-Policy"] == "same-origin"
+    assert ada.cookies == kept
+    status, head, _body = ada.get("/api/away")
+    assert status == 503 and head["Location"] is None
+
+
+def test_headers_have_the_shape_they_must_have():
+    given = {"Content-Type": "text/html\r\nSet-Cookie: a=b", "Content-Length": "12", "X-Other": "1", "Content-Disposition": "attachment; filename=\"a.pdf\""}
+    assert web_rules.picked(given, web_rules.ANSWERED) == {"Content-Length": "12", "Content-Disposition": given["Content-Disposition"]}
+    sock, end = socket.socketpair()
+    with sock, end, pytest.raises(ValueError):
+        webapps.send_head(sock, "t", "GET", "/api/x", {"Accept": "a\r\nX: b"})
+
+
+@unix
+def test_what_the_server_keeps_for_itself(site, ada):
+    for path in ("/api/update/apply", "/api/v1/update/apply", "/api/system/action", "/api/remote/action", "/api/cliproxy/login", "/api/open"):
+        status, answer = ada.post(path)
+        assert status == 403 and answer["ok"] is False and answer["code"] and answer["error"], path
+    for path in ("/api/update/apply;x", "/api/%75pdate/apply", "/api/../api/update/apply", "/api/send/%2e%2e/update/apply",
+                 "/api\\update/apply"):
+        assert ada.post(path)[0] in (400, 404), path  # nothing that her parser could read as another path
+    assert ada.post("/api/update/apply#x")[0] in (400, 403, 404)
+    assert ada.post("/api/reveal")[1]["no_app"] is True
+    assert json.loads(ada.get("/api/update")[2]) == {"ok": True, "available": False}
+    assert json.loads(ada.get("/api/remote/screen")[2])["code"] == "needs_pc"
+    # in the reader's language
+    site.web.browsers.speaks(ada.session.id, "tr")
+    assert "bilgisayar" in ada.post("/api/remote/action")[1]["error"]
+
+
+# ------------------------------------------------------------------------------------------------------ one from another
+@unix
+def test_nobody_reaches_another_account(site, ada):
+    bo = Browser(site).sign_in("bo@example.com")
+    mine, other = (json.loads(x.get("/api/sessions")[2])["who"] for x in (ada, bo))
+    assert mine == ada.session.account != other == bo.session.account
+    assert json.loads(ada.get(f"/api/sessions?account={other}")[2])["who"] == mine
+    # an ALICE that puts a link to another one's socket in place of her own: it isn't followed
+    a, b = (site.web.apps._apps[x] for x in (mine, other))
+    a.path.unlink()
+    a.path.symlink_to(b.path)
+    status, answer = ada.post("/api/send", {"text": "hi"})
+    assert status == 503 and answer["code"] == "down"
+    assert a.token != b.token and (a.path.parent.stat().st_mode & 0o777) == 0o700
+
+
+# --------------------------------------------------------------------------------------------------------------- streams
+@unix
+def test_events_come_as_they_happen_and_end_with_either_side(site, ada):
+    r = ada.open("GET", "/api/events")
+    assert r.headers["Content-Type"] == "text/event-stream" and r.headers["Content-Length"] is None
+    at = []
+    for _n in range(4):
+        assert r.readline().startswith(b"data: ") and r.readline() == b"\n"
+        at.append(time.monotonic())
+    assert at[3] - at[0] > 0.4  # one by one, not together at the end
+    left = webapps.home(ada.session.account, site.root) / "left"
+    r.close()
+    ada.sock.close()
+    assert until(left.exists)  # the browser went away, so she is told
+    assert until(lambda: site.web.apps._apps[ada.session.account].uses == 0)
+
+
+@unix
+def test_signing_out_ends_the_open_streams_at_once(site, ada):
+    phone = Browser(site).sign_in()
+    mine, other = ada.open("GET", "/api/events"), phone.open("GET", "/api/events")
+    mine.readline(), other.readline()
+    status, rows = ada.post("/api/account/action", {"action": "devices"})
+    assert status == 200 and [d["kind"] for d in rows["devices"]] == ["web", "web"]
+    away = next(d["id"] for d in rows["devices"] if not d["this"])
+    began = time.monotonic()
+    assert ada.post("/api/account/action", {"action": "revoke", "device": away})[0] == 200
+    other.read()  # to its end
+    assert time.monotonic() - began < 2 and phone.get("/api/state")[0] == 401
+    assert mine.readline() and ada.get("/api/state")[0] == 200  # this one goes on
+    r = ada.open("POST", "/api/account/action", b'{"action": "sign_out"}')
+    assert r.headers["Clear-Site-Data"] == '"storage"' and "Max-Age=0" in r.headers["Set-Cookie"]
+    mine.read()
+    assert ada.get("/")[0] == 303
+
+
+@unix
+def test_a_session_that_is_over_ends_its_stream(site, monkeypatch):
+    monkeypatch.setattr(w, "LIVE", 0.05)
+    b = Browser(site).sign_in(own=False)
+    r = b.open("GET", "/api/events")
+    r.readline()
+    site.clock.now += 31 * 60  # half an hour without its person; what the page sends by itself doesn't count
+    r.read()
+    assert b.get("/api/state")[0] == 401
+
+
+@unix
+def test_an_upload_goes_through_in_one_piece_and_a_too_large_one_doesn_t(site, ada):
+    from alice.app.server import MAX_BODY
+
+    assert w.MAX_BODY == MAX_BODY
+    data = base64.b64encode(os.urandom(6_000_000))
+    r = ada.open("POST", "/api/upload", data, Content_Type="application/json")
+    assert r.status == 200 and json.loads(r.read())["got"] == len(data)
+    r = ada.open("POST", "/api/upload", b"", Content_Length=str(MAX_BODY + 1))
+    assert r.status == 413
+    assert ada.open("POST", "/api/upload", None, Transfer_Encoding="chunked", Content_Length=None).status == 411
+
+
+# -------------------------------------------------------------------------------------------------------------- previews
+@unix
+def test_a_site_she_made_runs_without_an_origin_and_is_the_session_s_own(site, ada):
+    status, head, _body = ada.get("/preview/her-own-preview-key/p1/index.html", Sec_Fetch_Dest="iframe")
+    there = head["Location"]
+    assert status == 303 and re.fullmatch(r"/preview/[\w-]{32}/p1/index.html", there)
+    frame = Browser(site)  # inside the frame no cookie is sent
+    status, head, _body = frame.get(there, Sec_Fetch_Dest="iframe", Sec_Fetch_Site="cross-site")
+    policy = head["Content-Security-Policy"]
+    assert status == 200 and "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
+    assert f"frame-ancestors {ORIGIN}" in policy and head["Set-Cookie"] is None
+    assert frame.get(there.replace("index.html", "a.js"), Sec_Fetch_Dest="script", Sec_Fetch_Site="cross-site")[0] == 200
+    # not a page anyone can send around: alone it opens only for the session it belongs to
+    assert frame.get(there, Sec_Fetch_Dest="document")[0] == 403
+    assert Browser(site).sign_in("bo@example.com").get(there, Sec_Fetch_Dest="document")[0] == 403
+    assert ada.get(there, Sec_Fetch_Dest="document")[0] == 200
+    assert b"refresh" in frame.get(there, Sec_Fetch_Dest="document", Sec_Fetch_Site="cross-site")[2]
+    assert frame.get("/preview/her-own-preview-key/p1/", Sec_Fetch_Dest="iframe")[0] == 403  # her key alone opens nothing
+    ada.post("/api/account/action", {"action": "sign_out"})
+    assert frame.get(there, Sec_Fetch_Dest="iframe", Sec_Fetch_Site="cross-site")[0] in (401, 403)
+
+
+# ------------------------------------------------------------------------------------------------------ places and lives
+@unix
+def test_a_full_server_says_so_and_ends_nobody_who_is_there(tmp_path):
+    site = Site(tmp_path, running=1)
+    try:
+        ada, bo = Browser(site).sign_in(), Browser(site).sign_in("bo@example.com")
+        tab = ada.open("GET", "/api/events")
+        tab.readline()
+        app = site.web.apps._apps[ada.session.account]
+        app.last -= 10_000
+        status, head, body = bo.get("/")
+        assert status == 503 and b"taken right now" in body and b"atelier.css" in body and "sandbox" not in head["Content-Security-Policy"]
+        status, _head, body = bo.get("/api/state")
+        assert status == 503 and json.loads(body)["code"] == "full"
+        assert tab.readline() is not None and app.proc.poll() is None
+        tab.close()
+        ada.sock.close()
+        assert until(lambda: not app.uses)
+        assert bo.get("/api/state")[0] == 503  # just closed: that may be a reload
+        app.last -= 10_000
+        (webapps.home(ada.session.account, tmp_path) / "busy").touch()
+        site.web.apps.look()
+        assert bo.get("/api/state")[0] == 503 and app.proc.poll() is None  # work goes on without a tab
+        (webapps.home(ada.session.account, tmp_path) / "busy").unlink()
+        app.works = False
+        assert bo.get("/api/state")[0] == 200
+        assert until(lambda: app.proc.poll() is not None)
+    finally:
+        site.close()
+
+
+@unix
+def test_hers_ends_when_nobody_is_there_and_starts_again(site, ada):
+    ada.get("/api/sessions")
+    app = site.web.apps._apps[ada.session.account]
+    site.web.apps.look()
+    assert app.proc.poll() is None
+    app.last -= 901
+    site.web.apps.look()
+    assert app.proc.poll() is not None and not app.path.exists() and site.web.apps.running() == []
+    assert ada.get("/api/sessions")[0] == 200
+
+
+@unix
+def test_one_that_doesn_t_start_is_said_and_not_tried_at_once(tmp_path):
+    tries = []
+
+    def broken(account, root, path, token, lang):
+        tries.append(account)
+        return [sys.executable, "-c", "raise SystemExit(3)"], {}
+
+    site = Site(tmp_path, launch=broken)
+    try:
+        b = Browser(site).sign_in()
+        for _n in range(3):
+            status, _head, body = b.get("/api/state")
+            assert status == 503 and json.loads(body)["code"] == "down"
+        assert len(tries) == 1 and b.get("/")[0] == 503
+    finally:
+        site.close()
+
+
+@unix
+def test_sessions_end_unused_and_after_all(site):
+    b = Browser(site).sign_in(own=False)
+    for _n in range(17):  # used all the time: eight hours in all
+        assert b.get("/")[0] == 200
+        site.clock.now += 29 * 60
+    assert b.get("/")[0] == 303
+    b = Browser(site).sign_in(own=False)
+    site.clock.now += 29 * 60
+    assert b.post("/api/focus")[0] == 200  # an open tab says that by itself
+    site.clock.now += 2 * 60
+    assert b.get("/api/state")[0] == 401
+    own = Browser(site).sign_in(own=True)
+    site.clock.now += 6 * 24 * 3600
+    assert own.post("/api/send")[0] == 200
+    site.clock.now += 8 * 24 * 3600
+    site.web.browsers.tidy()
+    assert site.store._row("SELECT COUNT(*) FROM browsers")[0] == 0 and own.get("/")[0] == 303
+
+
+@unix
+def test_the_account_going_away_takes_the_session_and_hers_with_it(site, ada):
+    r = ada.open("GET", "/api/events")
+    r.readline()
+    account = ada.session.account
+    app = site.web.apps._apps[account]
+    site.api.drop_account(account)
+    r.read()
+    assert app.proc.poll() is not None and ada.get("/api/state")[0] == 401
+    # closed by another process (alice server remove): the marker alone is enough
+    b = Browser(site).sign_in()
+    assert b.get("/api/state")[0] == 200
+    account = b.session.account
+    app = site.web.apps._apps[account]
+    cloud.mark_removed(account, site.root)
+    assert b.get("/api/state")[0] == 401
+    site.web.apps.look()
+    assert app.proc.poll() is not None
+
+
+@unix
+def test_devices_see_the_browsers_and_can_end_them(site, tmp_path):
+    server = site.server
+    pc = signed_up(server, tmp_path)
+    b = Browser(site).sign_in()
+    assert b.session.account == pc.account
+    kinds = {d["kind"] for d in b.post("/api/account/action", {"action": "devices"})[1]["devices"]}
+    assert "web" in kinds and len(kinds) == 2
+    listed = pc._request("GET", "/v1/devices")
+    assert [x["kind"] for x in listed["browsers"]] == ["web"] and all(d["kind"] != "web" for d in listed["devices"])
+    assert b.post("/api/account/action", {"action": "approve", "device": "x"})[1]["code"] == "needs_app"
+    pc._request("POST", "/v1/browsers/end", {"browser": listed["browsers"][0]["id"]})
+    assert b.get("/")[0] == 303
+
+
+@unix
+def test_an_account_used_only_in_a_browser_isn_t_unused(site, ada):
+    account = ada.session.account
+    ada.get("/api/state")
+    site.clock.now += 40 * 24 * 3600
+    serve.tidy(site.api)
+    assert site.store.account_count() == 1 and account in site.store.unused_accounts()  # her folder is what keeps it
+
+
+@unix
+def test_using_a_browser_puts_off_starting_over(site, tmp_path):
+    from alice.account.store import RESET_WAIT
+
+    pc = signed_up(site.server, tmp_path)
+    b = Browser(site).sign_in()
+    asker = device(site.server, tmp_path, "thief", "pc")
+    with site.store._tx() as db:
+        site.store._insert_device(db, pc.account, asker.keys.public, "thief", "pc", "pending", None, site.clock())
+    at = site.store.ask_reset(pc.account, asker.keys.device_id)
+    site.clock.now += 5 * 24 * 3600
+    assert b.get("/")[0] == 200
+    assert site.store.reset_asked(pc.account)[1] >= at + 5 * 24 * 3600 - 60 and at == site.clock.now - 5 * 24 * 3600 + RESET_WAIT
+
+
+# -------------------------------------------------------------------------------------------------------------- the real
+@unix
+def test_the_real_app_answers_on_its_socket_and_on_no_port(tmp_path):
+    import psutil
+
+    site = Site(tmp_path, launch=webapps.web_app_command)
+    try:
+        b = Browser(site).sign_in()
+        status, _head, body = b.get("/api/state")
+        assert status == 200 and json.loads(body)["place"] == "web", (webapps.home(b.session.account, tmp_path), site.logs)
+        assert json.loads(b.get("/api/hello")[2])["place"] == "web"
+        app = site.web.apps._apps[b.session.account]
+        assert [c for c in psutil.Process(app.proc.pid).net_connections("inet") if c.status == "LISTEN"] == []
+        with webapps.connect(app.path) as sock:  # whoever reaches the socket still needs the key
+            webapps.send_head(sock, "wrong", "GET", "/api/state", {})
+            assert webapps.read_head(sock)[0] == 403
+        assert hosts.WEB not in subprocess.run([sys.executable, "-c", "from alice import hosts; print(hosts.place())"],
+                                               capture_output=True, text=True).stdout
+    finally:
+        site.close()

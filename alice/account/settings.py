@@ -1,4 +1,4 @@
-"""The account server's own settings: [server], [server.mail] and [server.google] in <ALICE_SERVER_ROOT>/config.toml.
+"""The account server's own settings: [server], [server.mail], [server.google] and [server.web] in <ALICE_SERVER_ROOT>/config.toml.
 
 Secrets are never in that file: `password_file` and `client_secret_file` name files that only the server's user can
 read, outside its data folder (the deploy keeps them in /etc/alice, which the account cores can't see). A part that
@@ -15,6 +15,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 DEFAULT_ACCOUNTS = 50  # accounts a server takes when its config doesn't say (one small machine)
 MAX_LOGO = 64 * 1024
@@ -39,6 +40,28 @@ class Google:
 
 
 @dataclass(frozen=True)
+class Web:
+    """ALICE Lumière in a browser (alice/account/web.py), at an address of its own."""
+
+    origin: str  # https://<[server.web] host>; http only in development, on this machine
+    running: int = 8  # people's ALICEs running at once
+    idle: float = 900.0  # seconds one runs on after its last tab was closed
+
+    def __post_init__(self) -> None:
+        url = urlsplit(self.origin)
+        if not (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost"))):
+            raise ValueError("the web address must be https")
+
+    @property
+    def host(self) -> str:
+        return urlsplit(self.origin).netloc
+
+    @property
+    def secure(self) -> bool:
+        return self.origin.startswith("https://")
+
+
+@dataclass(frozen=True)
 class Settings:
     signup: bool = True
     max_accounts: int = DEFAULT_ACCOUNTS  # 0: no limit
@@ -48,6 +71,7 @@ class Settings:
     notice: str = ""  # a text file shown on the sign-in page: what is kept and who can read it
     mail: Mail | None = None
     google: Google | None = None
+    web: Web | None = None
     password_signup: bool = False  # tests only: /v1/signup without the owner's invitation; no config key turns it on
     problems: tuple[str, ...] = ()
 
@@ -109,6 +133,15 @@ def _google(t: dict[str, Any]) -> Google:
     return Google(client, _secret(t.get("client_secret_file"), "[server.google] client_secret_file"), logo)
 
 
+def _web(t: dict[str, Any]) -> Web:
+    host, running, idle = t.get("host"), t.get("max_running", Web.running), t.get("idle_minutes", Web.idle / 60)
+    if not isinstance(host, str) or not re.fullmatch(r"(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+        raise ValueError("[server.web] host must be a name like app.example.com")
+    if type(running) is not int or running < 1 or type(idle) not in (int, float) or not 0 < idle < 1e6:
+        raise ValueError("[server.web] max_running and idle_minutes must be numbers above 0")
+    return Web(f"https://{host}", running, idle * 60)
+
+
 def load(root: Path) -> Settings:
     problems: list[str] = []
     try:
@@ -125,7 +158,7 @@ def load(root: Path) -> Settings:
         problems.append(f"[server] signups_per_day must be a whole number from 1; using {DEFAULT_SIGNUPS}")
         daily = DEFAULT_SIGNUPS
     parts: dict[str, Any] = {}
-    for name, make in (("mail", _mail), ("google", _google)):
+    for name, make in (("mail", _mail), ("google", _google), ("web", _web)):
         if isinstance(t.get(name), dict):
             try:
                 parts[name] = make(t[name])

@@ -126,6 +126,7 @@
   function done(answer) {
     show("done");
     $("finish").textContent = answer.code;
+    $("finish").hidden = $("finish-note").hidden = !answer.code;  // back to ALICE on the web there is only the way back
     $("back").hidden = !answer.back;
     $("finish-note").textContent = answer.back ? _("If that doesn't help, type this code in ALICE:") : _("Type this code in ALICE:");
     if (answer.back) $("back").href = answer.back;

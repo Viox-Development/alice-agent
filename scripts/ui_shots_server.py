@@ -5,7 +5,10 @@ keeps running until it is stopped. Nothing here reaches a real account or model.
 
 SHOTS_DEMO=1 gives the README pictures something to show (#230): a small project with a failing test in the working
 folder, and a scripted model that, when asked, runs the test, reads the code, fixes it and runs the test again. The
-tools really run (the test really fails and then passes); only the model's words are scripted."""
+tools really run (the test really fails and then passes); only the model's words are scripted.
+
+SHOTS_HOME: the throwaway home, in place of a new one. SHOTS_KASA=1: with Memory. SHOTS_SOCKET: listen on this Unix
+socket instead of a port, with the key in ALICE_WEB_TOKEN, as one person's ALICE on the web does (scripts/web_app/run.py)."""
 
 from __future__ import annotations
 
@@ -19,8 +22,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-shots-")
-os.environ["ALICE_KASA"] = "0"
+HOME = {"ALICE_HOME": os.environ.get("SHOTS_HOME") or tempfile.mkdtemp(prefix="alice-shots-"),
+        "ALICE_KASA": os.environ.get("SHOTS_KASA", "0")}
+os.environ.update(HOME)
 os.environ.setdefault("ALICE_LANG", os.environ.get("SHOTS_LANG", "en"))
 # The pictures show a made-up user, not whoever takes them (the app greets and labels the account by the login name)
 if os.environ.get("SHOTS_DEMO") == "1":
@@ -31,6 +35,9 @@ os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.
 
 from alice.app.server import AppServer, AppState  # noqa: E402
 from tests.conftest import FakeProvider, make_config  # noqa: E402
+
+os.environ.update(HOME)  # the tests' own setting, which came with that import, isn't meant for this
+Path(HOME["ALICE_HOME"]).mkdir(parents=True, exist_ok=True)
 
 DATES = '''from datetime import date
 
@@ -365,6 +372,10 @@ def main() -> None:
     state = AppState(cfg, work, mode, provider_factory=factory)
     # /account/linked?link=shots is the browser's way back from a sign-in that worked; any other link ran out
     state.account.linked = lambda link, code: link == "shots"
+    if os.environ.get("SHOTS_SOCKET"):
+        from alice.app import web_host
+
+        return web_host.serve(state, Path(os.environ["SHOTS_SOCKET"]))
     bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
     # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs), and

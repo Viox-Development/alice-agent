@@ -1,0 +1,611 @@
+"""ALICE Lumière in a browser, at an address of its own ([server.web] in the server's settings; off without one).
+
+The page is the app's own (alice/app/static), sent from this server's copy. What it asks under /api/ goes on to the
+person's own ALICE (webapps.py), over a socket nobody else reaches. This file stands between the two:
+
+* A session (browsers.py) in an HttpOnly cookie, SameSite=Strict, says whose ALICE that is. No request can name another.
+* Whatever changes something also needs the page's own token (X-Alice-Token) and the page's own Origin. A GET with
+  Sec-Fetch-Site needs to say same-origin. The key of the person's ALICE never leaves this server.
+* Nothing ALICE sends is trusted (web_rules.py): a few headers pass, and what she sends can't run as this address.
+
+Signing in happens on the account page (link.py), which sends the browser back here with a code that works once and only
+together with the secret this browser got when it began (PKCE).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import html
+import json
+import re
+import secrets
+import selectors
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from alice import hosts
+from alice.account import store, webapps
+from alice.account import web_rules as rules
+from alice.account.browsers import OWN, Browser, Browsers, csrf, is_phone, name_of
+from alice.account.link import PAGE, TTL, WEB_BACK
+from alice.app.statics import _page, static_answer
+from alice.i18n import catalog, languages
+
+if TYPE_CHECKING:
+    from alice.account.api import AccountAPI
+    from alice.account.settings import Web as Settings
+
+MAX_BODY = 32_000_000  # what the app takes (alice/app/server.py)
+ANSWER = 600.0  # seconds ALICE has for an answer: some wait for a model
+LIVE = 5.0  # an open stream looks this often whether its session is over (a revocation here ends it at once)
+PIECE = 64 * 1024
+# Sent by an open tab on its own: not a sign that its person is there.
+BY_ITSELF = {"/api/focus", "/api/feed/tick", "/api/client_error", "/api/live/theme"}
+_API = re.compile(r"/api/[A-Za-z0-9_/-]{1,200}")  # nothing that the app's own parser could read as another path
+_PREVIEW = re.compile(r"/preview/([A-Za-z0-9_-]{8,100})/([\x21-\x7e]{0,2000})")
+_QUERY = re.compile(r"[\x21\x22\x24-\x7e]{0,8000}")
+_JSON = "application/json; charset=utf-8"
+_HTML = "text/html; charset=utf-8"
+
+
+def _(text: str) -> str:
+    """Marks a text for the translations; _say() translates it for the reader."""
+    return text
+
+
+def _say(lang: str, text: str) -> str:
+    return catalog(lang).get(text, text)
+
+
+class _Refuse(Exception):
+    def __init__(self, status: int, code: str, text: str, **more: Any):
+        super().__init__(text)
+        self.status, self.code, self.more = status, code, more
+
+
+SIGNED_OUT = _("You were signed out. Load the page to sign in again.")
+FOREIGN = _("This has to come from ALICE's own page. Load it again.")
+FULL = _("Every place on this server is taken right now. Try again in a few minutes.")
+DOWN = _("Your ALICE didn't start. Try again in a minute.")
+WRONG = _("Something went wrong on the server.")
+BUSY = _("Too much at once. Try again in a moment.")
+
+
+def _ready(socks: list[Any], seconds: float) -> list[Any]:
+    """Those with something to read, or at their end. Not select.select(): it takes no socket past the 1024th."""
+    with getattr(selectors, "PollSelector", selectors.SelectSelector)() as found:
+        for sock in socks:
+            found.register(sock, selectors.EVENT_READ)
+        return [key.fileobj for key, _events in found.select(seconds)]
+
+
+class _Streams:
+    """The answers on their way to each browser, so that signing one out ends them at once."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: dict[str, set[socket.socket]] = {}
+
+    @contextmanager
+    def hold(self, browser: str, sock: socket.socket) -> Iterator[None]:
+        with self._lock:
+            self._open.setdefault(browser, set()).add(sock)
+        try:
+            yield
+        finally:
+            with self._lock:
+                mine = self._open.get(browser, set())
+                mine.discard(sock)
+                if not mine:
+                    self._open.pop(browser, None)
+
+    def end(self, browser: str) -> None:
+        with self._lock:
+            for sock in self._open.get(browser, ()):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)  # whoever waits on it wakes up and finds it over
+                except OSError:
+                    pass  # it is over already
+
+
+class Web:
+    def __init__(self, api: AccountAPI, conf: Settings, root: Path, account: str, apps: webapps.WebApps | None = None):
+        """account: where the account page is, https://<public_host>."""
+        self.api, self.conf, self.root, self.account = api, conf, root, account
+        self.apps = apps or webapps.WebApps(root, conf.running, conf.idle)
+        self.browsers = Browsers(api.store)
+        self._streams = _Streams()
+        self._previews: dict[str, tuple[Browser, str]] = {}  # address part: (whose, her own key for her projects' sites)
+        self._lock = threading.Lock()
+        prefix = "__Host-" if conf.secure else ""  # http is development on this machine alone (settings.Web)
+        self.cookie, self.begun = prefix + "alice-web", prefix + "alice-signin"
+        self._page_policy = {phone: rules.page_policy(conf.origin, phone) for phone in (False, True)}
+
+    def mine(self, host: str | None) -> bool:
+        return (host or "").lower().removesuffix(":443") == self.conf.host
+
+    # Ending sessions ---------------------------------------------------------------------------------------------
+    def end(self, account: str, browser: str = "") -> None:
+        """Sign one of the account's browsers out, or all of them, and end what it is being sent."""
+        gone = [b.id for b in self.browsers.of(account) if browser in ("", b.id)]
+        self.browsers.end(account, browser)
+        with self._lock:
+            self._previews = {k: v for k, v in self._previews.items() if v[0].id not in gone}
+        for b in gone:
+            self._streams.end(b)
+
+    def forget(self, account: str) -> None:
+        """The account goes away: its sessions, and its ALICE before anybody deletes her folder."""
+        self.end(account)
+        self.apps.end(account)
+
+    # A request ---------------------------------------------------------------------------------------------------
+    def serve(self, h: Any, address: str) -> None:
+        """Answer one request (h: api.py's handler). Everything asked of this address ends here."""
+        path, _sep, query = h.path.partition("?")
+        browser = None
+        h.took = h.begun = False  # the request's body, the answer
+        try:
+            if not _QUERY.fullmatch(query):
+                raise _Refuse(400, "bad_request", _("Bad request."))
+            if h.command == "GET" and path.startswith("/static/"):
+                fields = urllib.parse.parse_qs(query)
+                status, body, headers = static_answer(path[8:], fields.get("v", [""])[0], h.headers)
+                self._send(h, status, body, headers.pop("Content-Type", ""), headers)
+            elif h.command == "GET" and path in ("/", "/m"):
+                self._send_page(h, path, query)
+            elif path in ("/signin", "/signin/start", WEB_BACK):
+                self._sign_in(h, path, query, address)
+            elif h.command == "GET" and path == "/m.webmanifest":
+                self._json(h, 200, {"name": "ALICE", "short_name": "ALICE", "start_url": "/m", "display": "standalone",
+                                    "background_color": "#000000", "theme_color": "#000000",
+                                    "icons": [{"src": "/static/alice.png", "sizes": "512x512", "type": "image/png"}]})
+            elif h.command == "GET" and path.startswith("/preview/"):
+                self._preview(h, path)
+            elif _API.fullmatch(path):
+                browser = self._who(h, h.command != "GET" and path not in BY_ITSELF)
+                self._api(h, browser, path, query)
+            else:
+                raise _Refuse(404, "not_found", _("Not found."))
+        except _Refuse as e:
+            h.close_connection = True
+            size = h.headers.get("Content-Length") or ""
+            if h.command == "POST" and not h.took and re.fullmatch("[0-9]{1,4}", size):
+                h.rfile.read(int(size))  # a connection closed on bytes nobody read can lose the answer
+            lang = browser.lang if browser else self._reads(h)
+            if path in ("/", "/m") or path.startswith("/signin"):
+                self._notice(h, e.status, lang, str(e), "/signin" if path.startswith("/signin") else "/")
+            else:
+                self._json(h, e.status, {"ok": False, "code": e.code, "error": _say(lang, str(e)), **e.more})
+        except OSError:
+            h.close_connection = True  # it went away, or took too long
+        except Exception as e:  # noqa: BLE001 - a bug answers 500, never a dropped connection
+            print(f"{h.command} {path[:80]!r} on the web failed: {type(e).__name__}", file=sys.stderr, flush=True)
+            h.close_connection = True
+            if not h.begun:
+                self._json(h, 500, {"ok": False, "code": "internal", "error": _say(self._reads(h), WRONG)})
+
+    # Who is it ---------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _cookie(h: Any, name: str) -> str:
+        for part in (h.headers.get("Cookie") or "").split(";"):
+            key, _sep, value = part.strip().partition("=")
+            if key == name:
+                return value
+        return ""
+
+    def _session(self, h: Any, used: bool = False) -> Browser | None:
+        secret = self._cookie(h, self.cookie)
+        found = self.browsers.check(secret, used) if secret else None
+        if found is not None and hosts.is_closed(found.account, self.root):  # deleted, or being emptied
+            self.end(found.account)
+            return None
+        return found
+
+    def _live(self, browser: Browser) -> bool:
+        return self.browsers.live(browser) and not hosts.is_closed(browser.account, self.root)
+
+    def _who(self, h: Any, used: bool) -> Browser:
+        found = self._session(h, used)
+        if found is None:
+            raise _Refuse(401, "signed_out", SIGNED_OUT)
+        return found
+
+    def _own_page(self, h: Any) -> bool:
+        """Did this server's own page send this? Every browser sends Origin with a POST, and nearly all send the other."""
+        return h.headers.get("Origin") == self.conf.origin and h.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+
+    @staticmethod
+    def _reads(h: Any) -> str:
+        """The language of someone we don't know."""
+        for part in (h.headers.get("Accept-Language") or "").split(","):
+            code = part.split(";")[0].strip().lower().split("-")[0]
+            if code in languages():
+                return code
+        return "en"
+
+    # The pages ---------------------------------------------------------------------------------------------------
+    def _send_page(self, h: Any, path: str, query: str) -> None:
+        browser = self._session(h, used=True)
+        if browser is None:
+            # A link on another site leads here: a Strict cookie stays away, so the page asks once more by itself.
+            if h.headers.get("Sec-Fetch-Site") == "cross-site":
+                return self._again(h, path)
+            return self._go(h, "/signin")
+        phone = path == "/m"
+        if not phone and is_phone(h.headers.get("User-Agent") or "") and "desktop" not in urllib.parse.parse_qs(query, True):
+            return self._go(h, "/m")  # /?desktop is the way back to the computer's page, as in the app (mode.js)
+        lang = self.apps.language(browser.account)
+        if lang in languages() and lang != browser.lang:  # set in her Settings
+            self.browsers.speaks(browser.id, lang)
+        elif lang not in languages():
+            lang = browser.lang
+        try:
+            self.apps.wake(browser.account, lang)
+        except webapps.Full:
+            raise _Refuse(503, "full", FULL) from None
+        except webapps.Down:
+            raise _Refuse(503, "down", DOWN) from None
+        body = _page("m.html" if phone else "index.html", csrf(self._cookie(h, self.cookie)), lang, hosts.WEB)
+        self._send(h, 200, body.encode(), _HTML, {"Content-Security-Policy": self._page_policy[phone]})
+
+    def _again(self, h: Any, there: str) -> None:
+        self._send(h, 200, f'<!doctype html><meta http-equiv="refresh" content="0;url={html.escape(there)}">'.encode(), _HTML,
+                   {"Content-Security-Policy": "default-src 'none'"})
+
+    def _go(self, h: Any, there: str, cookies: tuple[str, ...] = ()) -> None:
+        self._send(h, 303, b"", "", {"Location": there}, cookies)
+
+    def _notice(self, h: Any, status: int, lang: str, text: str, there: str) -> None:
+        """One line in place of the page, with a button that tries again."""
+        self._lines(h, status, lang, "ALICE Lumière", _say(lang, text),
+                    f'<p><a class="at-btn is-p" href="{there}">{html.escape(_say(lang, _("Try again")))}</a></p>')
+
+    def _lines(self, h: Any, status: int, lang: str, title: str, text: str, rest: str) -> None:
+        body = (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>ALICE Lumière</title>'
+                '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/static/alice.png">'
+                '<link rel="stylesheet" href="/static/atelier.css"><link rel="stylesheet" href="/static/linked.css">'
+                '<script src="/static/mode.js"></script></head><body><main>'
+                '<img src="/static/alice.png" alt="" width="64" height="64">'
+                f'<h1 class="at-display">{html.escape(title)}</h1><p class="at-muted">{html.escape(text)}</p>{rest}</main></body></html>')
+        policy = self._page_policy[False].replace("form-action 'none'", f"form-action 'self' {self.account}")
+        self._send(h, status, body.encode(), _HTML, {"Content-Security-Policy": policy})
+
+    # Signing in --------------------------------------------------------------------------------------------------
+    def _sign_in(self, h: Any, path: str, query: str, address: str) -> None:
+        if h.command == "GET" and path == "/signin":
+            if self._session(h) is not None:
+                return self._go(h, "/")
+            lang = self._reads(h)
+            own = html.escape(_say(lang, _("This is my own computer or phone: keep me signed in")))
+            go = html.escape(_say(lang, _("Continue with your account")))
+            return self._lines(h, 200, lang, "ALICE Lumière", _say(lang, _("Your ALICE, in the browser.")),
+                               f'<form method="post" action="/signin/start"><button class="at-btn is-p">{go}</button>'
+                               f'<label class="at-note"><input type="checkbox" name="own" value="1"> {own}</label></form>')
+        if h.command == "POST" and path == "/signin/start":
+            return self._begin(h, address)
+        if h.command == "GET" and path == WEB_BACK:
+            return self._back(h, query, address)
+        raise _Refuse(404, "not_found", _("Not found."))
+
+    def _begin(self, h: Any, address: str) -> None:
+        if not self._own_page(h):
+            raise _Refuse(403, "foreign", FOREIGN)
+        own = "1" if self._body(h, 1000) == b"own=1" else "0"
+        verifier, state = secrets.token_urlsafe(32), secrets.token_urlsafe(16)
+        try:
+            link = self.api.links.begin_web(hashlib.sha256(verifier.encode()).digest(), state,
+                                            name_of(h.headers.get("User-Agent") or ""), address)
+        except store.LimitError as e:
+            raise _Refuse(429, "limit", str(e)) from None
+        self._go(h, f"{self.account}{PAGE}#{link}", (self._set(self.begun, f"{state}.{verifier}.{own}", TTL, "Lax"),))
+
+    def _back(self, h: Any, query: str, address: str) -> None:
+        """From the account page, with a code (link.py _way_back)."""
+        fields = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        state, _sep, rest = self._cookie(h, self.begun).partition(".")
+        verifier, _sep, own = rest.partition(".")
+        if not verifier or not hmac.compare_digest(state.encode(), fields.get("state", "").encode()):
+            raise _Refuse(400, "gone", _("This sign-in ran out or began in another browser. Start again."))
+        links, lang = self.api.links, self._reads(h)
+        try:
+            link, proof = links.redeem(fields.get("code", ""), verifier)
+            lang = link.lang if link.lang in languages() else lang
+            account = proof.account or links.make_account(link, proof, None, address)[0]
+            before = self._session(h)
+            _made, secret = self.browsers.sign_in(
+                account, proof.method if proof.account else "web", link.device_name, own == "1", lang, address,
+                proof.via if proof.account else None, proof.new if proof.account else ())
+        except store.AccountError as e:
+            raise _Refuse(400, "refused", str(e)) from None
+        except Exception as e:
+            if not hasattr(e, "status"):
+                raise
+            raise _Refuse(e.status, getattr(e, "code", ""), str(e)) from None
+        links.tell(link, proof)
+        if before is not None:
+            self.end(before.account, before.id)
+        keep = OWN[1] if own == "1" else None  # on a shared computer the cookie goes when the browser is closed
+        self._go(h, "/", (self._set(self.cookie, secret, keep, "Strict"), self._set(self.begun, "", 0, "Lax")))
+
+    def _set(self, name: str, value: str, keep: float | None, site: str) -> str:
+        return (f"{name}={value}; Path=/; HttpOnly; SameSite={site}" + ("; Secure" if self.conf.secure else "")
+                + (f"; Max-Age={int(keep)}" if keep is not None else ""))
+
+    # What the page asks -------------------------------------------------------------------------------------------
+    def _api(self, h: Any, browser: Browser, path: str, query: str) -> None:
+        if h.command == "GET":
+            opens = path == "/api/file_get"
+            sites = ("same-origin", "none") if opens else ("same-origin",)
+            if h.headers.get("Sec-Fetch-Site", "same-origin") not in sites \
+                    or h.headers.get("Sec-Fetch-Dest", "") not in (rules.OPENED if opens else rules.DATA):
+                raise _Refuse(403, "foreign", FOREIGN)
+        elif not self._own_page(h) or not hmac.compare_digest((h.headers.get("X-Alice-Token") or "").encode(),
+                                                              csrf(self._cookie(h, self.cookie)).encode()):
+            raise _Refuse(403, "foreign", FOREIGN)
+        # /api/v1/x is /api/x to the app. A key in the address is the desktop's way; here it is dropped, never needed.
+        asked = "/api/" + path.removeprefix("/api/").removeprefix("v1/")
+        query = "&".join(p for p in query.split("&") if p.partition("=")[0] != "t")
+        rule = rules.rule(h.command, asked)
+        if isinstance(rule, rules.Refused):
+            raise _Refuse(403, rule.code, rule.error, **dict(rule.more))
+        if isinstance(rule, dict):
+            return self._json(h, 200, {"ok": True, **rule})
+        if rule == "account":
+            return self._account(h, browser)
+        if rule == "cloud":
+            return self._cloud(h, browser, asked.removeprefix("/api/cloud/"), query)
+        inline = asked == "/api/file_get" and urllib.parse.parse_qs(query).get("inline") == ["1"]
+        self._pass_on(h, browser, path + ("?" + query if query else ""),
+                      {"Content-Security-Policy": rules.shown(self.conf.origin) if inline else rules.BARE})
+
+    def _account(self, h: Any, browser: Browser) -> None:
+        """/api/account: this browser's session and the account's devices, from the account server itself. What needs
+        a device's keys (letting one in, the vaults, the recovery code) stays in ALICE on a computer or a phone."""
+        accounts = self.api.store
+        if h.command == "GET":
+            return self._json(h, 200, {
+                "ok": True, "place": hosts.WEB, "signed_in": True, "url": self.account, "account": browser.account,
+                "state": "approved", "device": browser.id, "name": browser.name, "ends": browser.ends})
+        data = self._json_body(h)
+        action, which = data.get("action"), data.get("device")
+        if action == "devices":
+            rows = [{"id": b.id, "name": b.name, "kind": hosts.WEB, "state": "approved", "last_seen": b.used, "added": b.born,
+                     "this": b.id == browser.id} for b in self.browsers.of(browser.account)]
+            rows += [{"id": d.id, "name": d.name, "kind": d.kind, "state": d.state, "last_seen": d.last_seen, "added": d.added,
+                      "this": False} for d in accounts.devices(browser.account) if d.state != "revoked"]
+            return self._json(h, 200, {"ok": True, "devices": rows})
+        if action == "about":
+            asked = accounts.reset_asked(browser.account)
+            return self._json(h, 200, {"ok": True, "info": {
+                "state": "approved", "ways": accounts.ways(browser.account), "usage": accounts.usage(browser.account),
+                "limited": self.api.is_limited(browser.account), "notice": self.api.settings.notice,
+                "reset": {"at": asked[1]} if asked else None}})
+        if action == "revoke" and isinstance(which, str) and which.startswith("web:"):
+            self.end(browser.account, which)
+            return self._json(h, 200, {"ok": True})
+        if action in ("sign_out", "sign_out_everywhere"):
+            self.end(browser.account, browser.id if action == "sign_out" else "")
+            return self._json(h, 200, {"ok": True}, {"Clear-Site-Data": '"storage"'}, (self._set(self.cookie, "", 0, "Strict"),))
+        raise _Refuse(403, "needs_app", _("This is done in ALICE on your computer or phone."))
+
+    def cloud(self, browser: Browser, live: Any) -> Any:
+        """What answers the account's cloud chats: the server's own core of this account (cloud_app.py)."""
+        from alice.account.cloud_app import PREFIX, dispatch
+
+        class Own:
+            state = "approved"
+
+            def app(_self, method: str, rest: str, data: dict[str, Any] | None = None) -> tuple[int, Any]:
+                body = b"" if data is None else json.dumps(data).encode()
+                answer = dispatch(self.root, browser.account, method, PREFIX + rest, body, live)
+                return answer.status, answer.body
+
+            def events(_self, rest: str) -> Any:
+                return dispatch(self.root, browser.account, "GET", PREFIX + rest, b"", live)
+
+        return Own()
+
+    def _cloud(self, h: Any, browser: Browser, op: str, query: str) -> None:
+        """/api/cloud/<op>, as the desktop's own server answers it (alice/app/cloud_chats.py)."""
+        from alice.account.cloud_app import write_response
+        from alice.app import cloud_chats
+
+        secret = self._cookie(h, self.cookie)
+        own = self.cloud(browser, lambda: self.browsers.check(secret) is not None)
+        fields = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        if op == "events" and h.command == "GET" and own is not None:
+            try:
+                rest = cloud_chats.request_path(op, fields)
+            except cloud_chats.CloudError as e:
+                return self._json(h, e.status, e.body)
+            return write_response(h, own.events(rest))
+        data = None if h.command == "GET" else self._json_body(h)
+        status, answer = cloud_chats.call(own, h.command, op, fields, data)
+        self._json(h, status, answer)
+
+    # A site ALICE made --------------------------------------------------------------------------------------------
+    def _preview(self, h: Any, path: str) -> None:
+        """/preview/<key>/<project>/<file>. The site runs without an origin (rules.shown), so its own requests carry no
+        cookie. The page's request does: it is sent on to an address that only this browser was told, which stands for the
+        session while that lasts and opens nothing but her sites."""
+        found = _PREVIEW.fullmatch(path)
+        if not found or "?" in found[2] or "#" in found[2]:
+            raise _Refuse(404, "not_found", _("Not found."))
+        key, rest = found[1], found[2]
+        with self._lock:
+            known = self._previews.get(key)
+        whole = h.headers.get("Sec-Fetch-Dest", "") == "document"
+        if known is None or whole:
+            browser = self._session(h)
+            if browser is None and h.headers.get("Sec-Fetch-Site") == "cross-site" and whole:
+                return self._again(h, path)  # a link inside the site, in a tab of its own
+            if browser is None or h.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none") \
+                    or h.headers.get("Sec-Fetch-Dest", "") not in ("", "document", "iframe") \
+                    or (known is not None and known[0].id != browser.id):
+                raise _Refuse(403, "foreign", FOREIGN)
+            if known is None:
+                return self._go(h, f"/preview/{self._preview_key(browser, key)}/{rest}")
+            known = (browser, known[1])
+        browser, hers = known
+        if not self._live(browser):
+            raise _Refuse(401, "signed_out", SIGNED_OUT)
+        self._pass_on(h, browser, f"/preview/{hers}/{rest}", {
+            "Content-Security-Policy": rules.shown(self.conf.origin), "Access-Control-Allow-Origin": "*",
+            "Cross-Origin-Resource-Policy": "cross-origin"})  # its own files are "cross-origin" to a page without one
+
+    def _preview_key(self, browser: Browser, hers: str) -> str:
+        with self._lock:
+            for key, (b, k) in self._previews.items():
+                if b.id == browser.id and k == hers:
+                    return key
+            for key in [k for k, (b, _hers) in self._previews.items() if b.id == browser.id]:
+                del self._previews[key]  # her ALICE was started again since
+            made = secrets.token_urlsafe(24)
+            self._previews[made] = (browser, hers)
+            return made
+
+    # To her and back ----------------------------------------------------------------------------------------------
+    def _pass_on(self, h: Any, browser: Browser, target: str, headers: dict[str, str]) -> None:
+        size = self._size(h, MAX_BODY) if h.command == "POST" else 0
+        given = rules.picked(h.headers, rules.ASKED)
+        if h.command == "POST":
+            given["Content-Length"] = str(size)
+        try:
+            with self.apps.use(browser.account, browser.lang) as app, webapps.connect(app.path) as her, \
+                    self._streams.hold(browser.id, her):
+                her.settimeout(60)
+                if not self._live(browser):
+                    raise _Refuse(401, "signed_out", SIGNED_OUT)  # it ended while she started
+                webapps.send_head(her, app.token, h.command, target, given)
+                h.took = True
+                h._timed.more(size)
+                while size:
+                    part = h.rfile.read1(min(size, PIECE))
+                    if not part:
+                        h.close_connection = True
+                        return  # the browser went away
+                    her.sendall(part)
+                    size -= len(part)
+                if not self._wait(h, her, browser, ANSWER):
+                    h.close_connection = True
+                    return
+                status, answered, first = webapps.read_head(her)
+                if status < 200 or 300 <= status < 400 or status == 401:  # she signs nobody out and sends nobody anywhere
+                    raise ValueError("not an answer for a browser")
+                self._answer(h, her, browser, status, rules.picked(answered, rules.ANSWERED), headers, first)
+        except webapps.Full:
+            raise _Refuse(503, "full", FULL) from None
+        except webapps.Busy:
+            raise _Refuse(429, "busy", BUSY) from None
+        except (webapps.Down, ValueError, OSError) as e:
+            h.close_connection = True
+            if h.begun or (isinstance(e, OSError) and self._gone(h)):
+                return
+            raise _Refuse(503, "down", DOWN) from None
+
+    def _answer(self, h: Any, her: socket.socket, browser: Browser, status: int, answered: dict[str, str],
+                headers: dict[str, str], first: bytes) -> None:
+        kind = answered.pop("Content-Type", "application/octet-stream")
+        left = int(answered["Content-Length"]) if "Content-Length" in answered else None
+        stream = kind.startswith("text/event-stream")
+        if left is None:
+            h.close_connection = True
+        self._head(h, status, kind, {**answered, **headers, **({"X-Accel-Buffering": "no"} if stream else {})})
+        data = first
+        while True:
+            if data:
+                data = data if left is None else data[:left]
+                h.wfile.write(data)
+                if left is not None:
+                    left -= len(data)
+            if left == 0 or not self._wait(h, her, browser, None if stream else ANSWER):
+                break
+            data = her.recv(PIECE)
+            if not data:
+                break
+        if left:
+            h.close_connection = True
+
+    def _wait(self, h: Any, her: socket.socket, browser: Browser, longest: float | None) -> bool:
+        """Until she sends something. False when the browser is gone, its session is over or it takes too long."""
+        ends = None if longest is None else time.monotonic() + longest
+        watch: list[Any] = [her, h.connection]
+        while ends is None or time.monotonic() < ends:
+            ready = _ready(watch, LIVE)
+            if her in ready:
+                return True
+            if h.connection in ready:
+                if self._gone(h):
+                    return False
+                watch = [her]  # it sent more than its request: that isn't read, and mustn't wake this again
+            if not ready and not self._live(browser):
+                return False
+        return False
+
+    @staticmethod
+    def _gone(h: Any) -> bool:
+        try:
+            return bool(_ready([h.connection], 0)) and h.connection.recv(1, socket.MSG_PEEK) == b""
+        except ValueError:  # a TLS connection, which can't be looked into
+            return False
+        except OSError:
+            return True
+
+    # Reading and writing -------------------------------------------------------------------------------------------
+    @staticmethod
+    def _size(h: Any, most: int) -> int:
+        given = h.headers.get("Content-Length") or ""
+        if h.headers.get("Transfer-Encoding") or not (given.isascii() and given.isdigit() and len(given) < 12):
+            raise _Refuse(411, "bad_request", _("Bad request."))
+        if int(given) > most:
+            raise _Refuse(413, "too_large", _("The request is too large."))
+        return int(given)
+
+    def _body(self, h: Any, most: int) -> bytes:
+        size = self._size(h, most)
+        h.took = True
+        h._timed.more(size)
+        return h.rfile.read(size)
+
+    def _json_body(self, h: Any) -> dict[str, Any]:
+        from alice.account.api import load_json
+
+        try:
+            data = load_json(self._body(h, 4_000_000))
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise _Refuse(400, "bad_request", _("Bad request."))
+        return data
+
+    def _head(self, h: Any, status: int, kind: str, headers: dict[str, str], cookies: tuple[str, ...] = ()) -> None:
+        h.begun = True
+        h.send_response(status)
+        fixed = {"Content-Type": kind, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                 "Referrer-Policy": "no-referrer", "Cross-Origin-Opener-Policy": "same-origin",
+                 "Cross-Origin-Resource-Policy": "same-origin", "Permissions-Policy": rules.PERMISSIONS,
+                 "Strict-Transport-Security": "max-age=31536000" if self.conf.secure else ""}
+        for name, value in {**fixed, **headers}.items():
+            if value:
+                h.send_header(name, value)
+        for cookie in cookies:
+            h.send_header("Set-Cookie", cookie)
+        h.end_headers()
+
+    def _send(self, h: Any, status: int, body: bytes, kind: str, headers: dict[str, str] | None = None,
+              cookies: tuple[str, ...] = ()) -> None:
+        self._head(h, status, kind, {**(headers or {}), "Content-Length": "" if status == 304 else str(len(body))}, cookies)
+        h.wfile.write(body)
+
+    def _json(self, h: Any, status: int, body: Any, headers: dict[str, str] | None = None, cookies: tuple[str, ...] = ()) -> None:
+        self._send(h, status, json.dumps(body, ensure_ascii=False).encode("utf-8", "replace"), _JSON,
+                   {"Content-Security-Policy": rules.BARE, **(headers or {})}, cookies)

@@ -36,6 +36,7 @@ from alice.localhttp import LocalThreadingHTTPServer
 
 if TYPE_CHECKING:
     from alice.account.passkeys import Passkeys
+    from alice.account.web import Web
 
 MAX_BODY = 4 * 1024 * 1024
 MAX_GET_ITEMS = 64  # items per /v1/vaults/get
@@ -194,6 +195,7 @@ class AccountAPI:
         self._writes: dict[str, tuple[float, float, float]] = {}  # account: (when, writes left, bytes left)
         self._lock = threading.Lock()
         self.passkeys: Passkeys | None = None  # set by passkeys.enable() when the server has a public_host
+        self.web: Web | None = None  # set by serve.build() when [server.web] gives it an address
         self.links = Links(self, self.settings)  # serve.build() makes it again once the public name is known
         self._invites: dict[bytes, tuple[float, str, str]] = {}  # hash of the token: (ends, account, inviting device)
 
@@ -272,6 +274,7 @@ class AccountAPI:
             ("POST", "/v1/devices/invite"): self._invite,
             ("POST", "/v1/devices/join"): self._join,
             ("POST", "/v1/devices/note"): self._note,
+            ("POST", "/v1/browsers/end"): self._end_browsers,
             ("GET", "/v1/account"): self._account,
             ("POST", "/v1/account/ways/remove"): self._remove_way,
             ("POST", "/v1/account/delete"): self._delete_account,
@@ -421,9 +424,9 @@ class AccountAPI:
         if not self.store.attempt("signup-all", "", self.settings.signups_per_day, 24 * 3600, count=False):
             raise _Fail(429, "Too many new accounts were made today; try again tomorrow.", "limit")
 
-    def make_account(self, keys: crypto.PublicKeys, device_name: str, kind: str, address: str, *, account: str = "",
+    def make_account(self, keys: crypto.PublicKeys | None, device_name: str, kind: str, address: str, *, account: str = "",
                      name: str = "", password: store.Password | None = None, passkey: store.Passkey | None = None,
-                     identities: Iterable[store.Identity] = (), invite: bytes = b"") -> tuple[str, store.Tokens]:
+                     identities: Iterable[store.Identity] = (), invite: bytes = b"") -> tuple[str, store.Tokens | None]:
         made, tokens = self.store.create(keys, device_name, kind, address, name=name, account=account, password=password,
                                          identities=identities, passkey=passkey, most=self.max_accounts, per_hour=SIGNUPS_PER_HOUR,
                                          per_day=self.settings.signups_per_day, invite=invite)
@@ -464,8 +467,20 @@ class AccountAPI:
             # device names and times are for approved devices.
             return {"devices": [_device(device)]}
         notes = self.store.notes(account)
-        return {"devices": [{**_device(d), **({"note": crypto.b64(notes[d.id])} if d.id in notes else {})}
-                            for d in self.store.devices(account)]}
+        out: dict[str, Any] = {"devices": [{**_device(d), **({"note": crypto.b64(notes[d.id])} if d.id in notes else {})}
+                                           for d in self.store.devices(account)]}
+        if self.web is not None:  # apart from the devices: they have no keys and stand in no device log
+            out["browsers"] = [{"id": b.id, "name": b.name, "kind": "web", "added": b.born, "last_seen": b.used, "ends": b.ends}
+                               for b in self.web.browsers.of(account)]
+        return out
+
+    def _end_browsers(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        """Sign a browser out of ALICE on the web, or all of them (no browser given). No second proof: it only takes away."""
+        account, _device_ = self._approved(method, path, headers, body)
+        if self.web is None:
+            raise _Fail(404, "Not found.")
+        self.web.end(account, _text(data, "browser", 64) if "browser" in data else "")
+        return {}
 
     # An approved device shows a QR code with an invitation and a key of its own making. The new device signs in with
     # the invitation and leaves a note, sealed with that key, with its approval code and fingerprint: the server can't
@@ -550,6 +565,8 @@ class AccountAPI:
         return {}
 
     def drop_account(self, account: str) -> None:
+        if self.web is not None:
+            self.web.forget(account)
         devices = [d.id for d in self.store.devices(account)]
         if self._on_remove:
             self._on_remove(account)
@@ -560,6 +577,8 @@ class AccountAPI:
     def empty_account(self, account: str, device: str) -> bool:
         """The second half of starting over (store.begin_start_over): first everything the account keeps outside the
         database, then its rows. False while the first part is still going on; asked again, it goes on from there."""
+        if self.web is not None:
+            self.web.forget(account)
         gone = [d.id for d in self.store.devices(account) if d.id != device]
         if self._on_empty is not None and not self._on_empty(account):
             return False
@@ -853,6 +872,9 @@ def _handler(api: AccountAPI, trust_proxy: bool) -> type[BaseHTTPRequestHandler]
                 if not free:
                     self.close_connection = True
                     self._send(busy)
+                    return
+                if api.web is not None and api.web.mine(self.headers.get("Host")):
+                    api.web.serve(self, address)  # a name of its own: nothing below answers there
                     return
                 if self.command == "GET" and pages.serve(self, api, address):
                     return

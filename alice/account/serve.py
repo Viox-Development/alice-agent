@@ -89,6 +89,15 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     passkeys.enable(account_api, root)  # when [server] public_host is set
     account_api.links = link.Links(account_api, conf, account_api.passkeys.host if account_api.passkeys else "")
     account_api.app_root = root
+    if conf.web is not None:
+        from alice.account import web, webapps  # only a server that has it loads it
+
+        if not webapps.CONTAINED:
+            print("[server.web] is off: this version can't give each account a container for it yet", file=sys.stderr, flush=True)
+        elif not account_api.links.host or account_api.links.host == conf.web.host:
+            print("[server.web] host needs a public_host beside it, and another name than that one", file=sys.stderr, flush=True)
+        else:
+            account_api.web = web.Web(account_api, conf.web, root, f"https://{account_api.links.host}")
     return account_api
 
 
@@ -106,8 +115,12 @@ def tidy(account_api: api.AccountAPI) -> None:
     over stopped halfway, because the server was restarted or the device didn't ask again."""
     accounts, root = account_api.store, account_api.app_root
     accounts.tidy()
+    if account_api.web is not None:
+        account_api.web.browsers.tidy()
     for account in accounts.unused_accounts():
-        if root is None or not any((hosts.account_home(account, root) / "sessions").glob("*")):  # it may have chats
+        # It may have chats. An account that is only used in a browser has no vaults and no device, but this folder.
+        if root is None or not (any((hosts.account_home(account, root) / "sessions").glob("*"))
+                                or (hosts.account_home(account, root) / "web").exists()):
             account_api.drop_account(account)
     begun = accounts.resets_begun()
     for account, device_id, at in begun:
@@ -164,6 +177,8 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
           flush=True)
     try:
         tidier = keep_tidy(account_api, stop)
+        if account_api.web is not None:
+            account_api.web.apps.begin()
         syncer = start_sync(account_api, root)
         if syncer is not None:
             print(_("Account sync running: memory and logins of every account, every {seconds} s",
@@ -176,6 +191,8 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
         if syncer is not None:
             syncer.stop()  # before the store closes: it reads the vaults
         stop.set()
+        if account_api.web is not None:
+            account_api.web.apps.stop()
         if tidier is not None:
             tidier.join(5)
         if account_api.links.mail is not None:

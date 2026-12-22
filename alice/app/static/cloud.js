@@ -160,7 +160,7 @@ function leaveCloud() {
 /* ------------------------------------------------------------------ the chat */
 function cloudEvents() {
   const sid = CLOUD.sid;
-  const es = new EventSource("/api/cloud/events?sid=" + encodeURIComponent(sid) + "&t=" + encodeURIComponent(TOKEN));
+  const es = new EventSource(aliceKeyed("/api/cloud/events?sid=" + encodeURIComponent(sid), TOKEN));
   CLOUD.es = es;
   let opened = false;
   es.onopen = () => {
