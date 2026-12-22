@@ -118,7 +118,13 @@ def pa(monkeypatch):
 
 def test_a_microphone_plugged_in_after_the_start_is_found(pa):
     a = _assistant()
-    a.stop_event = types.SimpleNamespace(is_set=lambda: False, wait=lambda s: setattr(pa, "plugged", True))
+    tries = []
+
+    def wait(s):
+        tries.append(s)
+        pa.plugged = True
+
+    a.stop_event = types.SimpleNamespace(is_set=lambda: len(tries) > 3, wait=wait)
     a.mic_factory = audio.Microphone
     cm, mic = a._open_mic(retry=0)
     assert mic.name == "Headset"

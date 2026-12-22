@@ -362,8 +362,9 @@ async function sxSet(section, key, value, label) {
   return !!(r && r.ok);
 }
 // On or off (on unless config.toml says false); a refused change puts the switch back.
-function sxOnOff(v, section, key, label) {
-  return sxSwitch(v[section + "." + key] !== false, (on) => sxSet(section, key, on, label).then((ok) => ok || false));
+// redraw: other lines of the page depend on it.
+function sxOnOff(v, section, key, label, redraw) {
+  return sxSwitch(v[section + "." + key] !== false, (on) => sxSet(section, key, on, label).then((ok) => { if (ok && redraw) sxRedraw(); return ok || false; }));
 }
 // A number that also takes a value of your own; the server accepts any whole number in its range (ASSISTANT_RANGES).
 function sxOwn(v, section, key, label, presets, fallback, min, max) {

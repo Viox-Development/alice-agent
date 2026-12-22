@@ -769,22 +769,17 @@ SX_DRAW.computer = async () => {
   const om = (pv && pv.one_model) || { provider: "Google Gemini", model: "", key: false };
   // #1686: what the one live model has no use for says so, instead of a switch that does nothing
   const unused = om.on && _("Not used while the one live model is on");
-  const whole = (key, label) => sxSwitch(v["live." + key] !== false, async (on) => {  // it changes the lines below too
-    const ok = await sxSet("live", key, on, label);
-    if (ok) sxRedraw();
-    return ok;
-  });
   live.append(
     // #1590: one live model instead of recognition, routing, screen reading and clicking one after the other
     sxLine(_("One live model does it all"), om.key
       ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in every mode. Your voice goes straight to it and to nothing else; when it can't answer, ALICE says why. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
       : _("Needs a Gemini API key (Settings > Model keys and accounts). One Google model would hear you, watch your screen and click, all at once"),
-      whole("one_model", _("One live model does it all"))),
+      sxOnOff(v, "live", "one_model", _("One live model does it all"), true)),
     // #1643: the same chat, memory and "dur" for the bar and for "Hey Alice"
     sxLine(_("“Hey Alice” and the bar are one"), om.key
       ? _("Both know what the other did, and “dur” said to either stops everything. The bar works silently and writes; “Hey Alice” opens no window and says briefly what came of it. What you say to either is kept in Live's conversation. While this is on, so is the one live model above. Off: they are separate again, from your next request")
       : _("Needs a Gemini API key too"),
-      whole("one_alice", _("“Hey Alice” and the bar are one"))),
+      sxOnOff(v, "live", "one_alice", _("“Hey Alice” and the bar are one"), true)),
     ...(om.on && om.unpaid ? [sxLine(_("Not answering now"), om.unpaid === "cap"
       ? _("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend.")
       : _("The Gemini balance is empty. Top it up at aistudio.google.com/billing."))] : []),
