@@ -284,8 +284,9 @@ class AccountPanel:
         try:
             for name in lg.AuthDir(cliproxy.home() / "auths").list():
                 lg.set_where(home, name, "cloud" if name in ticked else "devices")
-            for name in d.get("keys") or []:
-                lg.set_env(home, str(name), True)
+            keys = {str(x) for x in d.get("keys") or []}
+            for name in keys | set(lg.read_prefs(home)["env"]):  # one that was on and isn't ticked now goes off
+                lg.set_env(home, name, name in keys)
         except ValueError as e:
             raise cl.AccountClientError(str(e)) from None
         migration.start(home, c.account, memory=d.get("memory") is True, new_logins="devices")

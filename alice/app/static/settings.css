@@ -304,11 +304,11 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .acct-say[hidden] { display: none; }
 .acct-typed { margin: 0 0 14px; color: var(--at-text-2); font-size: var(--at-fs-small); }
 .acct-typed > summary { padding: 6px 0; border-radius: var(--at-r-xs); cursor: pointer; }
-.acct-typed > summary:focus-visible { outline: 2px solid var(--at-accent); outline-offset: 2px; }
+.acct-typed > summary:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; }
 .acct-list { max-height: calc(var(--vh) * 44); overflow-y: auto; }
 .acct-tick { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--at-line); cursor: pointer; }
 .acct-tick:last-child { border-bottom: 0; }
-.acct-tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--at-accent); }
+.acct-tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--at-blue); }
 .acct-tick-w { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .acct-tick b { font-weight: 500; font-size: var(--at-fs-row); }
 .acct-tick small { margin-top: 2px; color: var(--at-text-2); font-size: var(--at-fs-small); }

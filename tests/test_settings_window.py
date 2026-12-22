@@ -15,7 +15,7 @@ HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 JS = (STATIC / "settings.js").read_text(encoding="utf-8")
 CSS = (STATIC / "settings.css").read_text(encoding="utf-8")
 UI = (STATIC / "ui.js").read_text(encoding="utf-8")
-PAGES = ("settings-alice.js", "settings-auto.js", "settings-connect.js", "settings-system.js")
+PAGES = ("settings-alice.js", "settings-auto.js", "settings-connect.js", "settings-cloud.js", "settings-system.js")
 PAGE_JS = {n: (STATIC / n).read_text(encoding="utf-8") for n in PAGES}
 ALL_JS = JS + "".join(PAGE_JS.values())
 
