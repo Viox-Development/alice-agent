@@ -95,6 +95,7 @@ class Entry:
     sid: str = ""
     snap: dict[str, Any] = field(default_factory=dict)
     ready: threading.Event = field(default_factory=threading.Event)  # run is set
+    telling: bool = False  # in the background: its result is not in the chat yet
     _last: float = 0.0
     _timer: Any = None
 
@@ -313,6 +314,7 @@ def start(ctx: ToolContext, source: str, args: Any = None, budget: int | None = 
         entry.spawn.tainted = _text(folder / TAINT_FILE)
     publish = _publisher(parent, entry)
     deliver = _deliverer(ctx, entry.sid) if background else None
+    entry.telling = callable(deliver)
     idle = ctx.state.get("procs_idle")  # a chat kept open only for this run can close when it ends
     try:
         run = launch(source, entry.spawn, args=args, budget=budget, resume_from=resume_from,
@@ -422,9 +424,19 @@ def _ended(entry: Entry, publish: Any, deliver: Any, idle: Any = None) -> None:
     entry.ready.wait(10)  # a very short script can end before launch() has returned
     publish(True)
     if entry.run is not None and entry.run.status != "stopped" and callable(deliver):
+        def tell() -> None:
+            try:
+                deliver(report(entry))
+            finally:
+                entry.telling = False
+                if callable(idle):
+                    idle()
+
         # Its own thread: the chat may be at a point where it takes the message only after some tries.
-        threading.Thread(target=lambda: deliver(report(entry)), daemon=True, name="alice-wf-deliver").start()
-    elif callable(idle):
+        threading.Thread(target=tell, daemon=True, name="alice-wf-deliver").start()
+        return
+    entry.telling = False
+    if callable(idle):
         threading.Thread(target=idle, daemon=True, name="alice-wf-idle").start()
 
 
