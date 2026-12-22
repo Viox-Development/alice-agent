@@ -51,6 +51,10 @@ def verdict(words: str) -> str:
 def _whole(said: str, low: list[str]) -> bool:
     from alice.reflex.instant import match_instant_command
 
+    from alice.reflex.play import moves
+
+    if moves(said):
+        return True  # "sola" with 2048 in front: a move, and the next one is a sentence of its own
     # One word can be the start of anything ("geri" ... "dönüşümü aç"), and so can "biraz daha".
     if len([w for w in low if w not in ("please", "lutfen", "alice", "hey", "hadi")]) < 2:
         return False

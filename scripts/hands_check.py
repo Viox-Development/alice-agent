@@ -145,6 +145,7 @@ def practice() -> None:
                 if word == ["quit"]:
                     root.destroy()
                     return
+                root.title(" ".join(word[1:]) or "Practice")
                 scene(word[0])
         except queue.Empty:
             pass
@@ -167,9 +168,9 @@ class Window:
         for line in self.p.stdout or ():
             self.rows.append(json.loads(line))
 
-    def scene(self, name: str) -> None:
+    def scene(self, name: str, title: str = "") -> None:
         self.rows.clear()
-        self.p.stdin.write(name + "\n")  # type: ignore[union-attr]
+        self.p.stdin.write(f"{name} {title}\n")  # type: ignore[union-attr]
         self.p.stdin.flush()  # type: ignore[union-attr]
         end = time.monotonic() + 15
         while time.monotonic() < end:
@@ -321,6 +322,32 @@ $f.ShowDialog()
 """
 
 
+def directions(check: Any, ctx: Any, win: Window, do: Any) -> None:
+    """What the user says while a game is in front (alice/reflex/play.py), through the tool that ALICE Live calls."""
+    from alice.reflex import play
+    from alice.tools.meta import Reflex
+
+    def say(words: str) -> tuple[list[str], float, str]:
+        win.rows.clear()
+        t = time.monotonic()
+        text = Reflex().run(ctx(), goal=words, target="desktop").text
+        took = time.monotonic() - t
+        return [r["key"] for r in win.got("key")], took, text.splitlines()[0]
+
+    win.scene("draw", "2048 - Google Chrome")
+    for words, want in (("Aşağı kaydır.", ["Down"]), ("sola", ["Left"]), ("Bir daha sağa kaydır.", ["Right"]),
+                        ("sola, sonra iki kere yukarı", ["Left", "Up", "Up"]), ("bir daha", ["Left", "Up", "Up"])):
+        keys, took, text = say(words)
+        check(f"said in a game: {words}", keys == want, f"{keys} in {took * 1000:.0f} ms | {text}")
+    play.forget()
+    win.scene("draw", "Gelen Kutusu")
+    keys, took, text = say("aşağı kaydır")
+    check("the same words elsewhere", not keys and "scroll" in text, f"{keys} | {text}")
+    do([{"do": "key", "keys": "down left down right"}])  # she plays here, so now it is a game
+    keys, took, text = say("aşağı kaydır")
+    check("said where ALICE has played", keys == ["Down"], f"{keys} in {took * 1000:.0f} ms | {text}")
+
+
 def buttons(check: Any, do: Any, screen: Any) -> None:
     import ctypes
 
@@ -418,8 +445,10 @@ def main(out: Path) -> int:
     rows = win.got("drag", "up")
     xs, ys = [r["x"] for r in rows if r["ev"] == "drag"], [r["y"] for r in rows if r["ev"] == "drag"]
     picture("lemon")
-    check("draw", len(xs) > 80 and abs(min(xs) - 168) < 20 and abs(max(ys) - 440) < 8 and sum(r["ev"] == "up" for r in rows) == 2,
-          f"{len(xs)} points in {took:.1f} s, x {min(xs, default=0)}..{max(xs, default=0)}, y {min(ys, default=0)}..{max(ys, default=0)} | {text}")
+    first = [(r["x"], r["y"]) for r in rows[:next((i for i, r in enumerate(rows) if r["ev"] == "up"), 0)]]
+    gap = max((math.dist(a, b) for a, b in zip(first, first[1:])), default=999)  # how many points there are is up to the machine
+    check("draw", gap < 60 and abs(min(xs) - 168) < 20 and abs(max(ys) - 440) < 8 and sum(r["ev"] == "up" for r in rows) == 2,
+          f"{len(xs)} points in {took:.1f} s, at most {gap:.0f} px apart, x {min(xs, default=0)}..{max(xs, default=0)}, y {min(ys, default=0)}..{max(ys, default=0)} | {text}")
 
     # 2. Eight mails into two boxes, in one call
     win.scene("mails")
@@ -547,6 +576,7 @@ def main(out: Path) -> int:
         check(name, not rows, f"{len(rows)} inputs | {text.splitlines()[0][:100] if text else ''}")
 
     if sys.platform == "win32":
+        directions(check, ctx, win, do)
         buttons(check, do, screen)
     win.p.stdin.write("quit\n")  # type: ignore[union-attr]
     win.p.stdin.flush()  # type: ignore[union-attr]
