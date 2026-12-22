@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -375,7 +377,13 @@ def main() -> None:
     if os.environ.get("SHOTS_SOCKET"):
         from alice.app import web_host
 
-        return web_host.serve(state, Path(os.environ["SHOTS_SOCKET"]))
+        state.token = os.environ.pop(web_host.TOKEN)
+        srv = web_host.listen_at(state, Path(os.environ["SHOTS_SOCKET"])).start()
+        signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
+        try:
+            threading.Event().wait()
+        finally:
+            srv.stop()
     bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
     # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs), and

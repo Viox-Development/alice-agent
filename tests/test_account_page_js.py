@@ -419,3 +419,80 @@ def test_the_page_never_puts_the_servers_words_in_as_html():
     ids = set(re.findall(r'id="([\w-]+)"', html))
     assert {i for i in re.findall(r'\$\("([\w-]+)"\)', src)} <= ids
     assert {"v-" + v for v in re.findall(r'show\("(\w+)"', src)} | {"v-" + v for v in re.findall(r'data-to="(\w+)"', html)} <= ids
+
+
+def test_in_a_browser_the_mail_is_only_the_first_of_two_steps():
+    run("""
+        passkeys({ id: "x" });
+        const WEB = { ...DONE, code: "", back: "https://app.example/signin/return?code=C&state=S" };
+        answers.open = { ...OPEN, web: true };
+        answers.email = { next: "code", address: "ada@example.com" };
+        answers["email/code"] = { next: "second", ways: { passkey: true, password: false, backup: true } };
+        answers.passkey = { publicKey: { challenge: "c" } };
+        answers["passkey/finish"] = WEB;
+        await load();
+        $("address").value = "ada@example.com";
+        await press("mail");
+        $("digits").value = "123456";
+        await press("code");
+        eq(view(), "second");
+        has("One more step", "your e-mail alone isn't enough", "Fingerprint, face or screen lock", "I have a backup code");
+        hasNot("Name and password");
+        answers.backup = { next: [[400, { error: "That code isn't right, or it was already used.", code: "code" }], { next: "renew" }] };
+        await press("second-backup");
+        eq(view(), "backup");
+        $("spare-code").value = "AAAAA-BBBBB";
+        await press("spare");
+        has("That code isn't right, or it was already used.");
+        eq($("spare-code").value, "");
+        await back("backup");
+        eq(view(), "second");
+        await press("second-backup");
+        $("spare-code").value = "CCCCC-DDDDD";
+        await press("spare");
+        eq(sent("backup").map((x) => x.code), ["AAAAA-BBBBB", "CCCCC-DDDDD"]);
+        eq(view(), "new");
+        has("Add your fingerprint again?", "Not now");
+        hasNot("With a name and a password");
+        answers.later = WEB;
+        await press("later");
+        eq(view(), "done");
+        await tick(500);
+        eq(went, [WEB.back]);
+        """)
+
+
+def test_an_account_made_in_a_browser_gets_its_second_step_and_its_codes_first():
+    run("""
+        passkeys({ id: "x" });
+        answers.open = { ...OPEN, web: true, next: "create", address: "ada@example.com" };
+        answers.create = { next: "new" };
+        answers["passkey/new"] = { publicKey: { challenge: "c" } };
+        answers["passkey/new/finish"] = { next: "codes", codes: ["AAAAA-22222", "BBBBB-33333"] };
+        answers.codes = { ...DONE, code: "", back: "https://app.example/signin/return?code=C&state=S" };
+        await load();
+        await press("create");
+        eq(view(), "new");
+        has("Add your fingerprint too", "nobody who gets into your mailbox", "With a name and a password");
+        hasNot("Not now");
+        await press("new-passkey");
+        eq(view(), "codes");
+        has("Save your backup codes", "AAAAA-22222", "BBBBB-33333", "Each works once.");
+        eq(went, []);  // not before they are kept
+        await press("kept");
+        eq(view(), "done");
+        """)
+
+
+def test_the_password_as_the_second_step_goes_back_to_the_choice():
+    run("""
+        answers.open = { ...OPEN, web: true, next: "second", ways: { passkey: false, password: true, backup: false } };
+        await load();
+        eq(view(), "second");
+        hasNot("Fingerprint", "I have a backup code");
+        await press("second-password");
+        eq(view(), "password");
+        hasNot("No account yet?");
+        await back("password");
+        eq(view(), "second");
+        """)

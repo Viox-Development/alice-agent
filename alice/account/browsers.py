@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from alice.account import store
+from alice.account.second import Access
 
 SHARED = 30 * 60.0, 8 * 3600.0  # unused for this long, and altogether (OWASP: 15 to 30 minutes, 4 to 8 hours)
 OWN = 7 * 24 * 3600.0, 30 * 24 * 3600.0
@@ -67,16 +68,25 @@ def _hash(secret: str) -> bytes:
 
 class Browsers:
     def __init__(self, accounts: store.AccountStore):
-        self.store = accounts
+        self.store, self.access = accounts, Access(accounts)
 
     def sign_in(self, account: str, method: str, name: str, own: bool, lang: str, address: str,
-                via: store.Identity | str | bytes | None = None, new: Iterable[store.Identity] = ()) -> tuple[Browser, str]:
+                via: store.Identity | str | bytes | None = None, new: Iterable[store.Identity] = (), first: bool = False,
+                passkey: store.Passkey | None = None, codes: Iterable[str] = ()) -> tuple[Browser, str]:
         """A session for someone who has just proven that the account is theirs (store.admit says what via and new are; the
-        browser that has just made the account needs neither). Returns it with its secret, which exists nowhere else."""
+        browser that has just made the account needs neither: first). passkey: a new one for an account that exists.
+        codes: its new backup codes. Returns the session with its secret, which exists nowhere else."""
         now, secret = self.store._clock(), secrets.token_urlsafe(32)
         made = Browser("web:" + secrets.token_hex(8), account, name[:64], own, lang, now, now)
         with self.store._tx() as db:
             self.store.accept_proof(db, account, made.id, address, via, new)
+            if first:
+                self.access.let(db, account)
+            if passkey is not None:
+                self.store._add_passkey(db, account, made.id, passkey, now)
+                self.store._log(db, now, account, made.id, "passkey-register", True, address)
+            if codes:
+                self.access.replace(db, account, codes)
             db.execute("DELETE FROM browsers WHERE id IN (SELECT id FROM browsers WHERE account = ? ORDER BY used DESC"
                        " LIMIT -1 OFFSET ?)", (account, MOST - 1))
             db.execute("INSERT INTO browsers (hash, id, account, name, own, lang, born, used) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

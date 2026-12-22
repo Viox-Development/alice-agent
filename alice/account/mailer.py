@@ -36,6 +36,18 @@ TEXT = {
 }
 
 
+BACKUP = {
+    "en": ("A backup code of your ALICE Lumière account was used",
+           "Somebody signed in to ALICE Lumière in a browser with your mail and one of your backup codes.\n\nIf that wasn't you,"
+           " change the password of this mailbox now: whoever did it could read its mail. Then sign in to ALICE in a browser"
+           " with your fingerprint or password, and sign out of every browser under Settings > Cloud and phone.\n"),
+    "tr": ("ALICE Lumière hesabının yedek kodlarından biri kullanıldı",
+           "Biri, mailin ve yedek kodlarından biriyle tarayıcıdan ALICE Lumière'e giriş yaptı.\n\nBunu sen yapmadıysan hemen bu"
+           " mail kutusunun parolasını değiştir: bunu yapan kişi maillerini okuyabiliyor. Sonra parmak izin ya da parolanla"
+           " tarayıcıdan ALICE'e gir ve Ayarlar > Bulut ve telefon'dan bütün tarayıcılardan çıkış yap.\n"),
+}
+
+
 LINKED = {
     "en": ("Google was added to your ALICE Lumière account",
            "Your ALICE Lumière account can now be signed in to with the Google account that has this address.\n\nIf that"
@@ -109,8 +121,8 @@ class Mailer:
         return server
 
     def message(self, address: str, code: str, lang: str) -> EmailMessage:
-        """A mail with a code; without one, the news that Google was added."""
-        text = TEXT if code else LINKED
+        """A mail with a code; without one, the news that Google was added, or that a backup code was used ("backup")."""
+        text = {"": LINKED, "backup": BACKUP}.get(code, TEXT)
         subject, body = text.get(lang, text["en"])
         m = EmailMessage()
         m["From"] = f"ALICE Lumière <{self.settings.sender}>"

@@ -21,10 +21,12 @@ import pytest
 
 from alice import cloud, hosts
 from alice.account import api as ap
+from alice.account import client as cl
 from alice.account import crypto, plans, serve, settings, web_rules, webapps
 from alice.account import web as w
-from tests.test_account_client import device, fast_argon  # noqa: F401 (autouse fixture)
-from tests.test_account_link import HOST, Server, by_mail
+from tests.test_account_client import PASSWORD, device, fast_argon  # noqa: F401 (autouse fixture)
+from tests.test_account_link import HOST, Page, Server, by_mail
+from tests.test_account_passkeys import Authenticator
 
 APP = "app.example"
 ORIGIN = f"https://{APP}"
@@ -87,7 +89,9 @@ class Site:
         self.api, self.store, self.clock, self.root = self.server.api, self.server.store, self.server.clock, tmp_path
         self.api._on_signup = lambda account: cloud.add_account(account, tmp_path)
         self.api.app_root = tmp_path
-        self.logs = []
+        self.logs: list[str] = []
+        self.keys: dict[str, Authenticator] = {}  # whose fingerprint it is: by address
+        self.codes: dict[str, list[str]] = {}  # and their backup codes
         self.web = self.api.web = w.Web(self.api, self.server.settings.web, tmp_path, f"https://{HOST}", webapps.WebApps(
             tmp_path, conf.get("running", 8), conf.get("idle", 900.0), runner or webapps.Process(tmp_path, launch), log=self.logs.append))
         self.httpd = ap.make_server(self.api, "127.0.0.1", 0)
@@ -137,20 +141,37 @@ class Browser:
         assert there == f"https://{HOST}/account"
         return found, r
 
-    def prove(self, found, address="ada@example.com"):
-        """The account page's part, in the same browser: the way back it gives."""
-        def page(action, **data):
-            jar = Browser.open(self, "POST", "/v1/link/" + action, json.dumps({"link": found, **data}).encode(), host=HOST,
-                               Origin=f"https://{HOST}", X_Alice_Token=None)
-            answer = json.loads(jar.read())
-            assert jar.status == 200, answer
-            return answer
+    def page(self, found, action, status=200, **data):
+        """What the account page asks, in the same browser."""
+        r = Browser.open(self, "POST", "/v1/link/" + action, json.dumps({"link": found, **data}).encode(), host=HOST,
+                         Origin=f"https://{HOST}", X_Alice_Token=None)
+        answer = json.loads(r.read())
+        assert r.status == status, answer
+        return answer
 
-        page("open")
+    def mail(self, found, address="ada@example.com"):
+        """The first step: a mailed code."""
+        self.page(found, "open")
         self.site.server.post.sent.clear()  # the code of an earlier sign-in isn't this one's
-        page("email", email=address)
-        answer = page("email/code", code=self.site.server.post.code(address))
-        return (page("create") if answer["next"] == "create" else answer)["back"]
+        self.page(found, "email", email=address)
+        return self.page(found, "email/code", code=self.site.server.post.code(address))
+
+    def touch(self, found, key, new=False, status=200):
+        """The fingerprint: a new passkey, or the one there is."""
+        path = "passkey/new" if new else "passkey"
+        return self.page(found, path + "/finish", status, **key.reply(self.page(found, path)["publicKey"], origin=f"https://{HOST}", rp=HOST))
+
+    def prove(self, found, address="ada@example.com"):
+        """The account page's part: the way back it gives."""
+        answer = self.mail(found, address)
+        if answer["next"] == "create":
+            assert self.page(found, "create") == {"next": "new"}
+            key = self.site.keys[address] = Authenticator()
+            answer = self.touch(found, key, new=True)
+            self.site.codes[address] = answer["codes"]
+            return self.page(found, "codes")["back"]
+        assert answer["next"] == "second" and answer["ways"]["passkey"]
+        return self.touch(found, self.site.keys[address])["back"]
 
     def sign_in(self, address="ada@example.com", own=True):
         back = self.prove(self.begin(own)[0], address)
@@ -176,12 +197,22 @@ def ada(site):
     return Browser(site).sign_in()
 
 
-def signed_up(server, tmp_path):
-    """The computer of ada@example.com, whose account it made."""
-    pc = device(server, tmp_path, "pc", "pc")
-    by_mail(server, pc)
+def signed_up(site, tmp_path):
+    """The computer of ada@example.com, whose account it made, with a passkey and the browser let in."""
+    pc = device(site.server, tmp_path, "pc", "pc")
+    by_mail(site.server, pc)
     pc.set_up()
+    add_passkey(site, pc)
+    pc.web_access(True)
     return pc
+
+
+def add_passkey(site, pc):
+    key = site.keys["ada@example.com"] = Authenticator()
+    page = Page(site.server, pc.begin_link(mode="add"))
+    page.call("open")
+    asked = page.call("passkey/new")["publicKey"]
+    pc.finish_link(page.link, page.call("passkey/new/finish", **key.reply(asked, origin=f"https://{HOST}", rp=HOST))["code"])
 
 
 def proc(site, browser):
@@ -268,6 +299,153 @@ def test_signing_in_and_what_the_cookies_are(site):
     assert [s.method for s in site.store.sign_ins(account)][-1] == "sign-up"
     again = Browser(site).sign_in(own=False)
     assert again.session.account == account  # the same mailbox: the same account
+
+
+@unix
+def test_a_mailbox_alone_opens_nothing(site):
+    ada = Browser(site)
+    found = ada.begin()[0]
+    assert ada.page(found, "open")["web"] is True
+    for early in ("passkey/new", "totp", "codes", "later"):
+        ada.page(found, early, 400)
+    assert ada.mail(found)["next"] == "create"
+    ada.page(found, "passkey/new", 400)
+    assert ada.page(found, "create") == {"next": "new"} == {"next": ada.page(found, "open")["next"]}
+    assert site.store.account_count() == 0
+    codes = ada.touch(found, Authenticator(), new=True)["codes"]
+    assert len(codes) == len(set(codes)) == 10 and ada.page(found, "open")["codes"] == codes and site.store.account_count() == 0
+    lost = ada.page(found, "codes")["back"].removeprefix(ORIGIN)  # its passkey is gone from here on
+    assert ada.get(lost)[0] == 303
+    account = ada.session.account
+    kept = b"".join(r[0] for r in site.store._rows("SELECT hash FROM web_codes WHERE account = ?", (account,)))
+    assert len(kept) == 320 and codes[0].replace("-", "").encode() not in kept
+
+    thief = Browser(site)
+    found = thief.begin()[0]
+    answer = thief.mail(found)
+    assert answer == {"next": "second", "ways": {"passkey": True, "password": False, "backup": True}} and "back" not in answer
+    assert thief.page(found, "open")["next"] == "second"
+    for closed, status in (("create", 400), ("passkey/new", 400), ("totp", 400), ("codes", 400), ("later", 400), ("invite", 400)):
+        thief.page(found, closed, status, code="AAAA-BBBB-CCCC")
+    other = Authenticator()
+    bo = Browser(site).sign_in("bo@example.com")
+    thief.touch(found, site.keys["bo@example.com"], status=400)  # somebody else's passkey, for the first one's account
+    thief.touch(found, _named(other, account), status=401)
+    assert thief.page(found, "backup", 400, code=codes[0][:-1] + ("A" if codes[0][-1] != "A" else "B"))["code"] == "code"
+    assert thief.page(found, "backup", 400, code=site.codes["bo@example.com"][0])["code"] == "code"
+    assert site.store._row("SELECT COUNT(*) FROM browsers WHERE account = ?", (account,))[0] == 1 and bo.session
+
+    # who has a code too gets in, is offered a new passkey, and the mailbox is told
+    assert thief.page(found, "backup", code=codes[3].lower().replace("-", " ")) == {"next": "renew"}
+    site.server.post.sent.clear()
+    again = site.keys["ada@example.com"] = Authenticator()
+    fresh = thief.touch(found, again, new=True)["codes"]
+    assert not set(fresh) & set(codes)
+    assert thief.get(thief.page(found, "codes")["back"].removeprefix(ORIGIN))[0] == 303
+    assert until(lambda: site.server.post.sent) and "backup code" in site.server.post.sent[0][1]["Subject"]
+    assert [s.method for s in site.store.sign_ins(account)][0] == "backup-code"
+    assert Browser(site).sign_in().session.account == account  # with the new one
+    old, site.clock.now = Browser(site), site.clock.now + 1000
+    found = old.begin()[0]
+    old.mail(found)
+    old.page(found, "backup", 400, code=codes[0])
+    assert old.page(found, "backup", code=fresh[0]) == {"next": "renew"} and old.page(found, "later")["back"]
+
+
+def _named(key, account):
+    key.handle = crypto.b64(account.encode())
+    return key
+
+
+@unix
+def test_wrong_backup_codes_run_out_for_the_account_not_only_for_the_page(site):
+    from alice.account import second
+    from alice.account.link import Proof
+
+    account = Browser(site).sign_in().session.account
+    who = site.api.links._mailbox("ada@example.com")
+    for n in range(second.TRIES + 1):
+        site.server.address, site.clock.now = f"9.9.9.{n}", site.clock.now + 1000
+        b = Browser(site)
+        found = b.begin()[0]
+        link = site.api.links._find(found)
+        b.page(found, "open")
+        with site.api.links._lock:  # the mail limits would come first
+            site.api.links._settle(link, Proof("email", account, who))
+        b.page(found, "backup", 400 if n < second.TRIES else 429, code="AAAAA-BBBBB")
+
+
+@unix
+def test_a_password_with_its_authenticator_is_a_second_step_too(site):
+    from alice.account import passwords
+
+    b, clock = Browser(site), site.clock
+    found = b.begin()[0]
+    b.mail(found)
+    b.page(found, "create")
+    secret = base64.b32decode(b.page(found, "totp", name="ada")["text"].replace(" ", ""))
+
+    def digits():
+        return passwords.totp_at(secret, int(clock()) // 30)
+
+    assert b.page(found, "password/new", name="ada", password=PASSWORD, totp_code=digits())["next"] == "codes"
+    assert b.get(b.page(found, "codes")["back"].removeprefix(ORIGIN))[0] == 303
+    clock.now += 60
+    b = Browser(site)
+    found = b.begin()[0]
+    assert b.mail(found)["ways"] == {"passkey": False, "password": True, "backup": True}
+    assert b.page(found, "password", name="ada", password=PASSWORD, totp_code=digits())["back"]
+    assert site.web.given(b.site.store.account_id("ada"))["name"] == "ada"
+
+
+@unix
+def test_an_account_with_a_computer_is_closed_to_browsers_until_it_says_otherwise(site, tmp_path, monkeypatch):
+    monkeypatch.setattr("alice.account.link.MAIL_SOON", 100)
+    pc = device(site.server, tmp_path, "pc", "pc")
+    by_mail(site.server, pc)
+    pc.set_up()
+    assert pc.account_info()["web"] == {"on": False, "url": ORIGIN}
+
+    def refused():
+        b = Browser(site)
+        found = b.begin()[0]
+        b.page(found, "open")
+        site.server.post.sent.clear()
+        b.page(found, "email", email="ada@example.com")
+        return b.page(found, "email/code", 403, code=site.server.post.code("ada@example.com"))["code"] == "web_off"
+
+    assert refused()
+    with pytest.raises(cl.AccountClientError, match="isn't enough"):
+        pc.web_access(True)  # an address is all it has
+    add_passkey(site, pc)
+    assert refused()
+    pc.web_access(True)
+    b = Browser(site).sign_in()
+    assert b.session.account == pc.account and pc.account_info()["web"]["on"]
+    pc.web_access(False)
+    assert b.get("/")[0] == 303 and refused()
+    site.clock.now += 3600
+    pc.refresh_state()
+    with pytest.raises(cl.AccountClientError) as e:
+        pc.web_access(True)  # a computer left open isn't enough
+    assert e.value.code == "confirm"
+
+
+@unix
+def test_deleting_the_account_in_a_browser_needs_a_sign_in_of_now(site):
+    Browser(site).sign_in()
+    b = Browser(site).sign_in()
+    account = b.session.account
+    left = b.post("/api/account/action", {"action": "about"})[1]["info"]["codes"]
+    codes = b.post("/api/account/action", {"action": "new_codes"})[1]["codes"]
+    assert left == len(codes) == 10
+    site.clock.now += 700
+    for action in ("delete_account", "new_codes"):
+        assert b.post("/api/account/action", {"action": action, "sure": True})[1]["code"] == "again"
+    b = Browser(site).sign_in()
+    assert b.post("/api/account/action", {"action": "delete_account"})[0] == 400
+    assert b.post("/api/account/action", {"action": "delete_account", "sure": True})[0] == 200
+    assert not site.store.exists(account) and b.get("/")[0] == 303
 
 
 @unix
@@ -771,8 +949,7 @@ def test_the_account_going_away_takes_the_session_and_hers_with_it(site, ada):
 
 @unix
 def test_devices_see_the_browsers_and_can_end_them(site, tmp_path):
-    server = site.server
-    pc = signed_up(server, tmp_path)
+    pc = signed_up(site, tmp_path)
     b = Browser(site).sign_in()
     assert b.session.account == pc.account
     kinds = {d["kind"] for d in b.post("/api/account/action", {"action": "devices"})[1]["devices"]}
@@ -797,7 +974,7 @@ def test_an_account_used_only_in_a_browser_isn_t_unused(site, ada):
 def test_using_a_browser_puts_off_starting_over(site, tmp_path):
     from alice.account.store import RESET_WAIT
 
-    pc = signed_up(site.server, tmp_path)
+    pc = signed_up(site, tmp_path)
     b = Browser(site).sign_in()
     asker = device(site.server, tmp_path, "thief", "pc")
     with site.store._tx() as db:

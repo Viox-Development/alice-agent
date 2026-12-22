@@ -277,6 +277,7 @@ class AccountAPI:
             ("POST", "/v1/browsers/end"): self._end_browsers,
             ("GET", "/v1/account"): self._account,
             ("POST", "/v1/account/ways/remove"): self._remove_way,
+            ("POST", "/v1/account/web"): self._web_access,
             ("POST", "/v1/account/delete"): self._delete_account,
             ("POST", "/v1/account/reset"): self._reset,
             ("GET", "/v1/signins"): self._signins,
@@ -482,6 +483,26 @@ class AccountAPI:
         self.web.end(account, _text(data, "browser", 64) if "browser" in data else "")
         return {}
 
+    def _web_access(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        """May a browser sign in to this account? Opening that door needs a proof of now and a second way to sign in;
+        closing it signs every browser out."""
+        account, device = self._approved(method, path, headers, body)
+        on = data.get("on")
+        if self.web is None:
+            raise _Fail(404, "This server has no ALICE for the browser.")
+        if type(on) is not bool:
+            raise _Fail(400, "Bad request.")
+        access = self.web.browsers.access
+        if on:
+            self.links.need_fresh(account, device)
+            ways = access.ways(account)
+            if not (ways["passkey"] or ways["password"]):
+                raise _Fail(400, "Add your fingerprint or a password first: in a browser your e-mail alone isn't enough.", "second")
+        access.set(account, on)
+        if not on:
+            self.web.end(account)
+        return {"on": on}
+
     # An approved device shows a QR code with an invitation and a key of its own making. The new device signs in with
     # the invitation and leaves a note, sealed with that key, with its approval code and fingerprint: the server can't
     # read or forge it, so the owner only has to say yes to the name they see.
@@ -530,6 +551,8 @@ class AccountAPI:
             out.update(ways=self.store.ways(account), usage=self.store.usage(account), limited=self.is_limited(account),
                        fresh=self.store.fresh(device.id, FRESH), notice=self.settings.notice,
                        offers=self.links.offered())
+            if self.web is not None:
+                out["web"] = {"on": self.web.browsers.access.open(account), "url": self.web.conf.origin}
         return out
 
     def is_limited(self, account: str) -> bool:

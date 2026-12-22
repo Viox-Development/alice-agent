@@ -124,26 +124,26 @@ def run(given: Given, listen: Callable[[Any], Any]) -> int:
         service.release_lock()
 
 
+def listen_at(state: Any, path: Path) -> Any:
+    """The app's server on a Unix socket."""
+    from alice.app.server import AppServer
+
+    path.unlink(missing_ok=True)
+    here = os.getcwd()
+    os.chdir(path.parent)  # a socket's whole address must fit in about 100 bytes
+    try:
+        return AppServer(state, path=path.name)
+    finally:
+        os.chdir(here)
+
+
 def main(argv: list[str]) -> int:
     given = {"token": os.environ.pop(TOKEN, ""), "lang": os.environ.pop(LANG, ""), "name": os.environ.pop(NAME, ""),
              "limited": os.environ.pop(LIMITED, "") != "0"}  # popped: the commands that ALICE runs don't inherit them
     if len(argv) != 2 or argv[0] != "--socket" or not given["token"]:
         print("the account server starts this (alice/account/webapps.py)", file=sys.stderr)
         return 2
-    path = Path(argv[1])
-
-    def listen(state: Any) -> Any:
-        from alice.app.server import AppServer
-
-        path.unlink(missing_ok=True)
-        here = os.getcwd()
-        os.chdir(path.parent)  # a socket's whole address must fit in about 100 bytes
-        try:
-            return AppServer(state, path=path.name)
-        finally:
-            os.chdir(here)
-
-    return run(Given.of(given), listen)
+    return run(Given.of(given), lambda state: listen_at(state, Path(argv[1])))
 
 
 if __name__ == "__main__":

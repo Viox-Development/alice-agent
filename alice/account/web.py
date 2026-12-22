@@ -35,8 +35,9 @@ from alice import hosts
 from alice.account import store, webapps
 from alice.account import web_rules as rules
 from alice.account.browsers import OWN, Browser, Browsers, csrf, is_phone, name_of
-from alice.account.link import PAGE, TTL, WEB_BACK
+from alice.account.link import FRESH, PAGE, TTL, WEB_BACK
 from alice.account.plans import Plans
+from alice.account.second import new_codes
 from alice.app.statics import _page, static_answer
 from alice.i18n import catalog, languages
 
@@ -331,7 +332,8 @@ class Web:
             before = self._session(h)
             _made, secret = self.browsers.sign_in(
                 account, proof.method if proof.account else "web", link.device_name, own == "1", lang, address,
-                proof.via if proof.account else None, proof.new if proof.account else ())
+                proof.via if proof.account else None, proof.new if proof.account else (), first=not proof.account,
+                passkey=proof.passkey if proof.account else None, codes=proof.codes)
         except store.AccountError as e:
             raise _Refuse(400, "refused", str(e)) from None
         except Exception as e:
@@ -339,6 +341,8 @@ class Web:
                 raise
             raise _Refuse(status, getattr(e, "code", ""), str(e)) from None  # what the account page would have been told
         links.tell(link, proof)
+        if proof.method == "backup-code":
+            links.tell_backup(link)
         if before is not None:
             self.end(before.account, before.id)
         keep = OWN[1] if own == "1" else None  # on a shared computer the cookie goes when the browser is closed
@@ -395,8 +399,20 @@ class Web:
             asked = accounts.reset_asked(browser.account)
             return self._json(h, 200, {"ok": True, "info": {
                 "state": "approved", "ways": accounts.ways(browser.account), "usage": accounts.usage(browser.account),
-                "limited": self.api.is_limited(browser.account), "notice": self.api.settings.notice,
+                "limited": self.api.is_limited(browser.account), "codes": self.browsers.access.left(browser.account), "notice": self.api.settings.notice,
                 "reset": {"at": asked[1]} if asked else None}})
+        if action in ("delete_account", "new_codes") and not accounts.fresh(browser.id, FRESH):
+            raise _Refuse(403, "again", _("Sign out and sign in again first, so that nobody else at this computer can do this."))
+        if action == "delete_account":
+            if data.get("sure") is not True:
+                raise _Refuse(400, "bad_request", _("Bad request."))
+            self.api.drop_account(browser.account)
+            return self._json(h, 200, {"ok": True}, {"Clear-Site-Data": '"storage"'}, (self._set(self.cookie, "", 0, "Strict"),))
+        if action == "new_codes":
+            codes = new_codes()
+            with accounts._tx() as db:
+                self.browsers.access.replace(db, browser.account, codes)
+            return self._json(h, 200, {"ok": True, "codes": codes})
         if action == "revoke" and isinstance(which, str) and which.startswith("web:"):
             self.end(browser.account, which)
             return self._json(h, 200, {"ok": True})

@@ -85,7 +85,10 @@ def sign_in(b: Browser, about: dict[str, Any]) -> None:
         if codes.exists() and (found := re.search(r"\b(\d{6})\b", codes.read_text(encoding="utf-8"))):
             break
         time.sleep(0.05)
-    back = page("email/code", code=found.group(1))["back"]  # type: ignore[union-attr, possibly-undefined]
+    second = page("email/code", code=found.group(1))  # type: ignore[union-attr, possibly-undefined]
+    b.say("the mailed code alone isn't enough", second["next"] == "second" and "back" not in second)
+    page("backup", code=about["sign_in"]["backup"][0])
+    back = page("later")["back"]
     r = b.open("GET", back, dest="document", site="same-site")
     b.say("and comes back with a session", r.status == 303 and b.url.hostname in b.jar, "; ".join(
         re.sub(r"=[^;]{20,}", "=…", c) for c in r.headers.get_all("Set-Cookie") or []))

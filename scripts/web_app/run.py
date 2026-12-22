@@ -6,10 +6,11 @@ small project). For looking at the page, for pictures of it beside the desktop a
 
 The first line it prints is JSON:
 
-    {"url": ..., "cookie": {"name": ..., "value": ...}, "desktop_url": ..., "sign_in": {"address": ..., "codes": ...}}
+    {"url": ..., "cookie": {"name": ..., "value": ...}, "desktop_url": ..., "sign_in": {"address": ..., "codes": ..., "backup": [...]}}
 
 url is the web page, for a browser that has the cookie; desktop_url the ordinary app with the same demo. Without the cookie
-url leads through the sign-in: use the address, and read the code from the file `codes` names, because no mail is sent.
+url leads through the sign-in: use the address, read the code from the file `codes` names, because no mail is sent, and
+take one of the backup codes for the second step.
 SHOTS_LANG picks the language. --real runs the ALICE that the server would run (no demo, no model). It runs until it is
 stopped. Everything is plain http on 127.0.0.1, which only this script can set up (alice/account/settings.py Web)."""
 
@@ -34,6 +35,7 @@ os.environ["ALICE_HOME"] = str(STATE / "server")
 LANG = os.environ.get("SHOTS_LANG", "en")
 SHOTS = {"SHOTS_DEMO": "1", "SHOTS_KASA": os.environ.get("SHOTS_KASA", "1"), "SHOTS_LANG": LANG}
 ADDRESS = "ada@example.com"
+BACKUP = [f"DEMO{n}-CODES" for n in "ABCDEFGHJK"]  # the second step: no passkey works at these addresses
 WORK, NOW = STATE / "work", time.time()  # the same folder and the same day for both, so their pictures can be compared
 
 from alice import cloud  # noqa: E402
@@ -92,7 +94,7 @@ def signed_in(site: web.Web) -> dict[str, str]:
     server = site.api
     who = store.Identity("email", server.store.subject("email", mailer.same(ADDRESS)), mailer.hint(ADDRESS))
     account, _tokens = server.make_account(None, "", "web", "127.0.0.1", identities=[who])
-    _browser, secret = site.browsers.sign_in(account, "email", "Demo", True, LANG, "127.0.0.1", who)
+    _browser, secret = site.browsers.sign_in(account, "email", "Demo", True, LANG, "127.0.0.1", who, first=True, codes=BACKUP)
     return {"name": site.cookie, "value": secret}
 
 
@@ -111,7 +113,7 @@ def main() -> None:
         cookie = signed_in(site)
         print(json.dumps({"url": site.conf.origin + "/", "cookie": cookie,
                           "desktop_url": (desktop.stdout.readline() if desktop.stdout else "").strip(),
-                          "sign_in": {"address": ADDRESS, "codes": str(STATE / "code.txt")}, "state": str(STATE)}), flush=True)
+                          "sign_in": {"address": ADDRESS, "codes": str(STATE / "code.txt"), "backup": BACKUP}, "state": str(STATE)}), flush=True)
         threading.Event().wait()
     except KeyboardInterrupt:
         pass

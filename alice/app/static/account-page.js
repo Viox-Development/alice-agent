@@ -11,7 +11,7 @@
 
   const $ = (id) => document.getElementById(id);
   const link = location.hash.slice(1);
-  const LIT = { stop: 0, start: .2, full: .2, ways: .25, other: .3, password: .35, invite: .4, otp: .5, new: .4, newpass: .5, totp: .6, code: .6, create: .8, done: 1 };
+  const LIT = { stop: 0, start: .2, full: .2, ways: .25, other: .3, password: .35, invite: .4, otp: .5, second: .5, backup: .6, codes: .9, new: .4, newpass: .5, totp: .6, code: .6, create: .8, done: 1 };
   const AWAY = 4500;      // how long ALICE has to come to the front before the page shows the code to type there
   let info = {};          // what /v1/link/open said
   let first = "ways";     // the view the page begins with
@@ -19,6 +19,8 @@
   let wait = 0;           // when a new code may be asked for
   let account = {};       // name and password until the authenticator's code is there too
   let filling = null;     // the browser's offer of a passkey in the address field
+  let ways = null;        // in a browser: what the account's second step can be, once the first is done
+  let renewing = false;   // ... a backup code was used, and a new passkey is offered
 
   class Refused extends Error {
     constructor(answer, status) { super(answer.error || ""); this.code = answer.code || ""; this.status = status; }
@@ -61,8 +63,13 @@
       create: [_("Open your new account?"), _("There is no ALICE account for {it} yet."), info.address],
       password: [info.google || info.email ? _("Name and password") : _("Sign in to ALICE Lumière"), ""],
       otp: [_("Enter the code from your authenticator"), _("The 6 digits that the authenticator app on your phone shows now.")],
+      second: [_("One more step"), _("In a browser your e-mail alone isn't enough: show that it's you with one of these.")],
+      backup: [_("Enter a backup code"), _("One of the ten codes you saved when you made your account. Each works once.")],
+      codes: [_("Save your backup codes"), _("If you lose the device you sign in with, one of these lets you in, together with your e-mail. Each works once. Nobody can show them to you again.")],
       invite: [_("Create an account"), _("On this server an account opens with an invitation code. You get one from the server's owner.")],
-      new: [_("Open your new account"), _("Choose how you want to sign in from now on.")],
+      new: renewing ? [_("Add your fingerprint again?"), _("Then you won't need a backup code next time. You also get ten new codes.")]
+        : info.web ? [_("Add your fingerprint too"), _("So that nobody who gets into your mailbox gets into your account. Your face, Windows Hello or your phone's lock works as well.")]
+          : [_("Open your new account"), _("Choose how you want to sign in from now on.")],
       newpass: [_("Choose a name and a password"), ""],
       totp: [_("Add the second step"), _("Scan this with an authenticator app, for example Google Authenticator.")],
       done: [signin ? _("You're signed in") : _("Done"), _("You can go back to ALICE and close this tab.")],
@@ -73,7 +80,7 @@
   }
 
   function show(view, error) {
-    if (view === "ways") view = first;
+    if (view === "ways") { view = first; ways = null; }
     if (view === "start" || view === "password") joining = false;
     sides();
     for (const s of document.querySelectorAll("section")) s.hidden = s.id !== "v-" + view;
@@ -98,6 +105,10 @@
     for (const n of document.querySelectorAll("[data-swap]")) n.hidden = !signin || joining;
     $("to-other").hidden = joining;
     $("have").hidden = $("to-invite").hidden = $("ways-note").hidden = !joining;
+    $("later").hidden = !renewing;
+    $("new-password").hidden = renewing;
+    if (ways) for (const n of document.querySelectorAll("[data-swap]")) n.hidden = true;  // the account is known by now
+    $("login-back").dataset.to = ways ? "second" : info.google || info.email ? "other" : "ways";
   }
 
   function stop(title, lead) {
@@ -118,7 +129,27 @@
       $("code-note").textContent = answer.note ? _(answer.note) : _("If it isn't there, look in your spam folder.");
       return tick();
     }
-    show(answer.next || "ways");
+    if (answer.next === "second") {
+      ways = answer.ways;
+      $("second-passkey").hidden = !ways.passkey || !window.PublicKeyCredential;
+      $("second-password").hidden = !ways.password;
+      $("second-backup").hidden = !ways.backup;
+    }
+    renewing = answer.next === "renew";
+    if (answer.next === "codes") spare(answer.codes);
+    show(renewing ? "new" : answer.next || "ways");
+  }
+
+  /* The backup codes: shown once, and as a file for whoever has no printer or notebook at hand. */
+  function spare(codes) {
+    $("codes").replaceChildren(...codes.map((c) => { const li = document.createElement("li"); li.textContent = c; return li; }));
+    $("codes-save").onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([_("Backup codes for ALICE Lumière") + "\n\n" + codes.join("\n") + "\n"], { type: "text/plain" }));
+      a.download = "alice-codes.txt";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
   }
 
   /* Back to ALICE. The code is shown only when ALICE hasn't come for the sign-in after a few seconds: the way back is
@@ -266,6 +297,12 @@
       try { next(await post("password/new", { ...account, totp_code: $("notp").value })); } finally { $("notp").value = ""; }
     });
     on("login-passkey", "click", () => ceremony("passkey", false));
+    on("second-passkey", "click", () => ceremony("passkey", false));
+    on("spare", "submit", async () => {
+      try { next(await post("backup", { code: $("spare-code").value })); } finally { $("spare-code").value = ""; }
+    });
+    on("later", "click", async () => next(await post("later", {})));
+    on("kept", "click", async () => next(await post("codes", {})));
     for (const b of document.querySelectorAll("[data-join]")) b.addEventListener("click", join);
     $("have").addEventListener("click", () => { joining = false; show("ways"); });
     $("password").addEventListener("click", () => show(info.mode === "add" ? "newpass" : "password"));
@@ -292,7 +329,6 @@
     $("new-passkey").hidden = $("passkey").hidden;
     if (info.mode === "add") $("to-other").textContent = _("Add your fingerprint or a password");
     $("login-passkey").hidden = !!address || $("passkey").hidden;
-    $("login-back").dataset.to = address ? "other" : "ways";
     $("login-back").hidden = first === "password";
     $("other-back").hidden = first === "other";
     $("notice").hidden = !info.notice;

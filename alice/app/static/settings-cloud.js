@@ -594,12 +594,24 @@ async function sxInvite() {
 /* How the owner signs in, and the recovery code. */
 function sxCloudWays(page, info) {
   if (info.ways) sxCloudSignIn(page, info.ways);
+  if (info.web) sxCloudBrowser(page, info.web);
   const rec = sxSection(page, _("Recovery code"));
   rec.appendChild(sxLine(_("Lost it, or someone else saw it?"), _("A new one replaces it at once."), sxBtn(_("New recovery code"), async () => {
     if (!(await confirmDialog(_("Make a new recovery code?"), _("The old code stops working at once."), _("Make a new one")))) return;
     const a = await acctSure("new_recovery");
     if (a.ok) acctNewCode(a.recovery_code);
   })));
+}
+/* ALICE on any computer, in its browser: closed until the owner opens it here, because it is one more door. */
+function sxCloudBrowser(page, web) {
+  const at = web.url.replace("https://", "");
+  sxSection(page, _("ALICE in a browser")).appendChild(sxLine(_("Sign in at {address}", { address: at }),
+    _("Your ALICE on any computer, with nothing to install. Signing in there takes your fingerprint or your password, never your e-mail alone. Turning this off signs every browser out."),
+    sxSwitch(web.on, async (on) => {
+      const r = await acctSure("web_access", { on });
+      if (!r.ok) toast(r.error || _("didn't work"));
+      return r.ok;
+    }, _("Sign in at {address}", { address: at }))));
 }
 function sxCloudSignIn(page, w) {
   const s = sxSection(page, _("How you sign in"), _("A new device also needs a yes from one of yours, whichever way you use."));

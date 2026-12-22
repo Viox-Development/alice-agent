@@ -32,7 +32,8 @@ phone, another way to sign in or deleting the account ask for. "add" gives the a
 
 ALICE on the web (web.py) signs a browser in the same way, with PKCE (RFC 7636) in place of a device's keys: the server
 begins the link itself, the page goes back to the one web address in the server's settings and to no other, and the code
-it carries works once, in the browser that began.
+it carries works once, in the browser that began. There a mailed code or Google is only the first of two steps
+(second.py).
 
 Links live in memory only: ten minutes, single use, a limited number in all and per address.
 """
@@ -48,7 +49,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from alice.account import crypto, google, mailer, passwords, store
+from alice.account import crypto, google, mailer, passwords, second, store
 
 if TYPE_CHECKING:
     from alice.account.api import AccountAPI
@@ -103,6 +104,7 @@ class Proof:
     passkey: store.Passkey | None = None
     password: store.Password | None = None
     name: str = ""
+    codes: list[str] = field(default_factory=list)  # web: the new backup codes
 
 
 @dataclass
@@ -139,6 +141,10 @@ class Link:
     lang: str = ""  # the page's language, for a mail that goes out on the way back from Google
     challenge: bytes = b""  # web: the hash of the browser's verifier, and what it is sent back with
     state: str = ""
+    first: Proof | None = None  # web (second.py): the first step, for an account that exists
+    joins: bool = False  # ... "make the account" was pressed, and the second step is still to be chosen
+    lost: Proof | None = None  # ... a backup code was used, and the page offers a new passkey
+    made: Proof | None = None  # ... all is proven, and the page shows the backup codes
 
 
 class Links:
@@ -150,6 +156,7 @@ class Links:
                                     if settings.google and host else None)
         self._links: dict[str, Link] = {}
         self._lock = threading.RLock()
+        self.second = second.SecondStep(self)
 
     # --------------------------------------------------------------------------------------------------- plumbing
     def routes(self) -> dict[tuple[str, str], Callable[..., Any]]:
@@ -157,7 +164,7 @@ class Links:
                 "email/code": self._email_code, "google": self._google, "picked": self._picked,
                 "invite": self._invite, "passkey": self._passkey, "passkey/finish": self._passkey_finish, "passkey/new": self._passkey_new,
                 "passkey/new/finish": self._passkey_new_finish, "password": self._password, "totp": self._totp,
-                "password/new": self._password_new, "create": self._create}
+                "password/new": self._password_new, "create": self._create, **self.second.routes()}
         return {("POST", "/v1/link/begin"): self._begin, ("POST", "/v1/link/finish"): self._finish,
                 ("POST", "/v1/link/state"): self._state,
                 **{("POST", "/v1/link/" + name): self._for_page(act) for name, act in page.items()}}
@@ -351,6 +358,11 @@ class Links:
                 or self.store.attempt("mail-spare", "", MAIL_SPARE, DAY)):
             self.mail.send(proof.tell, "", link.lang)
 
+    def tell_backup(self, link: Link) -> None:
+        """The news to the mailbox that a backup code was used."""
+        if link.mail_to and self.mail is not None and self.store.attempt("mail-spare", "", MAIL_SPARE, DAY):
+            self.mail.send(link.mail_to, "backup", link.lang)
+
     def _finished(self, link: Link, proof: Proof, keys: crypto.PublicKeys, address: str) -> dict[str, Any]:
         from alice.account.api import _device, _tokens
 
@@ -391,7 +403,7 @@ class Links:
                 raise self.fail(403, "This page was opened in another browser first. Go back to ALICE and start again.",
                                 "elsewhere")
         google_logo = self.settings.google is not None and bool(self.settings.google.logo)
-        out = {"mode": link.mode, **self.offered(), "notice": bool(self.settings.notice), "error": link.error,
+        out = {"mode": link.mode, "web": link.back == "web", **self.offered(), "notice": bool(self.settings.notice), "error": link.error,
                "logo": LOGO if google_logo else ""}
         link.error = ""
         if link.picked:
@@ -403,6 +415,8 @@ class Links:
             out.update(self._way_back(link), again=again)
         elif link.mail is not None:
             out.update(next="code", address=link.mail_to)
+        elif again := self.second.state(link):
+            out.update(again)
         elif link.proven is not None:
             out.update(next="create", address=link.mail_to)
         elif link.invite:
@@ -434,6 +448,8 @@ class Links:
     def _settle(self, link: Link, proof: Proof) -> dict[str, Any]:
         """The user proved who they are: back to the app, or first ask whether to make an account. Under the lock."""
         self._still(link)
+        if link.back == "web":
+            return self.second.settle(link, proof)
         if link.mode == "add":
             if proof.account and proof.account != link.account:
                 raise self.fail(400, "That already belongs to another ALICE account.")
@@ -485,6 +501,9 @@ class Links:
                 raise self.fail(400, "Prove who you are first.")
             self._new_here(link)
             self._room(address, invited=bool(link.invite))
+            if link.back == "web":
+                link.joins = True
+                return {"next": "new"}
             link.done, link.proven = link.proven, None
             return self._way_back(link)
 
@@ -532,6 +551,7 @@ class Links:
         if not to:
             raise self.fail(400, "That doesn't look like an e-mail address.")
         with self._lock:
+            self.second.forget(link)
             link.waiting = link.proven = None  # also "sign in with another address" after "make the account?"
         link.lang = str(data.get("lang") or "")[:2]
         return self._send(link, to, address, link.lang)
@@ -620,6 +640,9 @@ class Links:
         with self._lock:
             self._still(link)
             link.mail, link.mail_to, link.mail_code, link.waiting, link.proven = None, "", b"", None, None
+            self.second.forget(link)
+        if account:
+            link.mail_to = mailbox
         if not account and link.mode != "confirm":
             if not mailbox:
                 raise self.fail(400, "Google gave no address for that account. Type your mail address instead.")
@@ -681,16 +704,19 @@ class Links:
             ways = self.store.ways(link.account)
             shown = ways["name"] or next((w["hint"] for w in ways["identities"]), "ALICE")
             return keys.begin_registration(link.account, shown, ("link-new", link.id))
-        self._need_invite(link, address)
-        name = " ".join(str(data.get("name") or "").split())[:40] or "ALICE"
+        if link.lost is not None:
+            hint = next((w["hint"] for w in self.store.ways(link.lost.account)["identities"]), "ALICE")
+            return keys.begin_registration(link.lost.account, hint, ("link-new", link.id))
+        self._may_join(link, address)
+        name = mailer.hint(link.mail_to) if link.joins and link.mail_to else " ".join(str(data.get("name") or "").split())[:40] or "ALICE"
         return keys.begin_registration(link.new_account, name, ("link-new", link.id))
 
-    def _need_invite(self, link: Link, address: str) -> None:
-        """A passkey or a password opens an account only with the server owner's invitation."""
-        if link.mode != "signin" or not link.invite:
+    def _may_join(self, link: Link, address: str) -> None:
+        """A passkey or a password opens an account only with the server owner's invitation, or beside a proven address."""
+        if link.mode != "signin" or not (link.invite or link.joins):
             raise self.fail(400, "Open the account with your mail address first. You can add this later.")
         self._new_here(link)
-        self._room(address, invited=True)
+        self._room(address, invited=bool(link.invite))
 
     def _passkey_new_finish(self, link: Link, data, headers, address) -> dict[str, Any]:
         keys = self._need_passkeys()
@@ -705,6 +731,8 @@ class Links:
             if link.mode == "add":
                 link.done = Proof("passkey", passkey=made)
                 return self._way_back(link)
+            if link.lost is not None:
+                return self.second.renewed(link, made)
             return self._settle(link, Proof("passkey", passkey=made))
 
     # Password and authenticator
@@ -720,7 +748,7 @@ class Links:
     def _totp(self, link: Link, data, headers, address) -> dict[str, Any]:
         from alice import qr
 
-        if link.mode != "add" and not link.invite:
+        if link.mode != "add" and not (link.invite or link.joins):
             raise self.fail(400, "Open the account with your mail address first. You can add this later.")
         secret = passwords.new_totp_secret()
         with self._lock:
@@ -735,7 +763,7 @@ class Links:
         from alice.account.api import _text
 
         if link.mode != "add":
-            self._need_invite(link, address)
+            self._may_join(link, address)
         if not link.totp:
             raise self.fail(400, "Set up the authenticator first.")
         if not self.store.attempt("signup-password", address, 20, 3600):

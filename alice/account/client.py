@@ -503,6 +503,10 @@ class AccountClient:
     def remove_way(self, kind: str, way_id: str = "") -> dict[str, Any]:
         return self._request("POST", "/v1/account/ways/remove", {"kind": kind, "id": way_id})["ways"]
 
+    def web_access(self, on: bool) -> None:
+        """Let browsers sign in to this account, or not (which signs them out)."""
+        self._request("POST", "/v1/account/web", {"on": on})
+
     def delete_account(self) -> None:
         """Delete the account with everything it keeps on the server, for good."""
         self._request("POST", "/v1/account/delete", {"sure": True})
