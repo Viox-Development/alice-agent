@@ -45,12 +45,18 @@ def tokens(text: str) -> list[str]:
 
 
 # ------------------------------------------------------------------ the request
-_TR_VERB = re.compile(r"^(tikla\w*|bas(ar|sana|in|iver|abilir)?|sec(er|sana|in|ebilir)?|ac(ar|sana|in|iver|abilir)?|"
-                      r"oynat\w*|baslat\w*)$")
+# Only the forms that ask for it. Any ending used to do, and "Kaydet'e tıklama" (don't), "tıkladın mı" (did you) and
+# "tıklayamıyorum" (I can't) were clicked too.
+_TIKLA = r"tikla(r|sana|sene|yin|yiniz|yiver|yabilir)?"
+_OYNAT = r"(oynat|baslat)(ir|sana|sene|in|iniz|iver|abilir)?"
+_TR_VERB = re.compile(rf"^({_TIKLA}|bas(ar|sana|in|iver|abilir)?|sec(er|sana|in|ebilir)?|ac(ar|sana|in|iver|abilir)?|{_OYNAT})$")
+# English says it with other words: "don't click it", "should I click this", "what happens if I click this".
+_NOT_ASKED = re.compile(r"\b(do not|don['’]?t|never|without|should (i|we)|shall (i|we)|(did|do|have|had) you|if (i|we|you)|when (i|we|you)|"
+                        r"(can|could|may|must) (i|we)|why|sakin)\b")
 _EN_VERB = re.compile(r"^(click|clicking|tap|press|push|hit|select|choose|pick|open|play|start)$")
 _OPENS = re.compile(r"^(ac(ar|sana|in|iver|abilir)?|open)$")
-_PLAYS = re.compile(r"^(oynat\w*|baslat\w*|play|start)$")
-_CLICKS = re.compile(r"^(tikla\w*|bas(ar|sana|in|iver|abilir)?|click|clicking|tap|press|push|hit)$")
+_PLAYS = re.compile(rf"^({_OYNAT}|play|start)$")
+_CLICKS = re.compile(rf"^({_TIKLA}|bas(ar|sana|in|iver|abilir)?|click|clicking|tap|press|push|hit)$")
 _ANY_ONE = {"a", "an", "bir", "bi", "any", "some", "herhangi"}
 # Another kind of action, a second job or a key press: not one plain click, the screen agent plans it.
 _NOT_A_CLICK = re.compile(
@@ -151,6 +157,8 @@ def parse(goal: str) -> Spec | None:
     for part in quoted:
         bare = bare.replace(part, " ")
     plain = _BUTTON_NAME.sub("", norm(bare))
+    if _NOT_ASKED.search(norm(bare)):
+        return None
     if _NOT_A_CLICK.search(plain) or (_KEY_PRESS.search(plain) and not quoted):
         return None
     place = tuple(norm(w) for w, s in re.findall(r"([^\W_]+)['’`]([a-zçğıöşü]+)\b", bare)

@@ -908,8 +908,6 @@ def _element_state(el: Any, item: dict[str, Any], with_value: bool = False) -> t
 
 def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> str:
     from alice.modes.policy import guard
-    from alice.reflex.verify import ActionOutcome, unverified, verify_change, verify_text
-    from alice.tools.computer import as_number
 
     guard(ctx, "ui_act", action)  # Guide mode: no UI Automation input (#1366)
     from alice.modes.dry_run import intercept
@@ -917,6 +915,17 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
     previewed = intercept(ctx, "ui_act", action, target=f"element {element_id}", text=str(text or ""))
     if previewed is not None:  # Dry run: recorded, no UI Automation call (#1374)
         return previewed
+    from alice.modes import drive
+
+    # Its fallbacks are the real mouse and keyboard, so it is a Drive step like any other: not with Drive off, not
+    # after the user has taken the mouse, not after Stop. (Another mode passes through.)
+    with drive.driving(ctx):
+        return _ui_act(ctx, element_id, action, text)
+
+
+def _ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> str:
+    from alice.reflex.verify import ActionOutcome, unverified, verify_change, verify_text
+    from alice.tools.computer import as_number
 
     element_id = as_number(element_id, "element_id", int)
     text = None if text is None else str(text)
@@ -1125,6 +1134,11 @@ class UIElements(Tool):
         "element_id": {"type": "integer", "description": "ID of the element to act on (when action is given)."},
         "text": {"type": "string", "description": "Text for set_text or type."},
     })
+
+    def risk_for(self, args: dict[str, Any]) -> str:
+        # With an action it is ui_act: as a "read" it was let through where input asks first, and a live session that lost
+        # its connection could send it again.
+        return COMPUTER if args.get("action") else self.risk
 
     @traced_tool("desktop")
     def run(self, ctx: ToolContext, title: str | None = None, limit: int = 150,
