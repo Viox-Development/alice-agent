@@ -89,7 +89,7 @@ Before a step that can't be undone, `alice/safety/` shows the confirmation pill.
 
 ### Her own mouse and keyboard
 
-On Windows `drive.driving(ctx)` picks a hand of ALICE's own (`alice/modes/own/`, `[drive] own_pointer`), and
+On Windows `drive.driving(ctx)` picks a hand of ALICE's own (`alice/modes/own/`, `[drive] own_pointer`, off by default), and
 `alice/tools/computer.py` sends through it. Windows has one pointer and one keyboard focus for a desktop, and `SendInput`
 drives those, so the hand gives each input to the window it is meant for:
 

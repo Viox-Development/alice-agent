@@ -38,24 +38,25 @@ The colored label in the bar is the mode.
 
 | Mode | What she does |
 |---|---|
-| **Drive** | clicks, types and draws; on Windows with a mouse and a keyboard of her own |
+| **Drive** | clicks, types and draws with your mouse and keyboard; on Windows she can have her own |
 | **Guide** | only shows you where to click, never clicks herself |
 | **Preview mode** | lists the steps first; nothing happens until you press **Run live** |
 | **Background** | works in a program without taking your mouse or your window; turn it on first with **Background actions** in the settings |
 
 With **Ask before each step** in the mode menu, Drive and Background wait for your **Allow** before every click and key.
 
-### Your mouse stays yours
+### A mouse of her own (being tried out)
 
-On Windows ALICE has her own mouse and keyboard. Go on working in another window while she clicks and types in hers. For
+On Windows ALICE can have her own mouse and keyboard: turn on **A mouse and keyboard of her own** in Settings → ALICE →
+Computer control. Then you can go on working in another window while she clicks and types in hers. For
 some steps she needs yours for a moment: dragging a file or a card, many games, the Windows key. She gives the mouse and
 your window back right after. In Background she never takes them, and tells you which step she couldn't do.
 
-To use your mouse for everything, turn off **A mouse and keyboard of her own** in Settings → ALICE → Computer control.
+It is off to begin with: some right-click menus and copying by dragging don't work with it yet.
 
 ### Take over
 
-Click or press a key in the window ALICE works in and she lets go. While she uses your mouse, moving it is enough. When you have been still for 2.5 seconds, she looks at the
+Move the mouse or press a key and ALICE lets go. While she uses her own, only a click or a key in the window she works in counts. When you have been still for 2.5 seconds, she looks at the
 screen again and continues. Whether she continues or stops, and after how long, is up to you: **When you take over** and
 **Go on after** in the settings.
 

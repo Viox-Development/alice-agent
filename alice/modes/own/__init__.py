@@ -51,14 +51,18 @@ def wanted(config: Any) -> bool:
         return False
     data = getattr(config, "data", None)
     sec = data.get("drive") if isinstance(data, dict) else None
-    value = sec.get("own_pointer", True) if isinstance(sec, dict) else True
+    value = sec.get("own_pointer", False) if isinstance(sec, dict) else False
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 def hand_for(ctx: Any) -> Any:
     """The chat's own hand where it has one now: Windows, the setting on, Drive or Background mode. Else None."""
+    global _last
     config, state = getattr(ctx, "config", None), getattr(ctx, "state", None)
-    if _real_only.get() or not isinstance(state, dict) or not wanted(config):
+    if not wanted(config):
+        _last = None  # turned off meanwhile: where her pointer was says nothing any more
+        return None
+    if _real_only.get() or not isinstance(state, dict):
         return None
     from alice.modes.policy import current_mode
 

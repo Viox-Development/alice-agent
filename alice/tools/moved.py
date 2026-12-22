@@ -160,6 +160,23 @@ class _Pair:
             return False
         return not any(score <= SAME and max(map(abs, to)) > NEAR for down in (True, False) for score, to in self._found(box, False, down))
 
+    def has_twin(self, box: Box) -> bool:
+        """Does something else in the older picture look like this? What it goes on as without a break is the thing itself: each part
+        of a long empty field looks like the part beside it."""
+        for down in (True, False):
+            found = self._found(box, False, down)
+            here = next((i for i, (_score, to) in enumerate(found) if not any(to)), None)
+            if here is None:
+                continue
+            first = last = here
+            while first > 0 and found[first - 1][0] <= SAME:
+                first -= 1
+            while last + 1 < len(found) and found[last + 1][0] <= SAME:
+                last += 1
+            if any(score <= SAME for score, _to in [*found[:first], *found[last + 1:]]):
+                return True
+        return False
+
     def gone_to(self, box: Box) -> Shift | None:
         w, h = box[2] - box[0], box[3] - box[1]
         best: list[tuple[float, Shift]] = []
@@ -247,4 +264,6 @@ def shift(was: Any, now: View, x: int, y: int, k: float, skip: Iterable[Box] = (
     if sure and len(votes) == 1:
         if pair.closely(itself, votes[0]) <= SAME or _strength(mine) < PLAIN:
             return votes[0]
-    return LOST if (lost or votes) and _strength(mine) >= PLAIN and not pair.only_one(itself) else None
+    # An empty field has only its own edges round the point, and the upper one looks like the lower one: nothing there is one of many
+    middle = mine.crop((w // 4, h // 4, w - w // 4, h - h // 4))
+    return LOST if (lost or votes) and _strength(middle) >= PLAIN and not _only_lines(mine) and pair.has_twin(itself) else None

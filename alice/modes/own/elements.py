@@ -15,11 +15,14 @@ _written: dict[str, Any] = {"at": None, "text": None}  # what ALICE has put into
 def _chain(x: int, y: int, up: int = UP) -> list[Any]:
     import ctypes.wintypes as wintypes
 
+    from alice import uia
+
+    uia.ready()
     from pywinauto.uia_defines import IUIA
 
-    uia = IUIA()
-    el, out = uia.iuia.ElementFromPoint(wintypes.POINT(int(x), int(y))), []
-    walker = uia.iuia.ControlViewWalker
+    iuia = IUIA().iuia
+    el, out = iuia.ElementFromPoint(wintypes.POINT(int(x), int(y))), []
+    walker = iuia.ControlViewWalker
     while el and len(out) < up:
         out.append(el)
         el = walker.GetParentElement(el)
@@ -27,6 +30,9 @@ def _chain(x: int, y: int, up: int = UP) -> list[Any]:
 
 
 def _pattern(el: Any, name: str) -> Any:
+    from alice import uia
+
+    uia.ready()
     from pywinauto.uia_defines import NoPatternInterfaceError, get_elem_interface
 
     try:
@@ -114,15 +120,17 @@ def field(root: int, at: tuple[int, int] | None) -> tuple[str, str]:
     if not root:
         return "", ""
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto.uia_defines import IUIA
 
-        uia = IUIA()
+        iuia = IUIA().iuia
         if at is not None:
             for el in _chain(*at, up=3):
                 if el.CurrentIsPassword:
                     return str(el.CurrentName or "")[:120], "password"
-        window, focused, hides = uia.iuia.ElementFromHandle(root), uia.iuia.CreatePropertyCondition(30008, True), \
-            uia.iuia.CreatePropertyCondition(30019, True)
+        window, focused, hides = iuia.ElementFromHandle(root), iuia.CreatePropertyCondition(30008, True), iuia.CreatePropertyCondition(30019, True)
         el = window.FindFirst(4, focused)  # 4: everything in it
         if el and el.CurrentControlType in FIELDS:
             return str(el.CurrentName or "")[:120], "password" if el.CurrentIsPassword else ""

@@ -60,7 +60,7 @@ Works through a goal on the screen step by step, on things that have names. Simp
 
 ### Computer control
 
-Mouse, keyboard, clipboard and windows. Works at the points it sees, many steps in one call, and draws whole pictures in any program with a canvas. On Windows she has a mouse and a keyboard of her own, so yours stay free.
+Mouse, keyboard, clipboard and windows. Works at the points it sees, many steps in one call, and draws whole pictures in any program with a canvas. On Windows she can have a mouse and a keyboard of her own (being tried out, off by default).
 
 | | |
 |---|---|

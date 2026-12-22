@@ -18,6 +18,12 @@ from alice.tools.base import ToolError
 USER, CHROME, PAINT, WPF, DIALOG = 1, 100, 200, 300, 400
 
 
+@pytest.fixture(autouse=True)
+def no_hand_from_before(monkeypatch):
+    """The hand that was used last is remembered for the whole process: another test must not find this one's."""
+    monkeypatch.setattr(own, "_last", None)
+
+
 class FakeWindows:
     """The user is in window USER at the left; ALICE's targets are at the right."""
 
@@ -375,7 +381,7 @@ def test_the_modes_let_her_own_hand_through_only_where_she_has_one(monkeypatch):
         policy.guard(NS(), "hands", "hands")
 
 
-@pytest.mark.parametrize("value, yes", [(True, True), (None, True), (False, False), ("false", False)])
+@pytest.mark.parametrize("value, yes", [(True, True), (None, False), (False, False), ("false", False)])
 def test_the_setting(monkeypatch, value, yes):
     monkeypatch.setattr(own.sys, "platform", "win32")
     assert own.wanted(NS(data={"drive": {} if value is None else {"own_pointer": value}})) is yes
@@ -487,7 +493,7 @@ def test_which_calls_are_for_the_real_mouse_as_a_whole(monkeypatch, step, own_mo
 
 
 def test_a_call_for_the_real_mouse_is_refused_in_background_mode(monkeypatch):
-    ctx = NS(state={own.STATE_KEY: object()}, config=NS(data={}))
+    ctx = NS(state={own.STATE_KEY: object()}, config=NS(data={"drive": {"own_pointer": True}}))
     monkeypatch.setattr(own.sys, "platform", "win32")
     monkeypatch.setattr(policy, "current_mode", lambda c: "background")
     with pytest.raises(policy.ModeRefusalError), own.real_only(ctx, "it has to be the real one"):
@@ -497,3 +503,10 @@ def test_a_call_for_the_real_mouse_is_refused_in_background_mode(monkeypatch):
     with own.real_only(ctx, "it has to be the real one"):
         assert own.hand_for(ctx) is None
     assert own.hand_for(ctx) is not None
+
+
+def test_turned_off_her_pointer_is_forgotten(monkeypatch):
+    monkeypatch.setattr(own.sys, "platform", "win32")
+    monkeypatch.setattr(own, "_last", NS(at=(5, 5), users_window=lambda: (0, 0, 9, 9)))
+    assert own.place() == (5, 5)
+    assert own.hand_for(NS(state={}, config=NS(data={}))) is None and own.place() is None and own.users_window() is None

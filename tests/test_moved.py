@@ -60,6 +60,27 @@ def row(i):
     return 920, TOP + STEP * i + STEP // 2
 
 
+def beside_a_video(turn, focus=False, lit=None):
+    """An empty field, whose only neighbour is a picture that is another one each time."""
+    import random
+
+    chance = random.Random(turn)
+    img = Image.new("L", (1000, 500), 246)
+    d = ImageDraw.Draw(img)
+    for _ in range(400):
+        x, y = chance.randrange(40, 330), chance.randrange(80, 230)
+        d.rectangle((x, y, x + 30, y + 30), fill=chance.randrange(255))
+    for i, name in enumerate(("Arttır", "Azalt")):
+        d.rectangle((500, 80 + 60 * i, 640, 116 + 60 * i), fill=229 if i == lit else 239, outline=118)
+        d.text((548, 89 + 60 * i), name, fill=0, font=FONT)
+    if focus:
+        d.rounded_rectangle((499, 219, 767, 257), 3, fill=255, outline=16, width=2)
+        d.line((504, 230, 504, 246), fill=0)
+    else:
+        d.rectangle((500, 220, 766, 256), fill=255, outline=118)
+    return img
+
+
 # ------------------------------------------------------------------ what stands beside it
 @pytest.mark.parametrize("k", [1, 0.8, 0.667, 0.5])
 def test_a_row_is_found_where_it_has_gone(k):
@@ -67,6 +88,14 @@ def test_a_row_is_found_where_it_has_gone(k):
     for now, down in ((rows([NAMES[8], *NAMES[:6]]), STEP), (rows([*NAMES[7:9], *NAMES[:6]]), 2 * STEP), (rows(NAMES[1:6]), -STEP), (rows(NAMES[:6], TOP + 17), 17)):
         across, found = shift(was, now, *row(2), k)
         assert across == 0 and abs(found - down) <= 2
+
+
+@pytest.mark.parametrize("k", [1, 0.9, 0.8, 0.75, 0.667, 0.5, 0.42])
+def test_an_empty_field_beside_a_video_is_not_one_of_many(k):
+    """Its edges look like each other, and each part of it like the part next to it. Seen on Windows: the click was not sent."""
+    for x, y in ((630, 236), (530, 238), (740, 232), (630, 245), (570, 98), (200, 170)):
+        for focus in (False, True):
+            assert shift(beside_a_video(1, focus), beside_a_video(2, False, 1), x, y, k) is None, (x, y, focus)
 
 
 @pytest.mark.parametrize("k", [1, 0.667, 0.42])
