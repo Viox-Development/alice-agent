@@ -1,45 +1,55 @@
-# ALICE guide
+# ALICE Lumière guide
 
-The detailed guide, in English. Each page was written from a section of the Turkish guide
-([docs/README.tr.md](../README.tr.md)) and checked against the code; where the Turkish text was out of date, the page
-describes the current behavior and the Turkish section has a note. The short overview is the
-[README](../../README.md).
+English · [Türkçe](tr/README.md)
 
-Every feature in one list, with where it lives in the code, its settings and commands: [FEATURES.md](../FEATURES.md).
-Every `config.toml` setting with its default: [reference/config.md](../reference/config.md). How the docs are kept in
-step with the code: [CONTRIBUTING.md](../../CONTRIBUTING.md#documentation).
+One page per topic. If you are new, read the first three and look up the rest when you need it.
 
-**Getting started**
-- Install: the [README](../../README.md#install-windows) (Windows installer, Linux, macOS)
-- [API keys and providers](keys.md)
-- [Choosing models](models.md)
-- [Architecture: the agent, reflex and the router](architecture.md)
-- [Automatic updates](updates.md)
+## Start here
 
-**Using ALICE**
-- [Desktop app](desktop-app.md)
-- [Terminal](terminal.md)
-- [Claude Code-style features](features.md): plan mode, hooks, permission rules, skills, subagents, MCP, eval, GitHub
-- [Projects: autonomous agent teams](projects.md) and the [review council](council.md)
-- [Permission modes and safety](permissions.md)
-- [Quick bar](quick-bar.md)
-- [Configuration, image support, limitations and development](config.md)
+1. [Install](install.md): Windows, Linux, macOS, and what each optional feature adds
+2. [Connect a model](keys.md): subscriptions, API keys, your own server
+3. [The app](desktop-app.md): chats, tasks, the side panels, Settings
 
-**Always on**
-- [Background core](core.md): data, modes, rules, scheduled jobs, KAIROS
-- [Memory and projects](memory.md): the memory vault, the Memory page, projects
-- [Welcome back, Gmail and protection](assistant.md): `alice doctor`, sandbox, prompt injection protection
-- [Voice](voice.md): choosing a voice, talking, live backends, voiceprint
+## Use ALICE
 
-**Connecting things**
-- [Connections](connections.md) (writing your own: [docs/CONNECT.md](../CONNECT.md))
-- [Feeds](feeds.md): ALICE speaking up when a connection has news
-- [App recipes](apps.md): which way (API, web, desktop app) to do which job
-- [Plugins](plugins.md) (writing your own: [docs/PLUGINS.md](../PLUGINS.md))
-- [Smartwatch and phone](phone.md): the Android app, phone interface, calls, watch
-- [Home: computer, Wi-Fi, TV and phone](home.md)
-- [DCS and War Thunder](sims.md): flight callouts, checklists, kneeboard, DCS voice commands
-- [Small extras](extras.md): notes, morning brief, weekly report, music and volume
-- [Anticipation](anticipation.md): getting ready before a game and for the morning, Do Not Disturb in a match
-- [On-screen HUD](hud.md): arrows, cards and frames over games, the desktop and the browser
-- [Timeline memory](timeline.md): the text you saw on screen, encrypted and searchable
+- [ALICE Live](live.md): the bar that works on your screen
+- [Voice](voice.md): "Hey Alice", hold to talk, choosing a voice
+- [Quick bar](quick-bar.md): ask something without leaving your program
+- [Terminal](terminal.md): `alice` in a shell, one-shot runs, scripts
+- [Coding](coding.md): plan mode, reviews, git and GitHub
+- [Projects](projects.md): a team of agents on one big job, and the [review council](council.md)
+- [Permissions and safety](permissions.md): what ALICE may do, and how to stop her
+
+## Let her work in the background
+
+- [Background core](core.md): rules, scheduled tasks, modes, the welcome, KAIROS, the night review
+- [Memory](memory.md): what she remembers and where it is
+- [Notes, morning brief, weekly report](extras.md)
+- [Anticipation](anticipation.md): getting things ready before you ask
+
+## Connect things
+
+- [Connections](connections.md): Google, Spotify, Steam, Discord, YouTube
+- [Feeds](feeds.md): be told when something new happens in a service
+- [Apps](apps.md): WhatsApp, Instagram, Spotify and others through their own window
+- [Phone](phone.md): the Android app, calls, the smartwatch
+- [Home](home.md): the computer's power and screen, Wi-Fi, TVs
+- [DCS and War Thunder](sims.md)
+- [Plugins](plugins.md): more tools
+
+## Make it yours
+
+- [Settings and files](config.md)
+- [Choose models](models.md)
+- [Customize](customize.md): instructions, commands, skills, subagents, hooks, MCP servers
+- [The on-screen layer](hud.md) and the [screen text timeline](timeline.md)
+- [Updates](updates.md)
+
+## When something is wrong
+
+- [Troubleshooting](troubleshooting.md)
+- [What works on which system](platforms.md)
+- [How ALICE works](architecture.md), if you want to know why
+
+Every setting is listed in [the settings reference](../reference/config.md) and every feature in
+[the feature list](../FEATURES.md).

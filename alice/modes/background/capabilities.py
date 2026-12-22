@@ -1,7 +1,7 @@
 """What Background mode can do on each OS (issue #1371): one table for the docs and for the running app.
 
 `MATRIX` is the machine-readable form, `probe()` the row for this machine with the session checked (Wayland turns
-everything off), and `markdown()` the table in docs/guide/background-mode.md (a test keeps the two the same).
+everything off), and `markdown()` the table in docs/dev/computer-use.md (a test keeps the two the same).
 """
 
 from __future__ import annotations

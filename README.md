@@ -1,451 +1,90 @@
-# ALICE
+# ALICE Lumière
 
 [![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Viox-Development/alice-agent/coverage-badge/coverage.json)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml?query=branch%3Amain) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-**Artificial Logic and Intelligence Computation Engine.** An AI agent that lives on your computer, in the spirit of
-Claude Code and Codex, but not tied to one paid model. It chains free API tiers (and your own keys or subscriptions)
-with automatic failover, talks to you by voice, uses your mouse, keyboard and browser, remembers what matters, and
-can run whole projects with a team of autonomous agents.
+**An AI agent that works on your computer: she listens, clicks, types, writes code and remembers.**
 
-https://github.com/user-attachments/assets/4b67b5c5-4148-49cb-9195-05c788c51b02
+![ALICE draws a cat in Microsoft Paint](docs/media/alice-paint-cat.gif)
 
-*ALICE fixes a bug and runs the tests, then keeps going on another model when the first one hits its rate limit.*
+*Real time, in Windows' own Paint. The drawing was planned by a model beforehand; no live model in this clip.*
 
-> ALICE started as a Turkish-speaking assistant. The prompts are in English, and the interface and spoken replies
-> come in English or Turkish (Settings → General → Language, or `[ui] language`). The full guide is in
-> [docs/guide/](docs/guide/README.md); the Turkish guide is [docs/README.tr.md](docs/README.tr.md). Every feature,
-> with its code, settings and page, is listed in [docs/FEATURES.md](docs/FEATURES.md).
+[**Download for Windows**](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE-Setup.exe) ·
+[Linux and macOS](#start) · [Guide](docs/guide/README.md) · [Türkçe](docs/README.tr.md)
 
-## What it can do
+ALICE Lumière is the app, and ALICE is who you talk to in it: **Artificial Logic and Intelligence Computation Engine**.
+You tell her what you want, by typing or by voice, and she does it with your files, your programs, your browser and your
+mouse. She works with a subscription you already have (Claude, ChatGPT, Google Antigravity), with free API keys, or with
+a model on your own computer. When one model is out of quota, the next one takes over.
 
-ALICE ships with about 100 tools. The main groups:
+## What you can use her for
 
-**Coding agent**
-- Read, write, and edit files, multi-file edits and patches, `grep`/`glob`, code intelligence, notebooks, and test runs.
-- Shell commands with background processes you can watch, wait on, and stop.
-- Git and GitHub: commits, branches, pull requests, CI status, and review comments. Watched pull requests are fixed
-  automatically when CI turns red or a trusted review comment arrives.
-- Plan mode, todo lists, sub-agents, custom agent definitions, skills, hooks, and MCP servers, in the style of
-  Claude Code ([docs/guide/features.md](docs/guide/features.md)).
+- **Get things done on your computer.** "Find the PDF I downloaded yesterday and send me a summary." ALICE opens
+  programs, clicks, types, uses the browser and works with your files. [ALICE Live](docs/guide/live.md) is a small bar
+  for this that stays on top of every window.
+- **Talk.** Say "Hey Alice" or hold a key. You can interrupt her, and "stop" stops her. [Voice](docs/guide/voice.md)
+- **Write and fix code.** Edits, commands, tests, git and pull requests, with a plan mode and a review council. Big
+  jobs run as a [project](docs/guide/projects.md) with several agents. [Coding](docs/guide/coding.md)
+- **Leave things running.** "Tell me if the GPU stays above 80°C", "every Sunday night back up D:\Unity". The
+  [background core](docs/guide/core.md) watches and works while you do something else.
+- **Pick up where you left off.** Her [memory](docs/guide/memory.md) is a folder of plain Markdown notes on your
+  computer that you can read, edit and delete.
+- **Use her from your phone.** The [Android app](docs/guide/phone.md) shows the same chats and tasks, asks for your
+  approval, and can call you.
+- **Fly with a wingman.** Spoken warnings, checklists and debriefs for [DCS and War Thunder](docs/guide/sims.md).
 
-**Projects with agent teams**
-- Big jobs run as projects: a manager plans the work, parallel agents build it in their own git worktrees, a review
-  council (critic, advocate, checker, experts) votes on plans and results, and the project ends in a pull request.
-- A preview tab serves and screenshots web projects so the council can check them like a user would.
-- Details: [docs/guide/projects.md](docs/guide/projects.md), [docs/guide/council.md](docs/guide/council.md).
+She also connects to Gmail, Google Calendar and Drive, GitHub, Spotify, Steam, Discord and
+[more](docs/guide/connections.md), and you can add your own services and tools.
 
-**Using your computer**
-- Screenshots, mouse, and keyboard, plus Windows UI Automation to click controls by ID instead of guessing pixels.
-- A real browser with a persistent profile, and a browser extension for working in your own Chrome.
-- **Reflex mode:** small UI goals ("open Settings, go to Privacy, tick this box") are handed to a fast decision model
-  that acts in a few hundred milliseconds per step and gives control back to the main model when unsure.
-- Windows, processes, clipboard, Wi-Fi, media, smart TVs, and Android phones over ADB
-  ([docs/guide/home.md](docs/guide/home.md)).
+## Start
 
-**Voice**
-- Wake word ("Hey Alice"), speaker recognition (it ignores other voices), and live conversation over Gemini Live or
-  ChatGPT realtime, with a classic speech-to-text → model → text-to-speech fallback.
-- Barge-in, and "stop" or "I wasn't talking to you" silences it immediately.
-- Local Whisper and local text-to-speech options, so not every sentence goes to the cloud.
-- Details: [docs/guide/voice.md](docs/guide/voice.md).
+**Windows.** Download
+[`ALICE-Setup.exe`](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE-Setup.exe) and run it.
+It needs no admin rights.
 
-**Always on: the background core**
-- Watches CPU, GPU, RAM, disks, and running apps, and warns about overheating, full disks, or memory leaks.
-- Rules in plain language ("tell me if the GPU stays above 80°C for 5 minutes") and scheduled tasks
-  ("every Sunday night back up D:\Unity").
-- Modes (focus, gaming, quiet hours), feeds that watch Discord, YouTube and other services, a daily brief, and a
-  daily self health report.
-- **KAIROS:** a background agent that wakes itself up when it decides to, checks the situation, and acts.
-- **Night cycle:** ALICE reads its own logs at night and fixes repeated mistakes, noisy announcements, and false
-  wake-ups.
-- Details: [docs/guide/core.md](docs/guide/core.md).
-
-**Memory and awareness**
-- A memory vault of plain Markdown notes on your computer (`~/.alice/kasa`, run by the bundled beyin engine) that
-  ALICE reads and writes as it works, a Memory page to browse, search and edit it like Obsidian, and a nightly tidy-up
-  you can undo ([docs/guide/memory.md](docs/guide/memory.md)).
-- **Time machine** (off by default): text seen on screen goes into a local, encrypted, searchable timeline
-  ("find the link someone shared on Discord last week").
-- An on-screen HUD that draws arrows, cards, and highlights over games, the desktop, and the browser.
-
-**Phone and remote access**
-- Android app to talk to ALICE, follow tasks, get notifications, answer permission prompts, and call ALICE (or be
-  called). It shows the same Settings pages as the desktop.
-- Smartwatch data (heart rate, steps) and remote access from outside your home network through a relay.
-- An optional ALICE server keeps your account and cloud chats, so the phone works while every PC is off
-  ([docs/SERVER.md](docs/SERVER.md)).
-- Details: [docs/guide/phone.md](docs/guide/phone.md).
-
-**Connections**
-- Gmail, Google Calendar, Google Drive/Docs/Sheets, GitHub, Spotify, Steam, Discord, YouTube, Blender, and any
-  HTTP API you describe in TOML; most are set up on Settings → Connections → Services
-  ([docs/guide/connections.md](docs/guide/connections.md)).
-- Plugins that add their own tools.
-
-**Flight sims**
-- Live threat and missile callouts, checklists, kneeboard, debriefs, and coaching from your death patterns for
-  War Thunder and DCS, plus voice commands for DCS wingmen ([docs/guide/sims.md](docs/guide/sims.md)).
-
-**Self-updating**
-- Installs new releases on its own, with a smoke test and automatic rollback if the new version fails to start.
-
-Two interfaces share the same agent: a desktop app and a terminal REPL, both with streaming answers, diffs, a status
-bar, and multi-line input.
-
-## How it works
-
-```
-                 ┌──────────────────────── ALICE ────────────────────────┐
-  you ──► CLI ──►│ Agent (System 2)                                       │
-                 │   brain model ⇄ tools (files, shell, screen, UIA,      │
-                 │                 browser, web, system, sub-agents)      │
-                 │        │                                               │
-                 │        └─► reflex tool ──► ReflexLoop (System 1)       │
-                 │              observe → candidates → Decider → act      │
-                 │                                   │                    │
-                 │                    Jev ──(or)──► fast LLM (JSON)       │
-                 │                                                        │
-                 │ Router: a provider chain per role + automatic failover │
-                 └────────────────────────────────────────────────────────┘
-```
-
-**Two systems.** A large "brain" model plans, writes code, and makes decisions. Clicking through a settings page step
-by step with that model is slow and burns free-tier quota, so the brain delegates UI sub-goals to the `reflex` tool:
-the screen becomes a list of candidates with IDs (DOM in the browser, UI Automation on Windows), one fast decision call
-picks the next action, and low confidence or repeated actions hand control back to the brain.
-
-**No single provider.** The router keeps a chain of models for each role (`brain`, `fast`, `voice`, `vision`). A 429
-puts that model on cooldown and the request moves to the next one; an exhausted daily quota skips the model for an
-hour; a bad key skips the provider for the session. If one provider goes down, ALICE keeps working.
-
-| Provider | What is free | Role in ALICE |
-|---|---|---|
-| Google Gemini (AI Studio) | Flash and Flash-Lite, 1M context, vision | brain and vision |
-| OpenRouter | `:free` models with daily limits | brain fallback |
-| NVIDIA NIM | Developer program, large open models | brain fallback, coding |
-| Groq | Very fast, small token limits | fast role, reflex decisions |
-| Mistral, SambaNova, Z.ai, Cohere, Cerebras, Cloudflare Workers AI | Free tiers of varying size | fallbacks |
-| ChatGPT account | Sign in with your ChatGPT plan (free plans included) through the Codex login; no API key | only when you pick it |
-| Anthropic, Vercel AI Gateway | Paid or credit-based | only when you pick them |
-| Your own subscriptions (via CLIProxyAPI) | Claude Pro/Max, ChatGPT (Codex), Google Antigravity and others through a local proxy | **first in every chain** when signed in |
-| Any OpenAI-compatible server | LM Studio, vLLM, LiteLLM, your own | measured and added automatically |
-| Ollama (local) | Unlimited, offline | last resort in every chain |
-
-When you sign in with a subscription, its models come first, picked for the job: the strongest for the main brain,
-mid-size for voice, small ones for quick and background work. Top-tier models (Fable and the like) are only used when
-you pick them. Without a subscription, the brain chain uses the best measured free models from the providers you have
-keys for, then local Ollama. Free tiers change often; `alice models --write` scans the live catalogs and updates the chains.
-Why this order, and how the router and reflex work: [docs/guide/models.md](docs/guide/models.md),
-[docs/guide/architecture.md](docs/guide/architecture.md).
-
-## Install (Windows)
-
-The easy way: download `ALICE-Setup.exe` from the
-[latest release](https://github.com/Viox-Development/alice-agent/releases/latest)
-and run it. It needs no admin rights, sets up Python and ALICE in a few minutes, then opens ALICE on a short setup
-wizard:
-
-1. **Language**: English or Turkish.
-2. **Connect a model**: paste a free API key (Gemini recommended; the wizard links to the page and tests the key) or
-   sign in with ChatGPT.
-3. **Pick features**: voice (with offline speech recognition), computer control, browser automation, the background
-   core (with start at sign-in) and the phone app. Only what you pick is downloaded; each card shows its size.
-
-You can add features later in Settings → System → Core → Manage features (or reopen the Setup wizard there). The
-Android APK is attached to the same release, and Settings → Connections → Phone and devices links to it.
-
-From source:
-
-```powershell
-git clone https://github.com/Viox-Development/alice-agent
-cd alice-agent
-powershell -ExecutionPolicy Bypass -File install.ps1        # ALICE and the app; the wizard picks the rest
-powershell -ExecutionPolicy Bypass -File install.ps1 -All   # or every optional feature at once, no wizard
-```
-
-The script installs Python 3.11 and Git with winget if they are missing, creates `.venv`, installs ALICE and the app
-window, then runs `alice init` and `alice shortcut`. With `-All` it also installs the `computer`, `browser`, `core`,
-`voice`, `home` and `voice-local` extras and downloads Chromium only if neither Chrome nor Edge is installed.
-
-### Linux
-
-One line, no clone needed (needs Python 3.11+ and Git):
+**Linux and macOS.** You need Python 3.11 or newer and Git. Then:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Viox-Development/alice-agent/main/install.sh | bash
 ```
 
-It installs the latest release into `~/.local/share/alice`, puts the `alice` command in `~/.local/bin`, and adds ALICE
-to the application menu. Open it from the menu or with `alice app`; the same setup wizard as on Windows starts on first
-launch, and ALICE keeps itself updated with git. To install every optional feature without the wizard, end the line
-with `bash -s -- --all`. In a clone, run `bash install.sh` (or `bash install.sh --all`) instead.
+On the first start a short setup asks for the language, a model (sign in with a subscription or paste a free key) and
+the features you want. After that, write what you need in the box. The app and her voice speak English and Turkish.
 
-If Python's `venv` module is missing (Debian/Ubuntu), the script stops and prints the exact `apt` command. The app
-window uses Chrome, Chromium or Edge in app mode and falls back to your default browser.
+If something doesn't work, run `alice doctor`: it tests every part and says what to do. Other ways to install, and what
+each system can do: [Install](docs/guide/install.md) and [Platforms](docs/guide/platforms.md).
 
-Or download `ALICE-x86_64.AppImage` from the
-[latest release](https://github.com/Viox-Development/alice-agent/releases/latest), make it executable (file
-properties, or `chmod +x ALICE-x86_64.AppImage`) and open it. The first time it runs the same install in a terminal
-window (it needs Python 3.11+ and Git too), then opens ALICE; after that ALICE is in the application menu and the
-AppImage is no longer needed.
+## You stay in charge
 
-### macOS
+- ALICE asks before dangerous commands, and always before a message goes to another person. You can make her ask about
+  everything, or let her only read. [Permissions](docs/guide/permissions.md)
+- Press Esc twice and she stops, whatever she is doing. Move the mouse yourself and she lets go of it.
+- What she reads on a web page or in a mail is treated as text, not as instructions.
+- Your chats, memory and keys are files on your own computer. What you ask, and the screen while she works on it, goes to
+  the model service you chose.
 
-The test suite runs on macOS in CI; the desktop-control features are less complete than on Windows (see Platform
-support).
+## Find your way
 
-The easy way: download `ALICE-macOS.dmg` from the
-[latest release](https://github.com/Viox-Development/alice-agent/releases/latest), open it and drag ALICE to
-Applications. The app is not signed with an Apple Developer ID, so the first time **right-click (Control-click) ALICE
-and choose Open**, then Open again; on macOS 15 and later, try to open it once, then click **Open Anyway** in System
-Settings > Privacy & Security. On its first start ALICE opens Terminal and installs itself with the same script as the
-line below (it asks for Python 3.11+ and Apple's Command Line Tools if they are missing); after that it opens straight
-away.
-
-Or from the terminal: install Python 3.11+ and Git first (`brew install python git`, or the python.org installer), then run the
-same line as on Linux:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Viox-Development/alice-agent/main/install.sh | bash
-```
-
-It installs into `~/.local/share/alice` and puts `alice` in `~/.local/bin`; there is no app menu entry, so start it with
-`alice app`. Give your terminal (or the app that runs ALICE) these permissions in System Settings > Privacy & Security
-when macOS asks: **Accessibility** for mouse, keyboard and global shortcuts, **Screen Recording** for screenshots, and
-**Microphone** for voice. Commands run in the `sandbox-exec` sandbox.
-
-Manual install (any OS):
-
-```bash
-python -m venv .venv
-. .venv/bin/activate            # Windows: .\.venv\Scripts\activate
-pip install -e ".[all]"
-alice init
-```
-
-Optional extras (`pip install -e ".[extra1,extra2]"`):
-
-| Extra | Adds |
+| You want to | Go to |
 |---|---|
-| `computer` | screenshots, mouse and keyboard, clipboard, windows, UI Automation |
-| `browser` | Playwright browser control |
-| `app` | native desktop window (pywebview); without it the app opens in Edge or Chrome app mode |
-| `core` | tray icon for the background core |
-| `voice` | microphone, push-to-talk, voice activity detection, local Whisper (speech recognition and "Hey Alice"), Edge and local (sherpa-onnx) voices, live conversation |
-| `voice-local` | openWakeWord, only for a custom wake word model (`[voice] wake_model`) |
-| `home` | smart home and TV connections |
-| `timeline` | time machine encryption on Linux/macOS (OS keyring) |
-| `claude` | official Anthropic SDK |
-| `all` | `computer`, `browser`, `app`, `core`, `voice`, `home`, `claude`, `timeline` |
-| `dev` | pytest, pytest-xdist, ruff, pre-commit |
+| Learn to use ALICE | [The guide](docs/guide/README.md) · [Türkçe rehber](docs/guide/tr/README.md) |
+| Fix a problem | [Troubleshooting](docs/guide/troubleshooting.md) |
+| Connect a service or write a plugin | [Connections](docs/CONNECT.md) · [Plugins](docs/PLUGINS.md) |
+| Run your own ALICE server | [Server](docs/SERVER.md) |
+| Look up a setting or a feature | [Settings](docs/reference/config.md) · [Features](docs/FEATURES.md) |
+| Work on ALICE | [Contributing](CONTRIBUTING.md) · [How the code is built](docs/dev/architecture.md) |
 
-If a command needs a missing extra, ALICE tells you which one to install instead of printing a traceback.
+## Take part
 
-### API keys
-
-`alice init` creates `~/.alice/.env`. Fill in at least one key; the more you add, the more resilient the chain:
-
-| Variable | Where to get it |
-|---|---|
-| `GEMINI_API_KEY` | https://aistudio.google.com/apikey (most important) |
-| `GROQ_API_KEY` | https://console.groq.com/keys (quick tasks, reflex decisions, speech-to-text) |
-| `OPENROUTER_API_KEY` | https://openrouter.ai/keys |
-| `NVIDIA_API_KEY` | https://build.nvidia.com (the key starts with `nvapi-`) |
-| `MISTRAL_API_KEY`, `SAMBANOVA_API_KEY`, `ZAI_API_KEY`, `COHERE_API_KEY`, `CEREBRAS_API_KEY` | each provider's console |
-| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | https://dash.cloudflare.com/profile/api-tokens (Workers AI) |
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway (credit-based, used only when selected) |
-| `ANTHROPIC_API_KEY` | https://console.anthropic.com (paid, used only when selected) |
-| `ELEVENLABS_API_KEY` | optional, ALICE's ElevenLabs voice |
-| `GITHUB_TOKEN` | optional, for git and GitHub tools |
-
-`.env` also holds the keys for connections (Steam, YouTube, Discord, Spotify, Google) and the local subscription
-proxy (`CLIPROXY_API_KEY`, created for you).
-
-You can also paste keys in the app under **Settings → Connections → Model keys and accounts**; each key is tested,
-saved to `.env` and used immediately. Several keys per provider are supported and rotated automatically.
-
-**Your own server.** Any OpenAI-compatible server (LM Studio, vLLM, LiteLLM, llama.cpp, a hosted endpoint) can be
-added from the same page: a name, the address, a key (or none: a server without a key still gets its own row), the
-models, and optionally its context window. ALICE then detects what each model supports (thinking and its levels, the
-context window, tool calling, images) from the server's model list, a built-in model table and small probes. If it
-guesses wrong, **Detect again** asks once more and **Set by hand** stores your values in `config.toml`
-(`[models."<server>:<model>"]`). Details: [docs/guide/keys.md](docs/guide/keys.md).
-
-**Subscriptions (recommended).** Sign in with Claude Pro/Max, ChatGPT (Codex) or Google Antigravity in the setup
-wizard or in the Subscriptions section of **Settings → Connections → Model keys and accounts**. ALICE installs
-[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), a local proxy, for the sign-in and runs it while ALICE
-is open. Subscriptions have much higher limits than free tiers, so their models head every chain;
-free keys stay as the fallback. Background work (the core, standing tasks) skips a subscription once 80% of its quota
-is used, so the rest stays for you. Connecting an account is your choice; check the provider's terms. You can also
-skip it and use only API keys, or any provider you like.
-
-### First run
-
-```bash
-alice doctor          # test every provider, the decision engine, and missing packages
-alice doctor --json   # the same as one JSON object, for a bug report (no keys in it)
-alice app             # open the desktop app
-alice                 # or start the terminal REPL
-```
-
-## Using it
-
-```bash
-alice "find and fix the jump bug in PlayerController"
-alice -p "list the 5 processes using the most RAM"    # one-shot, prints and exits
-alice --mode plan --cwd ~/projects/game                # permission mode and working folder
-alice --resume                                         # continue the last session
-alice core install                                     # start the background core when you log in
-alice rules add "tell me if the GPU stays above 80°C for 5 minutes"
-alice tasks add "every Sunday night zip D:\Unity into E:\Backup"
-alice update --check                                   # is a new release available?
-```
-
-Other commands: `alice init`, `alice models`, `alice config`, `alice setup google`, `alice connect`, `alice voice`,
-`alice quick`, `alice phone`, `alice watch`, `alice feeds`, `alice notes`, `alice brief`, `alice report`, `alice log`,
-`alice hud`, `alice timeline`, `alice night`, `alice relay`, `alice server`, `alice plugins`, `alice reflex`,
-`alice vision`, `alice dcs`, `alice eval`, `alice shortcut`. Every command accepts `--help`. More in
-[docs/guide/terminal.md](docs/guide/terminal.md).
-
-Shell completion for the `alice` command:
-
-```bash
-eval "$(alice completion bash)"                          # bash: add it to ~/.bashrc
-source <(alice completion zsh)                           # zsh: add it to ~/.zshrc, after compinit
-alice completion powershell | Out-String | Invoke-Expression   # PowerShell: add it to $PROFILE
-```
-
-In the REPL: `/help`, `/plan`, `/mode plan|ask|auto|yolo` (or Shift+Tab), `/model`, `/think`, `/init`, `/review`,
-`/simplify`, `/kurul` (the review council), `/memory`, `/mcp`, `/tools`, `/usage`, `/context`, `/status`, `/diff`,
-`/sessions`, `/resume`, `/rewind`, `/compact`, `/export`, `/update`, `/exit`. Custom commands live in
-`~/.alice/commands/` or a project's `.alice/commands/`.
-
-The desktop app (`alice app`): the left rail (Everything, Tasks, Create, Memory, Channels, Sessions), Go to
-(Ctrl+K), Settings (Ctrl+,) with its four groups (ALICE, Automations, Connections, System), shortcuts, rewinding and
-the side panel are described in [docs/guide/desktop-app.md](docs/guide/desktop-app.md).
-
-| | |
-|---|---|
-| ![ALICE runs a failing test, reads the code, fixes it and runs the test again](docs/screenshots/en/chat-dark.png) | ![Go to (Ctrl+K): commands, chats and settings](docs/screenshots/en/palette.png) |
-| ![The start screen](docs/screenshots/en/start.png) | ![Settings](docs/screenshots/en/settings.png) |
-
-The pictures are taken from the real app with a scripted model and a small demo project
-([scripts/readme_shots.mjs](scripts/readme_shots.mjs)); the tools in them really ran.
-
-## Safety
-
-- **Permission modes:** `plan` only reads; `ask` confirms everything except reading; `auto` (default) allows edits,
-  commands, and input but still asks for dangerous patterns (`rm -r`, registry, shutdown, `git push --force`,
-  `curl | sh`, system folders); `yolo` asks nothing.
-- **Messages to other people** (Discord, WhatsApp, email, DMs) always need approval outside `yolo`, and everything
-  sent on your behalf is logged to `~/.alice/actions.jsonl` (`alice log`).
-- **Sandbox:** commands can run with a low-integrity token on Windows, bubblewrap on Linux, or sandbox-exec on macOS.
-  Secrets in `~/.alice` are hidden from it. Prompt injection protection and the sandbox are described in
-  [docs/guide/assistant.md](docs/guide/assistant.md).
-- **Git:** ALICE's own git calls ignore hooks, filters, and credential helpers planted in a repository's config, and
-  it refuses to commit or push files that look like keys or `.env` files.
-- **Emergency stop:** `Ctrl+C` stops the current task; moving the mouse to the top-left corner stops input control.
-- Details: [docs/guide/permissions.md](docs/guide/permissions.md).
-
-## Updates
-
-ALICE updates itself from GitHub. By default it follows **releases** (`vX.Y.Z` tags), not every commit on `main`,
-so a merged pull request only reaches users after a maintainer publishes a release. Each update runs a smoke test and
-rolls back automatically if the new version fails to start. Details: [docs/guide/updates.md](docs/guide/updates.md).
-
-```toml
-[update]
-mode = "auto"         # auto | notify | off
-channel = "stable"    # stable: releases only | main: every commit (for developers)
-require_green_ci = true
-```
-
-## Configuration
-
-Everything lives in `~/.alice/` (`config.toml`, `.env`, sessions, memory, projects); set `ALICE_HOME` to move it.
-`alice config get agent.permission_mode`, `alice config set core.interval 30` and `alice config list [section]`
-read and change `config.toml` from the command line (values whose key looks secret are shown as `***`).
-A project's `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) is read as project instructions; `~/.alice/instructions.md`
-holds your own instructions for every project, and `~/.alice/personality.md` ALICE's personality.
-Every setting with its default and comment is in [docs/reference/config.md](docs/reference/config.md).
-
-```toml
-[agent]
-permission_mode = "auto"
-
-[roles]
-# "auto": the best measured free models from providers you have keys for
-brain  = ["auto", "ollama:qwen3:8b"]
-voice  = ["auto", "ollama:qwen3:8b"]
-fast   = ["auto", "ollama:qwen3:8b"]
-vision = ["auto", "gemini:gemini-flash-lite-latest"]
-
-[thinking]
-default = "low"   # off | auto | on, or an effort: low | medium | high | xhigh | max ("on+high" sets both)
-
-[ui]
-language = "en"  # or "tr": the app's and the CLI's messages ([voice] language "auto" follows it)
-```
-
-More: [configuration](docs/guide/config.md), [connections](docs/CONNECT.md), [plugins](docs/PLUGINS.md),
-[tool style](docs/TOOL-STYLE.md), and the
-[full guide](docs/guide/README.md) ([Turkish](docs/README.tr.md)).
-
-## Platform support
-
-ALICE is developed on **Windows**, where every feature works, and is used daily on **Linux** too. The test suite
-runs on Windows, Linux and macOS in CI.
-
-| | Windows | Linux | macOS |
-|---|---|---|---|
-| Agent, coding tools, shell, browser, web, memory, projects, providers | ✅ | ✅ | ✅ |
-| Voice, phone app chat and notifications, system monitoring and rules | ✅ | ✅ | untested |
-| Command sandbox | low integrity | bubblewrap | sandbox-exec |
-| UI elements by ID (`ui_elements` / `ui_act`) | ✅ UI Automation | ✅ AT-SPI (needs PyGObject: `sudo apt install python3-gi gir1.2-atspi-2.0`) | ✅ Accessibility API |
-| Reflex screen OCR | ✅ | ✅ Tesseract | ✅ Tesseract |
-| On-screen HUD | ✅ | ✅ X11 with a compositing window manager; not on Wayland without XWayland | ✅ AppKit |
-| Global shortcuts / quick bar | ✅ | ✅ X11; on Wayland bind a desktop shortcut to `alice quick --open` | ✅ (needs the Accessibility permission) |
-| PC control (lock, sleep, brightness), Wi-Fi, foreground app modes, now playing | ✅ | ✅ ([docs/guide/home.md](docs/guide/home.md)) | ✅ |
-| Microphone-in-use detection, Steam integration | ✅ | ✅ | ✅ |
-| Time machine (encrypted screen history) | ✅ | ✅ OS keyring | ✅ OS keyring |
-| Installer and app menu shortcut | ✅ (`ALICE-Setup.exe`) | ✅ (`install.sh`, tested in CI; `ALICE-x86_64.AppImage`) | ✅ (`ALICE-macOS.dmg`, unsigned) |
-| Flight-sim integration (DCS, War Thunder) | ✅ | ❌ | ❌ |
-
-Bringing Linux and macOS closer to Windows was tracked in
-[#239](https://github.com/Viox-Development/alice-agent/issues/239); what is left has its own issue and is a good place
-to start contributing.
-
-## Known limitations
-
-- Games such as DCS and War Thunder are invisible to UI Automation; ALICE uses screenshots and key presses there.
-- Free models are weaker at tool calling than top paid models; long, complex tasks work best with Gemini Flash or a
-  model you choose.
-- The flight-sim integration is Windows-only, and a few desktop features have limits on Wayland and macOS (see
-  Platform support).
-- The memory vault's folder and note names are Turkish (beyin's own layout); the app shows them translated.
-
-## Ideas and feedback
-
-Have an idea, a wish, or something that annoyed you? [Share it in Ideas](https://github.com/Viox-Development/alice-agent/discussions/categories/ideas), even if it is rough. Upvote the ideas you want most: they shape what gets built next. Questions go to [Q&A](https://github.com/Viox-Development/alice-agent/discussions/categories/q-a), bugs to [issues](https://github.com/Viox-Development/alice-agent/issues/new/choose).
+Ideas go to [Discussions](https://github.com/Viox-Development/alice-agent/discussions/categories/ideas), questions to
+[Q&A](https://github.com/Viox-Development/alice-agent/discussions/categories/q-a) and bugs to
+[Issues](https://github.com/Viox-Development/alice-agent/issues/new/choose). If you want to write code, start with
+[Contributing](CONTRIBUTING.md). Report security problems [privately](SECURITY.md).
 
 If ALICE is useful to you, a ⭐ on GitHub helps other people find it.
 
-## Contributing
-
-Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md), look for
-[good first issues](https://github.com/Viox-Development/alice-agent/labels/good%20first%20issue),
-and report security problems privately as described in [SECURITY.md](SECURITY.md).
-
-```bash
-pip install -e ".[dev]"
-ruff check alice tests evals examples
-python -m pytest -q -n auto
-```
-
 ## License
 
-ALICE is licensed under the [GNU Affero General Public License v3.0](LICENSE). Contributions are accepted under
-the [Contributor License Agreement](CLA.md).
+[GNU AGPL v3.0](LICENSE). Contributions are accepted under the [Contributor License Agreement](CLA.md).
 
 ## Star History
 

@@ -1,41 +1,39 @@
-# Connections: teaching ALICE a site
+# Connect a service
 
-ALICE doesn't need code to use a service. You write a TOML file, and ALICE turns it into a tool with a schema: the
-model sees the actions and their parameters, credentials are added automatically, and responses are made
-readable.
+This page is for adding a web service that ALICE doesn't know yet. For the ones she does know, see
+[Connections](guide/connections.md).
 
-```powershell
-alice connect                      # connections and their status
-alice connect spotify              # OAuth: grant access in the browser
-alice connect steam --test library --arg steamid=7656119...
-alice connect mysite --new         # create a template: ~/.alice/connect/mysite.toml
-alice connect spotify --logout     # delete the stored token
+You describe the service in a TOML file, without code. ALICE makes a tool of it, adds the key to each request, and
+shows the model the answer in a readable form.
+
+```bash
+alice connect mysite --new                               # writes a template: ~/.alice/connect/mysite.toml
+alice connect mysite --test search --arg q=hello         # runs one action and prints what the model would see
+alice connect                                            # lists the services and what is missing
 ```
 
-In the app the same list is Settings → Connections → Services: each service shows whether it is ready, its key
-fields, a Connect / Sign out button for OAuth services, and at the bottom "Add a service", which writes an empty
-definition and opens it (the same as `--new`).
+**Settings → Connections → Services → Add a service** writes the same template.
 
-Built-in definitions live in `alice/connect/builtin/*.toml`; yours go in `~/.alice/connect/*.toml` (if a name
-exists in both, yours wins). In `config.toml`:
+Your files are in `~/.alice/connect/`. The [built-in ones](../alice/connect/builtin/) are good examples; a file of yours
+with the same name replaces one. In `config.toml`:
 
 ```toml
 [connect]
-disabled = ["discord"]    # turn off
-paths = ["D:/alice-baglantilar"]   # extra folder
+disabled = ["discord"]             # turn a service off
+paths = ["D:/my-connections"]      # one more folder
 ```
 
-The tools sit in the `connect` group: they are not added to every request, and open when a service's name comes up
-in a message or the model calls `load_tools(["connect"])`.
+The tools of a service go to the model only when its keywords come up in a message, or when the model asks for the
+`connect` group.
 
-## Definition file
+## The file
 
 ```toml
 name = "steam"                 # tool name: lowercase letters, digits, underscores
 title = "Steam"
 description = "The description the model reads: what this service is for."
 base_url = "https://api.steampowered.com"
-keywords = "steam|oyun|kütüphane"      # when these words come up, the group opens by itself
+keywords = "steam|game|library"        # words that open the tool, as a regular expression
 docs = "https://steamcommunity.com/dev"
 ```
 
@@ -43,7 +41,7 @@ docs = "https://steamcommunity.com/dev"
 
 | kind | what it does | required fields |
 |---|---|---|
-| `none` | open API without credentials | — |
+| `none` | open API without credentials | |
 | `api_key` | puts the key in the query or a header | `env`, `place` (query/header), `name`, `prefix` |
 | `bearer` | `Authorization: Bearer <key>` | `env` |
 | `oauth2` | consent in the browser, token storage and refresh | `client_id_env`, `authorize_url`, `token_url`; optional `scopes`, `redirect_port`, `client_secret_env`, `extra_authorize` |
@@ -51,10 +49,12 @@ docs = "https://steamcommunity.com/dev"
 Keys are read from `.env` (`env = "STEAM_API_KEY"`) and are not copied anywhere. Put where to get the key in the
 `help` field; ALICE shows it when the key is missing.
 
-The OAuth2 flow: ALICE opens a one-time server on a port on `127.0.0.1`, opens the consent page in the browser,
-exchanges the returned code for a token and writes it to `~/.alice/connect.json` (chmod 600). Because PKCE is used,
-most services need no client secret; for one that does (Google), name its variable in `client_secret_env`. If the service requires the redirect address to be registered in advance (Spotify),
-set `redirect_port` and register `http://127.0.0.1:<port>/callback` in the service's dashboard.
+With `oauth2`, ALICE opens the consent page in the browser and keeps the token in `~/.alice/connect.json`.
+
+- Most services need no client secret, because ALICE uses PKCE. For one that does (Google), name its variable in
+  `client_secret_env`.
+- If the service wants the return address registered first (Spotify), set `redirect_port` and register
+  `http://127.0.0.1:<port>/callback` there.
 
 ### Actions: `[actions.<name>]`
 
@@ -87,66 +87,15 @@ type.
 
 The model calls the tool with the `action` parameter: `steam(action="library", steamid="765...")`.
 
-## Built-in connections
+## Make it work well
 
-| name | credentials | what it does |
-|---|---|---|
-| `steam` | `STEAM_API_KEY` | library, playtime, friends, player status, game news |
-| `youtube_api` | `YOUTUBE_API_KEY` | video/channel search, video statistics, comments |
-| `discord` | `DISCORD_BOT_TOKEN` | servers, channels, recent messages, sending messages (with a bot account) |
-| `spotify` | OAuth2 + `SPOTIFY_CLIENT_ID` | current track, search and play, pause, next/previous, volume, devices, playlists |
-| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in natural language ("Cuma 15:00 dişçi", i.e. "Friday 3 pm dentist"), deleting, listing calendars. When connected, the welcome back names the rest of today's events |
-| `google_workspace` | OAuth2 + the same `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Drive search and reading files, creating a Google Doc and appending text, creating a spreadsheet and reading, appending or changing its cells (enable the Drive, Docs and Sheets APIs in the Google project) |
+- Set `fields`. Without them the whole JSON goes to the model, which is slow and uses quota.
+- Set `cache_seconds` for things that change slowly. Actions that write or send are never answered from the cache.
+- Mark an action that reaches another person with `sends = true`. ALICE then always asks first.
+- A broken file is skipped, and `alice connect` says why.
 
-The Google client ID and secret are set up once with `alice setup google` (or the Google section of Settings →
-Connections → Services), which walks through the Google Cloud steps and writes them to `~/.alice/.env`.
+ALICE retries once: after a 429 with a short wait, and after a network error or a 502, 503 or 504 only when the action
+reads. A message is never sent twice.
 
-## Sites without an official API
-
-WhatsApp, Instagram and TikTok have no official API usable with a personal account: the WhatsApp Cloud API needs a
-business number, and the Instagram and TikTok APIs depend on a business/creator account and an approval process.
-For these the right path is not an API but the real browser ALICE opens with a persistent profile (the `browser`
-tool) and reflex mode: you log in once and the session stays open. Ready-made recipes for these sites are in
-`alice/apps.toml`, and the `app` tool runs them (see [guide/apps.md](guide/apps.md)).
-
-## Feeds: watching a connection
-
-You can poll a connection's action in the background and turn new items into notifications: `~/.alice/feeds.toml`
-(`alice feeds --new` creates an example file). It is polled while the core service (`alice core run`) is running.
-
-```toml
-[[feed]]
-name = "new_video"
-connector = "youtube_api"
-action = "search"
-args = { q = "DCS World update", type = "video", maxResults = "5" }
-every_minutes = 30
-id_field = "id.videoId"
-title = "New video: {snippet.title}"
-body = "{snippet.channelTitle}"
-```
-
-If you add `agent = "..."`, ALICE wakes up when a new item arrives and does that job (summarizing, checking
-something). The first round is silent; at most 5 notifications are sent per round.
-
-`[feed.when]` (any/all/none/regex/fields/min/max/ask) decides which items get notified, and `[feed.escalate]` which
-ones are urgent; `mode = "change"` watches a field for changes, and `quiet`, `digest_minutes` and `cooldown_minutes`
-set when notifications are delivered. The full list and examples are in [guide/feeds.md](guide/feeds.md). While setting up a condition, `alice feeds --test <name>` shows why each item
-passed or was filtered out.
-
-## Speed and resilience
-
-* `cache_seconds`: remembers slowly changing data (Steam library, YouTube video info, Discord channel list), so
-  when the agent asks the same question again step by step, the request doesn't go out to the network. Off by
-  default. Actions that write or send never answer from the cache; feeds always ask for fresh data.
-* Retries happen once and quickly: on 429 (the server refused the request without processing it), if Retry-After
-  is under 5 s, ALICE waits and retries. On network errors and 502/503/504 only reading actions are retried:
-  repeating a request that sends a message could send the same message twice.
-
-## Tips
-
-* Try it with `--test` first: `alice connect <name> --test <action> --arg k=v`. It prints the output the way the
-  model will see it; tune your `fields` choice by looking at it.
-* If you don't give `fields`, the response goes out as JSON; long JSON is both slow and eats quota. Pick the fields
-  you really need.
-* A broken definition does not stop ALICE: it is skipped, and the reason shows up in the `alice connect` output.
+To be told when something new shows up in a service, write a [feed](guide/feeds.md). A site without an API is used in
+the browser: [Apps](guide/apps.md).

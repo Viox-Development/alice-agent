@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 import types
+from pathlib import Path
 
 import pytest
 
 from alice import feature_flags as ff
 from alice.config import DEFAULT_CONFIG_TOML, alice_home, default_config_dict, load_config
 from alice.config_scope import HOST, scope
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +39,7 @@ def test_defaults_match_the_shipped_config():
     assert sec == ff.DEFAULTS
     assert "[computer_use]" in DEFAULT_CONFIG_TOML
     flags = ff.load_flags()
-    assert flags.background_mode is False and flags.streaming_prep is False  # high-risk ones are opt-in
+    assert flags.background_mode is False  # the high-risk one is opt-in
     assert all(getattr(flags, n) for n in ("instant_commands", "diff_perception", "guide_mode",
                                            "drive_takeover_guard", "verify_outcomes"))
     assert scope("computer_use.diff_perception") == HOST  # not synced from the account
@@ -99,6 +103,33 @@ def test_reading_is_cheap_when_the_file_does_not_change():
 
 
 # ------------------------------------------------------------------ every subsystem checks its flag at entry
+@pytest.mark.parametrize("name", sorted(ff.DEFAULTS))
+def test_every_flag_is_asked_by_the_code(name):
+    """A switch in Settings that no code reads does nothing (#1753)."""
+    asks = re.compile(rf"""\b(?:enabled|flag)\(\s*["']{name}["']""")
+    files = [p for p in (ROOT / "alice").rglob("*.py") if "upstream" not in p.parts and p.name != "feature_flags.py"]
+    assert any(asks.search(p.read_text(encoding="utf-8")) for p in files), f"no code asks for {name}"
+
+
+def test_guide_mode_flag_tells_the_steps_in_words(monkeypatch):
+    from alice.hud import ondemand
+    from alice.modes.policy import set_mode
+    from alice.tools.guidetool import Guide
+
+    asked = []
+    monkeypatch.setattr(ondemand, "ensure", lambda cfg=None: asked.append(1) or "no overlay here")
+    data = {"computer_use": {"guide_mode": False}}
+    ctx = types.SimpleNamespace(config=types.SimpleNamespace(data=data, path=None), state={})
+    r = Guide().run(ctx, action="circle", x=1, y=2, w=3, h=4)
+    assert r.is_error and "in words" in r.text and not asked
+    set_mode(ctx, "guide")  # the user chose Guide for this chat: that is shown
+    assert Guide().run(ctx, action="circle", x=1, y=2, w=3, h=4).text == "no overlay here" and asked
+    asked.clear()
+    set_mode(ctx, "drive")
+    data["computer_use"]["guide_mode"] = True
+    assert Guide().run(ctx, action="circle", x=1, y=2, w=3, h=4).text == "no overlay here" and asked
+
+
 def test_verify_outcomes_flag_turns_the_done_gate_off():
     from alice.reflex.verify import needs_gate
 

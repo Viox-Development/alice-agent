@@ -2874,6 +2874,7 @@ class AppState:
         ("voice", "ptt_key"): "key or off",
         ("voice", "follow_up"): (0, 3, 5),
         ("voice", "live_backend"): ("auto", "chatgpt", "gemini"),  # who hears "Hey Alice" (#1686)
+        ("voice", "live_prepare"): (True, False),  # read the window while the user talks (#1360)
         ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
@@ -2923,7 +2924,6 @@ class AppState:
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),
         ("computer_use", "background_mode"): (True, False),
-        ("computer_use", "streaming_prep"): (True, False),
         ("safety", "kill_switch"): (True, False),
         ("safety", "never_capture_apps"): "names",
         ("safety", "private_target_only"): "names",
