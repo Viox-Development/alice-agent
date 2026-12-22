@@ -1,7 +1,6 @@
 """The one-time jobs that were System → Setup, now on the pages they belong to (#1154).
 
 * Probe providers (`alice doctor`): a short request to each provider, decision engine, features status.
-* Re-benchmark models (`alice models --refresh`) and set roles to automatic (`--write`).
 * Google setup (`alice setup google`): step-by-step pages, finding downloaded JSON and writing keys.
 * Phone (`alice phone`): enable/disable, address and QR code, new key.
 * DCS (`alice dcs`): install/remove export script, write kneeboard pages.
@@ -79,23 +78,17 @@ class SetupPanel:
     def __init__(self, cfg: Any, router: Any, system: Any = None):
         self.cfg, self.router, self.system = cfg, router, system
         self.doctor = Job()
-        self.models = Job()
         self.chatgpt = Job()
 
     # ------------------------------------------------------------------ view
     def view(self) -> dict[str, Any]:
         from alice import plugins
-        from alice.providers import ranking
         from alice.providers import chatgpt
         from alice.setup_google import STEPS, find_downloaded_json
 
-        cache = ranking.load_cache()
         found = find_downloaded_json()
         return {
             "doctor": self.doctor.view(),
-            "models": {**self.models.view(), "probed_at": cache.get("probed_at", ""),
-                       "chains": cache.get("chains") or {},
-                       "auto": all("auto" in (self.cfg.roles.get(r) or []) for r in ("brain", "fast", "vision"))},
             "google": {"steps": [{"title": _(t), "url": u, "how": _(h)} for t, u, h in STEPS],
                        "client": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
                        "found_json": found.name if found else ""},
@@ -132,7 +125,7 @@ class SetupPanel:
                 "mission": m.name if m else ""}
 
     # ------------------------------------------------------------------ actions
-    ACTIONS = {"weights_set", "doctor_run", "models_refresh", "models_auto", "google_open", "google_client", "phone_enable",
+    ACTIONS = {"doctor_run", "google_open", "google_client", "phone_enable",
                "phone_new_token", "dcs_install", "dcs_kneeboard", "plugin_new", "plugin_folder", "shortcut", "chatgpt_login",
                "chatgpt_logout", "chatgpt_use", "chatgpt_usage", "chatgpt_model_add", "chatgpt_models_retry"}
 
@@ -177,83 +170,9 @@ class SetupPanel:
         return {"providers": providers, "decider": decider_line, "decider_ok": decider_ok, "checks": checks,
                 "image": image}
 
-    def _models_refresh(self, d: dict[str, Any]) -> dict[str, Any]:
-        from alice.providers import ranking
-
-        def run(job: Job) -> dict[str, Any]:
-            cache = ranking.refresh(self.router, emit=job.say)
-            self.router.reload_auto(cache)
-            return {"chains": cache.get("chains") or {}, "probed_at": cache.get("probed_at", ""),
-                    "working": sum(1 for r in (cache.get("results") or {}).values() if r.get("ok")),
-                    "total": len(cache.get("results") or {})}
-
-        return self.models.start(run)
-
-    def scores_view(self) -> dict[str, Any]:
-        from alice.providers import ranking
-
-        weights = ranking.load_weights()
-        # Do not keep the order from benchmark time (built with the old formula): rebuild on each launch with current
-        # weights (models are not remeasured, takes milliseconds). Previously numbers did not match the scores.
-        cache = ranking.rebuild(self.router, weights) if (ranking.load_cache().get("results")) else ranking.load_cache()
-        # The order ALICE actually uses (the main model chain is rearranged by score during runtime).
-        chains = {}
-        for role in ranking.DEFAULT_WEIGHTS:
-            try:
-                chains[role] = list(self.router.auto_chain(role))
-            except Exception:  # noqa: BLE001 - dummy router (tests) or old cache
-                chains[role] = list((cache.get("chains") or {}).get(role) or [])
-        cache = {**cache, "chains": chains}
-        return {"metrics": {k: _(v) for k, v in ranking.METRICS.items()}, "weights": weights, "defaults": ranking.DEFAULT_WEIGHTS,
-                "rows": ranking.score_table(cache, weights, self.router.providers_cfg), "chains": chains,
-                "probed_at": cache.get("probed_at", ""), "state": self.models.view()["state"]}
-
-    def _weights_set(self, d: dict[str, Any]) -> dict[str, Any]:
-        """Save weights of a role (or revert to default) and rebuild chains from the latest benchmark."""
-        from alice.providers import ranking
-
-        weights = ranking.load_weights()
-        role = str(d.get("role", ""))
-        if role and role not in ranking.DEFAULT_WEIGHTS:  # also on reset: unknown role was a KeyError
-            return {"ok": False, "error": _("unknown role: {role}", role=role)}
-        if d.get("reset"):
-            weights = {r: dict(w) for r, w in ranking.DEFAULT_WEIGHTS.items()} if not role else \
-                {**weights, role: dict(ranking.DEFAULT_WEIGHTS[role])}
-        else:
-            if not role:
-                return {"ok": False, "error": _("pick a role")}
-            new = d.get("weights") or {}
-            if not isinstance(new, dict):
-                return {"ok": False, "error": _("the weights must map metric → number")}
-            try:
-                vals = {k: float(new.get(k, weights[role][k])) for k in ranking.METRICS}
-            except (TypeError, ValueError):
-                return {"ok": False, "error": _("the weights must be numbers")}
-            if any(not 0 <= v <= 100 for v in vals.values()) or not sum(vals.values()):
-                return {"ok": False, "error": _("the weights must be 0-100 and can't all be zero")}
-            weights[role] = vals
-        ranking.save_weights(weights)
-        ranking.rebuild(self.router, weights)
-        return {"ok": True, **self.scores_view()}
-
-    def _models_auto(self, d: dict[str, Any]) -> dict[str, Any]:
-        from alice.cli import write_roles
-
-        chains = {"brain": ["auto", "ollama:qwen3:8b"], "fast": ["auto", "ollama:qwen3:8b"],
-                  "vision": ["auto", "gemini:gemini-flash-lite-latest"]}
-        write_roles(chains)
-        for role, refs in chains.items():
-            self.cfg.roles[role] = list(refs)
-        from alice.providers import ranking
-
-        cache = ranking.load_cache()
-        if cache:
-            self.router.reload_auto(cache)
-        return {"ok": True}
-
     # Google
     def _chatgpt_login(self, d: dict[str, Any]) -> dict[str, Any]:
-        """ChatGPT login in the browser; once done, the client in router is refreshed to benchmark models."""
+        """ChatGPT login in the browser; once done, its models are listed and asked again."""
         from alice.providers import chatgpt
 
         def run(job: Job) -> dict[str, Any]:
@@ -300,8 +219,7 @@ class SetupPanel:
                 job.say(_("could not get the model list: {error}", error=e))
             return []
         if job:
-            job.say(_("{n} models available: {models}. You can pick them from the model menu; for them to join the automatic "
-                      "order, use 'Measure again'.", n=len(models), models=", ".join(models[:6])))
+            job.say(_("{n} models available: {models}", n=len(models), models=", ".join(models[:6])))
         return models
 
     def _chatgpt_status(self, chatgpt: Any) -> dict[str, Any]:
@@ -339,15 +257,7 @@ class SetupPanel:
         return {"ok": True, "limits": limits}
 
     def _chatgpt_reset(self) -> None:
-        r = self.router
-        for name in ("cooldown_until", "cooldown_kind"):
-            table = getattr(r, name, None)
-            if isinstance(table, dict):
-                for ref in [k for k in table if str(k).startswith("chatgpt:")]:
-                    del table[ref]
-        dead = getattr(r, "dead_providers", None)
-        if isinstance(dead, set):
-            dead.discard("chatgpt")
+        self.router.reopen("chatgpt")
 
     def _google_open(self, d: dict[str, Any]) -> dict[str, Any]:
         import webbrowser

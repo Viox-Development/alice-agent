@@ -1,0 +1,117 @@
+# Customize
+
+English · [Türkçe](tr/customize.md)
+
+Most of these are plain text files. In your own folder (`~/.alice`) they count everywhere, in a project's `.alice` folder
+only there. Files in a project's `.claude` folder are read too.
+
+| You want | Use |
+|---|---|
+| ALICE to always know or follow something | [Instructions](#instructions) |
+| a request you often write under a short name | [Commands](#commands) |
+| to teach her how a job is done | [Skills](#skills) |
+| a helper with one task and few rights | [Subagents](#subagents) |
+| your own program to run at a certain moment | [Hooks](#hooks) |
+| tools from an MCP server | [MCP servers](#mcp-servers) |
+| to add tools yourself | [Plugins](plugins.md) |
+
+## Instructions
+
+| File | |
+|---|---|
+| `~/.alice/instructions.md` | who you are, what always holds |
+| `~/.alice/personality.md` | how she talks to you |
+| `ALICE.md` in a project | what holds in that project; `/init` writes one |
+
+## Commands
+
+`~/.alice/commands/changes.md` becomes `/changes`:
+
+```markdown
+---
+description: Review the changes
+phrases: check my changes, look at the changes
+---
+Look at the latest changes in this project and list the risky spots. Focus: $ARGUMENTS
+```
+
+`/changes speed` sends the text with "speed" in place of `$ARGUMENTS`. With `phrases` you can say it in
+[ALICE Live](live.md) too.
+
+## Skills
+
+A skill explains how to do a job. ALICE sees only its description until she needs it.
+
+`~/.alice/skills/unity-build/SKILL.md`:
+
+```markdown
+---
+name: unity-build
+description: Make a Windows build of a Unity project without opening the editor
+---
+1. Find the project's path and Unity version.
+2. Run Unity.exe with `-batchmode -quit -projectPath <path> -buildWindows64Player <output>`.
+```
+
+Scripts and other files can lie next to it. You can also write one in Settings → ALICE → Tools → Skills and subagents,
+with **New skill**, and switch each on or off there.
+
+## Subagents
+
+A helper with its own instructions, tools and model. `~/.alice/agents/reviewer.md`:
+
+```markdown
+---
+name: reviewer
+description: Reviews code changes without changing anything
+tools: read_file, grep, glob, list_dir, git
+model: brain
+max_steps: 30
+---
+You are a careful code reviewer. Report only real bugs.
+```
+
+`model` is a role (`brain`, `fast`) or a model like `gemini:gemini-flash-latest`. A subagent never has more rights than
+the chat that started it.
+
+## Hooks
+
+A hook runs a command of yours at a certain moment. Write it in `config.toml` or `~/.alice/hooks.toml`:
+
+```toml
+[[hooks.PostToolUse]]
+matcher = "edit_file|write_file|multi_edit"
+command = "ruff format \"$ALICE_TOOL_PATH\""
+
+[[hooks.Stop]]
+command = "pytest -q -x || (echo tests are broken 1>&2 && exit 2)"
+```
+
+| Event | When | Exit code 2 |
+|---|---|---|
+| `SessionStart` | a chat begins | |
+| `UserPromptSubmit` | you send a message | stops the message |
+| `PreToolUse` | before a tool runs | stops the tool |
+| `PostToolUse` | after a tool ran | gives her your error text |
+| `Stop` | she is about to finish | sends her back to work, three times at most |
+
+The event comes as JSON on standard input. What `SessionStart` and `UserPromptSubmit` print is added to the chat. With
+exit code 0, a `PreToolUse` hook may print JSON as in Claude Code (`updatedInput`, `permissionDecision`,
+`additionalContext`).
+
+A hook that breaks is ignored, unless it has `on_failure = "block"`. Hooks in a repository you cloned never run.
+
+## MCP servers
+
+Settings → ALICE → Tools → MCP servers adds one from a form, starts it and shows its tools. Or in `config.toml`:
+
+```toml
+[mcp.servers.files]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Projects"]
+```
+
+Put a secret in `~/.alice/.env` and name it in the server's environment as `${NAME}`.
+
+A server may call its own tools harmless. ALICE doesn't take its word for it; if you do, add
+`trust_annotations = true`. When a server doesn't start, look at `~/.alice/mcp-<name>.log`.

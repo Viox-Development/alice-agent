@@ -508,7 +508,7 @@ function chatgptSection(pane) {
       () => act("chatgpt_login").then(done()), cg.logged_in ? "q" : "p");
     signIn.disabled = cg.state === "running";
     box.appendChild(sxLine(cg.logged_in ? _("ChatGPT connected ✓") : _("Sign in with ChatGPT"),
-      cg.logged_in ? _("{account}{plan}. Once measured, the models join the automatic order; at the limit the next one is used.", { account: cg.email || _("account"), plan: cg.plan ? " · " + cg.plan : "" })
+      cg.logged_in ? _("{account}{plan}. Its models are in the automatic order; at the limit the next one is used.", { account: cg.email || _("account"), plan: cg.plan ? " · " + cg.plan : "" })
         : _("GPT models with your ChatGPT account (free plan included), without an API key. Usage counts against your plan's Codex limit. Not officially approved (OpenCode uses the same route)."),
       signIn, { state: cg.logged_in ? "ok" : "" }));
     box.appendChild(sxJob(cg));

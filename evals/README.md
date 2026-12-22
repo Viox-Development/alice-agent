@@ -11,6 +11,8 @@ team projects use the council.
 
 This is not part of CI. It needs API keys and spends model quota.
 
+Jobs on the screen (clicking, drawing, games, "dur") have a list of their own: [screen/README.md](screen/README.md).
+
 ## Run it
 
 ```bash

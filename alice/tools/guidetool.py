@@ -63,6 +63,9 @@ class Guide(Tool):
 
         if action in ("next", "stop", "status"):
             return _control(ctx, action)
+        if action != "clear" and not _on(ctx):
+            return ToolResult("showing the steps on the screen is turned off in the settings ([computer_use] guide_mode); "
+                              "tell the user the steps in words", is_error=True)
         # The HUD is off by default and runs in another process: reach it, or start it for the drawings (#1557)
         why = ondemand.ensure(ctx.config)
         if why:
@@ -150,6 +153,14 @@ def _start(ctx: ToolContext, raw: list[dict[str, Any]], window: str | None, page
     return ToolResult(f"guide started with {len(steps)} steps; step 1 is on the screen: {steps[0].instruction}. "
                       "It moves to the next step by itself when the user has done one; nothing is clicked or typed. "
                       "Use action=status to see where the user is.")
+
+
+def _on(ctx: ToolContext) -> bool:
+    """[computer_use] guide_mode, or the user chose the Guide mode for this chat: that asks for the drawings itself."""
+    from alice.feature_flags import enabled
+    from alice.modes.policy import current_mode
+
+    return enabled("guide_mode", ctx.config) or current_mode(ctx) == "guide"
 
 
 def _control(ctx: ToolContext, action: str) -> ToolResult:

@@ -59,18 +59,6 @@ def test_connections_shows_a_services_title_and_description_in_the_interface_lan
             assert help_text in TR, f"{name}: help has no Turkish translation"
 
 
-def test_measuring_the_models_is_on_the_models_page_and_not_on_setup():
-    alice = (STATIC / "settings-alice.js").read_text(encoding="utf-8")
-    system = (STATIC / "settings-system.js").read_text(encoding="utf-8")
-    models = alice[alice.index("SX_DRAW.models = "):alice.index("function sxScores")]
-    assert "sxMeasure(page);" in models
-    assert 'sxSetup("models_refresh")' in models and 'sxSetup("models_auto")' in models
-    # Setup is gone (#1154): nothing else measures the models
-    assert "SX_DRAW.setup = " not in system
-    assert "models_refresh" not in system and "models_auto" not in system
-    assert "System → Setup" not in alice
-
-
 def test_gmail_accounts_are_added_in_one_place():
     system = (STATIC / "settings-system.js").read_text(encoding="utf-8")
     connect = (STATIC / "settings-connect.js").read_text(encoding="utf-8")

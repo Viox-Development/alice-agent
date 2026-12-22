@@ -32,7 +32,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, S
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
 from alice.telemetry import request
-from alice.tools.base import COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
+from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.
@@ -419,6 +419,7 @@ def _clip(text: str, limit: int) -> str:
     return text[:head] + "\n…\n" + text[-(limit - head):]
 
 
+CLICKED = "RESULT: clicked, and the screen answered."  # the same when the model said what it expects to see
 CLICK_DONE = "RESULT: goal done."  # what the reflex tool says of a click that changed the screen (tools/meta.py)
 
 
@@ -2181,6 +2182,10 @@ class Agent:
                 results[i] = prep
                 i += 1
                 continue
+            if i and self._look_first(prep, calls[i - 1], results[i - 1]):
+                results[i] = ToolResult(self.LOOK_FIRST)
+                i += 1
+                continue
             batch = [(i, prep)]
             j = i + 1
             if self._parallel_ok(prep):
@@ -2214,6 +2219,18 @@ class Agent:
                     pool.shutdown(wait=False)
             i = j
         return [r if r is not None else ToolResult("not run", is_error=True) for r in results]
+
+    LOOK_FIRST = ("not run: the step before it in the same answer had no clear effect. Look at the newest picture first. If that step did "
+                   "what they asked for, don't do it a second way; if it didn't, put it right, then go on.")
+
+    def _look_first(self, prep: Any, before: dict[str, Any], result: ToolResult | None) -> bool:
+        """A live model sent several steps in one answer, and the last one had no clear effect: the next was planned for a
+        screen that isn't there, or is a second way to do the same and undoes it."""
+        if not isinstance(self.ctx.state.get("close_looks"), list) or result is None or self.lasting:
+            return False  # close_looks: a live model, which is shown the screen. In a game a key that changes nothing is normal
+        from alice.tools.hands import unclear
+
+        return before["function"]["name"] in ("reflex", "hands", "ui_act") and unclear(result.text or "") and prep[0].risk_for(prep[1]) != "read"
 
     def _await(self, fut: Any) -> ToolResult:
         """Wait for the result of a parallel or early-started tool; if Durdur (Stop) is pressed, return
@@ -2478,7 +2495,7 @@ class Agent:
         return None
 
     # They ask for themselves, step by step (the first five), or send the computer no input (the rest).
-    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "ui_act", "browser", "ui_elements",
+    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "sketch", "ui_act", "browser", "ui_elements",
                              "run_plan", "clipboard", "app"})
 
     def _step_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
@@ -2527,7 +2544,7 @@ class Agent:
 
         if not outcome.IS_WIN:
             return None
-        if tool.name in ("hands", "reflex"):  # it has waited for the screen itself, and is called again and again in a game
+        if tool.name in ("hands", "reflex", "sketch"):  # it has waited for the screen itself, and is called again and again in a game
             return outcome.Watch(settled=True)
         return outcome.Watch(opening=tool.name in ("windows", "app") and args.get("action") in ("open", "launch"))
 
@@ -2572,16 +2589,33 @@ class Agent:
         try:
             res = tool.run(self.ctx, **args)
         except ToolError as e:
-            res = ToolResult(str(e), is_error=True)
+            from alice.tools import why
+
+            res = ToolResult(str(e), is_error=True, why=why.of_error(e))
         except TypeError as e:
-            res = ToolResult(unknown_params(tool, args) or f"invalid parameter: {e}", is_error=True)
+            res = ToolResult(unknown_params(tool, args) or f"invalid parameter: {e}", is_error=True, why="bad_call")
         except KeyboardInterrupt:
             raise
         except Exception as e:  # noqa: BLE001 - a tool error must not crash the agent; return it to the model
             res = ToolResult(f"{type(e).__name__}: {e}", is_error=True)
         dur = time.monotonic() - t0
         self._log_tool_call(tool.name, args, res, dur)
+        self._note_seen(tool, args)
         return res
+
+    def _note_seen(self, tool: Tool, args: dict[str, Any]) -> None:
+        """A tool that opened, closed or moved something: the picture the model has is older than that (alice/tools/stale.py).
+        `hands` and `reflex` note the places they touch themselves."""
+        from alice.tools import stale
+
+        seen = stale.seen_by(self.ctx)
+        if seen is None or tool.name in ("hands", "reflex"):
+            return
+        try:
+            if tool.risk_for(args) != READ:
+                seen.acted()
+        except Exception:  # noqa: BLE001 - unknown risk: as if it had
+            seen.acted()
 
     def _log_tool_call(self, name: str, args: dict[str, Any], res: ToolResult, dur: float) -> None:
         """Log tool execution for diagnostics and telemetry."""
@@ -2590,8 +2624,12 @@ class Agent:
             log_dir = alice_home() / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
             log_file = log_dir / "tools.log"
+            from alice.tools import why
+
+            state = self.ctx.state
+            on_screen = name in ("reflex", "hands", "ui_act", "windows", "draw", "sketch", "computer")
             summary_args = {}
-            for k, v in args.items():
+            for k, v in why.loggable(args, state).items():
                 s = str(v)
                 summary_args[k] = s if len(s) < 120 else s[:117] + "..."
             entry = {
@@ -2602,9 +2640,12 @@ class Agent:
                 "ok": not res.is_error,  # it ran; whether it did what it was for is in "said"
                 "len": len(res.text or "")
             }
+            if on_screen and (kind := why.of(res)):
+                entry["why"] = kind  # what kind of failure: wrong window, too early, not in the field...
+            state.pop(why.SECRET, None)
             if res.is_error:
                 entry["err"] = (res.text or "")[:150]
-            elif name in ("reflex", "hands", "ui_act", "windows"):  # "clicked, and nothing changed" looked like a success
+            elif on_screen and name != "computer":  # "clicked, and nothing changed" looked like a success
                 entry["said"] = " | ".join((res.text or "").splitlines())[:400]
             with open(log_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")

@@ -33,6 +33,7 @@ class ToolResult:
     diff: str = ""  # unified diff shown in the UI (not sent to the model)
     files: list[dict[str, Any]] = field(default_factory=list)  # files shown to the user as cards (send_file)
     card: dict[str, Any] = field(default_factory=dict)  # UI-specific card (e.g. next_step: summary, question, buttons)
+    why: str = ""  # one word for the log when it did not do what it was for (alice/tools/why.py)
 
 
 class ToolError(Exception):

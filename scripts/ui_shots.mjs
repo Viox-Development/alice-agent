@@ -197,7 +197,7 @@ async function settingsLayers() {
   page.on("pageerror", (e) => errors.push(`settings layers: ${e.message}`));
   const providers = [["alpha", 9], ["beta", 14], ["gamma", 12], ["delta", 16]].map(([name, n]) => ({
     name, enabled: true, hidden: false, native: false, key: "",
-    models: Array.from({ length: n }, (_x, i) => ({ ref: `${name}:${name}-model-${i + 1}`, model: `${name}-model-${i + 1}`, status: "ready", ok: true, hidden: false, quality: 50, retired: false, vision: true, latency: 0, tested: true, chat: true, twin: false, main: true })),
+    models: Array.from({ length: n }, (_x, i) => ({ ref: `${name}:${name}-model-${i + 1}`, model: `${name}-model-${i + 1}`, status: "ready", ok: true, hidden: false, retired: false, vision: true, chat: true, twin: false, main: true })),
   }));
   let pins = {};
   const first = [{ ref: "alpha:alpha-model-1", status: "ready", ok: true }];

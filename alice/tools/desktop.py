@@ -617,6 +617,21 @@ def browser_tabs(title: str) -> list[tuple[str, Any]]:
         return []
 
 
+_RESULTS = re.compile(r"( - | – | at )(google.?da ara|google search|google'da ara|bing|yandex|duckduckgo|yahoo)|google.?da ara", re.I)
+
+
+def results_of_a_search(title: str) -> bool:
+    """A page of search results has the words in its title that were searched for, and is not the thing itself."""
+    return bool(_RESULTS.search(title or ""))
+
+
+def is_address(target: str) -> bool:
+    """Something the address bar opens. Anything else it searches the web for."""
+    t = (target or "").strip()
+    return "://" in t or t.lower().startswith(("about:", "chrome:", "edge:", "opera:", "file:", "localhost")) \
+        or bool(re.fullmatch(r"[^\s/]+\.[a-z]{2,}(:\d+)?(/\S*)?", t, re.I))
+
+
 TAB_SHOWN = 0.6  # s: how long a selected tab may take to become the window's title
 
 
@@ -625,7 +640,8 @@ def _pick_tab(want: str, start: str, tabs: list[tuple[str, Any]]) -> tuple[bool,
     front = fold(start)
     if not any(len(name) >= 3 and fold(name)[:12] in front for name, _el in tabs):
         return False, None
-    hit = next((el for name, el in tabs if want in fold(name)), None)
+    hits = [(name, el) for name, el in tabs if want in fold(name)]
+    hit = next((el for name, el in hits if not results_of_a_search(name)), hits[0][1] if hits else None)
     if hit is None:
         return True, None
     try:
@@ -732,12 +748,19 @@ def navigate_tab(target: str, title: str | None = None, new_tab: bool | None = N
     time.sleep(0.15)
     type_text(target)
     press_keys("enter")
-    return f"opened {where or ('in a new tab' if new_tab else 'in the front tab')}: {target}"
+    where = where or ("in a new tab" if new_tab else "in the front tab")
+    if not is_address(target):
+        return (f"searched the web for '{target}' {where}: the search results are open. If they asked for a tab or a site called that, it is NOT "
+                "open: say so, or open the right result")
+    return f"opened {where}: {target}"
 
 
 # ------------------------------------------------------------------- UIA tree
 def _foreground_uia(title: str | None):
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto import Desktop
     except ImportError as e:
         raise ToolError("pywinauto is not installed: pip install 'alice-harness[computer]'") from e
@@ -804,6 +827,9 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
         raise ToolError("ui_elements works on Windows (UI Automation), Linux (AT-SPI) and macOS (Accessibility) for now. "
                         "Elsewhere use the computer tool.")
     if hwnd:
+        from alice import uia
+
+        uia.ready()
         from pywinauto import Desktop
 
         win = Desktop(backend="uia").window(handle=hwnd).wrapper_object()
@@ -1147,6 +1173,8 @@ class Windows(Tool):
             if not target:
                 raise ToolError("switch_tab needs target (part of the tab title)")
             found = switch_tab(target, title)
+            if found and results_of_a_search(found) and not results_of_a_search(target):
+                return ToolResult(f"switched to tab: {found}. These are only search results for it, not '{target}' itself: no tab with that is open")
             return ToolResult(f"switched to tab: {found}" if found else
                               f"no open tab has '{target}' in its title; you can open it with navigate")
         if not title:

@@ -46,9 +46,9 @@ class Lister:
 @pytest.fixture
 def state(workdir, monkeypatch):
     from alice.app import server
-    from alice.providers import ranking
+    from alice.providers.router import Router
 
-    monkeypatch.setattr(ranking, "refresh_in_background", lambda *a, **k: None)
+    monkeypatch.setattr(Router, "read_lists", lambda *a, **k: None)
     monkeypatch.setattr(server, "KEY_TRY_TIMEOUT", 0.5)
     for k in ("A_API_KEY", "A_API_KEY_2", "GROQ_API_KEY"):
         monkeypatch.delenv(k, raising=False)

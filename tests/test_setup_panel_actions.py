@@ -19,14 +19,16 @@ from tests.conftest import make_config
 
 class Router:
     def __init__(self, providers: dict | None = None):
-        self.reloaded: list[Any] = []
         self.providers_cfg = providers if providers is not None else {"chatgpt": SimpleNamespace(name="chatgpt")}
         self.cooldown_until = {"chatgpt:gpt-5": 1.0, "a:m": 2.0}
         self.cooldown_kind = {"chatgpt:gpt-5": "rate_limit", "a:m": "server"}
         self.dead_providers = {"chatgpt", "b"}
 
-    def reload_auto(self, cache):
-        self.reloaded.append(cache)
+    def reopen(self, provider):
+        self.dead_providers.discard(provider)
+        for table in (self.cooldown_until, self.cooldown_kind):
+            for ref in [r for r in table if r.startswith(provider + ":")]:
+                del table[ref]
 
 
 class System:
@@ -147,23 +149,6 @@ def test_doctor_job_reports_a_working_decider(monkeypatch):
 
 
 # ---------------------------------------------------------------- weights and auto roles
-
-
-def test_weights_need_a_role():
-    assert make_panel().action("weights_set", {"weights": {}}) == {"ok": False, "error": "pick a role"}
-
-
-def test_models_auto_reloads_the_router_when_a_cache_exists(monkeypatch):
-    import alice.cli
-    from alice.providers import ranking
-
-    written: list[dict] = []
-    monkeypatch.setattr(alice.cli, "write_roles", lambda chains: written.append(chains))
-    monkeypatch.setattr(ranking, "load_cache", lambda: {"chains": {"brain": ["a:m"]}})
-    p = make_panel()
-    assert p.action("models_auto", {}) == {"ok": True}
-    assert p.router.reloaded == [{"chains": {"brain": ["a:m"]}}]
-    assert p.cfg.roles["brain"][0] == "auto" and written
 
 
 # ---------------------------------------------------------------- ChatGPT
@@ -300,12 +285,6 @@ def test_chatgpt_usage(chatgpt):
     assert p.action("chatgpt_usage", {})["ok"] is True
     chatgpt["usage_fail"] = RuntimeError("timeout")
     assert p.action("chatgpt_usage", {}) == {"ok": False, "error": "could not read the limit: timeout"}
-
-
-def test_chatgpt_reset_with_a_plain_router():
-    p = make_panel(SimpleNamespace(cooldown_until=None, dead_providers=["chatgpt"]))
-    p._chatgpt_reset()  # nothing to clear, nothing breaks
-    assert p.router.dead_providers == ["chatgpt"]
 
 
 # ---------------------------------------------------------------- Google client

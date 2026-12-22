@@ -35,6 +35,7 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+from alice.hud import writing
 from alice.hud.model import Item, clock_of
 
 # Colors are the same Graphite palette as the desktop and phone (alice/app/static/app.css :root): accent blue #2F6BFF,
@@ -543,6 +544,26 @@ def _glass(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: float, b
     return img
 
 
+@lru_cache(maxsize=8)
+def _sentence(sig: tuple, w: int, h: int, k: float) -> writing.Page:
+    """Guide's sentence in the Island: the icon is there, the words are written."""
+    _kind, gname, title, _value, _body, sev, angle, _progress, size, bg, _wrap = sig
+    ek, rgb, ink, f = k * LABEL_SIZES[size], COLORS.get(sev, BLUE), INK.get(bg, LABEL), font(round(15 * k * LABEL_SIZES[size]), 600)
+    lines = _title_lines(title, k, ek)
+    top = h / 2 - 10 * ek * (len(lines) - 1)  # middle of the first line; the icon stays beside it
+
+    def with_ink(colour: tuple | None) -> Image.Image:
+        img = Image.new("RGBA", (w, h), (*ink, 0) if colour is None else (0, 0, 0, 0))
+        glyph(img, gname, 24 * ek, top, 18 * ek, rgb, float(angle))
+        d = ImageDraw.Draw(img)
+        for i, ln in enumerate(lines if colour is not None else ()):
+            text(d, (43 * ek, top + 20 * ek * i), ln, f, (*colour, 255), "lm")
+        return img
+
+    at = [(top + 20 * ek * i, 43 * ek, writing.stops(ln, f, TRACKING)) for i, ln in enumerate(lines)]
+    return writing.Page(with_ink(None), with_ink(ink), with_ink(rgb), writing.rows(at, h), k)
+
+
 @lru_cache(maxsize=64)
 def _content(sig: tuple, w: int, h: int, k: float) -> Image.Image:
     """The Island's content (icon, text, value), drawn once at the target size."""
@@ -563,16 +584,7 @@ def _content(sig: tuple, w: int, h: int, k: float) -> Image.Image:
                 y += 19 * k
         return img
     if wrap:
-        ek = k * LABEL_SIZES[size]
-        ink = INK.get(bg, LABEL)
-        lines = _title_lines(title, k, ek)
-        y = h / 2 - 10 * ek * (len(lines) - 1)  # middle of the first line; the icon stays beside it
-        glyph(img, gname, 24 * ek, y, 18 * ek, rgb, float(angle))
-        d = ImageDraw.Draw(img)
-        for ln in lines:
-            text(d, (43 * ek, y), ln, font(round(15 * ek), 600), (*ink, 255), "lm")
-            y += 20 * ek
-        return img
+        return _sentence(sig, w, h, k).full
     cy = h / 2
     glyph(img, gname, 24 * k, cy, 18 * k, rgb, float(angle))
     d = ImageDraw.Draw(img)
@@ -608,7 +620,8 @@ def _behind(backdrop: Image.Image | None, x: int, y: int, W: int, H: int) -> Ima
 
 
 def draw_island(img: Image.Image, e: Entry | None, box: tuple, r: float, k: float, content_alpha: float,
-                pulse: float = 0.0, backdrop: Image.Image | None = None) -> None:
+                pulse: float = 0.0, backdrop: Image.Image | None = None, letters: float | None = None) -> None:
+    """`letters`: how far Guide's sentence is written; None: all of it."""
     x0, y0, x1, y1 = box
     w, h = max(1, round(x1 - x0)), max(1, round(y1 - y0))
     glow = "critical" if e is not None and e.severity == "critical" else "listen" if e is not None and         e.glyph == "wave" else ""
@@ -620,7 +633,8 @@ def draw_island(img: Image.Image, e: Entry | None, box: tuple, r: float, k: floa
     if e is None or content_alpha <= 0.01:
         return
     lay = island_layout(e, k)
-    c = _content(_sig(e), round(lay.w), round(lay.h), k)
+    size = round(lay.w), round(lay.h)
+    c = _content(_sig(e), *size, k) if letters is None or not e.wrap else _sentence(_sig(e), *size, k).at(letters)
     if c.width > w or c.height > h:  # spring hasn't opened yet: don't show the overflow
         c = c.crop((0, 0, min(c.width, w), min(c.height, h)))
     img.alpha_composite(_fade(c, content_alpha), (round(x0), round(y0)))
@@ -643,6 +657,10 @@ class Spring:
     def __init__(self, value: float, stiffness: float = 260.0, damping: float = 24.0):
         self.x, self.v, self.target = value, 0.0, value
         self.k, self.c = stiffness, damping
+
+    def settle(self) -> None:
+        """There at once, without a motion."""
+        self.x, self.v = self.target, 0.0
 
     def step(self, dt: float) -> bool:
         """Advance one frame; True if it is still moving."""
@@ -684,6 +702,8 @@ class Island:
         self.angle: float | None = None     # arrow angle being drawn now (turns to the new direction, doesn't jump)
         self.turn = (0.0, 0.0, -1e9)        # (from, to, moment it started)
         self.calm = False                   # only the pulse is running (no size/transition/turn): can be drawn sparsely
+        self.hand = writing.Hand()          # writes Guide's sentence
+        self.still = False                  # no motion is wanted: size, arrow and sentence are there at once
 
     def update(self, ents: list[Entry], now: float) -> bool:
         """New content list. True if there is anything to show."""
@@ -700,18 +720,25 @@ class Island:
                 self.turn = (self.angle if self.angle is not None else cur.angle, top.angle, now)
             if cur is None:
                 self.started = now
+            if top.wrap:
+                words = " ".join(_title_lines(top.title, self.k, self.k * LABEL_SIZES[top.size]))
+                self.hand.write(words, now, again=not same or not words.startswith(self.hand.text or ""), still=self.still)
             self.current = top
         elif top is None and cur is not None:
             self.prev, self.current, self.changed_at = cur, None, now
         self.minimals = ents[1:1 + self.MINIMALS]
         lay = island_layout(self.current or self.prev, self.k)
         self.w.target, self.h.target, self.r.target = lay.w, lay.h, lay.r
+        if self.current is not None and self.current.wrap and self.shown < 0.01:
+            self.w.settle(), self.h.settle(), self.r.settle()  # opening for a sentence: the hand would run into its edge
         return self.current is not None or self.shown > 0.01
 
     def frame(self, now: float) -> tuple[Image.Image, bool]:
         """(image, still moving or not)."""
         dt = 1 / 60 if self.last_t is None else now - self.last_t
         self.last_t = now
+        if self.still:
+            self.w.settle(), self.h.settle(), self.r.settle()
         moving = any([self.w.step(dt), self.h.step(dt), self.r.step(dt)])
         target_shown = 1.0 if self.current is not None else 0.0
         if abs(self.shown - target_shown) > 0.001:
@@ -728,7 +755,7 @@ class Island:
         tt = (now - at) / TURN
         if self.current is not None and tt < 1.2:
             diff = ((a1 - a0) + 180) % 360 - 180
-            self.angle = (a0 + diff * ease_out(tt)) % 360
+            self.angle = (a0 + diff * (1.0 if self.still else ease_out(tt))) % 360
             content = replace(content, angle=self.angle) if content is self.current else content
             moving = True
         pulse = 0.0
@@ -737,12 +764,17 @@ class Island:
             pulse = 0.5 + 0.5 * math.sin((now - self.started) * 2 * math.pi / PULSE)
             self.calm = not moving
             moving = True
+        elif self.current is not None and self.current.glyph == "wave" and self.still:
+            pulse = 0.5
         elif self.current is not None and self.current.glyph == "wave":  # waves move while listening; glass glows
             pulse = 0.5 + 0.5 * math.sin((now - self.started) * 2 * math.pi / LISTEN_PULSE)
             if content is self.current:
                 content = replace(content, angle=round(now * WAVE_SPEED) % 8 * 45.0)  # 8 phases: the cache holds them
             self.calm = not moving
             moving = True
+        letters = None
+        if content is not None and content is self.current and content.wrap and self.hand.busy(now):
+            letters, moving = self.hand.letters(now), True
         img = Image.new("RGBA", (self.cw, self.ch), (0, 0, 0, 0))
         k = self.k
         bd = None
@@ -754,10 +786,10 @@ class Island:
         if self.shown > 0.005:
             cx, top = self.cw / 2, self.top
             w, h = self.w.x, self.h.x
-            grow = 0.86 + 0.14 * self.shown  # starts small while appearing
+            grow = 1.0 if self.still else 0.86 + 0.14 * self.shown  # starts small while appearing
             w, h = w * grow, h * grow
             box = (cx - w / 2, top, cx + w / 2, top + h)
-            draw_island(img, content, box, min(self.r.x, h / 2), k, content_alpha, pulse, bd)
+            draw_island(img, content, box, min(self.r.x, h / 2), k, content_alpha, pulse, bd, letters)
             x = box[2] + 6 * k
             for e in self.minimals:  # small separate circles on the right
                 d_ = 38 * k * grow
@@ -979,6 +1011,37 @@ def _edge_mask(w: int, h: int, left: bool, top: bool) -> Image.Image:
     return mask.resize((w, h), Image.BICUBIC).filter(ImageFilter.GaussianBlur(3))
 
 
+def _tag(sp: Sprite, k: float) -> tuple[str, writing.Page]:
+    """Guide's label beside a shape, on the background chosen for it (#1572): its words, and the pictures to write them."""
+    lines, w, h, ek = _tag_layout(sp.item.data, k)
+    bg = label_style(sp.item.data)[1]
+    if bg == "glass" and sp.item.data.get("top") is False:  # one of her own marks: the surface her words stand on
+        bg = "light"
+    m, f = round(MARGIN * k), font(round(14 * ek), 600)
+    bare = Image.new("RGBA", (sp.w, sp.h), (0, 0, 0, 0))
+    bare.alpha_composite(_glass(w, h, round(min(12 * ek, h / 2)), False, 0.0, k, None, bg))
+    top, cx = m + h / 2 - 9 * ek * (len(lines) - 1), m + w / 2
+
+    def with_ink(colour: tuple) -> Image.Image:
+        img = bare.copy()
+        d = ImageDraw.Draw(img)
+        for i, ln in enumerate(lines):
+            text(d, (cx, top + 18 * ek * i), ln, f, (*colour, 255), "mm")
+        return img
+
+    at = [(top + 18 * ek * i, cx - _tw(ln, f) / 2, writing.stops(ln, f, TRACKING)) for i, ln in enumerate(lines)]
+    return " ".join(lines), writing.Page(bare, with_ink(INK.get(bg, LABEL)), with_ink(tint_rgb(sp.item.data.get("tint"))),
+                                         writing.rows(at, sp.h), k)
+
+
+def words(sp: Sprite, sh: int) -> tuple[str, writing.Page] | None:
+    """What is written on a sprite and the pictures to write it with; None for one without words of its own."""
+    from alice.hud import ink
+
+    k = scale_for(sh)
+    return ink.page(sp.item, k) if sp.item.kind == "note" else _tag(sp, k) if sp.item.kind == "tag" else None
+
+
 def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: float = 0.0, share: float = 1.0) -> Image.Image:
     """`share`: how much of a stroke is drawn already (alice/hud/ink.py)."""
     from alice.hud import ink
@@ -991,18 +1054,8 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
     rgb = GLOW.get(sev, GLOW["info"]) if sp.item.kind == "edge" else BLUE  # edge light is vivid; the ring is brand blue
     if sp.item.kind == "box" and sp.item.data.get("tint"):
         rgb = ink.ink_of(sp.item)  # Guide's drawings in ALICE Live's Guide tint (#1538)
-    if sp.item.kind == "tag":  # Guide's label beside a shape, on the background chosen for it (#1572)
-        lines, w, h, ek = _tag_layout(sp.item.data, k)
-        bg = label_style(sp.item.data)[1]
-        if bg == "glass" and sp.item.data.get("top") is False:  # one of her own marks: the surface her words stand on
-            bg = "light"
-        m = round(MARGIN * k)
-        img.alpha_composite(_glass(w, h, round(min(12 * ek, h / 2)), False, 0.0, k, None, bg))
-        dr = ImageDraw.Draw(img)
-        y = m + h / 2 - 9 * ek * (len(lines) - 1)
-        for ln in lines:
-            text(dr, (m + w / 2, y), ln, font(round(14 * ek), 600), (*INK.get(bg, LABEL), 255), "mm")
-            y += 18 * ek
+    if sp.item.kind == "tag":
+        img = _tag(sp, k)[1].full
     elif sp.item.kind == "frame":
         side = FRAME_SIDES.get(round(sp.angle) % 360, "top")
         mask = _frame_mask(img.width, img.height, side, max(8, round(FRAME_DEPTH * k)), round(k, 3), sh)
@@ -1113,6 +1166,7 @@ class Pointer:
         self.gone_at: float | None = None
         self.rgb = BRAND_BLUE  # ALICE Live's tint for the mode she works in (#1538)
         self.tag = ""
+        self.still = False  # no motion is wanted: it stands at its target at once, and a click's ring only fades
         self.name = ""  # a small tag beside the pointer saying whose it is ("ALICE"); none outside ALICE Live
 
     @property
@@ -1134,7 +1188,7 @@ class Pointer:
         mx, my = (start[0] + x) / 2, (start[1] + y) / 2
         nx, ny = (-dy / dist, dx / dist) if dist > 1 else (0.0, 0.0)
         self.start, self.end, self.ctrl = start, (x, y), (mx + nx * bend, my + ny * bend)
-        self.t0, self.dur = now, 0.0 if dist < 2 else min(GLIDE_MAX, GLIDE_MIN + dist / (5000 * self.k))
+        self.t0, self.dur = now, 0.0 if dist < 2 or self.still else min(GLIDE_MAX, GLIDE_MIN + dist / (5000 * self.k))
         self.click = action in CLICKS
 
     def leave(self, now: float) -> None:
@@ -1172,7 +1226,7 @@ class Pointer:
         if self.click and 0 <= tr < 1:  # clicked: ring spreads and fades
             big = _big(img.size)
             d = ImageDraw.Draw(big)
-            rr = (7 + 34 * ease_out(tr)) * k
+            rr = (24 if self.still else 7 + 34 * ease_out(tr)) * k
             d.ellipse([(c - rr) * SS, (c - rr) * SS, (c + rr) * SS, (c + rr) * SS],
                       outline=(*self.rgb, int(210 * (1 - tr))), width=round(2.6 * k * SS))
             img.alpha_composite(_down(big, img.size))

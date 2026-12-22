@@ -174,7 +174,7 @@ def test_game_keys_use_the_low_byte_of_a_mapping_with_shift_bits(scancodes):
 @pytest.mark.parametrize(("seconds", "held"), [(2, 2.0), (0.001, 0.03), (60, 10.0), ("1.5", 1.5)])
 def test_game_keys_hold_for_the_given_time_within_limits(seconds, held, scancodes):
     computer.press_keys_game("w", seconds)
-    assert scancodes.sleeps == [held]
+    assert sum(scancodes.sleeps) == pytest.approx(held)  # in pieces: a key that is held repeats itself
 
 
 def test_game_keys_are_released_even_when_waiting_fails(scancodes, monkeypatch):

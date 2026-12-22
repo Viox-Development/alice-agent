@@ -815,7 +815,9 @@ def test_a_long_answer_is_taken_when_it_is_written_not_when_it_would_have_been_s
     """turnComplete waits for the spoken answer to end; after 6 s the bar used to throw the answer away."""
     monkeypatch.setattr(BarSession, "DECIDE_WAIT", 1.5)
     s, ws = bar(on_end(heard("bana bir şey anlat"), written("Uzun "), done(), written("bir cevap.")))
-    assert s.decide(*held(LOUD)).text == "Uzun bir cevap."
+    d = s.decide(*held(LOUD))
+    assert d.going and d.pilot is s and d.words == "bana bir şey anlat"  # the turn begins, and has the rest as it comes
+    assert s.chat([{"role": "user", "content": d.words}]).message["content"] == "Uzun bir cevap."
     s, ws = bar(on_end(heard("iki"), written("Bir."), done()), open_mic=True)
     took = []
     s.on_step = took.append
@@ -1165,7 +1167,7 @@ def test_one_session_serves_one_press_of_the_key_after_another(app, monkeypatch)
 
     def on(m, w):
         if "activityEnd" in m.get("realtimeInput", {}):
-            w.say(heard(f"{len(opened)} numarayı aç"), calls("reflex", cid=f"c{len(w.sent)}", goal="x", target="desktop"))
+            w.say(heard(f"{len(opened)} numarayı aç"), calls("reflex", cid=f"c{len(w.sent)}", goal=f"{len(opened)} numarayı aç", target="desktop"))
         elif "toolResponse" in m:
             w.say(says("Oldu."))
 
@@ -2288,7 +2290,7 @@ def test_a_remark_after_a_finished_job_is_no_request():
     s.close()
 
 
-@pytest.mark.parametrize("answer", ["step", "words"])
+@pytest.mark.parametrize("answer", ["step", "words", "nothing"])
 def test_dur_is_heard_though_she_answers_at_once(answer):
     """In a game her next step comes every third of a second. The one that came right after "dur" took the word with it."""
     s, ws = bar(lambda m, w: None, open_mic=True)
@@ -2297,7 +2299,8 @@ def test_dur_is_heard_though_she_answers_at_once(answer):
     s.on_stop = lambda: stops.append(1)
     s.enter()
     s._calls = {"a": ("c0", "hands")}  # a step runs
-    ws.say(heard("tamam dur"), calls("hands", cid="next", steps=[]) if answer == "step" else says("Tamam."))
+    ws.say(heard("tamam dur"), {"step": calls("hands", cid="next", steps=[]), "words": says("Tamam."),
+                                "nothing": {"serverContent": {"turnComplete": True}}}[answer])
     until(lambda: stops)
     time.sleep(0.5)
     assert stops == [1] and s._steps.empty()
@@ -2343,3 +2346,151 @@ def test_dur_right_after_a_step_she_took_by_herself_is_no_word_for_that_step():
     time.sleep(0.6)
     assert stops == [1]
     s.close()
+
+
+# ------------------------------------------------------------------ an answer in words is shown while it comes in
+def shown(chat, monkeypatch):
+    """What the bar is told, with when."""
+    out, publish = [], chat.ui.publish
+    monkeypatch.setattr(chat.ui, "publish", lambda ev: (out.append((time.monotonic(), ev)), publish(ev))[1])
+    return out
+
+
+def texts(out, kind):
+    return [ev.get("text") for _t, ev in out if ev.get("type") == kind]
+
+
+def asks_aloud(st, monkeypatch, on):
+    """The open microphone, with somebody who has just said something."""
+    n = []
+    ws = connect_bar(monkeypatch, lambda m, w: on(m, w, n))
+    chat = st.live_chat()
+    out = shown(chat, monkeypatch)
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: v.ear.session is not None)
+    v.mic(tid, LOUD)
+    until(lambda: any("audio" in r for r in ws.of("realtimeInput")) or v.mic(tid, LOUD) is None)
+    return ws, chat, out, v, tid
+
+
+def test_the_bar_shows_an_answer_from_its_first_words_on(app, monkeypatch):
+    """The words come as fast as they would be spoken. The bar stayed empty until the last one, 5 s after a question."""
+    st, _ = app
+    ws, chat, out, v, tid = asks_aloud(st, monkeypatch, lambda m, w, n: None)
+    ws.say(heard("neden gökyüzü mavi"))
+    time.sleep(0.2)
+    ws.say(written("Güneş ışığı "), written("havada "))
+    until(lambda: "havada" in "".join(texts(out, "stream_delta") + texts(out, "delta")), 5)
+    assert chat.busy and texts(out, "user") == ["neden gökyüzü mavi"]
+    ws.say(written("dağılır, "), written("en çok da mavi."), done(), {"serverContent": {"turnComplete": True}})
+    until(lambda: not chat.busy, 10)
+    assert chat.agent.messages[-1]["content"] == "Güneş ışığı havada dağılır, en çok da mavi."
+    assert [m["content"] for m in chat.agent.messages if m["role"] == "user"][-1].startswith("neden gökyüzü mavi")
+    assert texts(out, "user") == ["neden gökyüzü mavi"] and not ws.of("clientContent")[1:]  # nothing was asked twice
+    ws.say(heard("peki akşam"), written("Kızıl olur."), done(), {"serverContent": {"turnComplete": True}})
+    until(lambda: chat.agent.messages[-1]["content"] == "Kızıl olur.", 10)
+    v.end(tid)
+
+
+@pytest.mark.parametrize("said, begins", [("Açıyorum hemen", False), ("Hangi ayarları", False), ("Hangisini? Ses mi", True)])
+def test_what_is_said_to_an_order_is_shown_when_it_is_surely_no_empty_promise(app, monkeypatch, said, begins):
+    st, _ = app
+    ws, chat, out, v, tid = asks_aloud(st, monkeypatch, lambda m, w, n: None)
+    ws.say(heard("ayarları aç"), written(said))
+    time.sleep(0.6)
+    assert chat.busy is begins
+    v.cancel(tid)
+
+
+def test_a_step_after_the_first_words_is_done_in_the_same_turn(app, monkeypatch):
+    st, _ = app
+    ws, chat, out, v, tid = asks_aloud(
+        st, monkeypatch, lambda m, w, n: "toolResponse" in m and w.say(says("Burada.")))
+    ran = reflexes(chat, monkeypatch)
+    ws.say(heard("o düğme nerede"), written("Bir bakalım, "))
+    until(lambda: chat.busy, 5)
+    ws.say(calls("reflex", goal="düğme", target="desktop"))
+    until(lambda: ran and not chat.busy, 10)
+    assert chat.agent.messages[-1]["content"] == "Burada." and texts(out, "user") == ["o düğme nerede"]
+    v.end(tid)
+
+
+def test_words_said_into_an_answer_are_the_next_request(app, monkeypatch):
+    st, _ = app
+    ws, chat, out, v, tid = asks_aloud(st, monkeypatch, lambda m, w, n: None)
+    ws.say(heard("bana bir şey anlat"), written("Bir varmış "), written("bir yokmuş "))
+    until(lambda: chat.busy, 5)
+    time.sleep(0.05)
+    v.mic(tid, LOUD * 4)
+    until(lambda: v.ear.session._voice_at > v.ear.session._now.began)
+    ws.say({"serverContent": {"interrupted": True}}, heard("onu değil "), {"serverContent": {"turnComplete": True}}, heard("bir fıkra"),
+           written("Temel bir gün"), written(" gelmiş."), done(), {"serverContent": {"turnComplete": True}})
+    until(lambda: chat.agent.messages[-1]["content"] == "Temel bir gün gelmiş.", 10)
+    assert texts(out, "user") == ["bana bir şey anlat", "onu değil bir fıkra"]
+    v.end(tid)
+
+
+def test_dur_ends_an_answer_that_is_coming_in(app, monkeypatch):
+    st, _ = app
+    ws, chat, out, v, tid = asks_aloud(st, monkeypatch, lambda m, w, n: None)
+    ws.say(heard("bana bir şey anlat"), written("Bir varmış "), written("bir yokmuş "))
+    until(lambda: chat.busy, 5)
+    v.mic(tid, LOUD * 4)
+    until(lambda: v.ear.session._voice_at > v.ear.session._now.began)
+    t0 = time.monotonic()
+    ws.say(heard("dur"))
+    until(lambda: not chat.busy, 5)
+    assert time.monotonic() - t0 < 1.5
+    v.cancel(tid)
+
+
+def test_an_answer_whose_turn_cannot_begin_is_shown_when_it_is_whole(app, monkeypatch):
+    st, _ = app
+    ws, chat, out, v, tid = asks_aloud(st, monkeypatch, lambda m, w, n: None)
+    send, first = st.send, []
+    monkeypatch.setattr(st, "send", lambda text, **kw: send(text, **kw) if first else (first.append(1), (False, "not now"))[1])
+    ws.say(heard("neden gökyüzü mavi"), written("Güneş ışığı "))
+    until(lambda: first)
+    ws.say(written("dağılır."), done(), {"serverContent": {"turnComplete": True}})
+    until(lambda: chat.agent.messages[-1]["content"] == "Güneş ışığı dağılır.", 10)
+    assert texts(out, "user") == ["neden gökyüzü mavi"]
+    v.end(tid)
+
+
+def test_the_answer_to_a_held_key_begins_with_its_first_words(app, monkeypatch):
+    st, _ = app
+    ws = connect_bar(monkeypatch, on_end(heard("neden gökyüzü mavi"), written("Güneş ışığı "), written("dağılır")))
+    chat = st.live_chat()
+    out = shown(chat, monkeypatch)
+    v = st.live_voice
+    got = v.start(one=True, rate=16000)
+    v.mic(got["id"], LOUD)
+    end = v.end(got["id"])
+    assert end["text"] == "neden gökyüzü mavi" and end["first"]
+    assert st.send(end["text"], sid=chat.sid, first=end["first"], timing={"via": "one-model", "since_ms": 100})[0]
+    until(lambda: "dağılır" in "".join(texts(out, "stream_delta") + texts(out, "delta")), 5)
+    ws.say(written(" havada."), done(), {"serverContent": {"turnComplete": True}})
+    until(lambda: not chat.busy, 10)
+    assert chat.agent.messages[-1]["content"] == "Güneş ışığı dağılır havada."
+
+
+def test_a_promise_goes_back_before_the_model_has_talked_to_its_end():
+    """"Açıyorum. Şimdi ..." and no step: 6 s went by until the whole of it had been spoken, and only then it was told."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    took = []
+    s.on_step = took.append
+    ws.say(heard("ayarları aç"), written("Hemen açıyorum."))
+    time.sleep(0.2)
+    assert not told(ws)  # its step may come now
+    ws.say(written(" Ayarlarda istediğin"))
+    until(lambda: told(ws))
+    ws.say(written(" her şeyi bulursun."), {"serverContent": {"interrupted": True}}, {"serverContent": {"turnComplete": True}},
+           calls("windows", action="open", app="settings"))
+    until(lambda: took)
+    assert took[0].calls[0]["name"] == "windows" and took[0].heard == "ayarları aç" and not took[0].text and len(told(ws)) == 1
+    s.close()
+
+
+def told(ws):
+    return [m for m in ws.of("clientContent") if "you called no tool" in json.dumps(m)]

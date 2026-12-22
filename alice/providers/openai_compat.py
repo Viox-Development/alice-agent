@@ -513,7 +513,7 @@ class OpenAICompatProvider:
                             got_data = True
                         if on_first is not None and (delta.get("content") or delta.get("tool_calls")
                                                      or delta.get("reasoning_content") or delta.get("reasoning")):
-                            on_first()  # time to first token (for model ranking)
+                            on_first()
                             on_first = None
                         thought = delta.get("reasoning_content") or delta.get("reasoning")
                         if thought and isinstance(thought, str):

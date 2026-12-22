@@ -23,22 +23,22 @@
 id = "agent"
 name = "Agent and tools"
 area = "Core"
-summary = "The agent loop that plans, calls about 100 tools (files, shell, web, browser, computer, git) and answers."
+summary = "Plans, uses about 100 tools (files, commands, web, browser, computer, git) and answers."
 code = ["alice/agent.py", "alice/tools/", "alice/prompts.py", "alice/session.py", "alice/tool_results.py"]
 config = ["agent"]
 settings = ["ALICE → General", "ALICE → Tools"]
-docs = ["docs/guide/architecture.md", "docs/TOOL-STYLE.md"]
+docs = ["docs/guide/README.md", "docs/dev/architecture.md", "docs/TOOL-STYLE.md"]
 
 [[feature]]
 id = "models"
 name = "Models, router and providers"
 area = "Core"
-summary = "Picks a model per role from the free providers you have keys for, measures them and fails over automatically."
+summary = "One short order of models per job, your subscriptions first, then your free keys. A model at its limit is passed over."
 code = ["alice/providers/", "alice/decider.py"]
 config = ["roles", "thinking", "routing", "decider", "providers", "models"]
 commands = ["models"]
 settings = ["ALICE → Models", "Connections → Model keys and accounts"]
-docs = ["docs/guide/models.md", "docs/guide/keys.md", "docs/guide/architecture.md"]
+docs = ["docs/guide/models.md", "docs/guide/keys.md", "docs/dev/architecture.md", "docs/dev/jev.md"]
 
 [[feature]]
 id = "subscriptions"
@@ -54,20 +54,20 @@ docs = ["docs/guide/keys.md"]
 id = "reflex"
 name = "Reflex (System One)"
 area = "Core"
-summary = "Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, back, volume, open, focus, pause), in everyday Turkish and English, run instantly with no model call (in a game played with the arrow keys, \"sağa\" or \"sola, sonra yukarı\" are its keys), and so does one plain click on something you can see (by name, kind, position or the pointer); when several things fit ALICE asks which one; each newer part can be turned off on its own ([computer_use] flags); a dry run shows the planned steps on the HUD and sends nothing; in Drive mode a move, click or key of the user's stops ALICE at once, Drive can be turned off and its speed chosen."
+summary = "Works through a goal on the screen step by step, on things that have names. Simple commands such as \"scroll down\" run without a model."
 code = ["alice/reflex/", "alice/feature_flags.py"]
 config = ["computer_use", "drive"]
 commands = ["reflex"]
-docs = ["docs/guide/architecture.md"]
+docs = ["docs/guide/architecture.md", "docs/dev/computer-use.md"]
 
 [[feature]]
 id = "computer"
 name = "Computer control"
 area = "Core"
-summary = "Screenshots, mouse and keyboard, clipboard, app windows and UI Automation; draws, drags, plays and taps a beat at the points it sees, many steps in one call."
-code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
+summary = "Mouse, keyboard, clipboard and windows. Works at the points it sees, many steps in one call, and draws whole pictures in any program with a canvas."
+code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/mouse.py", "alice/tools/held.py", "alice/tools/until.py", "alice/tools/stale.py", "alice/tools/typed.py", "alice/tools/why.py", "alice/tools/sketch.py", "alice/tools/penplan.py", "alice/tools/lettering.py", "alice/tools/svg.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
 extra = "computer"
-docs = ["README.md#using-it"]
+docs = ["docs/guide/live.md", "docs/guide/platforms.md", "docs/dev/computer-use.md"]
 
 [[feature]]
 id = "browser"
@@ -97,7 +97,7 @@ summary = "The first-run wizard and Manage features, which install voice, comput
 code = ["alice/features.py", "alice/app/features_panel.py", "alice/app/setup_panel.py"]
 commands = ["init"]
 settings = ["Connections → Cloud and phone"]
-docs = ["README.md#first-run", "docs/guide/desktop-app.md#getting-started"]
+docs = ["docs/guide/install.md"]
 
 [[feature]]
 id = "terminal"
@@ -112,10 +112,10 @@ docs = ["docs/guide/terminal.md"]
 id = "claude-code"
 name = "Plan mode, hooks, skills, subagents, MCP"
 area = "Using ALICE"
-summary = "Claude Code-style features: plan mode, hooks, permission rules, skills, subagents, MCP servers and workflows."
+summary = "Plan mode, hooks, permission rules, commands, skills, subagents and MCP servers, in the same formats as Claude Code."
 code = ["alice/hooks.py", "alice/skills.py", "alice/subagents.py", "alice/mcp.py", "alice/workflow/"]
 settings = ["ALICE → Tools"]
-docs = ["docs/guide/features.md"]
+docs = ["docs/guide/customize.md", "docs/guide/coding.md"]
 
 [[feature]]
 id = "eval"
@@ -124,7 +124,7 @@ area = "Using ALICE"
 summary = "A test set built from real conversations that shows what is fixed and what broke."
 code = ["alice/evals.py", "evals/"]
 commands = ["eval"]
-docs = ["docs/guide/features.md", "evals/README.md"]
+docs = ["docs/guide/coding.md#turn-mistakes-into-tests", "evals/README.md", "evals/screen/README.md"]
 
 [[feature]]
 id = "github"
@@ -133,7 +133,7 @@ area = "Using ALICE"
 summary = "git and GitHub tools: branches, pull requests, checks and merges under protected-branch rules."
 code = ["alice/tools/github.py", "alice/prwatch.py", "alice/gitsafe.py"]
 config = ["github"]
-docs = ["docs/guide/features.md"]
+docs = ["docs/guide/coding.md#git-and-github"]
 
 [[feature]]
 id = "projects"
@@ -155,12 +155,12 @@ docs = ["docs/guide/council.md"]
 id = "permissions"
 name = "Permissions and safety"
 area = "Using ALICE"
-summary = "Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch, the confirmation pill before irreversible screen actions, computer use readiness, apps ALICE never sees and the log of what ALICE sent for you."
+summary = "How freely ALICE works, rules and the sandbox, the double Esc stop, the card before something that can't be undone, protection from orders in what she reads, and programs she never sees."
 code = ["alice/permissions.py", "alice/guard.py", "alice/sandbox.py", "alice/actionlog.py", "alice/safety/"]
 config = ["permissions", "safety"]
 commands = ["log"]
 settings = ["ALICE → Permissions and safety", "System → Activity"]
-docs = ["docs/guide/permissions.md", "docs/guide/assistant.md"]
+docs = ["docs/guide/permissions.md"]
 
 [[feature]]
 id = "quick-bar"
@@ -177,12 +177,12 @@ docs = ["docs/guide/quick-bar.md"]
 id = "alice-live"
 name = "ALICE Live"
 area = "Using ALICE"
-summary = "A bar on top of every window to start, watch and stop ALICE while she uses the computer, in four modes."
+summary = "A bar on top of every window: tell ALICE what to do on the screen, in one of four modes, by voice or in writing."
 code = ["alice/app/live.py", "alice/app/live_voice.py", "alice/voice/live_command.py", "alice/voice/one_model.py", "alice/voice/one_model_bar.py", "alice/voice/deeds.py", "alice/voice/one_alice.py", "alice/voice/live_models.py", "alice/voice/kept_line.py", "alice/voice/live_usage.py", "alice/voice/moment.py", "alice/voice/renew.py", "scripts/live_screen_check.py", "alice/voice/screen_feed.py"]
 config = ["live"]
 commands = []
 settings = ["ALICE → Computer control"]
-docs = ["docs/guide/live.md"]
+docs = ["docs/guide/live.md", "docs/dev/live.md"]
 
 [[feature]]
 id = "core"
@@ -194,23 +194,23 @@ config = ["core", "notify"]
 commands = ["core", "rules", "tasks"]
 settings = ["System → Core", "Automations → Rules and tasks", "Automations → Notifications"]
 extra = "core"
-docs = ["docs/guide/core.md"]
+docs = ["docs/guide/core.md", "docs/dev/architecture.md"]
 
 [[feature]]
 id = "kairos"
 name = "KAIROS"
 area = "Always on"
-summary = "The background watch that wakes on its own, looks around and only speaks up when something is useful."
+summary = "Wakes by itself in the background, looks around and speaks up only when something is useful."
 code = ["alice/kairos.py"]
 config = ["kairos"]
 settings = ["ALICE → KAIROS"]
-docs = ["docs/guide/core.md#kairos-the-background-watch"]
+docs = ["docs/guide/core.md#kairos-she-looks-around-by-herself"]
 
 [[feature]]
 id = "night"
 name = "Night review"
 area = "Always on"
-summary = "Overnight ALICE reads its own logs for repeated errors, false wakes and broken tools, and asks in the morning."
+summary = "Reads ALICE's own logs overnight for errors that come back, and tells you in the morning."
 code = ["alice/night.py"]
 config = ["night"]
 commands = ["night"]
@@ -224,7 +224,7 @@ area = "Always on"
 summary = "The daily health report of ALICE's own parts, usage per model, and giving back memory it is not using."
 code = ["alice/health_report.py", "alice/resources.py"]
 settings = ["System → Health", "System → Usage"]
-docs = ["docs/guide/assistant.md"]
+docs = ["docs/guide/troubleshooting.md", "docs/guide/core.md#at-night"]
 
 [[feature]]
 id = "memory"
@@ -243,27 +243,27 @@ summary = "A short spoken greeting when you come back to the computer after a lo
 code = ["alice/presence.py"]
 config = ["greeting"]
 settings = ["ALICE → Voice"]
-docs = ["docs/guide/assistant.md"]
+docs = ["docs/guide/core.md#when-you-come-back"]
 
 [[feature]]
 id = "gmail"
 name = "Gmail and Google"
 area = "Always on"
-summary = "Reading, searching, drafting and sending mail in several accounts, new-mail notifications, and the Google setup wizard."
+summary = "Reads, searches, drafts and sends mail from several accounts, tells you about new mail, and walks you through the Google setup."
 code = ["alice/tools/gmail.py", "alice/setup_google.py"]
 config = ["gmail"]
 commands = ["setup"]
 settings = ["Automations → Notifications"]
-docs = ["docs/guide/assistant.md", "docs/guide/connections.md"]
+docs = ["docs/guide/connections.md#google"]
 
 [[feature]]
 id = "doctor"
 name = "Doctor"
 area = "Always on"
-summary = "Tests keys, models and optional parts, checks screen control permissions (--computer-use), and makes a report for bug reports without keys in it."
+summary = "Tests keys, models and optional parts, checks what screen control needs, and makes a report without keys in it."
 code = ["alice/doctor.py", "alice/safety/readiness.py"]
 commands = ["doctor"]
-docs = ["docs/guide/assistant.md", "docs/guide/permissions.md"]
+docs = ["docs/guide/troubleshooting.md", "docs/guide/install.md#check-the-install"]
 
 [[feature]]
 id = "voice"
@@ -275,7 +275,7 @@ config = ["voice"]
 commands = ["voice"]
 settings = ["ALICE → Voice"]
 extra = "voice"
-docs = ["docs/guide/voice.md", "docs/VOICE-LOG.md", "docs/VOICE-INTEGRATION.md"]
+docs = ["docs/guide/voice.md", "docs/dev/live.md", "docs/VOICE-LOG.md"]
 
 [[feature]]
 id = "connections"
@@ -319,13 +319,13 @@ docs = ["docs/guide/plugins.md", "docs/PLUGINS.md"]
 id = "phone"
 name = "Phone app and remote access"
 area = "Connecting things"
-summary = "The Android app and phone interface: chat, notifications, calls and remote control, at home or through the relay."
+summary = "The Android app and the phone page: chat, notifications, calls and control of the computer, at home and away."
 code = ["alice/app/phone.py", "alice/app/relay.py", "android/", "relay/"]
 config = ["phone"]
 commands = ["phone", "relay"]
 settings = ["Connections → Cloud and phone"]
 extra = "home"
-docs = ["docs/guide/phone.md"]
+docs = ["docs/guide/phone.md", "docs/dev/phone-app.md"]
 
 [[feature]]
 id = "watch"
@@ -380,7 +380,7 @@ docs = ["docs/guide/anticipation.md"]
 id = "hud"
 name = "On-screen HUD"
 area = "Extras"
-summary = "A click-through overlay that draws arrows, cards and highlights over games, the desktop and the browser, and Guide marks (pointer, circle, curved arrow) that show where to click."
+summary = "A see-through layer over the screen and games: Guide's marks, ALICE's pointer, notifications and flight threats."
 code = ["alice/hud/"]
 config = ["hud"]
 commands = ["hud"]
@@ -391,7 +391,7 @@ docs = ["docs/guide/hud.md"]
 id = "timeline"
 name = "Timeline memory"
 area = "Extras"
-summary = "Text you see on screen kept locally and encrypted in a searchable timeline (off by default)."
+summary = "Keeps the text you see on screen, encrypted and only on this computer, so you can search it later. Off at first."
 code = ["alice/timeline.py", "alice/tools/timelinetool.py"]
 config = ["timeline"]
 commands = ["timeline"]
@@ -407,7 +407,7 @@ summary = "The generate_image tool and Create's Image kind, trying the image pro
 code = ["alice/imagegen.py", "alice/tools/images.py"]
 config = ["images"]
 settings = ["ALICE → Tools"]
-docs = ["docs/guide/keys.md"]
+docs = ["docs/guide/extras.md#pictures"]
 
 [[feature]]
 id = "buddy"
@@ -417,7 +417,7 @@ summary = "The little companion next to the chat box."
 code = ["alice/buddy.py"]
 config = ["buddy"]
 settings = ["ALICE → General"]
-docs = ["docs/guide/desktop-app.md#settings-ctrl"]
+docs = ["docs/guide/desktop-app.md"]
 
 [[feature]]
 id = "updates"
@@ -438,7 +438,7 @@ summary = "A headless server that keeps every account's cloud chats, the ALICE a
 code = ["alice/cloud.py", "alice/workspace.py", "alice/account/", "alice/sync/"]
 commands = ["server"]
 settings = ["Connections → Cloud and phone"]
-docs = ["docs/SERVER.md"]
+docs = ["docs/SERVER.md", "docs/guide/phone.md#away-from-home"]
 
 [[feature]]
 id = "config"

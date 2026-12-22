@@ -186,7 +186,7 @@ async function sxCloudPending(page, d) {
   const r = await acctAct("approval_code");
   if (r.ok) {
     const box = el("div", "sx-phone"), w = el("div", "sx-phone-w");
-    w.append(sxText("p", "", _("On your phone, open ALICE, then Account, then “Let a computer in”, and point it at this picture.")),
+    w.append(sxText("p", "", _("On your phone, open your account in ALICE, choose “Scan its code” under “Let a device in”, and point it at this picture.")),
       sxText("p", "", _("From another PC: Settings, Cloud and phone, this PC's name, Approve. It asks for these two:")),
       sxCode(r.code + "\n" + r.fingerprint));
     box.append(sxPicture(r.qr, _("QR code for your phone")), w);

@@ -3,7 +3,6 @@ chunks, network exceptions, and closing the probe client. No network: httpx.Mock
 
 from __future__ import annotations
 
-import json
 import time
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
@@ -12,7 +11,6 @@ import httpx
 import pytest
 
 from alice.config import ProviderConfig
-from alice.providers import ranking
 from alice.providers.openai_compat import (OpenAICompatProvider, ProviderError, classify_error,
                                            parse_retry_after, redact, summarize_body)
 from alice.providers.router import Router
@@ -48,19 +46,19 @@ def test_server_retry_after_extends_cooldown():
     cfg = make_config({"brain": ["a:m1", "b:m2"]})
     a = FakeProvider("a", [ProviderError("server", "overloaded", 503, retry_after=120)])
     b = FakeProvider("b", ["ok"])
-    r = Router(cfg, provider_factory=lambda pc: {"a": a, "b": b}[pc.name], sleep=lambda s: None, auto_cache={})
+    r = Router(cfg, provider_factory=lambda pc: {"a": a, "b": b}[pc.name], sleep=lambda s: None, lists={})
     r.chat("brain", [{"role": "user", "content": "x"}])
     left = r.cooldown_until["a:m1"] - time.monotonic()
     assert 100 < left <= 120.5  # previously a fixed 30 s (coarse Windows monotonic clock, hence a small margin)
 
 
-def test_server_short_retry_after_keeps_base_cooldown():
+def test_a_short_retry_after_is_taken_too():
     cfg = make_config({"brain": ["a:m1", "b:m2"]})
     a = FakeProvider("a", [ProviderError("server", "overloaded", 503, retry_after=2)])
     b = FakeProvider("b", ["ok"])
-    r = Router(cfg, provider_factory=lambda pc: {"a": a, "b": b}[pc.name], sleep=lambda s: None, auto_cache={})
+    r = Router(cfg, provider_factory=lambda pc: {"a": a, "b": b}[pc.name], sleep=lambda s: None, lists={})
     r.chat("brain", [{"role": "user", "content": "x"}])
-    assert r.cooldown_until["a:m1"] - time.monotonic() > 25
+    assert 0 < r.cooldown_until["a:m1"] - time.monotonic() < 3
 
 
 # -------------------------------------------------------- new status codes
@@ -130,7 +128,7 @@ def test_router_log_redacts_keys(tmp_path, monkeypatch):
         "b": {"base_url": "http://b", "api_key_env": "", "max_input_tokens": 100000}})
     a = FakeProvider("a", [ProviderError("server", "upstream said Bearer zzzzzzzzzzzzzzzz")])
     b = FakeProvider("b", ["ok"])
-    r = Router(cfg, provider_factory=lambda pc: {"a": a, "b": b}[pc.name], sleep=lambda s: None, auto_cache={},
+    r = Router(cfg, provider_factory=lambda pc: {"a": a, "b": b}[pc.name], sleep=lambda s: None, lists={},
                usage_path=tmp_path / "usage.json")
     r._log("hata: a-very-secret-key-42 echoed")
     r.chat("brain", [{"role": "user", "content": "x"}])
@@ -227,32 +225,3 @@ def test_invalid_url_does_not_escape_as_raw_exception():
     with pytest.raises(ProviderError) as ei:
         provider(handler).chat("m", [])
     assert ei.value.kind == "unreachable"
-
-
-# ------------------------------------------------------- probe client
-def test_probe_closes_its_http_client(monkeypatch):
-    closed: list[bool] = []
-    real_close = OpenAICompatProvider.close
-
-    def close(self):
-        closed.append(True)
-        real_close(self)
-
-    def fail(self, *a, **k):
-        raise ProviderError("server", "down")
-
-    monkeypatch.setattr(OpenAICompatProvider, "close", close)
-    monkeypatch.setattr(OpenAICompatProvider, "chat_stream", fail)
-    cfg = make_config({"brain": ["a:m1"]})
-    r = Router(cfg, provider_factory=lambda pc: FakeProvider(pc.name, []), auto_cache={})
-    pr = ranking.probe(r, "a:m1", specs=[{"type": "function", "function": {"name": "list_dir"}}])
-    assert pr.error_kind == "server" and closed == [True]
-
-    def ok(self, model, msgs, on_delta, **k):
-        from alice.providers.openai_compat import ChatResult
-        return ChatResult({"role": "assistant", "content": "", "tool_calls": [
-            {"id": "c", "type": "function", "function": {"name": "list_dir", "arguments": json.dumps({})}}]}, "a", model)
-
-    monkeypatch.setattr(OpenAICompatProvider, "chat_stream", ok)
-    pr = ranking.probe(r, "a:m1", specs=[{"type": "function", "function": {"name": "list_dir"}}])
-    assert pr.ok and closed == [True, True]

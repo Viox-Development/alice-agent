@@ -349,7 +349,7 @@ class Team:
         self.timeline: list[dict[str, Any]] = []  # timeline: {at, who, kind, text}
         self.usage: dict[str, dict[str, float]] = {}  # who -> {in, out, cost}: token and cost tracking
         self._live_councils: set[Any] = set()  # councils in progress (they stop when the project stops)
-        self.picks: dict[str, str] = {}  # auto model picks (name -> "domain · model")
+        self.picks: dict[str, str] = {}  # auto model picks (name -> the model)
         self._screens_warned = False
         self.plan_council = True  # plan also goes to the council when it's on (new-project window can turn it off)
         self.plan_prev_id = ""  # ID of the council that rejected the plan; the revised plan is judged against it
@@ -1178,15 +1178,15 @@ class Team:
 
     # --------------------------------------------------------------- agents
     def _role(self, name: str, model: str, thinking: str, text: str = "", domain: str = "") -> str:
-        """The agent's router role. model=auto: the best model order for the task's domain (design, code, review...)."""
+        """The agent's router role. model=auto: the order for the kind of task (small jobs: the quick one)."""
         from alice.providers import picker
 
         role = f"team:{self.id}:{name}"
         router = self.parent_ctx.router
         if model == "auto":
             domain = domain or picker.classify(text)
-            chain = picker.chain_for(router, domain, fallback="fast" if domain == "light" else "brain")
-            self.picks[name] = picker.explain(chain[0], domain) if chain else ""
+            chain = picker.chain_for(router, domain)
+            self.picks[name] = chain[0].split(":", 1)[-1].split("/")[-1] if chain else ""
         else:
             chain = list(router.chain(model))
             self.picks[name] = ""

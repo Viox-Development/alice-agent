@@ -14,7 +14,7 @@ import pytest
 
 from alice.app import cliproxy
 from alice.app.server import AppServer, AppState
-from alice.providers import picker, ranking
+from alice.providers import order
 from alice.providers.router import Router, pin_key
 from tests.conftest import FakeProvider, make_config
 
@@ -22,12 +22,12 @@ LIVE = {"a": {"base_url": "https://a.example/v1", "api_key_env": ""},
         "b": {"base_url": "https://b.example/v1", "api_key_env": ""}}
 
 
-def _router(roles=None, cache=None, providers=None, **agent) -> Router:
+def _router(roles=None, lists=None, providers=None, **agent) -> Router:
     cfg = make_config(roles or {"brain": ["auto"], "fast": ["auto"], "voice": ["auto"], "vision": ["auto"]},
                       providers=providers or LIVE, **agent)
     fakes = {n: FakeProvider(n, []) for n in cfg.providers()}
     return Router(cfg, provider_factory=lambda pc: fakes[pc.name], sleep=lambda s: None,
-                  auto_cache=cache if cache is not None else {})
+                  lists=lists if lists is not None else {})
 
 
 def _refs(view) -> set[str]:
@@ -38,13 +38,11 @@ def _refs(view) -> set[str]:
 
 
 def test_a_model_the_live_catalog_no_longer_lists_leaves_the_list_and_the_role_orders(monkeypatch):
-    """The automatic order and its built-in defaults named models the provider had retired (nvidia:z-ai/glm-5.3):
-    they showed in the model menu and Settings → Models and were tried first on every message."""
-    cache = {"probed_ts": time.time(), "chains": {"brain": ["a:gone", "a:kept"], "fast": ["a:kept"]},
-             "results": {"a:gone": {"ok": True, "quality": 90}, "a:kept": {"ok": True, "quality": 70}}}
+    """An order written in the settings can name a model the provider has retired since: it showed in the model menu
+    and Settings → Models and was tried first on every message."""
     monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: [{"id": "kept"}, {"id": "new-one"}]
                         if name == "a" else [])
-    r = _router(cache=cache)
+    r = _router({"brain": ["a:gone", "a:kept"]})
     r._real_clients = True
     view = r.catalog_view()
     assert "a:gone" not in _refs(view) and {"a:kept", "a:new-one"} <= _refs(view)
@@ -52,25 +50,19 @@ def test_a_model_the_live_catalog_no_longer_lists_leaves_the_list_and_the_role_o
     assert all(not row["retired"] for p in view for row in p["models"])
 
 
-def test_the_measured_catalog_still_counts_once_the_measurement_is_a_week_old(monkeypatch):
-    """After a week the measurement's verdicts were dropped entirely, so known-gone models came back. The live
-    catalog decides now, whatever the measurement's age."""
-    old = time.time() - 9 * 24 * 3600
-    cache = {"probed_ts": old, "chains": {"brain": ["a:gone", "a:kept"]},
-             "results": {"a:gone": {"ok": True, "quality": 90}, "a:kept": {"ok": True, "quality": 70}},
-             "catalog": {"a": ["gone", "kept"]}}
+def test_a_list_older_than_a_week_no_longer_says_what_a_provider_has(monkeypatch):
+    lists = {"read_ts": time.time() - 9 * 24 * 3600, "catalog": {"a": ["gone", "kept"]}}
     monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: [{"id": "models/kept"}] if name == "a" else [])
-    r = _router(cache=cache)
+    r = _router({"brain": ["a:gone", "a:kept"]}, lists=lists)
     r._real_clients = True
-    assert "a:gone" not in _refs(r.catalog_view())
+    assert "a:gone" not in _refs(r.catalog_view())  # the list read now decides
     assert r.chain("brain") == ["a:kept"]
 
 
 def test_without_any_catalog_nothing_is_called_retired():
     """A provider whose model list is unknown (off, local, never read) keeps every model: guessing would hide working
     ones."""
-    cache = {"chains": {"brain": ["a:x"]}, "results": {"a:x": {"ok": True, "quality": 70}}}
-    r = _router(cache=cache)
+    r = _router({"brain": ["a:x"]})
     assert r.retired("a:x") is False
     assert "a:x" in _refs(r.catalog_view())
 
@@ -79,14 +71,13 @@ def test_a_fixed_model_list_is_never_retired():
     """A paid or custom provider with its own model list is the user's word, not a catalog."""
     providers = {**LIVE, "paid": {"base_url": "https://p.example/v1", "api_key_env": "", "auto": False,
                                   "models": ["big-1"]}}
-    r = _router(providers=providers, cache={"probed_ts": time.time(), "catalog": {"paid": ["other"]}})
+    r = _router(providers=providers, lists={"read_ts": time.time(), "catalog": {"paid": ["other"]}})
     assert r.retired("paid:big-1") is False
     assert "paid:big-1" in _refs(r.catalog_view())
 
 
 def test_a_model_that_answered_model_not_found_leaves_the_list():
-    cache = {"results": {"a:x": {"ok": True, "quality": 70}, "a:y": {"ok": True, "quality": 60}}}
-    r = _router(cache=cache)
+    r = _router({"brain": ["a:x", "a:y"]})
     r.dead_models.add("a:x")
     assert _refs(r.catalog_view()) == {"a:y"}
 
@@ -105,11 +96,9 @@ def test_a_proxy_model_the_proxy_no_longer_serves_is_retired(monkeypatch):
 def test_a_retired_pick_stays_visible_with_a_warning_and_a_replacement(monkeypatch):
     """A model picked by hand that the provider retired is not silently dropped from the page: it shows, marked, and
     the page names what to use instead (the newest model of the same family)."""
-    cache = {"probed_ts": time.time(), "chains": {"brain": ["a:other-2"]},
-             "results": {"a:other-2": {"ok": True, "quality": 60}}}
     monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: [
         {"id": "flagship-4"}, {"id": "flagship-5"}, {"id": "other-2"}] if name == "a" else [])
-    r = _router(cache=cache)
+    r = _router()
     r._real_clients = True
     r.role_overrides["brain"] = ["a:flagship-3"]
     r.catalog_view()
@@ -119,17 +108,12 @@ def test_a_retired_pick_stays_visible_with_a_warning_and_a_replacement(monkeypat
 
 
 def test_a_retired_pick_without_a_newer_sibling_suggests_the_roles_automatic_choice(monkeypatch):
-    cache = {"probed_ts": time.time(), "chains": {"fast": ["a:small"]}, "results": {"a:small": {"ok": True}}}
     monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: [{"id": "small"}] if name == "a" else [])
-    r = _router(cache=cache)
+    r = _router({"fast": ["a:small"]})
     r._real_clients = True
     r.catalog_view()
     r.role_overrides["fast"] = ["a:unique-1"]
     assert r.retired_pins() == [{"role": "fast", "ref": "a:unique-1", "suggest": "a:small"}]
-
-
-def test_the_built_in_default_order_names_no_retired_model():
-    assert "nvidia:z-ai/glm-5.3" not in ranking.DEFAULT_AUTO["brain"]
 
 
 # -- roles ------------------------------------------------------------------------------------------------------
@@ -142,15 +126,13 @@ def test_the_built_in_default_order_names_no_retired_model():
 ])
 def test_model_size_is_read_from_whole_words(model, tier):
     """"mini" inside "gemini" made Gemini Pro a small model: it led the quick-tasks order and voice sorted it wrong."""
-    assert _router()._tier(model) == tier
+    assert order.size(model) == tier
 
 
-def test_quick_tasks_get_no_large_gemini_model(monkeypatch):
+def test_quick_tasks_get_no_large_gemini_model():
     providers = {"cliproxy": {"base_url": "http://p", "api_key_env": "", "max_input_tokens": 200000},
                  "a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 100000}}
-    monkeypatch.setattr(picker, "quality", lambda r: {"cliproxy:gemini-3-pro": 90,
-                                                      "cliproxy:gemini-3.8-flash-high": 70}.get(r, 0))
-    r = _router(providers=providers, cache={"chains": {"fast": ["a:y"]}})
+    r = _router(providers=providers)
     r._subscription_models = ["gemini-3-pro", "gemini-3.8-flash-high"]
     fast = r.chain("fast")
     assert "cliproxy:gemini-3-pro" not in fast and fast[0] == "cliproxy:gemini-3.8-flash-high"

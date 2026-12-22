@@ -1,0 +1,57 @@
+# Bağlantılar
+
+[English](../connections.md) · Türkçe
+
+Bir servisi bağla, ALICE her sohbette kullansın: "cuma günü ne var?", "spor listemi çal", "Steam'de kim açık?". Hepsi
+Ayarlar → Bağlantılar → **Servisler** sayfasında.
+
+| Servis | Ne yapabilir | Ne gerekir |
+|---|---|---|
+| **Google Takvim** | etkinlikleri görür, arar, ekler, siler | [Google](#google) |
+| **Google Drive, Dokümanlar, E-Tablolar** | dosya bulur, okur, belge ve tablo yazar | [Google](#google) |
+| **Gmail** | arar, okur, taslak yazar, gönderir, arşivler; birkaç hesap | [Google](#google) |
+| **Spotify** | çalar, durdurur, arar, ses, listeler | [Spotify geliştirici sayfasından](https://developer.spotify.com/dashboard) istemci kimliği |
+| **Steam** | kütüphane, oynama süresi, arkadaşlar, haberler | [API anahtarı](https://steamcommunity.com/dev/apikey) |
+| **YouTube** | arama, sayılar, yorumlar | [Google Cloud'dan](https://console.cloud.google.com/apis/credentials) API anahtarı |
+| **Discord** | kanalları okur, mesaj gönderir | sunucuna eklediğin [bir bot](https://discord.com/developers/applications) |
+| **GitHub** | depolar, pull request'ler, kontroller | [GitHub girişin](coding.md#git-ve-github) |
+
+**Bağlan** düğmesine bas ya da anahtarı yapıştırıp kaydet. Eksik olanı ALICE söyler.
+
+Terminalde `alice connect` hepsini listeler, `alice connect spotify` giriş yapar, `alice connect spotify --logout` çıkar.
+
+## Google
+
+Google bir kereliğine kendi istemcini oluşturmanı ister. Ücretsiz, on dakika kadar sürer, ALICE adım adım götürür:
+Servisler sayfasında **Google** bölümünü aç ya da şunu çalıştır:
+
+```bash
+alice setup google
+```
+
+Her sayfayı açar, orada nereye basacağını söyler. Yarıda bırakırsan yeniden başlat, yapılanlar kalır.
+
+Sonra Takvim'i ve Drive'ı bağla, her posta kutusu için **Gmail hesabı ekle** düğmesine bas. Terminalde:
+
+```bash
+alice connect gmail --account personal
+alice connect gmail --account school
+```
+
+ALICE maili göndermeden önce sana gösterir. Önemli bir mail gelince söyler; hangisinin önemli sayılacağını
+`[gmail] notify_query` belirler, Gmail araması gibi yazılır.
+
+## Bağlantısı olmayan siteler
+
+WhatsApp, Instagram ve TikTok kişisel hesaplar için bir şey sunmuyor. ALICE onları senin gibi tarayıcıdan kullanır:
+[Uygulamalar](apps.md).
+
+## Kendi servisin
+
+Çoğu web servisi kod yazmadan, kısa bir metin dosyasıyla eklenir. Servisler sayfasındaki **Servis ekle** bir tane
+başlatır; biçimini [Connect a service](../../CONNECT.md) (İngilizce) anlatır.
+
+## Girişler nerede
+
+Anahtarlar `~/.alice/.env`, girişler `~/.alice/connect.json` dosyasında, yalnız sen okuyabilirsin. ALICE'in bir serviste
+okuduğu [dış içerik](permissions.md#okuduğu-şey-emir-değil) sayılır, gönderdiği mesajlar hep onayını ister.

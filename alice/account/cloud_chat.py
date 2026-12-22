@@ -863,9 +863,7 @@ class Chats:
         self.cfg = cloud_config(cfg)
         # provider_factory: tests give a synthetic provider; the server uses the real clients.
         self.router = Router(self.cfg, provider_factory=self.provider_factory,
-                             auto_cache={} if self.provider_factory else None)
-        # No daily model measurement from an account core: it would call every provider the account has a key for.
-        self.router._probe_checked = True
+                             lists={} if self.provider_factory else None)
         self.decider = Decider.from_config(self.cfg, self.router)
         self.tools = cloud_tools(self.cfg)
 

@@ -5,7 +5,7 @@ Copies scripts/deploy_oracle.sh to the server and runs it there as a background 
 log file, then follows the log with short calls, so a slow step (apt, pip, the certificate) never leaves an ssh
 session hanging. The server must be reachable as an ssh alias with passwordless sudo.
 
-  scripts/deploy_oracle.ps1 [-Server alice-oracle] [-Ref main] [-PublicHost 204-216-213-242.sslip.io] [-Email you@x]
+  scripts/deploy_oracle.ps1 [-Server alice-oracle] [-Ref main] [-PublicHost alice.example.com] [-Email you@x]
                              [-MaxAccounts 50]
 
 -PublicHost is needed only the first time or to change the name; the server keeps it. -MaxAccounts sets how many

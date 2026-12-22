@@ -384,7 +384,7 @@ def test_navigate_tab_uses_a_blank_front_tab(browser, keys):
 
 
 def test_navigate_tab_opens_a_new_tab_over_a_page(browser, keys):
-    assert desktop.navigate_tab("kedi videoları", "Opera") == "opened in a new tab: kedi videoları"
+    assert desktop.navigate_tab("kedi videoları", "Opera").startswith("searched the web for 'kedi videoları' in a new tab")
     assert keys[0] == "ctrl+t"
 
 
@@ -395,7 +395,7 @@ def test_navigate_tab_forced_tab_choice_skips_the_search(browser, keys, monkeypa
 
 def test_navigate_tab_names_the_default_browser(browser, monkeypatch):
     monkeypatch.setattr(desktop, "browser_window_title", lambda: "Firefox")
-    assert desktop.navigate_tab("kedi").endswith("kedi")
+    assert "'kedi'" in desktop.navigate_tab("kedi")
 
 
 # ------------------------------------------------------------------ UI Automation tree

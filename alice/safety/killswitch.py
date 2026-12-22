@@ -124,7 +124,7 @@ class HeldInputTracker:
                 log.exception("could not release key %s", k)
         for b in buttons:
             try:
-                pg.mouseUp(button=b)
+                lift(pg, b)
                 released.append(f"mouse:{b}")
             except Exception:  # noqa: BLE001
                 log.exception("could not release mouse button %s", b)
@@ -143,6 +143,21 @@ held_tracker = HeldInputTracker()
 def release_all_held(pyautogui_module: Any = None) -> list[str]:
     """Release every key and mouse button held by an executor right now (100% of them; #1378)."""
     return held_tracker.release_all(pyautogui_module)
+
+
+def lift(pg: Any, button: str, **how: Any) -> None:
+    """The button up, wherever the pointer is: in a corner of the screen pyautogui raises its emergency stop before it does
+    anything, also before it lets a button go, and the user was left with one that is held down."""
+    from alice.tools import mouse
+
+    safe = getattr(pg, "FAILSAFE", None)
+    if safe:
+        pg.FAILSAFE = False
+    try:
+        mouse.up(pg, button, **how)
+    finally:
+        if safe:
+            pg.FAILSAFE = safe
 
 
 @contextmanager
