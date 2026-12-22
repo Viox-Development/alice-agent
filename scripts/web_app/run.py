@@ -83,6 +83,7 @@ def account_server(port: int, launch: webapps.Launch) -> tuple[web.Web, Any]:
     server.web = site = web.Web(server, own, root, f"http://localhost:{port}", webapps.WebApps(root, launch=launch))
     site.cloud = lambda browser, live: None  # no cloud cores here: the page shows none, as the demo's desktop
     site.apps.begin()
+    site.push.begin()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return site, httpd
 
@@ -117,6 +118,7 @@ def main() -> None:
         pass
     finally:
         httpd.shutdown()
+        site.push.stop()
         site.apps.stop()
         desktop.terminate()
         site.api.store.close()

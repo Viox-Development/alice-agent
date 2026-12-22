@@ -417,11 +417,26 @@ class CallManager:
             return True
         if not self.app.cfg.data.get("voice", {}).get("call_live", True):
             return False
+        if self._gemini():
+            return True
         try:
             from alice.voice.live_chatgpt import RealtimeSession
 
             return bool(RealtimeSession(self.app.cfg, None).available)
         except Exception:  # noqa: BLE001
+            return False
+
+    def _gemini(self) -> bool:
+        """On the web a call has the person's own Gemini key: the other live voice needs the proxy on their computer."""
+        from alice import hosts
+
+        if hosts.place() != hosts.WEB:
+            return False
+        try:
+            from alice.app.call_gemini import GeminiCall
+
+            return bool(GeminiCall(self.app.cfg, None).available)
+        except Exception:  # noqa: BLE001 - without it the call goes sentence by sentence
             return False
 
     def _make_session(self, c: Call) -> Any:
@@ -458,9 +473,12 @@ class CallManager:
         if self._live_factory is not None:
             rt = self._live_factory(c.chat.agent, PhoneOut)
         else:
-            from alice.voice.live_chatgpt import RealtimeSession
-
             from alice.voice.assistant import voice_log
+
+            if self._gemini():
+                from alice.app.call_gemini import GeminiCall as RealtimeSession
+            else:
+                from alice.voice.live_chatgpt import RealtimeSession
 
             rt = RealtimeSession(self.app.cfg, c.chat.agent, log=lambda line: voice_log(f"call: {line}"),
                                  out_factory=PhoneOut)
@@ -542,6 +560,8 @@ class CallManager:
                 try:
                     c.rt.converse(first, c.mic, c.stop)
                     first, fails = "", 0
+                    if c.hang_after_turn and getattr(c.rt, "goodbye", False) is True and c.state == "active":
+                        self._end(c, "hangup")  # Gemini's session goes quiet on a goodbye instead of answering it
                 except Exception as e:  # noqa: BLE001 - connection lost: reconnect, if fails fall back to legacy path
                     fails += 1
                     self._log_error("live", e)

@@ -417,7 +417,8 @@ def test_plugin_new_keeps_the_file_when_it_cannot_be_opened(monkeypatch, plugin_
 def test_plugin_folder_is_made_and_opened(monkeypatch, plugin_dir):
     opened: list[Path] = []
     monkeypatch.setattr(setup_panel, "open_file", opened.append)
-    assert make_panel().action("plugin_folder", {}) == {"ok": True}
+    r = make_panel().action("plugin_folder", {})
+    assert r["ok"] and r["path"] == str(opened[0])  # a page in a browser shows it itself
     assert opened == [plugin_dir] and plugin_dir.is_dir()
 
 

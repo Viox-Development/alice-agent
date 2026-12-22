@@ -95,7 +95,7 @@ def test_the_password_the_recovery_code_and_the_passkey_still_work(path, tmp_pat
 def test_the_new_tables_are_strict_keep_a_copy_and_drop_what_nobody_owns(path):
     st.AccountStore(path, SECRET).close()
     db = sqlite3.connect(path)
-    assert migrations.version(db) == migrations.LATEST == 3
+    assert migrations.version(db) == migrations.LATEST == 4
     assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     made = {r[0]: r[1] for r in db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")}

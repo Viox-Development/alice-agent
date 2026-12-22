@@ -384,7 +384,7 @@ class SetupPanel:
         folder = plugins.plugin_dir()
         folder.mkdir(parents=True, exist_ok=True)
         open_file(folder)
-        return {"ok": True}
+        return {"ok": True, "path": str(folder)}
 
     # Shortcut
     def _shortcut(self, d: dict[str, Any]) -> dict[str, Any]:

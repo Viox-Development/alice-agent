@@ -333,6 +333,9 @@ idle_minutes = 15          # how long one runs on after its last tab was closed
 | Sign-in | on the account page, which comes back only to this name |
 | A session | half an hour unused and eight hours in all; on a computer the person says is their own, 7 and 30 days. It is listed with the account's devices and can be ended there |
 | A full server | says so. Nobody with an open tab, and no ALICE at work, is stopped for somebody else |
+| Notifications | for a browser on somebody's own computer or phone, once they switch them on (`alice/account/push.py`). This server encrypts each one for that browser and sends it to the browser's push service, so it needs to reach `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`. On an iPhone the page has to be on the Home Screen. An ALICE that isn't running sends none |
+| Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<host>/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`) |
+| The microphone | the browser's. Writing down what it hears needs the person's Groq, Gemini or ElevenLabs key; a live call needs a Gemini key, and without one it goes sentence by sentence |
 
 The reverse proxy passes the name through unchanged, without buffering, and takes requests up to 32 MB there.
 

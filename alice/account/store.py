@@ -300,6 +300,7 @@ class AccountStore:
         self._clock = clock
         self._lock = threading.RLock()  # one connection for every server thread: reads take it too
         self._subject_key = _derive(secret, b"identity-subject")
+        self.derive: Callable[[bytes], bytes] = lambda label: _derive(secret, label)  # 32 bytes for another use (push.py)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not path.exists():
             path.touch(mode=0o600)

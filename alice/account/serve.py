@@ -179,6 +179,7 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
         tidier = keep_tidy(account_api, stop)
         if account_api.web is not None:
             account_api.web.apps.begin()
+            account_api.web.push.begin()
         syncer = start_sync(account_api, root)
         if syncer is not None:
             print(_("Account sync running: memory and logins of every account, every {seconds} s",
@@ -192,6 +193,7 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
             syncer.stop()  # before the store closes: it reads the vaults
         stop.set()
         if account_api.web is not None:
+            account_api.web.push.stop()
             account_api.web.apps.stop()
         if tidier is not None:
             tidier.join(5)

@@ -78,12 +78,39 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def permission_url(auth: Auth, client_id: str, redirect: str, state: str, challenge: str) -> str:
+    """The service's page where the user allows it; it sends them back to `redirect` with a code."""
+    params = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect, "state": state,
+              **auth.extra_authorize}
+    if auth.scopes:
+        params["scope"] = " ".join(auth.scopes)
+    if auth.pkce:
+        params.update(code_challenge=challenge, code_challenge_method="S256")
+    return auth.authorize_url + ("&" if "?" in auth.authorize_url else "?") + urllib.parse.urlencode(params)
+
+
+def exchange(auth: Auth, name: str, client_id: str, client_secret: str, code: str, redirect: str, verifier: str) -> dict[str, Any]:
+    """Trade the code for a token and keep it. Raises OAuthError."""
+    import httpx
+
+    data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client_id}
+    if auth.pkce:
+        data["code_verifier"] = verifier
+    if client_secret:
+        data["client_secret"] = client_secret
+    try:
+        r = httpx.post(auth.token_url, data=data, headers={"Accept": "application/json"}, timeout=30)
+    except Exception as e:  # noqa: BLE001
+        raise OAuthError(_("could not get the token: {error}", error=e)) from e
+    if r.status_code >= 400:
+        raise OAuthError(_("could not get the token (HTTP {code}): {text}", code=r.status_code, text=r.text[:200]))
+    return _save(name, _json(r))
+
+
 def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", timeout: float = 240.0,
               open_browser: Callable[[str], Any] = webbrowser.open,
               emit: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Obtain authorization in browser, store and return token. Raises OAuthError on failure."""
-    import httpx
-
     say = emit or (lambda _s: None)
     try:
         # Each connection in a separate thread: if the browser opens an idle pre-connection first, a single-thread
@@ -99,13 +126,7 @@ def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", ti
     _Catcher.result = {}
     _Catcher.done = threading.Event()
     verifier, challenge = _pkce()
-    params = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect, "state": state,
-              **auth.extra_authorize}
-    if auth.scopes:
-        params["scope"] = " ".join(auth.scopes)
-    if auth.pkce:
-        params.update(code_challenge=challenge, code_challenge_method="S256")
-    url = auth.authorize_url + ("&" if "?" in auth.authorize_url else "?") + urllib.parse.urlencode(params)
+    url = permission_url(auth, client_id, redirect, state, challenge)
 
     t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
     t.start()
@@ -122,19 +143,7 @@ def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", ti
     if "error" in _Catcher.result:
         raise OAuthError(_("authorization failed: {error}", error=_Catcher.result["error"]))
 
-    data = {"grant_type": "authorization_code", "code": _Catcher.result["code"], "redirect_uri": redirect,
-            "client_id": client_id}
-    if auth.pkce:
-        data["code_verifier"] = verifier
-    if client_secret:
-        data["client_secret"] = client_secret
-    try:
-        r = httpx.post(auth.token_url, data=data, headers={"Accept": "application/json"}, timeout=30)
-    except Exception as e:  # noqa: BLE001
-        raise OAuthError(_("could not get the token: {error}", error=e)) from e
-    if r.status_code >= 400:
-        raise OAuthError(_("could not get the token (HTTP {code}): {text}", code=r.status_code, text=r.text[:200]))
-    tok = _save(name, _json(r))
+    tok = exchange(auth, name, client_id, client_secret, _Catcher.result["code"], redirect, verifier)
     say(_("connection done"))
     return tok
 
