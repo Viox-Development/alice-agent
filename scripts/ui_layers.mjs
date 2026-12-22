@@ -36,7 +36,7 @@ export async function layerChecks({ browser, base, token, bundle, out, errors, s
   try { await phoneLayers({ browser, base, token, bundle, out, errors }); } catch (e) { errors.push(`phone layers: ${line(e)}`); }
 }
 
-async function desktopLayers({ browser, base, token, out, errors, w, h }) {
+async function desktopLayers({ browser, base, token, out, errors, setTheme, w, h }) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`layers ${w}x${h}: ${e.message}`));
