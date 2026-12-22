@@ -26,11 +26,15 @@ from alice.tools.hands import NOT_SEEN, Hands, Step, the_screen
 from alice.tools.penplan import Area, Line, Plan
 from alice.tools.svg import BadSvg, Colour, Drawing, read
 
-SPEED = 4500.0  # px/s of a long line
-CORNER = 0.007  # s for each point of a line: an app that gets them faster leaves some out
-SHORTEST = 0.03  # s of one line
+CORNER = 0.010  # s on each point of a line to begin with. An app that is slower leaves some out, which the picture shows
+SLOWER = 1.6  # times as long after that...
+SLOWEST = 0.07  # ...up to this
 GRIP = 0.012  # s the button is down before a line and after it
-BATCH = 12  # lines sent between two looks at the clock
+BATCH = 12  # lines between two looks at the canvas
+NEW = 3  # as many after a colour was chosen: did the app take it?
+HOVER, HOVER_LONG = 0.015, 0.08  # s on a colour or a tool before the click and in it: some apps see only what the pointer has
+# been over for a moment, and then the line comes in the old colour
+THERE = 0.9  # of a line's own pixels must have ink: less, and corners are missing
 MAX_SECONDS = 100.0  # of one drawing: after that the model looks
 APPEARS = 0.9  # s at most for the first line to be seen
 FILLS = 0.5  # s at most for a filled area to be seen
@@ -206,12 +210,12 @@ class Sketch(Tool):
                     "on something coloured; each one in the SVG becomes the most similar of these. Without them all is drawn in the colour that is chosen now.",
                     "items": {"type": "object", "properties": {
                         "colour": {"type": "string", "description": "#rrggbb as it looks there"},
-                        "at": {"type": "array", "items": {"type": "number"}, "description": "[y, x]"}}, "required": ["colour", "at"]}},
+                        "at": {"type": "array", "items": {"type": "number"}, "description": "Its place: [y, x]"}}, "required": ["colour", "at"]}},
         "pen": {"type": "object", "description": "The app's pen or brush, always when you give a bucket.", "properties": {
-            "at": {"type": "array", "items": {"type": "number"}, "description": "[y, x]"},
+            "at": {"type": "array", "items": {"type": "number"}, "description": "Its place: [y, x]"},
             "name": {"type": "string", "description": "What it is called in the app, if you know"}}, "required": ["at"]},
         "bucket": {"type": "object", "description": "The app's tool that fills an area, if it has one. Without it areas are hatched with the pen.",
-                   "properties": {"at": {"type": "array", "items": {"type": "number"}, "description": "[y, x]"},
+                   "properties": {"at": {"type": "array", "items": {"type": "number"}, "description": "Its place: [y, x]"},
                                   "name": {"type": "string", "description": "What it is called in the app, if you know"}}, "required": ["at"]},
         "instead": {"type": "boolean", "description": "Take your last drawing back first (undo), then draw this one."},
     }, ["svg", "box"])
@@ -254,6 +258,7 @@ class Artist:
         self.paper: Colour = (255, 255, 255)
         self.rect = whole
         self.pen = PEN
+        self.corner, self.hover = CORNER, HOVER
         self.lines = self.filled = 0
         self.notes: list[str] = []
         self.began = time.monotonic()
@@ -270,18 +275,39 @@ class Artist:
     def click(self, at: tuple[int, int]) -> None:
         self.send(Step("click", [at], said=1))
 
+    def press(self, at: tuple[int, int]) -> None:
+        """A button or a colour of the app."""
+        self.send(Step("move", [at], said=1))
+        self.wait(self.hover)
+        self.send(Step("click", [at], said=1, seconds=self.hover))
+        self.wait(self.hover)
+
+    def undo(self, times: int, before: Any) -> bool:
+        """Is the canvas as it was before?"""
+        for _n in range(times):
+            self.send(Step("key", keys=["ctrl+z"]))
+            self.wait(0.02)
+        end = time.monotonic() + FILLS
+        while self.changed(before, self.shot()).histogram()[255] >= 40:
+            if time.monotonic() > end:
+                return False
+            self.wait(0.04)
+        return True
+
     def take(self, what: str) -> None:
         at = self.tools.pen if what == "pen" else self.tools.bucket
         if self.holding != what and at is not None:
-            self.click(at)
-            time.sleep(0.05)
+            self.press(at)
         self.holding = what
+
+    def again(self, colour: Colour) -> None:
+        self.chosen, self.hover = None, HOVER_LONG
+        self.choose(colour)
 
     def choose(self, colour: Colour) -> None:
         at = self.tools.colours.get(colour)
         if self.chosen != colour and at is not None:
-            self.click(at)
-            time.sleep(0.03)
+            self.press(at)
         self.chosen = colour
 
     def step(self, line: Line) -> Step:
@@ -292,7 +318,7 @@ class Artist:
             pts = [pts[0], (pts[0][0] + 1, pts[0][1])]
         if len(pts) == 2:  # two points are something that is moved (hands.py), more are a line
             pts.insert(1, ((pts[0][0] + pts[1][0]) // 2, (pts[0][1] + pts[1][1]) // 2))
-        return Step("drag", pts, said=len(pts), seconds=max(SHORTEST, CORNER * len(pts), line.length() / SPEED), grip=GRIP, press=GRIP)
+        return Step("drag", pts, said=len(pts), seconds=self.corner * (len(pts) - 1), grip=GRIP, press=GRIP, corners=True)
 
     def late(self) -> bool:
         return time.monotonic() - self.began > MAX_SECONDS
@@ -302,17 +328,64 @@ class Artist:
         for colour, some in penplan.by_colour(lines):
             self.take("pen")
             self.choose(colour)
-            for i in range(0, len(some), BATCH):
+            at, many = 0, NEW
+            while at < len(some):
                 if self.late():
                     return False
-                try:
-                    self.send(*(self.step(ln) for ln in some[i:i + BATCH]))
-                except ToolError as e:  # "3 of 12 steps were done": they are on the canvas and can be taken back
-                    done = re.search(r"\((\d+) of \d+ steps", str(e))
-                    self.lines += int(done[1]) if done else 0
-                    raise
-                self.lines += len(some[i:i + BATCH])
+                self.put(some[at:at + many], colour)
+                at, many = at + many, BATCH
         return True
+
+    def put(self, some: list[Line], colour: Colour) -> None:
+        """Some lines, and once more when the canvas shows that the app didn't get all of it: more slowly, or in the right colour."""
+        for turn in range(5):
+            before = self.shot()
+            try:
+                self.send(*(self.step(ln) for ln in some))
+            except ToolError as e:  # "3 of 12 steps were done": they are on the canvas and can be taken back
+                done = re.search(r"\((\d+) of \d+ steps", str(e))
+                self.lines += int(done[1]) if done else 0
+                raise
+            self.lines += len(some)
+            wrong = self.wrong(before, some, colour)
+            if not wrong or turn == 4 or self.late() or (wrong == "shape" and self.corner >= SLOWEST):
+                break
+            if not self.undo(len(some), before):
+                self.notes.append("Some lines are not quite right, and undo did not take them back.")
+                break
+            self.lines -= len(some)
+            if wrong == "colour":
+                self.again(colour)
+            else:
+                self.corner = min(SLOWEST, self.corner * SLOWER)
+
+    def wrong(self, before: Any, some: list[Line], colour: Colour) -> str:
+        """What the canvas shows of these lines: "" = as they should be, "colour", "shape"."""
+        from PIL import Image, ImageChops, ImageStat
+
+        mine = self.band(some, 1)
+        want = self.real.get(colour, colour)
+        size = max(1, mine.histogram()[255])
+        end, share = time.monotonic() + FILLS, 0.0
+        while True:
+            self.wait(0.03)
+            shot = self.shot()
+            marks = self.changed(before, shot, 24)
+            if colour != NOW:  # over something that has this colour already nothing changes
+                marks = ImageChops.lighter(marks, ImageChops.invert(self.changed(shot, Image.new("RGB", shot.size, want), SAME)))
+            last, share = share, ImageChops.darker(mine, marks).histogram()[255] / size
+            if share >= THERE or time.monotonic() > end or share and share == last:
+                break
+        if colour != NOW:
+            r, g, b = ImageChops.difference(before, shot).split()
+            ink = ImageChops.darker(ImageChops.lighter(ImageChops.lighter(r, g), b), mine)
+            most = next((v for v in range(255, 0, -1) if sum(ink.histogram()[v:]) >= 5), 0)
+            if most > INK:  # a soft pen is paler at its sides
+                full = ink.point([255 if v >= 0.8 * most else 0 for v in range(256)])
+                mean = ImageStat.Stat(shot, full).mean
+                if _apart((round(mean[0]), round(mean[1]), round(mean[2])), want) > LIKE:
+                    return "colour"
+        return "" if share >= THERE else "shape"
 
     # -------------------------------------------------------------- eyes
     def shot(self) -> Any:
@@ -358,15 +431,16 @@ class Artist:
         self.send(self.step(line))
         self.lines += 1
         near = self.band([line], 40)
-        end, ink, beside = time.monotonic() + APPEARS, 0, 0
+        end, ink, beside, last = time.monotonic() + APPEARS, 0, 0, -1
         size, long = self.rect.width * self.rect.height, max(line.length(), 1.0)
         while True:
             self.wait(0.05)
             marks = self.changed(before, self.shot())
             ink, all_ = ImageChops.darker(marks, near).histogram()[255], marks.histogram()[255]
             beside = all_ - ink
-            if ink >= 0.4 * long or time.monotonic() > end:
+            if ink >= 0.4 * long and all_ == last or time.monotonic() > end:
                 break
+            last = all_
         if beside > max(0.03 * size, 3 * ink):
             self.send(Step("key", keys=["ctrl+z"]))
             raise ToolError("NOT DONE: the first line changed a large part of the canvas, so what is chosen in the app is not a pen but "
@@ -375,9 +449,14 @@ class Artist:
             raise ToolError(f"NOT DONE, {NOT_SEEN}: the first line left " + ("only a few dots" if ink else "nothing") + " on the canvas, so nothing "
                             "else was drawn. Look at the picture: is a pen or brush chosen (not a rubber, a selection or a text tool), is its colour "
                             "different from the paper, is the box on the canvas, is a menu open? Put it right, then call sketch again.")
-        self.wait(0.05)
         marks = ImageChops.darker(self.changed(before, self.shot(), 90), near)
         self.pen = min(30.0, max(1.0, marks.histogram()[255] / long))
+        if self.wrong(before, [line], line.colour) and self.undo(1, before):
+            self.lines -= 1
+            if self.corner < SLOWEST:
+                self.corner = min(SLOWEST, self.corner * SLOWER)
+            self.again(line.colour)
+            self.put([line], line.colour)
 
     # -------------------------------------------------------------- the bucket
     def fill(self, plan: Plan) -> list[tuple[Any, Colour]]:
@@ -409,12 +488,17 @@ class Artist:
                         shot = self.shot()
                         if far(shot.getpixel((x, y)), was.getpixel((x, y))) > 8 or time.monotonic() > end:
                             break
+                    if far(shot.getpixel((x, y)), was.getpixel((x, y))) > 8 and _apart(shot.getpixel((x, y)), self.look(colour)) > LIKE \
+                            and self.undo(1, was):  # the app has not taken the colour yet
+                        self.again(colour)
+                        self.click((self.rect.left + x, self.rect.top + y))
+                        self.wait(0.15)
+                        shot = self.shot()
                     marks = self.changed(was, shot, 12)
                     done = marks.histogram()[255]
                     over = done - ImageChops.darker(marks, may).histogram()[255]
                     if over > max(300, 0.3 * area.size):  # through a gap, all over the paper
-                        self.send(Step("key", keys=["ctrl+z"]))
-                        self.wait(0.12)
+                        self.undo(1, was)
                         shot = self.shot()
                         left.append((self.part(plan, area), colour))
                     elif not done:
@@ -531,7 +615,8 @@ class Artist:
         lines = [ln for ln in plan.first or plan.last if ln.colour != self.paper or not for_paper]
         if not lines:
             raise ToolError("NOT DONE: nothing of this drawing would be seen, as all of it has the colour of the paper. Give the colours.")
-        probe = max(lines[:40], key=lambda ln: min(ln.length(), 300.0))
+        # The one with the most corners tells whether the app gets them all
+        probe = max(lines[:40], key=lambda ln: (min(ln.length(), 80.0), len(ln.points)))
         self.ctx.state["sketch"] = self
         whole, why = False, None
         try:
@@ -562,17 +647,12 @@ class Artist:
         if not isinstance(old, Artist) or old.before is None:
             return
         self.ctx.state["sketch"] = None
-
-        def gone() -> bool:
-            return self.changed(old.before, old.shot()).histogram()[255] < 40
-
         for _n in range(old.lines + old.filled + UNDO_MORE):
-            if gone():
+            if self.changed(old.before, old.shot()).histogram()[255] < 40:
                 return
             self.send(Step("key", keys=["ctrl+z"]))
             self.wait(0.03)
-        self.wait(0.2)
-        if not gone():
+        if not old.undo(0, old.before):
             raise ToolError("NOT DONE: undo did not take the last drawing away completely, so the new one was not begun. Look at the picture, make "
                             "the canvas empty in the way this app has for it, then call sketch without instead.")
 

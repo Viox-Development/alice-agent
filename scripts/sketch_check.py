@@ -83,7 +83,7 @@ def main(out: Path) -> int:
         (out / f"{where}-{name}.jpg").write_bytes(base64.b64decode(res.images[0]))
         said = res.text.split("RESULT")[0]
         pen = ctx.state["sketch"].pen
-        check(f"{where}: {name}", res.text.startswith("done:") and "NOT " not in said and took < most, f"{' '.join(said.split())}; {took:.1f} s, a pen of {pen:.1f} px")
+        check(f"{where}: {name}", res.text.startswith("done:") and "NOT " not in said and took < most, f"{' '.join(said.split())}; {took:.1f} s, a pen of {pen:.1f} px, {ctx.state['sketch'].corner * 1000:.0f} ms a corner")
         return res.text
 
     def stop(where: str, **args: Any) -> None:

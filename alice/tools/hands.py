@@ -67,6 +67,7 @@ class Step:
     said: int = 0  # points as the model gave them, before a curve was laid through
     grip: float = GRIP  # s it holds on at the end of a drag
     press: float = GRIP  # s the button is down before it moves
+    corners: bool = False  # go from point to point and stay on each, nothing between them
 
     def describe(self) -> str:
         what = self.do.replace("_", " ")
@@ -388,6 +389,15 @@ def _glide(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move
         _rest(ctx, start + seconds * min(1.0, n / count))
 
 
+def _visit(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move: Any) -> None:
+    """An app asks where the pointer is some 60 times a second and joins what it gets with straight lines: what counts for a
+    drawing is that it finds the pointer on every corner, not that it moves evenly."""
+    start = time.monotonic()
+    for n, (x, y) in enumerate(points[1:], 1):
+        move(x, y)
+        _rest(ctx, start + seconds * n / (len(points) - 1))
+
+
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
     from alice.safety.killswitch import mouse_button_held
 
@@ -397,8 +407,11 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
         pg.mouseDown(button=step.button, _pause=False)
         try:
             _rest(ctx, time.monotonic() + step.press)
-            _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
-                   lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
+            if step.corners:
+                _visit(ctx, step.points, seconds, lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
+            else:
+                _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
+                       lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
             _rest(ctx, time.monotonic() + step.grip)
         finally:
             pg.mouseUp(button=step.button, _pause=False)

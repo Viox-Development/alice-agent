@@ -115,7 +115,7 @@ def app(monkeypatch, tmp_path):
             pg.sheet = pg.undo.pop()
     monkeypatch.setattr(hands, "_key", key)
     monkeypatch.setattr(drive, "_alices_window", lambda at=None: None)
-    for name, value in (("CORNER", 0.0), ("SHORTEST", 0.0), ("SPEED", 1e9), ("GRIP", 0.0), ("APPEARS", 0.1), ("FILLS", 0.1)):
+    for name, value in (("CORNER", 0.0), ("HOVER", 0.0), ("GRIP", 0.0), ("APPEARS", 0.1), ("FILLS", 0.1)):
         monkeypatch.setattr(sketch, name, value)
     global_kill_switch.reset()
     drive.monitor.reset()

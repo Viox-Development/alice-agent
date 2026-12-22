@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterator
 
 from alice.tools.svg import Colour, Drawing, Point, Shape
 
-NEAT = 0.6  # px a line may be off so that it needs fewer points
+NEAT = 0.7  # px a line may be off so that it needs fewer points
 SMALL = 9  # times the pen's width: what is narrower is filled with the pen, a click there would miss
 DEEP = 12  # px from every line: further inside no place is better for a click
 COVER = 0.85  # of the pen's width from one line of a filled area to the next
@@ -449,6 +449,8 @@ def make(drawing: Drawing, width: int, height: int, pen: float, paper: Colour, b
             shows = ImageChops.darker(mask, plan.wanted.point([0 if i in (0, n_paper) else 255 for i in range(256)]))
             shaded += [Line(neat(way), colour) for way in shade(shows, pen, step)]
     plan.last = [*shaded, *(ln for some in reversed(last) for ln in some)]
+    for ln in (*plan.first, *plan.last):  # each point costs time, and nobody sees a third of the pen's width
+        ln.points = neat(ln.points, min(1.5, max(NEAT, 0.3 * pen)))
     return plan
 
 
