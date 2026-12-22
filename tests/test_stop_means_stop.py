@@ -234,6 +234,7 @@ def test_a_look_while_the_user_speaks_leaves_the_jobs_numbers_and_the_focus_alon
     monkeypatch.setattr(desktop, "focus_window", lambda t, *a, **k: focused.append(t) or t)
     monkeypatch.setattr(observers, "focused_control", lambda: "")
     monkeypatch.setattr(observers, "front_title", lambda: "Mail")
+    monkeypatch.setattr(observers.DesktopObserver, "snapshot", lambda self, hwnd=0: None)  # Windows: no mss on the runner
     ctx = context(tmp_path)
     collect(ctx)  # the job's list: 2 is Archive
     on_screen[:] = ["Cancel", "Delete all", "Archive"]
