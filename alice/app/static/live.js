@@ -308,11 +308,12 @@ function drawPrivacy() {
   const one = p.one_model && p.one_model.on && p.one_model.key ? p.one_model : null;
   list.replaceChildren(
     el("h3", "lv-priv-h", _("Sent")),
-    privLine("text", _("What you type or say"), _("To the chat model: {models}", { models })),
-    ...(one ? [privLine("monitor", _("Your screen and voice, live"), oneModelText(one))] : []),
-    privLine("mic", one ? _("Your voice, when the live model can't be used") : _("Your voice, while you talk"), p.voice
+    ...(one ? [privLine("mic", _("Your voice, your words and your screen, live"), oneModelText(one)),
+      privLine("text", _("A job the live model hands over"), _("To the chat model: {models}", { models }))]
+      : [privLine("text", _("What you type or say"), _("To the chat model: {models}", { models })),
+    privLine("mic", _("Your voice, while you talk"), p.voice
       ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: p.voice, speech })
-      : _("To speech-to-text: {speech}", { speech })),
+      : _("To speech-to-text: {speech}", { speech }))]),
     privLine("monitor", _("The screen, when ALICE looks at it"), p.vision
       ? _("To {vision}, which describes it for the chat model", { vision: p.vision })
       : _("To the chat model: {models}", { models })),
@@ -332,7 +333,7 @@ function drawPrivacy() {
     perms.append(r);
   }
 }
-const oneModelText = (m) => _("To {provider} ({model}), up to one picture a second while ALICE listens or works. Nothing goes while she waits for you to speak. On a free key Google may use it to improve its products", m);
+const oneModelText = (m) => _("To {provider} ({model}): your voice while the microphone is on, and up to one picture a second while ALICE listens or works. On a free key Google may use it to improve its products", m);
 async function openPrivacy() {
   const r = await api("/api/live/privacy");
   if (!r || r.ok === false) { showError((r && r.error) || _("could not read it")); return; }

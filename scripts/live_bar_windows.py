@@ -100,19 +100,21 @@ class Page:
     def __init__(self) -> None:
         from websockets.sync.client import connect
 
-        end = time.monotonic() + 60
+        end, seen = time.monotonic() + 45, ""
         while True:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json", timeout=2) as r:  # noqa: S310 - this computer
-                    pages = [p for p in json.load(r) if p.get("type") == "page" and "/live" in p.get("url", "")]
+                    all_of = json.load(r)
+                seen = json.dumps([(p.get("type"), p.get("url", "").split("?")[0]) for p in all_of])
+                pages = [p for p in all_of if "/live" in p.get("url", "") and p.get("webSocketDebuggerUrl")]
                 if pages:
                     break
-            except OSError:
-                pass
+            except OSError as e:
+                seen = f"{type(e).__name__}: {e}"
             if time.monotonic() > end:
-                raise TimeoutError("the bar's page did not open")
+                raise TimeoutError(f"the bar's page did not open ({seen})")
             time.sleep(0.3)
-        self.ws, self.n = connect(pages[0]["webSocketDebuggerUrl"], max_size=None), 0
+        self.ws, self.n = connect(pages[0]["webSocketDebuggerUrl"], max_size=None, proxy=None), 0
 
     def run(self, js: str, timeout: float = 20) -> Any:
         self.n += 1
@@ -183,7 +185,10 @@ class Check:
     def open(self, mic: Path) -> Page:
         args = (f"--remote-debugging-port={PORT} --remote-allow-origins=* --use-fake-device-for-media-stream "
                 f"--use-file-for-fake-audio-capture={mic}%noloop")
-        self.proc = subprocess.Popen(live.window_command(self.url), cwd=ROOT,
+        # The bar's own process (live.window_command), with the debugging port asked for the way pywebview does it as well
+        code = (f"import sys, webview; webview.settings['REMOTE_DEBUGGING_PORT'] = {PORT}; "
+                "from alice.app.live import window_main; sys.exit(window_main(sys.argv[1]))")
+        self.proc = subprocess.Popen([sys.executable, "-c", code, self.url], cwd=ROOT,
                                      env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": args})
         page = Page()
         until(lambda: page.run("typeof live === 'object' && live.one === true"), 20, "the page does not know the live model is on")

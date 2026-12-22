@@ -799,14 +799,16 @@ SX_DRAW.computer = async () => {
     const sec = sxSection(page, _("What ALICE Live sends and keeps"), _("ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps."));
     const one = om.on && om.key;
     if (one) {
-      sec.append(sxLine(_("Your screen and voice, live"),
-        _("To {provider} ({model}), up to one picture a second while ALICE listens or works. Nothing goes while she waits for you to speak. On a free key Google may use it to improve its products", om)));
+      sec.append(sxLine(_("Your voice, your words and your screen, live"),
+        _("To {provider} ({model}): your voice while the microphone is on, and up to one picture a second while ALICE listens or works. On a free key Google may use it to improve its products", om)),
+        sxLine(_("A job the live model hands over"), _("To the chat model: {models}", { models })));
+    } else {
+      sec.append(sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
+        sxLine(_("Your voice, while you talk"), pv.voice
+          ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: pv.voice, speech })
+          : _("To speech-to-text: {speech}", { speech })));
     }
     sec.append(
-      sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
-      sxLine(one ? _("Your voice, when the live model can't be used") : _("Your voice, while you talk"), pv.voice
-        ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: pv.voice, speech })
-        : _("To speech-to-text: {speech}", { speech })),
       sxLine(_("The screen, when ALICE looks at it"), pv.vision
         ? _("To {vision}, which describes it for the chat model", { vision: pv.vision }) : _("To the chat model: {models}", { models })),
       sxLine(_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")),
