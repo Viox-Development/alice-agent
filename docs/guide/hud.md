@@ -55,6 +55,8 @@ games or read their memory: it only draws its own window, like the Discord or OB
   from the first moment, a word takes a third of a second and the longest note 1.2 s, and ALICE goes on meanwhile. With
   animations switched off in the system's own settings (Windows: Accessibility → Visual effects → Animation effects;
   macOS: Accessibility → Display → Reduce motion; GNOME: Accessibility → Reduce Animation), all of it is there at once.
+  Then her marks are not drawn on either, her pointer does not glide, and the Island changes its size without a spring:
+  things only fade in and out.
 
 At most six items are on the screen at once, and 24 drawings beside them; each disappears after its time.
 

@@ -658,6 +658,10 @@ class Spring:
         self.x, self.v, self.target = value, 0.0, value
         self.k, self.c = stiffness, damping
 
+    def settle(self) -> None:
+        """There at once, without a motion."""
+        self.x, self.v = self.target, 0.0
+
     def step(self, dt: float) -> bool:
         """Advance one frame; True if it is still moving."""
         dt = min(dt, 1 / 30)
@@ -699,7 +703,7 @@ class Island:
         self.turn = (0.0, 0.0, -1e9)        # (from, to, moment it started)
         self.calm = False                   # only the pulse is running (no size/transition/turn): can be drawn sparsely
         self.hand = writing.Hand()          # writes Guide's sentence
-        self.still = False                  # no motion is wanted: the sentence is there at once
+        self.still = False                  # no motion is wanted: size, arrow and sentence are there at once
 
     def update(self, ents: list[Entry], now: float) -> bool:
         """New content list. True if there is anything to show."""
@@ -731,6 +735,8 @@ class Island:
         """(image, still moving or not)."""
         dt = 1 / 60 if self.last_t is None else now - self.last_t
         self.last_t = now
+        if self.still:
+            self.w.settle(), self.h.settle(), self.r.settle()
         moving = any([self.w.step(dt), self.h.step(dt), self.r.step(dt)])
         target_shown = 1.0 if self.current is not None else 0.0
         if abs(self.shown - target_shown) > 0.001:
@@ -747,7 +753,7 @@ class Island:
         tt = (now - at) / TURN
         if self.current is not None and tt < 1.2:
             diff = ((a1 - a0) + 180) % 360 - 180
-            self.angle = (a0 + diff * ease_out(tt)) % 360
+            self.angle = (a0 + diff * (1.0 if self.still else ease_out(tt))) % 360
             content = replace(content, angle=self.angle) if content is self.current else content
             moving = True
         pulse = 0.0
@@ -756,6 +762,8 @@ class Island:
             pulse = 0.5 + 0.5 * math.sin((now - self.started) * 2 * math.pi / PULSE)
             self.calm = not moving
             moving = True
+        elif self.current is not None and self.current.glyph == "wave" and self.still:
+            pulse = 0.5
         elif self.current is not None and self.current.glyph == "wave":  # waves move while listening; glass glows
             pulse = 0.5 + 0.5 * math.sin((now - self.started) * 2 * math.pi / LISTEN_PULSE)
             if content is self.current:
@@ -776,7 +784,7 @@ class Island:
         if self.shown > 0.005:
             cx, top = self.cw / 2, self.top
             w, h = self.w.x, self.h.x
-            grow = 0.86 + 0.14 * self.shown  # starts small while appearing
+            grow = 1.0 if self.still else 0.86 + 0.14 * self.shown  # starts small while appearing
             w, h = w * grow, h * grow
             box = (cx - w / 2, top, cx + w / 2, top + h)
             draw_island(img, content, box, min(self.r.x, h / 2), k, content_alpha, pulse, bd, letters)
@@ -1156,6 +1164,7 @@ class Pointer:
         self.gone_at: float | None = None
         self.rgb = BRAND_BLUE  # ALICE Live's tint for the mode she works in (#1538)
         self.tag = ""
+        self.still = False  # no motion is wanted: it stands at its target at once, and a click's ring only fades
         self.name = ""  # a small tag beside the pointer saying whose it is ("ALICE"); none outside ALICE Live
 
     @property
@@ -1177,7 +1186,7 @@ class Pointer:
         mx, my = (start[0] + x) / 2, (start[1] + y) / 2
         nx, ny = (-dy / dist, dx / dist) if dist > 1 else (0.0, 0.0)
         self.start, self.end, self.ctrl = start, (x, y), (mx + nx * bend, my + ny * bend)
-        self.t0, self.dur = now, 0.0 if dist < 2 else min(GLIDE_MAX, GLIDE_MIN + dist / (5000 * self.k))
+        self.t0, self.dur = now, 0.0 if dist < 2 or self.still else min(GLIDE_MAX, GLIDE_MIN + dist / (5000 * self.k))
         self.click = action in CLICKS
 
     def leave(self, now: float) -> None:
@@ -1215,7 +1224,7 @@ class Pointer:
         if self.click and 0 <= tr < 1:  # clicked: ring spreads and fades
             big = _big(img.size)
             d = ImageDraw.Draw(big)
-            rr = (7 + 34 * ease_out(tr)) * k
+            rr = (24 if self.still else 7 + 34 * ease_out(tr)) * k
             d.ellipse([(c - rr) * SS, (c - rr) * SS, (c + rr) * SS, (c + rr) * SS],
                       outline=(*self.rgb, int(210 * (1 - tr))), width=round(2.6 * k * SS))
             img.alpha_composite(_down(big, img.size))

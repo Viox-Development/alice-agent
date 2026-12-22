@@ -414,7 +414,7 @@ class Bubble:
         self.last_t: float | None = None
         self.side = (1, 1)
         self.hand = writing.Hand()
-        self.still = False  # no motion is wanted: every word is there at once
+        self.still = False  # no motion is wanted: her words are there at once, in a surface of their size
         self._written: tuple[Any, int] | None = None
 
     @property
@@ -490,6 +490,8 @@ class Bubble:
             alpha *= 1 - style.ease_out(out)
         else:
             self.w.target, self.h.target = self._size(now)
+        if self.still:
+            self.w.settle(), self.h.settle()
         dt = 1 / 60 if self.last_t is None else now - self.last_t
         self.last_t = now
         moving = any([self.w.step(dt), self.h.step(dt)]) or alpha < 0.999 or self.state == "heard"
@@ -516,9 +518,9 @@ class Bubble:
         """She hears you: bars that move like a voice. Then she thinks: three dots, one after the other."""
         k, cx, cy = self.k, m + w / 2, m + h / 2
         if now - self.heard_at < THINKING:
-            d = ImageDraw.Draw(img)
+            d, beat = ImageDraw.Draw(img), 0.0 if self.still else now
             for i in range(4):
-                a = (4 + 5 * abs(math.sin(now * 7 + i * 1.1))) * k
+                a = (4 + 5 * abs(math.sin(beat * 7 + i * 1.1))) * k
                 x = cx + (i - 1.5) * 6 * k
                 d.rounded_rectangle([x - 1.4 * k, cy - a, x + 1.4 * k, cy + a], 1.4 * k, fill=(*self.rgb, 255))
             return

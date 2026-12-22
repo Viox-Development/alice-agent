@@ -47,6 +47,7 @@ SPI_GETCLIENTAREAANIMATION = 0x1042
 
 HOTKEYS = {"mode_hotkey": "<ctrl>+<alt>+k", "history_hotkey": "<ctrl>+<alt>+j"}  # density mode, recent notifications
 TICK_MS = 16            # animation frame and command queue; only the moving item is repainted
+STILL_EVERY = 1.0       # sec: how often the system's animation setting is looked at while something is shown
 TOPMOST_EVERY = 2.0     # if a borderless game comes to the front, ask again to be on top (without taking focus)
 EXIT_BUSY = 3           # port is used by another HUD: exit code (the supervisor does not count this as a crash)
 EXIT_UNSUPPORTED = 4    # no window backend on this desktop: the supervisor stops restarting the HUD
@@ -326,6 +327,7 @@ class HudWindow:
         self.slots: dict[str, Slot] = {}
         self.shown = False
         self._topmost_at = 0.0
+        self.still, self._still_at = False, -1e9  # are animations switched off, and when that was asked
         self._quit = False
 
     def _new_slot(self, now: float) -> Slot:
@@ -348,9 +350,11 @@ class HudWindow:
         """Update the window in this frame; True if the item is still moving."""
         sp = slot.sprite
         alpha, grow, pulse, moving = slot.anim.frame(now, sp)
+        if self.still:
+            grow = 1.0
         pulse = round(pulse * 8) / 8  # breathing has 9 steps: so the cache holds
         share = 1.0
-        if ink.draws_on(sp):  # a stroke is drawn from its start to its end
+        if ink.draws_on(sp) and not self.still:  # a stroke is drawn from its start to its end
             share = round(style.ease_out((now - slot.anim.shown_at) / ink.DRAW_ON), 2)
             moving = moving or share < 1
         look = (sp.item.seq, sp.w, sp.h, round(sp.angle), pulse, share)
@@ -358,7 +362,7 @@ class HudWindow:
             found = style.words(sp, self.h)
             slot.page = (look[:3], found[1] if found else None)
             if found:
-                slot.hand.write(found[0], now, again=not found[0].startswith(slot.hand.text or ""), still=self._still())
+                slot.hand.write(found[0], now, again=not found[0].startswith(slot.hand.text or ""), still=self.still)
         letters = round(slot.hand.letters(now), 1) if slot.hand.busy(now) and slot.page[1] is not None else None
         moving = moving or (letters is not None and slot.anim.gone_at is None)
         key = (*look, letters)
@@ -379,12 +383,17 @@ class HudWindow:
         slot.visible = True
         return moving
 
-    def _still(self) -> bool:
-        """Has the user switched animations off in the system's settings? Then words are not written, they are there."""
+    def _ask_still(self, now: float) -> None:
+        """Has the user switched animations off in the system's settings? Then nothing is written, drawn on, glides or
+        springs: it is there, and only fades in and out. Asked while there is something to show, a change is seen soon."""
+        if now - self._still_at < STILL_EVERY:
+            return
+        self._still_at = now
         try:
-            return bool(self.win32.reduced_motion())
+            self.still = bool(self.win32.reduced_motion())
         except Exception:  # noqa: BLE001 - it can't be asked here
-            return False
+            self.still = False
+        self.island.still = self.pointer.still = self.bubble.still = self.still
 
     def _backdrop_source(self) -> Callable[[], Any]:
         """The blurred part of the screen under the Island. HUD windows are excluded from screenshots, so the glass
@@ -418,10 +427,7 @@ class HudWindow:
 
     def _paint_island(self, now: float) -> None:
         """Island: one window; its content and size live in style.Island. Not repainted while nothing moves."""
-        found = style.entries(self.model.visible())
-        if found and self.island.current is None:
-            self.island.still = self._still()
-        visible = self.island.update(found, now)
+        visible = self.island.update(style.entries(self.model.visible()), now)
         slot = self.slots.get(ISLAND_KEY)
         if not visible:
             if slot is not None:
@@ -492,8 +498,6 @@ class HudWindow:
                 p.go(*self._rest_spot(mouse), "", now, mouse)
         elif cur is None:
             p.leave(now)
-        if say is not None and not self.bubble.active:
-            self.bubble.still = self._still()
         self.bubble.update(say, now)
         p.name = "" if self.bubble.active else p.tag  # her words say whose it is
         img, x, y, moving = p.frame(now) if p.active else (None, 0.0, 0.0, False)
@@ -537,6 +541,8 @@ class HudWindow:
                 break
         self.model.expire(now)
         items = self._here(self.model.visible())
+        if items:
+            self._ask_still(now)
         sprites = {sp.key: sp for sp in style.layout(items, self.w, self.h, self.screens)}
         for key, sp in sprites.items():
             slot = self.slots.get(key)

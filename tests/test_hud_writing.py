@@ -186,6 +186,50 @@ def test_a_new_answer_with_the_same_words_is_written_again(monkeypatch):
     assert s.hud.bubble.hand.busy(s.now)
 
 
+# ------------------------------------------------------------------ animations switched off: nothing moves at all
+def test_marks_pointer_and_words_are_in_place_from_the_first_frame(monkeypatch):
+    s = Screen(monkeypatch, still=True)
+    s.run(0.05, {"kind": "cursor", "id": "guide:p", "x": 1500, "y": 900, "action": "click", "ttl": 9}, TAG, SAY,
+          {"kind": "box", "id": "guide:b", "x": 900, "y": 200, "w": 200, "h": 60, "ttl": 9, "tint": "blue"},
+          {"kind": "guide_arrow", "id": "guide:a", "x1": 200, "y1": 700, "x2": 400, "y2": 600, "ttl": 9, "tint": "blue"})
+    assert s.hud.pointer.at(100.0) == (1500, 900)
+    for key in ("guide:c", "guide:a", "guide:b"):
+        assert same(s.hud.slots[key].base[1], style.render(s.hud.slots[key].sprite, SH)), "whole, and only fading in"
+        assert s.hud.slots[key].last[1] == 1.0, "nothing shrinks into place"
+    s.run(1.0)
+    assert len({(img.size, x, y) for img, x, y in s.of(window.POINTER_KEY)}) == 1
+    s.run(0.05, {**SAY, "text": SAY["text"] + " Basınca dosyan masaüstüne gider, sonra kapatabilirsin."})
+    assert s.hud.bubble.w.x == s.hud.bubble.w.target and s.hud.bubble.h.x == s.hud.bubble.h.target
+
+
+def test_the_island_changes_its_size_without_a_spring(monkeypatch):
+    s = Screen(monkeypatch, still=True)
+    s.run(0.03, GUIDE)
+    isl = s.hud.island
+    assert (isl.w.x, isl.h.x) == (isl.w.target, isl.h.target)
+    s.run(1.0)
+    before = isl.w.x, isl.h.x
+    s.run(0.03, {**GUIDE, "text": "Önce Kaydet düğmesine bas, sonra açılan pencerede klasörü seç"})
+    assert before != (isl.w.x, isl.h.x) == (isl.w.target, isl.h.target)
+
+
+def test_a_change_of_the_setting_is_seen_without_a_restart(monkeypatch):
+    s = Screen(monkeypatch)
+    s.run(0.5, GUIDE)
+    assert not s.hud.still
+    s.win.still = True
+    s.run(1.1)
+    assert s.hud.still and s.hud.pointer.still and s.hud.island.still and s.hud.bubble.still
+
+
+def test_with_animations_on_the_pointer_still_glides(monkeypatch):
+    s = Screen(monkeypatch)
+    s.run(0.05, {"kind": "cursor", "id": "guide:p", "x": 1500, "y": 900, "ttl": 9})
+    assert s.hud.pointer.at(s.now) != (1500, 900)
+    s.run(0.6)
+    assert s.hud.pointer.at(s.now) == (1500, 900)
+
+
 # ------------------------------------------------------------------ the system's setting
 @pytest.mark.parametrize("works,on,want", [(1, 1, False), (1, 0, True), (0, 0, False)])
 def test_windows_is_asked_for_its_animation_effects(works, on, want):
