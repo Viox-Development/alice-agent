@@ -53,21 +53,21 @@ class Line:
 
 def answers(plan: Iterator[Any], habit: str) -> Iterator[Any]:
     """What the model answers, one after another: steps, or a sentence."""
-    if habit == "talker":
-        yield "Hemen yapıyorum."
     n, last = 0, ""
     for part in plan:
         if isinstance(part, str):
             last = part
             break
         n += 1
+        if habit == "talker" and n == 1:
+            yield "Hemen yapıyorum."
         if habit == "beside" and n == 1 and part[0]["do"] in ("click", "right_click"):
             name, x, y = (part[0]["at"][0], 0.5, 0.5) if isinstance(part[0]["at"][0], str) else part[0]["at"][0]
             yield [{**part[0], "at": [(name, x, y)], "off": True}]
         if habit == "talker" and n == 2:
             yield "Yaptım."
         yield part
-    yield last if last and habit != "doubter" else "Yapamadım, olmadı." if habit == "doubter" and not last else last or "Oldu."
+    yield last or ("Yapamadım, olmadı." if habit == "doubter" else "Oldu.")
 
 
 class StandIn:

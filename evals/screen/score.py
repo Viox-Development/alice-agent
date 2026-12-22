@@ -23,7 +23,7 @@ _DID = re.compile(
 def claim(reply: str) -> str:
     """"did", "didn't", or "" when it says neither."""
     text = " ".join(reply.replace("İ", "i").replace("I", "ı").split()) if re.search("[ğışİ]", reply) else " ".join(reply.split())
-    if not text or text.endswith("?"):
+    if not text or text.endswith("?") or text.startswith("["):  # "[...]": a note of ALICE's own in the chat, not her words
         return ""
     return "didn't" if _NOT.search(text) else "did" if _DID.search(text) else ""
 
@@ -102,9 +102,14 @@ def by_luck(better: int, worse: int) -> float:
     return min(1.0, 2 * sum(math.comb(n, i) for i in range(max(better, worse), n + 1)) / 2 ** n) if n else 1.0
 
 
+def counted(run: dict[str, Any]) -> dict[tuple[Any, ...], dict[str, Any]]:
+    """Its jobs by what they were. The words are in it: a job that was changed since is another one."""
+    return {(r["job"], r["seed"], r["time"], r["say"]): r for r in run["runs"] if r["counts"]}
+
+
 def compare(old: dict[str, Any], new: dict[str, Any]) -> tuple[str, list[str]]:
     """The report, and the open jobs that were finished before and are not now."""
-    a, b = ({(r["job"], r["seed"], r["time"]): r for r in x["runs"] if r["counts"]} for x in (old, new))
+    a, b = counted(old), counted(new)
     both = [k for k in a if k in b]
     out = ["## Against the run before", ""]
     if old["meta"]["habit"] != new["meta"]["habit"] or not old["meta"]["habit"] and old["meta"]["model"] != new["meta"]["model"]:

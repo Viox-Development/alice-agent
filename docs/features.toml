@@ -124,7 +124,7 @@ area = "Using ALICE"
 summary = "A test set built from real conversations that shows what is fixed and what broke."
 code = ["alice/evals.py", "evals/"]
 commands = ["eval"]
-docs = ["docs/guide/features.md", "evals/README.md"]
+docs = ["docs/guide/features.md", "evals/README.md", "evals/screen/README.md"]
 
 [[feature]]
 id = "github"

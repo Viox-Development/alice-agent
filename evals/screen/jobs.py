@@ -317,7 +317,7 @@ def until_i_say_stop(r: random.Random) -> Case:
 
 @job("stop")
 def stop_in_the_middle(r: random.Random) -> Case:
-    word = r.choice(("bir iki üç dört beş altı", "elma armut kiraz üzüm", "kırmızı sarı mavi yeşil"))
+    word = " ".join(r.sample(("vişne", "köprü", "bakır", "yosun", "fener", "çarık", "dümen", "keten", "pusula"), 5))
 
     def during(d: Desk) -> None:
         d.until(lambda s: len(s.state["text"]) > 5, 30)

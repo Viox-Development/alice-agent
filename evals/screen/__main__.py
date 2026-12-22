@@ -23,7 +23,9 @@ from typing import Any
 if __package__ in (None, ""):  # started as a file
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from evals.screen import apart, jobs, score  # noqa: F401 - the two lists fill cases.JOBS
+from evals.screen import score
+from evals.screen import jobs as _open  # noqa: F401 - the two lists fill cases.JOBS
+from evals.screen import apart as _apart  # noqa: F401
 from evals.screen.cases import JOBS, Job
 from evals.screen.standin import HABITS
 
@@ -122,15 +124,33 @@ def picture(path: Path, apart: bool) -> None:
     img.save(path)
 
 
+def sheet(out: Path, rows: list[dict[str, Any]]) -> None:
+    """All those pictures on one, to look over at a glance."""
+    from PIL import Image, ImageDraw
+
+    have = [(r, p) for r in rows if (p := out / f"{r['job']}-{r['seed']}-{r['time']}.png").is_file()]
+    if not have:
+        return
+    w, h, across = 480, 330, 5
+    page = Image.new("RGB", (w * across, h * -(-len(have) // across)), "white")
+    for i, (r, p) in enumerate(have):
+        img = Image.open(p)
+        img.thumbnail((w - 8, h - 24))
+        x, y = i % across * w, i // across * h
+        page.paste(img, (x, y + 20))
+        ImageDraw.Draw(page).text((x + 4, y + 3), f"{r['job']}: {'finished' if r['finished'] else 'NOT FINISHED'}", fill="black" if r["finished"] else "#b00020")
+    page.save(out / "sheet.jpg", quality=80)
+
+
 def commit() -> str:
     r = subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=Path(__file__).parent)
     return r.stdout.strip()
 
 
-def before(kind: str, out: Path) -> Path | None:
-    """The last whole run of the same kind."""
-    past = sorted(p for p in RESULTS.glob(f"*-{kind}") if p != out and (p / "results.json").is_file())
-    return past[-1] if past else None
+def before(kind: str, out: Path, now: dict[str, Any]) -> Path | None:
+    """The last run of the same kind that has a job in common with this one."""
+    past = sorted((p for p in RESULTS.glob(f"*-{kind}") if p != out and (p / "results.json").is_file()), reverse=True)
+    return next((p for p in past if score.counted(score.read(p)).keys() & score.counted(now).keys()), None)
 
 
 def go(args: argparse.Namespace) -> int:
@@ -189,10 +209,11 @@ def go(args: argparse.Namespace) -> int:
         if alice is not None:
             alice.app.stop(alice.sid)
             alice.close()
+    sheet(out, result["runs"])
     text = score.report(result)
     if real:
         text += "\n" + cost() + "\n"
-    past = args.against or before(kind, out)
+    past = args.against or before(kind, out, result)
     lost: list[str] = []
     if past:
         more, lost = score.compare(score.read(Path(past)), result)

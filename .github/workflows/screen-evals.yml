@@ -52,10 +52,17 @@ jobs:
           PYTHONUTF8: "1"
           HABIT: ${{ matrix.habit }}
           SEED: ${{ inputs.seed || '1' }}
-        run: python -u -m evals.screen --habit $env:HABIT --seed $env:SEED --out out
+        run: python -X faulthandler -u -m evals.screen --habit $env:HABIT --seed $env:SEED --out out
       - if: always()
         shell: bash
         run: cat out/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      # Also into the log, in pieces, for a reader that can fetch the log but not the artifact (scripts/ui_shots_join.py).
+      - name: Results in the log
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p log && cp out/sheet.jpg log/ && cp out/results.json log/results.txt
+          python scripts/ui_shots_log.py log
       - uses: actions/upload-artifact@v7
         if: always()
         with:
