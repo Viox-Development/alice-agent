@@ -813,7 +813,8 @@ models = ["@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast
 
 # Anthropic: the official Claude API (console.anthropic.com, pay as you go). Talked to with the official anthropic
 # package (pip install anthropic). It is paid, so it doesn't enter the automatic chain; pick it from the model menu or with
-#   /model brain anthropic:claude-opus-5-5
+#   /model brain anthropic:claude-opus-5-6
+# The menu lists what the API offers your key; models = ["..."] shows only the ones you write.
 [providers.anthropic]
 base_url = "https://api.anthropic.com"
 api_key_env = "ANTHROPIC_API_KEY"
@@ -821,7 +822,6 @@ kind = "anthropic"
 vision_models = ["claude-*"]
 max_input_tokens = 1000000
 auto = false
-models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"]
 
 # Claude Code proxy (local CLIProxyAPI): turns subscriptions like Claude Pro/Max, ChatGPT (Codex) and Antigravity into
 # an OpenAI-compatible endpoint on this computer (default http://127.0.0.1:8317/v1). Accounts are added from the
@@ -833,7 +833,8 @@ api_key_env = "CLIPROXY_API_KEY"
 auto = false
 vision_models = ["claude-*", "gemini-*", "gpt-*", "o1*", "o3*", "o4*", "*vision*", "*-vl*"]
 max_input_tokens = 1000000
-models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1",
+# Shown while the proxy is off; when it runs, the menu shows what your accounts offer, new models included.
+models = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2",
           "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.1-terra", "gpt-6-chat-thinking"]
 
 [providers.ollama]

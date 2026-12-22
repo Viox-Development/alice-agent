@@ -233,9 +233,16 @@ SX_DRAW.models = async () => {
 
   // the page opened with the last known lists; when fresh ones are still being read, show them once they land
   if (SX.indexing) return page;  // read off screen for the search: nothing to wait for
+  // (the subscription proxy downloads its model list first, so that can take more than one look)
   if (all.refreshing && !SX_MODELS.refetched) {
-    SX_MODELS.refetched = true;
-    sxPoll(page, () => { sxRedraw(); return false; }, 4000);
+    let looks = 0;
+    sxPoll(page, async () => {
+      const now = await api("/api/models/all");
+      if (now && now.refreshing && ++looks < 8) return true;
+      SX_MODELS.refetched = true;
+      sxRedraw();
+      return false;
+    }, 4000);
   } else if (!all.refreshing) {
     SX_MODELS.refetched = false;
   }
