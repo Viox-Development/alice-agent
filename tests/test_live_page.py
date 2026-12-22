@@ -231,3 +231,62 @@ def test_a_failed_request_is_not_done_and_its_reason_waits_to_be_read(tmp_path):
       out({ failed, later, next, left: card() });""")
     assert got == {"failed": ["Stopped", "No model could answer.", True], "later": ["Stopped", "No model could answer."],
                    "next": ["Done", "Mail is open."], "left": None}
+
+
+FILES = """
+  Object.assign(ctx, { FileReader: class { readAsDataURL() { this.result = "data:;base64,QQ=="; setImmediate(() => this.onload()); } } });
+  let n = 0, hold = false;
+  const file = (name, size = 10, type = "") => ({ name, size, type, slice: () => ({}), text: async () => "selam" });
+  const drop = (...files) => doc.fire("drop", { dataTransfer: { types: ["Files"], files } });
+  reply = (p, b) => (p === "/api/upload" ? (hold && b.id ? { ok: false, error: "no" } : { ok: true, id: b.id || "id" + ++n, got: b.id ? 2000000 : hold ? 1500000 : 10, done: Boolean(b.id) || !hold })
+    : { ok: true, error: null });
+  const names = () => ($.files.hidden ? null : $.files.children.map((c) => c.title));
+  const sends = () => posts.filter((p) => p[0] === "/api/send").map((p) => p[1]);
+"""
+
+
+def test_files_dropped_or_pasted_go_with_the_next_message(tmp_path):
+    """#1726: dropping a PDF on the bar did nothing."""
+    got = page(tmp_path, FILES + """
+      doc.fire("dragenter", { dataTransfer: { types: ["Files"] } }); const over = [line(), $.shell.dataset.drop];
+      drop(file("teklif.pdf", 10, "application/pdf"), file("not.txt")); await wait(50);
+      const dropped = [names(), $.card.hidden, line(), $.shell.dataset.drop, $.cardTitle.textContent];
+      doc.fire("paste", { clipboardData: { files: [file("ses.mp3")] } }); await wait(50);
+      $.files.children[2].children[2].click(); await wait(50);  // taken back
+      $.q.value = "özetle"; $.q.fire("keydown", { key: "Enter" }); await wait(50);
+      const first = sends();
+      drop(file("a.zip")); await wait(50); $.q.fire("keydown", { key: "Enter" }); await wait(50);  // no words: the file is the message
+      out({ over, dropped, first, after: names(), second: sends()[1], forgot: posts.filter((p) => p[1].cancel).map((p) => p[1].id) });""")
+    assert got["over"] == ["Let go to attach", "true"]
+    assert got["dropped"] == [["teklif.pdf", "not.txt"], False, "", "false", "Goes with your next message"]
+    assert got["first"] == [{"text": "özetle", "sid": "alice-live", "files": [{"id": "id1", "name": "teklif.pdf"}, {"name": "not.txt", "text": "selam"}]}]
+    assert got["after"] is None and got["forgot"] == ["id2"]
+    assert got["second"] == {"text": "", "sid": "alice-live", "files": [{"id": "id3", "name": "a.zip"}]}
+
+
+def test_a_message_waits_for_its_files_and_does_not_go_without_them(tmp_path):
+    got = page(tmp_path, FILES + """
+      let done = null; const plain = reply;
+      reply = (p, b) => (p === "/api/upload" ? new Promise((r) => { done = r; }) : plain(p, b));
+      drop(file("a.pdf")); await wait(50); $.q.value = "özetle"; $.q.fire("keydown", { key: "Enter" }); await wait(50);
+      const waits = [sends().length, line()]; done({ ok: true, id: "x", got: 10, done: true }); await wait(50);
+      const went = [sends().length, line(), $.q.value];
+      drop(file("b.pdf")); await wait(50); $.q.value = "bunu da"; $.q.fire("keydown", { key: "Enter" }); await wait(50);
+      done({ ok: false, error: "disk full" }); await wait(50);
+      out({ waits, went, failed: [sends().length, card(), $.q.value, names()] });""")
+    assert got == {"waits": [0, "Sending once the files are uploaded"], "went": [1, "", ""],
+                   "failed": [1, "disk full", "bunu da", None]}
+
+
+def test_with_the_microphone_open_files_go_to_the_live_model_and_stay_until_they_are_used(tmp_path):
+    got = page(tmp_path, FILES + """
+      const given = () => posts.filter((p) => p[0] === "/api/live/voice/files").map((p) => p[1]);
+      vm.runInContext(`one = { open: true, out: { id: "e1" } }`, ctx);
+      drop(file("a.pdf")); await wait(50); drop(file("b.pdf")); await wait(50);
+      const two = given(); $.files.children[0].children[2].click(); await wait(50);
+      const one = given().slice(two.length); drop(file("c.bin", 5e9)); await wait(50);
+      send({ type: "live_files" }); await wait(50);
+      out({ two, one, after: names(), said: card() });""")
+    assert got["two"][-1] == {"id": "e1", "files": [{"id": "id1", "name": "a.pdf"}, {"id": "id2", "name": "b.pdf"}], "images": []}
+    assert got["one"] == [{"id": "e1", "files": [{"id": "id2", "name": "b.pdf"}], "images": []}]
+    assert got["after"] is None and "too large" in got["said"]

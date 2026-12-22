@@ -817,11 +817,11 @@ SX_DRAW.computer = async () => {
     const sec = sxSection(page, _("What ALICE Live sends and keeps"), _("ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps."));
     const one = om.on && om.key;
     if (one) {
-      sec.append(sxLine(_("Your voice, your words and your screen, live"),
+      sec.append(sxLine(_("Your voice, your words, your screen and your files, live"),
         _("To {provider} ({model}): your voice while the microphone is on, and up to one picture a second while ALICE listens or works, which ends 15 seconds after the last word. On a free key Google may use it to improve its products", om)),
         sxLine(_("A job the live model hands over"), _("To the chat model: {models}", { models })));
     } else {
-      sec.append(sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
+      sec.append(sxLine(_("What you type, say or attach"), _("To the chat model: {models}", { models })),
         sxLine(_("Your voice, while you talk"), pv.voice
           ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: pv.voice, speech })
           : _("To speech-to-text: {speech}", { speech })));
@@ -835,6 +835,7 @@ SX_DRAW.computer = async () => {
       sxLine(_("What “Hey Alice” heard and answered"), _("As text, in voice.log on this computer; the oldest goes after 4 MB")),
       sxLine(_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")),
       sxLine(_("Long tool results"), _("7 days")),
+      sxLine(_("Files you attach"), _("A copy, 30 days")),
       sxLine(_("Voice timing"), _("Lengths only, never your words")));
     for (const c of pv.permissions || []) {
       sec.append(sxLine(c.label, c.status === "ok" ? c.detail : (c.fix || c.detail), null,

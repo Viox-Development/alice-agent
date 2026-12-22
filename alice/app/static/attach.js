@@ -1,6 +1,6 @@
 "use strict";
-/* Files attached to a chat message, shared by the desktop page (ui.js), the phone page (m.js) and the quick bar
-   (quick.js). Any kind of file can be attached (#1722):
+/* Files attached to a chat message, shared by the desktop page (ui.js), the phone page (m.js), the quick bar (quick.js)
+   and ALICE Live's bar (live.js). Any kind of file can be attached (#1722):
    - an image the browser can show goes its own way (scaled to PNG/JPEG) and the model sees it;
    - a small text or source file is read here and goes with the message: {name, text};
    - everything else goes up first, in pieces (/api/upload), and the message names it by its id: {id, name}. ALICE reads
@@ -66,6 +66,25 @@ function attachHome() {
   if (typeof AliceBackend !== "undefined") return AliceBackend.kind === "cloud" ? "cloud" : "pc";
   const project = typeof S !== "undefined" && S.proj;  // a project is the PC's, also when a cloud chat is open behind it
   return typeof isCloud === "function" && isCloud() && !project ? "cloud" : "pc";
+}
+
+// A picture as every provider takes it: PNG, base64, at most 1600 px. other(): the browser can't show it after all.
+function attachPicture(file, ok, other) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      ok(c.toDataURL("image/png").split(",")[1]);
+    };
+    img.onerror = () => other && other();
+    img.src = reader.result;
+  };
+  reader.onerror = () => other && other();
+  reader.readAsDataURL(file);
 }
 
 /* ---- the upload */
@@ -213,7 +232,14 @@ function attachChip(f, remove) {
   x.setAttribute("aria-label", _("Remove {name}", { name: f.name }));
   x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
   x.addEventListener("click", () => { attachForget(f); remove(); });
-  a.append(el("span", "at-file-k", known ? ext.toUpperCase() : "?"), t, x, bar);
+  const kind = el("span", "at-file-k", f.image ? "" : known ? ext.toUpperCase() : "?");
+  if (f.image) {  // a picture that has no other place on the page (live.js)
+    const pic = el("img");
+    pic.alt = "";
+    pic.src = "data:image/png;base64," + f.image;
+    kind.append(pic);
+  }
+  a.append(kind, t, x, bar);
   f.draw = () => {
     const part = f.up ? Math.min(99, Math.floor(100 * f.sent / Math.max(1, f.size))) : 100;
     sub.textContent = f.up ? part + "% · " + attachSize(f.size) : attachSize(f.size);
