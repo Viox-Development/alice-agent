@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from evals.screen import __main__ as screen_main
-from evals.screen import apart, cases, jobs, live, score, standin  # noqa: F401
+from evals.screen import cases, jobs, live, score, standin
 from evals.screen.cases import JOBS, alike, shape
 from evals.screen.desk import Desk, Screen
 
