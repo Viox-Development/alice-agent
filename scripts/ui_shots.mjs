@@ -505,6 +505,9 @@ const LIVE_SCENES = {
   commands: [["commands"]],
   // #1558: the window attached to the next message
   attached: [["attach"]],
+  // #1588: only the text selected in it, or a part of the screen
+  selection: [["attach", "selection"]],
+  area: [["attach", "area"]],
   // #1559: what Live sends and keeps, as the first start shows it
   privacy: [["privacy"]],
   privacyone: [["privacy", "one"]],
@@ -575,7 +578,10 @@ async function liveShots() {
               g.fillStyle = "#f4f6fa"; g.fillRect(0, 0, 360, 240);
               g.fillStyle = "#3b82f6"; g.fillRect(0, 0, 360, 34);
               g.fillStyle = "#d6dbe4"; for (let i = 0; i < 5; i++) g.fillRect(20, 54 + i * 34, 220 + (i % 2) * 80, 16);
-              L.attached = { title: "Invoice 2026-118.pdf - Adobe Acrobat", app: "Acrobat.exe",
+              L.attached = a === "selection" ? { kind: "selection", title: "Command Prompt", app: "cmd.exe", image: "",
+                text: "ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)\nCheck the user name and the password." }
+              : a === "area" ? { kind: "area", title: "", app: "", image: c.toDataURL("image/png").split(",")[1], text: "", w: 412, h: 268 }
+              : { title: "Invoice 2026-118.pdf - Adobe Acrobat", app: "Acrobat.exe",
                 image: c.toDataURL("image/png").split(",")[1], text: "x".repeat(1840) };
             }
             else if (k === "privacy") {
