@@ -221,7 +221,7 @@ async function dmcGo() {
   const text = k ? (v ? `${k.ask()}: ${v}` : k.ask()) : v;
   DMC.busy = true;
   dmcSync();
-  // Duet: what you ask for in Create starts as a task, followed in Tasks. The text stays until the task exists, so a
+  // What you ask for in Prism starts as a task, followed in Focus. The text stays until the task exists, so a
   // computer that can't be reached loses nothing, and a second tap while it starts doesn't start it twice.
   const r = await dmWorkAct("start", { text, title: text.split("\n")[0].slice(0, 80) }, _("Started as a task"));
   DMC.busy = false;

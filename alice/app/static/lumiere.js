@@ -6,56 +6,11 @@
 
 const LUM = { pageTask: null };
 
-function luAgo(ts) {
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return _("now");
-  if (s < 3600) return _("{n} min ago", { n: Math.floor(s / 60) });
-  if (s < 86400) return _("{n} h ago", { n: Math.floor(s / 3600) });
-  if (s < 7 * 86400) return _("{n} days ago", { n: Math.floor(s / 86400) });
-  if (s < 14 * 86400) return _("last week");
-  return new Date(ts * 1000).toLocaleDateString(ALICE_LOCALE, { day: "numeric", month: "short" });
-}
-function luShort(ts) {
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 3600) return _("{n} m", { n: Math.max(1, Math.floor(s / 60)) });
-  if (s < 86400) return _("{n} h", { n: Math.floor(s / 3600) });
-  return _("{n} d", { n: Math.floor(s / 86400) });
-}
-// A small square button that is only an icon; icon is one of app.js's IC paths or a name from icons.js.
-function luIconBtn(icon, label, onClick) {
-  const b = el("button", "lu-ib is-sm");
-  b.type = "button";
-  b.title = label;
-  b.setAttribute("aria-label", label);
-  b.appendChild(icon.startsWith("<") ? svg(icon) : atIc(icon));
-  b.addEventListener("click", (e) => { e.stopPropagation(); onClick(e); });
-  return b;
-}
 function luActions(root, buttons) {
   const strip = el("div", "lu-acts");
   for (const [icon, label, fn] of buttons) strip.appendChild(luIconBtn(icon, label, fn));
   root.appendChild(strip);
   return strip;
-}
-// The small lit square an icon sits in; k is its colour ([data-k] in lumiere.css).
-function luTile(icon, k, tag) {
-  const t = el(tag || "span", "lu-tile");
-  t.dataset.k = k;
-  t.appendChild(atIc(icon));
-  return t;
-}
-// Something that acts like a button but holds other content: a click, Enter or Space opens it.
-function luOpens(node, go) {
-  node.setAttribute("role", "button");
-  node.tabIndex = 0;
-  node.addEventListener("click", go);
-  node.addEventListener("keydown", (e) => {
-    if (e.target !== node || (e.key !== "Enter" && e.key !== " ")) return;
-    e.preventDefault();
-    go(e);
-  });
 }
 
 /* ================================================================== messages */
@@ -275,9 +230,6 @@ function drawProjects() {
 }
 
 /* ================================================================== Focus: the list and a task's page */
-// What a state looks like: its icon and its colour. A row's kind is one of these.
-const LU_STATE = { needs: ["hand", "orange"], err: ["triangle-alert", "red"], run: ["loader-circle", "blue"], wait: ["clock", "blue"], ready: ["check", "green"],
-  idle: ["clock", "gray"], off: ["circle-pause", "gray"], done: ["check", "gray"], idea: ["lightbulb", "violet"], timed: ["calendar-clock", "blue"] };
 // The groups of a list, top to bottom, with the colour of their title: side.js reads the same order for "3 of 18".
 function luLots(tab) {
   const rows = paneRows();
@@ -290,15 +242,6 @@ function luLots(tab) {
   const of = (...kinds) => work.filter((r) => kinds.includes(r.kind) && !r.done);
   return [["needs", _("Waiting for you"), "orange", of("needs", "err")], ["run", _("Working"), "blue", of("run", "wait")],
     ["ready", _("Ready for you to look at"), "green", of("ready")], ["rest", _("Finished or stopped"), "gray", work.filter((r) => r.done || r.kind === "off" || r.kind === "idle")]];
-}
-// The line under a row. Its lot already says the state and the end of the row the time, so a task says only what is new:
-// what it asks or why it stopped, otherwise what ALICE last did.
-function luSays(r) {
-  const w = r.work;
-  if (!w || r.done) return [r.meta[0], r.meta[1]].filter(Boolean).join(" · ");
-  const last = (w.activity && w.activity.text) || w.summary || "";
-  const own = w.reason && !(w.outcome === "needs_user" && last) ? w.reason : "";
-  return own || last || r.meta[1] || r.meta[0];
 }
 function drawPane() {
   const list = $("#tpList");
@@ -328,38 +271,6 @@ function drawPane() {
     const r = paneRows().find((x) => x.key === LUM.pageTask);
     if (r) taskPage(r); else closeTaskPage();
   }
-}
-// One line of work: the state's tile, what it is, when it moved, what it says now. o: key, title, icon, k, when, says,
-// bar ([done, all]), current, mark ([label, run]) makes the tile a button, menu(anchor), open().
-function luJob(o) {
-  const li = el("li", "lu-job");
-  li.dataset.k = o.k;
-  if (o.key) li.dataset.key = o.key;
-  if (o.current) li.setAttribute("aria-current", "true");
-  const tile = luTile(o.icon, o.k, o.mark ? "button" : "span");
-  if (o.mark) {
-    tile.type = "button";
-    tile.title = o.mark[0].split(",")[0];
-    tile.setAttribute("aria-label", o.mark[0]);
-    tile.addEventListener("click", (e) => { e.stopPropagation(); o.mark[1](); });
-  }
-  const body = el("div", "lu-job-b");
-  body.setAttribute("aria-label", [o.title, o.says].filter(Boolean).join(", "));
-  body.append(el("b", "lu-cut", o.title), el("time", "", o.when || ""), el("p", "lu-cut", o.says || ""));
-  if (o.bar) {
-    const bar = el("div", "lu-bar");
-    bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", _("{i} of {n}", { i: o.bar[0], n: o.bar[1] }));
-    for (let i = 0; i < o.bar[1]; i++) bar.appendChild(el("i", i < o.bar[0] ? "on" : ""));
-    body.appendChild(bar);
-  }
-  luOpens(body, () => o.open(body));
-  li.append(tile, body);
-  if (o.menu) {
-    const more = luIconBtn("ellipsis", _("More"), () => o.menu(more));
-    li.appendChild(more);
-  }
-  return li;
 }
 function paneRow(r) {
   const look = r.done ? "done" : r.suggestion ? "idea" : r.task && r.kind !== "run" && r.kind !== "err" && r.kind !== "needs" ? (r.task.enabled ? "timed" : "off") : r.kind;
@@ -1277,15 +1188,6 @@ renderHistory = function (items) {
 };
 
 /* ================================================================== scenes: chats for one topic */
-// A scene is a chat with a name, a purpose and a colour (the core keeps them with the chat, as a "channel", and puts the
-// purpose in its prompt). It is listed under Scenes, not under Sessions, and opens with its own head line.
-// The keys are what is stored; the values its colour here ([data-k]) and that colour's name.
-const LU_TINTS = {
-  heather: ["violet", _("Violet")], cornflower: ["blue", _("Blue")], mineral: ["aqua", _("Turquoise")], cactus: ["green", _("Green")],
-  ochre: ["yellow", _("Yellow")], jade: ["peach", _("Peach")], clay: ["orange", _("Orange")], clover: ["red", _("Red")],
-  rose: ["pink", _("Pink")], plum: ["gray", _("Gray")],
-};
-function luSceneTile(tint) { return luTile("clapperboard", (LU_TINTS[tint] || LU_TINTS.heather)[0]); }
 function luScenes() { return (S.sessions || []).filter((x) => x.channel); }
 function luOpenScene() { return S.proj ? null : luScenes().find((x) => x.id === S.status.session) || null; }
 function luDrawScenes() {
@@ -1593,45 +1495,6 @@ closeThought = function (c) {
 /* ================================================================== an answer arriving
    The words of an answer come in softly, a line's worth at a time. The answer is drawn again from its markdown on every
    frame, so each word keeps the moment it first appeared and its fade goes on from there; an older word is plain text. */
-const LU_FADE_MS = 260;
-function luRevealWords(node, born) {
-  const now = performance.now();
-  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
-    acceptNode: (t) => (t.parentElement && t.parentElement.closest("pre, code, .katex, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-  });
-  const texts = [];
-  for (let t = walk.nextNode(); t; t = walk.nextNode()) texts.push(t);
-  let off = 0;
-  for (const t of texts) {
-    const s = t.data, start = off;
-    off += s.length;
-    const re = /\S+/g;
-    let m, young = false;
-    const words = [];
-    while ((m = re.exec(s))) {
-      const key = start + m.index;
-      if (!born.has(key)) born.set(key, now);
-      const age = now - born.get(key);
-      words.push([m.index, m[0], age]);
-      if (age < LU_FADE_MS) young = true;
-    }
-    if (!young) continue;
-    const frag = document.createDocumentFragment();
-    let at = 0;
-    for (const [i, w, age] of words) {
-      if (age >= LU_FADE_MS) continue;
-      if (i > at) frag.appendChild(document.createTextNode(s.slice(at, i)));
-      const sp = document.createElement("span");
-      sp.className = "lu-word";
-      sp.style.animationDelay = -Math.round(age) + "ms";
-      sp.textContent = w;
-      frag.appendChild(sp);
-      at = i + w.length;
-    }
-    if (at < s.length) frag.appendChild(document.createTextNode(s.slice(at)));
-    t.replaceWith(frag);
-  }
-}
 // eslint-disable-next-line no-func-assign
 onDelta = function (t) {
   const c = ensureAi();
@@ -1675,11 +1538,6 @@ document.addEventListener("DOMContentLoaded", () => {
 /* ================================================================== what ALICE is doing
    Said in two places with the same words: a quiet line at the end of the talk, and under her portrait, whose ring turns
    while she works. Her thinking is kept until the first words come, then folds into "thought for N s" over them. */
-function luFace(state, says) {
-  const f = $("#face");
-  f.dataset.state = state;
-  $("#faceSays").textContent = says || "";
-}
 showWorking = function (label) {  // eslint-disable-line no-func-assign
   label = label || _("Working");
   luFace("run", label);
@@ -1780,16 +1638,6 @@ function luProjectMenu(anchor, p) {
 /* ================================================================== files ALICE sends (send_file)
    A card under the reply: the file's type, its name, "type · size", Open and Show in folder; a picture shows itself
    above its card. (The pictures also sat in the step's body, which folds away when the turn ends.) */
-const LU_FILE_KIND = [
-  [/\.(png|jpe?g|gif|webp|bmp|svg)$/i, () => _("image"), "green"], [/\.pdf$/i, () => "PDF", "red"],
-  [/\.(docx?|odt|rtf)$/i, () => _("Word document"), "blue"], [/\.(pptx?|odp|key)$/i, () => _("Presentation"), "orange"],
-  [/\.(xlsx?|csv|tsv|ods)$/i, () => _("Spreadsheets"), "aqua"], [/\.(md|markdown|txt|log)$/i, () => _("text"), "gray"],
-  [/\.(html?|css)$/i, () => "web", "orange"], [/\.(py|js|ts|json|toml|ya?ml|sh|ps1|sql|xml|ini|cfg)$/i, () => _("code"), "violet"],
-  [/\.(zip|7z|rar|tar|gz)$/i, () => _("archive"), "yellow"], [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, () => _("media"), "pink"]];
-function luFileKind(name) {
-  for (const [rx, label, tint] of LU_FILE_KIND) if (rx.test(name)) return [label(), tint];
-  return [_("file"), "gray"];
-}
 // eslint-disable-next-line no-func-assign
 fileCards = function (files) {
   const box = el("div", "lu-files");
@@ -1906,14 +1754,6 @@ function luScheduleCard(anchor, x) {
     });
   }, "left", true);
 }
-function luWhen(ts) {
-  const d = new Date((ts > 1e12 ? ts : ts * 1000));
-  if (isNaN(d)) return String(ts);
-  const today = new Date();
-  const day = d.toDateString() === today.toDateString() ? _("today")
-    : d.toDateString() === new Date(today.getTime() + 864e5).toDateString() ? _("tomorrow") : d.toLocaleDateString(ALICE_LOCALE);
-  return day + " " + d.toLocaleTimeString(ALICE_LOCALE, { hour: "2-digit", minute: "2-digit" });
-}
 
 async function luWorkAct(action, body, ok) {
   const r = await api("/api/work/action", Object.assign({ action }, body));
@@ -2011,26 +1851,6 @@ loadWork = async function () {
   return r;
 };
 
-function luCardRow(ts, cls) {
-  const row = el("article", "lu-card-row" + (cls ? " " + cls : ""));
-  if (ts) row.appendChild(el("time", "lu-day", luWhen(ts).replace(/^./, (c) => c.toUpperCase())));
-  return row;
-}
-// What was chosen stays as a quiet line on your side.
-function luChoiceLine(text) {
-  const p = el("p", "lu-choice");
-  p.append(_("Your choice:") + " ", el("bdi", "", text));
-  return p;
-}
-function luCardBtns(opts) {
-  const row = el("div", "lu-card-acts");
-  opts.forEach(([label, fn, primary]) => {
-    const b = el("button", primary ? "btn accent" : "btn", label);
-    b.addEventListener("click", () => { row.querySelectorAll("button").forEach((x) => { x.disabled = true; }); fn(b); });
-    row.appendChild(b);
-  });
-  return row;
-}
 // The card shows the choice at once (the core's card event may come late); a failed answer gives the buttons back
 async function luAnswerCard(card, choice) {
   LU_CHOICE[card.id] = choice;
@@ -2057,16 +1877,6 @@ function luBriefCard(card) {
   return row;
 }
 
-// How far the week of tools has come: a bar in steps, like a task's plan.
-function luToolTrack(card) {
-  const total = card.total || 8, i = card.index || 0;
-  const bar = el("div", "lu-bar");
-  bar.dataset.k = "blue";
-  bar.setAttribute("role", "img");
-  bar.setAttribute("aria-label", _("{n} of {total} tools so far", { n: i + 1, total }));
-  for (let k = 0; k < total; k++) bar.appendChild(el("i", k <= i ? "on" : ""));
-  return bar;
-}
 function luToolGo(card) {
   if (card.send) { submit(card.send); return; }
   if (card.go === "create") goSection("projects");

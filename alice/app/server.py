@@ -52,14 +52,14 @@ from alice.tools.base import DesktopLock, ToolError, ToolResult
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "lumiere.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "mode.js": "text/javascript", "lumiere.js": "text/javascript",
+                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "lumiere.css": "text/css", "parts.css": "text/css", "parts.js": "text/javascript", "pane.js": "text/javascript", "mode.js": "text/javascript", "lumiere.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript", "backend.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
                 "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
-                "alice-ui.css": "text/css", "icons.js": "text/javascript",
+                "icons.js": "text/javascript",
                 "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
                 "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
 # media-src: "Listen" sample in Settings → ALICE → Voice is played from a data: URL. Missing; default-src 'none' caused

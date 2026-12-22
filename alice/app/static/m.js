@@ -203,11 +203,9 @@ function show(tab) {
   if (S.tab === tab && STACK[tab].length) { popAll(tab); return; }
   S.tab = tab;
   $$("#views .view").forEach((v) => { v.hidden = v.dataset.tab !== tab; });
-  $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   try { localStorage.setItem("alice-tab", tab); } catch (e) { /* private window */ }
   RENDER[tab]();
 }
-$$("#tabs button").forEach((b) => b.addEventListener("click", () => { haptic(); show(b.dataset.tab); }));
 // Opens a detail page over a tab (project, agent, automations...). The Android back key and "‹" close it.
 function push(tab, title, build, backLabel) {
   const v = $("#v-" + tab);
@@ -696,8 +694,8 @@ function showReactions(row, emojis) {
   let box = row.querySelector(".reacts");
   if (!emojis || !emojis.length) { if (box) box.remove(); return; }
   // the pill sits on the bubble's bottom corner (absolute, so it never changes the layout): the bubble is the row's
-  // .bubble / Duet's [data-row-bubble], or the row itself on the phone's plain .u
-  if (!box) { box = el("div", "reacts"); (row.querySelector("[data-row-bubble], .bubble") || row).appendChild(box); }
+  // .lu-mine, or the row itself where a plain .u was drawn
+  if (!box) { box = el("div", "reacts"); (row.querySelector(".lu-mine") || row).appendChild(box); }
   box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
 }
 const userRowFor = (text) => [...$$(".u, .turn-user", $("#msgs"))].reverse().find((r) => r.dataset.say === text) || null;
