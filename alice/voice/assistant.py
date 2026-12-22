@@ -315,6 +315,7 @@ class VoiceAssistant:
         from alice.voice.echo import Echo
 
         self.echo = Echo()
+        self._told_to_stop = 0.0  # when the bar or a call passed a stop on
         self._quieted = 0.0  # when she went quiet because somebody began to speak
         self._paused = False  # ...on the classic path, until the sentence is judged
         player = getattr(speaker, "player", None)
@@ -436,6 +437,11 @@ class VoiceAssistant:
 
     def _hush(self, why: str = "") -> None:
         """'Alice sus' ("Be quiet"): stop talking, close the follow-up window, listen again only after 'Alice'."""
+        from alice.voice import floor
+
+        told, self._told_to_stop = self._told_to_stop, 0.0
+        if time.monotonic() - told > 5:  # else it was said to the bar or in a call, which know
+            floor.stop_all(floor.WAKE)
         self.muted = True
         self.armed_until = 0.0
         self.speaker.stop()
@@ -445,6 +451,17 @@ class VoiceAssistant:
         self._hud(None)
         voice_log(f"hushed{f': {why}' if why else ''} (no commands until 'Alice' is said again)")
         self.emit(_("Quiet now; I won't listen until you say 'Alice'"))
+
+    def _stopped_elsewhere(self) -> None:
+        """"Dur" was said to the ALICE Live bar or in a call (#1640): ALICE's voice and work here end too."""
+        if self._live_q is None and not self.speaker.speaking and not self._busy.is_set():
+            return  # nothing to stop, and no reason to stop listening
+        self._told_to_stop = time.monotonic()
+        hush = getattr(self.live, "hush", None)
+        if self._live_q is not None and callable(hush):
+            hush()  # the conversation's end does the rest
+        else:
+            self._hush("said elsewhere")
 
     def ask_yes_no(self, question: str, timeout: float = 10) -> bool:
         """Voice confirmation: say the question, and count the next utterance as the answer."""
@@ -1254,8 +1271,14 @@ class VoiceAssistant:
                 except Exception:  # noqa: BLE001
                     pass
 
+        from alice.voice import floor
+
+        stops = floor.Stops(floor.WAKE)
+
         def frames():
             while not self.stop_event.is_set():
+                if stops.new():
+                    self._stopped_elsewhere()
                 if ptt is not None and ptt.pressed.is_set():
                     self._interrupt()
                     try:
@@ -1263,7 +1286,8 @@ class VoiceAssistant:
                     except Exception as e:  # noqa: BLE001 - the mic dropped during push-to-talk: the loop must not die
                         mic_failed(e)
                         continue
-                    self._utter_q.put((audio, True, None, True, time.monotonic()))
+                    if floor.holder() != floor.BAR:  # else the same key opened the bar too, and it heard them
+                        self._utter_q.put((audio, True, None, True, time.monotonic()))
                     continue
                 try:
                     frame = mic.read()
@@ -1276,6 +1300,8 @@ class VoiceAssistant:
                         voice_log(f"microphone reopened: {getattr(mic, 'name', '')}")
                     except Exception as e:  # noqa: BLE001
                         voice_log(f"could not reopen the microphone: {e}")
+                if floor.taken():
+                    frame = bytes(len(frame))  # said to the bar or in a call: it is not for "Hey Alice" as well (#1640)
                 # Read it once: another thread can set it to None while Live closes; when that happened between the check
                 # and the put, the listening loop crashed and ALICE heard nothing until restarted (2026-11-02).
                 live_q = self._live_q
