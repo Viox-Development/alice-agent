@@ -166,7 +166,9 @@ function mkRender(text, path) {
   // Charts View blocks are drawn on the computer; here they say so instead of showing YAML
   for (const code of box.querySelectorAll("code.language-chartsview")) {
     const pre = code.closest("pre") || code;
-    pre.replaceWith(el("p", "mk-chart-note", _("Chart: open this note on the computer to see it.")));
+    const note = el("p", "mk-chart-note", ALICE_WEB ? _("Chart: the wide page draws it.") + " " : _("Chart: open this note on the computer to see it."));
+    if (ALICE_WEB) { const a = el("a", "", _("Open")); a.href = "/?desktop"; note.appendChild(a); }
+    pre.replaceWith(note);
   }
   return box;
 }

@@ -377,14 +377,14 @@ global.renameSession = rec("renameSession");
 global.loadSessions = rec("loadSessions");
 global.historySheet = rec("historySheet");
 global.el = (tag, cls, text) => ({ tag, cls, text, kids: [], append(...k) { this.kids.push(...k); },
-  appendChild(k) { this.kids.push(k); }, select() {}, remove() {}, click() { calls.push(["click", this.download]); } });
+  appendChild(k) { this.kids.push(k); }, select() {}, setSelectionRange() {}, remove() {}, click() { calls.push(["click", this.download]); } });
 global.document = { createTextNode: (t) => ({ text: t }), body: { appendChild() {} }, execCommand: () => true };
 global.openSheet = (fill) => { const c = el("div"); fill(c);
   const flat = (n) => [n.text || "", ...(n.kids || []).map(flat)].join("");
   calls.push(["sheet", ...c.kids.map(flat)]); };
 Object.defineProperty(global, "navigator", { configurable: true, writable: true,
   value: { clipboard: { writeText: async (t) => { calls.push(["clip", t]); } } } });
-const PC_COMMANDS = [];
+const PC_COMMANDS = [], ALICE_WEB = false;
 async function phoneCommand(text) { calls.push(["phoneCommand", text]); return true; }
 """
 

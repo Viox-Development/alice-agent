@@ -543,3 +543,14 @@ body.dm .dm-live-go > .at-i { width: 19px; height: 19px; stroke-width: 2.2; }
 @media (prefers-reduced-motion: reduce) {
   body.dm .dm-live-step { animation: none; background: none; color: var(--at-text); }
 }
+
+/* ================================================================== Safari on a phone
+   It zooms into a field whose letters are smaller than 16px and stays there; its keyboard lies over the page (m.js
+   safariKeyboard says what is left); a long press on a row is for its menu, not for selecting its words. */
+@supports (-webkit-touch-callout: none) {
+  body.dm :is(input, textarea, select) { font-size: max(16px, 1em) !important; }
+  body.dm #root { height: var(--dm-vh, 100dvh); }
+  body.dm .sheet { bottom: auto; height: var(--dm-vh, 100%); }
+  body.dm .sheet-card { max-height: calc(var(--dm-vh, 100dvh) * .88); }
+  body.dm :is(.dm-srow, .opt, .dm-door) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}

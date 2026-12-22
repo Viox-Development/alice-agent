@@ -33,6 +33,7 @@ const q = { value: "" }, go = { classList: { add: rec("pulse"), remove: () => {}
 global.$ = (sel) => (sel === "#q" ? q : sel === "#go" ? go : sel === "#micBtn" ? go : sel === "#input" ? { focus: rec("focus") } : null);
 for (const n of ["show", "send", "submit", "toast", "dmChannelSheet", "luSceneDialog", "goSection", "showSettings"]) global[n] = rec(n);
 global._ = (s) => s;
+global.ALICE_WEB = false;
 global.setTimeout = () => 0;
 eval(require("fs").readFileSync(process.argv[2], "utf8") + ";global.f=" + process.argv[3] + ";");
 const out = {};

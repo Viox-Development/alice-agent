@@ -351,7 +351,9 @@ function dmcPreview(f) {
   document.body.appendChild(v);
   requestAnimationFrame(() => v.classList.add("open"));
   dmcThumbUrl(f).then((u) => { img.src = u; }, () => { toast(_("could not get the file")); shut(); });
+  const closed = openOver(shut);  // the phone's Back closes the picture first
   function shut() {
+    closed();
     v.classList.remove("open");
     document.removeEventListener("keydown", key);
     setTimeout(() => v.remove(), 200);
