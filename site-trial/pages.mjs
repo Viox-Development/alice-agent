@@ -41,6 +41,11 @@ if (part === "home") {
   p = await open({ w: 390, h: 760 }); await go(p, ""); await p.waitForTimeout(4600); await shot(p, "m-phone"); await p.click(".menu"); await p.waitForTimeout(200); await shot(p, "m-phonemenu"); await p.click(".menu"); await p.click(".open"); await p.waitForTimeout(200); await shot(p, "m-phonedock");
   p = await open({ js: false }); await p.goto(base + "tr/"); await shot(p, "nojs-home"); await p.goto(base + "tr/download/"); await shot(p, "nojs-download");
 }
+if (part === "home") {   // the picture that links to the site show
+  for (const lang of ["en", "tr"]) { p = await open({ w: 1280, h: 640, still: true, lang }); await go(p, ""); await p.addStyleTag({ content: "header, .dock, .hero .say .get, .hero .say .small { display: none !important } .hero { padding: 26px 60px 0 !important; min-height: 640px !important; height: 640px } .hero h1 { width: 100% !important } .hero .cat { --cw: 330px; right: 50px !important } .hero .say { margin: auto 0 !important; padding: 0 0 30px !important; width: 700px !important } .hero .lead { font-size: 40px !important }" }); await p.waitForTimeout(500); await shot(p, `share-${lang}`, { quality: 88 }); }
+  // for the report
+  for (const [n, u] of [["home", ""], ["screen", "lumiere/"], ["control", "lumiere/control/"], ["download", "download/"]]) { p = await open({ w: 1440, h: 810, still: true }); await go(p, u); await p.addStyleTag({ content: ".dock.small { display: none }" }); await p.waitForTimeout(400); await shot(p, `r-${n}`, { quality: 82 }); }
+}
 if (part === "walk") {
   p = await open(wide);
   for (const [n, u] of [["jobs", "lumiere/jobs/"], ["app", "lumiere/app/"], ["control", "lumiere/control/"]]) { await go(p, u); await p.waitForTimeout(2500); await walk(p, 460, 1100, n); }
