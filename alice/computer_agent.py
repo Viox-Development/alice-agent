@@ -22,6 +22,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.reflex.close_up import Region
+from alice.telemetry import request
 from alice.telemetry.clocks import (SixClocksTracker, estimate_messages_tokens, estimate_text_tokens,
                                     exception_status, normalize_status)
 
@@ -42,6 +44,9 @@ Actions:
 - drag: {"point": [y, x], "to": [y, x]}
 - open: {"target": "<app name, file path or URL>"} launches an app/file/site (faster than clicking through menus)
 - wait: {"seconds": 1-5} when something is loading
+- zoom: {"point": [y, x], "size": 80-500} a sharp close-up of the part round that point (size in the same 0-1000 units,
+  250 if left out). It costs a whole step, so only when the target has no element number and is too small or too blurred
+  to tell from what is next to it. It clicks nothing: you get the close-up and then choose, with points IN THE CLOSE-UP
 - done: {"summary": "<what was achieved, in Turkish, one sentence>"} when the GOAL is visibly achieved
 - fail: {"summary": "<why it cannot be done, in Turkish>"} if impossible or it needs the user (login, payment...)
 Rules: prefer element ids over points. Prefer keyboard shortcuts when reliable. Check the screenshot to verify
@@ -58,6 +63,11 @@ class Shot:
     height: int
     elements: list[dict[str, Any]] = field(default_factory=list)
     title: str = ""
+    close: Any = None  # a close-up (#1605): its pixels as captured, to compare with the screen before the click
+
+    @property
+    def region(self) -> Region:
+        return Region(self.left, self.top, self.width, self.height)
 
 
 @dataclass
@@ -85,7 +95,8 @@ def parse_action(text: str) -> dict[str, Any]:
     return a
 
 
-ACTIONS = {"click", "double_click", "right_click", "type", "key", "scroll", "drag", "open", "wait", "done", "fail"}
+ACTIONS = {"click", "double_click", "right_click", "type", "key", "scroll", "drag", "open", "wait", "done", "fail",
+           "zoom"}
 
 
 def normalize_action(b: dict[str, Any]) -> dict[str, Any]:
@@ -124,6 +135,10 @@ def normalize_action(b: dict[str, Any]) -> dict[str, Any]:
 _RUNNING = threading.Lock()  # mouse/keyboard is single: only one screen task at a time
 
 
+def screen_task_running() -> bool:
+    return _RUNNING.locked()
+
+
 def log_line(text: str) -> None:
     """Write screen task steps to voice.log (so it is understood afterwards why it failed)."""
     try:
@@ -158,6 +173,7 @@ class Screen:
         from alice.tools.computer import _dpi_aware
 
         _dpi_aware()
+        request.saw(self.ctx)
         elements: list[dict[str, Any]] = []
         title = ""
         try:
@@ -188,12 +204,38 @@ class Screen:
         # JPEG: at 1920 width PNG was ~1 MB, uploaded to and read by the model every step; JPEG is ~5x smaller, text
         # and marker boxes remain readable.
         img.save(buf, "JPEG", quality=82)
+        self._announce()
+        return Shot(base64.b64encode(buf.getvalue()).decode(), mon["left"], mon["top"], mon["width"],
+                    mon["height"], elements, title)
+
+    def close_up(self, a: dict[str, Any], shot: Shot) -> Shot:
+        """A sharp picture of the part round a point of `shot`, taken now (#1605). Its points are its own."""
+        from alice.reflex import close_up
+        from alice.tools.computer import _dpi_aware
+
+        _dpi_aware()
+        y, x = _yx(a.get("point"))
+        size = a.get("size")
+        part = shot.region.part(y, x, close_up.SIZE if size is None else float(size))
+        raw = close_up.capture(part)
+        self._announce()
+        inside = [e for e in shot.elements if part.holds(*e.get("center", (part.left - 1, part.top - 1)))]
+        return Shot(close_up.jpeg(raw), part.left, part.top, part.width, part.height, inside,
+                    shot.title, close=raw)
+
+    def _announce(self) -> None:
         from alice.tools.computer import _announce_frames
 
         agent_cfg = getattr(getattr(self.ctx, "config", None), "agent", None)
         _announce_frames(self.ctx, str((agent_cfg if isinstance(agent_cfg, dict) else {}).get("computer_role", "vision")))
-        return Shot(base64.b64encode(buf.getvalue()).decode(), mon["left"], mon["top"], mon["width"],
-                    mon["height"], elements, title)
+
+    @staticmethod
+    def _still_there(shot: Shot, spot: tuple[int, int]) -> None:
+        """A close-up is one model answer older than the screen: look again before clicking what was seen in it."""
+        from alice.reflex import close_up
+
+        if shot.close is not None and not close_up.same_spot(shot.close, close_up.capture(shot.region), shot.region, *spot):
+            raise ValueError("the screen changed there after the close-up; nothing was clicked. Look at the new screenshot")
 
     def wait_stable(self, max_wait: float = 0.8, every: float = 0.1) -> float:
         """Wait until the screen settles after an action; returns elapsed time. Dirty-region diffing (#1358): it
@@ -272,12 +314,14 @@ class Screen:
             spot = None if kind in ("type", "key") else self.point(a, shot)
             with views.Aim(*(spot or (0, 0)), str(kind), on=spot is not None) as aim:
                 aim.settle(pace.preview)  # as long as the Drive speed says (#1597)
+                if spot is not None:
+                    self._still_there(shot, spot)
                 with drive.driving(self.ctx):  # the same checks as every other real input, for each one (#1613)
+                    request.acted(self.ctx)
                     return self._send(str(kind), a, shot, spot or (0, 0), pace.type_interval)
         drive.hear_out(self.ctx)
         if kind == "open":
             from alice.tools.desktop import open_app
-
             from alice.tools.desktop import is_script_target
 
             target = str(a.get("target") or "").strip()
@@ -285,6 +329,7 @@ class Screen:
                 raise ValueError("open: target is required")
             if is_script_target(target):  # do not run a script read from the screen without confirmation
                 raise ValueError("a script/installer file isn't opened from a screen task; ask the user")
+            request.acted(self.ctx)
             res = open_app(target)
             if abortable_sleep(1.5, time.sleep, time.monotonic):
                 return "aborted"
@@ -345,12 +390,13 @@ class Screen:
                 if e["id"] == int(a["id"]):
                     return tuple(e["center"])  # type: ignore[return-value]
             raise ValueError(f"no element {a['id']}")
-        p = a.get("point")
-        if not isinstance(p, (list, tuple)) or len(p) != 2:
-            raise ValueError("id or point is required")
-        # Prevent points outside 0-1000 (model assumed pixels) from clicking off-screen or on another monitor.
-        y, x = (min(1000.0, max(0.0, float(v))) for v in p)
-        return round(shot.left + x / 1000 * shot.width), round(shot.top + y / 1000 * shot.height)
+        return shot.region.point(*_yx(a.get("point")))
+
+
+def _yx(p: Any) -> tuple[float, float]:
+    if not isinstance(p, (list, tuple)) or len(p) != 2:
+        raise ValueError("id or point is required")
+    return float(p[0]), float(p[1])
 
 
 # ------------------------------------------------------------------------------- experience
@@ -503,6 +549,10 @@ class ComputerAgent:
             raise box["error"]
         return box["answer"]
 
+    CLOSE_UPS = 3  # per job (#1605): each costs a model answer
+    CLOSE_NOTE = ("THE PICTURE IS THE CLOSE-UP YOU ASKED FOR, a part of the screen made larger. Points are 0-1000 IN IT. "
+                  "Click there if the target is in it; if it is not, choose another way.\n")
+    NO_MORE_CLOSE_UPS = "NOTE: no close-ups are left for this job; choose from the screenshot.\n"
     EXTEND_STEPS = 10  # extend once by this much if step limit is reached while making progress
     STUCK_NOTE = ("NOTE: you repeated the same action 3 times without success. Do NOT repeat it. Try a different "
                   "approach: keyboard shortcut, search box, scrolling, another element.\n")
@@ -521,6 +571,8 @@ class ComputerAgent:
         prev_hash: str | None = None
         changed: list[bool] = []  # whether screen changed after each step (measure of progress)
         note = ""
+        close: Shot | None = None  # the close-up the model asked for: the next answer is about it
+        close_ups = 0
         n = 0
         while n < limit:
             n += 1
@@ -531,16 +583,19 @@ class ComputerAgent:
                 return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
             if time.monotonic() > deadline:
                 return TaskResult("fail", f"did not finish within {max_seconds:.0f} s", steps)
-            try:
-                shot = self.screen.observe()
-            except Exception as e:  # noqa: BLE001
-                return TaskResult("error", f"could not read the screen: {e}", steps)
-            h = hashlib.sha1(str(shot.png_b64).encode("ascii", "ignore")).hexdigest()
-            if prev_hash is not None:
-                changed.append(h != prev_hash)
-                if h == prev_hash and steps and not note:
-                    note = self.SAME_NOTE  # click had no effect: prevent the model from clicking the same spot again
-            prev_hash = h
+            shot, close = close, None
+            zoomed = shot is not None
+            if shot is None:
+                try:
+                    shot = self.screen.observe()
+                except Exception as e:  # noqa: BLE001
+                    return TaskResult("error", f"could not read the screen: {e}", steps)
+                h = hashlib.sha1(str(shot.png_b64).encode("ascii", "ignore")).hexdigest()
+                if prev_hash is not None:
+                    changed.append(h != prev_hash)
+                    if h == prev_hash and steps and not note:
+                        note = self.SAME_NOTE  # click had no effect: prevent the model from clicking the same spot again
+                prev_hash = h
             elems = "\n".join(f"[{e['id']}] {e.get('role', '')} '{e.get('name', '')}'"
                               + (f" value='{e['value']}'" if e.get("value") else "") for e in shot.elements[:60])
             text = (f"GOAL: {goal}\n" + (f"{hint}\n" if hint else "") + note
@@ -586,6 +641,23 @@ class ComputerAgent:
                 self._step_done(n, ms=(time.monotonic() - step_t0) * 1000, action=str(kind),
                                 items=len(shot.elements))
                 return TaskResult(kind, str(batch[0].get("summary") or a.get("summary", "")), steps)
+            if kind == "zoom":  # a look, not a step: nothing is sent, and the job's step limit stays
+                limit += 1 if close_ups < self.CLOSE_UPS else 0
+                if close_ups >= self.CLOSE_UPS:
+                    note = self.NO_MORE_CLOSE_UPS
+                    prev_hash = None
+                    continue
+                close_ups += 1
+                try:
+                    close = self.screen.close_up(batch[0], shot)
+                    note = self.CLOSE_NOTE
+                    self._say(f"{n}. looked closer ({str(a.get('thought', ''))[:100]})")
+                except Exception as e:  # noqa: BLE001 - no close-up: go on from the whole screen
+                    note = f"NOTE: the close-up failed ({str(e)[:120]}); choose from the screenshot.\n"
+                    prev_hash = None
+                continue
+            if zoomed:  # one action from a close-up; what follows may only go to the field it opened
+                batch = batch[:1] + [b for b in batch[1:] if b.get("action") in ("type", "key")]
             key = json.dumps([{k: v for k, v in b.items() if k != "thought"} for b in batch], sort_keys=True,
                              ensure_ascii=False)
             last.append(key)
@@ -601,7 +673,7 @@ class ComputerAgent:
             results = []
             over = ""
             for b in batch:
-                if b.get("action") in ("done", "fail"):
+                if b.get("action") in ("done", "fail", "zoom"):
                     break
                 try:
                     if self._clocks is not None:
@@ -625,7 +697,7 @@ class ComputerAgent:
                 if results:
                     steps.append(f"{n}. {key[:160]} -> {'; '.join(results)}")
                 return TaskResult("stopped", over, steps)
-            line = f"{n}. {key[:160]} -> {'; '.join(results)} ({str(a.get('thought', ''))[:100]})"
+            line = f"{n}. {key[:160]}{' in a close-up' if zoomed else ''} -> {'; '.join(results)} ({str(a.get('thought', ''))[:100]})"
             steps.append(line)
             self._say(line)
             self._step_done(n, ms=(time.monotonic() - step_t0) * 1000, action=str(kind), batch=len(batch),

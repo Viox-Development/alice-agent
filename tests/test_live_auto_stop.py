@@ -69,10 +69,10 @@ def test_transcribe_logs_the_timing_without_the_words(app, monkeypatch):
     state, client = app
     monkeypatch.setattr(state, "transcribe", lambda data, name: "open the secret diary")
     r = client.post("/api/transcribe", json={"audio": base64.b64encode(b"x" * 3000).decode(), "mime": "audio/webm",
-                                             "source": "live", "tail_ms": 1250}).json()
+                                             "source": "quick", "tail_ms": 1250}).json()
     assert r["ok"] and r["text"] == "open the secret diary" and isinstance(r["stt_ms"], int)
     log = (alice_home() / "logs" / "voice-timing.log").read_text(encoding="utf-8")
-    assert "source=live tail_ms=1250 stt_ms=" in log and "audio_bytes=3000 chars=21" in log
+    assert "source=quick tail_ms=1250 stt_ms=" in log and "audio_bytes=3000 chars=21" in log
     assert "diary" not in log
 
 

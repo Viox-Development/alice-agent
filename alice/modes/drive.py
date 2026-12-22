@@ -146,6 +146,11 @@ class InjectedInputTag:
         with self._lock:
             return self._depth > 0 or self.clock() < self._until
 
+    @property
+    def sending(self) -> bool:
+        with self._lock:
+            return self._depth > 0
+
     @contextmanager
     def ours(self) -> Iterator[None]:
         with self._lock:
@@ -253,6 +258,7 @@ class UserTakeoverMonitor:
         self.to_alice = False  # it was a press in one of ALICE's own windows: a pause, whatever on_takeover says
         self.talk_keys: frozenset[str] = frozenset()  # held to speak to her, in any app
         self.own_window: Callable[[tuple[float, float] | None], bool | None] = _alices_window
+        self.driver = 0  # whose input it was last (`_job`)
         self._questions: tuple[Question, ...] = ()
         self._armed_until = 0.0
         self._lock = threading.Lock()
@@ -446,7 +452,7 @@ def hear_out(ctx: Any, sending: bool = False) -> None:
     said = said if isinstance(said, Interjection) else None
 
     def stopped() -> bool:
-        return isinstance(cancel, threading.Event) and cancel.is_set()
+        return (isinstance(cancel, threading.Event) and cancel.is_set()) or (said is not None and said.halted)
 
     waited = False
     while said is not None and said.speaking and not stopped() and not global_kill_switch.aborted:
@@ -499,6 +505,7 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     if not feature_flags.enabled("drive_takeover_guard"):
         return
     m = mon or monitor
+    m.driver = _job(ctx)
     m.pausing = on_takeover(config) == "pause"
     m.on_takeover = _let_go if m.pausing else _abort_all
     m.talk_keys = _talk_keys(config)
@@ -565,6 +572,24 @@ def driving(ctx: Any, mon: UserTakeoverMonitor | None = None) -> Iterator[None]:
 def new_turn(mon: UserTakeoverMonitor | None = None) -> None:
     """A new turn of the user's: a takeover in an earlier one no longer refuses input."""
     (mon or monitor).reset()
+
+
+def _job(ctx: Any) -> int:
+    """Whose input it is: the conversation's state, one per chat."""
+    return id(getattr(ctx, "state", None))
+
+
+def turn_over(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
+    """A turn has ended (#1623): the user's next move takes nothing from ALICE, so there is nothing to watch for and no
+    frame to show. Another job that uses the mouse keeps its watch: another chat's, or a screen task in the background."""
+    from alice.computer_agent import screen_task_running
+
+    m = mon or monitor
+    if m.driver != _job(ctx) or m.tag.sending or screen_task_running():
+        return
+    m.driver = 0
+    m.disarm()
+    _frame(None)
 
 
 class DriveExecutor:

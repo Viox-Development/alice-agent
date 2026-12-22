@@ -45,6 +45,7 @@ from alice.modes.state_machine import turn_outcome
 from alice.permissions import MODES, Permissions
 from alice.providers.router import (DEFAULT_MODEL_KEY, PINNABLE_ROLES, ChatRouter, Router, default_model, parse_ref,
                                    pin_key)
+from alice.telemetry import request
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools import sessions as sessions_tool
 from alice.tools.base import DesktopLock, ToolError, ToolResult
@@ -346,7 +347,21 @@ class AppUI:
         self.activity: dict[str, Any] | None = None
 
     def publish(self, event: dict[str, Any]) -> None:
+        clock = request.of(getattr(self.agent, "ctx", None))
+        if clock is not None:
+            self._time(clock, event)
         self.bus.publish({**event, "sid": self.sid} if self.sid else event)
+
+    @staticmethod
+    def _time(clock: request.RequestClock, event: dict[str, Any]) -> None:
+        """ALICE Live (#1584): what the user sees of a request for the first time, as it goes to the bar."""
+        kind = event.get("type")
+        if kind == "tool_start":
+            clock.mark("tool")
+        elif kind in ("delta", "stream_end", "live_said") and str(event.get("text") or "").strip():
+            clock.mark("words")
+        elif kind in ("permission", "ask_choice"):
+            clock.asked()
 
     def stream_start(self) -> None:
         self.activity = {"kind": "model", "text": "", "at": time.time()}
@@ -3770,7 +3785,8 @@ class AppState:
 
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
              background: bool = False, files: list[dict[str, str]] | None = None,
-             client: str = "", note: str = "", mid: str = "", first: str = "") -> tuple[bool, str | None]:
+             client: str = "", note: str = "", mid: str = "", first: str = "",
+             timing: dict[str, Any] | None = None) -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed.
         files: text files attached to the message ({name, text}, already checked by attachments.clean_files).
         client: where the user wrote it ("phone" from the phone app, "" on this computer): ALICE is told, so it doesn't
@@ -3779,7 +3795,9 @@ class AppState:
         mid: the message's id (the phone's client_message_id); a message for a working chat gets one if it has none,
         and its receipt (queued, delivered, read, or dropped) follows it as "receipt" events (#1397).
         first: ALICE Live only, the key of the first step the live voice model chose for this message
-        (alice/app/live_voice.py)."""
+        (alice/app/live_voice.py).
+        timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
+        alice/telemetry/request.py)."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
@@ -3861,9 +3879,16 @@ class AppState:
             prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
         if chat.live and self.hey_alice is not None:
             self.hey_alice.step_aside()  # a voice conversation in this chat ends; what it did is in the chat by now
+        if chat.live and not background:
+            clock = chat.ctx.state[request.STATE_KEY] = request.RequestClock(timing)
         if chat.live and not background and prompt == text and not images and not files:
             # The first step is already known: the turn starts with it, not with a model call
             self.live_voice.begin(chat, text, first)
+            if chat.agent.pilot is not None:
+                clock.via = "one-model"
+                clock.note("model", getattr(chat.agent.pilot, "model", ""))
+            if chat.agent.first is not None:  # who chose the first step: the voice model, or the words alone
+                clock.note("first", "voice" if first else "rules")
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
@@ -4353,6 +4378,7 @@ class AppState:
                     self.apply_pending_model(chat)
                 except Exception:  # noqa: BLE001 - the change waits for the next turn's end rather than lose the turn
                     log_error()
+                self._end_clock(chat)
                 if (chat.last_final or "").strip():
                     self._drop_looking(chat)
                 try:
@@ -4385,6 +4411,13 @@ class AppState:
                                          name="alice-suggest").start()
 
         chat.run(run)
+
+    @staticmethod
+    def _end_clock(chat: Chat) -> None:
+        """ALICE Live (#1584): the request this turn answered is over; where its time went is written down."""
+        clock = chat.ctx.state.pop(request.STATE_KEY, None)
+        if isinstance(clock, request.RequestClock):
+            request.write(clock.finish(chat.outcome or "done"))
 
     def _deliver_later(self, chat: Chat) -> None:
         """The turn is over: the results and notes that waited for it go in, each as a turn of its own (#1219). Also
@@ -5352,6 +5385,8 @@ def make_handler(state: AppState):
                         kw["client"] = client
                     if d.get("first"):
                         kw["first"] = str(d["first"])[:64]
+                    if isinstance(d.get("timing"), dict):  # the Live bar: from the last word to here (#1584)
+                        kw["timing"] = d["timing"]
                     if isinstance(d.get("word_ms"), (int, float)):  # spoken: how long ago the user's last word was
                         live_now = state.find_chat(sid)
                         if live_now is not None:
@@ -5394,7 +5429,8 @@ def make_handler(state: AppState):
                         began = time.monotonic()
                         text = state.transcribe(data, f"speech.{ext}")
                         took = round((time.monotonic() - began) * 1000)
-                        state.log_voice_timing(str(d.get("source") or "app"), d.get("tail_ms"), took, len(data), text)
+                        if d.get("source") != "live" or not text.strip():  # the bar's request logs these itself (#1584)
+                            state.log_voice_timing(str(d.get("source") or "app"), d.get("tail_ms"), took, len(data), text)
                         return self._json({"ok": True, "text": text, "stt_ms": took})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
@@ -5633,13 +5669,6 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.pause(state, data, f"speech.{ext}")})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
-                if p == "/api/live/timing":  # from the last word to ALICE's first action, measured by the bar (#1555)
-                    from alice.app import live
-
-                    chat = state.live
-                    live.log_first_action(d.get("first_action_ms"),
-                                          getattr(getattr(chat and chat.agent, "pilot", None), "model", ""))
-                    return self._json({"ok": True})
                 if p == "/api/live/attach":  # ALICE Live: the window in front (#1558), its selection or an area (#1588)
                     from alice.app import live_attach
 

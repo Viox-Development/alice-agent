@@ -11,15 +11,12 @@ function openMenu(anchor, build, align, below) {
   build(m);
   m.style.maxHeight = "";
   m.hidden = false;
-  const scale = uiZoom();
   // A command (/model) or a redraw can open a menu whose button isn't on screen: it opens at the composer then, not in
   // the window's corner. An open menu that is drawn again stays where it is.
   let box = anchor.getBoundingClientRect();
   if (box.left === box.right && box.top === box.bottom) box = (wasOpen && m._box) || $("#composer").getBoundingClientRect();
   m._box = box;
-  // getBoundingClientRect gives screen (scaled) pixels; the menu is in zoomLayer's logical coordinates.
-  const r = { top: box.top / scale, bottom: box.bottom / scale, left: box.left / scale, right: box.right / scale };
-  const vh = window.innerHeight / scale, vw = window.innerWidth / scale;
+  const r = box, vh = window.innerHeight, vw = window.innerWidth;
   // A list too long for either side takes the side with more room and scrolls there, next to what opened it,
   // instead of covering it from the window's top edge to its bottom one.
   const up = r.top - 14, down = vh - r.bottom - 14, room = Math.max(up, down);
@@ -1197,8 +1194,21 @@ function drawPopup() {
     p.appendChild(row);
   });
   p.hidden = false;
+  besideComposer(p, 300);
   p.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
 }
+// A list at the composer opens above it. In an empty chat the composer stands high, and the list's top went under the
+// top bar and out of the window: it opens below then, where the room is. Never taller than its side.
+const BAR_FADE = 100;  // what scrolls up fades out under the top bar down to here
+function besideComposer(p, tall) {
+  p.style.top = p.style.bottom = "";
+  p.style.maxHeight = tall + "px";
+  const c = $("#composer").getBoundingClientRect(), r = p.getBoundingClientRect();
+  const up = r.bottom - BAR_FADE, down = window.innerHeight - c.bottom - 14, below = r.top < BAR_FADE && down > up;
+  p.style.maxHeight = Math.max(80, Math.min(tall, below ? down : up)) + "px";
+  if (below) { p.style.top = c.bottom + 6 - p.offsetParent.getBoundingClientRect().top + "px"; p.style.bottom = "auto"; }
+}
+window.addEventListener("resize", () => { if (S.popup) drawPopup(); });
 function hidePopup() { S.popup = null; $("#popup").hidden = true; }
 function choosePopup(i) {
   const it = S.popup.items[i];
@@ -1468,50 +1478,29 @@ function toggleWide() {
 $("#wideBtn").addEventListener("click", toggleWide);
 try { if (localStorage.getItem("alice.wide") === "1") app.classList.add("wide"); } catch { /* yok */ }
 
-// Zoom: Ctrl +, Ctrl -, Ctrl 0 scale the whole interface by the same ratio (#zoomLayer is scaled, see app.css).
-// The choice is remembered in the browser. Code that uses screen coordinates converts them to the layer's with uiZoom().
-const ZOOM_MIN = 0.6, ZOOM_MAX = 2, ZOOM_MIN_WIDTH = 780;
+// Zoom: Ctrl +, Ctrl -, Ctrl 0 and Ctrl+wheel. ALICE's window scales the page itself (window.py WindowPage.zoom), so its
+// menus, dialogs and width rules all go along, and it remembers the choice. In a browser it is the browser's own zoom.
+const ZOOM_MIN = 0.6, ZOOM_MAX = 2;
+let zoom = 1;
+const winZoom = () => { const w = winApi(); return w && w.zoom; };
 function cleanZoom(val) {
   const z = Math.round(parseFloat(val) * 20) / 20;  // 0.05 steps: so 1.1 + 0.1 = 1.2000000000000002 doesn't pile up
   return Number.isFinite(z) ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) : 1;
 }
-// The largest ratio the window can take: the @media rules that switch to the narrow layout look at the window's real
-// width, not the scaled layer's. If the layer drops below 780px the desktop layout doesn't fit (the input box's
-// buttons overflow); so the ratio is capped by the window, and it returns to the chosen ratio when the window grows.
-function zoomLimit() {
-  const w = window.innerWidth || 0;
-  return w ? Math.max(1, Math.min(ZOOM_MAX, Math.floor(w / ZOOM_MIN_WIDTH * 20) / 20)) : ZOOM_MAX;
-}
-let zoomPref = 1;  // the user's choice
-try { zoomPref = cleanZoom(localStorage.getItem("alice.zoom") || 1); } catch { /* yok */ }
-let zoom = 1;      // applied (smaller than the choice in a narrow window)
-function applyZoom() {
-  const z = Math.min(zoomPref, zoomLimit());
-  if (z === zoom) return false;
-  zoom = z;
-  document.documentElement.style.setProperty("--zoom", zoom);
+// The window answers by calling zoomIs (window-api.js: a return value never arrives on macOS).
+function setZoom(val) { winApi().zoom(cleanZoom(val)); }
+function zoomIs(now, asked) {
+  if (!now) { if (asked) toast(_("this window can't zoom")); return; }
+  zoom = now;
+  if (!asked) return;
   closeMenu();  // an open menu was placed for the old scale
-  return true;
+  toast(_("Zoom {pct}%", { pct: Math.round(zoom * 100) }) + (zoom === 1 ? "" : _(" · Ctrl+0 to reset")));
 }
-applyZoom();
-window.addEventListener("resize", () => { applyZoom(); closeMenu(); });  // an open menu was placed for the old size
-// How much larger the layer is drawn than laid out, read from the screen: the choice alone put menus in the wrong place
-// whenever the layer wasn't really scaled by it.
-function uiZoom() { const n = $("#zoomLayer"); return (n.offsetWidth && n.getBoundingClientRect().width / n.offsetWidth) || 1; }
-
-function setZoom(val) {
-  const want = cleanZoom(val), limit = zoomLimit();
-  zoomPref = Math.min(want, Math.max(limit, zoom));  // don't pile up over the cap: the first Ctrl - press zooms out
-  try { localStorage.setItem("alice.zoom", String(zoomPref)); } catch { /* yok */ }
-  if (applyZoom()) window.dispatchEvent(new Event("resize"));  // size-dependent layouts (site preview) are refreshed
-  const pct = _("Zoom {pct}%", { pct: Math.round(zoom * 100) });
-  toast(want > zoom && zoom >= limit ? pct + _(" · the most this window width allows")
-    : pct + (zoom === 1 ? "" : _(" · Ctrl+0 to reset")));
-}
-// Ctrl+wheel: the window's own zoom must not kick in on top of ours; it changes the same setting.
+whenWinApi(() => { if (winZoom()) winApi().zoom(0); });  // 0: the choice from the last launch
+window.addEventListener("resize", closeMenu);  // an open menu was placed for the old size
 let wheelZoomAt = 0;
 window.addEventListener("wheel", (e) => {
-  if (!e.ctrlKey) return;
+  if (!e.ctrlKey || !winZoom()) return;
   e.preventDefault();
   if (e.timeStamp - wheelZoomAt < 140) return;  // a touchpad pinch sends dozens of events a second
   wheelZoomAt = e.timeStamp;
@@ -1528,7 +1517,7 @@ document.addEventListener("keydown", (e) => {
   // The character the key produces is checked, not the key's position (e.code): on a Turkish Q keyboard the "-" key sits where
   // the US layout's "=" is, so Ctrl+- zoomed in. AltGr (Ctrl+Alt on Windows) is excluded: otherwise } \ | typed with AltGr+0,
   // AltGr+* and AltGr+- went to the zoom and couldn't be typed.
-  if (mod && !e.altKey) {
+  if (mod && !e.altKey && winZoom()) {
     const isPlus = e.key === "+" || e.key === "=" || e.code === "NumpadAdd";
     const isMinus = e.key === "-" || e.key === "_" || e.code === "NumpadSubtract";
     const isZero = e.key === "0" || e.code === "Numpad0";

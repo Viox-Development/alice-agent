@@ -206,7 +206,7 @@ function railResize() {
     h.setPointerCapture(e.pointerId);
     app.classList.add("rail-drag");
     const left = $("#sidebar").getBoundingClientRect().left;
-    const move = (ev) => set((ev.clientX - left) / uiZoom());
+    const move = (ev) => set(ev.clientX - left);
     const up = () => {
       h.removeEventListener("pointermove", move);
       app.classList.remove("rail-drag");

@@ -14,13 +14,11 @@ the sidebar.
   after a whole plain command ("aşağı kaydır", "Spotify'ı aç") she stops as soon as she knows the words, and after half
   a sentence ("Spotify'ı aç ve", "Chrome'da") she waits one second longer. While you hold a key, only letting go
   ends it. Without the live voice model the early look at your words uses speech-to-text on this computer; a cloud one
-  is asked only once per request unless **Start while I'm still talking** is on. Each recording's timing
-  (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
+  is asked only once per request unless **Start while I'm still talking** is on. Every request is timed (below).
   **Start while I'm still talking** (`[live] stream`, off by default): the bar opens Live's chat and loads the
   speech-to-text model as soon as you start talking, sends what you have said so far every two seconds, shows the
   words it heard in the bar and opens the tools they point to, so ALICE starts the moment you finish. She never acts
-  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day). The time from your
-  last word to ALICE's first action goes to `logs/voice-timing.log` too.
+  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day).
   **Hold to talk** (`[live] talk_key`: F9, F10, Pause or Scroll Lock; off by default) works in any app without
   clicking the bar first: hold the key and speak, let go and ALICE gets it. If the bar is closed, it opens. It takes
   effect at ALICE's next start.
@@ -59,6 +57,8 @@ the sidebar.
     something changed, and right after each step. After 15 seconds of quiet neither sound nor pictures go out until you
     speak. Apps in `[safety] never_capture_apps` are black in them. On a free key Google may use what it gets to improve
     its products. The panel **What ALICE Live sends and keeps** says all this once more after you turn it on.
+  - Small text and icons: the pictures are smaller than your screen, so when it can't read something it asks for a sharp
+    close-up of that part (`look`). A close-up clicks nothing.
   - The model is the newest Gemini Live your key has that hears, sees and uses tools (now `gemini-live-1`; Settings shows
     its name), and a newer one is taken up by itself; `one_model_name` fixes one. Google counts the sessions of the newest
     on a free key (20 a day), so one session serves many requests: the connection waits for the next press or the next
@@ -100,6 +100,12 @@ the sidebar.
   "Pencereyi kapat" and "sekmeyi kapat" ask you first. A request with a second job in it goes to the model.
 - **The time and the date:** "saat kaç?", "bugün günlerden ne?" or "what's the date tomorrow?" is answered from your
   computer's clock at once, in every mode, with no model asked. For another city's time the model answers.
+- **Where the time goes:** each request, typed or spoken, is one line in `logs/voice-timing.log` with an id, how it came
+  in and how it ended. `*_ms` is how long a step took (upload, speech to text, the live voice model's choice, choosing
+  the model), `*_at` is when something first happened after your last word (the model asked, its first data, the first
+  tool, the first click or key, the first words, the end), and `see_act_ms` is the time from ALICE looking at the screen
+  to the click or key that look led to. What didn't happen is left out. Only times and model names are written, never
+  your words. `alice voice latency` sums them up: the median and the slowest 10% of each step.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
   [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.

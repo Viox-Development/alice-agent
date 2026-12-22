@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from alice.tools.base import COMPUTER, EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.telemetry import request
 from alice.telemetry.clocks import traced_tool
 
 IS_WIN = sys.platform == "win32"
@@ -1131,6 +1132,8 @@ class UIElements(Tool):
         from alice.tools.computer import as_number
 
         if action and element_id is not None:
+            request.acted(ctx)
+            request.acting(ctx)
             return ToolResult(ui_act(ctx, element_id, action, text))
         limit = max(1, min(as_number(150 if limit is None else limit, "limit", int), 500))
         t, items = collect_ui_elements(ctx, title, limit)
@@ -1176,6 +1179,8 @@ class UIAct(Tool):
     @traced_tool("desktop")
     def run(self, ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> ToolResult:
         try:
+            request.acted(ctx)
+            request.acting(ctx)
             return ToolResult(ui_act(ctx, element_id, action, text))
         except ToolError as e:
             card = ctx.state.pop("background_handoff", None)

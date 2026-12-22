@@ -23,7 +23,12 @@ jobs:
           sync-labels: true
 
   welcome:
-    if: github.event.action == 'opened'
+    # Only somebody new can be opening their first issue or PR here. The action holds a runner for 45 s to find that
+    # out, and nearly all issues and PRs come from people who are known already, so it isn't started for them.
+    if: >-
+      github.event.action == 'opened' &&
+      !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"]'),
+                github.event.issue.author_association || github.event.pull_request.author_association)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/first-interaction@v3

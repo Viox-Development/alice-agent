@@ -157,8 +157,10 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
         raise ToolError("mss is not installed: pip install 'alice-harness[computer]'") from e
     from PIL import Image, ImageDraw
 
+    from alice.telemetry import request
     from alice.tools.imaging import image_to_png_b64, screen_capture
 
+    request.saw(ctx)
     with screen_capture() as sct:
         mons = sct.monitors
         if monitor >= len(mons):
@@ -526,6 +528,7 @@ class Computer(Tool):
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
         before = _screen_signature(monitor) if gated else None
         from alice.modes import drive
+        from alice.telemetry import request
 
         acting = action not in ("screenshot", "wait", "cursor_position")
         pace = drive.speed(ctx.config)
@@ -548,12 +551,14 @@ class Computer(Tool):
                 if text is None:
                     raise ToolError("type needs text")
                 text = str(text)
+                request.acted(ctx)
                 type_text(text, interval=pace.type_interval)
                 msg = f"typed {len(text)} characters"
             elif action == "key":
                 if not keys:
                     raise ToolError("key needs keys")
                 keys = str(keys)
+                request.acted(ctx)
                 press_keys(keys)
                 msg = f"key: {keys}"
             else:
@@ -561,6 +566,7 @@ class Computer(Tool):
                 if x is None or y is None:
                     raise ToolError(f"{action} needs x and y")
                 rx, ry = to_real(ctx, x, y)
+                request.acted(ctx)  # after the preview: that wait is part of the time to the click (#1584)
                 if action in ("click", "double_click", "right_click", "middle_click"):
                     button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
                     pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)
@@ -681,4 +687,46 @@ class ComputerTask(Tool):
         return ToolResult(res.report(), is_error=res.status in ("error",))
 
 
-TOOLS = [Computer(), ComputerTask()]
+class Look(Tool):
+    """A close-up for a model that sees the screen but not its small print (#1605)."""
+
+    name = "look"
+    description = (
+        "See one part of the screen sharply: a close-up of the monitor with the window in front.\n"
+        "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
+        "the choice depends on it.\n"
+        "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
+        "It clicks nothing. To act on what you read, call reflex with the name as it is written there."
+    )
+    parameters = obj({
+        "box": {"type": "array", "items": {"type": "number"}, "description": "The part to see, as [top, left, bottom, right], "
+                "each 0-1000 of the whole screen picture. Keep it tight: the smaller the box, the sharper the picture."},
+    }, ["box"])
+    risk = READ
+
+    def run(self, ctx: ToolContext, box: Any = None) -> ToolResult:
+        from alice.computer_agent import Screen
+        from alice.reflex import close_up
+        from alice.tools.imaging import screen_capture
+
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            raise ToolError("box is [top, left, bottom, right], each 0-1000 of the picture")
+        _dpi_aware()
+        with screen_capture() as sct:
+            mon = Screen._monitor(sct)
+        try:
+            part = close_up.Region(mon["left"], mon["top"], mon["width"], mon["height"]).within(
+                *(as_number(v, "box") for v in box))
+        except ValueError as e:
+            raise ToolError(str(e)) from e
+        jpeg = close_up.jpeg(close_up.capture(part))
+        said = "a close-up of that part of the screen, as it is now. Nothing was clicked."
+        eyes = ctx.state.get("close_looks")
+        if isinstance(eyes, list):  # a live model asked: the picture goes to it with this result (voice/one_model.py)
+            eyes.append(jpeg)
+            return ToolResult(said)
+        _announce_frames(ctx)
+        return ToolResult(said, images=[jpeg])
+
+
+TOOLS = [Computer(), ComputerTask(), Look()]

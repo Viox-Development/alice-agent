@@ -88,6 +88,8 @@ class BarSession(ScreenSession):
         self.on_words: Callable[[str], None] = lambda text: None  # words said while ALICE works
         self.on_said: Callable[[str], None] = lambda text: None  # her answer to words that change nothing
         self.on_stop: Callable[[], None] = lambda: None  # "dur"
+        # Open microphone, while no turn of its own runs: the user speaks. True: ALICE is at work on a typed request.
+        self.on_speech: Callable[[], bool] = lambda: False
         self.in_turn = False
         self.leaving = False
         self.lost = ""  # why the connection is no longer usable
@@ -248,6 +250,8 @@ class BarSession(ScreenSession):
                 if self.in_turn:
                     self.hold(self.HOLD)
                     self._end_soon()
+                elif self.open_mic and self.on_speech():
+                    self._end_soon()
         piece = str((sc.get("outputTranscription") or {}).get("text") or "")
         if piece:
             now.text += piece
@@ -315,7 +319,7 @@ class BarSession(ScreenSession):
         now = self._now
 
         def check() -> None:
-            if now is self._now and self.in_turn and stop_words(now.heard):
+            if now is self._now and stop_words(now.heard) and (self.in_turn or self.on_speech()):
                 self.log("live bar: stopped by voice")
                 self._now, self._unmet = Step(), ""
                 self._stopped = time.monotonic()
@@ -532,6 +536,9 @@ class BarSession(ScreenSession):
                 notes, self._carry = self._carry + notes, []
                 if calls:  # the screen the last step left, with its result
                     last = rows[-1] if rows else {}
+                    for row in rows[:-1]:
+                        if row["name"] == "look":  # each close-up with its own result
+                            self._show(row)
                     self._show(last)
                     shots = [] if rows else last.get("parts", [])
                 if notes:

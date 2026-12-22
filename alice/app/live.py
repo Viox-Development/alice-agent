@@ -319,33 +319,13 @@ def early_ms(cfg: Any) -> int:
     return 400 if stream_on(cfg) else 0
 
 
-def pause(state: Any, data: bytes, filename: str) -> dict[str, str]:
+def pause(state: Any, data: bytes, filename: str) -> dict[str, Any]:
     """The user is quiet: what they said, and whether it is a whole command (alice/voice/complete.py)."""
     from alice.voice.complete import verdict
 
+    began = time.monotonic()
     text = _stt(state).transcribe_file(data, filename).strip()
-    return {"text": text, "pause": verdict(text)}
-
-
-def log_first_action(ms: Any, model: str = "") -> None:
-    """One line in logs/voice-timing.log: from the user's last word to ALICE's first action in that turn. It is also a
-    row of `alice voice latency`, which tells the turns of the one live model (`model`) from the others."""
-    try:
-        value = max(0, min(int(ms), 3_600_000))
-    except (TypeError, ValueError):
-        return
-    try:
-        from alice.config import alice_home
-
-        folder = alice_home() / "logs"
-        folder.mkdir(parents=True, exist_ok=True)
-        with open(folder / "voice-timing.log", "a", encoding="utf-8") as f:
-            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source=live first_action_ms={value}\n")
-    except OSError:
-        pass
-    from alice.voice import latency
-
-    latency.record("bar", value / 1000, model=model)
+    return {"text": text, "pause": verdict(text), "stt_ms": round((time.monotonic() - began) * 1000)}
 
 
 # ---------------------------------------------------------------------------------------------------- privacy

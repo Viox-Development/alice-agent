@@ -3,11 +3,8 @@
 @font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
-  /* Zoom (Ctrl +/-): #zoomLayer is scaled. Inside the layer, vh/vw must be the size of the layer, not the
-     screen; otherwise windows, menus and panels overflow the screen when zoomed in. Always use --vh/--vw inside. */
-  --zoom: 1;
-  --vh: calc(1vh / var(--zoom));
-  --vw: calc(1vw / var(--zoom));
+  --vh: 1vh;
+  --vw: 1vw;
   /* sizes */
   --r-xs: 4px; --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-full: 999px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
@@ -1996,6 +1993,7 @@ details > summary::marker { color: var(--faint); }
 .buddy .bd-more { position: absolute; top: 0; right: 0; border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 16px; padding: 0 4px; }
 .buddy .bd-more:hover { color: var(--text); }
 .buddy .bd-menu { position: absolute; right: 0; bottom: calc(100% + 6px); display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow); padding: 4px; z-index: 6; }
+.buddy .bd-menu.down { bottom: auto; top: calc(100% + 6px); }
 .buddy .bd-menu button { border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: var(--r-sm); color: var(--text); cursor: pointer; font: inherit; }
 .buddy .bd-menu button:hover { background: var(--hover); }
 .buddy .bd-say { position: absolute; bottom: calc(100% + 6px); right: 0; width: 170px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 6px 9px; color: var(--text); box-shadow: var(--shadow); animation: bd-pop .2s ease-out; }
