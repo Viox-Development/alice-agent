@@ -16,9 +16,11 @@
 <script src="/static/live.js" defer></script>
 </head>
 <body>
-<!-- ALICE Live (#1538): the bar, the menu, and a card that is there only while there is something to answer or to read. -->
+<!-- ALICE Live (#1538): one surface. The bar is always there; the menu, or a card with something to answer or to read, opens out of it. -->
 <main id="live" data-phase="idle" data-mode="drive" data-tint="blue">
-  <section id="card" class="lv-card lv-glass" aria-live="polite" hidden>
+<div id="shell" class="lv-shell">
+  <div id="top" class="lv-top">
+  <section id="card" class="lv-card" aria-live="polite" hidden>
     <div class="lv-card-head">
       <span id="cardTitle" class="lv-card-t"></span>
       <button id="cardHide" class="at-ib lv-ib-sm" title="Hide" aria-label="Hide" data-i18n-attr="title aria-label">
@@ -84,9 +86,10 @@
     </div>
   </section>
 
-  <div id="menu" class="lv-menu lv-glass" role="menu" aria-label="How ALICE works" data-i18n-attr="aria-label" hidden></div>
+  <div id="menu" class="lv-menu" role="menu" aria-label="How ALICE works" data-i18n-attr="aria-label" hidden></div>
+  </div>
 
-  <div id="bar" class="lv-bar lv-glass pywebview-drag-region">
+  <div id="bar" class="lv-bar pywebview-drag-region">
     <span id="orb" class="lv-orb pywebview-drag-region" aria-hidden="true"><img src="/static/alice.png" alt=""></span>
     <div class="lv-mid pywebview-drag-region">
       <span id="status" class="lv-status pywebview-drag-region" hidden></span>
@@ -107,6 +110,7 @@
       <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
     </button>
   </div>
+</div>
 </main>
 </body>
 </html>

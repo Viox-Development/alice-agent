@@ -315,26 +315,36 @@ class Check:
 
         from PIL import ImageGrab
 
+        from alice.app import live
+
+        live.set_live_mode(self.state, "dry_run" if name == "plan" else "drive")  # the bar reads the mode again as it shows it
         page.run(f"(() => {{ document.documentElement.dataset.theme = '{theme}'; {self.RESET}; draw(); {self.SCENES[name]} draw(); }})()")
         time.sleep(0.9)
         hwnd = self.window()
         left, top, right, bottom = self.rect(hwnd)
-        got = page.run("""(() => { const all = ['bar', 'card', 'menu'].map((id) => document.getElementById(id)).filter((n) => !n.hidden);
-          return { inner: [innerWidth, innerHeight], ratio: devicePixelRatio, over: all.map((n) => n.scrollHeight - n.clientHeight),
+        got = page.run("""(() => { const all = ['shell', 'bar', 'card', 'menu'].map((id) => document.getElementById(id)).filter((n) => n.offsetHeight);
+          return { inner: [innerWidth, innerHeight], ratio: devicePixelRatio, over: all.map((n) => n.scrollHeight - n.clientHeight), soft, tall, down: root.dataset.down,
             parts: all.map((n) => { const r = n.getBoundingClientRect(); return [n.id, r.left, r.top, r.right, r.bottom]; }) }; })()""")
         w, h = got["inner"]
         bad = [p for p in got["parts"] if p[1] < 0 or p[2] < 0 or p[3] > w + 0.5 or p[4] > h + 0.5]
-        # and the shape the window is cut to has the middle of each edge of each part
+        shell, bar, *up = got["parts"]
+        for p in up:  # one surface: as wide as the bar, and nothing of the desktop between them
+            if abs(p[1] - bar[1]) > 0.5 or abs(p[3] - bar[3]) > 0.5 or min(abs(p[4] - bar[2]), abs(bar[4] - p[2])) > 0.5:
+                bad.append([p[0], "apart from the bar"])
+        if abs((shell[4] - shell[2]) - sum(p[4] - p[2] for p in got["parts"][1:])) > 1:
+            bad.append(["shell", "taller than what is in it"])
+        # and the shape the window is cut to, if it is, has the middle of each edge of each part
         rgn = ctypes.windll.gdi32.CreateRectRgn(0, 0, 0, 0)  # type: ignore[attr-defined]
-        ctypes.windll.user32.GetWindowRgn(hwnd, rgn)  # type: ignore[attr-defined]
+        whole = not ctypes.windll.user32.GetWindowRgn(hwnd, rgn)  # type: ignore[attr-defined]
         k = got["ratio"]
         for pid, x0, y0, x1, y1 in got["parts"]:
             for x, y in (((x0 + x1) / 2, y0 + 2), ((x0 + x1) / 2, y1 - 2), (x0 + 2, (y0 + y1) / 2), (x1 - 2, (y0 + y1) / 2)):
-                if not ctypes.windll.gdi32.PtInRegion(rgn, int(x * k), int(y * k)):  # type: ignore[attr-defined]
+                if not whole and not ctypes.windll.gdi32.PtInRegion(rgn, int(x * k), int(y * k)):  # type: ignore[attr-defined]
                     bad.append([pid, "cut at", round(x), round(y)])
         ctypes.windll.gdi32.DeleteObject(rgn)  # type: ignore[attr-defined]
-        self.bottoms.add(bottom)
+        self.bottoms.add(round(top + bar[4] * k))
         self.expect(not bad, f"{where} {theme} {name}: whole ({right - left}x{bottom - top} at {left},{top}, page {w}x{h}"
+                             f"{', see-through' if got['soft'] else ', cut'}{', opens down' if got['down'] == 'true' and up else ''}"
                              f"{', scrolls ' + str(got['over']) if any(v > 2 for v in got['over']) else ''}){' ' + json.dumps(bad) if bad else ''}")
         return ImageGrab.grab((max(0, left - 16), max(0, top - 16), right + 16, bottom + 16))
 
@@ -364,9 +374,31 @@ class Check:
                         y += img.height
                     x += max(i.width for _, i in column)
                 sheet.save(self.out / f"looks-{where}-{theme}.png")
+            if where == "low":
+                self.moving(page)
             self.expect(len(self.bottoms) == 1, f"{where}: the bar stays where it is ({sorted(self.bottoms)})")
         finally:
             self.close()
+
+    def moving(self, page: Page) -> None:
+        """The menu while it opens and while it closes, picture by picture: does the bar stay, is anything there for a moment?"""
+        from PIL import Image, ImageGrab
+
+        page.run(f"(() => {{ {self.RESET}; draw(); }})()")
+        time.sleep(0.6)
+        left, _top, right, bottom = self.rect(self.window())
+        frames = []
+        for _ in range(2):
+            t0 = time.monotonic()
+            page.run("document.querySelector('#mode').click()")
+            while time.monotonic() - t0 < 0.45:
+                frames.append((time.monotonic() - t0, ImageGrab.grab((left - 8, bottom - 610, right + 8, bottom + 8))))
+        self.say("     opening and closing, pictures at " + " ".join(f"{t * 1000:.0f}" for t, _ in frames) + " ms")
+        small = [f.resize((f.width // 3, f.height // 3), Image.LANCZOS) for _, f in frames[:32]]
+        sheet = Image.new("RGB", (8 * small[0].width, -(-len(small) // 8) * small[0].height), "#888")
+        for i, f in enumerate(small):
+            sheet.paste(f, (i % 8 * f.width, i // 8 * f.height))
+        sheet.save(self.out / "moving.png")
 
     def keyboard(self) -> None:
         """Opened over one window, used over another: the keyboard goes to the second."""

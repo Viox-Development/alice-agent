@@ -144,3 +144,51 @@ def test_one_place_says_what_alice_has_to_say(tmp_path):
     got = page(tmp_path, JOB + """const during = win.LIVE.said(); finish("Mail is open."); out([during, win.LIVE.said()]);""")
     assert got == [{"phase": "acting", "line": "Opening Mail", "answer": "", "failed": False},
                    {"phase": "done", "line": "Done", "answer": "Mail is open.", "failed": False}]
+
+
+WINDOW = """
+  // a window that is see-through, and tells what was asked of it with how tall it was and what the page held open then
+  const did = [];
+  windowSays.shape = () => "soft";
+  windowSays.side = () => side;
+  let side = "up";
+  windowSays.fit = async (need) => { did.push(["window", need, $.top.style.height || ""]); win.innerHeight = need; return need; };
+  $.top.animate = (frames, how) => { did.push(["slide", ...frames.map((f) => f.height)]);
+    let stop; const finished = new Promise((ok, no) => { stop = no; later(ok, how.duration); });
+    return { finished, cancel: () => stop(new Error("cancelled")) }; };
+  $.menu.scrollHeight = 518; $.card.scrollHeight = 100;
+  win.LIVE.draw(); win.fire("resize"); await wait(50); did.length = 0;
+"""
+
+
+def test_the_menu_grows_out_of_the_bar_and_goes_back_into_it(tmp_path):
+    """The window is as tall as it will be before anything moves, and shrinks when the bar is alone again."""
+    got = page(tmp_path, WINDOW + """
+      $.mode.click(); await wait(100); const half = did.slice(); await wait(300);
+      const open = [$.shell.dataset.open, $.top.style.height]; did.length = 0;
+      $.mode.click(); await wait(100); const closing = did.slice(); await wait(300);
+      out({ half, open, closing, closed: did, end: [$.shell.dataset.open, $.top.style.height, win.innerHeight] });""")
+    assert got == {"half": [["window", 590, "0px"], ["slide", "0px", "518px"]], "open": ["true", ""],
+                   "closing": [["slide", "518px", "0px"]], "closed": [["slide", "518px", "0px"], ["window", 72, ""]],
+                   "end": ["false", "", 72]}
+
+
+def test_closed_while_it_still_opens_it_goes_back_from_where_it_is(tmp_path):
+    got = page(tmp_path, WINDOW + """
+      $.mode.click(); await wait(100); $.top.style.height = "200px"; $.mode.click(); await wait(500);
+      out([did, win.innerHeight, $.top.style.height]);""")
+    assert got == [[["window", 590, "0px"], ["slide", "0px", "518px"], ["slide", "200px", "0px"], ["window", 72, ""]], 72, ""]
+
+
+def test_what_opens_below_a_bar_at_the_top_is_laid_out_there_before_the_window_grows(tmp_path):
+    got = page(tmp_path, WINDOW + """
+      side = "down"; const at = []; const fit = windowSays.fit;
+      windowSays.fit = (n) => { at.push($.live.dataset.down); return fit(n); };
+      $.mode.click(); await wait(400); out([at, $.live.dataset.down]);""")
+    assert got == [["true"], "true"]
+
+
+def test_a_window_that_is_cut_to_shape_shows_it_at_once(tmp_path):
+    got = page(tmp_path, WINDOW.replace('() => "soft"', "(r) => { did.push(['cut', r.length]); return true; }") + """
+      $.mode.click(); await wait(400); out(did);""")
+    assert got[0] == ["window", 590, ""] and ["cut", 1] in got and not [d for d in got if d[0] == "slide"]

@@ -11,7 +11,8 @@
 
 const TOKEN = document.querySelector('meta[name="alice-token"]').content;
 const $ = (s) => document.querySelector(s);
-const root = $("#live"), card = $("#card"), bar = $("#bar"), menu = $("#menu"), q = $("#q");
+const root = $("#live"), card = $("#card"), menu = $("#menu"), q = $("#q");
+const shell = $("#shell"), topBox = $("#top");
 const statusEl = $("#status"), stepsEl = $("#steps"), replyEl = $("#reply"), mic = $("#mic");
 const SVG = (paths) => `<svg class="at-i" viewBox="0 0 24 24">${paths}</svg>`;
 const ICON = {
@@ -470,32 +471,61 @@ function over() {  // the last request is done with
   if (live.phase === "done") live.phase = live.listening ? "listening" : "idle";
 }
 
-/* the window follows the page (live.py WindowApi): its height, from the natural height of what is shown, then, once the
-   window has that height, its shape on Windows (the capsule, the card and the menu as rounded rectangles) */
-let fitTimer = 0;
-const PAD = 8, BAR = 56;
+/* the window follows the page (live.py WindowApi): its height, from the natural height of what is shown. What opens grows out
+   of the bar and goes back into it: the window is made taller first, and smaller only when nothing is left up there. Where the
+   window can't be see-through (`soft`), it is cut to the shape of the page instead, and what opens is simply there. */
+const PAD = 8, BAR = 56, OPEN_MS = 180;
+let fitTimer = 0, tall = 0, moving = null, soft = false;  // tall: the height of what is open, as it is on the screen now
 function fitWindow() {
   cancelAnimationFrame(fitTimer);
-  fitTimer = requestAnimationFrame(() => {
-    const api = winApi();
-    const cardH = card.hidden ? 0 : card.scrollHeight + 2;
-    const menuH = menu.hidden ? 0 : menu.scrollHeight + 2;
-    const need = Math.ceil(Math.max(PAD + BAR + PAD + (cardH ? cardH + PAD : 0), menuH ? BAR + PAD * 3 + menuH : 0));
-    if (Math.abs(need - window.innerHeight) <= 1) { shapeWindow(); return; }
-    if (api && api.fit) { api.fit(need, !menu.hidden); return; }
-    if (document.documentElement.classList.contains("is-framed")) {
-      // an app window of the browser (live.py launch without pywebview): grow it upwards, the bar stays put
-      const grow = need - window.innerHeight;
-      try { window.resizeBy(0, grow); window.moveBy(0, -grow); } catch (e) { /* the browser said no: it scrolls */ }
-    }
-  });
+  fitTimer = requestAnimationFrame(() => { settle(); });
 }
-function shapeWindow() {
+async function settle() {
+  const api = winApi(), up = !menu.hidden ? menu : card.hidden ? null : card;
+  if (moving) { tall = Math.round(topBox.getBoundingClientRect().height); moving.cancel(); }
+  const mine = moving = { cancel() { this.gone = true; if (this.run) this.run.cancel(); } };
+  shell.dataset.open = String(Boolean(up));
+  const want = up ? up.scrollHeight : 0, need = Math.ceil(PAD + BAR + want + PAD), slide = soft && tall !== want && !still();
+  const hold = (h) => { topBox.style.height = h === null ? "" : h + "px"; topBox.classList.toggle("is-moving", h !== null); };
+  hold(slide ? tall : null);
+  try {
+    // which way it opens is known before the window grows, so that the bar never jumps to the other end of it
+    if (!tall && want && api && api.side) root.dataset.down = String((await api.side(need)) === "down");
+    if (mine.gone) return;
+    let room = window.innerHeight;
+    if (need > room + 1 || (!slide && need < room - 1)) room = await resize(api, need);
+    if (mine.gone) return;
+    if (slide) {
+      const to = Math.max(0, Math.min(want, room - PAD - BAR - PAD));
+      mine.run = topBox.animate([{ height: tall + "px" }, { height: to + "px" }], { duration: OPEN_MS, easing: "cubic-bezier(.2, .8, .2, 1)" });
+      topBox.style.height = to + "px";
+      try { await mine.run.finished; } catch (e) { return; }  // something else opened meanwhile and goes on from here
+      if (mine.gone) return;
+      hold(null);
+      if (need < room - 1) await resize(api, need);
+    }
+    tall = want;
+    if (!mine.gone) shapeWindow();
+  } finally {
+    if (moving === mine) { moving = null; hold(null); }
+  }
+}
+const still = () => typeof topBox.animate !== "function" || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+// the height the window has now
+async function resize(api, need) {
+  if (api && api.fit) return Number(await api.fit(need, !menu.hidden)) || window.innerHeight;
+  if (document.documentElement.classList.contains("is-framed")) {
+    // an app window of the browser (live.py launch without pywebview): grow it upwards, the bar stays put
+    const grow = need - window.innerHeight;
+    try { window.resizeBy(0, grow); window.moveBy(0, -grow); } catch (e) { /* the browser said no: it scrolls */ }
+  }
+  return window.innerHeight;
+}
+async function shapeWindow() {
   const api = winApi();
-  if (!api || !api.shape) return;
-  // where they are laid out, not where an opening animation has them right now: cut there, the menu lost its edges
-  api.shape([bar, card, menu].filter((n) => !n.hidden).map((n) => (
-    [n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight, parseFloat(getComputedStyle(n).borderTopLeftRadius) || 0])));
+  if (!api || !api.shape || soft) return;
+  soft = (await api.shape([[shell.offsetLeft - 1, shell.offsetTop - 1, shell.offsetWidth + 2, shell.offsetHeight + 2,
+    parseFloat(getComputedStyle(shell).borderTopLeftRadius) || 0]])) === "soft";
 }
 window.addEventListener("resize", () => requestAnimationFrame(shapeWindow));
 
