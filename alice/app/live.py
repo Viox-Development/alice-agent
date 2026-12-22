@@ -258,11 +258,61 @@ def _stt(state: Any) -> Any:
     return state._stt
 
 
-def prewarm(state: Any) -> None:
-    """Open Live's chat and let speech-to-text engines that load a model do it now (in the background)."""
+def warm_models(state: Any) -> None:
+    """Live's chat, and the connections the request will need, opened while the user talks or their words are being
+    understood (#1600)."""
     def run() -> None:
         try:
-            state.live_chat()
+            state.live_chat().agent.warm_up()
+        except Exception:  # noqa: BLE001 - the request opens its own, as before
+            pass
+
+    threading.Thread(target=run, daemon=True, name="alice-live-models").start()
+
+
+def reads_while_talking(cfg: Any) -> bool:
+    """[voice] live_prepare: the user agreed to their screen being read on this computer while they speak."""
+    data = getattr(cfg, "data", None) or {}
+    return bool((data.get("voice", {}) or {}).get("live_prepare", False))
+
+
+def read_ahead(state: Any) -> None:
+    """Read the window the user is in now, on the thread Live's tools run on, for the step that is about to come (#1587).
+    A turn that has begun reads the screen itself."""
+    from alice.tools.meta import prepare_screen
+
+    chat = state.live_chat()
+    if not chat.busy and "reflex" in (getattr(chat.agent, "tools", None) or {}):
+        chat.run(lambda: None if chat.busy else prepare_screen(chat.ctx))
+
+
+def heard(state: Any, text: str) -> None:
+    """The words are known, a moment before the bar sends them: a plain click on the screen starts with reading it."""
+    from alice.reflex.target import on_screen_request
+
+    try:
+        if on_screen_request(text):
+            read_ahead(state)
+    except Exception:  # noqa: BLE001 - the click reads the screen itself
+        pass
+
+
+def spoken(state: Any) -> None:
+    """The user has finished talking and their words are being understood: what the request needs is made ready."""
+    warm_models(state)
+    try:
+        if reads_while_talking(getattr(state, "cfg", None)):
+            read_ahead(state)
+    except Exception:  # noqa: BLE001 - the request reads the screen itself
+        pass
+
+
+def prewarm(state: Any) -> None:
+    """Open Live's chat, the models' connections, and let speech-to-text engines that load a model do it now (in the
+    background)."""
+    def run() -> None:
+        try:
+            spoken(state)
             stt = _stt(state)
             for engine in list(getattr(stt, "engines", []) or []):
                 warm = getattr(engine, "warm_up", None)
@@ -299,12 +349,16 @@ def listening(state: Any, on: bool, words: bool = False) -> None:
 
 def partial(state: Any, data: bytes, filename: str) -> str:
     """The words of the recording so far; the tool groups they point to are opened in Live's chat."""
+    from alice.reflex.target import about_the_screen
+
     text = _stt(state).transcribe_file(data, filename)
     if text.strip():
         try:
             chat = state.live_chat()
             if not chat.busy:
                 chat.agent._enable_groups_for(text)
+                if about_the_screen(text):
+                    read_ahead(state)
         except Exception:  # noqa: BLE001 - getting ready is a bonus; the words still go back to the bar
             pass
     return text
@@ -323,8 +377,10 @@ def pause(state: Any, data: bytes, filename: str) -> dict[str, Any]:
     """The user is quiet: what they said, and whether it is a whole command (alice/voice/complete.py)."""
     from alice.voice.complete import verdict
 
+    warm_models(state)  # these may be the last words
     began = time.monotonic()
     text = _stt(state).transcribe_file(data, filename).strip()
+    heard(state, text)
     return {"text": text, "pause": verdict(text), "stt_ms": round((time.monotonic() - began) * 1000)}
 
 

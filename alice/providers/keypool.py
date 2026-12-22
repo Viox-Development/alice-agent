@@ -177,6 +177,20 @@ class KeyPool:
 
         return self._run(model, call)
 
+    def warm_up(self, model: str = "") -> bool:
+        """The client whose turn is next opens its connection now (#1600); the turn itself stays where it is."""
+        now = time.monotonic()
+        with self._lock:
+            start = self._next % len(self.keys) if self.strategy == "round-robin" and self.keys else 0
+            ring = self.keys[start:] + self.keys[:start]
+        ks = next((k for k in ring if not k.dead and self._waiting(k, model, now) <= 0), None)
+        warm = getattr(ks.client, "warm_up", None) if ks is not None else None
+        return bool(callable(warm) and warm(model))
+
+    @property
+    def warmed_at(self) -> float:
+        return max((float(getattr(k.client, "warmed_at", 0.0) or 0.0) for k in self.keys), default=0.0)
+
     def list_models(self) -> list[dict[str, Any]]:
         return self._run("*models*", lambda c, _e: c.list_models())
 

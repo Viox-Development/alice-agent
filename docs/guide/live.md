@@ -18,7 +18,9 @@ the sidebar.
   **Start while I'm still talking** (`[live] stream`, off by default): the bar opens Live's chat and loads the
   speech-to-text model as soon as you start talking, sends what you have said so far every two seconds, shows the
   words it heard in the bar and opens the tools they point to, so ALICE starts the moment you finish. She never acts
-  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day).
+  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day). On or off, the
+  connection to the model that will answer is opened while you talk, with nothing sent on it, so your request doesn't
+  wait for that.
   **Hold to talk** (`[live] talk_key`: F9, F10, Pause or Scroll Lock; off by default) works in any app without
   clicking the bar first: hold the key and speak, let go and ALICE gets it. If the bar is closed, it opens. It takes
   effect at ALICE's next start.
@@ -104,11 +106,16 @@ the sidebar.
   in and how it ended. `*_ms` is how long a step took (upload, speech to text, the live voice model's choice, choosing
   the model), `*_at` is when something first happened after your last word (the model asked, its first data, the first
   tool, the first click or key, the first words, the end), and `see_act_ms` is the time from ALICE looking at the screen
-  to the click or key that look led to. What didn't happen is left out. Only times and model names are written, never
+  to the click or key that look led to. `warm=1` says that the model's connection was ready before the
+  request, and `raced=` that a second model was asked beside a slow one
+  and which of them answered. What didn't happen is left out. Only times and model names are written, never
   your words. `alice voice latency` sums them up: the median and the slowest 10% of each step.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
-  [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.
+  [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one. When a model has to
+  choose the step, the window you are in is read on your computer while it does, not after; a window that changed in
+  between is read again, and an app in `[safety] never_capture_apps` is not read at all. `[voice] live_prepare = true`
+  (off by default) lets ALICE read it while you are still talking.
 - **The mode** (the coloured chip): how ALICE works this time.
   - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse or pressing a key yourself takes control back:
     she lets go of everything and waits ("You have control"), and once your mouse and keyboard have rested for 2.5

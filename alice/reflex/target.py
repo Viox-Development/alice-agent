@@ -213,6 +213,13 @@ def on_screen_request(heard: str) -> bool:
     return bool(_ON_SCREEN.search(said)) and not _ELSEWHERE.search(said) and parse(heard) is not None
 
 
+def about_the_screen(heard: str) -> bool:
+    """Did the user ask for something on their screen, however many steps it takes? Then the window is worth reading
+    before the first step is chosen (alice/tools/meta.py prepare_screen)."""
+    said = norm(heard)
+    return bool(_ON_SCREEN.search(said)) and not _ELSEWHERE.search(said)
+
+
 # ------------------------------------------------------------------ matching names
 _SOFT = {"b": "p", "d": "t", "g": "k"}  # kitap -> kitabı, renk -> rengi
 

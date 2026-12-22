@@ -176,6 +176,15 @@ def _bar_in_front() -> bool:
         return False
 
 
+def front_title() -> str:
+    """The title of the window the user is working in: the one in front, or the one behind the bar."""
+    if _bar_in_front():
+        behind = next(iter(user_windows()), None)
+        if behind is not None:
+            return str(behind.title)
+    return foreground_title()
+
+
 def user_windows(windows: list[Any] | None = None) -> list[Any]:
     """The windows the user can see, front to back, without ALICE's own: a video on the second monitor is "on the
     screen" too, though another window has the focus. Empty where the system gives no ordered list."""
@@ -549,7 +558,8 @@ class DesktopObserver:
     hold_seconds = HOLD_SECONDS
     quiet = False  # only look: never bring the window to the front or move the mouse
     warm = False  # the last screen() handed over a read made a moment earlier (see prepare)
-    _ready: tuple[float, Any, Any] | None = None
+    _warm_img: Any = None  # and the picture it was made from
+    _ready: tuple[float, Any, str, Any] | None = None  # when, what was read, the window's title, its elements
 
     def __init__(self, ctx: ToolContext, window_title: str | None = None, goal: str = "",
                  echoes: tuple[str, ...] = (), diff: bool = False):
@@ -603,26 +613,63 @@ class DesktopObserver:
     def prepare(self) -> None:
         """Read the window now, for a screen() that comes within READY_FOR seconds: a live conversation knows that the
         user asked for something on the screen before its model has written the tool call."""
-        read = self._read()
-        self._ready = (time.monotonic(), read, foreground_title())
+        began = time.monotonic()
+        self.quiet, quiet = True, self.quiet  # the user may still be typing or talking: no window is brought forward
+        try:
+            read = self._read()
+        finally:
+            self.quiet = quiet
+        self._ready = (began, read, self.title or foreground_title(), self._elements())
+
+    def _elements(self) -> Any:
+        state = getattr(getattr(self, "ctx", None), "state", None)
+        return state.get("ui_elems") if isinstance(state, dict) else None
 
     READY_FOR = 4.0  # s: an older read is not used
 
     @property
     def ready(self) -> bool:
-        """Is there a read that screen() can still use (made a moment ago, the same window in front)?"""
+        """Is there a read that screen() can still use: made a moment ago, of the window the user is in now, and with
+        its elements still the ones an id stands for (another tool that listed a window since has renumbered them)?"""
         r = self._ready
-        return r is not None and time.monotonic() - r[0] <= self.READY_FOR and r[2] == foreground_title()
+        return (r is not None and time.monotonic() - r[0] <= self.READY_FOR and r[2] == front_title()
+                and r[3] is self._elements())
+
+    def moved_on(self, item: Item | None = None) -> bool:
+        """Has the window changed since a read made ahead, so that a place on it (`item`'s, or any) may hold something
+        else now? A page reuses its elements, so also one with a control behind it may stand for another thing."""
+        from alice.reflex.perceive import image_changed
+
+        if not self.warm:
+            return False
+        before = self._warm_img
+        if before is None:  # no pictures on this system: only a control can still be found where it is now
+            return item is None or item.source == "ocr"
+        now = self.picture()
+        if now is None or now.size != before.size:
+            return True
+        if item is not None and item.rect is not None:
+            left, top, right, bottom = item.rect
+            box = (int(left * now.width), int(top * now.height), max(int(left * now.width) + 1, round(right * now.width)),
+                   max(int(top * now.height) + 1, round(bottom * now.height)))
+            before, now = before.crop(box), now.crop(box)
+        return image_changed(before, now)
 
     def screen(self, goal: str = "") -> Screen:
         """The window's accessibility items + on-screen text (OCR), with positions as fractions of the window."""
         from alice.telemetry import request
 
-        request.saw(self.ctx)
         self.goal = goal or self.goal
         self.warm = self.ready
         kept, self._ready = self._ready, None
-        title, ax, lines, img, regions = kept[1] if self.warm and kept is not None else self._read()
+        if self.warm and kept is not None:
+            request.saw(self.ctx, kept[0])
+            self._bring_forward()  # the read ahead left the windows as they were
+            title, ax, lines, img, regions = kept[1]
+            self._warm_img = img
+        else:
+            request.saw(self.ctx)
+            title, ax, lines, img, regions = self._read()
         # A game window has no chat, so repeated text is not an echo: it is the target itself (a button).
         every = build_items(ax, lines, self.goal, limit=ALL_ITEMS, echoes=self.echoes, drop_echo=not self.diff)
         items = every[:MAX_ITEMS]
@@ -632,11 +679,10 @@ class DesktopObserver:
             self.changed = regions
         return Screen(title, "desktop", items, focused=focused_control(), image=img, rest=every[MAX_ITEMS:])
 
-    def _read(self) -> tuple[str, list[Item], list[tuple[str, tuple[float, float, float, float]]], Any, Any]:
-        """Window title, accessibility items, OCR lines, picture and changed regions (game session)."""
-        from alice.tools.desktop import WindowNotFound, collect_ui_elements, focus_window
-
+    def _bring_forward(self) -> None:
+        """The window asked for comes to the front, unless this read may not touch the windows."""
         from alice.modes.policy import current_mode
+        from alice.tools.desktop import WindowNotFound, focus_window
 
         # Guide mode and a dry run never bring a window to the front on their own: reading the screen must not steal
         # the focus.
@@ -649,6 +695,13 @@ class DesktopObserver:
                 raise
             except Exception:  # noqa: BLE001 - focus failed (focus lock etc.): window exists, continue with foreground
                 pass
+
+    def _read(self) -> tuple[str, list[Item], list[tuple[str, tuple[float, float, float, float]]], Any, Any]:
+        """Window title, accessibility items, OCR lines, picture and changed regions (game session)."""
+        from alice.modes.policy import current_mode
+        from alice.tools.desktop import collect_ui_elements
+
+        self._bring_forward()
         img = self.snapshot(self._target_hwnd())
         # Guide mode and a dry run send no input at all, not even the move that takes a parked mouse out of its
         # corner (#1368: a guide reads the screen for minutes while the user works).

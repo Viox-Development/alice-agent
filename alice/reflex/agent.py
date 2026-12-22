@@ -794,6 +794,9 @@ class ScreenAgent:
                     direct = self._direct_click(spec, goal, scr, log)
                     if direct is not None:
                         return direct
+                moved_on = getattr(self.obs, "moved_on", None)
+                if callable(moved_on) and moved_on():  # read ahead, and the window has changed since: look again
+                    self.last = scr = self.obs.screen(goal)
                 en = english()
                 if en != goal:
                     self._say(f"hedef: {en}")
@@ -1258,9 +1261,9 @@ class ScreenAgent:
         self.obs, self.last = obs, scr
         if self._first is None:
             self._first = scr
-        if getattr(obs, "warm", False) and item.source == "ocr":
-            # The screen was read while the live model was still answering, and a position without a control behind it
-            # may have moved since: read again.
+        moved_on = getattr(obs, "moved_on", None)
+        if callable(moved_on) and moved_on(item):
+            # The screen was read while the first step was still being chosen, and this place looks different now.
             obs.warm = False
             try:
                 return self._direct_click(spec, goal, obs.screen(goal), log)

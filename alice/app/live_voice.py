@@ -83,9 +83,12 @@ class LiveVoice:
         agent = self.state.live_chat().agent
         if self._factory is not None:
             return self._factory(self.state.cfg, agent)
+        from alice.app import live
         from alice.voice.live_command import CommandSession
 
-        return CommandSession(self.state.cfg, agent, log=self._log)
+        session = CommandSession(self.state.cfg, agent, log=self._log)
+        session.look = lambda: live.read_ahead(self.state)
+        return session
 
     def available(self) -> bool:
         """Would the bar's voice go to the live model now? (No connection is made.)"""

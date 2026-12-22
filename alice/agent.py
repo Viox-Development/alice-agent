@@ -528,6 +528,10 @@ class Agent:
         # The live model that takes this turn's steps in the chat model's place, for one turn (#1590,
         # alice/voice/one_model_bar.py). When it fails or gives the job back, the chat model goes on in the same turn.
         self.pilot: Any = None
+        # Done once on this thread while the turn's first model call is under way (the app sets it for one turn): the
+        # window is read beside the model's choice, not after it (#1587).
+        self.meanwhile: Callable[[], Any] | None = None
+        self._beside: Callable[[], Any] | None = None
         # Session statistics (panels in the status bar): turns, steps, model and tool time, time to first word, tokens.
         self.stats: dict[str, float] = {"turns": 0, "steps": 0, "llm_s": 0.0, "tool_s": 0.0, "ttft_s": 0.0,
                                         "ttft_n": 0, "gen_s": 0.0, "gen_tokens": 0, "input": 0, "cached": 0, "written": 0,
@@ -921,7 +925,7 @@ class Agent:
         try:
             final = self._run_turn(user_text, max_steps, images, recall)
         finally:
-            self.first = self._routing = None  # a turn that ended before using them must not hand them to the next one
+            self.first = self.meanwhile = self._routing = None  # a turn that ended before using them must not hand them to the next one
             self._drop_pilot()
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
@@ -946,6 +950,32 @@ class Agent:
             views.page_answer(final, since)
         except Exception:  # noqa: BLE001
             pass
+
+    def warm_up(self) -> None:
+        """The user is still talking (#1600): open the connections their request will need, side by side: the model that
+        answers, and with [routing] on the one that picks the tier and the light tier's first model. Nothing is sent to
+        them. The Claude Code proxy on this computer, when a model of it is next and it isn't running, is started."""
+        from alice.providers import jev_route
+
+        def quietly(fn: Callable[..., Any], *args: Any) -> None:
+            try:
+                fn(*args)
+            except Exception as e:  # noqa: BLE001 - the request opens its own connection, as before
+                log.debug("no connection ahead of the request: %s", e)
+
+        router, jobs = self.router, []
+        chains = [router.chain(self.role)]
+        if (self.config.data.get("routing", {}) or {}).get("enabled") and "brain" not in router.role_overrides:
+            jobs.append((jev_route.warm_up, self.config))
+            chains.append(jev_route.tier_chain(router, self.config, "light"))
+        jobs += [(router.warm_up, chain) for chain in chains]
+        own = self.config.data.get("cliproxy", {}) or {}
+        if own.get("auto_start", True) and any(c and c[0].startswith("cliproxy") for c in chains):
+            from alice.app import cliproxy
+
+            jobs.append((cliproxy.ensure_started,))
+        for job in jobs:
+            threading.Thread(target=quietly, args=job, daemon=True, name="alice-warm-up").start()
 
     ROUTE_ROLES = {"strong": "route-strong", "light": "route-light"}
 
@@ -1214,6 +1244,7 @@ class Agent:
                 ask = self.router.chat if self.pilot is None or hidden else self._ask_pilot
                 if (clock := request.of(self.ctx)) is not None:
                     clock.mark("model", t_call)
+                self._beside, self.meanwhile = self.meanwhile, None
                 try:
                     res = self._interruptible(ask, self.role, list(self.messages), tools=specs, give_up=over,
                                               stream=sink if streams else None, cache=self._cache_hint())
@@ -1237,7 +1268,7 @@ class Agent:
                                               stream=sink if self.stream and not hidden and not held else None,
                                               cache=self._cache_hint())
                 self._count_call(res, t_call, sink.first_at)
-                self._time_call(res, sink.first_at)
+                self._time_call(res, t_call, sink.first_at)
                 self._mark_read()
                 self._cache_after(res)
                 msg = res.message
@@ -1559,13 +1590,16 @@ class Agent:
         m["output"] += out
         m["seconds"] += now - started
 
-    def _time_call(self, res: ChatResult, first: float) -> None:
+    def _time_call(self, res: ChatResult, started: float, first: float) -> None:
         """ALICE Live (#1584): the model that answered, and when its first data came."""
         clock = request.of(self.ctx)
         if clock is not None and not self.is_child:
             clock.mark("token", first or None)
+            if not clock.values.get("calls") and self.router.warmed(res.provider, started):
+                clock.count("warm")  # it began on a connection opened while the user talked (#1600)
             clock.count("calls")
             clock.note("model", f"{res.provider}:{res.model}")
+            clock.note("raced", getattr(res, "raced", ""))  # the first model was slow, a second was asked beside it (#1585)
 
     def stats_view(self) -> dict[str, Any]:
         """Status bar panels: session statistics, token usage and how the context is split."""
@@ -1913,6 +1947,12 @@ class Agent:
                 done.set()
 
         threading.Thread(target=work, daemon=True, name="alice-call").start()
+        beside, self._beside = self._beside, None
+        if beside is not None and not self.cancel.is_set():
+            try:
+                beside()
+            except Exception:  # noqa: BLE001 - getting ready early never costs the user their answer
+                log.debug("nothing was made ready beside the model call", exc_info=True)
         while not done.wait(0.05):
             if self.cancel.is_set():
                 raise Cancelled

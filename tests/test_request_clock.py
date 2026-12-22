@@ -192,6 +192,14 @@ def test_the_summary_says_where_the_time_goes():
     assert "bar: 4 turns, median 3.0 s" in latency.summary()
 
 
+def test_the_summary_sets_a_ready_connection_against_a_new_one():
+    for warm, wait in ((1, 300), (0, 500)):
+        request.write({"id": "a", "via": "voice", "end": "done", "model_at": 100, "token_at": 100 + wait, "words_at": 900,
+                       **({"warm": 1} if warm else {})})
+    text = latency.live_summary()
+    assert "connection ready: median 0.30 s" in text and "connection not ready: median 0.50 s" in text
+
+
 def test_a_request_stopped_before_anything_showed_is_logged_but_not_a_wait():
     request.write({"id": "a", "via": "typed", "end": "stopped", "end_at": 400})
     assert "end=stopped" in _log()[-1] and latency.load() == []

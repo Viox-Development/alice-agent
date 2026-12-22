@@ -24,10 +24,13 @@ import re
 import time
 from typing import Any, Callable
 
+import httpx
+
 from alice.config import ProviderConfig
 from alice.mediatype import sniff_b64
 from alice.providers.openai_compat import (ChatResult, ProviderError, StreamCancelled, classify_error, redact,
                                            redact_binary)
+from alice.providers.spare import Spare
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 CONTEXT_EDIT_BETA = "context-management-2025-06-27"
@@ -368,6 +371,16 @@ class AnthropicProvider:
         self._client = client
         self._stale: set[str] = set()  # signatures the API rejected: never sent again
         self._binding = True  # the endpoint accepts thinking.block_binding
+        self._spare = Spare()
+
+    def warm_up(self, model: str = "") -> bool:
+        """Load the SDK and open the connection of the next request now (#1600). Sends nothing."""
+        http = getattr(self.client, "_client", None)
+        return isinstance(http, httpx.Client) and self._spare.prepare(http, self.cfg.base_url or "https://api.anthropic.com")
+
+    @property
+    def warmed_at(self) -> float:
+        return self._spare.used_at
 
     @property
     def client(self) -> Any:
@@ -381,6 +394,7 @@ class AnthropicProvider:
         return self._client
 
     def close(self) -> None:
+        self._spare.close()
         if self._client is not None:
             try:
                 self._client.close()

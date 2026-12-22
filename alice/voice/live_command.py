@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.reflex.target import about_the_screen
 from alice.voice import clock, on_screen
 from alice.voice.live import LiveError
 from alice.voice.live_chatgpt import RealtimeSession
@@ -72,6 +73,7 @@ class CommandSession(RealtimeSession):
         super().__init__(cfg, agent, log=log, connect=connect)
         self.think = False  # hand_over takes its place
         self.so_far = ""  # what was said, once the user is quiet and all of it has been transcribed
+        self.look: Callable[[], None] | None = None  # reads the user's window for the step to come (#1587)
 
     # ------------------------------------------------------------------ setup
     def _instructions(self) -> str:
@@ -145,6 +147,7 @@ class CommandSession(RealtimeSession):
         words: dict[str, str] = {}
         out = Decision()
         said = looked = ""
+        look = self.look
         while not stop.is_set():
             try:
                 while True:
@@ -166,6 +169,9 @@ class CommandSession(RealtimeSession):
             if closed and now - closed > self.DECIDE_WAIT:
                 raise LiveError("realtime did not decide in time")
             heard = " ".join(w for w in words.values() if w).strip()
+            if closed and heard and look is not None and about_the_screen(heard):
+                look()  # once, beside the model's choice
+                look = None
             if closed and heard and heard != looked and not waiting and not talking and not decided:
                 # The words alone may say it: the time, a plain command, or a click on something in sight. Then nobody
                 # has to wait for the model's choice.

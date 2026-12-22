@@ -3889,6 +3889,8 @@ class AppState:
                 clock.note("model", getattr(chat.agent.pilot, "model", ""))
             if chat.agent.first is not None:  # who chose the first step: the voice model, or the words alone
                 clock.note("first", "voice" if first else "rules")
+            elif chat.agent.pilot is None:
+                self._read_beside(chat, text)
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
@@ -4411,6 +4413,16 @@ class AppState:
                                          name="alice-suggest").start()
 
         chat.run(run)
+
+    @staticmethod
+    def _read_beside(chat: Chat, text: str) -> None:
+        """ALICE Live (#1587): the request is about the screen and a model chooses the first step: the window is read
+        while it does."""
+        from alice.reflex.target import about_the_screen
+        from alice.tools.meta import prepare_screen
+
+        if "reflex" in chat.agent.tools and about_the_screen(text):
+            chat.agent.meanwhile = lambda: prepare_screen(chat.ctx)
 
     @staticmethod
     def _end_clock(chat: Chat) -> None:
@@ -5426,9 +5438,15 @@ def make_handler(state: AppState):
                     try:
                         data = base64.b64decode(str(d.get("audio", "")))
                         ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        if d.get("source") == "live":
+                            from alice.app import live
+
+                            live.spoken(state)
                         began = time.monotonic()
                         text = state.transcribe(data, f"speech.{ext}")
                         took = round((time.monotonic() - began) * 1000)
+                        if d.get("source") == "live":
+                            live.heard(state, text)
                         if d.get("source") != "live" or not text.strip():  # the bar's request logs these itself (#1584)
                             state.log_voice_timing(str(d.get("source") or "app"), d.get("tail_ms"), took, len(data), text)
                         return self._json({"ok": True, "text": text, "stt_ms": took})
@@ -5630,6 +5648,10 @@ def make_handler(state: AppState):
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
                 if p.startswith("/api/live/voice/"):  # the bar's microphone, straight to the live voice model
+                    if p == "/api/live/voice/end":  # after a long sentence the early connection may be gone
+                        from alice.app import live
+
+                        live.spoken(state)
                     return self._json(state.live_voice_action(p.rsplit("/", 1)[1], d))
                 if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
                     from alice.app import live
