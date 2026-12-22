@@ -2856,6 +2856,7 @@ class AppState:
         ("hud", "guide_label_size"): ("normal", "large"),
         ("hud", "guide_label_background"): ("glass", "light", "dark"),
         ("hud", "guide_label_near"): (True, False),
+        ("hud", "pointer_text"): (True, False),
         ("computer_use", "instant_commands"): (True, False),
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),
@@ -4375,6 +4376,10 @@ class AppState:
                     chat.last_final = agent.run_turn(prompt, images=images or None) or ""
                 finally:
                     agent.ui = shown
+                if chat.live and not quiet and not agent.cancel.is_set():
+                    from alice.hud.companion import ALICE, tint_of
+
+                    ALICE.answered(self.cfg, chat.last_final, tint_of(chat.ctx))
                 # A progress reply or a pause for confirmation never ends the task as done (#1349, #1382); a Stop
                 # that came while the turn ran into a usage limit wins over "limit" (#1284).
                 chat.outcome = turn_outcome(halt_reason=agent.halt_reason, cancelled=agent.cancel.is_set(),

@@ -153,7 +153,7 @@ def test_the_mode_is_told_to_the_model(app, monkeypatch, gemini):  # noqa: F811
     ws = gemini("x", 1, True)
     s = st.live_voice._bar_session()
     names = [d["name"] for t in s._setup("m")["setup"]["tools"] for d in t["functionDeclarations"]]
-    assert {"guide", "reflex", "hand_over"} <= set(names)
+    assert {"draw", "reflex", "hand_over"} <= set(names)
     s.connect()
     notes = [p.get("text", "") for m in ws.of("clientContent") for t in m["turns"] for p in t["parts"]]
     assert any("in Guide mode now" in n for n in notes)

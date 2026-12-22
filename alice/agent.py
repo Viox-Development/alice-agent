@@ -1945,6 +1945,10 @@ class Agent:
         from alice.tools.browser import abort_browser
         from alice.tools.shell import background_foreground, kill_foreground
 
+        if not self.is_child:  # what ALICE wrote and drew on the screen goes too
+            from alice.hud.companion import ALICE
+
+            ALICE.wipe()
         moved = background_foreground(self.ctx, "stop")  # before cancel: the waiting command must see it first
         self.cancel.set()
         plan = self.ctx.state.get("active_task")

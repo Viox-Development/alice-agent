@@ -1,0 +1,389 @@
+"""ALICE's pointer, her words beside it and her drawings on a real Windows desktop (.github/workflows/pointer-windows.yml).
+
+    python scripts/pointer_windows.py OUT_FOLDER
+
+A small window of ordinary Windows controls is opened, once light and once dark, and ALICE draws on it the way the live
+model does: through the `draw` tool, with boxes that are a few pixels off. Then the real mouse is used on it. Checked:
+
+- each mark lands on the control that was meant, goes along when the list is scrolled, and goes away with it;
+- a click goes through the drawing to the button under it, and the window keeps the focus;
+- the words of a live answer stand beside the pointer, go on page after page and end by themselves;
+- "sil" leaves nothing behind;
+- none of it is in ALICE's own screenshots;
+- how long it takes from the first word to the first pixel, and what the HUD costs while nothing moves.
+
+The HUD keeps itself out of every screenshot, so for the pictures in OUT_FOLDER one is started that does not; the last
+part uses an ordinary one. No model and no account is used. Exits with 1 when a check fails."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+HOME = Path(tempfile.mkdtemp(prefix="alice-pointer-"))
+os.environ.update(ALICE_HOME=str(HOME), ALICE_KASA="0", ALICE_LANG="tr")
+
+PORT = 41277
+FORM = r"""
+param($Dark, $Log)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[void][W.U]::SetProcessDPIAware()
+$back = if ($Dark -eq '1') { [Drawing.Color]::FromArgb(24,24,28) } else { [Drawing.Color]::White }
+$ink = if ($Dark -eq '1') { [Drawing.Color]::Gainsboro } else { [Drawing.Color]::FromArgb(30,30,30) }
+$f = New-Object Windows.Forms.Form
+$f.Text = 'ALICE deneme penceresi'; $f.StartPosition = 'Manual'; $f.Location = '30,30'; $f.Size = '940,680'
+$f.BackColor = $back; $f.ForeColor = $ink; $f.Font = New-Object Drawing.Font('Segoe UI', 11)
+function Btn($parent, $text, $x, $y) {
+  $b = New-Object Windows.Forms.Button; $b.Text = $text; $b.Name = $text; $b.Location = "$x,$y"; $b.Size = '130,36'; $b.FlatStyle = 'Flat'
+  $b.Add_Click({ Add-Content -Path $Log -Value $this.Text -Encoding UTF8 }); $parent.Controls.Add($b) }
+Btn $f 'Kaydet' 640 24; Btn $f 'Paylaş' 780 24; Btn $f 'Sil' 500 24
+$p = New-Object Windows.Forms.Panel; $p.Location = '20,90'; $p.Size = '880,530'; $p.AutoScroll = $true; $p.BackColor = $back
+for ($i = 1; $i -le 30; $i++) {
+  $l = New-Object Windows.Forms.Label; $l.Text = "Satır $i, burada sıradan bir yazı duruyor"; $l.Location = "20,$(20 + $i * 48)"; $l.Size = '420,28'
+  $p.Controls.Add($l); Btn $p "Seç $i" 480 (14 + $i * 48) }
+$f.Controls.Add($p)
+$f.Add_Shown({ $f.Activate(); Set-Content -Path "$Log.ready" -Value 1 })
+[void]$f.ShowDialog()
+"""
+
+
+def until(what: Callable[[], Any], seconds: float, why: str) -> Any:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        got = what()
+        if got:
+            return got
+        time.sleep(0.02)
+    raise TimeoutError(why)
+
+
+def taken() -> bool:
+    """Has a HUD the port? Looked up, not tried: trying takes the port for a moment, and ALICE herself is looking too."""
+    import psutil
+
+    return any(c.laddr and c.laddr.port == PORT for c in psutil.net_connections(kind="udp4"))
+
+
+def windows_of(pids: set[int]) -> int:
+    """How many windows of these processes are on the screen."""
+    import win32gui
+    import win32process
+
+    found: list[int] = []
+    win32gui.EnumWindows(lambda h, _: found.append(h) if win32gui.IsWindowVisible(h)
+                         and win32process.GetWindowThreadProcessId(h)[1] in pids else None, None)
+    return len(found)
+
+
+class Check:
+    def __init__(self, out: Path) -> None:
+        self.out, self.lines, self.failed = out, [], False
+        self.form: subprocess.Popen[bytes] | None = None
+        self.hud: subprocess.Popen[bytes] | None = None
+        self.log = HOME / "clicks.txt"
+        self.cfg = SimpleNamespace(data={"hud": {"port": PORT, "start_for_guide": True}})
+        self.ctx = SimpleNamespace(config=self.cfg, state={})
+
+    def say(self, line: str) -> None:
+        print(line, flush=True)
+        self.lines.append(line)
+
+    def expect(self, ok: Any, line: str) -> None:
+        self.failed |= not ok
+        self.say(("ok   " if ok else "FAIL ") + line)
+
+    # -------------------------------------------------------------- the pieces
+    def open_form(self, dark: bool) -> None:
+        script = HOME / "form.ps1"
+        script.write_text(FORM, encoding="utf-8-sig")
+        ready = Path(f"{self.log}.ready")
+        ready.unlink(missing_ok=True)
+        self.log.write_text("", encoding="utf-8")
+        self.form = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-WindowStyle", "Hidden",  # noqa: S603, S607
+                                      "-File", str(script), "1" if dark else "0", str(self.log)])
+        until(ready.exists, 60, "the window did not open")
+        time.sleep(1.0)
+        from pywinauto import Desktop
+
+        self.win = Desktop(backend="uia").window(title="ALICE deneme penceresi")
+        self.win.set_focus()
+
+    def close_form(self) -> None:
+        if self.form is not None:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.form.pid)], capture_output=True)  # noqa: S603, S607
+            self.form = None
+            time.sleep(0.5)
+
+    def open_hud(self) -> None:
+        """One that can be photographed, on the port ALICE looks at first."""
+        code = ("from alice.hud import window; window.Win32.exclude_from_capture = lambda s, h: True; "
+                f"import sys; sys.exit(window.run({PORT}, {{'opacity': 0.95}}))")
+        self.hud = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT)  # noqa: S603
+        until(lambda: taken(), 30, "the HUD did not start")
+
+    def close_hud(self) -> None:
+        if self.hud is not None:
+            self.hud.kill()
+            self.hud.wait(10)
+            self.hud = None
+
+    def rect(self, name: str) -> tuple[int, int, int, int]:
+        r = self.win.child_window(title=name, control_type="Button").rectangle()
+        return r.left, r.top, r.right, r.bottom
+
+    def box(self, name: str, off: int = 5) -> list[float]:
+        """What a model would say: thousandths, and a few pixels off."""
+        from alice.tools.imaging import screen_capture
+
+        with screen_capture() as sct:
+            m = sct.monitors[1]
+        l, t, r, b = self.rect(name)
+        return [(t - off - m["top"]) / m["height"] * 1000, (l + off - m["left"]) / m["width"] * 1000,
+                (b + 2 - m["top"]) / m["height"] * 1000, (r + off - m["left"]) / m["width"] * 1000]
+
+    def draw(self, *marks: dict[str, Any], **kw: Any) -> str:
+        from alice.tools.drawtool import Draw
+
+        t0 = time.monotonic()
+        res = Draw().run(self.ctx, marks=list(marks) or None, **kw)
+        self.say(f"     draw {[m['shape'] for m in marks]} {1000 * (time.monotonic() - t0):.0f} ms: {res.text}")
+        return res.text
+
+    def grab(self) -> Any:
+        from PIL import ImageGrab
+
+        return ImageGrab.grab()
+
+    def shot(self, name: str) -> None:
+        self.grab().save(self.out / f"{name}.png")
+
+    @staticmethod
+    def differs(a: Any, b: Any, box: tuple[int, int, int, int] | None = None) -> int:
+        from PIL import ImageChops
+
+        d = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).convert("L").point(lambda v: 255 if v > 24 else 0)
+        if box:
+            d = d.crop(box)
+        return d.histogram()[255]
+
+    # -------------------------------------------------------------- the checks
+    def drawings(self, look: str) -> None:
+        import pyautogui
+
+        from alice.hud.companion import ALICE
+
+        pyautogui.FAILSAFE = False
+        pyautogui.moveTo(300, 560)
+        time.sleep(0.3)
+        clean = self.grab()
+        text = self.draw({"shape": "circle", "box": self.box("Kaydet"), "text": "Buraya bas"},
+                         {"shape": "number", "box": self.box("Paylaş"), "text": "2", "color": "orange"},
+                         {"shape": "arrow", "box": self.box("Seç 3"), "color": "pink"},
+                         {"shape": "note", "box": self.box("Seç 5"), "text": "Sırayla:\n[x] Satırı seç\n[ ] Kaydet'e bas\n[ ] Paylaş", "color": "green"})
+        self.expect('circle on "Kaydet"' in text and 'number on "Paylaş"' in text and 'arrow on "Seç 3"' in text,
+                    f"{look}: a box that is a few pixels off lands on the button that was meant")
+        self.draw({"shape": "highlight", "box": self.box("Seç 8", 0)}, {"shape": "pen", "points": [[620, 60], [600, 90], [640, 130], [605, 170], [630, 215]], "color": "violet"})
+        time.sleep(0.8)
+        self.shot(f"{look}-1-drawings")
+
+        front = self._front()
+        l, t, r, b = self.rect("Kaydet")
+        pyautogui.click((l + r) // 2, (t + b) // 2)
+        until(lambda: "Kaydet" in self.log.read_text(encoding="utf-8-sig"), 3, "the click did not reach the button")
+        self.expect(self._front() == front, f"{look}: a click goes through the circle to the button, and the window keeps the focus")
+
+        ring = next(m for m in ALICE.follower.marks.values() if m.name == "Seç 3")
+        before = self.rect("Seç 3")
+        pyautogui.moveTo(300, 400)
+        pyautogui.scroll(-120)
+        time.sleep(0.6)
+        after = self.rect("Seç 3")
+        self.expect(after[1] != before[1] and abs(ring.rect[1] - after[1]) <= 1,
+                    f"{look}: scrolled {after[1] - before[1]} px, and the arrow went along ({ring.rect[1] - before[1]:.0f} px)")
+        self.shot(f"{look}-2-scrolled")
+        for _ in range(12):
+            pyautogui.scroll(-120)
+        time.sleep(0.8)
+        names = [m.name for m in ALICE.follower.marks.values()]
+        self.expect("Seç 3" not in names and "Kaydet" in names, f"{look}: scrolled out of sight its mark is gone, the others stay ({names})")
+        self.shot(f"{look}-3-scrolled-away")
+        ALICE.wipe()
+        for _ in range(14):
+            pyautogui.scroll(120)
+        pyautogui.moveTo(300, 560)
+        time.sleep(0.8)
+        self.expect(self.differs(clean, self.grab(), (30, 30, 960, 120)) < 400 and not ALICE.drawn, f"{look}: wiped, nothing is left")
+
+    @staticmethod
+    def _front() -> int:
+        import ctypes
+
+        return int(ctypes.windll.user32.GetForegroundWindow())
+
+    def words(self, look: str) -> None:
+        import pyautogui
+
+        from alice.hud.companion import ALICE
+
+        pyautogui.moveTo(300, 330)
+        time.sleep(0.2)
+        clean = self.grab()
+        ALICE.heard(self.cfg)
+        time.sleep(1.2)
+        self.shot(f"{look}-4-thinking")
+        t0 = time.monotonic()
+        ALICE.quiet()
+        until(lambda: self.differs(clean, self.grab()) < 60, 3, "the dots stayed")
+        time.sleep(0.3)
+        t0 = time.monotonic()
+        ALICE.say(self.cfg, "Merhaba! Buradayım, ne yapalım?", final=True)
+        until(lambda: self.differs(clean, self.grab()) > 300, 3, "no words")
+        first = time.monotonic() - t0
+        self.expect(first < 0.4, f"{look}: from the first word to the first pixel {1000 * first:.0f} ms (a screenshot takes part of it)")
+        time.sleep(0.5)
+        self.shot(f"{look}-5-hello")
+        until(lambda: self.differs(clean, self.grab()) < 60, 6, "the words stayed")
+        self.say(f"ok   {look}: read, they went away by themselves after {time.monotonic() - t0:.1f} s")
+        self.draw({"shape": "point", "box": self.box("Paylaş")})
+        answer = ("Paylaş düğmesi burada. Basınca kiminle paylaşacağını sorar, kişiyi seçip Gönder dersen dosya ona gider. "
+                  "İstersen önce Kaydet'e bas, yoksa son değişikliklerin karşı tarafa gitmez. Bir de unutma, paylaştığın kişi dosyayı değiştirebilir.")
+        for n in range(6, len(answer), 6):
+            ALICE.say(self.cfg, answer[:n])
+            time.sleep(0.05)
+        ALICE.say(self.cfg, answer, final=True)
+        self.shot(f"{look}-6-at-the-button")
+        time.sleep(8)
+        self.shot(f"{look}-7-second-page")
+        ALICE.wipe()
+        pyautogui.moveTo(*[v - 12 for v in pyautogui.size()])
+        time.sleep(0.4)
+        ALICE.say(self.cfg, "Köşede de kesilmiyor, öbür yana geçiyor.", final=True)
+        time.sleep(0.9)
+        self.shot(f"{look}-8-corner")
+        ALICE.wipe()
+        time.sleep(0.4)
+
+    def live(self) -> None:
+        """The live bar's session with a service that only greets: its words come out beside the pointer."""
+        import pyautogui
+
+        from alice.hud.companion import ALICE
+        from alice.voice.one_model_bar import BarSession
+
+        pyautogui.moveTo(300, 330)
+        time.sleep(0.5)
+        clean = self.grab()
+        s = BarSession(self.cfg, SimpleNamespace(ctx=self.ctx, tools={}, messages=[]), open_mic=True)
+        s.on_step = lambda step: None
+        s._saw({"serverContent": {"inputTranscription": {"text": "merhaba"}}})
+        time.sleep(0.5)
+        for piece in ("Merhaba! ", "Bugün ne ", "yapıyoruz?"):
+            s._saw({"serverContent": {"outputTranscription": {"text": piece}}})
+            time.sleep(0.1)
+        s._saw({"serverContent": {"turnComplete": True}})
+        time.sleep(0.4)
+        self.expect(self.differs(clean, self.grab()) > 300, "live: \"merhaba\" is answered beside the pointer")
+        self.shot("live-merhaba")
+        self.draw({"shape": "circle", "box": self.box("Sil")})
+        s._saw({"serverContent": {"inputTranscription": {"text": "sil"}}})
+        s._saw({"toolCall": {"functionCalls": [{"id": "1", "name": "reflex", "args": {"goal": "\"Sil\" düğmesine bas"}}]}})
+        time.sleep(0.6)
+        self.expect(not ALICE.drawn and "Sil" not in self.log.read_text(encoding="utf-8-sig"),
+                    "live: \"sil\" takes the drawing off and presses nothing")
+
+    def cost(self) -> None:
+        import psutil
+
+        from alice.hud import ondemand
+        from alice.hud.companion import ALICE
+
+        self.close_hud()
+        until(lambda: not taken(), 5, "the port stayed taken")
+        ondemand.HUD.last = 0.0
+        t0 = time.monotonic()
+        ALICE.warm(self.cfg)
+        self.say(f"     warm() came back after {1000 * (time.monotonic() - t0):.1f} ms")
+        try:
+            until(lambda: taken(), 40, "the HUD did not open")
+        except TimeoutError:
+            sv = ondemand.HUD.sv
+            self.say(f"     supervisor: {sv and sv.argv()}, exit {sv and sv.proc and sv.proc.poll()}, started again {sv and sv.restarts} times")
+            if sv:
+                sv.stop()
+                p = subprocess.run([sys.executable, *sv.argv()[1:]], cwd=ROOT, capture_output=True, text=True, timeout=20)  # noqa: S603
+                self.say(f"     by hand: {p.returncode} {p.stdout[-800:]} {p.stderr[-1500:]}")
+            raise
+        self.say(f"     an ordinary HUD was open after {time.monotonic() - t0:.2f} s")
+        time.sleep(0.5)
+        clean = self.grab()
+        self.draw({"shape": "circle", "box": self.box("Kaydet"), "text": "Buraya bas"}, {"shape": "highlight", "box": self.box("Paylaş")})
+        ALICE.say(self.cfg, "Bunu yalnız sen görüyorsun.", final=True)
+        time.sleep(0.8)
+        proc = psutil.Process(ondemand.HUD.sv.proc.pid)
+        both = [proc, *proc.children(recursive=True)]
+        shown = windows_of({p.pid for p in both})
+        self.expect(shown >= 4, f"the marks, the pointer and the words are on the screen ({shown} windows)")
+        seen = self.differs(clean, self.grab())
+        self.expect(seen < 60, f"ALICE's own pictures of the screen don't show her marks ({seen} px differ)")
+        time.sleep(5)  # the words are gone, the marks rest
+        for p in both:
+            p.cpu_percent()
+        time.sleep(3)
+        self.say(f"     the HUD with drawings that rest: {sum(p.cpu_percent() for p in both):.1f}% of one core, "
+                 f"{sum(p.memory_info().rss for p in both) / 1e6:.0f} MB")
+        ondemand.HUD.sv.stop()
+
+    def run(self) -> None:
+        from alice.tools.computer import _dpi_aware
+
+        _dpi_aware()
+        self.open_hud()
+        for dark in (False, True):
+            look = "dark" if dark else "light"
+            self.open_form(dark)
+            try:
+                self.drawings(look)
+                self.words(look)
+                if not dark:
+                    self.live()
+                else:
+                    self.cost()
+            finally:
+                self.close_form()
+
+
+def main() -> int:
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "pointer")
+    out.mkdir(parents=True, exist_ok=True)
+    threading.Timer(420, lambda: os._exit(3)).start()
+    c = Check(out)
+    try:
+        c.run()
+    except Exception:  # noqa: BLE001
+        c.failed = True
+        c.say(traceback.format_exc())
+        try:
+            c.shot("error")
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        c.close_form()
+        c.close_hud()
+        (out / "report.txt").write_text("\n".join(c.lines), encoding="utf-8")
+    sys.stdout.flush()
+    os._exit(1 if c.failed else 0)
+
+
+if __name__ == "__main__":
+    main()

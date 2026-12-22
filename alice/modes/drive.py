@@ -170,7 +170,7 @@ def _frame(tint: str | None, ttl: float = 6.0) -> None:
     try:
         from alice.hud import client, views
 
-        if not client.active:
+        if not client.pointing():
             return
         if tint:
             views.live_frame(tint, ttl)

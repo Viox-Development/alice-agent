@@ -565,6 +565,7 @@ def test_views_do_nothing_when_hud_is_off(monkeypatch):
     from alice.hud import views
 
     monkeypatch.setattr(client, "active", False)
+    monkeypatch.setattr(client, "drawing", False)
     monkeypatch.setattr(client, "send", lambda msg: pytest.fail("HUD kapalıyken gönderilmemeli"))
     t0 = time.monotonic()
     assert not views.click_target(10, 10)

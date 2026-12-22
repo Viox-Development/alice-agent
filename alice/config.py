@@ -557,6 +557,8 @@ guide_tint = "aqua"
 guide_label_size = "normal"
 guide_label_background = "glass"
 guide_label_near = false
+# What ALICE says in Live and "Hey Alice" is written beside her own pointer as she says it. false = only in the bar.
+pointer_text = true
 
 # Smartwatch (Gadgetbridge). export_path: the database Gadgetbridge exports automatically (the file or folder that
 # reaches the computer through Syncthing etc.). Empty = off.
