@@ -146,7 +146,7 @@ label.sx-find > input::placeholder { color: var(--at-text-2); }
 .sx-btn:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; }
 .sx-btn[hidden] { display: none; }
 .sx-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
-.sx-sec > .sx-acts, .sx-sub > .sx-acts, .sx-job + .sx-acts, .sx-understood > .sx-acts, .sx-page > .sx-acts { margin-top: 14px; }
+.sx-sec > .sx-acts, .sx-sub > .sx-acts, .sx-job + .sx-acts, .sx-item + .sx-acts, .sx-understood > .sx-acts, .sx-page > .sx-acts { margin-top: 14px; }
 .sx-line-c > .sx-acts { justify-content: flex-end; }
 .is-stack > .sx-line-c > .sx-acts { justify-content: flex-start; }
 
