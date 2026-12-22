@@ -170,6 +170,20 @@ def test_dpi_aware_windows_falls_back_and_runs_once(monkeypatch):
     assert computer._DPI_SET is True
 
 
+@pytest.mark.parametrize("answer, calls", [(0, []), (-2147024891, ["u32"])])
+def test_dpi_aware_windows_notices_a_refusal(monkeypatch, answer, calls):
+    """E_ACCESSDENIED comes back as a number: a window was opened first (#1686)."""
+    set_platform(monkeypatch, "win32")
+    monkeypatch.setattr(computer, "_DPI_SET", False)
+    seen = []
+    fake_ctypes = types.ModuleType("ctypes")
+    fake_ctypes.windll = SimpleNamespace(shcore=SimpleNamespace(SetProcessDpiAwareness=lambda mode: answer),
+                                         user32=SimpleNamespace(SetProcessDPIAware=lambda: seen.append("u32")))
+    monkeypatch.setitem(sys.modules, "ctypes", fake_ctypes)
+    computer._dpi_aware()
+    assert seen == calls
+
+
 def test_dpi_aware_windows_swallows_all_errors(monkeypatch):
     set_platform(monkeypatch, "win32")
     monkeypatch.setattr(computer, "_DPI_SET", False)

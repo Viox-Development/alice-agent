@@ -57,7 +57,9 @@ def core_cmd(argv: list[str]) -> int:
 
         refresh_home()  # write new key lines from the update into .env
         from alice.safety.killswitch import global_kill_switch
+        from alice.tools.computer import _dpi_aware
 
+        _dpi_aware()  # before the tray and the shortcuts open a window: later on Windows no longer takes it
         # Global double-Esc kill switch (#1378): registered before any UI/voice exists so a runaway action loop can
         # always be aborted. A failure is kept in global_kill_switch.problem; live/drive mode refuses to start then.
         if "--once" not in argv and not global_kill_switch.start_global_listener():

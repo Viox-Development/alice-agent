@@ -51,7 +51,8 @@ def as_number(value: Any, name: str, kind: type = float) -> Any:
 
 
 def _dpi_aware() -> None:
-    """On Windows with display scaling (125%/150%), so that mss and pyautogui see the same pixels."""
+    """On Windows with display scaling (125%/150%), so that mss and pyautogui see the same pixels. The core calls it as it
+    starts: Windows refuses once the process has asked for a window or a screen size (#1686)."""
     global _DPI_SET
     if _DPI_SET or sys.platform != "win32":
         return
@@ -59,7 +60,9 @@ def _dpi_aware() -> None:
     try:
         import ctypes
 
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        # A refusal is the number it returns, not an exception. The older call may still be taken then.
+        if ctypes.windll.shcore.SetProcessDpiAwareness(2) not in (0, None):
+            ctypes.windll.user32.SetProcessDPIAware()
     except Exception:  # noqa: BLE001
         try:
             ctypes.windll.user32.SetProcessDPIAware()
