@@ -1,0 +1,40 @@
+name: Promo pictures (trial, never on main)
+on:
+  push:
+    branches: [trial/gorunurluk]
+permissions:
+  contents: read
+concurrency:
+  group: promo-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cards:
+    if: ${{ !contains(github.event.head_commit.message, '[paint only]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
+      - run: pip install -e ".[dev]"
+      - run: |
+          python scripts/ui_shots_server.py > url.txt 2> server.log &
+          for i in $(seq 1 60); do [ -s url.txt ] && break; sleep 1; done
+          mkdir -p /tmp/s && cd /tmp/s && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
+          cp "$GITHUB_WORKSPACE"/promo/* /tmp/s/ && cp "$GITHUB_WORKSPACE"/alice/app/static/{Geist.woff2,GeistMono.woff2,icon.svg} /tmp/s/
+          node /tmp/s/cards.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/promo-out"
+      - if: always()
+        run: python scripts/ui_shots_log.py promo-out
+  paint:
+    if: ${{ !contains(github.event.head_commit.message, '[cards only]') }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
+      - run: pip install -e ".[dev,computer]" pynput imageio-ffmpeg
+      - env: {PYTHONUTF8: "1"}
+        run: python -u promo/paint.py paint-out
+      - if: always()
+        run: python promo/log.py paint-out
