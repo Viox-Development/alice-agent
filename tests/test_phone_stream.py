@@ -41,7 +41,7 @@ def _run(script: str, with_dm: bool = False) -> dict:
         "const removed = [];"
         "const el = () => { const n = {innerHTML: '', classList: {remove() {}}}; n.remove = () => removed.push(n); return n; };"
         "const addNode = (n) => n;"
-        "const dmRevealWords = () => { reveals++; };"
+        "const luRevealWords = () => { reveals++; };"
         f"{render}\n{dm}\n"
         f"const handlers = {{\n{events}}};\n"
         f"{script}"

@@ -2,7 +2,7 @@
 // a task, Prism, the computer, Memory, More, the sheets, a small phone. scripts/ui_shots.mjs runs it (SHOTS_ONLY=phone runs
 // only this). It shares its content with scripts/ui_desktop.mjs, so that both show the same day.
 import { join } from "node:path";
-import { feed, wider, HISTORY } from "./ui_desktop.mjs";
+import { feed, wider } from "./ui_desktop.mjs";
 
 export async function phoneShots(browser, url, out, errors, setTheme) {
   const u = new URL(url);
@@ -15,7 +15,7 @@ export async function phoneShots(browser, url, out, errors, setTheme) {
   const sheetOff = async () => { await page.evaluate(() => closeSheet()); await page.waitForTimeout(350); };
   const top = () => page.evaluate(() => { document.querySelectorAll("#views .scroll, #chatScroll").forEach((n) => { n.scrollTop = 0; }); });
   const SCREENS = [
-    ["chat", async () => { await tab("chat"); await page.evaluate((h) => { renderHistory(h); }, HISTORY); }],
+    ["chat", async () => { await tab("chat");  }],
     ["busy", async () => { await page.evaluate(() => { dmDoing(_("Running a command")); }); }, () => page.evaluate(() => { showTyping(false); luFace("idle", ""); })],
     ["typing", async () => { await page.fill("#q", "Can you also look at the menu? It stands over the text on my old phone, and the last link can't be reached."); }, () => page.fill("#q", "")],
     ["attach", async () => { await tap("#plusBtn"); }, sheetOff],
@@ -43,6 +43,8 @@ export async function phoneShots(browser, url, out, errors, setTheme) {
     await page.waitForFunction(() => typeof show === "function" && document.readyState === "complete", null, { timeout: 20000 });
     await page.waitForTimeout(1200);
     await setTheme(page, t);
+    // the made-up answers come with no "still here": the line that says so is not what these pictures are for
+    await page.evaluate(() => { showOffline(false); window.showOffline = () => {}; });
     await page.evaluate(() => document.fonts.ready);
     for (const [name, go, after] of SCREENS) {
       try {

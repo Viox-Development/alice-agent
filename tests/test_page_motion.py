@@ -23,7 +23,7 @@ def test_each_desktop_page_has_its_own_movement():
     assert 'atEnter($("#scroller"), undefined, "fade")' in block
     # Prism: the tab fades, its box rises, its tiles grow in one after another
     assert 'atEnter($("#createTab"), undefined, "fade")' in block
-    assert re.search(r"#createTab\.at-enter \.lu-ask \{ animation: at-rise", LUM_CSS)
+    assert re.search(r"#createTab\.at-enter \.pr-ask \{ animation: at-rise", LUM_CSS)
     assert '$("#createGrid").classList.add("at-stagger", "is-grow")' in block
     # a scene rises in
     assert 'atEnter($("#projectView"))' in block
@@ -40,8 +40,8 @@ def test_a_page_moves_only_when_it_really_opens():
     # Prism's tiles grow once per opening, not on every redraw of the list
     draw = LUM[LUM.index("function drawCreate()"):]
     draw = draw[:draw.index("\n}\n")]
-    assert "LUM.createFresh && shown.length" in draw
-    assert "LUM.createFresh = false; atEnter(grid);" in draw
+    assert "m.fresh && shown.length" in draw
+    assert "m.fresh = false; atEnter(grid);" in draw
 
 
 def test_the_motion_wrappers_come_last():
@@ -53,7 +53,7 @@ def test_the_motion_wrappers_come_last():
 
 def test_less_motion_switches_the_page_movements_off():
     reduced = LUM_CSS[LUM_CSS.index("@media (prefers-reduced-motion: reduce)"):]
-    assert "#createTab.at-enter .lu-ask, .kasa.at-enter > * { animation: none; }" in reduced
+    assert "#createTab.at-enter .pr-ask, .kasa.at-enter > * { animation: none; }" in reduced
 
 
 SETTINGS = (STATIC / "settings.js").read_text(encoding="utf-8")
@@ -78,7 +78,7 @@ def test_a_settings_page_doesnt_move_the_page_under_the_window():
 
 def test_the_side_pane_pages_rise_once_and_not_on_every_message():
     side = (STATIC / "side.js").read_text(encoding="utf-8")
-    chat = side[side.index("function dChatPage"):side.index("function ldListKeys")]
+    chat = side[side.index("function luChatPage"):side.index("function ldListKeys")]
     assert 'atParts(body, "chat:"' in chat  # This chat is drawn again for every message: it rises once per chat
     task = side[side.index("function ldTaskPage"):]
     assert "atParts(host, r.key)" in task

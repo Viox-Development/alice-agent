@@ -7,11 +7,15 @@ body.dm .dmc-i { width: 18px; height: 18px; fill: none; stroke: currentColor; st
 /* ------------------------------------------------------------------ the opening, at the phone's size */
 body.dm .dmc-hero { margin: 4px 0 14px; padding: 20px 12px 10px; }
 body.dm .dmc-hero h2 { font-size: 25px; }
-body.dm .dmc-hero .pr-ask { gap: 0; margin-top: 14px; padding: 5px; border-radius: 17px; }
+/* the kind stands over the text, so that a narrow phone keeps the whole line for it */
+body.dm .dmc-hero .pr-ask { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 0; margin-top: 14px; padding: 5px; border-radius: 17px; }
+body.dm .dmc-hero .pr-pill { grid-column: 1 / -1; justify-self: start; }
+body.dm .dmc-hero .pr-pill svg { width: 15px; height: 15px; }
 body.dm .dmc-hero .pr-ask textarea { max-height: 132px; }
 body.dm .dmc-hero .pr-kinds { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 2px; margin-top: 10px; }
 body.dm .dmc-hero .pr-kind { padding: 6px 2px; }
 body.dm .dmc-hero .pr-art { width: 84px; height: 73px; }
+body.dm .dmc-hero .pr-art svg { width: 100%; height: 100%; }
 body.dm .dmc-hero .pr-kind-t { font-size: var(--at-fs-small); }
 body.dm .dmc-hero.busy .lu-go { animation: dmc-pulse 1s ease-in-out infinite; }
 
@@ -62,6 +66,7 @@ body.dm .dmc-list[data-view=grid] .pr-sheet :is(h1, h2, h3, h4) { font-size: 11.
 body.dm .dmc-list[data-view=grid] .dmc-meta { padding: 8px 34px 6px 4px; }
 body.dm .dmc-list[data-view=grid] .dmc-meta b { font-size: 14.5px; }
 body.dm .dmc-list[data-view=grid] .dmc-meta small { font-size: 12.5px; }
+body.dm .dmc-list[data-view=grid] .pr-size { display: none; }  /* no room beside the time; the list has it */
 body.dm .dmc-list[data-view=grid] .dmc-more { position: absolute; bottom: 2px; inset-inline-end: -4px; margin: 0; }
 
 /* the rows arrive one after another */

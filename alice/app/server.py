@@ -1113,8 +1113,8 @@ class Chat:
         if isinstance(ch, dict):
             name = (sess.load_meta().get(self.sid) or {}).get("title") or ""
             purpose = str(ch.get("purpose") or "").strip()
-            block = (f"\n\n<channel>\nThis chat is the user's channel #{name}: a place for one topic, kept apart from the "
-                     "main chat. Keep to that topic here." + (f"\nThe channel's purpose, in the user's words: {purpose}" if purpose else "")
+            block = (f"\n\n<channel>\nThis chat is the user's scene \"{name}\" (Sahne in Turkish; scenes were once called "
+                     "channels): a place for one topic, kept apart from the main chat. Keep to that topic here." + (f"\nThe scene's purpose, in the user's words: {purpose}" if purpose else "")
                      + "\n</channel>")
             base += block
         msgs[0]["content"] = base
@@ -1660,7 +1660,7 @@ class AppState:
         self._open_main()
 
     def _open_main(self) -> None:
-        """Everything is one chat: at start ALICE opens it instead of a new one (work.main_sid)."""
+        """ALICE (the main chat) is one chat: at start ALICE opens it instead of a new one (work.main_sid)."""
         from alice import work
 
         try:
@@ -4198,7 +4198,7 @@ class AppState:
             ready, running = facts.get("ready_for_review") or [], facts.get("running") or []
             if ready:
                 lead = _("{n} tasks are waiting for you to look at.", n=len(ready))
-                items = items or [{"title": t, "body": _("Ready for review in Tasks.")} for t in ready[:3]]
+                items = items or [{"title": t, "body": _("Ready for review in Focus.")} for t in ready[:3]]
             elif running:
                 lead = _("ALICE is still working on {n} tasks.", n=len(running))
             else:
@@ -5339,7 +5339,7 @@ def make_handler(state: AppState):
                     r["pinned"] = bool(m.get("pinned"))
                     if r["id"] == main:  # Everything: shown as Everything, not again under Sessions
                         r["main"] = True
-                    if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Tasks, not in Sessions
+                    if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Focus, not in Sessions
                         r["task"] = True
                 return self._json(rows)
             if u.path == "/api/work":
@@ -6326,7 +6326,7 @@ def make_handler(state: AppState):
                     else:
                         name = str(d.get("name", "")).strip().lstrip("#").strip()[:80]
                         if not name:
-                            return self._json({"ok": False, "error": _("a channel needs a name")}, 400)
+                            return self._json({"ok": False, "error": _("a scene needs a name")}, 400)
                         tint = str(d.get("tint") or "")
                         row = sess.set_meta(sid, title=name, channel={"purpose": str(d.get("purpose") or "").strip()[:2000],
                                                                      "tint": tint if tint.isalpha() and len(tint) < 16 else ""})

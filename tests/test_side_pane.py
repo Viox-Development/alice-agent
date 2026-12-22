@@ -31,8 +31,8 @@ def _run_pure(script: str) -> object:
 
 @node
 def test_main_chat_is_not_titled_by_its_first_request():
-    """The bug in #1094: Everything showed "Bana bir kedi çiz", the main chat's title made once from its first
-    request weeks earlier. The main chat is shown as Everything, whatever that old title says."""
+    """The bug in #1094: the main chat showed "Bana bir kedi çiz", the main chat's title made once from its first
+    request weeks earlier. The main chat is shown as ALICE, whatever that old title says."""
     out = _run_pure("""
       const main = {id: "m1", title: "Bana bir kedi çiz", main: true};
       return {
@@ -46,12 +46,12 @@ def test_main_chat_is_not_titled_by_its_first_request():
         blank: wvChatTitle({id: "s4", title: "  "}, "m1"),
       };
     """)
-    assert out["flagged"] == {"title": "Everything", "kicker": "Main chat"}
-    assert out["byId"]["title"] == "Everything"
+    assert out["flagged"] == {"title": "ALICE", "kicker": "Main chat"}
+    assert out["byId"]["title"] == "ALICE"
     assert out["session"] == {"title": "Komut testi", "kicker": "Session"}
     assert out["renamed"]["title"] == "My name"
     assert out["task"] == {"title": "Fix the build", "kicker": "Task chat"}
-    assert out["channel"] == {"title": "Garden", "kicker": "Channel"}
+    assert out["channel"] == {"title": "Garden", "kicker": "Scene"}
     assert out["unknown"]["title"] == out["blank"]["title"] == "This chat"
 
 

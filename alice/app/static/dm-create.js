@@ -74,7 +74,7 @@ function dmcHero() {
   go.setAttribute("aria-label", _("Make it"));
   go.title = _("Make it");
   go.appendChild(dmcSvg("arrow-up"));
-  const grow = () => { inp.style.height = ""; if (inp.scrollHeight > inp.clientHeight) inp.style.height = Math.min(inp.scrollHeight, 132) + "px"; };
+  const grow = DMC.grow = () => { inp.style.height = ""; if (inp.scrollHeight > inp.clientHeight) inp.style.height = Math.min(inp.scrollHeight, 132) + "px"; };
   inp.addEventListener("input", () => { DMC.draft = inp.value; grow(); dmcSync(); });
   inp.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); dmcGo(); }
@@ -92,7 +92,7 @@ function dmcHero() {
     if (DMC.kind) inp.focus({ preventScroll: true });
   });
   hero.append(title, box, kinds);
-  setTimeout(() => { grow(); dmcKind(DMC.kind, true); dmcSync(); }, 0);
+  setTimeout(() => { dmcKind(DMC.kind, true); dmcSync(); }, 0);
   atEnter(hero);
   return hero;
 }
@@ -116,6 +116,7 @@ function dmcKind(kind, quiet) {
     pill.children[0].replaceChildren(dmcSvg(k.icon));
     pill.children[1].textContent = k.label();
   } else delete box.dataset.tint;
+  DMC.grow();
   if (!quiet) dmcSync();
 }
 async function dmcGo() {

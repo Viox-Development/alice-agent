@@ -203,7 +203,7 @@ function prLine(f, ago, size) {
     t.dataset.ts = f.ts;
     line.append(document.createTextNode(" · "), t);
   }
-  line.append(document.createTextNode(" · " + size(f.size || 0)));
+  line.append(el("span", "pr-size", " · " + size(f.size || 0)));
   return line;
 }
 // how the user last looked at the files; the desktop and the phone page keep it each in its own browser

@@ -43,7 +43,7 @@ def _save(name: str, rows: list[dict[str, Any]]) -> None:
 
 # ----------------------------------------------------------------------- Create: files ALICE made
 def record_created(files: list[dict[str, Any]], sid: str = "") -> None:
-    """send_file showed these files to the user: they go to the top of Create (a file sent again moves up)."""
+    """send_file showed these files to the user: they go to the top of Prism (a file sent again moves up)."""
     if not files:
         return
     now = time.time()
@@ -303,12 +303,12 @@ TOOLS_OF_DAY: list[dict[str, str]] = [
     {"key": "task", "icon": "tasks",
      "line": "Hand ALICE a long job and let her finish it in the background",
      "title": "Give ALICE your first task",
-     "body": "Write a job that takes several steps on Create. ALICE starts it in Tasks and tells you when it is ready.",
+     "body": "Write a job that takes several steps in Prism. ALICE starts it in Focus and tells you when it is ready.",
      "go": "create"},
     {"key": "create", "icon": "create",
      "line": "Have ALICE make documents and files for you",
      "title": "Get a ready-to-use file",
-     "body": "Ask for a note, a table or a document: ALICE makes the file and keeps it on Create for you.",
+     "body": "Ask for a note, a table or a document: ALICE makes the file and keeps it in Prism for you.",
      "send": "Make me a one-page Markdown study plan for this week and send me the file"},
     {"key": "schedule", "icon": "clock",
      "line": "Let the jobs that repeat run on their own",
@@ -317,8 +317,8 @@ TOOLS_OF_DAY: list[dict[str, str]] = [
      "send": "Every weekday at 08:00, prepare my morning summary"},
     {"key": "channel", "icon": "channel",
      "line": "Keep each topic in its own room",
-     "title": "Open a channel for a topic",
-     "body": "A channel is a chat for one topic with its own purpose; your main chat stays as it is.",
+     "title": "Open a scene for a topic",
+     "body": "A scene is a chat for one topic with its own purpose; your main chat stays as it is.",
      "go": "channels"},
     {"key": "research", "icon": "globe",
      "line": "Have ALICE research the web and sum it up",
@@ -442,7 +442,7 @@ def set_main(sid: str) -> None:
 
 
 def pick_main(sessions: list[str], meta: dict[str, dict[str, Any]]) -> str:
-    """The first time: the newest chat that is neither a channel nor a task (the one the user was writing in)."""
+    """The first time: the newest chat that is neither a scene nor a task (the one the user was writing in)."""
     for sid in sessions:
         m = meta.get(sid) or {}
         if not m.get("channel") and not m.get("task"):

@@ -18,7 +18,7 @@ class RunPlan(Tool):
         "- Use for: 'download the latest invoice from Gmail, save it to the desktop and send it to Ahmet on "
         "WhatsApp'.\n"
         "- Don't use for: jobs one tool can finish (call that tool directly); screen work in a single app "
-        "(reflex); long work the user follows in Tasks (session). Only one run_plan runs at a time."
+        "(reflex); long work the user follows in Focus (session). Only one run_plan runs at a time."
     )
     parameters = obj({"goal": {"type": "string", "description": "The user's request in full, with names of people, "
                                                                 "files and apps; written so that someone who hasn't "

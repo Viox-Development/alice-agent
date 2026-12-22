@@ -8,7 +8,7 @@
 .pr-ask textarea { flex: 1; min-width: 0; height: 40px; max-height: 200px; padding: 8px 6px 8px 10px; border: 0; outline: 0; resize: none; background: none; color: var(--at-text); font: 400 16px/24px var(--at-font); }
 .pr-ask textarea::placeholder { color: var(--at-text-3); }
 .pr-ask .lu-ib, .pr-ask .lu-go { width: 40px; height: 40px; flex: none; border-radius: var(--at-r-md); }
-.pr-pill { display: flex; align-items: center; gap: 6px; flex: none; height: 30px; margin: 5px 0 5px 3px; padding: 0 3px 0 9px; border-radius: var(--at-r-sm); font-size: var(--at-fs-small); font-weight: 500;
+.pr-pill { display: flex; align-self: flex-start; align-items: center; gap: 6px; flex: none; height: 30px; margin: 5px 0 5px 3px; padding: 0 3px 0 9px; border-radius: var(--at-r-sm); font-size: var(--at-fs-small); font-weight: 500;
   color: color-mix(in srgb, var(--k) 72%, var(--at-text)); background: color-mix(in srgb, var(--k) 16%, transparent); animation: at-pop var(--at-base) var(--at-spring) both; }
 .pr-pill[hidden] { display: none; }
 .pr-pill svg { width: 15px; height: 15px; }
@@ -19,7 +19,7 @@
 .pr-kinds { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); width: 100%; margin-top: 22px; }
 .pr-kind { display: grid; justify-items: center; gap: 2px; padding: 6px 2px 8px; border-radius: var(--at-r-lg); text-align: center; color: var(--at-text); }
 .pr-art { display: block; width: 118px; height: 102px; }
-.pr-art svg { display: block; width: 100%; height: 100%; overflow: visible; fill: var(--k); }
+.pr-kind .pr-art svg { display: block; width: 100%; height: 100%; overflow: visible; fill: var(--k); stroke: none; }
 .pr-pane, .pr-floor { transition: transform var(--at-base) var(--at-ease), opacity var(--at-base) ease; }
 .pr-kind-t { font-size: var(--at-fs-body); font-weight: 500; white-space: nowrap; }
 .pr-kind:is(:hover, :focus-visible, [aria-pressed="true"]) .pr-pane { transform: translateY(-4px); }
@@ -46,9 +46,9 @@
 .pr-sheet :is(td, th):last-child:not(:first-child) { padding-inline-end: 0; text-align: end; }
 .pr-sheet tr:first-child > * { color: var(--at-text); }
 .pr-sheet.is-plain { white-space: pre-wrap; }
-/* a web page stands there itself, a third of its size */
+/* a web page stands there itself, a fifth of its size: wide enough to look as it does in a window */
 .pr-sheet.is-page { position: relative; padding: 0; background: #fff; }
-.pr-sheet.is-page iframe { position: absolute; top: 0; left: 0; width: 300%; height: 300%; border: 0; transform: scale(.3334); transform-origin: 0 0; }
+.pr-sheet.is-page iframe { position: absolute; top: 0; left: 0; width: 500%; height: 500%; border: 0; transform: scale(.2); transform-origin: 0 0; }
 .pr-look.is-in > * { animation: at-fade var(--at-base) ease both; }
 
 @media (prefers-reduced-motion: reduce) {

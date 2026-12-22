@@ -83,14 +83,12 @@ def test_phone_chat_gives_back_the_tab_bar_room_while_typing():
     page = (STATIC / "m.html").read_text(encoding="utf-8")
     js = (STATIC / "dm.js").read_text(encoding="utf-8")
     css = (STATIC / "dm.css").read_text(encoding="utf-8")
-    # the chat panel reserves the bar's room, and the room is set inline on the tabs column
-    assert re.search(r'id="v-chat"', page) and "pb-(--messages-phone-bar-room)" in page
-    assert re.search(r'style="--messages-phone-bar-room:[^"]*"\s*>|--messages-phone-bar-room: calc\(', page)
-    # typing in the composer marks the page, and the bar is hidden then
-    assert 'classList.add("kb")' in js and "body.dm.kb #dmTabs" in css
-    # so the room goes too (!important beats the inline value)
-    assert re.search(r'body\.dm\.kb \[data-part="tabs-column"\]\s*\{\s*--messages-phone-bar-room:\s*0px\s*!important',
-                     css)
+    # the bar stands under the page in the same column, not over it: it takes its room with it when it goes
+    assert re.search(r'</main>\s*<nav id="dmTabs" class="dm-tabs"', page)
+    assert re.search(r"^\.dm-card \{[^}]*flex-direction: column", css, re.M)
+    assert not re.search(r"^\.dm-tabs \{[^}]*position: (fixed|absolute)", css, re.M)
+    # typing in the composer marks the page, and the bar is gone then
+    assert 'classList.add("kb")' in js and re.search(r"body\.dm\.kb \.dm-tabs \{ display: none; \}", css)
 
 
 @pytest.mark.skipif(__import__("shutil").which("node") is None, reason="node yok")
@@ -142,11 +140,11 @@ def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
 
     js = (STATIC / "dm.js").read_text(encoding="utf-8")
     page = (STATIC / "m.html").read_text(encoding="utf-8")
-    assert 'id="chArchived"' in page and 'id="chFilter"' in page
+    assert 'id="chArchived"' in page
     arch = re.search(r'\$\("#chArchived"\)\.addEventListener\("click", \(\) => \{([^}]*)\}', js)
     assert arch and "dmArchived()" in arch.group(1) and 'show("pc")' not in arch.group(1)
-    # the filter button had nothing to filter and also opened the computer screen: it is hidden now
-    assert '$("#chFilter").hidden = true' in js and '$("#chFilter").addEventListener' not in js
+    # the filter button had nothing to filter and also opened the computer screen: it is gone
+    assert "chFilter" not in js and "chFilter" not in page
     # the page reads the archived tasks and keeps only the done ones, newest first
     fn = js[js.index("function dmArchived()"):js.index("function dmActivity()")]
     assert 'api("/api/work?archived=1")' in fn and 't.state === "done"' in fn and "b.archived" in fn

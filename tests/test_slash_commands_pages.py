@@ -5,8 +5,8 @@
 * Phone (/m): every slash command went to the computer, which only knows the ones that become a message (/init,
   /kurul, /review, /btw, the user's own), so /clear, /mode, /model, /think, /help... answered "unknown command".
   The phone now runs them itself, and the ones only the computer's window can do say so.
-* Everything (desktop and phone): /new opened a new chat but kept the old one as main on the computer, so the next
-  status update brought the old conversation back as Everything.
+* The main chat (desktop and phone): /new opened a new chat but kept the old one as main on the computer, so the next
+  status update brought the old conversation back as the main chat.
 * /clear (hayat, Dec 16): it opened a new empty chat and the one it was typed in kept everything. It now empties that
   chat in place on every screen (the server side is tests/test_clear_in_place.py).
 * Quick bar: the window's own commands say where they work instead of "unknown command".
@@ -225,7 +225,7 @@ def test_the_phone_new_chat_reports_whether_it_opened():
     assert "return true;" in body and "return false;" in body
 
 
-# ------------------------------------------------------------------------------------------------ Everything (phone)
+# ------------------------------------------------------------------------------------------------ the main chat (phone)
 @needs_node
 def test_a_new_chat_on_the_phone_everything_becomes_the_main_one_on_the_computer(tmp_path):
     src = _src("dm.js")
@@ -270,7 +270,7 @@ def test_new_on_the_desktop_everything_makes_the_new_chat_the_main_one(tmp_path)
 
 @needs_node
 def test_clear_on_the_desktop_everything_empties_everything_itself(tmp_path):
-    # Everything stays the main chat: no new chat, no change of main; the page's own /clear empties it in place.
+    # ALICE stays the main chat: no new chat, no change of main; the page's own /clear empties it in place.
     calls = _desk(tmp_path, "/clear")
     assert calls == [["page", "/clear"], ["done", True]]
 

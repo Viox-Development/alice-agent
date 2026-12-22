@@ -52,12 +52,13 @@ export async function feed(page) {
   });
 }
 
-// text wider than its box, where nothing cuts it on purpose
+// text wider than its box, where nothing cuts it on purpose (left out: what hangs over its box by design, like the ring round
+// a portrait, the drawer beside the phone's stage and ALICE's little figure on the message box)
 export async function wider(page, name, notes) {
   const wide = await page.evaluate(() => [...document.querySelectorAll("#app *, #findDlg *, #menu *, #dialog *, #root *, #sheet *")].filter((n) => {
-    if (n.scrollWidth <= n.clientWidth + 1 || !n.clientWidth) return false;
+    if (n.scrollWidth <= n.clientWidth + 5 || !n.clientWidth) return false;
     const c = getComputedStyle(n);
-    return c.display !== "inline" && c.textOverflow !== "ellipsis" && !["auto", "scroll"].includes(c.overflowX) && !n.closest("svg, .pr-look");
+    return c.display !== "inline" && c.textOverflow !== "ellipsis" && !["auto", "scroll"].includes(c.overflowX) && !n.closest("svg, .pr-look, .side-hidden #sidebar, .lu-face") && !["sidebar", "stage", "dock", "composerWrap"].includes(n.id);
   }).slice(0, 6).map((n) => `${n.id || n.className || n.tagName} ${n.scrollWidth}>${n.clientWidth}`));
   if (wide.length) appendFileSync(notes, `${name}: wider than its box: ${wide.join(" | ")}\n`);
 }

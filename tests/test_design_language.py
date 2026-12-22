@@ -184,11 +184,27 @@ def test_with_less_motion_nothing_plays_and_done_runs_at_once(tmp_path):
     assert out["leaving"] is False and out["doneEarly"] == 1
 
 
-def test_create_keeps_its_look_through_the_shared_tints():
-    create = (STATIC / "dm-create.css").read_text(encoding="utf-8")
+def test_prism_colours_each_kind_through_the_shared_tints():
+    prism = (STATIC / "prism.js").read_text(encoding="utf-8")
     for kind, tint in (("doc", "blue"), ("site", "orange"), ("sheet", "aqua"), ("deck", "yellow"), ("data", "violet"),
                        ("design", "pink")):
-        assert f".dmc-hero[data-kind={kind}] {{ --k: var(--at-tint-{tint}); }}" in create, kind
+        assert re.search(rf'^  {kind}: \{{ label:.* tint: "{tint}", icon: ', prism, re.M), kind
+    assert "fill: var(--k); stroke: none;" in (STATIC / "prism.css").read_text(encoding="utf-8")
+
+
+# The first interface was drawn after another app's page and carried its markup and names. The pages are ALICE's own now.
+OLD_NAMES = re.compile(r"data-cds|\bcds-|--cds|cds[A-Z]\w*\(|df-link|data-reply-sheet|data-testid=.messages-|messages-phone-|\bduet\b", re.I)
+
+
+def test_no_page_script_or_style_carries_the_old_names_back():
+    root = STATIC.parents[2]
+    files = [f for f in STATIC.rglob("*") if f.suffix in {".html", ".js", ".css", ".json"} and ".min." not in f.name]
+    files += [*(root / "alice").rglob("*.py"), *(root / "scripts").glob("*.*"), *(root / "docs").rglob("*.md")]
+    files += [f for f in (root / "android").rglob("*") if f.suffix in {".java", ".xml", ".html"}]
+    assert len(files) > 100
+    found = [f"{f.relative_to(root)}: {m.group(0)}" for f in files if "node_modules" not in f.parts
+             for m in OLD_NAMES.finditer(f.read_text(encoding="utf-8", errors="replace"))]
+    assert not found, found[:10]
 
 
 _FAKE_PARTS = r"""

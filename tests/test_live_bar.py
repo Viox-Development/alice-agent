@@ -396,7 +396,8 @@ JS = (STATIC / "live.js").read_text(encoding="utf-8")
 
 
 def test_page_is_drawn_with_the_design_language():
-    assert HTML.index('href="/static/alice-ui.css"') < HTML.index('href="/static/atelier.css"') < HTML.index('href="/static/live.css"')
+    assert HTML.index('href="/static/atelier.css"') < HTML.index('href="/static/live.css"')
+    assert "@layer base {" in CSS  # its own resets, in a layer: every rule after them wins
     assert "mode.js" in HTML  # light and dark follow the app's setting
     # no colour of its own: every colour is a token, a tint or a mix of them
     rules = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)

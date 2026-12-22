@@ -10,8 +10,7 @@ import pytest
 
 from alice.app.server import STATIC
 
-SKIP = {"alice-ui.css"}  # the shell's utility classes: nothing in it is fixed to the window above the page
-SHEETS = sorted(f.name for f in STATIC.glob("*.css") if f.name not in SKIP)
+SHEETS = sorted(f.name for f in STATIC.glob("*.css"))
 
 
 def _rules(name: str) -> list[tuple[str, str]]:
@@ -54,7 +53,7 @@ def test_scripts_take_their_layers_from_it_too():
 
 
 def test_the_order():
-    names = ["frame", "bar", "pop", "banner", "window", "setup", "viewer", "dialog", "menu", "palette", "drop", "toast", "stop"]
+    names = ["frame", "pop", "banner", "window", "setup", "viewer", "dialog", "menu", "palette", "drop", "toast", "stop"]
     order = _order()
     assert sorted(order, key=order.get) == names and len(set(order.values())) == len(names)
 
@@ -62,7 +61,7 @@ def test_the_order():
 def test_each_surface_is_on_its_layer():
     desktop = [("app.css", ".pv-host"), ("kasa.css", ".kasa-pop"), ("settings.css", "#setLayer"), ("app.css", ".wizard"),
                ("app.css", "#overlay"), ("app.css", "#menu"), ("app.css", "#palette"), ("app.css", "#dropzone"), ("app.css", "#toast")]
-    phone = [("m.css", "#tabs"), ("m.css", "#offline"), ("m.css", ".call"), ("m.css", "#viewer"), ("m.css", ".sheet"), ("m.css", ".toast")]
+    phone = [("m.css", "#offline"), ("m.css", ".call"), ("m.css", "#viewer"), ("m.css", ".sheet"), ("m.css", ".toast")]
     for page in (desktop, phone):
         z = [_layer(*x) for x in page]
         assert z == sorted(z) and len(set(z)) == len(z), dict(zip(page, z, strict=True))
