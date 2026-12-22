@@ -560,6 +560,10 @@ const LIVE_SCENES = {
   // #1588: only the text selected in it, or a part of the screen
   selection: [["attach", "selection"]],
   area: [["attach", "area"]],
+  // #1726: files dropped on the bar, one still going up; one alone; and files held over it
+  files: [["files", 5]],
+  file: [["files", 1]],
+  drop: [["drop"]],
   // #1559: what Live sends and keeps, as the first start shows it
   privacy: [["privacy"]],
   privacyone: [["privacy", "one"]],
@@ -601,9 +605,11 @@ async function liveShots() {
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, gone: false, note: "", micNote: null, one: true, oneKey: true, hears: { state: "", said: "" }, confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null, partial: "",
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, gone: false, note: "", micNote: null, one: true, oneKey: true, hears: { state: "", said: "" }, confirmEach: false, privacyOpen: false, privacy: null, attached: null, files: [], dropping: false, commands: null, partial: "",
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
+          document.getElementById("shell").dataset.drop = "false";
+          document.getElementById("files").replaceChildren();
           document.documentElement.style.removeProperty("--lv-level");
           for (const [k, a, b] of steps) {
             if (k === "menu") document.getElementById("mode").click();
@@ -633,6 +639,18 @@ async function liveShots() {
               : { title: "Invoice 2026-118.pdf - Adobe Acrobat", app: "Acrobat.exe",
                 image: c.toDataURL("image/png").split(",")[1], text: "x".repeat(1840) };
             }
+            else if (k === "files") {
+              const c = document.createElement("canvas");
+              c.width = c.height = 80;
+              const g = c.getContext("2d");
+              g.fillStyle = "#7fb4e6"; g.fillRect(0, 0, 80, 80); g.fillStyle = "#3f7d4a"; g.fillRect(0, 50, 80, 30);
+              L.files = [{ name: "Kira sözleşmesi 2026.pdf", size: 2418000 }, { name: "Bütçe.xlsx", size: 48200 },
+                { name: "tatil.jpg", size: 3120000, image: c.toDataURL("image/png").split(",")[1] },
+                { name: "Toplantı kaydı, uzun adı olan bir ses dosyası.m4a", size: 41000000, sent: 17000000, up: {} },
+                { name: "proje.zip", size: 128000000 }].slice(0, a);
+              document.getElementById("files").replaceChildren(...L.files.map((f) => attachChip(f, () => {})));
+            }
+            else if (k === "drop") { L.dropping = true; document.getElementById("shell").dataset.drop = "true"; }
             else if (k === "privacy") {
               L.privacy = { models: ["chatgpt:gpt-6.3-astra"], vision: "", speech: ["Groq", "local"], seen: false,
                 permissions: [{ name: "uia", label: "UI Automation", status: "ok", detail: "available", fix: "" },

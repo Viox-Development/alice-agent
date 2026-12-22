@@ -1520,6 +1520,58 @@ def test_what_is_attached_goes_with_the_next_words_said(app, monkeypatch, early)
     v.end(tid)
 
 
+def _kept(name: str, data: bytes) -> dict:
+    from alice.app import attachments
+
+    return {"id": attachments.upload({"name": name, "size": len(data), "data": base64.b64encode(data).decode()})["id"], "name": name}
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["she answers", "she hands it over"])
+def test_a_file_in_the_bar_goes_with_the_next_words_said(app, monkeypatch, over):
+    """#1726: the live model is shown what is in it; the chat keeps it, for the model it is handed over to and for later."""
+    from alice import guard
+
+    st, provider = app
+    n, chat, tainted = [], st.live_chat(), []
+    ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and w.of("clientContent") and not n and (
+        n.append(1), w.say(heard("bunu özetle"), *([calls("hand_over", request="x")] if over else [written("Kira sözleşmesi."), done()]))))
+    provider.script = lambda *a, **k: (tainted.append(guard.tainted(chat.ctx)), "Kira 900 lira.")[1]
+    v, tid = ear_of(st, monkeypatch)
+    ear, seen = v.ear, []
+    monkeypatch.setattr(chat.ui, "publish", lambda ev, real=chat.ui.publish: (seen.append(ev), real(ev))[1])
+    text = "Kira 900 lira. " * 3000
+    got = st.live_voice_action("files", {"id": tid, "files": [_kept("sözleşme.txt", text.encode())], "images": ["UE5H"]})
+    assert got["ok"]
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), not chat.busy and chat.agent.messages[-1].get("role") == "assistant")[2], 10)
+    row, = [m for m in ws.of("clientContent") if "attached files" in json.dumps(m)]
+    note, picture = row["turns"][0]["parts"]
+    assert "sözleşme.txt" in note["text"] and "Kira 900 lira." in note["text"] and len(note["text"]) < v.FILES_ROOM + 2000
+    assert "hand_over" in note["text"] and picture["inlineData"] == {"mimeType": "image/png", "data": "UE5H"}
+    said = next(m for m in chat.agent.messages if m.get("role") == "user" and "bunu özetle" in json.dumps(m, ensure_ascii=False))
+    assert json.dumps(said, ensure_ascii=False).count("Kira 900 lira.") > 2000 and "sözleşme.txt" in said["_display"]
+    assert chat.agent.messages[-1]["content"] == ("Kira 900 lira." if over else "Kira sözleşmesi.")
+    assert tainted == (["attached file"] if over else [])
+    until(lambda: ear.files is None and any(e.get("type") == "live_files" for e in seen))  # once, and the bar lets go of it
+    v.end(tid)
+
+
+def test_files_taken_out_of_the_bar_or_sent_typed_are_not_given_again(app, monkeypatch):
+    st, _ = app
+    connect_bar(monkeypatch, lambda m, w: None)
+    v, tid = ear_of(st, monkeypatch)
+    f = _kept("a.txt", b"bir")
+    assert st.live_voice_action("files", {"id": tid, "files": [f]})["ok"] and v.ear.files["files"][0]["name"] == "a.txt"
+    assert st.live_voice_action("files", {"id": tid, "files": []})["ok"] and v.ear.files is None
+    assert st.live_voice_action("files", {"id": tid, "files": [f]})["ok"]
+    from alice.app.attachments import clean_files
+
+    chat = st.live_chat()
+    assert st.send("oku", sid=chat.sid, files=clean_files([f])[0])[0] and v.ear.files is None
+    idle(chat)
+    assert "no longer here" in st.live_voice_action("files", {"id": tid, "files": [{"id": "0" * 16, "name": "x"}]})["error"]
+    v.end(tid)
+
+
 def test_dur_stops_the_job_and_the_microphone_stays(app, monkeypatch):
     st, _ = app
     n = []

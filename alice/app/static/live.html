@@ -13,6 +13,7 @@
 <script src="/static/marked.min.js"></script>
 <script src="/static/purify.min.js"></script>
 <script src="/static/window-api.js" defer></script>
+<script src="/static/attach.js" defer></script>
 <script src="/static/live.js" defer></script>
 </head>
 <body>
@@ -42,6 +43,8 @@
         <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
+    <!-- the files that go with it, dropped on the bar, pasted or picked (#1726, attach.js) -->
+    <div id="files" class="lv-files" hidden></div>
     <!-- what Live sends where and keeps, and the OS permissions it needs (#1559) -->
     <div id="privacy" class="lv-priv" hidden>
       <div id="privList" class="lv-priv-list"></div>
@@ -89,6 +92,7 @@
   <div id="menu" class="lv-menu" role="menu" aria-label="How ALICE works" data-i18n-attr="aria-label" hidden></div>
   </div>
 
+  <input id="pick" type="file" multiple hidden>
   <div id="bar" class="lv-bar pywebview-drag-region">
     <span id="orb" class="lv-orb pywebview-drag-region" aria-hidden="true"><img src="/static/alice.png" alt=""></span>
     <div class="lv-mid pywebview-drag-region">
