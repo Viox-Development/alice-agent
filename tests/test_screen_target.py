@@ -524,3 +524,69 @@ def test_reflex_works_on_the_users_window_when_the_browser_is_alices_own(monkeyp
     ctx = NS(state={"builtin_browser": lambda: None}, config=NS(agent={}, data={}), decider=Never(), router=NS(), emit=lambda s: None)
     out = Reflex().run(ctx, "ekrandaki videoya tıkla", "browser")
     assert made == [None] and "which one" in out.text
+
+
+# ------------------------------------------------------------------------------- a video in the window (#1686)
+class Playing(Obs):
+    """A page with a video that plays by itself (the left half) and a button. `answer`: what a click does to the picture."""
+
+    VIDEO = (0.05, 0.1, 0.45, 0.5)
+
+    def __init__(self, at, answer=""):
+        super().__init__(Screen("Film", "desktop", [Item("i1", "ax", "Button", "Kaydet", at, ref=1)]), works=0)
+        self.answer, self.n = answer, 0
+
+    def picture(self):
+        from PIL import Image
+
+        img = Image.new("RGB", (640, 360), "white")
+        w, h = img.size
+        clicked = bool(self.acts)
+        if not (clicked and self.answer == "stops"):
+            self.n += 1
+        left, top, right, bottom = self.VIDEO
+        x = left + (right - left - 0.1) * (self.n % 5) / 4
+        img.paste("black", (int(x * w), int(top * h), int((x + 0.1) * w), int(bottom * h)))
+        if clicked and self.answer == "saved":
+            img.paste("green", (int(0.7 * w), int(0.8 * h), int(0.9 * w), int(0.9 * h)))
+        return img
+
+    def screen(self, goal=""):
+        scr = super().screen(goal)
+        scr.image = self.picture()
+        return scr
+
+
+BESIDE, ON_IT = (0.7, 0.2, 0.9, 0.3), (0.1, 0.2, 0.2, 0.3)
+
+
+@pytest.mark.parametrize("at, answer, status, acts", [
+    (BESIDE, "saved", "done", ["click"]),
+    (BESIDE, "", "needs_help", ["click", "mouse click"]),  # it was "done", as the video had gone on
+    (ON_IT, "stops", "done", ["click"]),
+    (ON_IT, "", "clicked", ["click"]),  # nobody can tell, and a second click would undo the first
+])
+def test_a_video_that_plays_is_no_answer_to_a_click(at, answer, status, acts):
+    obs = Playing(at, answer)
+    res = ScreenAgent(obs, Never(), translate=no_translation, settle=0).run("Kaydet'e tıkla")
+    assert res.status == status and [a for a, _label in obs.acts] == acts
+    if status == "clicked":
+        assert "moves by itself" in res.reason
+
+
+def test_what_moves_by_itself_is_left_out_of_the_comparison():
+    from PIL import Image
+
+    from alice.reflex.perceive import image_changed, moving_places, touches
+
+    def frame(*boxes):
+        img = Image.new("RGB", (320, 180), "white")
+        for box in boxes:
+            img.paste("black", box)
+        return img
+
+    moving = moving_places(frame((20, 20, 60, 60)), frame((30, 20, 70, 60)))
+    assert moving and moving_places(frame(), frame()) == [] and moving_places(None, frame()) == []
+    assert not image_changed(frame((20, 20, 60, 60)), frame((40, 20, 80, 60)), apart_from=moving)
+    assert image_changed(frame((20, 20, 60, 60)), frame((40, 20, 80, 60), (250, 140, 300, 160)), apart_from=moving)
+    assert touches((0.1, 0.1, 0.2, 0.2), moving) and not touches((0.8, 0.8, 0.9, 0.9), moving) and not touches(None, moving)

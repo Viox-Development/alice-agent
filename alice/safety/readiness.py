@@ -126,14 +126,25 @@ def _win_is_admin() -> bool:
         return False
 
 
+def _behind_the_bar() -> int:
+    """The handle of the window the user means while ALICE Live's bar has the focus, as it does when they have just spoken
+    or typed there; 0 when the bar is not in front."""
+    from alice.reflex import instant, observers
+
+    if not observers._bar_in_front():
+        return 0
+    window = instant.front_window()
+    return int(getattr(window, "handle", 0) or 0)
+
+
 def _win_foreground_elevated() -> tuple[str, bool | None]:
-    """(title, elevated) of the window in front. elevated None: could not tell. A process ALICE may not even query
-    (access denied) runs at a higher integrity level, i.e. as administrator."""
+    """(title, elevated) of the window in front, or of the one behind ALICE's own bar. elevated None: could not tell. A
+    process ALICE may not even query (access denied) runs at a higher integrity level, i.e. as administrator."""
     import ctypes
     import ctypes.wintypes as wintypes
 
     u32, k32, adv = ctypes.windll.user32, ctypes.windll.kernel32, ctypes.windll.advapi32  # type: ignore[attr-defined]
-    hwnd = u32.GetForegroundWindow()
+    hwnd = _behind_the_bar() or u32.GetForegroundWindow()
     if not hwnd:
         return "", None
     buf = ctypes.create_unicode_buffer(256)

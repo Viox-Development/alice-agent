@@ -1969,7 +1969,7 @@ def test_the_request_after_dur_is_done_though_she_answered_the_dur():
     s.leave()
     s.hear(LOUD)  # the end of that same "dur": she stops before the word is quite over
     ws.say(says("Tamam."))
-    time.sleep(s.TAIL)
+    time.sleep(s.END_OF_DUR + 0.1)
     assert not took  # no request: nothing to answer
     s.hear(LOUD)
     ws.say(calls("hands", cid="next", steps=[]), heard("limon çiz"))  # the call may come before its words
