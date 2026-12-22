@@ -30,7 +30,7 @@ PATCH = 36  # px each way round the point
 LEAST = 11  # px each way in a picture that was made smaller
 PIXEL = 30  # 0-255: a pixel is another one; below it lies what JPEG does to a picture
 CARET = 3  # columns that changed: no more than a blinking caret
-FRAME, ACROSS, REST = 6, 0.4, 0.015  # rows or columns that changed over so much of their length are a frame: at most so many, and so little beside them
+THICK, ACROSS, REST = 3, 0.4, 0.015  # a frame: thin lines over so much of the patch, and so little that changed beside them
 FRESH = 0.12  # s: one picture of all places serves for so long
 # Measured with drawn buttons, links, icons and lists, text of 11 to 18 px, in pictures of 0.42 to 1 of the screen's size, as JPEG:
 ALIKE = 0.9  # the same thing has 0.94 to 1, another word on a button of the same size 0.45 to 0.88
@@ -162,13 +162,19 @@ def _columns(diff: Any) -> int:
     return sum(sum(v > PIXEL for v in raw[x::w]) > 2 for x in range(w))
 
 
+def _thin(lines: list[int]) -> bool:
+    """At most two lines, each no thicker than THICK? A word is thicker."""
+    groups = [i for i in lines if i - 1 not in lines]
+    return len(groups) <= 2 and all(g + THICK not in lines for g in groups)
+
+
 def _framed(diff: Any) -> bool:
     """Has only a frame changed: the ring round the field that has, or had, the keyboard?"""
     w, h = diff.size
     raw = [v > PIXEL for v in diff.tobytes()]
-    rows = {y for y in range(h) if sum(raw[y * w:(y + 1) * w]) > ACROSS * w}
-    cols = {x for x in range(w) if sum(raw[x::w]) > ACROSS * h}
-    if not rows and not cols or len(rows) > FRAME or len(cols) > FRAME:
+    rows = [y for y in range(h) if sum(raw[y * w:(y + 1) * w]) > ACROSS * w]
+    cols = [x for x in range(w) if sum(raw[x::w]) > ACROSS * h]
+    if not rows and not cols or not _thin(rows) or not _thin(cols):
         return False
     return sum(raw[y * w + x] for y in range(h) if y not in rows for x in range(w) if x not in cols) <= REST * w * h
 

@@ -201,6 +201,23 @@ keys, text, a beat with exact times, `follow` for something that moves and `watc
 Each step passes the mode, "ask before each step", the safety gate, the excluded apps, Stop, double Esc and the takeover.
 `scripts/hands_check.py` tries all of it on a real desktop (the "Hands on Windows" workflow runs it).
 
+What keeps those hands steady, in any app:
+
+- **Held meanwhile** (`alice/tools/held.py`): a step can `hold` keys or a mouse button, and steps after each other that name the
+  same don't let go in between. Stop, double Esc, an error, the user's hand and the end of the call lift everything.
+- **Waiting for a thing** (`until.py`): `wait` with `until` goes on when a window or a thing is there or gone, when something
+  changed, or when the screen rests. If it never is so, the steps after it are not sent.
+- **An old picture** (`stale.py`): right before a click or a drag the small part of the screen round the point is compared with
+  the picture the model answered from. Another window or another thing there ends the call, and the model looks again. A video, a
+  caret, a button that lit up, and what ALICE did there herself don't count. The same place is refused only once.
+- **Text** (`typed.py`): a button or another field than the one just clicked gets no text, and afterwards the field is read back
+  where Windows allows it. A password field is never read, and a call that types into one is logged without its arguments.
+- **Why it failed** (`why.py`): `logs/tools.log` has one word for it in `why`: `wrong_target`, `wrong_window`, `screen_changed`,
+  `too_early`, `wrong_field`, `not_typed`, `not_confirmed`, `unclear`, `user_stepped_in`, `user_said_else`, `stopped`,
+  `needs_a_yes`, `not_allowed`, `own_window`, `emergency_corner`, `bad_call` or `error`.
+
+`scripts/steady_check.py` tries these on a real desktop and measures what the checks cost.
+
 Drawings: `sketch` (`alice/tools/sketch.py`) takes a whole picture as one SVG, with the places of the pen, the bucket and the
 colours the model sees, and puts it into whatever is open: a paint program, a whiteboard, a page with a canvas. It keeps the
 proportions on any screen, leaves out what lies behind something else (`penplan.py`), writes text in single lines
