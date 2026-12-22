@@ -12,8 +12,8 @@
 
   /* ---------------------------------------------------------------- what the download button does here */
   const files = $$("#dosyalar a"), ua = navigator.userAgent;
-  const [file, says] = /Android/.test(ua) ? [3, "Basınca ALICE.apk iner, 4,8 MB. Önce bilgisayarına kur."] : /Windows/.test(ua) ? [0, "Basınca Windows kurulum dosyası iner, 162 MB."]
-    : /Linux|X11/.test(ua) ? [1, "Basınca Linux dosyası iner, 1,1 MB."] : [-1, ""];
+  const [file, says] = /Android/.test(ua) ? [3, "Basınca ALICE.apk iner, 4,8\u00a0MB. Önce bilgisayarına kur."] : /Windows/.test(ua) ? [0, "Basınca Windows kurulum dosyası iner, 162\u00a0MB."]
+    : /Linux|X11/.test(ua) ? [1, "Basınca Linux dosyası iner, 1,1\u00a0MB."] : [-1, ""];
   if (file >= 0) { $$("[data-get]").forEach((a) => { a.href = files[file].href; }); $("[data-says]").textContent = says; }
   const get = $(".get .btn").getAttribute("href");
 
@@ -107,7 +107,7 @@
     s.classList.add("on");
     for (const n of parts) {
       if (n.matches("svg")) await draw(geo(n), { token }); else if (n.matches("[data-w]")) await letters(n, token);
-      if (n.dataset.click && !token.off) { const b = her.box($$("img", n).find(seen) || n), [x, y] = n.dataset.click.split(" "); await her.go(b.x + b.w * x, b.y + b.h * y, { click: !("wait" in n.dataset) && !token.off }); if ("wait" in n.dataset) await wait(250); }
+      if (n.dataset.click && !token.off) { const b = her.box($$("img", n).filter(seen).at(-1) || n), [x, y] = n.dataset.click.split(" "); await her.go(b.x + b.w * x, b.y + b.h * y, { click: !("wait" in n.dataset) && !token.off }); if ("wait" in n.dataset) await wait(250); }
       if (token.off) break;
     }
     parts.forEach((n) => { if (n.matches("[data-w]")) n.style.opacity = ""; }); finish(s);
@@ -117,9 +117,9 @@
     [...abc, ...cat, ...geo($(".round", s))].forEach((n) => { n.style.visibility = "hidden"; }); $$("[data-w]", s).forEach((n) => { n.style.opacity = 0; });
     her.show(v.w * .5, v.h + 30); s.classList.add("on");
     const names = (async () => { await wait(260); for (const n of cap) { if (token.off) return; n.style.opacity = 1; write(n, n.textContent, { token, pace: .8 }); await wait(130); } })();
-    await draw(abc, { ms: 820, token }); await names; if (!token.off) await draw(cat, { ms: 1250, token });
-    if (!token.off) { const L = until(v.y + v.h - 10); await chase(L, token, 420); }
-    if (!token.off) await draw(geo($(".round", s)), { ms: 330, token }); if (!token.off) await letters($(".get .hand", s), token);
+    await draw(abc, { ms: 760, token }); await names; if (!token.off) await draw(cat, { ms: 1120, token });
+    if (!token.off) { const L = until(v.y + v.h - 10); await chase(L, token, 340); }
+    if (!token.off) await draw(geo($(".round", s)), { ms: 280, token }); if (!token.off) await letters($(".get .hand", s), token);
     $$("[data-w]", s).forEach((n) => { n.style.opacity = ""; }); finish(s);
   }
   // the tail grows to L, her pointer at its tip
@@ -208,6 +208,7 @@
 
   /* ---------------------------------------------------------------- the film plays once when you get to it; the tail is laid again when the page changes its shape */
   const film = $("[data-play]"); if (!calm) new IntersectionObserver((es, io) => es.forEach((e) => { if (e.isIntersecting) { film.play().catch(() => {}); io.disconnect(); } }), { threshold: .6 }).observe(film);
+  new IntersectionObserver(([e]) => { dock.classList.toggle("small", e.intersectionRatio < .45); }, { threshold: [0, .45, .9] }).observe($(".hero"));                  // on the first sheet the bench lies open, further down it is one button
   addEventListener("scroll", () => wake(), { passive: true }); document.addEventListener("visibilitychange", () => wake());
   let size = "", soon = 0; new ResizeObserver(() => { const s = main.offsetWidth + " " + main.offsetHeight; if (s === size) return; size = s; clearTimeout(soon); soon = setTimeout(() => { lay(); if (calm) grow(tail.all); wake(); }, begun ? 120 : 0); }).observe(main);
   (document.fonts?.ready || Promise.resolve()).then(() => { size = main.offsetWidth + " " + main.offsetHeight; lay(); if (calm) { stations.forEach(finish); grow(tail.all); begun = true; } live(); });
