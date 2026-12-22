@@ -210,7 +210,7 @@ then go into the chat's workspace. The server itself never opens them.
 To try it with a throwaway account:
 
 ```bash
-python scripts/cloud_client.py --server https://alice.example.com --home ~/.alice-test/dev1 signup smoke-ab12cd
+python scripts/cloud_client.py --server https://alice.example.com --home ~/.alice-test/dev1 signup smoke-ab12cd --invite CODE   # `alice server invite` on the server
 python scripts/cloud_client.py --server https://alice.example.com --home ~/.alice-test/dev1 chat "hello"
 ```
 

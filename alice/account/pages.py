@@ -96,6 +96,11 @@ def serve(handler: BaseHTTPRequestHandler, api: AccountAPI, address: str) -> boo
     if path == PRIVACY and api.settings.notice:
         _send(handler, 200, _notice(api.settings.notice), "text/html; charset=utf-8", {"Content-Security-Policy": _CSP})
         return True
+    if path == link.LOGO and api.settings.google and api.settings.google.logo:
+        logo = api.settings.google.logo
+        kind = "image/png" if logo.startswith(b"\x89PNG") else "image/svg+xml"
+        _send(handler, 200, logo, kind, {"Content-Security-Policy": _CSP, "Cache-Control": "max-age=86400"})
+        return True
     if path == ASSETLINKS and api.passkeys:
         links = api.passkeys.assetlinks()
         if links is None:

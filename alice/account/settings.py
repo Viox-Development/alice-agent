@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_ACCOUNTS = 50  # accounts a server takes when its config doesn't say (one small machine)
+MAX_LOGO = 64 * 1024
 DEFAULT_SIGNUPS = 20  # new accounts a day, from everywhere together
 
 
@@ -34,6 +35,7 @@ class Mail:
 class Google:
     client_id: str
     client_secret: str = field(repr=False)
+    logo: bytes = field(default=b"", repr=False)  # Google's own picture for its button: an SVG or a PNG
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,7 @@ class Settings:
     notice: str = ""  # a text file shown on the sign-in page: what is kept and who can read it
     mail: Mail | None = None
     google: Google | None = None
+    password_signup: bool = False  # tests only: /v1/signup without the owner's invitation; no config key turns it on
     problems: tuple[str, ...] = ()
 
 
@@ -94,7 +97,15 @@ def _google(t: dict[str, Any]) -> Google:
     client = str(t.get("client_id") or "").strip()
     if not re.fullmatch(r"[0-9A-Za-z._-]+\.apps\.googleusercontent\.com", client):
         raise ValueError("[server.google] needs client_id (…apps.googleusercontent.com)")
-    return Google(client, _secret(t.get("client_secret_file"), "[server.google] client_secret_file"))
+    logo = b""
+    if t.get("logo"):
+        try:
+            logo = Path(str(t["logo"])).read_bytes()[:MAX_LOGO + 1]
+        except OSError as e:
+            raise ValueError(f"[server.google] logo can't be read: {e}") from None
+        if len(logo) > MAX_LOGO or not (logo.startswith(b"\x89PNG\r\n") or b"<svg" in logo[:1000]):
+            raise ValueError(f"[server.google] logo must be an SVG or a PNG of at most {MAX_LOGO // 1024} KB")
+    return Google(client, _secret(t.get("client_secret_file"), "[server.google] client_secret_file"), logo)
 
 
 def load(root: Path) -> Settings:

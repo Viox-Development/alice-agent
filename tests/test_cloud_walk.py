@@ -257,7 +257,7 @@ def test_from_nothing_to_an_answer_with_the_first_pc_off_and_back_to_nothing(wor
         status, location, _ = b.ask("GET", "/account/google?" + world.google.visit(b.call("google")["url"]))
         assert status == 302 and location == f"/account#{b.link}"
         seen = b.call("open")
-        assert seen["next"] == "code" and seen["hint"] == "a•••@example.com"
+        assert seen["next"] == "code" and seen["address"] == "ada@example.com"
         code = world.post.code("ada@example.com")
         assert "kod" in world.post.sent[-1][1].get_content()  # in the page's language, though Google was in between
         return b.call("email/code", code=code)

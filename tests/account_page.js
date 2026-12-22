@@ -74,6 +74,7 @@ const place = { hash: "#LINK", get href() { return went[went.length - 1] || ""; 
 class FakeDate extends Date { static now() { return now; } }
 const ctx = {
   console, document: doc, location: place, navigator: { credentials: {} }, Date: FakeDate, JSON, Math, Object, Promise, Error,
+  AbortController, addEventListener: (t, f) => { ctx["on_" + t] = f; },
   matchMedia: () => ({ matches: false, addEventListener() {} }),
   setTimeout: (f, ms) => { timers.push({ at: now + ms, f }); return timers[timers.length - 1]; },
   clearTimeout: (t) => { timers = timers.filter((x) => x !== t); },
@@ -107,13 +108,15 @@ async function tick(ms) {
   await flush();
 }
 // a browser with (or without) passkeys
-function passkeys(credential) {
+function passkeys(credential, autofill) {
   ctx.PublicKeyCredential = { parseCreationOptionsFromJSON: (o) => ({ made: o }), parseRequestOptionsFromJSON: (o) => ({ asked: o }) };
+  ctx.PublicKeyCredential.isConditionalMediationAvailable = async () => !!autofill;
   const give = (kind) => async (o) => { calls.push(["browser " + kind, o]); if (!credential) throw new Error("NotAllowedError"); return { toJSON: () => credential }; };
   ctx.navigator.credentials = { create: give("create"), get: give("get") };
 }
 async function load() {
   for (const f of ["i18n.js", "account-page.js"]) vm.runInContext(fs.readFileSync(path.join(STATIC, f), "utf8"), ctx, { filename: f });
+  answers.picked = answers.picked || { picked: false };
   for (const f of ready) f();
   await flush();
 }
@@ -125,5 +128,5 @@ const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Er
 const has = (...words) => { const s = seen().replace(/\s+/g, " "); for (const w of words) if (!s.includes(w)) throw new Error("not on the page: " + w + "\n" + s); };
 const hasNot = (...words) => { const s = seen().replace(/\s+/g, " "); for (const w of words) if (s.includes(w)) throw new Error("should not be on the page: " + w + "\n" + s); };
 const sent = (action) => calls.filter((c) => c[0] === action).map((c) => c[1]);
-const OPEN = { device: "Workstation", mode: "signin", google: true, email: true, passkey: true, password: true, signup: "open", notice: "", error: "" };
+const OPEN = { mode: "signin", google: true, email: true, passkey: true, password: true, signup: "open", invites: false, notice: false, logo: "", error: "" };
 const DONE = { next: "done", code: "ABCD-EFGH", back: "http://127.0.0.1:5123/account/linked?link=LINK&code=ABCDEFGH" };

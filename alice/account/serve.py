@@ -92,6 +92,15 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     return account_api
 
 
+def invitation(root: Path, keys: device.Store | None = None) -> str:
+    """A new invitation of the server's owner; the running server sees it at once, since it is in the database."""
+    accounts = store.AccountStore(database(root), server_secret(keys or device.default_store()))
+    try:
+        return accounts.make_invite()
+    finally:
+        accounts.close()
+
+
 def tidy(account_api: api.AccountAPI) -> None:
     """What nobody needs any more: old rows (store.tidy), accounts nobody finished setting up, and accounts whose start
     over stopped halfway, because the server was restarted or the device didn't ask again."""

@@ -4,6 +4,7 @@ Usage:
   alice server run [--scan SECONDS]   start one headless core per account and keep them running
   alice server list                   accounts on this server, their size and whether they may run commands
   alice server tools <account> on|off   let an account's cloud chats run commands and code here, or not
+  alice server invite                 a code that opens one account without mail or Google sign-in
   alice server add <account>          make the folder of a new account (lower-case letters, digits, - and _)
   alice server remove <account> [--yes]   delete an account for good: its core, folder, rows and workspace
   alice server account <account> [--once]   run one account's core (the server starts this itself)
@@ -705,6 +706,12 @@ def server_cmd(argv: list[str]) -> int:
             marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             marker.touch(mode=0o600)
             print(_("{account} can chat in the cloud, without commands or code", account=argv[1]))
+        return 0
+    if sub == "invite" and len(argv) == 1:
+        from alice.account import serve
+
+        print(serve.invitation(alice_home()))
+        print(_("It opens one account, for 7 days. On the sign-in page: Another way to sign in > I have an invitation."))
         return 0
     if sub == "remove" and len(argv) >= 2 and set(argv[2:]) <= {"--yes"}:
         account = argv[1]

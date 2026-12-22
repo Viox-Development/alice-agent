@@ -41,6 +41,7 @@ MAX_BODY = 4 * 1024 * 1024
 MAX_GET_ITEMS = 64  # items per /v1/vaults/get
 MAX_GET_BYTES = 3 * 1024 * 1024  # sealed bytes per /v1/vaults/get: their base64 stays under MAX_BODY
 CLOCK_SKEW = 60  # seconds a signed request may be early or late
+INVITE_TRIES = 10  # typed invitations of the server's owner, an hour from one address
 SIGNUPS_PER_HOUR = 5  # per address
 SMALL_BODY = 64 * 1024  # what a request without a session may send: a passkey's answer is the largest
 MAX_VALUES = 200_000  # lists, objects and values in one request: JSON takes many times its size in memory
@@ -181,7 +182,7 @@ class AccountAPI:
                  on_remove: Callable[[str], Any] | None = None, on_empty: Callable[[str], bool] | None = None,
                  on_emptied: Callable[[str], Any] | None = None):
         self.store = accounts
-        self.settings = settings or Settings(max_accounts=0)  # serve.build() gives the server's own
+        self.settings = settings or Settings(max_accounts=0, password_signup=True)  # serve.build() gives the server's own
         self.max_accounts = self.settings.max_accounts  # 0 means no limit
         self._on_remove = on_remove  # before an account's rows go: its folder, core and workspace
         self._on_empty = on_empty  # the same for one that starts over: True once they are gone (cloud.empty_account)
@@ -382,20 +383,35 @@ class AccountAPI:
         return {"secret": crypto.b64(secret), "text": passwords.totp_secret_text(secret)}
 
     def _signup(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        """A name and a password from the app itself, with an invitation of the server's owner. Everyone else opens an
+        account on the sign-in page, with an address they have proven (link.py)."""
         keys = _keys(data)
         self._check_proof(keys, method, path, headers, body)
-        self.signup_allowed(address)
+        invite = self.invitation(data.get("invite"), address) if data.get("invite") else b""
+        if not invite and not self.settings.password_signup:
+            raise _Fail(403, "New accounts are made on the sign-in page. Update ALICE and choose “Continue with your"
+                             " account”.", "closed")
+        self.signup_allowed(address, invited=bool(invite))
         account, tokens = self.make_account(
             keys, _text(data, "device_name", 128), _text(data, "kind", 16), address, name=_text(data, "name", 64),
             password=self.store.new_password(
                 store.check_name(_text(data, "name", 64)), _text(data, "password"), _blob(data.get("totp_secret")),
-                _text(data, "totp_code", 16)))
+                _text(data, "totp_code", 16)), invite=invite)
         return {"account": account, "tokens": _tokens(tokens)}
 
-    def signup_allowed(self, address: str, count: bool = True) -> None:
+    def invitation(self, code: Any, address: str) -> bytes:
+        """The server owner's invitation a typed code stands for. Refused when there is none, with few tries."""
+        if not self.store.attempt("invite", address[:64], INVITE_TRIES, 3600):
+            raise store.LimitError()
+        found = self.store.invite(code) if isinstance(code, str) and len(code) <= 32 else b""
+        if not found:
+            raise _Fail(400, "That invitation isn't right, or it was already used.", "invite")
+        return found
+
+    def signup_allowed(self, address: str, count: bool = True, invited: bool = False) -> None:
         """May this address make a new account now? Tries count too (count), and what was made is read from the sign-in
         log, so the limit holds across restarts (#1271). Before any password is hashed."""
-        if not self.settings.signup:
+        if not self.settings.signup and not invited:
             raise _Fail(403, "This server isn't taking new accounts.", "closed")
         if self.max_accounts and self.store.account_count() >= self.max_accounts:
             raise store.FullError()
@@ -407,9 +423,9 @@ class AccountAPI:
 
     def make_account(self, keys: crypto.PublicKeys, device_name: str, kind: str, address: str, *, account: str = "",
                      name: str = "", password: store.Password | None = None, passkey: store.Passkey | None = None,
-                     identity: store.Identity | None = None) -> tuple[str, store.Tokens]:
+                     identity: store.Identity | None = None, invite: bytes = b"") -> tuple[str, store.Tokens]:
         made, tokens = self.store.create(keys, device_name, kind, address, name=name, account=account, password=password,
-                                         identity=identity, passkey=passkey, most=self.max_accounts)
+                                         identity=identity, passkey=passkey, most=self.max_accounts, invite=invite)
         self.store.attempt("signup-all", "", self.settings.signups_per_day, 24 * 3600)
         if self._on_signup:
             self._on_signup(made)

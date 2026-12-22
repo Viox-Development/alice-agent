@@ -17,64 +17,86 @@
   <div class="ap-lamp" id="lamp" aria-hidden="true"><img src="/account/icon.png" alt="" width="64" height="64"></div>
   <h1 class="at-display" id="title">ALICE Lumière</h1>
   <p class="ap-lead" id="lead"></p>
-  <p class="ap-device" id="device" hidden></p>
   <p class="ap-say" id="say" role="alert" hidden></p>
 
   <section id="v-ways" hidden>
-    <button class="at-btn ap-wide" id="google" type="button" data-i18n>Continue with Google</button>
-    <form id="mail">
-      <label class="ap-label" for="address" data-i18n>E-mail</label>
-      <input class="at-field" id="address" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required>
-      <button class="at-btn is-p ap-wide" data-i18n>Send me a code</button>
-    </form>
+    <button class="ap-google" id="google" type="button"><img id="logo" alt="" width="20" height="20" hidden><span data-i18n>Continue with Google</span></button>
     <div class="ap-or" id="or"><span data-i18n>or</span></div>
+    <form id="mail">
+      <label class="ap-sr" for="address" data-i18n>Your e-mail address</label>
+      <input class="at-field" id="address" type="email" autocomplete="username webauthn" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="Your e-mail address" data-i18n-attr="placeholder" required>
+      <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
+    </form>
+    <p class="at-note ap-center" id="ways-note" hidden></p>
+    <div class="ap-links"><button class="ap-link" id="to-other" data-to="other" type="button" data-i18n>Sign in another way</button></div>
+  </section>
+
+  <section id="v-other" hidden>
     <div class="ap-more">
       <button class="at-btn ap-wide" id="passkey" type="button" data-i18n>Fingerprint, face or screen lock</button>
       <button class="at-btn ap-wide" id="password" type="button" data-i18n>Name and password</button>
+      <button class="at-btn ap-wide" id="to-invite" data-to="invite" type="button" data-i18n>I have an invitation</button>
     </div>
-    <button class="ap-link" id="to-new" type="button" data-i18n>Make an account without e-mail</button>
+    <div class="ap-links"><button class="ap-link" id="other-back" data-to="ways" type="button" data-i18n>Back</button></div>
   </section>
 
   <section id="v-code" hidden>
     <form id="code">
-      <label class="ap-label" for="digits" data-i18n>The 6 digits from the mail</label>
+      <label class="ap-sr" for="digits" data-i18n>The 6 digits from the mail</label>
       <input class="at-field ap-digits" id="digits" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
       <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
     </form>
+    <p class="at-note ap-center" id="code-note" data-i18n>If it isn't there, look in your spam folder.</p>
     <div class="ap-links">
       <button class="ap-link" id="again" type="button"></button>
-      <button class="ap-link" data-to="ways" type="button" data-i18n>Another address</button>
+      <button class="ap-link" data-to="ways" type="button" data-i18n>Change the address</button>
     </div>
   </section>
 
   <section id="v-create" hidden>
-    <ul class="ap-facts">
-      <li data-i18n>Your chats in the cloud go on while your computer is off.</li>
-      <li data-i18n>What you mark for your devices only, the server can't read.</li>
-      <li data-i18n>You can delete the account with everything in it from ALICE, any time.</li>
-    </ul>
-    <button class="at-btn is-p ap-wide" id="create" type="button" data-i18n>Make my account</button>
-    <div class="ap-links"><button class="ap-link" data-to="ways" type="button" data-i18n>Back</button></div>
+    <div class="ap-more">
+      <button class="at-btn is-p ap-wide" id="create" type="button" data-i18n>Open my account</button>
+      <button class="at-btn ap-wide" data-to="ways" type="button" data-i18n>Use another address</button>
+    </div>
+    <p class="at-note ap-center" data-i18n>You can delete your account any time.</p>
+    <div class="ap-links"><a class="ap-link" id="notice" href="/privacy" target="_blank" rel="noopener" hidden data-i18n>What does the server keep?</a></div>
   </section>
 
   <section id="v-password" hidden>
     <form id="login">
-      <label class="ap-label" for="user" data-i18n>Name</label>
-      <input class="at-field" id="user" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="64" required>
-      <label class="ap-label" for="secret" data-i18n>Password</label>
-      <input class="at-field" id="secret" type="password" autocomplete="current-password" maxlength="1024" required>
-      <label class="ap-label" for="otp" data-i18n>6-digit code from your authenticator app</label>
-      <input class="at-field" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
-      <button class="at-btn is-p ap-wide" data-i18n>Sign in</button>
+      <label class="ap-sr" for="user" data-i18n>Name</label>
+      <input class="at-field" id="user" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="64" placeholder="Name" data-i18n-attr="placeholder" required>
+      <label class="ap-sr" for="secret" data-i18n>Password</label>
+      <input class="at-field" id="secret" type="password" autocomplete="current-password" maxlength="1024" placeholder="Password" data-i18n-attr="placeholder" required>
+      <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
     </form>
-    <div class="ap-links"><button class="ap-link" data-to="ways" type="button" data-i18n>Back</button></div>
+    <p class="at-note ap-center" id="soon" hidden data-i18n>New accounts can't be opened yet.</p>
+    <div class="ap-links"><button class="ap-link" id="login-back" data-to="other" type="button" data-i18n>Back</button></div>
+  </section>
+
+  <section id="v-otp" hidden>
+    <form id="second">
+      <label class="ap-sr" for="otp" data-i18n>6-digit code from your authenticator app</label>
+      <input class="at-field ap-digits" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
+      <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
+    </form>
+    <div class="ap-links"><button class="ap-link" data-to="password" type="button" data-i18n>Back</button></div>
+  </section>
+
+  <section id="v-invite" hidden>
+    <form id="invite">
+      <label class="ap-sr" for="ticket" data-i18n>Invitation code</label>
+      <input class="at-field ap-digits" id="ticket" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required>
+      <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
+    </form>
+    <div class="ap-links"><button class="ap-link" data-to="other" type="button" data-i18n>Back</button></div>
   </section>
 
   <section id="v-new" hidden>
-    <button class="at-btn is-p ap-wide" id="new-passkey" type="button" data-i18n>With fingerprint, face or screen lock</button>
-    <button class="at-btn ap-wide" id="new-password" type="button" data-i18n>With a name and a password</button>
-    <p class="at-note" id="new-note" data-i18n>Without e-mail there is no code to fall back on: if you lose these, only your recovery code helps.</p>
-    <div class="ap-links"><button class="ap-link" data-to="ways" type="button" data-i18n>Back</button></div>
+    <div class="ap-more">
+      <button class="at-btn is-p ap-wide" id="new-passkey" type="button" data-i18n>With fingerprint, face or screen lock</button>
+      <button class="at-btn ap-wide" id="new-password" type="button" data-i18n>With a name and a password</button>
+    </div>
   </section>
 
   <section id="v-newpass" hidden>
@@ -100,10 +122,11 @@
   </section>
 
   <section id="v-done" hidden>
-    <a class="at-btn is-p ap-wide" id="back" data-i18n>Back to ALICE</a>
-    <div class="ap-finish">
-      <p class="at-note ap-center" id="finish-note"></p>
+    <div id="fallback" hidden>
+      <a class="at-btn is-p ap-wide" id="back" data-i18n>Open ALICE</a>
+      <p class="ap-lead" id="finish-note"></p>
       <output class="ap-code at-mono" id="finish"></output>
+      <p class="at-note ap-center" data-i18n>Don't share the code with anyone. If you didn't start this sign-in, close this page.</p>
     </div>
   </section>
 
@@ -111,7 +134,7 @@
     <a class="at-btn ap-wide" id="home" href="https://github.com/Viox-Development/alice-agent" rel="noreferrer" data-i18n>What is ALICE Lumière?</a>
   </section>
 
-  <footer class="ap-foot"><a id="notice" href="/privacy" hidden data-i18n>What the server keeps and who can read it</a></footer>
+  <footer class="ap-foot" id="foot" hidden><a href="/privacy" data-i18n>What does the server keep?</a></footer>
 </main>
 </body>
 </html>

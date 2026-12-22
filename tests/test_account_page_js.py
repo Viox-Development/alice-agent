@@ -27,18 +27,20 @@ def test_a_mailed_code_leads_to_a_new_account_and_back_to_the_app():
     run("""
         passkeys({ id: "x" });
         answers.open = OPEN;
-        answers.email = { next: "code", hint: "a•••@example.com" };
-        answers["email/code"] = { next: [[400, { error: "That code isn't right.", code: "code" }], { next: "create", hint: "a•••@example.com" }] };
+        answers.email = { next: "code", address: "ada@example.com" };
+        answers["email/code"] = { next: [[400, { error: "That code isn't right.", code: "code" }], { next: "create", address: "ada@example.com" }] };
         answers.create = DONE;
+        answers.picked = { next: [{ picked: true }] };
         await load();
         eq(view(), "ways");
-        has("Continue to ALICE", "Continue with Google", "Workstation", "Go on only if you just started this there", "Make an account without e-mail");
+        has("Sign in to ALICE Lumière", "Continue with Google", "If you don't have an account yet, we open one for you.", "Sign in another way");
+        hasNot("Fingerprint", "Name and password", "invitation");  // two ways first, the rest behind one line
         eq(doc.documentElement.attrs["data-mode"], "light");
         $("address").value = "ada@example.com";
         await press("mail");
         eq(sent("email"), [{ link: "LINK", lang: "en", email: "ada@example.com" }]);
         eq(view(), "code");
-        has("Look at your mail", "a•••@example.com", "New code in 30 s");
+        has("Enter the code from your e-mail", "We sent a 6-digit code to ada@example.com .", "look in your spam folder", "Send again in 30 s");
         if (!$("again").disabled) throw new Error("a new code can be asked for at once");
         $("digits").value = "111 111";
         await press("code");
@@ -48,32 +50,77 @@ def test_a_mailed_code_leads_to_a_new_account_and_back_to_the_app():
         $("digits").value = "222222";
         await press("code");
         eq(view(), "create");
-        has("You are new here", "You can delete the account");
+        has("Open your new account?", "There is no ALICE account for ada@example.com yet.", "You can delete your account any time.");
         hasNot("That code isn't right.");
         await press("create");
         eq(view(), "done");
-        has("Done", "ABCD-EFGH", "If ALICE doesn't go on by itself");
+        has("You're signed in", "You can go back to ALICE and close this tab.");
+        hasNot("ABCD-EFGH");
         eq(went, []);
-        await tick(800);
+        await tick(500);
         eq(went, [DONE.back]);  // it goes back by itself
-        eq($("back").href, DONE.back);
+        await tick(9000);
+        hasNot("ABCD-EFGH", "ALICE didn't open?");  // ALICE came for it, so nobody has to type anything
+        """)
+
+
+def test_the_code_to_type_shows_only_when_alice_does_not_come():
+    run("""
+        answers.open = { ...OPEN, next: "create", address: "ada@example.com" };
+        answers.create = { ...DONE, back: "alice://linked?link=LINK&code=ABCDEFGH" };
+        await load();
+        await press("create");
+        await tick(4000);
+        eq(went, ["alice://linked?link=LINK&code=ABCDEFGH"]);
+        hasNot("ABCD-EFGH");
+        await tick(1000);
+        has("ALICE didn't open?", "Open ALICE", "type this code in ALICE:", "ABCD-EFGH", "If you didn't start this sign-in, close this page.");
+        eq($("back").href, "alice://linked?link=LINK&code=ABCDEFGH");
+        answers.picked = { picked: true };  // they typed it
+        await tick(2100);
+        has("You're signed in");
+        hasNot("ABCD-EFGH");
+        const n = sent("picked").length;
+        await tick(60000);
+        eq(sent("picked").length, n);
+        """)
+    run("""
+        answers.open = { ...OPEN, ...DONE, back: "" };
+        await load();
+        has("Type this code in ALICE:", "ABCD-EFGH");
+        hasNot("Open ALICE");
+        await tick(5000);
+        eq(went, []);
+        """)
+    run("""
+        answers.open = { ...OPEN, ...DONE, again: true };  // back from "127.0.0.1 refused to connect"
+        await load();
+        await tick(5000);
+        eq(went, []);  // not into the same wall again
+        has("ALICE didn't open?", "ABCD-EFGH");
+        """)
+    run("""
+        answers.open = { ...OPEN, next: "picked" };
+        await load();
+        has("You're signed in");
+        await tick(9000);
+        eq(sent("picked"), []);
         """)
 
 
 def test_a_new_code_can_be_asked_for_after_half_a_minute_and_another_address_given():
     run("""
-        answers.open = OPEN;
-        answers.email = { next: "code", hint: "a•••@example.com" };
+        answers.open = { ...OPEN, next: "code", address: "ada@example.com" };  // loaded again, or back from Google
+        answers["email/again"] = { next: "code", address: "ada@example.com", note: "Few codes can be sent today. If none comes, sign in another way, or try again tomorrow." };
         await load();
-        $("address").value = "ada@example.com";
-        await press("mail");
+        has("ada@example.com");
         await tick(29000);
-        has("New code in 1 s");
+        has("Send again in 1 s");
         await tick(1100);
-        has("Send a new code");
+        has("Send it again");
         await press("again");
-        eq(sent("email").map((x) => x.email), ["ada@example.com", "ada@example.com"]);
-        has("New code in 30 s");
+        eq(sent("email/again"), [{ link: "LINK", lang: "en" }]);
+        has("Send again in 30 s", "Few codes can be sent today.");
         [...$("v-code").all()].find((n) => n.dataset.to === "ways").fire("click");
         eq(view(), "ways");
         """)
@@ -81,12 +128,13 @@ def test_a_new_code_can_be_asked_for_after_half_a_minute_and_another_address_giv
 
 def test_google_leaves_the_page_and_what_it_found_is_shown_on_the_way_back():
     run("""
-        answers.open = { ...OPEN, next: "create", hint: "a•••@gmail.com" };
+        answers.open = { ...OPEN, logo: "/account/google-logo", next: "create", address: "ada@gmail.com" };
         answers.google = { url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" };
         await load();
         eq(view(), "create");  // back from Google: nobody yet
-        has("a•••@gmail.com");
+        has("ada@gmail.com");
         await back("create");
+        eq([$("logo").src, $("logo").hidden], ["/account/google-logo", false]);
         await press("google");
         eq(went, ["https://accounts.google.com/o/oauth2/v2/auth?x=1"]);
         """)
@@ -95,71 +143,66 @@ def test_google_leaves_the_page_and_what_it_found_is_shown_on_the_way_back():
         await load();
         eq(view(), "ways");
         has("Google didn't confirm who you are");
+        eq($("logo").hidden, true);
         """)
 
 
-def test_the_page_loaded_again_goes_on_where_it_was():
-    run("""
-        answers.open = { ...OPEN, next: "code", hint: "a•••@example.com" };
-        await load();
-        eq(view(), "code");
-        await tick(31000);
-        await press("again");  // the page doesn't know the address any more: it asks for it
-        eq(view(), "ways");
-        eq(sent("email"), []);
-        """)
-    run("""
-        answers.open = { ...OPEN, ...DONE };
-        await load();
-        eq(view(), "done");
-        has("ABCD-EFGH");
-        """)
-
-
-def test_the_app_on_a_phone_is_opened_and_without_a_way_back_the_code_is_typed():
-    run("""
-        answers.open = { ...OPEN, ...DONE, back: "alice://linked?link=LINK&code=ABCDEFGH" };
-        await load();
-        await tick(800);
-        eq(went, ["alice://linked?link=LINK&code=ABCDEFGH"]);
-        """)
-    run("""
-        answers.open = { ...OPEN, ...DONE, back: "" };
-        await load();
-        await tick(5000);
-        eq(went, []);
-        has("Type this code in ALICE:", "ABCD-EFGH");
-        hasNot("Back to ALICE");
-        """)
-
-
-def test_a_passkey_signs_in_and_makes_an_account():
+def test_a_passkey_signs_in_but_opens_no_account():
     run("""
         passkeys({ id: "cred" });
         answers.open = OPEN;
-        answers.passkey = answers["passkey/new"] = { publicKey: { challenge: "ch" } };
-        answers["passkey/finish"] = [400, { error: "This passkey isn't known here." }];
-        answers["passkey/new/finish"] = DONE;
+        answers.passkey = { publicKey: { challenge: "ch" } };
+        answers["passkey/finish"] = { next: [[400, { error: "This passkey isn't known here." }], DONE] };
         await load();
+        await press("to-other");
+        eq(view(), "other");
+        has("These only open an account you already have.");
         await press("passkey");
         eq(sent("passkey/finish"), [{ link: "LINK", lang: "en", challenge: "ch", credential: { id: "cred" } }]);
-        eq(view(), "ways");
+        eq(view(), "other");
         has("This passkey isn't known here.");
-        await press("to-new");
-        eq(view(), "new");
-        has("Without e-mail there is no code to fall back on");
-        await press("new-passkey");
-        eq(calls.filter((c) => c[0].startsWith("browser")).map((c) => c[0]), ["browser get", "browser create"]);
+        await press("passkey");
         eq(view(), "done");
+        eq(sent("passkey/new"), []);
         """)
     run("""
         passkeys(null);  // the person closed the browser's window
         answers.open = OPEN;
         answers.passkey = { publicKey: { challenge: "ch" } };
         await load();
+        await press("to-other");
         await press("passkey");
         has("No passkey was used");
         if ($("passkey").disabled) throw new Error("it can't be tried again");
+        """)
+
+
+def test_the_browser_offers_a_saved_passkey_in_the_address_field():
+    run("""
+        passkeys({ id: "cred" }, true);
+        answers.open = OPEN;
+        answers.passkey = { publicKey: { challenge: "ch" } };
+        answers["passkey/finish"] = DONE;
+        await load();
+        await flush();
+        const asked = calls.find((c) => c[0] === "browser get")[1];
+        eq(asked.mediation, "conditional");
+        eq($("address").attrs.autocomplete, "username webauthn");
+        eq(view(), "done");
+        """)
+    run("""
+        passkeys(null, true);  // nothing saved, or not chosen: nobody hears of it
+        answers.open = OPEN;
+        answers.passkey = { publicKey: { challenge: "ch" } };
+        await load();
+        eq(view(), "ways");
+        eq($("say").hidden, true);
+        """)
+    run("""
+        passkeys({ id: "cred" }, true);
+        answers.open = { ...OPEN, mode: "add" };  // adding makes a passkey, it doesn't use one
+        await load();
+        eq(sent("passkey"), []);
         """)
 
 
@@ -169,32 +212,50 @@ def test_a_browser_or_a_server_without_passkeys_doesnt_offer_them():
         await load();
         if (!$("passkey").hidden || !$("new-passkey").hidden) throw new Error("passkeys are offered");
         """)
+
+
+def test_until_mail_and_google_are_set_up_the_page_signs_in_with_a_password_only():
     run("""
         passkeys({ id: "x" });
-        answers.open = { ...OPEN, passkey: false, google: false, email: false };
+        answers.open = { ...OPEN, passkey: false, google: false, email: false, signup: "soon" };
+        answers.password = { next: [[401, { error: "The name, password or code is wrong." }], DONE] };
         await load();
-        hasNot("Fingerprint", "Continue with Google", "Send me a code");
-        eq($("or").hidden, true);
-        has("Name and password", "Make an account");
+        eq(view(), "password");
+        has("Sign in to ALICE Lumière", "New accounts can't be opened yet.");
+        hasNot("Continue with Google", "invitation", "Back", "Fingerprint");
+        eq($("login-back").hidden, true);
+        $("user").value = "ada"; $("secret").value = "correct horse battery";
+        await press("login");
+        eq(view(), "otp");
+        eq(sent("password"), []);
+        $("otp").value = "123456";
+        await press("second");
+        eq(sent("password"), [{ link: "LINK", lang: "en", name: "ada", password: "correct horse battery", totp_code: "123456" }]);
+        eq(view(), "password");
+        has("The name, password or code is wrong.");
+        eq($("otp").value, "");
+        await press("login");
+        await press("second");
+        eq(view(), "done");
         """)
 
 
-def test_a_name_and_a_password_with_an_authenticator():
+def test_an_invitation_opens_an_account_with_a_password():
     run("""
-        answers.open = OPEN;
-        answers.password = [401, { error: "The name, password or code is wrong." }];
+        answers.open = { ...OPEN, google: false, email: false, passkey: false, signup: "soon", invites: true };
+        answers.invite = { next: [[400, { error: "That invitation isn't right, or it was already used.", code: "invite" }], { next: "new" }] };
         answers.totp = { text: "ABCD EFGH", uri: "otpauth://x", modules: ["101", "010", "101"] };
         answers["password/new"] = { next: [[400, { error: "That name is taken." }], DONE] };
         await load();
-        await press("password");
-        eq(view(), "password");
-        $("user").value = "ada"; $("secret").value = "correct horse battery"; $("otp").value = "123456";
-        await press("login");
-        eq(sent("password"), [{ link: "LINK", lang: "en", name: "ada", password: "correct horse battery", totp_code: "123456" }]);
-        has("The name, password or code is wrong.");
-        eq($("otp").value, "");
-        await back("password");
-        await press("to-new");
+        await press("login-back");
+        await press("to-invite");
+        eq(view(), "invite");
+        $("ticket").value = "AAAA-BBBB-CCCC";
+        await press("invite");
+        has("That invitation isn't right");
+        await press("invite");
+        eq(sent("invite")[1], { link: "LINK", lang: "en", code: "AAAA-BBBB-CCCC" });
+        eq(view(), "new");
         await press("new-password");
         eq(view(), "newpass");
         $("nuser").value = "ada"; $("nsecret").value = "correct horse battery";
@@ -215,26 +276,36 @@ def test_a_name_and_a_password_with_an_authenticator():
 def test_adding_a_way_and_confirming_make_no_account():
     run("""
         passkeys({ id: "cred" });
-        answers.open = { ...OPEN, mode: "add" };
+        answers.open = { ...OPEN, mode: "add", invites: true };
         answers["passkey/new"] = { publicKey: { challenge: "ch" } };
         answers["passkey/new/finish"] = DONE;
         await load();
-        has("Another way to sign in");
-        hasNot("Make an account");
+        has("Another way to sign in", "Choose what you want to add to your account.");
+        hasNot("we open one for you");
+        await press("to-other");
+        hasNot("These only open", "invitation");
         await press("password");
         eq(view(), "newpass");
         await back("newpass");
-        eq(view(), "ways");  // there is no "make an account" here to go back to
+        eq(view(), "other");
         await press("passkey");  // made, not used
         eq(sent("passkey"), []);
         eq(sent("passkey/new").length, 1);
         eq(view(), "done");
+        has("Done");
+        """)
+    run("""
+        answers.open = { ...OPEN, mode: "add", google: false, email: false };
+        await load();
+        eq(view(), "other");
+        eq($("other-back").hidden, true);
         """)
     run("""
         answers.open = { ...OPEN, mode: "confirm" };
         await load();
         has("Is it you?", "so that nobody else can do this with your computer");
-        hasNot("Make an account");
+        hasNot("we open one for you");
+        await press("to-other");
         await press("password");
         eq(view(), "password");
         """)
@@ -243,6 +314,7 @@ def test_adding_a_way_and_confirming_make_no_account():
 def test_what_ends_the_page_is_said_and_leaves_no_form():
     for code, error, title in (
         ("gone", "x", "This page ran out"),
+        ("tries", "x", "Too many wrong codes"),
         ("elsewhere", "x", "This page is open in another browser"),
         ("full", "This server has no room for new accounts.", "There is no room right now"),
         ("closed", "This server isn't taking new accounts.", "No new accounts"),
@@ -265,7 +337,7 @@ def test_what_ends_the_page_is_said_and_leaves_no_form():
 def test_a_dropped_connection_is_said_and_the_same_step_works_again():
     run("""
         answers.open = OPEN;
-        answers.email = { next: "code", hint: "a" };
+        answers.email = { next: "code", address: "a@b.co" };
         await load();
         offline = true;
         await press("mail");
@@ -279,10 +351,10 @@ def test_a_dropped_connection_is_said_and_the_same_step_works_again():
 
 def test_a_full_server_still_signs_its_people_in():
     run("""
-        answers.open = { ...OPEN, signup: "full" };
+        answers.open = { ...OPEN, signup: "full", notice: true };
         await load();
         eq(view(), "ways");
-        hasNot("Make an account");
+        has("There is no room for new accounts right now.", "What does the server keep?");
         """)
 
 

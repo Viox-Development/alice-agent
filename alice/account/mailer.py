@@ -36,6 +36,18 @@ TEXT = {
 }
 
 
+LINKED = {
+    "en": ("Google was added to your ALICE Lumière account",
+           "Your ALICE Lumière account can now be signed in to with the Google account that has this address.\n\nIf that"
+           " wasn't you, open ALICE, go to Settings > Cloud and phone, and remove Google there. Then change the password of"
+           " this mailbox: whoever did it could read its mail.\n"),
+    "tr": ("Google, ALICE Lumière hesabına eklendi",
+           "ALICE Lumière hesabına artık bu adresi taşıyan Google hesabıyla da girilebilir.\n\nBunu sen yapmadıysan ALICE'i"
+           " aç, Ayarlar > Bulut ve telefon'dan Google'ı kaldır. Sonra bu mail kutusunun parolasını değiştir: bunu yapan"
+           " kişi maillerini okuyabiliyor.\n"),
+}
+
+
 def clean_address(text: object) -> str:
     """An e-mail address as it is written to and looked up: ASCII, one @, the domain in lower case; "" when it isn't
     one. The local part's case is dropped too: every provider in use treats it as the same mailbox."""
@@ -49,14 +61,18 @@ def clean_address(text: object) -> str:
     return f"{local}@{domain}".lower()
 
 
-def mailbox(address: str) -> str:
-    """The mailbox an address most likely stands for, for the limits only: "ada+1@…" and "ada+2@…" are one, and Gmail
-    reads past dots. Who has an account is always decided by the address as it was typed."""
+def same(address: str) -> str:
+    """The one spelling an address is looked up by. Gmail reads past dots, and googlemail.com is gmail.com: without
+    this, one mailbox could have two accounts, and Google's spelling could miss the account a typed one made."""
     local, _, domain = address.partition("@")
-    local = local.partition("+")[0] or local
-    if domain in ("gmail.com", "googlemail.com"):
-        local, domain = local.replace(".", "") or local, "gmail.com"
-    return f"{local}@{domain}"
+    return f"{local.replace('.', '')}@gmail.com" if domain in ("gmail.com", "googlemail.com") else address
+
+
+def mailbox(address: str) -> str:
+    """The mailbox an address most likely stands for, for the limits only: "ada+1@…" and "ada+2@…" are one. Who has an
+    account is decided by same()."""
+    local, _, domain = same(address).partition("@")
+    return f"{local.partition('+')[0] or local}@{domain}"
 
 
 def hint(address: str) -> str:
@@ -90,7 +106,9 @@ class Mailer:
         return server
 
     def message(self, address: str, code: str, lang: str) -> EmailMessage:
-        subject, body = TEXT.get(lang, TEXT["en"])
+        """A mail with a code; without one, the news that Google was added."""
+        text = TEXT if code else LINKED
+        subject, body = text.get(lang, text["en"])
         m = EmailMessage()
         m["From"] = f"ALICE Lumière <{self.settings.sender}>"
         m["To"] = address

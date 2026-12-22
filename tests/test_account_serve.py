@@ -67,6 +67,7 @@ def test_a_sign_up_makes_the_account_folder_for_the_server(tmp_path):
     now = account_api._clock()
     body = json.dumps({"name": "hayat", "password": "correct horse battery", "totp_secret": crypto.b64(secret),
                        "totp_code": pw.totp_at(secret, int(now // pw.TOTP_STEP)), "device": phone.public.to_dict(),
+                       "invite": account_api.store.make_invite(),
                        "device_name": "Phone", "kind": "phone"}).encode()
     r = account_api.handle("POST", "/v1/signup", ap.sign_request(phone, "POST", "/v1/signup", body, now), body, "a")
     assert r.status == 200, r.body

@@ -386,13 +386,14 @@ class AccountClient:
         return crypto.unb64(answer["secret"]), str(answer["text"])
 
     # ---------------------------------------------------------------------------------------- sign-up and sign-in
-    def sign_up(self, name: str, password: str, totp_secret: bytes, totp_code: str) -> str:
+    def sign_up(self, name: str, password: str, totp_secret: bytes, totp_code: str, invite: str = "") -> str:
         """Make the account with this device as its first device, and both vaults. Returns the recovery code, which
-        the user must write down: it is the only way back into the vaults if every device is lost."""
+        the user must write down: it is the only way back into the vaults if every device is lost. invite: what the
+        server's owner made with `alice server invite`; without one, accounts are made on the sign-in page."""
         server = self.server_keys()
         answer = self._request("POST", "/v1/signup", {
             "name": name, "password": password, "totp_secret": crypto.b64(totp_secret), "totp_code": totp_code,
-            **self._device_fields()}, auth=False)
+            **({"invite": invite} if invite else {}), **self._device_fields()}, auth=False)
         self._enter(answer["account"], "approved", answer["tokens"])
         return self._set_up(server)
 

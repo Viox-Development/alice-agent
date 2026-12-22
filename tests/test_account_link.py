@@ -147,18 +147,23 @@ def test_a_mailed_code_makes_the_account_and_the_app_makes_the_vaults(server, tm
     assert app.link_state(begun["link"]) == "waiting"
     page = Page(server, begun)
     seen = page.call("open")
-    assert seen["device"] == "pc" and seen["mode"] == "signin"
+    assert seen["mode"] == "signin" and seen["logo"] == "" and "device" not in seen
     assert app.link_state(begun["link"]) == "opened"
-    assert page.call("email", email=" Ada@Example.com ", lang="tr") == {"next": "code", "hint": "a•••@example.com"}
+    assert page.call("email", email=" Ada@Example.com ", lang="tr") == {"next": "code", "address": "ada@example.com"}
     code = server.post.code("ada@example.com")
     mail = server.post.sent[-1][1]
     assert "ALICE Lumière" in mail["Subject"] and "pc" not in mail.get_content()
-    assert page.call("email/code", code=code) == {"next": "create", "hint": "a•••@example.com"}
+    assert page.call("email/code", code=code) == {"next": "create", "address": "ada@example.com"}
     assert server.store.account_count() == 0  # nothing is made by the page
     done = page.call("create")
     back = urllib.parse.urlsplit(done["back"])
     assert (back.scheme, back.netloc, back.path) == ("http", "127.0.0.1:5123", "/account/linked")
+    assert page.call("picked") == {"picked": False} and "again" not in done
+    assert page.call("open")["again"]  # loaded once more: the way back didn't work
+    done = page.call("open")
     assert app.finish_link(begun["link"], done["code"]) == {"state": "approved", "new": True}
+    assert page.call("picked") == {"picked": True} and page.call("open")["next"] == "picked"
+    page.call("email", 410, email="ada@example.com")
     recovery = app.set_up()
     assert recovery and app.set_up() == ""  # made once
     app.put("devices", "k", b"v")
@@ -192,7 +197,7 @@ def test_the_answer_never_says_whether_an_address_has_an_account(server, tmp_pat
     page.call("open")
     known = page.call("email", email="ada@example.com")
     unknown = page.call("email", email="abc@example.com")
-    assert known == unknown
+    assert known == {**unknown, "address": "ada@example.com"}
 
 
 def test_a_code_dies_after_five_tries_ten_minutes_or_one_use(server, tmp_path):
@@ -202,10 +207,17 @@ def test_a_code_dies_after_five_tries_ten_minutes_or_one_use(server, tmp_path):
     page.call("email", email="ada@example.com")
     code = server.post.code("ada@example.com")
     wrong = f"{(int(code) + 1) % 10 ** 6:06d}"
-    for _ in range(link.CODE_TRIES):
+    for _ in range(link.CODE_TRIES - 1):
         assert page.call("email/code", 400, code=wrong)["code"] == "code"
-    assert page.call("email/code", 400, code=code)["code"] == "code_gone"
     server.post.sent.clear()
+    page.call("email/again")  # a new code brings no new tries
+    code = server.post.code("ada@example.com")
+    wrong = f"{(int(code) + 1) % 10 ** 6:06d}"
+    assert page.call("email/code", 410, code=wrong)["code"] == "tries"
+    assert page.call("email/code", 410, code=code)["code"] == "gone"
+    server.post.sent.clear()
+    page = Page(server, app.begin_link())
+    page.call("open")
     page.call("email", email="ada@example.com")
     code = server.post.code("ada@example.com")
     server.clock.now += link.CODE_TTL
@@ -240,8 +252,8 @@ def test_the_server_sends_no_more_than_its_mails_a_day(tmp_path):
     server.post.sent.clear()
     # The rest is kept for people who have an account, and the answer doesn't say who that is.
     stranger, known = (page.call("email", email=x) for x in ("b@example.com", "ada@example.com"))
-    assert stranger == {"next": "code", "hint": "b•••@example.com", "note": link.MAIL_FEW}
-    assert known == {"next": "code", "hint": "a•••@example.com", "note": link.MAIL_FEW}
+    assert stranger == {"next": "code", "address": "b@example.com", "note": link.MAIL_FEW}
+    assert known == {"next": "code", "address": "ada@example.com", "note": link.MAIL_FEW}
     server.post.code("ada@example.com")
     assert [to for to, _ in server.post.sent] == ["ada@example.com"]
     page.call("email", email="ada@example.com")
@@ -312,7 +324,7 @@ def test_google_makes_an_account_and_signs_in_to_it(server, tmp_path):
     page.call("open")
     assert page.google() == f"/account#{begun['link']}"
     seen = page.call("open")
-    assert seen["next"] == "create" and seen["hint"] == "a•••@gmail.com"
+    assert seen["next"] == "create" and seen["address"] == "ada@gmail.com"
     done = page.call("create")
     assert done["back"].startswith("alice://linked?")
     assert app.finish_link(begun["link"], done["code"])["new"]
@@ -327,8 +339,8 @@ def test_google_makes_an_account_and_signs_in_to_it(server, tmp_path):
     page.call("open")
     page.google()
     assert again.finish_link(begun["link"], page.call("open")["code"]) == {"state": "pending", "new": False}
-    third = device(server, tmp_path, "third")
-    assert by_mail(server, third, "ada@gmail.com") == {"state": "pending", "new": False}
+    third = device(server, tmp_path, "third")  # and Gmail reads past dots, so this is the same mailbox and account
+    assert by_mail(server, third, "a.da@googlemail.com") == {"state": "pending", "new": False}
 
 
 def test_a_google_account_with_a_known_address_must_prove_the_mailbox_first(server, tmp_path):
@@ -346,6 +358,49 @@ def test_a_google_account_with_a_known_address_must_prove_the_mailbox_first(serv
     done = page.call("email/code", code=server.post.code("ada@work.example"))
     assert eve.finish_link(begun["link"], done["code"]) == {"state": "pending", "new": False}
     assert server.store.identity_account(st.Identity("google", server.store.subject("google", "g-9"), "")) == ada.account
+    for _ in range(200):
+        if len(server.post.sent) == 3:
+            break
+        time.sleep(0.01)
+    to, news = server.post.sent[-1]  # its owner hears of it
+    assert to == "ada@work.example" and "Google" in news["Subject"] and not re.search(r"\d{6}", news.get_content())
+    assert "google-added" in {s.method for s in server.store.sign_ins(ada.account)}
+    late = Page(server, device(server, tmp_path, "late").begin_link())
+    late.call("open")
+    late.google()  # known by now: no second code
+    assert late.call("open")["next"] == "done"
+
+
+def test_google_alone_opens_no_account_for_a_mailbox_it_does_not_run(server, tmp_path):
+    server.google.person = {"sub": "g-9", "email": "ada@work.example", "email_verified": True}
+    app = device(server, tmp_path, "pc", "pc")
+    begun = app.begin_link()
+    page = Page(server, begun)
+    page.call("open")
+    page.google()
+    assert page.call("open")["next"] == "code" and server.store.account_count() == 0
+    server.post.sent.clear()
+    page.call("email/again")
+    out = page.call("email/code", code=server.post.code("ada@work.example"))
+    assert out == {"next": "create", "address": "ada@work.example"}
+    assert app.finish_link(begun["link"], page.call("create")["code"])["new"]
+    assert sorted(w["kind"] for w in app.account_info()["ways"]["identities"]) == ["email", "google"]
+    server.google.person = {"sub": "g-10", "email": "x@work.example", "email_verified": False}
+    page = Page(server, device(server, tmp_path, "d").begin_link())
+    page.call("open")
+    page.google()
+    assert "no address" in page.call("open")["error"]
+
+
+def test_one_mailbox_never_gets_a_second_account_through_another_ones_settings(server, tmp_path):
+    ada, eve = device(server, tmp_path, "ada", "pc"), device(server, tmp_path, "eve", "pc")
+    by_mail(server, ada, "ada@gmail.com")
+    by_mail(server, eve, "eve@example.com")
+    page = Page(server, eve.begin_link(mode="add"))
+    page.call("open")
+    page.google()  # signed in to Google as ada@gmail.com
+    seen = page.call("open")
+    assert "another ALICE account" in seen["error"] and "next" not in seen
 
 
 @pytest.mark.parametrize("change", [{"aud": "2-b.apps.googleusercontent.com"}, {"iss": "https://evil.example"}, {"exp": 1},
@@ -376,15 +431,35 @@ def test_googles_way_back_needs_the_browser_that_left_and_its_state(server, tmp_
     assert not server.google.asked
 
 
-def test_a_passkey_makes_an_account_and_signs_in(server, tmp_path):
+def test_a_passkey_and_a_password_open_an_account_only_with_the_owners_invitation(server, tmp_path):
     app, auth = device(server, tmp_path, "pc", "pc"), Authenticator()
     begun = app.begin_link()
     page = Page(server, begun)
-    page.call("open")
+    assert page.call("open")["invites"] is False
+    page.call("passkey/new", 400, name="Ada")
+    page.call("totp", name="ada")
+    page.call("password/new", 400, name="ada", password=PASSWORD, totp_code="000000")
+    assert page.call("invite", 400, code="AAAA-BBBB-CCCC")["code"] == "invite"
+    ticket = server.store.make_invite()
+    assert page.call("open")["invites"] is True
+    assert page.call("invite", code=ticket.lower()) == {"next": "new"} and page.call("open")["next"] == "new"
     options = page.call("passkey/new", name="Ada")["publicKey"]
     assert options["user"]["name"] == "Ada" and options["rp"]["name"] == "ALICE Lumière"
     done = page.call("passkey/new/finish", **auth.reply(options, origin=f"https://{HOST}", rp=HOST))
+    other = Page(server, device(server, tmp_path, "second").begin_link())
+    other.call("open")
+    other.call("invite", code=ticket)  # good until someone's account is made with it
     assert app.finish_link(begun["link"], done["code"])["new"]
+    other.call("invite", 400, code=ticket)
+    ticket = server.store.make_invite()
+    server.clock.now += st.INVITATION + 1
+    assert not server.store.has_invites() and not server.store.invite(ticket)
+    by_passkey = app.begin_link()
+    page = Page(server, by_passkey)
+    page.call("open")
+    options = page.call("passkey")["publicKey"]
+    done = page.call("passkey/finish", **auth.reply(options, origin=f"https://{HOST}", rp=HOST))
+    app.finish_link(by_passkey["link"], done["code"])
     app.set_up()
     phone = device(server, tmp_path, "phone")
     begun = phone.begin_link()
@@ -404,6 +479,7 @@ def test_a_password_with_an_authenticator_still_works_on_the_page(server, tmp_pa
     begun = app.begin_link()
     page = Page(server, begun)
     page.call("open")
+    page.call("invite", code=server.store.make_invite())
     page.call("password/new", 400, name="ada", password=PASSWORD, totp_code="000000")  # no authenticator yet
     totp = page.call("totp", name="ada")
     assert len(totp["modules"]) == len(totp["modules"][0]) and "secret=" in totp["uri"]
@@ -744,8 +820,7 @@ def test_a_device_the_server_knows_is_not_offered_a_new_account(server, tmp_path
     p.call("email", email="other@example.com")
     said = p.call("email/code", 400, code=server.post.code("other@example.com"))
     assert said == {"error": st.KNOWN_DEVICE, "code": "known"}
-    p.call("totp", name="other")
-    assert p.call("passkey/new", 400, name="x")["code"] == p.call("password/new", 400, name="other")["code"] == "known"
+    assert p.call("invite", 400, code=server.store.make_invite())["code"] == "known"
     server.google.person = {"sub": "g-9", "email": "nine@gmail.com", "email_verified": True}
     p.google()
     assert p.call("open")["error"] == st.KNOWN_DEVICE

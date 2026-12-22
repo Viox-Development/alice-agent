@@ -70,6 +70,7 @@ DISK_AGE = 5.0  # seconds a look at the free space is used again
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 KINDS = dl.KINDS
 APPROVAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to misread
+INVITATION = 7 * 24 * 3600.0  # seconds the server owner's invitation works
 APPROVAL_LENGTH = 8  # 40 bits: five tries in five minutes can't guess it
 ORPHAN_PART_AGE = 86400.0  # s before the parts of a multi-part item with no head are deleted (a write still going on
 #                            writes its parts first and its head last, so a young headless part may be one)
@@ -280,6 +281,10 @@ def normalize_code(code: str) -> str:
     return re.sub(r"[\s-]", "", code).upper().replace("0", "O").replace("1", "I")
 
 
+def _invite_hash(code: str) -> bytes:
+    return hashlib.sha256(b"invite\0" + normalize_code(code).encode()).digest()
+
+
 class AccountStore:
     def __init__(self, path: Path, secret: bytes, clock: Callable[[], float] = time.time,
                  limits: VaultLimits | None = None):
@@ -360,11 +365,11 @@ class AccountStore:
     def create(
         self, device: crypto.PublicKeys, device_name: str, kind: str, address: str, *, name: str = "",
         account: str = "", password: Password | None = None, identity: Identity | None = None,
-        passkey: Passkey | None = None, most: int = 0,
+        passkey: Passkey | None = None, most: int = 0, invite: bytes = b"",
     ) -> tuple[str, Tokens]:
         """Make an account with its first device, which is approved at once, and the way its owner proved who they
         are: a password with an authenticator, an identity or a passkey. Everything in one transaction. most: the
-        server's limit on accounts (0: none)."""
+        server's limit on accounts (0: none). invite: the server owner's invitation it is made with, spent here."""
         if password is None and identity is None and passkey is None:
             raise AccountError("An account needs a way to sign in.")
         account = account or self.new_account_id()
@@ -373,6 +378,8 @@ class AccountStore:
         with self._tx() as db:
             if (most and db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] >= most) or self.disk_full():
                 raise FullError()
+            if invite and not db.execute("DELETE FROM server_invites WHERE hash = ? AND ends > ?", (invite, now)).rowcount:
+                raise AccountError("That invitation was already used, or it ran out.")
             if db.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
                 raise NameTaken()
             known = db.execute("SELECT state FROM devices WHERE id = ?", (device.device_id,)).fetchone()
@@ -401,21 +408,42 @@ class AccountStore:
         return self.create(device, device_name, kind, address, name=name, most=most,
                            password=self.new_password(name, password, totp_secret, totp_code))
 
+    # The server owner's invitations: for a server that sends no mail and has no Google sign-in, so nobody can prove an
+    # address there. Each makes one account with a passkey or a password.
+
+    def make_invite(self) -> str:
+        code = "".join(secrets.choice(APPROVAL_ALPHABET) for _ in range(12))  # 60 bits
+        now = self._clock()
+        with self._tx() as db:
+            db.execute("DELETE FROM server_invites WHERE ends <= ?", (now,))
+            db.execute("INSERT INTO server_invites (hash, ends) VALUES (?, ?)", (_invite_hash(code), now + INVITATION))
+        return "-".join(code[i:i + 4] for i in (0, 4, 8))
+
+    def invite(self, code: str) -> bytes:
+        """The invitation a code stands for; b"" when there is none (any more)."""
+        key = _invite_hash(code)
+        return key if self._row("SELECT 1 FROM server_invites WHERE hash = ? AND ends > ?", (key, self._clock())) else b""
+
+    def has_invites(self) -> bool:
+        return self._row("SELECT 1 FROM server_invites WHERE ends > ? LIMIT 1", (self._clock(),)) is not None
+
     # Identities and passkeys ------------------------------------------------------------------------------------
 
-    def _add_identity(self, db, account: str, identity: Identity, now: float) -> None:
+    def _add_identity(self, db, account: str, identity: Identity, now: float) -> bool:
+        """True when it is new to the account."""
         if identity.kind not in IDENTITIES:
             raise AccountError("Unknown way to sign in.")
         row = db.execute("SELECT account FROM identities WHERE kind = ? AND subject = ?",
                          (identity.kind, identity.subject)).fetchone()
         if row is not None and row[0] == account:
-            return
+            return False
         if row is not None:
             raise AccountError("That already belongs to another ALICE account.")
         if db.execute("SELECT COUNT(*) FROM identities WHERE account = ?", (account,)).fetchone()[0] >= MAX_IDENTITIES:
             raise AccountError("Remove another way to sign in first.")
         db.execute("INSERT INTO identities (kind, subject, account, hint, added, last_used) VALUES (?, ?, ?, ?, ?, ?)",
                    (identity.kind, identity.subject, account, identity.hint[:80], now, now))
+        return True
 
     @staticmethod
     def _add_passkey(db, account: str, device: str, key: Passkey, now: float) -> None:
@@ -553,7 +581,8 @@ class AccountStore:
                 if same_device and self.device(account, device.device_id) is None:
                     raise SignInError("That is another account than the one this device is signed in to.")
                 if identity is not None:
-                    self._add_identity(db, account, identity, now)
+                    if self._add_identity(db, account, identity, now):
+                        self._log(db, now, account, device.device_id, identity.kind + "-added", True, address)
                     db.execute("UPDATE identities SET last_used = ? WHERE kind = ? AND subject = ?",
                                (now, identity.kind, identity.subject))
                 db.execute("UPDATE accounts SET failures = 0 WHERE id = ?", (account,))
@@ -600,6 +629,7 @@ class AccountStore:
             db.execute("DELETE FROM signins WHERE at < ?", (now - SIGNINS_KEPT,))
             db.execute("DELETE FROM tokens WHERE expires < ?", (now,))
             db.execute("DELETE FROM approvals WHERE expires < ?", (now,))
+            db.execute("DELETE FROM server_invites WHERE ends < ?", (now,))
             db.execute("DELETE FROM vault_next WHERE at < ?", (now - 24 * 3600,))
             db.execute("DELETE FROM devices WHERE state = 'pending' AND last_seen < ?", (now - WAITING_KEPT,))
         for copy in self._path.parent.glob(self._path.name + ".v*.bak"):

@@ -2,7 +2,7 @@
 link, the browser opens this server's own page, the user proves there who they are, and the app is signed in.
 
     app      POST /v1/link/begin   signed with the device's keys      -> link (128 random bits)
-    browser  /account#<link>       Google, a mailed code, a passkey, or a password with an authenticator
+    browser  /account#<link>       Google or a mailed code; for an account that has them, a passkey or a password
     page     goes back to the app: http://127.0.0.1:<port>/account/linked or alice://linked, with a finish code
     app      POST /v1/link/finish  signed with the same keys, with the finish code -> the account, tokens
 
@@ -16,6 +16,12 @@ What each part is for:
 * The finish code goes to the browser that signed in, and from there to this machine or this phone only. Someone who
   sends their own link to a victim gets no code, so they never get the victim's account (or, for an account that
   exists, a device waiting for approval). Where the way back doesn't work, the user types the code into the app.
+* An account belongs to a mail address its owner has proven: with a mailed code, or with Google where Google runs the
+  mailbox. One address is one account, whichever of the two is used. Passkeys and passwords are added to an account
+  later and open none. The one exception is a server that has neither mail nor Google: its owner makes an invitation
+  (alice server invite), which opens one account with a passkey or a password.
+* Google never opens an account that a mailed code made on its own word: it is linked after a code to that mailbox,
+  and the mailbox is told.
 * A new account is only made when the app finishes, in one transaction with its first device, so a closed browser or a
   crashed app leaves no half-made account behind.
 * A mailed code or a Google account opens no vault. A device the account doesn't know waits for an approved device or
@@ -47,13 +53,14 @@ if TYPE_CHECKING:
 PAGE = "/account"
 BACK = PAGE + "/google"  # where Google sends the browser back
 TTL = 600.0
+LOGO = PAGE + "/google-logo"  # Google's own picture for its button, when the server has it
 MAX_LINKS = 2000
 MODES = ("signin", "confirm", "add")
 FRESH = 600.0  # seconds a proof counts for what needs one
 # An app from before there were such questions shows the message as it is, so it says what to do there.
 CONFIRM = "Confirm that it's you first. If ALICE doesn't ask you to, update it."
 CODE_TTL = 600.0
-CODE_TRIES = 5
+CODE_TRIES = 5  # for the whole page: a new code brings no new tries
 FINISH_TRIES = 5
 # Codes: for one mailbox (mailer.mailbox) from one address, so a stranger who asks for codes can't use up its owner's;
 # for one mailbox from everywhere, so nobody's mailbox is flooded; and per address of the asker.
@@ -101,15 +108,19 @@ class Link:
     page: bytes = b""  # the hash of the browser's cookie
     totp: bytes = b""
     mail: store.Identity | None = None
+    mail_to: str = ""  # in memory only, for another code and for the news that Google was added
     mail_code: bytes = b""
     mail_ends: float = 0.0
     mail_tries: int = 0
     google: google.Flow | None = None
-    waiting: store.Identity | None = None  # a Google account whose address already has an ALICE account
+    waiting: store.Identity | None = None  # a Google account whose mailbox must be proven with a code first
     proven: Proof | None = None  # known who, but the user hasn't said "make the account" yet
     done: Proof | None = None
+    picked: bool = False  # the app has finished: nothing is left to do on the page
+    invite: bytes = b""  # the server owner's invitation that opens an account without an address
     finish: bytes = b""
     finish_tries: int = 0
+    told: bool = False  # the page has the way back: when it is loaded again, the way back didn't work
     error: str = ""
     lang: str = ""  # the page's language, for a mail that goes out on the way back from Google
 
@@ -126,8 +137,9 @@ class Links:
 
     # --------------------------------------------------------------------------------------------------- plumbing
     def routes(self) -> dict[tuple[str, str], Callable[..., Any]]:
-        page = {"open": self._open, "email": self._email, "email/code": self._email_code, "google": self._google,
-                "passkey": self._passkey, "passkey/finish": self._passkey_finish, "passkey/new": self._passkey_new,
+        page = {"open": self._open, "email": self._email, "email/again": self._email_again,
+                "email/code": self._email_code, "google": self._google, "picked": self._picked,
+                "invite": self._invite, "passkey": self._passkey, "passkey/finish": self._passkey_finish, "passkey/new": self._passkey_new,
                 "passkey/new/finish": self._passkey_new_finish, "password": self._password, "totp": self._totp,
                 "password/new": self._password_new, "create": self._create}
         return {("POST", "/v1/link/begin"): self._begin, ("POST", "/v1/link/finish"): self._finish,
@@ -170,6 +182,8 @@ class Links:
             if origin not in here or headers.get("sec-fetch-site", "same-origin") != "same-origin":
                 raise self.fail(403, "Use the sign-in page.")
             link = self._find(data.get("link"))
+            if link.picked and act not in (self._open, self._picked):
+                raise self.fail(410, "This page ran out. Go back to ALICE and start again.", "gone")
             with self._lock:
                 if act != self._open and not self._same_browser(link, headers):
                     raise self.fail(403, "This page was opened in another browser first. Go back to ALICE and start again.",
@@ -188,12 +202,15 @@ class Links:
         return keys
 
     def offered(self) -> dict[str, Any]:
-        """What the app and the page may offer: which ways are set up, and whether new accounts are taken."""
+        """What the app and the page may offer: which ways are set up, and whether new accounts are taken. "soon": the
+        server can't check a mail address yet, so nobody can open one. invites: the owner has made invitations."""
         most = self.api.max_accounts
         full = (bool(most) and self.store.account_count() >= most) or self.store.disk_full()
         return {"google": self.google is not None, "email": self.mail is not None,
                 "passkey": self.api.passkeys is not None,
-                "password": True, "signup": "closed" if not self.settings.signup else "full" if full else "open"}
+                "password": True, "invites": self.store.has_invites(),
+                "signup": "closed" if not self.settings.signup else "full" if full
+                else "open" if self.mail or self.google else "soon"}
 
     # ------------------------------------------------------------------------------------------------ the app's side
     def _begin(self, method, path, headers, body, data, address) -> dict[str, Any]:
@@ -234,17 +251,17 @@ class Links:
     def _state(self, method, path, headers, body, data, address) -> dict[str, Any]:
         keys = self._signed(method, path, headers, body, data)
         link = self._find(data.get("link"))
-        if link.keys != keys:
+        if link.keys != keys or link.picked:
             raise self.fail(410, "This page ran out. Go back to ALICE and start again.", "gone")
         return {"state": "done" if link.done else "opened" if link.page else "waiting", "ends": link.ends}
 
     def _finish(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        from alice.account.api import _device, _tokens
-
         keys = self._signed(method, path, headers, body, data)
         code = data.get("code")
         with self._lock:
             link = self._find(data.get("link"))
+            if link.picked:
+                raise self.fail(410, "This page ran out. Go back to ALICE and start again.", "gone")
             if link.keys != keys or link.done is None or not isinstance(code, str):
                 raise self.fail(400, "Finish signing in on the page first.", "not_yet")
             if not hmac.compare_digest(link.finish, _hash(store.normalize_code(code))):
@@ -252,8 +269,24 @@ class Links:
                 if link.finish_tries >= FINISH_TRIES:
                     del self._links[link.id]
                 raise self.fail(400, "That code isn't right.", "code")
-            del self._links[link.id]
-        proof, address = link.done, address[:64]
+            proof, link.done, link.picked = link.done, None, True  # the page may still ask whether the app came
+        address = address[:64]
+        google_new = any(x.kind == "google" and self.store.identity_account(x) is None for x in proof.identities)
+        try:
+            out = self._finished(link, proof, keys, address)
+        except Exception:
+            with self._lock:
+                self._links.pop(link.id, None)
+            raise
+        if google_new and not out.get("new") and link.mail_to and self.mail is not None \
+                and self.store.attempt("mail-all", "", self.mail.settings.per_day, DAY):
+            self.mail.send(link.mail_to, "", link.lang)
+        link.mail_to = ""
+        return out
+
+    def _finished(self, link: Link, proof: Proof, keys: crypto.PublicKeys, address: str) -> dict[str, Any]:
+        from alice.account.api import _device, _tokens
+
         if link.mode == "add":
             with self.store._lock:
                 for identity in proof.identities:
@@ -272,7 +305,8 @@ class Links:
             return {"account": account, "device": _device(device), "tokens": _tokens(tokens), "new": False}
         account, tokens = self.api.make_account(keys, link.device_name, link.kind, address, account=link.new_account,
                                                 name=proof.name, password=proof.password, passkey=proof.passkey,
-                                                identity=proof.identities[0] if proof.identities else None)
+                                                identity=proof.identities[0] if proof.identities else None,
+                                                invite=link.invite)
         for identity in proof.identities[1:]:
             self.store.add_way(account, keys.device_id, address, identity=identity)
         return {"account": account, "device": _device(self.store._device(keys.device_id)), "tokens": _tokens(tokens),
@@ -292,22 +326,26 @@ class Links:
             elif not self._same_browser(link, headers):
                 raise self.fail(403, "This page was opened in another browser first. Go back to ALICE and start again.",
                                 "elsewhere")
-        out = {"device": link.device_name, "mode": link.mode, **self.offered(), "notice": self.settings.notice,
-               "error": link.error}
+        google_logo = self.settings.google is not None and bool(self.settings.google.logo)
+        out = {"mode": link.mode, **self.offered(), "notice": bool(self.settings.notice), "error": link.error,
+               "logo": LOGO if google_logo else ""}
         link.error = ""
-        if link.done is not None:  # the page was loaded again
-            out.update(self._way_back(link))
+        if link.picked:
+            out["next"] = "picked"
+        elif link.done is not None:  # the page was loaded again
+            again = link.told
+            out.update(self._way_back(link), again=again)
+        elif link.mail is not None:
+            out.update(next="code", address=link.mail_to)
         elif link.proven is not None:
-            out["next"] = "create"
-            out["hint"] = link.proven.identities[0].hint if link.proven.identities else ""
-        elif link.waiting is not None or link.mail is not None:
-            out["next"] = "code"
-            out["hint"] = link.mail.hint if link.mail else ""
+            out.update(next="create", address=link.mail_to)
+        elif link.invite:
+            out["next"] = "new"
         return Response(200, out, headers=extra)
 
     def _way_back(self, link: Link) -> dict[str, Any]:
         code = _finish_code()
-        link.finish, link.finish_tries = _hash(code), 0
+        link.finish, link.finish_tries, link.told = _hash(code), 0, True
         fields = urllib.parse.urlencode({"link": link.id, "code": code})
         back = ""
         if link.back == "app":
@@ -315,6 +353,10 @@ class Links:
         elif link.back:
             back = f"http://127.0.0.1:{link.back}/account/linked?{fields}"
         return {"next": "done", "code": f"{code[:4]}-{code[4:]}", "back": back}
+
+    def _picked(self, link: Link, data, headers, address) -> dict[str, Any]:
+        """Has the app come for the sign-in? Until it has, the page shows the code to type there."""
+        return {"picked": link.picked}
 
     def _settle(self, link: Link, proof: Proof) -> dict[str, Any]:
         """The user proved who they are: back to the app, or first ask whether to make an account."""
@@ -328,12 +370,23 @@ class Links:
                 raise self.fail(400, "That is another account than the one this device is signed in to.")
         elif not proof.account:
             self._new_here(link)
-            self._room()
-            if proof.passkey is None and proof.password is None:  # those two were made on a "create" button already
+            self._room(invited=bool(link.invite))
+            if not link.invite:  # an invited person has pressed a button that says so already
+                if not any(x.kind == "email" for x in proof.identities):
+                    raise self.fail(400, "An account needs a mail address you have proven.")
                 link.proven = proof
-                return {"next": "create", "hint": proof.identities[0].hint}
-        link.done = proof
+                return {"next": "create", "address": link.mail_to}
+        link.done, link.proven = proof, None
         return self._way_back(link)
+
+    def _invite(self, link: Link, data, headers, address) -> dict[str, Any]:
+        """The server owner's invitation: this page may make one account with a passkey or a password."""
+        if link.mode != "signin":
+            raise self.fail(400, "Bad request.")
+        self._new_here(link)
+        self._room(address, invited=True)
+        link.invite = self.api.invitation(data.get("code"), address)
+        return {"next": "new"}
 
     def _new_here(self, link: Link) -> None:
         """Before a new account is offered or made: a device belongs to one account for good, so the app couldn't finish
@@ -342,14 +395,14 @@ class Links:
         if row is not None and row[0] != "revoked":
             raise self.fail(400, store.KNOWN_DEVICE, "known")
 
-    def _room(self, address: str = "") -> None:
+    def _room(self, address: str = "", invited: bool = False) -> None:
         signup = self.offered()["signup"]
-        if signup == "closed":
+        if signup in ("closed", "soon") and not invited:
             raise self.fail(403, "This server isn't taking new accounts.", "closed")
         if signup == "full":
             raise store.FullError()
         if address:
-            self.api.signup_allowed(address, count=False)
+            self.api.signup_allowed(address, count=False, invited=invited)
 
     def _create(self, link: Link, data, headers, address) -> dict[str, Any]:
         with self._lock:
@@ -371,7 +424,7 @@ class Links:
                 or not self.store.attempt("mail-day", f"{box}\0{asker}", MAIL_DAY, DAY) \
                 or not self.store.attempt("mail-day-all", box, MAIL_DAY_ALL, DAY):
             raise self.fail(429, "Too many codes were asked for. Wait a while, or sign in another way.", "limit")
-        who = store.Identity("email", self.store.subject("email", address), mailer.hint(address))
+        who = self._mailbox(address)
         known = self.store.identity_account(who) is not None
         most = self.mail.settings.per_day
         few = not self.store.attempt("mail-all", "", max(1, int(most * (1 - MAIL_KEPT))), DAY, count=False)
@@ -380,11 +433,14 @@ class Links:
             raise self.fail(503, "No more codes can be sent today. Sign in another way, or try again tomorrow.", "limit")
         code = f"{secrets.randbelow(10 ** 6):06d}"
         with self._lock:
-            link.mail, link.mail_code, link.mail_tries = who, _hash(link.id + code), 0
+            link.mail, link.mail_to, link.mail_code = who, address, _hash(link.id + code)
             link.mail_ends = self.api._clock() + CODE_TTL
         if goes and not self.mail.send(address, code, lang):
             raise self.fail(503, "Mail can't be sent right now. Sign in another way, or try again in a few minutes.")
-        return {"next": "code", "hint": who.hint, **({"note": MAIL_FEW} if few else {})}
+        return {"next": "code", "address": address, **({"note": MAIL_FEW} if few else {})}
+
+    def _mailbox(self, address: str) -> store.Identity:
+        return store.Identity("email", self.store.subject("email", mailer.same(address)), mailer.hint(address))
 
     def _email(self, link: Link, data, headers, address) -> dict[str, Any]:
         if self.mail is None:
@@ -393,8 +449,15 @@ class Links:
         if not to:
             raise self.fail(400, "That doesn't look like an e-mail address.")
         with self._lock:
-            link.waiting = None
-        return self._send(link, to, address, str(data.get("lang") or "")[:2])
+            link.waiting = link.proven = None  # also "sign in with another address" after "make the account?"
+        link.lang = str(data.get("lang") or "")[:2]
+        return self._send(link, to, address, link.lang)
+
+    def _email_again(self, link: Link, data, headers, address) -> dict[str, Any]:
+        """Another code to the same address, also when the address came from Google."""
+        if self.mail is None or link.mail is None:
+            raise self.fail(400, "Type your address first.", "code_gone")
+        return self._send(link, link.mail_to, address, link.lang)
 
     def _email_code(self, link: Link, data, headers, address) -> dict[str, Any]:
         code = "".join(str(data.get("code") or "").split())
@@ -404,9 +467,11 @@ class Links:
             if not hmac.compare_digest(link.mail_code, _hash(link.id + code)):
                 link.mail_tries += 1
                 if link.mail_tries >= CODE_TRIES:
-                    link.mail_code = b""
+                    del self._links[link.id]
                 self.store._failed(self.store.identity_account(link.mail), link.keys.device_id, address,
                                    self.api._clock(), "email")
+                if link.mail_tries >= CODE_TRIES:
+                    raise self.fail(410, "Too many wrong codes. Go back to ALICE and start again.", "tries")
                 raise self.fail(400, "That code isn't right.", "code")
             who, link.mail, link.mail_code = link.mail, None, b""
             account = self.store.identity_account(who) or ""
@@ -451,6 +516,7 @@ class Links:
             return there
         try:
             self._google_person(link, person, address)
+            link.told = False  # the page itself is still to come
         except Exception as e:  # noqa: BLE001 - shown on the page like any refused step
             if not hasattr(e, "status") and not isinstance(e, store.AccountError):
                 raise
@@ -463,19 +529,29 @@ class Links:
         account = self.store.identity_account(who) or ""
         identities = [who]
         mailbox = mailer.clean_address(person.email)
-        if not account and mailbox:
-            box = store.Identity("email", self.store.subject("email", mailbox), mailer.hint(mailbox))
-            if self.store.identity_account(box) and link.mode != "add":
-                # The address already has an account. Google's word alone must not open it: ask for a mailed code, which
-                # proves the same mailbox, then Google belongs to that account.
+        with self._lock:
+            link.mail, link.mail_to, link.mail_code, link.waiting, link.proven = None, "", b"", None, None
+        if not account and link.mode != "confirm":
+            if not mailbox:
+                raise self.fail(400, "Google gave no address for that account. Type your mail address instead.")
+            box = self._mailbox(mailbox)
+            owner = self.store.identity_account(box)
+            if link.mode == "add" and owner is not None and owner != link.account:
+                raise self.fail(400, "That already belongs to another ALICE account.")
+            if owner == link.account or (owner is None and person.owns_email):
+                link.mail_to = mailbox  # for the question on the page, or for the news that Google was added
+            if owner is None and person.owns_email:
+                identities.insert(0, box)
+            elif owner is None or link.mode != "add":
+                # Someone's account already has this address, or Google doesn't run the mailbox: its word alone must open
+                # nothing. A mailed code proves the mailbox, then both belong to the one account.
                 if self.mail is None:
-                    raise self.fail(400, "An ALICE account with that address exists. Sign in the way you did before.")
+                    raise self.fail(400, "An ALICE account with that address exists. Sign in the way you did before."
+                                    if owner else "This server can't check that address. Use a Gmail address.")
+                self._send(link, mailbox, address, link.lang)
                 with self._lock:
                     link.waiting = who
-                self._send(link, mailbox, address, link.lang)
                 return
-            if person.owns_email and not self.store.identity_account(box):
-                identities.append(box)
         with self._lock:
             self._settle(link, Proof("google", account, identities))
 
@@ -503,12 +579,16 @@ class Links:
             ways = self.store.ways(link.account)
             shown = ways["name"] or next((w["hint"] for w in ways["identities"]), "ALICE")
             return keys.begin_registration(link.account, shown, ("link-new", link.id))
-        if link.mode != "signin":
-            raise self.fail(400, "Bad request.")
-        self._new_here(link)
-        self._room(address)
+        self._need_invite(link, address)
         name = " ".join(str(data.get("name") or "").split())[:40] or "ALICE"
         return keys.begin_registration(link.new_account, name, ("link-new", link.id))
+
+    def _need_invite(self, link: Link, address: str) -> None:
+        """A passkey or a password opens an account only with the server owner's invitation."""
+        if link.mode != "signin" or not link.invite:
+            raise self.fail(400, "Open the account with your mail address first. You can add this later.")
+        self._new_here(link)
+        self._room(address, invited=True)
 
     def _passkey_new_finish(self, link: Link, data, headers, address) -> dict[str, Any]:
         keys = self._need_passkeys()
@@ -544,11 +624,8 @@ class Links:
     def _password_new(self, link: Link, data, headers, address) -> dict[str, Any]:
         from alice.account.api import _text
 
-        if link.mode == "confirm":
-            raise self.fail(400, "Bad request.")
-        if link.mode == "signin":
-            self._new_here(link)
-            self._room(address)
+        if link.mode != "add":
+            self._need_invite(link, address)
         if not link.totp:
             raise self.fail(400, "Set up the authenticator first.")
         if not self.store.attempt("signup-password", address, 20, 3600):
