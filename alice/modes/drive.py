@@ -29,6 +29,7 @@ in charge:
 
 from __future__ import annotations
 
+import contextvars
 import math
 import re
 import sys
@@ -458,6 +459,9 @@ def hear_out(ctx: Any, sending: bool = False) -> None:
     while said is not None and said.speaking and not stopped() and not global_kill_switch.aborted:
         waited = True
         time.sleep(0.02)
+    if global_kill_switch.aborted:
+        # Esc twice while a model was choosing the step: its answer came after the abort, and was still clicked.
+        raise JobStopped("mode_refusal: the user stopped ALICE (Esc twice); nothing more was sent for this")
     if stopped():
         raise JobStopped("mode_refusal: the user stopped ALICE; nothing more was sent for this")
     if said is not None and said.redirected():
@@ -488,6 +492,10 @@ def _pointer(m: UserTakeoverMonitor | None = None) -> tuple[float, float] | None
         return None
 
 
+def _taken(m: UserTakeoverMonitor) -> UserTakeover:
+    return UserTakeover(f"user_takeover: the user took over ({m.why}); stop and ask before using the mouse or keyboard again")
+
+
 def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     """Right before ALICE's own mouse / keyboard input in Drive mode: refuse when Drive is off in the settings or the
     user has taken over; otherwise watch the user from now on."""
@@ -495,6 +503,13 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     if not drive_allowed(config):
         raise DriveNotAllowed("drive_not_allowed: ALICE may not use the mouse and keyboard ([drive] "
                               "allow_drive_mode = false). Show the step instead (guide) or ask the user to turn it on.")
+    from alice.safety.killswitch import global_kill_switch, live_blocked_reason
+
+    if blocked := live_blocked_reason(config):  # no emergency stop, no Drive: what Settings says about the switch
+        raise DriveNotAllowed(f"drive_not_allowed: {blocked}. Tell the user; nothing was sent.")
+    m = mon or monitor
+    if m.taken and not m.paused and global_kill_switch.aborted:  # the takeover itself set the abort: say which it was
+        raise _taken(m)
     hear_out(ctx, sending=True)
     state = getattr(ctx, "state", None)
     talk_over = state.get("talk_over") if isinstance(state, dict) else None
@@ -504,15 +519,13 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
 
     if not feature_flags.enabled("drive_takeover_guard"):
         return
-    m = mon or monitor
     m.driver = _job(ctx)
     m.pausing = on_takeover(config) == "pause"
     m.on_takeover = _let_go if m.pausing else _abort_all
     m.talk_keys = _talk_keys(config)
     if m.taken:
         if not m.paused:
-            raise UserTakeover(f"user_takeover: the user took over ({m.why}); stop and ask before using the mouse or "
-                               "keyboard again")
+            raise _taken(m)
         wait_for_user(ctx, m, resume_after(config))
         m.tolerance = tolerance(config)
         m.listen()
@@ -550,22 +563,28 @@ def wait_for_user(ctx: Any, m: UserTakeoverMonitor, after: float, max_pause: flo
         sleep(0.1)
 
 
+# The job whose step is being sent in this thread, so that a layer below it does not count as a second step.
+_sending: contextvars.ContextVar[int] = contextvars.ContextVar("alice_drive_sending", default=0)
+
+
 @contextmanager
 def driving(ctx: Any, mon: UserTakeoverMonitor | None = None) -> Iterator[None]:
     """ALICE's own input in Drive mode: checked before, hers while it runs, the pointer re-anchored after. Guide mode
     and a dry run send nothing and pass through (their own gates refuse or record the input)."""
     from alice.modes.policy import current_mode
 
-    if current_mode(ctx) != "drive":
-        yield
+    if current_mode(ctx) != "drive" or _sending.get() == _job(ctx):
+        yield  # inside a step that was checked already (an observer's step that goes through ui_act)
         return
     m = mon or monitor
     before_input(ctx, m)
     _frame("blue")  # ALICE has the mouse and keyboard: the screen says so (ALICE Live, #1538)
+    token = _sending.set(_job(ctx))
     try:
         with m.tag.ours():
             yield
     finally:
+        _sending.reset(token)
         m.arm(_pointer(m))
 
 
