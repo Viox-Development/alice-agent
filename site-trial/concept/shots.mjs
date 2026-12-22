@@ -25,13 +25,12 @@ const at = (p, s, dy = 0) => p.evaluate(([s, dy]) => { document.documentElement.
 const walk = async (p, step = 420, ms = 700) => { const H = await p.evaluate(() => document.documentElement.scrollHeight); for (let y = 0; y < H; y += step) { await p.mouse.wheel(0, step); await p.waitForTimeout(ms); } };
 const parts = async (p, name, list) => { for (const [n, s, dy] of list) { await at(p, s, dy); await p.waitForTimeout(500); await shot(p, `${name}-${n}`); } };
 const LIST = [["hero", "main", 0], ["film", ".film", -120], ["click", ".click", -80], ["hey", ".hey", -60], ["pair", ".pair", -60], ["gpu", ".gpu", -60], ["fly", ".fly", -20], ["odak", ".odak", 60], ["prizma", ".prizma", 0], ["tel", ".telefon", 0], ["kontrol", ".kontrol", 0], ["indir", ".indir", -120], ["end", "footer", -600]];
-let p = await open({ ua: WIN }); await p.waitForTimeout(4400); await shot(p, "desk"); await check(p, "desk");
-await at(p, ".gpu", -60); await frames(p, "gpu", 4, 450); await at(p, ".fly", 200); await frames(p, "fly", 5, 450);
-await at(p, ".indir", -80); await frames(p, "indir", 6, 450);
-p = await open({ ua: WIN }); await walk(p, 450, 650); await check(p, "walked"); await parts(p, "d", LIST);
-p = await open({ theme: "dark", ua: WIN }); await walk(p, 900, 700); await parts(p, "n", LIST.filter((x) => ["hero", "pair", "odak", "indir"].includes(x[0])));
-p = await open({ js: false }); await shot(p, "nojs"); await parts(p, "nojs", LIST.filter((x) => ["gpu", "odak"].includes(x[0])));
-p = await open({ still: true }); await p.waitForTimeout(600); await p.addStyleTag({ content: "video{visibility:visible}img{content-visibility:visible}" }); await p.evaluate(() => document.querySelectorAll("img").forEach((i) => { i.loading = "eager"; })); await p.waitForTimeout(900); await shot(p, "whole", { fullPage: true, quality: 50 });
+let p = await open({ ua: WIN }); await frames(p, "open", 9, 400); await p.waitForTimeout(800); await shot(p, "desk"); await check(p, "desk");
+await walk(p, 450, 600); await parts(p, "d", [...LIST.filter((x) => ["gpu", "fly", "indir"].includes(x[0])), ["keys", ".stop", -200], ["jet", ".jet", -150]]);
+p = await open({ theme: "dark", ua: WIN }); await p.waitForTimeout(4200); await shot(p, "dark"); await p.click("[data-job=cat]"); await p.waitForTimeout(3200); await shot(p, "darkcat");
+p = await open({ ua: WIN }); await at(p, ".gpu", -60); await frames(p, "gpu", 6, 450);
+p = await open({ w: 390, h: 844 }); await p.waitForTimeout(4600); await shot(p, "phone"); await check(p, "phone"); await at(p, ".indir", -120); await p.waitForTimeout(3000); await shot(p, "phoneend");
+p = await open({ still: true, ua: WIN }); await p.waitForTimeout(300); await p.evaluate(() => document.querySelectorAll("img").forEach((i) => { i.loading = "eager"; })); await p.waitForTimeout(900); await shot(p, "whole", { fullPage: true, quality: 50 });
 /* ---------------------------------------------------------------- to here */
 writeFileSync(`${out}/log.txt`, (log.join("\n") || "clean") + "\n"); console.log(log.join("\n") || "clean");
 await browser.close();

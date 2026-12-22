@@ -106,7 +106,7 @@
     for (const n of parts) if (!n.matches("[data-w]") && n.matches("svg")) geo(n).forEach((g) => { g.style.visibility = "hidden"; }); else if (n.matches("[data-w]")) n.style.opacity = 0;
     s.classList.add("on"); token.at = s;
     for (const n of parts) {
-      if (n.matches("svg")) await draw(geo(n), { token }); else if (n.matches("[data-w]")) await letters(n, token);
+      if (n.matches("svg")) await draw(geo(n).sort((x, y) => ("late" in x.dataset) - ("late" in y.dataset)), { token }); else if (n.matches("[data-w]")) await letters(n, token);
       if (n.dataset.click && !token.off) { const b = her.box($$("img", n).filter(seen).at(-1) || n), [x, y] = n.dataset.click.split(" "); await her.go(b.x + b.w * x, b.y + b.h * y, { click: !("wait" in n.dataset) && !token.off }); if ("wait" in n.dataset) await wait(250); }
       if (token.off) break;
     }
