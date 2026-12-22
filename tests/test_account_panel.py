@@ -316,9 +316,12 @@ def test_the_phone_and_the_pc_use_the_same_server_by_default():
 
     from alice.account import client
 
-    java = Path(__file__).parent.parent / "android/app/src/main/java/com/hayatexe/alice/Prefs.java"
-    found = re.search(r'DEFAULT_SERVER = "([^"]+)"', java.read_text(encoding="utf-8"))
+    java = Path(__file__).parent.parent / "android/app/src/main/java/com/hayatexe/alice/account/AccountClient.java"
+    text = java.read_text(encoding="utf-8")
+    found, former = re.search(r'DEFAULT_SERVER = "([^"]+)"', text), re.search(r"FORMER_SERVERS = \{([^}]*)\}", text)
     assert found and found.group(1) == client.DEFAULT_SERVER
+    assert former and tuple(re.findall(r'"([^"]+)"', former.group(1))) == client.FORMER_SERVERS
+    assert client.DEFAULT_SERVER not in client.FORMER_SERVERS
 
 
 # What the app does when a step is cut off, the server is slow or old, or this PC was taken out ------------------------

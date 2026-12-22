@@ -61,7 +61,7 @@ final class AccountHome {
         return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static String server(Context c) { return sp(c).getString("server", ""); }
+    static String server(Context c) { return AccountClient.today(sp(c).getString("server", "")); }
 
     static String pc(Context c) { return sp(c).getString("pc", ""); }
 
@@ -90,6 +90,13 @@ final class AccountHome {
             }
             e.apply();
         }
+        for (String was : AccountClient.FORMER_SERVERS) {  // the server moved: what the phone knows of it goes along
+            String kept = sp(c).getString(SESSION + was, "");
+            if (kept.isEmpty() || !AccountClient.today(was).equals(url)) continue;
+            SharedPreferences.Editor e = sp(c).edit().remove(SESSION + was);
+            if (sp(c).getString(SESSION + url, "").isEmpty()) e.putString(SESSION + url, kept);
+            e.putString("server", url).apply();
+        }
         client = new AccountClient(url, keys(c), "phone", deviceName(), new PrefsStore(c, url), null);
         return client;
     }
@@ -97,7 +104,7 @@ final class AccountHome {
     /** The account client for a server being signed in to, with this phone's keys. What the phone knows of another server
      *  (its keys, the account's device list) stays kept with that one. */
     static synchronized AccountClient start(Context c, String url) throws AccountError {
-        String checked = AccountCrypto.checkUrl(url);
+        String checked = AccountClient.today(AccountCrypto.checkUrl(url));
         if (!checked.equals(server(c))) {
             sp(c).edit().putString("server", checked).remove("pc").apply();
             client = null;

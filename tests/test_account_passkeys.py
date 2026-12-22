@@ -7,6 +7,7 @@ import hashlib
 import json
 import secrets
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from http.client import HTTPConnection
 from threading import Thread
 
@@ -396,6 +397,14 @@ def test_page_and_assetlinks_over_http(owner):
             assert get(script.decode())[0] == 200
         assert "Geçiş anahtar".encode() in get("/passkeys", lang="tr")[2]
         assert get("/passkeys", host="other.example.test")[0] == 404
+        owner.server.settings = replace(owner.server.settings, former_hosts=("old.example.test",))
+        for path in ("/", "/account", "/passkeys", "/privacy"):  # a former name of the server sends people on
+            status, head, _ = get(path + "?a=//evil.example", host="old.example.test:443")
+            assert status == 302 and head["Location"] == f"https://{HOST}{path}"
+        assert get("/account/nothing", host="old.example.test")[0] == 404
+        conn = HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+        conn.request("GET", "/v1/server", headers={"Host": "old.example.test"})  # and goes on answering the apps
+        assert conn.getresponse().status == 200
         assert get("/passkeys/../config.toml")[0] == 404
         assert get("/passkeys/nothing.js")[0] == 404
         owner.server.passkeys.android_cert = b""

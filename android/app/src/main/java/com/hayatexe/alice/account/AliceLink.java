@@ -42,7 +42,7 @@ public final class AliceLink {
         try {
             switch (host) {
                 case "join":
-                    a.server = AccountCrypto.checkUrl(f.get("s"));
+                    a.server = AccountClient.today(AccountCrypto.checkUrl(f.get("s")));
                     a.invite = field(f, "i", "[A-Za-z0-9_-]{8,64}");
                     a.key = AccountCrypto.key32(AccountCrypto.unb64(f.get("k")));
                     a.root = AccountCrypto.hex(AccountCrypto.key32(AccountCrypto.unb64(f.get("r"))));

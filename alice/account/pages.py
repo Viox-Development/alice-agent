@@ -84,7 +84,12 @@ def serve(handler: BaseHTTPRequestHandler, api: AccountAPI, address: str) -> boo
     """Answer a GET for a page or one of its files; False when it is something else."""
     path, _, query = handler.path.partition("?")
     host = api.links.host or (api.passkeys.host if api.passkeys else "")
-    if host and handler.headers.get("Host", "").lower() not in (host, host + ":443"):
+    asked = handler.headers.get("Host", "").lower().removesuffix(":443")
+    if host and asked != host:
+        # A former name of this server: its pages moved with it. The part after # (a sign-in's link) stays with the browser.
+        if asked in api.settings.former_hosts and (path in ("/", PRIVACY) or path in _ACCOUNT or path in _PASSKEYS):
+            _send(handler, 302, b"", "", {"Location": f"https://{host}{path}"})
+            return True
         return False
     if path == link.BACK:
         headers = {k.lower(): v for k, v in handler.headers.items()}
