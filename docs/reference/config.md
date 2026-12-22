@@ -417,7 +417,8 @@ live_backend = "auto"
 # ChatGPT Realtime model and voice (the proxy's /v1/realtime endpoint).
 live_realtime_model = "gpt-realtime-2.1"
 live_realtime_voice = "marin"
-# Keeps the speaker's echo from cutting off ALICE's answer. Set false if you want real barge-in with headphones.
+# Keeps the speaker's echo from cutting off ALICE's answer: the microphone goes to ChatGPT meanwhile only when the voice is
+# known not to be ALICE's own (you can still talk over it). false: always, and ChatGPT decides (headphones only).
 live_realtime_echo_guard = true
 # Fast tools the live model calls directly; the rest go to the strong model through think ("*" = all, slow: the schema
 # of 69 tools added ~2 s to every session).
@@ -516,7 +517,8 @@ ptt_key = "<scroll_lock>"
 # openWakeWord model (.onnx). If empty, "Hey Alice" is understood with Whisper when speech is detected.
 wake_model = ""
 wake_phrase = true
-# If you start talking while ALICE speaks, it goes quiet (except in Discord and in a game).
+# If you start talking while ALICE speaks, it goes quiet at once, and goes on if it was nothing (except in Discord and in
+# a game).
 barge_in = true
 # While talking in Discord or in a game: "wake" = "Alice" must be at the start of the sentence and the voice must be
 # yours (Settings → ALICE → Voice → Voiceprint); "ptt" = the microphone is fully closed to ALICE, push-to-talk key

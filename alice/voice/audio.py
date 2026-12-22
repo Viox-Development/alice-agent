@@ -15,8 +15,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 from dataclasses import dataclass
+from typing import Any, Callable
 
 
 @dataclass
@@ -135,8 +137,26 @@ def rms(pcm: bytes) -> float:
 
 
 # ----------------------------------------------------------------------- playback
+def silence(out: Any, on_cut: Callable[[], None] | None = None, until: float = 0.0) -> float:
+    """Make a sounddevice stream silent now: what it was given and has not played yet, up to a few tenths of a second, is
+    dropped. `until`: when it would have run out (time.monotonic). Returns how many seconds of sound that was."""
+    left = min(float(getattr(out, "latency", 0.0) or 0.0), max(0.0, until - time.monotonic()))
+    try:
+        out.abort()
+        out.start()
+    except Exception:  # noqa: BLE001 - it plays the rest, as it always did
+        return 0.0
+    if on_cut is not None:
+        on_cut()
+    return left
+
+
 class Player:
-    """Plays a single sound; stop() silences it immediately. play() blocks until it finishes."""
+    """Plays a single sound; stop() silences it immediately. play() blocks until it finishes. hold() makes it wait."""
+
+    tap: Callable[[bytes, int], None] | None = None  # what goes to the device, for alice/voice/echo.py
+    on_cut: Callable[[], None] | None = None  # what the device had not played yet was dropped
+    _hold_until = 0.0
 
     def __init__(self):
         self._stop = threading.Event()
@@ -160,6 +180,7 @@ class Player:
 
     def stop(self) -> None:
         self._stop.set()
+        self._hold_until = 0.0
         if self.backend == "sounddevice":
             try:
                 import sounddevice as sd
@@ -174,6 +195,14 @@ class Player:
         if self._proc and self._proc.poll() is None:
             self._proc.kill()
 
+    def hold(self, seconds: float) -> bool:
+        """Go quiet for this long, or until it is said again; 0 = go on where it stopped. False: this way of playing
+        can't."""
+        if self.backend != "sounddevice":
+            return False
+        self._hold_until = time.monotonic() + seconds if seconds > 0 else 0.0
+        return True
+
     def play(self, audio: Audio) -> bool:
         """Play the sound. Returns True if it played to the end, False if it was stopped."""
         self._stop.clear()
@@ -181,11 +210,23 @@ class Player:
             import sounddevice as sd
 
             with sd.RawOutputStream(samplerate=audio.rate, channels=1, dtype="int16") as out:
-                chunk = audio.rate // 10 * 2  # 100 ms
-                for i in range(0, len(audio.pcm), chunk):
+                chunk = audio.rate // 25 * 2  # 40 ms
+                i, last = 0, 0.0  # last: when the device runs out of what it was given
+                while i < len(audio.pcm):
                     if self._stop.is_set():
+                        silence(out, self.on_cut)
                         return False
-                    out.write(audio.pcm[i:i + chunk])
+                    if time.monotonic() < self._hold_until:
+                        if last:
+                            i, last = max(0, i - int(silence(out, self.on_cut, last) * audio.rate) * 2), 0.0
+                        time.sleep(0.01)
+                        continue
+                    piece = audio.pcm[i:i + chunk]
+                    i += chunk
+                    if self.tap is not None:
+                        self.tap(piece, audio.rate)
+                    out.write(piece)
+                    last = max(last, time.monotonic()) + len(piece) / 2 / audio.rate
             return not self._stop.is_set()
         if self.backend == "none":
             return False
