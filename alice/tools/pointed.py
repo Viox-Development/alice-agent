@@ -70,6 +70,9 @@ def under(x: int, y: int, up: int = 4) -> list[Under]:
         return []
     out: list[Under] = []
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto import Desktop
 
         el = Desktop(backend="uia").from_point(x, y).element_info

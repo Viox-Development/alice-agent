@@ -56,12 +56,18 @@ class Focus:
 
 
 def _uia() -> Any:
+    from alice import uia
+
+    uia.ready()
     from pywinauto.uia_defines import IUIA
 
     return IUIA()
 
 
 def _pattern(el: Any, number: int, name: str) -> Any:
+    from alice import uia
+
+    uia.ready()
     from pywinauto.uia_defines import IUIA
 
     raw = el.GetCurrentPattern(number)
