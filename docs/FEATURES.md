@@ -26,7 +26,7 @@ The agent loop that plans, calls about 100 tools (files, shell, web, browser, co
 
 ### Models, router and providers
 
-Picks a model per role from the free providers you have keys for, measures them and fails over automatically.
+One short order of models per job, your subscriptions first, then your free keys. A model at its limit is passed over.
 
 | | |
 |---|---|

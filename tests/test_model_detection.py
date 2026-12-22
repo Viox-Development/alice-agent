@@ -288,10 +288,10 @@ def _real_router(tmp_path, monkeypatch, client, caps):
     from alice.providers.router import Router
 
     r = Router(load_config(tmp_path / "c.toml"), provider_factory=lambda pc: client, usage_path=tmp_path / "u.json",
-               auto_cache={})
+               lists={})
     r._real_clients = True  # as with real clients: what it learns is stored
-    # but no background model measurement: it would probe in a thread that outlives the test (#1459)
-    monkeypatch.setattr(r, "_probe_checked", True)
+    # but no reading of the model lists: its thread would outlive the test (#1459)
+    monkeypatch.setattr(r, "_lists_checked", True)
     monkeypatch.setattr(rc, "caps", lambda router, ref, wait=0.0: caps)
     return r
 
@@ -354,7 +354,7 @@ def _cfg_router(tmp_path, monkeypatch, toml):
     path = tmp_path / "c.toml"
     path.write_text(toml, encoding="utf-8")
     return Router(load_config(path), provider_factory=lambda pc: Server(), usage_path=tmp_path / "u.json",
-                  auto_cache={})
+                  lists={})
 
 
 CORP = '''

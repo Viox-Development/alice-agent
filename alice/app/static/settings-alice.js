@@ -73,7 +73,7 @@ const SX_ROLES = [
   ["vision", _("Images"), _("Reads pictures and screenshots you send")],
 ];
 const sxRoleName = (role) => (SX_ROLES.find((r) => r[0] === role) || [role, role])[1];
-const SX_MODELS = { open: new Set(), refetched: false, scoreRole: "brain" };
+const SX_MODELS = { open: new Set(), refetched: false, orderRole: "brain" };
 
 // The model a job uses now: the one you picked, or the first ready one in its automatic order.
 function sxModelNow(role, models, all) {
@@ -141,7 +141,7 @@ function sxProvState(p) {
 SX_DRAW.models = async () => {
   const [models, all0, v] = await Promise.all([api("/api/models"), api("/api/models/all"), sxValues()]);
   const all = all0 || { providers: [] };
-  const page = sxPage(_("Models"), _("ALICE picks a free model for each job and moves to the next one when one hits its limit. You can pick one yourself for any job."));
+  const page = sxPage(_("Models"), _("Each job has a short order of models: your subscriptions first, then the free keys. You can pick one model yourself for any job."));
 
   const jobs = sxSection(page, _("What each job uses"));
   const retired = Object.fromEntries((all.retired || []).map((x) => [x.role, x]));
@@ -162,6 +162,8 @@ SX_DRAW.models = async () => {
       jobs.appendChild(fix);
     }
   }
+
+  sxOrder(page, all);
 
   const effort = sxSection(page, _("Effort"));
   effort.appendChild(sxLine(_("How hard the main model thinks"), (thinkLabel() || ["", ""])[1],
@@ -210,13 +212,10 @@ SX_DRAW.models = async () => {
         sxBtn(p.hidden ? _("Show") : _("Hide"), async () => { await hideModel(p.name, !p.hidden, provLabel(p)); sxRedraw(); })));
       for (const x of rows) {
         const used = usedFor(x.ref);
-        const meta = used.length ? _("Your pick for {jobs}", { jobs: used.join(", ") }) : x.tested ? x.status : x.ok ? _("ready · not measured") : x.status;
-        const q2 = el("span", "sx-quality");
-        q2.title = _("Quality score");
-        q2.appendChild(sxMeter((x.quality || 0) / 100));
+        const meta = used.length ? _("Your pick for {jobs}", { jobs: used.join(", ") }) : x.status;
         const sw = sxSwitch(!x.hidden, async () => { await hideModel(x.ref, !x.hidden); sxRedraw(); },
           _("Use {model} in the automatic choice", { model: x.model }));
-        body.appendChild(sxItem(x.model, meta, [q2, sw], { mono: true, off: x.hidden || x.retired, dot: x.retired ? "warn" : "" }));
+        body.appendChild(sxItem(x.model, meta, [sw], { mono: true, off: x.hidden || x.retired, dot: x.retired ? "warn" : "" }));
       }
       list.appendChild(body);
     }
@@ -225,11 +224,7 @@ SX_DRAW.models = async () => {
   find.addEventListener("input", draw);
   draw();
 
-  sxMeasure(page);
   sxDoctor(page);
-
-  // One place for the order a job tries its models: the Scoring table, with its job chooser (#1152).
-  page.appendChild(sxDisclose(_("Advanced: scoring and the order models are tried in"), (box) => box.appendChild(sxScores())));
 
   // the page opened with the last known lists; when fresh ones are still being read, show them once they land
   if (SX.indexing) return page;  // read off screen for the search: nothing to wait for
@@ -248,36 +243,6 @@ SX_DRAW.models = async () => {
   }
   return page;
 };
-
-/* Measuring the free models: each one is tried with a real tool call, and the automatic order is built from the results.
-   It belongs with the models, so it is here and not on Setup. Read from /api/setup after the page opens, so the page
-   doesn't wait for it, and read again every second while a measurement runs; when one ends, the page redraws. */
-function sxMeasure(page) {
-  const sec = sxSection(page, _("Measuring"), _("Tries each free model with a real tool call and puts the fast, accurate ones first. It takes a minute or two."));
-  const box = el("div");
-  sec.appendChild(box);
-  let running = false;
-  const load = async () => {
-    const d = await api("/api/setup");
-    if (!box.isConnected) return false;
-    const mo = (d && d.models) || {};
-    const was = running;
-    running = mo.state === "running";
-    if (was && !running) { sxRedraw(); return false; }
-    const go = sxBtn(running ? _("measuring…") : mo.probed_at ? _("Measure again") : _("Measure now"),
-      () => sxSetup("models_refresh").then(sxDone()).then(load), "p");
-    go.disabled = running;
-    box.replaceChildren(sxLine(_("Measure the free models"),
-      mo.probed_at ? _("Last measured {when}.", { when: String(mo.probed_at).replace("T", " ") }) : _("Not measured yet."),
-      sxActions(!mo.auto && sxBtn(_("Switch to the automatic order"),
-        () => sxSetup("models_auto").then(sxDone(_("the roles will be ordered by the measurements"))).then(load)), go)));
-    box.appendChild(sxJob(mo));
-    if (mo.state === "done" && mo.result) box.appendChild(sxNote(_("{working}/{total} models working", { working: mo.result.working, total: mo.result.total })));
-    return true;
-  };
-  load();
-  sxPoll(box, () => (running ? load() : true), 1000);
-}
 
 /* Trying the providers (alice doctor): a short request to each one and the decision engine. It was on Health as well;
    trying the models is one job, so it is here only (#1154). */
@@ -303,105 +268,54 @@ function sxDoctor(page) {
   else draw({});
 }
 
-/* The scoring: how much each measure counts for a job, and the models in the order they are tried. */
-const SX_METRIC = { zeka: _("Intelligence"), hiz: _("Speed"), tepki: _("First token"), akis: _("Streaming"), baglam: _("Context"), guven: _("Reliability") };
-const SX_FAIL = { quota: _("quota full"), rate_limit: _("rate limit"), network: _("timeout / connection"), server: _("server error"),
-  not_found: _("no model"), auth: _("invalid key"), no_tool: _("didn't call the tool"), bad_args: _("wrong tool parameter"),
-  bad_request: _("refused the request"), unreachable: _("unreachable"), too_large: _("request too large") };
-function sxScores() {
-  const box = el("div", "sx-scores");
-  let data = null, timer = 0;
-  const kTok = (n) => (!n ? "?" : sxTok(n));
-  const save = (body) => api("/api/setup/action", Object.assign({ action: "weights_set", role: SX_MODELS.scoreRole }, body)).then((r) => {
-    if (r && r.ok) { data = r; draw(); return true; }
-    toast((r && r.error) || _("could not save"));
-    return false;
-  });
+/* The order each job tries its models in (#1152): ALICE's own until the user moves something, then theirs. Moving a line
+   saves the whole order. To leave a model out everywhere there is its switch under Providers. */
+function sxOrder(page, all) {
+  const sec = sxSection(page, _("Order"), _("Each job starts at the top and moves on when a model is at its limit or doesn't answer. Move the ones you prefer up."));
+  const box = el("div");
+  sec.appendChild(box);
+  let orders = null;
   const draw = () => {
     box.replaceChildren();
-    if (!data) return;
-    const role = SX_MODELS.scoreRole;
-    const s = sxSection(box, _("Scoring"), _("Each model gets a 0-100 score on six measures. Set how much each one matters for a job; the automatic order is built from that, without measuring the models again.")
-      + (data.probed_at ? " " + _("Last measured {when}.", { when: data.probed_at.replace("T", " ") }) : ""));
-    s.appendChild(sxLine(_("Job"), "", sxOptions(SX_ROLES.map(([k, n]) => [k, n]), role, (r) => { SX_MODELS.scoreRole = r; draw(); })));
-    const w = data.weights[role];
-    const keys = Object.keys(data.metrics);
-    const total = () => Object.values(w).reduce((a, b) => a + b, 0) || 1;
-    const shares = [];
-    for (const k of keys) {
-      const range = el("input", "sx-range");
-      range.type = "range";
-      range.min = "0";
-      range.max = "100";
-      range.step = "5";
-      range.value = String(w[k]);
-      const share = sxText("span", "sx-range-v", Math.round((100 * w[k]) / total()) + "%");
-      shares.push([k, share]);
-      range.addEventListener("input", () => {
-        w[k] = Number(range.value);
-        for (const [kk, sp] of shares) sp.textContent = Math.round((100 * w[kk]) / total()) + "%";
-        clearTimeout(timer);
-        timer = setTimeout(() => save({ weights: w }), 400);
-      });
-      const c = el("div", "sx-range-c");
-      c.append(range, share);
-      s.appendChild(sxLine(SX_METRIC[k] || k, data.metrics[k], c));
-    }
-    s.appendChild(sxActions(sxBtn(_("Back to the defaults"), async () => {
-      if (await save({ reset: true })) toast(_("{role} weights back to the defaults", { role: sxRoleName(role) }));
-    })));
-
-    const chain = data.chains[role] || [];
-    const rank = (r) => { const i = chain.indexOf(r.ref); return i < 0 ? 1e6 : i; };
-    const rows = data.rows.filter((r) => r.ok || chain.includes(r.ref)).sort((a, b) => rank(a) - rank(b) || (b.scores[role] || 0) - (a.scores[role] || 0));
-    const t = sxSection(box, _("Order for {role}", { role: sxRoleName(role) }), _("The numbered models are tried in this order. No three from the same provider follow one another, so one quota doesn't stop them all; that is why two close scores can swap places."));
-    if (!rows.length) { t.appendChild(sxEmpty(_("No measurements yet. Use Measure now above."))); return; }
-    const table = el("table", "sx-table");
-    const head = el("tr");
-    head.append(sxText("th", "", _("Model")), ...keys.map((k) => sxText("th", "is-num", SX_METRIC[k] || k)), sxText("th", "is-num", _("Score")));
-    table.appendChild(el("thead")).appendChild(head);
-    const tb = table.appendChild(el("tbody"));
-    for (const r of rows.slice(0, 25)) {
-      const pos = chain.indexOf(r.ref);
-      const why = !r.ok ? _("backup: a temporary error in the measurement ({error}); tried after the working models", { error: r.error || "?" })
-        : pos < 0 && r.why ? r.why[role] : "";
-      const tr = el("tr", pos >= 0 ? "is-in" : "");
-      const m = el("td", "sx-table-m");
-      m.append(sxText("span", "is-mono", (pos >= 0 ? pos + 1 + ". " : "") + r.ref.split(":").slice(1).join(":")),
-        sxText("small", "", r.ref.split(":")[0] + (why ? " · " + why : _(" · {latency} s · first token {ttft} s · {tps} tok/s · {context} context",
-          { latency: decimal(Number(r.latency || 0).toFixed(1)), ttft: decimal(Number(r.ttft || 0).toFixed(1)), tps: Math.round(r.tps || 0), context: kTok(r.context) }))));
-      tr.appendChild(m);
-      for (const k of keys) {
-        const v = r.metrics[k];
-        const unmeasured = !r.ok && (k === "hiz" || k === "tepki" || k === "akis");
-        const text = k === "zeka" && !r.known ? "?" : k === "baglam" ? kTok(r.context) : unmeasured || (k === "akis" && !(r.tps > 0)) ? "–" : String(Math.round(v));
-        const td = sxText("td", "is-num", text);
-        if (k === "akis" && !(r.tps > 0)) td.title = _("Couldn't measure it (the answer came in one piece); counted as the middle score (50)");
-        if (k === "baglam") td.title = _("{context} token context → {score} points", { context: kTok(r.context), score: Math.round(v) });
-        if (k === "zeka") td.title = r.arena ? `LMArena: ${r.arena.name} (Elo ${r.arena.elo})`
-          : r.known ? _("Not found on LMArena: estimated from a hand-written table") : _("This model's intelligence score is unknown; the default is 45");
-        if ((k === "tepki" || k === "akis") && r.live_calls) td.title = _("From real use ({n} calls)", { n: r.live_calls });
-        if (k === "guven") td.title = _("Answering in real use without getting stuck or talking nonsense");
-        tr.appendChild(td);
+    const role = SX_MODELS.orderRole;
+    box.appendChild(sxLine(_("Job"), "", sxOptions(SX_ROLES.map(([k, n]) => [k, n]), role, (r) => { SX_MODELS.orderRole = r; draw(); }, _("Job")), { stack: true }));
+    const now = (orders || {})[role];
+    if (!now) return;
+    const refs = now.rows.map((r) => r.ref);
+    const save = async (next) => {
+      const r = await sxCall("/api/models/order", { role, refs: next });
+      if (!r) return;
+      orders = r.orders;
+      draw();
+    };
+    if ((all.pins || {})[role]) box.appendChild(sxNote(_("You picked {model} for this job, so the order waits until you go back to automatic.", { model: shortModel(all.pins[role]) })));
+    const label = Object.fromEntries((all.providers || []).flatMap((p) => (p.models || []).map((x) => [x.ref, provLabel(p)])));
+    now.rows.forEach((r, i) => {
+      const move = (to, name, icon) => {
+        const b = sxBtn("", () => { const next = refs.slice(); next.splice(i, 1); next.splice(to, 0, r.ref); return save(next); }, "q");
+        b.classList.add("is-icon");
+        b.innerHTML = cdsIcon(icon);
+        b.title = name;
+        b.setAttribute("aria-label", _("{action}: {model}", { action: name, model: r.model }));
+        b.disabled = to < 0 || to >= refs.length;
+        return b;
+      };
+      box.appendChild(sxItem(`${i + 1}. ${r.model}`, [label[r.ref] || r.provider, r.status].join(" · "),
+        [move(i - 1, _("Move up"), "arrow-up"), move(i + 1, _("Move down"), "arrow-down")], { mono: true, dot: r.ok ? "ok" : "off" }));
+    });
+    if (!now.rows.length) box.appendChild(sxEmpty(_("No model suits this job yet. Add a key under Keys.")));
+    const add = sxBtn(_("Add a model"), () => openMenu(add, (m) => {
+      for (const [p, rows] of sxModelChoices(role, all)) {
+        const rest = rows.filter((x) => !refs.includes(x.ref));
+        if (!rest.length) continue;
+        m.appendChild(el("div", "menu-title", provLabel(p)));
+        for (const x of rest) menuItem(m, null, x.model, x.ok ? "" : x.status, () => save([x.ref, ...refs]));
       }
-      tr.appendChild(sxText("td", "is-num is-total", r.ok ? String(Math.round(r.scores[role] || 0)) : _("fallback")));
-      tb.appendChild(tr);
-    }
-    t.appendChild(table);
-    const failed = data.rows.filter((r) => !r.ok && !chain.includes(r.ref));
-    if (failed.length) {
-      t.appendChild(sxDisclose(_("{n} models failed the measurement and are left out", { n: failed.length }), (b) => {
-        for (const r of failed.sort((a, c) => (c.metrics.zeka || 0) - (a.metrics.zeka || 0))) {
-          const it = sxItem(r.ref, _("intelligence {n} · {why}", { n: r.known ? Math.round(r.metrics.zeka) : "?", why: SX_FAIL[r.error] || r.error || "?" }), [], { mono: true });
-          if (r.error_text) it.title = r.error_text;
-          b.appendChild(it);
-        }
-      }));
-    }
-    t.appendChild(sxNote(_("Intelligence comes from LMArena's ranking of real user votes (estimated when a model isn't there); speed from the measurement; first token and streaming from real calls as you use ALICE; reliability from getting stuck or talking nonsense in real use; context from the catalog, where 8K is 20 points, 32K is 60 and 128K or more is 100.")));
+    }, "right", true));
+    box.appendChild(sxActions(add, now.own && sxBtn(_("Back to ALICE's order"), () => save(null))));
   };
-  api("/api/models/scores").then((d) => { data = d; draw(); });
-  return box;
+  draw();
+  api("/api/models/order").then((d) => { if (d && box.isConnected) { orders = d; draw(); } });
 }
 
 /* ================================================================== Voice */

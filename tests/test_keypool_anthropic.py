@@ -118,7 +118,7 @@ def test_router_uses_pool_and_shows_key_status(pc, tmp_path):
     cfg.data["roles"] = {"brain": ["gemini:m"]}
     cfg.data.setdefault("agent", {})["auto_models"] = False
     FakeClient.plan = {"key-one-1111": [ProviderError("quota", "exhausted", 429)]}
-    r = Router(cfg, provider_factory=FakeClient, usage_path=tmp_path / "u.json", auto_cache={})
+    r = Router(cfg, provider_factory=FakeClient, usage_path=tmp_path / "u.json", lists={})
     cfg.data["agent"]["key_strategy"] = "fill-first"
     assert r.chat("brain", [{"role": "user", "content": "selam"}]).text == "key-two-2222 cevapladı"
     st = r.key_status()["gemini"]
@@ -380,7 +380,7 @@ def test_default_config_has_claude_models_in_menu(monkeypatch, tmp_path):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: [
         {"id": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5"}] if name == "anthropic" else [])
-    r = Router(cfg, provider_factory=FakeClient, usage_path=tmp_path / "u.json", auto_cache={})
+    r = Router(cfg, provider_factory=FakeClient, usage_path=tmp_path / "u.json", lists={})
     r._real_clients = True  # the menu lists what the API offers this key
     rows = next(x for x in r.catalog_view() if x["name"] == "anthropic")["models"]
     assert {x["ref"] for x in rows} >= {"anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5"}
@@ -392,9 +392,9 @@ def test_default_config_has_claude_models_in_menu(monkeypatch, tmp_path):
 def state(tmp_path, monkeypatch):
     from alice.app.server import AppState
     from alice.config import init_home, load_config
-    from alice.providers import ranking
+    from alice.providers.router import Router
 
-    monkeypatch.setattr(ranking, "refresh_in_background", lambda *a, **k: None)
+    monkeypatch.setattr(Router, "read_lists", lambda *a, **k: None)
     init_home()
     return AppState(load_config(), tmp_path, "auto", provider_factory=FakeClient)
 

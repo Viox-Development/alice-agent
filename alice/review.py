@@ -156,15 +156,6 @@ def _agent(cfg: Any, router: Any, cwd: Path, system: str) -> Any:
     ctx = ToolContext(cwd=cwd, config=cfg, router=router)
     agent = Agent(cfg, router, tools, ctx, Permissions("auto"), NullUI(approve="n"), system_prompt=system, is_child=True)
     agent.tool_specs = lambda: [t.spec() for t in tools]  # independent of the group filter: read-only tools only
-    try:
-        from alice.providers import picker
-
-        chain = picker.chain_for(router, "review")
-        if chain:
-            router.role_overrides["review:code"] = chain
-            agent.role = "review:code"
-    except Exception:  # noqa: BLE001 - if the picker fails, use the main model
-        pass
     return agent
 
 

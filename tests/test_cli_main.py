@@ -40,7 +40,7 @@ def _agent(cfg, **kw):
 @pytest.fixture
 def env(workdir):
     cfg = make_config({"brain": ["a:m1", "b:m2"], "fast": ["a:f"]})
-    router = Router(cfg, auto_cache={})
+    router = Router(cfg, lists={})
     ctx = ToolContext(cwd=workdir, config=cfg)
     return cfg, router, ctx, _agent(cfg)
 
@@ -67,7 +67,7 @@ def test_status_line_uses_last_ref_window_and_shortens_cwd(env, tmp_path):
 
 def test_status_line_without_any_model_uses_compact_at(env):
     cfg, _router, ctx, agent = env
-    router = Router(make_config({"brain": []}), auto_cache={})
+    router = Router(make_config({"brain": []}), lists={})
     line = cli.status_line(agent, router, ctx)
     assert "no model" in line and "context 1.5k/50.0k" in line
 
@@ -75,7 +75,7 @@ def test_status_line_without_any_model_uses_compact_at(env):
 def test_check_ready(env, out):
     _cfg, router, _ctx, _agent_ = env
     assert cli._check_ready(router) is True
-    empty = Router(make_config({"brain": []}), auto_cache={})
+    empty = Router(make_config({"brain": []}), lists={})
     assert cli._check_ready(empty) is False
     assert "No usable brain model" in out()
 
@@ -595,42 +595,6 @@ def test_doctor_reports_providers_and_decider(monkeypatch, out):
     assert "working" in text and "401 yetkisiz" in text and "decision engine not working: motor yok" in text
     assert "Command sandbox" in text and "no backend" in text and "install bubblewrap" in text
     assert "Decision engines: llm:fast" in text and "playwright" in text
-
-
-def test_models_cmd_from_cache(monkeypatch, out, isolated_home):
-    from alice.providers import ranking
-
-    cache = {"probed_at": "2026-10-10T10:00", "results": {
-        "a:m1": {"ref": "a:m1", "ok": True, "error_kind": "", "quality": 90, "latency": 1.25, "ttft": 0.5,
-                 "tokens": 40, "tps": 30.0},
-        "b:m2": {"ref": "b:m2", "ok": False, "error_kind": "not_found", "quality": 70, "latency": 0.1, "ttft": 0.1,
-                 "tokens": 0, "tps": 0.0}},
-        "catalog_errors": {"groq": "GROQ_API_KEY tanımlı değil"}, "chains": {"brain": ["a:m1"], "fast": []}}
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: cache)
-    monkeypatch.setattr(ranking, "refresh", lambda *a, **k: pytest.fail("önbellek varken ölçmemeli"))
-    cfg = make_config({"brain": ["a:m1"], "fast": ["a:m1"], "vision": ["b:m2"]})
-    assert cli.models_cmd(cfg, refresh=False, write=False) == 0
-    text = out()
-    assert "2026-10-10T10:00" in text and "not_found" in text and "groq: GROQ_API_KEY" in text
-    assert "brain: a:m1" in text and "fast: -" in text and "alice models --write" in text
-
-
-def test_models_cmd_refresh_and_write(monkeypatch, out, isolated_home):
-    from alice.providers import ranking
-
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
-    fresh = {"probed_at": "now", "results": {}, "chains": {"brain": ["a:m1"]}}
-    monkeypatch.setattr(ranking, "refresh", lambda router, emit=None: (emit and emit("a:m1: OK")) or fresh)
-    reloaded = []
-    monkeypatch.setattr(Router, "reload_auto", lambda self, c=None: reloaded.append(c))
-    assert cli.models_cmd(make_config({"brain": ["a:m1"], "fast": ["a:m1"], "vision": ["auto"]}),
-                          refresh=False, write=True) == 0
-    assert reloaded == [fresh]
-    from alice.config import tomllib
-
-    roles = tomllib.loads((alice_home() / "config.toml").read_text(encoding="utf-8"))["roles"]
-    assert roles["brain"] == ["auto", "ollama:qwen3:8b"] and roles["vision"][0] == "auto"
-    assert 'roles set to "auto"' in out()
 
 
 def test_reflex_cmd_wires_observer_and_inputs(monkeypatch, out):

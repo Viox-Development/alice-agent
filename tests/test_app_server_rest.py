@@ -480,9 +480,9 @@ def keyed(workdir, monkeypatch):
 
 
 def test_keys_bad_values_extra_slots_and_strategy(keyed, monkeypatch):
-    from alice.providers import ranking
+    from alice.providers.router import Router
 
-    monkeypatch.setattr(ranking, "refresh_in_background", lambda *a, **k: None)
+    monkeypatch.setattr(Router, "read_lists", lambda *a, **k: None)
     assert keyed.set_key("A_API_KEY", "two\nlines")["ok"] is False
     assert keyed.add_key("GEMINI_API_KEY", "sk-test-0000")["ok"] is False  # not a provider's base key here
     assert keyed.add_key("A_API_KEY", "  ") == {"ok": False, "error": "key is empty"}

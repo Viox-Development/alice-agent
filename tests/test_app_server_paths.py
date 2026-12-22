@@ -762,9 +762,6 @@ class Panel:
     def view(self):
         return {"panel": True}
 
-    def scores_view(self):
-        return {"scores": []}
-
     def approvals(self):
         return {"approvals": []}
 
@@ -785,7 +782,6 @@ def test_features_and_tasks_panels(app, ok):
     assert client.get("/api/features").json() == {"panel": True}
     assert client.get("/api/tasks").json() == {"panel": True}
     assert client.get("/api/tasks/approvals").json() == {"approvals": []}
-    assert client.get("/api/models/scores").json() == {"scores": []}
     assert client.get("/api/tasks/log?id=t1").status_code == (200 if ok else 404)
     assert client.post("/api/features/action", json={"action": "install", "id": "f"}).status_code == code
     assert client.post("/api/tasks/action", json={"action": "pause", "id": "t1"}).status_code == code

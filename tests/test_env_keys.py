@@ -68,10 +68,10 @@ def test_mask_secret_never_shows_whole_key():
 
 @pytest.fixture
 def app(workdir, monkeypatch):
-    from alice.providers import ranking
+    from alice.providers.router import Router
 
     probes = []
-    monkeypatch.setattr(ranking, "refresh_in_background", lambda router, emit=None, max_age=0: probes.append(max_age))
+    monkeypatch.setattr(Router, "read_lists", lambda self, names=None: probes.append(names))
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
     state = AppState(cfg, workdir, "auto", provider_factory=lambda pc: FakeProvider("a", []))
     srv = AppServer(state).start()
@@ -85,11 +85,12 @@ def test_app_keys_tab_saves_without_leaking_value(app, monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "x")
     monkeypatch.delenv("GROQ_API_KEY")
     state.router.providers_cfg["groq"] = ProviderConfig("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY")
+    state.cfg.data["providers"]["groq"] = {"base_url": "https://api.groq.com/openai/v1", "api_key_env": "GROQ_API_KEY"}
     state.router.dead_providers.add("groq")  # the old wrong key had disabled this provider
     r = client.post("/api/keys/set", json={"key": "GROQ_API_KEY", "value": "gsk_gizli_1234567890"})
     assert r.status_code == 200 and r.json()["ok"]
     assert os.environ["GROQ_API_KEY"] == "gsk_gizli_1234567890" and "groq" not in state.router.dead_providers
-    assert probes == [0]  # a probe started so the new provider joins the model order
+    assert probes == [["groq"]]  # its model list is read, so its models join the order
     body = client.get("/api/keys").text
     assert "gsk_gizli_1234567890" not in body  # the full key never reaches the browser
     row = next(k for k in client.get("/api/keys").json()["keys"] if k["key"] == "GROQ_API_KEY")

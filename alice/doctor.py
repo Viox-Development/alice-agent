@@ -325,25 +325,6 @@ def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
     ]
 
 
-def test_ref(router, name: str, pc: Any, explicit: str = "") -> str:
-    """Model for testing a provider: the one written in the role, else the best working model for it in the measurement
-    cache, else the first of its fixed list. With roles on "auto", providers showed as "atlandı" (skipped)."""
-    if explicit:
-        return explicit
-    try:
-        from alice.providers import ranking
-
-        results = (ranking.load_cache() or {}).get("results") or {}
-        best = sorted((r for r in results.values() if r.get("ok") and str(r.get("ref", "")).startswith(name + ":")),
-                      key=lambda r: -float(r.get("quality") or 0))
-        if best:
-            return str(best[0]["ref"])
-    except Exception:  # noqa: BLE001
-        pass
-    models = getattr(pc, "models", None) or []
-    return f"{name}:{models[0]}" if models else ""
-
-
 PROBE_TIMEOUT = 30.0  # sec: in "Try all", a provider waits at most this long (normally 180 sec)
 PROBE_TOKENS = 512  # thinking models (GLM Flash) think first; with 50 tokens they were cut off before answering
 
@@ -353,34 +334,23 @@ CHEAP_HINTS = ("flash-lite", "nano", "haiku", "mini", "small", "flash", "8b")
 
 
 def test_refs(router, name: str, pc: Any, explicit: str = "", limit: int = 3) -> list[str]:
-    """Candidate models for a provider (in order, at most limit): the one written in the role, the working ones
-    from the last measurement, other measured ones, else the provider's live catalog. A never-measured provider
-    (SambaNova) used to look "atlandı" (skipped); when one model was busy (Z.ai), its sibling went red untried."""
-    from alice.providers import ranking
+    """The models to try a provider with, at most `limit`: the one written in the role, its fixed list, else what it
+    lists now, ALICE's own order first. Several, because one busy model (Z.ai) says nothing about its siblings."""
+    from alice.providers import order
 
     out: list[str] = [explicit] if explicit else []
-    try:
-        results = (ranking.load_cache() or {}).get("results") or {}
-    except Exception:  # noqa: BLE001
-        results = {}
-    mine = [r for r in results.values() if str(r.get("ref", "")).startswith(name + ":")]
-    for r in sorted(mine, key=lambda r: (not r.get("ok"), -float(r.get("quality") or 0))):
-        if r.get("error_kind") not in ("not_found", "auth"):
-            out.append(str(r["ref"]))
     out += [f"{name}:{m}" for m in (getattr(pc, "models", None) or [])]
     if len(set(out)) < limit:
         try:
-            ids = [str(m.get("id") or m.get("name") or "").removeprefix("models/")
-                   for m in router.client(name).list_models()]
-        except Exception:  # noqa: BLE001 - if the catalog can't be fetched, try with what we have
-            ids = []
-        ids = [i for i in ids if i and not any(x in i.lower() for x in ranking.EXCLUDE)]
+            ids = order.listed(name, router.client(name).list_models())
+        except Exception:  # noqa: BLE001 - if the list can't be fetched, try with what we have
+            ids = list(order.KNOWN.get(name, ()))
         if not getattr(pc, "auto", True):  # credit-billed: the one that looks cheapest
             def cheap(i: str) -> int:
                 return next((n for n, h in enumerate(CHEAP_HINTS) if h in i.lower()), len(CHEAP_HINTS))
             ids.sort(key=cheap)
         else:
-            ids.sort(key=lambda i: -(ranking.quality(f"{name}:{i}") or ranking.UNKNOWN_QUALITY))
+            ids.sort(key=lambda i: (order.place(i), order.newness(i)))
         out += [f"{name}:{i}" for i in ids]
     seen: list[str] = []
     for ref in out:

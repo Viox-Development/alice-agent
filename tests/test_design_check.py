@@ -43,25 +43,22 @@ def test_lint_skips_dependencies_and_hidden_folders(tmp_path):
     assert lint(tmp_path) == []
 
 
-def test_critique_sends_screenshots_to_a_vision_chain(monkeypatch):
-    from alice.providers import picker
-
+def test_critique_sends_screenshots_to_the_images_job():
     seen = {}
 
     class R:
         role_overrides: dict = {}
 
         def chat(self, role, messages, **kw):
-            seen["role"], seen["chain"] = role, self.role_overrides.get(role)
+            seen["role"] = role
             seen["parts"] = messages[0]["content"]
             return SimpleNamespace(text="İlk izlenim: şablon gibi. Puan 3/10.")
 
-    monkeypatch.setattr(picker, "chain_for", lambda router, domain, fallback="brain": ["g:vision-model"])
     r = R()
     out = critique(r, {"masaüstü": "AAAA", "telefon": "BBBB"}, "savunma sitesi", "Renk: kömür", "- sayaç satırı")
-    assert out.startswith("İlk izlenim") and seen["chain"] == ["g:vision-model"]
+    assert out.startswith("İlk izlenim") and seen["role"] == "vision"
     assert sum(p["type"] == "image_url" for p in seen["parts"]) == 2
-    assert "sayaç satırı" in seen["parts"][0]["text"] and "design-critic" not in r.role_overrides
+    assert "sayaç satırı" in seen["parts"][0]["text"]
     assert critique(r, {}, "x") == ""
 
 
