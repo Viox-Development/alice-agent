@@ -215,8 +215,13 @@ class LiveVoice:
             if not ok:
                 self._not_begun(error)
             return
+        # The files given with these words: the live model has seen them, the chat keeps them (for a hand-over, and later)
+        given = ear.files if ear is not None else None
+        more = {"files": given["files"], "images": given["sent"]} if given else {}
         ok, error = self.state.send(got.words.strip(), sid=sess.LIVE_SID, first=self._keep(got),
-                                    timing={"via": "one-model", "since_ms": got.times.get("ready_ms"), **got.times})
+                                    timing={"via": "one-model", "since_ms": got.times.get("ready_ms"), **got.times}, **more)
+        if ok and given:
+            self.took_files(ear)
         if not ok:
             session.leave()
             self._not_begun(error)
@@ -401,6 +406,28 @@ class LiveVoice:
             return {"ok": False}
         return {"ok": True}
 
+    FILES_ROOM = 24000  # characters of attached files that the live model gets; the chat model has them whole
+    FILES_PICTURES = 3
+
+    def attach_files(self, tid: str, raw: Any, images: Any) -> dict[str, Any]:
+        """The files in the bar, all of them each time (none: they were taken out). What is in them is read here."""
+        from alice.app import attachments
+
+        files, bad = attachments.clean_files(raw)
+        if bad:
+            return {"ok": False, "error": bad}
+        shots = [str(i) for i in (images if isinstance(images, list) else [])][:attachments.MAX_IMAGES]
+        text, read = attachments.render(files, self.FILES_ROOM, self.FILES_PICTURES) if files else ("", [])
+        return self.attach(tid, {"kind": "files", "files": files, "sent": shots, "text": text,
+                                 "images": (shots + read)[:self.FILES_PICTURES]})
+
+    def took_files(self, ear: Any = None) -> None:
+        """A message went out with the files: they are not given a second time, and the bar lets go of them."""
+        ear = ear or self.ear
+        if ear is not None and ear.files is not None:
+            ear.files = None
+            self._publish({"type": "live_files"})
+
     def end(self, tid: str) -> dict[str, Any]:
         """The user finished. {"ok", "text", "first"}: what they said and the key of the first step ("" = none)."""
         ear = self._ear(tid)
@@ -545,6 +572,12 @@ class LiveVoice:
             s.typed = True
         s.enter()
         chat.agent.pilot = s
+
+    def knows(self, key: str, text: str) -> bool:
+        """There is a first step for exactly this message, which take_first() will give."""
+        with self._lock:
+            got = self._first.get(str(key))
+        return got is not None and time.monotonic() - got[0] <= FIRST_FOR and got[1] == text.strip()
 
     def take_first(self, key: str, text: str) -> dict[str, Any] | None:
         """The step decided for exactly this message, once."""
