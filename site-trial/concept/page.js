@@ -72,7 +72,7 @@
         if (n.dataset.rows) {                                         // the lists in the picture: each throws its own colour and says what it is
           for (const [a, b, c, d, color, text] of JSON.parse(n.dataset.rows)[W < 700 ? "slim" : "wide"]) {
             const x = p.x + a * p.w, w = (b - a) * p.w, y1 = (1 - c) * p.h, y0 = (1 - d) * p.h, a0 = G.reach(rest, y0), a1 = G.reach(rest, y1), pad = (a1 - a0) * .24;
-            add(strip(color, p, y1, y0, x, w), G.sign(GLYPHS[text], rest, { x, w, a1: a0 + pad, a2: a1 - pad, fill: .8, wide: 1.15, left: 16, right: W - 24 }));
+            add(strip(color, p, y1, y0, x, w), G.sign(GLYPHS[text], rest, { x, w, a1: a0 + pad, a2: a1 - pad, fill: .8, wide: 1.15, left: W < 700 ? 44 : 16, right: W - (W < 700 ? 64 : 40) }));
           }
         } else if (n.dataset.count != null) { this.counter(p, rest, strip(tint, p, p.h)); }
         else if (n.matches(".six li")) {
@@ -113,7 +113,7 @@
     // ten seconds as a day: ALICE takes the light across the sky while the number runs down
     counter(p, rest, o) {
       const mid = () => ({ ...rest, x: p.x + p.w / 2, e: Math.max(60, this.light(p.base).e) }), a = W < 700 ? [14, 120] : [26, 205]; this.span = [p.x + p.w * .24, p.x + p.w * .76];
-      const sign = (t) => { const m = mid(), at = t === "yapmaz" ? { ...m, x: rest.x } : m; o.word = G.sign(GLYPHS[t], at, { x: p.x, w: p.w, a1: a[0], a2: Math.min(a[1], G.reach(at, p.h) * .9), wide: t === "yapmaz" ? .9 : 1.15, fill: t === "yapmaz" ? .6 : .8, left: 16, right: W - 30 }); o.now = t; ask(); };
+      const sign = (t) => { const m = mid(), at = t === "yapmaz" ? { ...m, x: rest.x } : m; o.word = G.sign(GLYPHS[t], at, { x: p.x, w: p.w, a1: a[0], a2: Math.min(a[1], G.reach(at, p.h) * (t === "yapmaz" ? .74 : .9)), wide: t === "yapmaz" ? .9 : 1.15, fill: t === "yapmaz" ? .6 : .8, left: 16, right: W - 30 }); o.now = t; ask(); };
       this.sign = sign; sign(this.now || "10");
       this.items.push({ base: p.base, draw: (L) => { o.draw(L); this.speak(o.t, L, o.word); } });
       Object.defineProperty(this, "now", { get: () => o.now, configurable: true });
