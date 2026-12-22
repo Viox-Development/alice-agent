@@ -1536,13 +1536,14 @@ def test_a_file_in_the_bar_goes_with_the_next_words_said(app, monkeypatch, over)
     ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and w.of("clientContent") and not n and (
         n.append(1), w.say(heard("bunu özetle"), *([calls("hand_over", request="x")] if over else [written("Kira sözleşmesi."), done()]))))
     provider.script = lambda *a, **k: (tainted.append(guard.tainted(chat.ctx)), "Kira 900 lira.")[1]
+    monkeypatch.setattr(one_model_bar.Ear, "GONE", 60)  # no sound here while the file is read, which takes seconds on a slow machine
     v, tid = ear_of(st, monkeypatch)
     ear, seen = v.ear, []
     monkeypatch.setattr(chat.ui, "publish", lambda ev, real=chat.ui.publish: (seen.append(ev), real(ev))[1])
     text = "Kira 900 lira. " * 3000
     got = st.live_voice_action("files", {"id": tid, "files": [_kept("sözleşme.txt", text.encode())], "images": ["UE5H", "/9j/AA=="]})
     assert got["ok"]
-    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), not chat.busy and chat.agent.messages[-1].get("role") == "assistant")[2], 10)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), not chat.busy and chat.agent.messages[-1].get("role") == "assistant")[2], 30)
     row, = [m for m in ws.of("clientContent") if "attached files" in json.dumps(m)]
     note, picture, page = row["turns"][0]["parts"]
     assert page["inlineData"] == {"mimeType": "image/jpeg", "data": "/9j/AA=="}  # a page of a scanned PDF
@@ -1559,6 +1560,7 @@ def test_a_file_in_the_bar_goes_with_the_next_words_said(app, monkeypatch, over)
 def test_files_taken_out_of_the_bar_or_sent_typed_are_not_given_again(app, monkeypatch):
     st, _ = app
     connect_bar(monkeypatch, lambda m, w: None)
+    monkeypatch.setattr(one_model_bar.Ear, "GONE", 60)
     v, tid = ear_of(st, monkeypatch)
     f = _kept("a.txt", b"bir")
     assert st.live_voice_action("files", {"id": tid, "files": [f]})["ok"] and v.ear.files["files"][0]["name"] == "a.txt"

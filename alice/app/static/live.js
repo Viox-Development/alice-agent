@@ -1280,7 +1280,7 @@ async function startOne(open) {
   if (live.attached) await attachToVoice(one);  // before the words it goes with
   for (const f of live.files) f.given = false;  // an earlier microphone knew them, not this one
   // so do the files, but a long one is read while the user already speaks
-  if (live.files.length) await Promise.race([giveFiles(), new Promise((ok) => setTimeout(ok, 3000))]);
+  if (live.files.length) await Promise.race([giveFiles(), new Promise((ok) => setTimeout(ok, 2000))]);  // the microphone counts as gone after 4 s without sound
   out.go();
   if (!one || one.out !== out) return;  // closed meanwhile
   if (open) {
