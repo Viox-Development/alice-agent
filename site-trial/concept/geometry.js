@@ -28,12 +28,16 @@
   // A word as it is printed on the pane that stands from x to x + w. It is an anamorphosis: nobody could read it on the glass,
   // but with the sun at rest it lies on the floor in clean letters. It starts a1 below the pane, runs down the middle of the strip of
   // light and may not pass `right` or `low`; its letters grow with the strip. `fill`: the share of the strip they may take, `wide`: widest to tallest.
-  G.word = (g, R, { x, w, a1, low, right, fill = .5, wide = 1.12 }) => {
-    const [bx0, , bx1] = g.b, gw = bx1 - bx0, cx = x + w / 2, dx = (cx - R.x) / R.phi, ray = Math.hypot(1, dx), m1 = 1 + a1 / R.phi;
+  G.word = (g, R, { x, w, a1, low, right, fill = .5, wide = 1.12, cap = 1e9 }) => {
+    const [bx0, , bx1] = g.b, gw = bx1 - bx0, cx = x + w / 2, dx = (cx - R.x) / R.phi, ray = Math.hypot(1, dx);
+    let m1 = 1, c = 0, size = 0;
     const m2 = Math.min(1 + low / R.phi, (right - R.x) / (cx - R.x || 1e-6) > 0 ? (right - R.x) / (cx - R.x) : 99), cos = 1 / ray;   // cos: of the strip against straight down
     // the size a letter has at m, for a word that ends at m2: d(m)/d(u) = m * c
-    let c = Math.log(m2 / m1) / gw, size = c * R.phi * ray / wide;                       // px per unit across the strip, at m = 1
-    const most = fill * w * cos / 710; if (size > most) { size = most; c = size * wide / (R.phi * ray); }
+    // size: px per unit across the strip, at m = 1. In a flat strip the first letter's upper side must not climb the pane, so m1 waits for it
+    for (let i = 0; i < 6; i++) {
+      m1 = 1 + Math.max(a1, 375 * size * m1 * Math.abs(dx) * cos + 5) / R.phi;
+      c = Math.log(m2 / m1) / gw; size = Math.min(c * R.phi * ray / wide, Math.min(cap, fill * w * cos) / 710); c = size * wide / (R.phi * ray);
+    }
     return G.map(G.parse(g.d), (u, v) => {
       const m = m1 * Math.exp(c * (u - bx0)), a = R.phi * (m - 1), q = (v - 355) * size * m;   // q: across the strip, to its upper right side
       return G.print(R, R.x + (cx - R.x) * m + q * cos, a - q * dx * cos);
@@ -52,7 +56,7 @@
   const NAME = [["A", "Artificial", "blue"], ["L", "Logic and", "orange"], ["I", "Intelligence", "aqua"], ["C", "Computation", "yellow"], ["E", "Engine", "violet"]];
   G.hero = (W, H, glyphs) => {
     const S = W < 900
-      ? { base: H * .555, phi: H * .4, sunX: W * .17, sunY: H * .1, x: W * .09, row: W * .62, gap: .1, tall: 1.75, a1: 14, low: H * .33, right: W - 14, fill: .7 }
+      ? { base: H * .555, phi: H * .4, sunX: W * .17, sunY: H * .1, x: W * .09, row: W * .62, gap: .1, tall: 1.75, a1: 14, low: H * .33, right: W - 14, fill: .64 }
       : { base: H * .5, phi: H * .32, sunX: W * .045, sunY: H * .1, x: W * .15, row: W * .47, gap: .08, tall: 1.62, a1: H * .035, low: H * .42, right: W - 40, fill: .72 };
     S.base = Math.round(S.base); S.phi = Math.round(S.phi);
     const w = S.row / (5 + 4 * S.gap), pitch = w * (1 + S.gap), h = w * S.tall, e = S.base - S.phi - S.sunY, R = { x: S.sunX, e, phi: S.phi };

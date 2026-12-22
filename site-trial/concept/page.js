@@ -16,10 +16,15 @@
     // the light over this stage's floor, for a pane whose foot is at `base`
     light(base) {
       const top = this.top - scrolled, y = Math.max(light.y + light.leanY - scrolled, light.dock);
-      let e = top + base - this.phi - y; if (this !== opening || scrolled > light.y - light.dock) e = Math.max(e, 26);
+      let e = top + base - this.phi - y; // far down its light would run away from us for ever: it stops at a low sun
+      if (this !== opening) e = Math.max(e, 26); else if (scrolled > light.y - light.dock) e = Math.max(e, Math.min(S.sun.e * .7, S.horizon - light.y, S.horizon));
       return G.light(light.x + light.lean, e, { base: base - this.off, phi: this.phi, reach: this.reach });
     }
-    draw() { for (const i of this.items) i.draw(this.light(i.base)); }
+    draw(calm) {
+      if (this === opening) this.ground.style.setProperty("--say", (1 - clamp((scrolled - hero.clientHeight * .14) / (hero.clientHeight * .26), 0, 1)).toFixed(2));
+      for (const i of this.items) i.draw(calm ? this.still(i.base) : this.light(i.base));
+    }
+    still(base) { return G.light(this.rest.x, this.rest.e, { base: base - this.off, phi: this.phi, reach: this.reach }); }
   }
   const see = new IntersectionObserver((all) => { for (const e of all) { const s = stages.find((s) => s.sec === e.target); s.seen = e.isIntersecting; if (s.seen) ask(); } }, { rootMargin: "80px" });
 
@@ -53,31 +58,35 @@
     }
     layout() {
       const r = this.sec.getBoundingClientRect(), H = r.height, small = W < 900; this.top = r.top + scrollY;
-      this.phi = (+this.sec.dataset.phi) * (small ? .8 : 1) * clamp(VH / 900, .7, 1.1);
+      const own = W < 700 && this.sec.dataset.slim ? JSON.parse(this.sec.dataset.slim) : {};
+      this.phi = (own.phi || +this.sec.dataset.phi * (small ? .85 : 1)) * clamp(VH / 900, .7, 1.1);
       const panes = $$("[data-cast], .six li", this.sec).map((n) => { const b = n.getBoundingClientRect(); return { n, x: b.left, w: b.width, h: b.height, base: b.bottom - r.top }; });
       if (!panes.length) return;
       this.off = Math.min(...panes.map((p) => p.base)); this.reach = H - this.off; this.box.style.top = this.off + "px";
-      this.k = .6; this.canvas.width = W * this.k; this.canvas.height = this.reach * this.k; this.svg.replaceChildren(); this.items = []; this.pics = [];
-      const rest = { x: S.sun.x, e: (+this.sec.dataset.rest) * VH - this.phi - light.home, phi: this.phi };
+      this.k = W < 700 ? 1 : .75; this.canvas.width = W * this.k; this.canvas.height = this.reach * this.k; this.svg.replaceChildren(); this.items = []; this.pics = [];
+      const rest = this.rest = { x: S.sun.x, e: (own.rest || +this.sec.dataset.rest) * VH - this.phi - light.home, phi: this.phi };
       const strip = (tint, p, y1, y0 = 0, x = p.x, w = p.w) => { const g = el("g", { "data-tint": tint }, this.svg), b = el("path", { class: "beam" }, g), t = el("path", { class: "word" }, g); return { g, t, draw: (L) => beam(b, L, x, w, y1, y0) }; };
       for (const p of panes) {
         const { n } = p, tint = n.dataset.tint, media = $("video, img", n);
-        const add = (o, word) => this.items.push({ base: p.base, draw: (L) => { o.draw(L); if (word) o.t.setAttribute("d", G.cast(L, word)); } });
+        // where panes stand in two rows on a narrow screen, only the light of a pane's lower part is drawn: it would end under the next row
+        const next = Math.min(1e9, ...panes.map((q) => q.base - q.h - p.base).filter((v) => v > 0)), high = next < 1e8 ? Math.min(p.h, G.height(next * .94, rest.e, this.phi)) : p.h;
+        const add = (o, word) => this.items.push({ base: p.base, draw: (L) => { o.draw(L); if (word) this.speak(o.t, L, word); } });
         if (n.dataset.rows) {                                         // the lists in the picture: each throws its own colour and says what it is
-          this.pics.push(this.picture(p, media));
           for (const [a, b, c, d, color, text] of JSON.parse(n.dataset.rows)[W < 700 ? "slim" : "wide"]) {
             const x = p.x + a * p.w, w = (b - a) * p.w, y1 = (1 - c) * p.h, y0 = (1 - d) * p.h, a0 = G.reach(rest, y0), a1 = G.reach(rest, y1), pad = (a1 - a0) * .24;
             add(strip(color, p, y1, y0, x, w), G.sign(GLYPHS[text], rest, { x, w, a1: a0 + pad, a2: a1 - pad, fill: .8, wide: 1.15 }));
           }
         } else if (n.dataset.count != null) { this.counter(p, rest, strip(tint, p, p.h)); }
         else if (n.matches(".six li")) {
-          const o = strip(tint, p, p.h), art = $("svg", n), word = GLYPHS[n.dataset.word], low = G.reach(rest, p.h * .42);
-          add(o, G.word(word, rest, { x: p.x, w: p.w, a1: 8, low, right: W - 6, fill: .66, wide: 1.3 }));
-          this.items.push(this.shapes(art, p, o.g, r.top));
+          const o = strip(tint, p, high), art = $("svg", n), word = GLYPHS[n.dataset.word], low = G.reach(rest, p.h * .5);
+          add(o, G.word(word, rest, { x: p.x, w: p.w, a1: 8, low, right: W - 6, fill: .62, wide: 1.25, cap: p.w * .24 }));
+          if (high === p.h) this.items.push(this.shapes(art, p, o.g, r.top));
         } else if (media) this.pics.push(this.picture(p, media));
-        else add(strip(tint, p, p.h), G.word(GLYPHS[n.dataset.cast], rest, { x: p.x, w: p.w, a1: 14, low: this.reach * (W < 700 ? .3 : .75), right: W - 10, fill: .6, wide: 1.25 }));
+        else add(strip(tint, p, high), G.word(GLYPHS[n.dataset.cast], rest, { x: p.x, w: p.w, a1: 12, low: W < 700 ? 128 : this.reach * .8, right: W - 10, fill: .6, wide: 1.2, cap: p.w * .3 }));
       }
     }
+    // a word fades when the light stands so low that it lies stretched out over everything below
+    speak(t, L, word) { t.setAttribute("d", G.cast(L, word)); t.style.opacity = clamp((L.e / this.rest.e - .3) / .2, 0, 1).toFixed(2); }
     // the light through the shapes of a drawn pane: every outline point by point
     shapes(art, p, g, top) {
       const m = art.getScreenCTM(), out = $$("rect, path, circle", art).map((n) => {
@@ -94,22 +103,24 @@
       if (poster) { poster.onload = () => { take(); ask(); }; poster.src = media.poster; }
       take();
       return { p, take, live: media.tagName === "VIDEO" ? media : null, draw: (L) => {
-        const k = this.k, y0 = L.base; let last = sh;
-        for (let a = 0; a < this.reach; a += 1.7) {
+        const k = this.k, y0 = L.base, step = 1.25 / k; let last = sh;
+        ctx.save(); ctx.scale(k, k); ctx.beginPath(); ctx.clip(new Path2D(G.strip(L, p.x, p.w, p.h))); 
+        for (let a = 0; a < this.reach; a += step) {
           const q = a / (L.phi + a), y = q * L.e; if (y >= p.h) break;
-          const s = 1 / (1 - q), row = (1 - y / p.h) * sh; ctx.drawImage(small, 0, Math.max(0, row - .5), sw, Math.max(1, Math.min(last - row, sh - row)), (p.x - q * L.x) * s * k, (y0 + a) * k, p.w * s * k, 1.7 * k + .6); last = row;
+          const s = 1 / (1 - q), row = (1 - y / p.h) * sh; ctx.drawImage(small, 0, Math.max(0, row - .5), sw, Math.max(1, Math.min(last - row, sh - row)), (p.x - q * L.x) * s - 1, y0 + a, p.w * s + 2, step + .5); last = row;
         }
+        ctx.restore();
       } };
     }
     // ten seconds as a day: ALICE takes the light across the sky while the number runs down
     counter(p, rest, o) {
-      const mid = { ...rest, x: p.x + p.w / 2 }, a = W < 700 ? [14, 96] : [26, 176];
+      const mid = { ...rest, x: p.x + p.w / 2 }, a = W < 700 ? [16, 130] : [26, 230]; this.span = [p.x + p.w * .14, p.x + p.w * .86];
       const sign = (t) => { o.word = G.sign(GLYPHS[t], t === "yapmaz" ? rest : mid, { x: p.x, w: p.w, a1: a[0], a2: Math.min(a[1], G.reach(rest, p.h) * .86), wide: 1.1, fill: .8 }); o.now = t; ask(); };
       this.sign = sign; sign(this.now || "10");
-      this.items.push({ base: p.base, draw: (L) => { o.draw(L); o.t.setAttribute("d", G.cast(L, o.word)); } });
+      this.items.push({ base: p.base, draw: (L) => { o.draw(L); this.speak(o.t, L, o.word); } });
       Object.defineProperty(this, "now", { get: () => o.now, configurable: true });
     }
-    draw() { if (this.pics.length) { this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); for (const i of this.pics) { if (i.live && !i.live.paused) i.take(); i.draw(this.light(i.p.base)); } } super.draw(); }
+    draw(calm) { if (this.pics.length) { this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); for (const i of this.pics) { if (i.live && !i.live.paused) i.take(); i.draw(calm ? this.still(i.p.base) : this.light(i.p.base)); } } super.draw(calm); }
   }
 
   /* ---------------------------------------------------------------- one frame, only when something changed */
@@ -127,8 +138,8 @@
   function layout() {
     const w = document.documentElement.clientWidth, first = !W; W = w; VH = innerHeight; R = lamp.offsetWidth / 2 || 42;
     opening.layout(); light.home = W < 900 ? 22 : 38;
-    if (!taken || first) { light.x = S.sun.x; light.y = S.sun.y; light.dock = light.home; } else { light.x = clamp(light.x, 10, W - 10); light.y = clamp(light.y, 24, S.horizon - 10); }
-    for (const s of stages) if (s !== opening) s.layout();
+    if (token.busy && !first) { /* the opening is on its way */ } else if (!taken || first) { light.x = S.sun.x; light.y = S.sun.y; light.dock = light.home; } else { light.x = clamp(light.x, 10, W - 10); light.y = clamp(light.y, 24, S.horizon - 10); }
+    for (const s of stages) if (s !== opening) { s.layout(); if (s.rest) s.draw(true); }
     ask();
   }
   let later = 0; const layoutSoon = () => { clearTimeout(later); later = setTimeout(layout, 60); };
@@ -160,26 +171,36 @@
     handing = false; ask();
   }
 
-  const note = { alice: null, n: null, async show(text) {
-    this.gone(); const a = this.alice ||= new Alice(hero, { name: "ALICE", size: W < 900 ? 24 : 30 }); this.a = a; a.layer.style.zIndex = 9;
-    const x = S.sun.x + (W < 900 ? 36 : 54), y = S.sun.y + (W < 900 ? -16 : -20); this.n = await a.note(text, x, y); return a;
+  const note = { alice: null, async beside(a, text, t) {
+    const small = W < 900, px = S.sun.x + (small ? 34 : 58), py = S.sun.y - 20; await a.note(text, px, py); if (t.off) return;
+    if (!night) { const n = $(".al-note", a.layer), w = n ? n.offsetWidth : 130; await a.go(px + w + (small ? 6 : 14), py + (small ? 14 : 22), { slow: 2.4 }); }
+    setTimeout(() => { if (!t.off) { a.clear(); a.hide(); } }, 5000);
   }, gone() { if (this.a) { this.a.clear(); this.a.hide(); } } };
 
   let grab = null;
   lamp.addEventListener("pointerdown", (e) => {
-    if (e.button || handing) return; halt(); lamp.setPointerCapture(e.pointerId); lamp.classList.add("is-held");
+    if (e.button || handing) return; halt(); clearTimeout(back); lamp.setPointerCapture(e.pointerId); lamp.classList.add("is-held");
     light.x += light.lean; light.y += light.leanY; light.lean = light.leanY = 0;
     const up = track.classList.contains("is-up"); grab = { x: e.clientX - light.x, y: e.clientY - (up ? light.dock : light.y - scrolled), up, sx: e.clientX, sy: e.clientY, far: 0 };
   });
   lamp.addEventListener("pointermove", (e) => {
     if (!grab || handing) return; grab.far = Math.max(grab.far, Math.hypot(e.clientX - grab.sx, e.clientY - grab.sy)); if (grab.far < 5) return;
-    if (!taken) { taken = true; note.gone(); }
+    if (!taken) taken = true; note.gone();
     light.x = clamp(e.clientX - grab.x, 6, W - 6); const y = e.clientY - grab.y;
     if (grab.up) light.dock = clamp(y, 8, VH * .5);
     else { light.y = Math.max(20, y + scrolled); if (light.y > S.horizon + R * .15) { grab = null; lamp.classList.remove("is-held"); return void hand(); } }
     ask();
   });
-  const drop = () => { if (!grab) return; const g = grab; grab = null; lamp.classList.remove("is-held"); if (g.far >= 5) { quiet = true; setTimeout(() => { quiet = false; }, 50); if (g.up) go({ dock: light.home }, 500); } };
+  // left where the words can't be read, ALICE takes the light back to the one place from which they can
+  let back = 0, times = 0;
+  const backSoon = () => { clearTimeout(back); back = setTimeout(async () => {
+    const r = S.sun; if (handing || grab || scrolled > 60 || times > 1 || Math.hypot(light.x - r.x, light.y - r.y) < 24) return;
+    times++; halt(); const t = token, a = note.alice ||= new Alice(hero, { name: "ALICE", size: W < 900 ? 24 : 30 }); note.a = a; a.clear(); a.layer.style.zIndex = 9;
+    if (!night) { a.show(light.x + W * .2, S.horizon + 60); await Alice.wait(240); if (t.off) return a.hide(); await a.go(light.x + 4, light.y + 4, { slow: 2.4, click: true }); }
+    const x0 = light.x, y0 = light.y; if (t.off || !await play(1500, (u) => { u = soft(u); light.x = mix(x0, r.x, u); light.y = mix(y0, r.y, u); if (!night) a.at(light.x + 4, light.y + 4); }, t)) return a.hide();
+    note.beside(a, "Buradan okunuyor.", t);
+  }, 4200); };
+  const drop = () => { if (!grab) return; const g = grab; grab = null; lamp.classList.remove("is-held"); if (g.far >= 5) { quiet = true; setTimeout(() => { quiet = false; }, 50); if (g.up) go({ dock: light.home }, 500); else backSoon(); } };
   let quiet = false;                                                 // the click that ends a drag is no press
   lamp.addEventListener("pointerup", drop); lamp.addEventListener("pointercancel", drop);
   lamp.addEventListener("click", () => { if (!quiet) hand(); });
@@ -206,15 +227,12 @@
     const x0 = light.x, y0 = light.y;
     const ok = await play(1900, (u) => { u = 1 - (1 - u) ** 4; light.x = mix(x0, r.x, u); light.y = mix(y0, r.y, u); if (!night) a.at(light.x + 4, light.y + 4); }, t);
     if (!ok) return; token.busy = false; a.click();
-    const px = r.x + (W < 900 ? 34 : 58), py = r.y - (W < 900 ? 20 : 20);
-    if (!night) { await Alice.wait(260); await a.go(W < 900 ? px + 110 : px + 215, py + 48, { slow: 2.4 }); }
-    if (t.off) return; await a.note(night ? "Işık bende. Tut ve çek." : "Işığı tut ve çek.", px, py);
-    setTimeout(() => { if (!t.off && !taken) { a.hide(); } }, 5000);
+    if (!night) await Alice.wait(260); if (!t.off) note.beside(a, night ? "Işık bende. Tut ve çek." : "Işığı tut ve çek.", t);
   }
   let counted = false;
   async function count(stage) {
     halt(); const t = token, x0 = light.x; t.count = true; counted = true; if (still()) return stage.sign("10");
-    const sweep = play(10000, (u) => { light.x = mix(W * .04, W * .96, u); const n = Math.max(1, 10 - Math.floor(u * 10)); if (stage.now !== String(n)) stage.sign(String(n)); }, t);
+    const sweep = play(10000, (u) => { light.x = mix(...stage.span, u); const n = Math.max(1, 10 - Math.floor(u * 10)); if (stage.now !== String(n)) stage.sign(String(n)); }, t);
     if (await sweep) { stage.sign("yapmaz"); await go({ x: taken ? x0 : S.sun.x }, 1100, soft); } else if (stage.now !== "yapmaz") stage.sign("10");
   }
 
