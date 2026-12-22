@@ -1,29 +1,27 @@
 // The day: a sunlit copy of the page, cut to the light of the window (light.js), and the hour told by how far the page is scrolled.
 (() => {
-  const root = document.documentElement, page = document.querySelector(".page"), pill = document.querySelector(".get");
+  const root = document.documentElement, page = document.querySelector(".page");
   const still = matchMedia("(prefers-reduced-motion: reduce)"), dark = matchMedia("(prefers-color-scheme: dark)");
   const night = () => root.dataset.theme ? root.dataset.theme === "dark" : dark.matches;
   const DOWNLOADS = "https://github.com/Viox-Development/alice-agent/releases/latest/download/";
   const os = /android/i.test(navigator.userAgent) ? "ALICE.apk" : /windows/i.test(navigator.userAgent) ? "ALICE-Setup.exe" : /linux|x11/i.test(navigator.userAgent) ? "ALICE-x86_64.AppImage" : "";
   for (const a of document.querySelectorAll("[data-get]")) a.href = os ? DOWNLOADS + os : "#indir";
-  // a cropped picture needs an edge of its own, so that its shadow can lie outside it
-  for (const c of document.querySelectorAll(".crop")) { const cut = document.createElement("div"); cut.className = "cut"; cut.append(...c.childNodes); c.append(cut); }
 
   /* ---- the sunlit copy: the same words in black, the app in its light theme */
   const hourswitch = document.querySelector(".hourswitch"); hourswitch.hidden = false;
   const name = () => { const t = night() ? "Gündüze geç" : "Geceye geç"; for (const b of document.querySelectorAll(".hourswitch")) b.textContent = t; };
-  const sun = Object.assign(document.createElement("div"), { className: "sun" }), copy = page.cloneNode(true), sunPill = sun.cloneNode();
+  const sun = Object.assign(document.createElement("div"), { className: "sun" }), copy = page.cloneNode(true);
   for (const n of copy.querySelectorAll("[id]")) n.removeAttribute("id");
   for (const i of copy.querySelectorAll("img")) { i.loading = "eager"; i.src = i.getAttribute("src").replace("-dark.", "-light."); i.alt = ""; }
   for (const s of copy.querySelectorAll("source")) s.srcset = s.srcset.replace("-dark.", "-light.");
   for (const v of copy.querySelectorAll("video")) { const b = document.createElement("div"); b.style.aspectRatio = "900 / 534"; v.replaceWith(b); }
-  sun.append(copy); sunPill.classList.add("pill"); sunPill.append(pill.cloneNode(true));
-  for (const n of [sun, sunPill]) { n.setAttribute("aria-hidden", "true"); n.inert = true; document.body.append(n); }
-  // small print is cut by the window's edge but not by its bars: ink stays ink where a thin shadow crosses it
+  sun.append(copy);
+  sun.setAttribute("aria-hidden", "true"); sun.inert = true; document.body.append(sun);
+  // words change colour at the window's edge but not at its bars: ink stays ink where a thin shadow crosses it. Only the name is cut by both
   const words = document.createElement("div"), print = copy.cloneNode(true); words.className = "sun words"; for (const i of print.querySelectorAll("img, source")) { i.removeAttribute("src"); i.removeAttribute("srcset"); } words.append(print);
   words.setAttribute("aria-hidden", "true"); words.inert = true; document.body.append(words);
   // what the mouse or the keyboard is on shows in the light too
-  const all = "a, button", own = [...page.querySelectorAll(all), pill], twin = [...copy.querySelectorAll(all), sunPill.firstChild];
+  const all = "a, button", own = page.querySelectorAll(all), twin = copy.querySelectorAll(all);
   own.forEach((n, i) => { for (const [on, off, c] of [["pointerenter", "pointerleave", "is-hover"], ["focus", "blur", "is-focus"]]) { n.addEventListener(on, () => { if (c === "is-hover" || n.matches(":focus-visible")) twin[i].classList.add(c); }); n.addEventListener(off, () => twin[i].classList.remove(c)); } });
 
   /* ---- the hour */
@@ -49,7 +47,7 @@
     const real = h > 21 && h < 25.5 && playing ? h - 24 : h, t = throwOf(real, R), wall = colour(WALL, real);
     root.style.backgroundColor = wall;
     const on = t.up > 0 && H > 0;
-    sun.style.visibility = sunPill.style.visibility = on ? "" : "hidden";
+    sun.style.visibility = on ? "" : "hidden";
     words.style.opacity = on && h > 6.6 && h < 19.5 ? 1 : 0;                 // over a wall this dark, black print would be lost in the bars
     if (glass) { glass.style.stroke = wall; glass.firstChild?.setAttribute("transform", glassAt(t)); }
     if (!on) return;
@@ -58,8 +56,6 @@
     words.style.clipPath = `path("${outline(t, R) || "M0 0"}")`;
     sun.style.backgroundColor = lit(real); sun.classList.toggle("moon", t.moon);
     sun.style.setProperty("--shade", wall); sun.style.setProperty("--sx", t.k.toFixed(3)); sun.style.setProperty("--sy", t.s.toFixed(3));
-    const b = pill.getBoundingClientRect();
-    sunPill.style.clipPath = `path(evenodd, "${lightPath(t, R, { clock: false, cat: 0, dx: -b.left, dy: -b.top }) || "M0 0"}")`;
   }
 
   /* ---- scrolling: the copy follows on the compositor where the browser can, else here */
@@ -99,7 +95,7 @@
     }
     await Alice.wait(120); if (mine.off) return;
     hand.click(); endCat(true);
-    const p = catPane(), [x, y] = put(throwOf(last, R).m, p.u + p.w * (W < 700 ? .92 : 1.16), p.v + p.h * (W < 700 ? .06 : .3));
+    const p = catPane(), [x, y] = put(throwOf(last, R).m, p.u + p.w * (W < 700 ? .74 : 1.16), p.v + p.h * (W < 700 ? .06 : .3));
     hand.go(x, y);
   }
   function endCat(stay) { drawn = true; if (drawing) drawing.off = true; glass?.remove(); glass = null; if (!stay && hand) { const h = hand; hand = null; h.stop(); h.hide(); setTimeout(() => h.host.remove(), 250); } if (!playing) paint(last); }

@@ -34,6 +34,9 @@ p = await open({ w: 390, h: 844 }); await p.waitForTimeout(6500); await check(p,
 p = await open({ w: 1100, h: 700 }); await p.waitForTimeout(6500); await day(p, "small", ["first", "focus", "cat"]);
 p = await open({ w: 390, h: 844, theme: "dark" }); await p.waitForTimeout(6500); await shot(p, "phone-dark");
 p = await open({ w: 768, h: 1024 }); await p.waitForTimeout(6500); await day(p, "tab", ["first", "focus", "fly"]);
+{ const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, javaScriptEnabled: false }), q = await c.newPage(); await q.goto(base + "index.html"); await q.waitForTimeout(800); await shot(q, "nojs", { fullPage: true }); }
+p = await open(); await p.waitForTimeout(6500); for (let i = 0; i < 5; i++) await p.keyboard.press("Tab"); await shot(p, "keyboard"); log.push("focus " + await p.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+for (const [i, d] of [0, 260, 520, 780, 1040, 1300].entries()) { await p.evaluate((v) => scrollTo(0, v), 3273 + d); await p.waitForTimeout(200); await shot(p, "walk-" + i); }
 p = await open({ still: true }); await p.waitForTimeout(600); await shot(p, "still", { fullPage: true, scale: "css" }); await check(p, "still");
 /* ---------------------------------------------------------------- to here */
 writeFileSync(`${out}/log.txt`, (log.join("\n") || "clean") + "\n"); console.log(log.join("\n") || "clean");
