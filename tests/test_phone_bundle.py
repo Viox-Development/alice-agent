@@ -86,6 +86,25 @@ def test_rebuilding_replaces_the_old_bundle(tmp_path):
     assert not (tmp_path / "static" / "stale.js").exists()
 
 
+def test_a_file_that_is_held_for_a_moment_is_waited_for(tmp_path, monkeypatch):
+    b, real, tried = _bundler(), shutil.rmtree, []
+
+    def held(folder):
+        tried.append(folder)
+        if len(tried) < 3:
+            raise OSError(145, "The directory is not empty")
+        real(folder)
+
+    monkeypatch.setattr(b.shutil, "rmtree", held)
+    old = tmp_path / "old"
+    old.mkdir()
+    b.clear(old, wait=0)
+    assert not old.exists() and len(tried) == 3
+    monkeypatch.setattr(b.shutil, "rmtree", lambda folder: (_ for _ in ()).throw(OSError(145, "held")))
+    with pytest.raises(OSError):
+        b.clear(tmp_path, tries=2, wait=0)
+
+
 def test_the_served_page_loads_backend_js_before_m_js():
     page = (STATIC / "m.html").read_text(encoding="utf-8")
     assert page.index("/static/backend.js") < page.index("/static/m.js")
