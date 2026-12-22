@@ -149,3 +149,9 @@ def test_one_place_says_what_alice_has_to_say(tmp_path):
     got = page(tmp_path, JOB + """const during = win.LIVE.said(); finish("Mail is open."); out([during, win.LIVE.said()]);""")
     assert got == [{"phase": "acting", "line": "Opening Mail", "answer": "", "failed": False},
                    {"phase": "done", "line": "Done", "answer": "Mail is open.", "failed": False}]
+
+
+def test_the_bar_wears_the_look_chosen_in_alice(tmp_path):
+    got = page(tmp_path, """const look = () => doc.documentElement.dataset.theme || "system"; const seen = [look()];
+      for (const theme of ["dark", "light", "system"]) { send({ type: "live", theme }); seen.push(look()); } out(seen);""")
+    assert got == ["system", "dark", "light", "system"]

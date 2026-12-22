@@ -6,6 +6,8 @@ Checked against `alice/app/live.py`, `alice/app/static/live.html`, `live.css`, `
 ALICE Live is a small bar that stays on top of every window at the bottom of the screen while ALICE uses the computer.
 Open it with **Ctrl+Alt+Space** (whatever program you are in), or the pointer button next to Settings at the bottom of
 the sidebar.
+It opens at the bottom of the monitor you are working on (Windows; the main one when the two are scaled differently) and wears the
+light or dark look chosen in ALICE's settings.
 
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
   One press of the microphone is enough: ALICE stops by herself once you have spoken and then been quiet for a moment

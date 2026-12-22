@@ -891,6 +891,7 @@ function setPref(k, v) {
   PREFS[k] = v;
   savePrefs();
   applyPrefs();
+  if (k === "theme") api("/api/live/theme", { theme: v });  // the bar of ALICE Live is a window of its own and follows
 }
 function toggleVerbose() {
   setPref("verbose", !PREFS.verbose);
