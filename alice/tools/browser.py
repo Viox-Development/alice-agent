@@ -729,6 +729,26 @@ def format_snapshot(page_title: str, url: str, items: list[dict[str, Any]]) -> s
     return "\n".join(rows)
 
 
+def unseen(ctx: ToolContext, action: str) -> str:
+    """Why a live model's scroll or key in ALICE's own browser is not what the user asked for ("" = it may be). The user looks at
+    a window of their own; "scrolled: 600" came back from a page nobody saw, and they heard "kaydırdım"."""
+    if action not in ("scroll", "press", "back") or not isinstance(ctx.state.get("close_looks"), list):
+        return ""  # close_looks: a live model that is shown the screen (voice/one_model.py)
+    from alice.modes.policy import current_mode
+    from alice.reflex.observers import front_title
+
+    if current_mode(ctx) != "drive":
+        return ""  # in Background this browser is where she works
+    b = ctx.state.get("browser")
+    if b is not None and not getattr(b, "builtin", False):
+        return ""  # the user's own browser
+    title = front_title()
+    if not title or "ALICE" in title:
+        return ""  # its panel can be seen, or it can't be told
+    return ("NOT DONE: `browser` is ALICE's own browser, and the user is looking at another window. For the page on their screen use hands "
+            "(do: scroll, at the place) or reflex.")
+
+
 class Browser(Tool):
     name = "browser"
     untrusted = True
@@ -809,6 +829,8 @@ class Browser(Tool):
         guard(ctx, "browser", action)  # Guide mode: read and highlight only, no DOM input or navigation (#1366)
         from alice.modes.dry_run import intercept
 
+        if why := unseen(ctx, action):
+            return ToolResult(why, is_error=True)
         target = next((f"{k} {kw[k]}" for k in ("element_id", "url", "index") if kw.get(k) not in (None, "")), "")
         previewed = intercept(ctx, "browser", action, target=target, text=str(kw.get("text") or ""),
                               keys=str(kw.get("keys") or ""))

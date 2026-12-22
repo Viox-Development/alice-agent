@@ -64,8 +64,8 @@ MODES_PROMPT = """
 The bar is in one of four modes, and the tools refuse what a mode doesn't allow. You begin in Drive; a note tells you when
 the user has chosen another one.
 - Drive: click and type for them with `reflex`.
-- Guide: never act. Show them where: `draw` a circle or an arrow with a short label on the thing you see, numbers when there
-  are several steps, and say in one short sentence what to do.
+- Guide: never act. Show them where: `draw` a circle or an arrow with a short label on the thing you see, always with its name,
+  numbers when there are several steps, and say in one short sentence what to do.
 - Preview: call `reflex` as in Drive. Nothing runs: the steps are shown as a plan, and the user decides.
 - Background: never the mouse or the screen in front. `browser` for sites, `ui_act` for apps.
 """
@@ -612,9 +612,14 @@ class BarSession(ScreenSession):
                 except LiveError:
                     pass  # known by `lost`
             elif not self._acted and deeds.order(step.heard or self._wanted):
-                self.log("live bar: it said it did something and had not, twice; the user is told")
                 if self._stream is not None:
                     self._stream.on_reset()
+                if self._pushed == 2:  # its step may be on the way: "I couldn't do that" was followed by the deed, 0.7 s later
+                    self._unmet, self._asked = step.heard, asked
+                    self._pointer("quiet")
+                    self._no_better(step, self.COMING)
+                    return
+                self.log("live bar: it said it did something and had not, twice; the user is told")
                 step.text = deeds.honest()
         self._pushed = 0  # answered, one way or the other: the next claim gets its own chance
         if not (self.in_turn or step.calls):
@@ -623,6 +628,13 @@ class BarSession(ScreenSession):
         if self._wipes(step.heard) and step.calls:
             self._answer(step.calls, WIPED)
             step.calls, step.text = [], step.text or _("Done.")
+        if self._stops(step.heard):
+            # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
+            # rule, and she played on. An empty answer to it is the same: the word was lost with it, and she never stopped.
+            self._stopped = time.monotonic()
+            self._answer(step.calls, "not done: the user said stop. Wait for the user.")
+            threading.Thread(target=self._halt, daemon=True, name="alice-live-bar-stop").start()
+            return
         if not step.calls and not step.text.strip():
             if asked and not self.in_turn:  # a request, and the model has nothing to say to it: known now, not after the wait
                 step.at = time.monotonic()
@@ -633,13 +645,6 @@ class BarSession(ScreenSession):
             elif self.ear is not None and not (self.in_turn or self._cut):
                 self.ear.nothing()
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
-        if self._stops(step.heard):
-            # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
-            # rule, and she played on.
-            self._stopped = time.monotonic()
-            self._answer(step.calls, "not done: the user said stop. Wait for the user.")
-            threading.Thread(target=self._halt, daemon=True, name="alice-live-bar-stop").start()
-            return
         if not step.heard and time.monotonic() - self._stopped < self.REFUSE and self._voice_at < self._stopped + self.END_OF_DUR:
             # Nobody has spoken since "dur", so this belongs to what was stopped. Her "tamam" to it is no request either: it
             # began a turn that waited for words, took those of the next request, and that one was then refused.
@@ -663,7 +668,10 @@ class BarSession(ScreenSession):
     AFTER = 3.0  # s after a job in which a claim without the user's words is about that job
     BETTER = 3.5  # s: how long a claim that went back may stay without another answer
 
-    def _no_better(self, step: Step) -> None:
+    COMING = 1.5  # s after the second claim: the step for it may still come
+    LATELY = 60.0  # s: what it says without having been asked for anything is about what it did just now
+
+    def _no_better(self, step: Step, wait: float | None = None) -> None:
         """It went back, and nothing comes: then it counts as said twice, and the user isn't left without a word."""
         now = self._now
 
@@ -672,13 +680,13 @@ class BarSession(ScreenSession):
                 now.text = step.text
                 self._finish()
 
-        timer = threading.Timer(self.BETTER, check)
+        timer = threading.Timer(self.BETTER if wait is None else wait, check)
         timer.daemon = True
         timer.start()
 
     def _baseless(self, step: Step) -> str:
         """"Tıkladım", "hemen açıyorum", with no step behind it, or on top of a step that failed: what the model is told."""
-        if (step.calls or self._calls or self._cut or not deeds.says_it_acts(step.text) or self._stops(step.heard)
+        if (step.calls or self._calls or self._cut or not deeds.says_it_acts(step.text, step.heard or self._wanted) or self._stops(step.heard)
                 or time.monotonic() - self._stopped < self.REFUSE):
             return ""
         if self.open_mic and not self.in_turn and not step.heard and self._voice_at < self._left:
@@ -686,8 +694,9 @@ class BarSession(ScreenSession):
         if ALICE.drawn and wipe_words(step.heard):
             return ""  # they are off the screen already
         said = step.text.strip()
-        if deeds.question(step.heard or self._wanted) or step.heard and self.in_turn and not deeds.order(step.heard):
-            return ""  # "yaptın mı?", or a word beside the job
+        lately = self.in_turn or time.monotonic() - self._acted_until < self.LATELY
+        if deeds.question(step.heard or self._wanted) or step.heard and lately and not deeds.order(step.heard):
+            return ""  # "yaptın mı?", a word beside the job, or "tamam, güzel" after it: "evet, açtım" is true then
         if not self._acted or step.heard and self.in_turn:
             return deeds.nothing_done(said)
         return deeds.it_failed(said, self._last) if self.in_turn and deeds.failed(self._last) else ""
