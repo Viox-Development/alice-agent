@@ -60,12 +60,12 @@ Fast screen loop: turns the screen into a list of candidates and picks one actio
 
 ### Computer control
 
-Screenshots, mouse and keyboard, clipboard, app windows and UI Automation.
+Screenshots, mouse and keyboard, clipboard, app windows and UI Automation; draws, drags, plays and taps a beat at the points it sees, many steps in one call.
 
 | | |
 |---|---|
 | Docs | [README.md#using-it](../README.md#using-it) |
-| Code | [`alice/tools/computer.py`](../alice/tools/computer.py), [`alice/tools/desktop.py`](../alice/tools/desktop.py), [`alice/computer_agent.py`](../alice/computer_agent.py) |
+| Code | [`alice/tools/computer.py`](../alice/tools/computer.py), [`alice/tools/hands.py`](../alice/tools/hands.py), [`alice/tools/desktop.py`](../alice/tools/desktop.py), [`alice/computer_agent.py`](../alice/computer_agent.py) |
 | Install | `pip install "alice-harness[computer]"` (or pick it in the setup wizard) |
 
 ### Browser automation
