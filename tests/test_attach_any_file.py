@@ -310,6 +310,18 @@ def test_read_file_reads_a_document_and_fences_an_attached_one(ctx, tmp_path):
     assert guard.tainted(ctx) == "attached file"
 
 
+def test_an_attached_pdf_is_read_in_a_process_of_its_own(ctx, monkeypatch):
+    from alice.tools import files
+    from alice.tools.base import ToolError
+
+    monkeypatch.setattr(files, "read_pdf", lambda *a: pytest.fail("read in ALICE's own process"))
+    f = _file("a.pdf", make_pdf("one", "two", "three"))
+    out = files.ReadFile().run(ctx, f["path"], pages="2-3").text
+    assert "two" in out and "three" in out and "one" not in out and out.startswith("<untrusted_content")
+    with pytest.raises(ToolError, match="out of range"):
+        files.ReadFile().run(ctx, f["path"], pages="9")
+
+
 def test_read_file_listens_to_a_recording(ctx, tmp_path, monkeypatch):
     from alice.tools import soundtool
     from alice.tools.base import ToolError

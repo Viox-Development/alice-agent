@@ -626,8 +626,9 @@ def extract(path: str | Path, limit: int) -> Doc:
 
 
 # ------------------------------------------------------------------------------------------ in a process of its own
-def read(path: str | Path, limit: int, timeout: float = TIMEOUT, run: Any = None) -> Doc:
-    """extract() in its own process: a file made to hang or to eat the memory ends that process, not ALICE."""
+def read(path: str | Path, limit: int, timeout: float = TIMEOUT, run: Any = None, pages: str | None = None) -> Doc:
+    """extract() in its own process: a file made to hang or to eat the memory ends that process, not ALICE.
+    pages: these pages of a PDF ("3", "1-5", "" for all), read as read_file does."""
     from alice.runtime import console_python
     from alice.sandbox import scrub_env
 
@@ -636,9 +637,9 @@ def read(path: str | Path, limit: int, timeout: float = TIMEOUT, run: Any = None
     # can hold a json.py of somebody else's.
     home = str(Path(__file__).resolve().parents[1])
     env = {**scrub_env(dict(os.environ)), "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    cmd = [str(console_python()), "-m", "alice.docread", str(p), str(int(limit)), *([] if pages is None else ["--pages=" + pages])]
     try:
-        r = (run or subprocess.run)([str(console_python()), "-m", "alice.docread", str(p), str(int(limit))],
-                                    capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout, cwd=home, env=env,
+        r = (run or subprocess.run)(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout, cwd=home, env=env,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         d = json.loads(r.stdout)
         return Doc(**d)
@@ -646,6 +647,16 @@ def read(path: str | Path, limit: int, timeout: float = TIMEOUT, run: Any = None
         return Doc(kind_of(p), note="reading it took too long, so its text is not here")
     except (OSError, ValueError, TypeError):
         return Doc(kind_of(p), note="it could not be read")
+
+
+def _pages(p: Path, pages: str, limit: int) -> Doc:
+    from alice.tools.base import ToolError
+    from alice.tools.files import read_pdf
+
+    try:
+        return Doc("PDF", read_pdf(p, pages or None, limit))
+    except ToolError as e:
+        return Doc("PDF", note=str(e))
 
 
 def main(argv: list[str]) -> int:
@@ -657,7 +668,7 @@ def main(argv: list[str]) -> int:
         pass  # Windows has no such limit, and macOS may refuse it: the time limit still holds
     p = Path(argv[0])
     try:
-        doc = extract(p, int(argv[1]))
+        doc = extract(p, int(argv[1])) if len(argv) < 3 else _pages(p, argv[2].removeprefix("--pages="), int(argv[1]))
     except Unreadable as e:
         doc = Doc(kind_of(p), note=f"it could not be read ({e})")
     except (Exception, MemoryError, RecursionError) as e:  # noqa: BLE001 - whatever is in the file, the answer is a Doc

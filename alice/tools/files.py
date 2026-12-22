@@ -397,12 +397,17 @@ def _document(p: Path) -> tuple[str, str, list[str]]:
     return doc.text, f"{doc.kind}{': ' + doc.note if doc.note else ''}", doc.images
 
 
+def _attached(p: Path) -> bool:
+    from alice.config import alice_home
+
+    return p.is_relative_to((alice_home() / "attachments").resolve())
+
+
 def _fence_attached(ctx: ToolContext, p: Path, result: ToolResult) -> ToolResult:
     """A file attached to a chat is outside content each time it is read, also in a later turn (alice/app/attachments.py)."""
     from alice import guard
-    from alice.config import alice_home
 
-    if not guard.enabled(ctx) or not p.is_relative_to((alice_home() / "attachments").resolve()):
+    if not guard.enabled(ctx) or not _attached(p):
         return result
     from dataclasses import replace
 
@@ -452,7 +457,16 @@ class ReadFile(Tool):
             mark_read(ctx, p)
             return ToolResult(f"image: {p}", images=[file_to_png_b64(p, ctx.config.agent.get("screenshot_max_width", 1366))])
         if p.suffix.lower() == ".pdf":
-            content = read_pdf(p, pages, int(ctx.config.agent.get("tool_output_chars", 12000)) * 4)
+            most = int(ctx.config.agent.get("tool_output_chars", 12000)) * 4
+            if _attached(p):  # from outside: a PDF made to hang its reader must not hang ALICE
+                from alice import docread
+
+                doc = docread.read(p, most, pages=pages or "")
+                if not doc.text:
+                    raise ToolError(doc.note or "could not read the PDF")
+                content = doc.text
+            else:
+                content = read_pdf(p, pages, most)
             mark_read(ctx, p)
             return ToolResult(content)
         document = p.suffix.lower() in (".rtf", ".eml") or _is_binary(p)
