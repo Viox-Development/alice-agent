@@ -199,6 +199,9 @@ def under(x: int, y: int) -> tuple[str, str]:
     if sys.platform != "win32":
         return "", ""
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto import Desktop
 
         el = Desktop(backend="uia").from_point(x, y).element_info
@@ -217,6 +220,9 @@ def typing_into() -> tuple[str, str]:
     if sys.platform != "win32":
         return "", ""
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto.uia_defines import IUIA
 
         el = IUIA().iuia.GetFocusedElement()

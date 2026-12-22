@@ -758,6 +758,9 @@ def navigate_tab(target: str, title: str | None = None, new_tab: bool | None = N
 # ------------------------------------------------------------------- UIA tree
 def _foreground_uia(title: str | None):
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto import Desktop
     except ImportError as e:
         raise ToolError("pywinauto is not installed: pip install 'alice-harness[computer]'") from e
@@ -824,6 +827,9 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
         raise ToolError("ui_elements works on Windows (UI Automation), Linux (AT-SPI) and macOS (Accessibility) for now. "
                         "Elsewhere use the computer tool.")
     if hwnd:
+        from alice import uia
+
+        uia.ready()
         from pywinauto import Desktop
 
         win = Desktop(backend="uia").window(handle=hwnd).wrapper_object()

@@ -196,6 +196,9 @@ class Folder:
         subprocess.Popen(["explorer.exe", str(self.dir)])
 
         def watch() -> None:
+            from alice import uia
+
+            uia.ready()
             from pywinauto import Desktop
 
             seen: list[str] = []
