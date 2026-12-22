@@ -287,6 +287,14 @@ async function attach(ask) {
   live.cardHidden = false;
   draw();
   q.focus();
+  if (one) attachToVoice(one);
+}
+// With the microphone open it goes to the one live model at once: "what is this?", said next, is about it
+async function attachToVoice(o) {
+  const a = live.attached;
+  if (!a || !o.out.id || o.ending) return;
+  const r = await api("/api/live/voice/attach", { id: o.out.id, attached: a });
+  if (r && r.ok && live.attached === a) { live.attached = null; draw(); }
 }
 const attachWindow = () => attach({});
 const attachArea = () => attach({ part: "area" });
@@ -593,6 +601,8 @@ function showError(text) {
 
 function setBusy(on) {
   live.busy = on;
+  const win = winApi();
+  if (win && win.unseen) win.unseen(on);  // ALICE's own pictures of the screen are of the user's work, not of this bar
   if (on) {
     if (["idle", "done", "preview", "taken"].includes(live.phase)) live.phase = "thinking";
     pollState();
@@ -1103,7 +1113,9 @@ async function startOne(open) {
     return;
   }
   out.id = r.id;
+  if (live.attached) await attachToVoice(one);  // before the words it goes with
   out.go();
+  if (!one || one.out !== out) return;  // closed meanwhile
   if (open) {
     hold(false);  // from here on the service hears for itself when they speak
     live.ear = true;

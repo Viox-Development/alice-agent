@@ -198,6 +198,23 @@ def test_the_keyboard_goes_to_the_window_the_user_is_in_now(windows):
     assert windows.api.give_back() and windows.brought == [7, 7]
 
 
+@pytest.mark.parametrize("code, window", [(1, True), (0, False), (None, False)])
+def test_a_bar_that_dies_at_once_is_opened_in_a_browser_window(monkeypatch, code, window):
+    """The shortcut did nothing at all where the bar's own window can't be made, and nobody said why."""
+    import subprocess
+
+    opened = []
+
+    def wait(limit):
+        if code is None:
+            raise subprocess.TimeoutExpired("bar", limit)
+        return code
+
+    monkeypatch.setattr(live, "_browser_window", opened.append)
+    live._opened(SimpleNamespace(wait=wait), "http://127.0.0.1:1/live")
+    assert opened == (["http://127.0.0.1:1/live"] if window else [])
+
+
 @pytest.mark.parametrize("stubborn", [0, 1, 2])
 def test_a_window_windows_refuses_to_bring_is_asked_for_another_way(monkeypatch, stubborn):
     import ctypes
@@ -249,6 +266,14 @@ def test_the_window_below_the_bar_is_the_first_one_a_user_works_in(monkeypatch):
     assert live._window_under(8) == 0
 
 
+def test_the_bar_is_not_in_alices_pictures_while_she_works(windows):
+    import ctypes
+
+    asked = []
+    ctypes.windll.user32.SetWindowDisplayAffinity = lambda h, how: asked.append((h, how)) or 1
+    assert windows.api.unseen(True) and windows.api.unseen(False) and asked == [(1, 0x11), (1, 0)]
+
+
 def test_a_window_the_user_already_went_to_is_left_alone(windows):
     windows.front = 9
     assert windows.api.give_back() and windows.brought == []
@@ -281,6 +306,9 @@ def test_one_bar_and_a_closed_one_opens_again_at_once(monkeypatch):
 
         def poll(self):
             return self.code
+
+        def wait(self, limit):
+            return 0
 
     monkeypatch.setattr(live, "has_webview", lambda: True)
     monkeypatch.setattr(live.subprocess, "Popen", Proc)
