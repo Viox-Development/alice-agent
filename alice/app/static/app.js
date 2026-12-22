@@ -129,12 +129,8 @@ const IC = {
 
 marked.setOptions({ gfm: true, breaks: false });
 function renderMd(text) {
-  const html = DOMPurify.sanitize(marked.parse(text || ""), {
-    FORBID_TAGS: ["style", "form", "input", "button", "iframe", "object", "embed", "img"],
-    FORBID_ATTR: ["style"],
-  });
   const tpl = document.createElement("template");
-  tpl.innerHTML = html;
+  tpl.innerHTML = mdHtml(text);  // md.js
   // Wrap code blocks in a box with a header and a copy button.
   for (const pre of tpl.content.querySelectorAll("pre")) {
     const code = pre.querySelector("code");

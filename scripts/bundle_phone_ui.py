@@ -39,7 +39,7 @@ FOLLOW = (".html", ".css", ".js")
 # The licences of the fonts and libraries the page carries travel with them.
 ALWAYS = ("GEIST-LICENSE.txt", "LUCIDE-LICENSE.txt", "SOURCE-SERIF-LICENSE.md")
 # The bundled page reaches its backend across origins (http on the home network, https through the relay or a cloud).
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' data: blob: http: https:; connect-src http: https:; font-src 'self'; "
        "frame-src 'self' blob: http: https:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'")
 

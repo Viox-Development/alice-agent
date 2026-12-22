@@ -126,7 +126,7 @@ function rel(ts) {
   return new Date(ts * 1000).toLocaleDateString(ALICE_LOCALE, { day: "numeric", month: "short" });
 }
 const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString(ALICE_LOCALE, { hour: "2-digit", minute: "2-digit" });
-const md = (t) => DOMPurify.sanitize(marked.parse(t || ""));
+const md = mdHtml;  // md.js
 const shortModel = (ref) => (ref ? ref.split(":").slice(1).join(":") || ref : _("no model"));
 const COLORS = ["#2f6bff", "#c2410c", "#15803d", "#7c3aed", "#a16207", "#be123c", "#0e7490", "#4d7c0f"];
 const colorOf = (name) => COLORS[[...String(name)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];

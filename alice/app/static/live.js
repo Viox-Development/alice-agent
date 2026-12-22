@@ -94,7 +94,7 @@ async function api(path, body) {
   }
 }
 
-const md = (t) => DOMPurify.sanitize(marked.parse(t || ""));
+const md = mdHtml;  // md.js
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
