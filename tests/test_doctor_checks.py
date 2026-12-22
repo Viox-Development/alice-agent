@@ -340,15 +340,7 @@ def test_run_all_returns_one_row_per_check_even_when_they_crash(monkeypatch):
     assert rows[4].name == "Gmail" and rows[4].detail == "RuntimeError: down"
 
 
-# ---------------------------------------------------------------- test_ref / test_refs
-
-
-def test_test_ref_survives_a_broken_cache(monkeypatch):
-    from alice.providers import ranking
-
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: (_ for _ in ()).throw(OSError("bad json")))
-    assert doctor.test_ref(None, "x", SimpleNamespace(models=["m1"])) == "x:m1"
-    assert doctor.test_ref(None, "x", SimpleNamespace()) == ""
+# ---------------------------------------------------------------- test_refs
 
 
 class Router:
@@ -361,25 +353,7 @@ class Router:
         return SimpleNamespace(list_models=lambda: self.ids)
 
 
-def test_test_refs_order_and_skips(monkeypatch):
-    from alice.providers import ranking
-
-    results = {
-        "1": {"ref": "p:bad-auth", "ok": False, "error_kind": "auth"},
-        "2": {"ref": "p:gone", "ok": False, "error_kind": "not_found"},
-        "3": {"ref": "p:slow", "ok": False, "error_kind": "server", "quality": 9},
-        "4": {"ref": "p:good", "ok": True, "quality": 5},
-        "5": {"ref": "q:other", "ok": True, "quality": 10},
-    }
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {"results": results})
-    refs = doctor.test_refs(Router(), "p", SimpleNamespace(models=["good", "listed"]), "p:mine", limit=4)
-    assert refs == ["p:mine", "p:good", "p:slow", "p:listed"]
-
-
-def test_test_refs_with_a_broken_cache_and_catalog(monkeypatch):
-    from alice.providers import ranking
-
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: (_ for _ in ()).throw(OSError("bad")))
+def test_test_refs_without_a_readable_list():
     assert doctor.test_refs(Router(fail=True), "p", SimpleNamespace(models=[])) == []
 
 
@@ -409,10 +383,8 @@ def test_short_err_is_cut():
 
 
 def probe(monkeypatch, providers, script, **kw):
-    from alice.providers import ranking
     from tests.conftest import FakeProvider, make_config
 
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
     return {r["name"]: r for r in doctor.probe_providers(
         make_config({"brain": ["auto"]}, providers), factory=lambda pc: FakeProvider(pc.name, script(pc.name)), **kw)}
 
@@ -496,33 +468,21 @@ def test_check_rules_counts_rules_hooks_and_skills(tmp_path):
     assert row.status == "ok" and row.detail.startswith("permission rules ") and "skills " in row.detail
 
 
-def test_test_ref_prefers_the_explicit_then_the_best_measured(monkeypatch):
-    from alice.providers import ranking
-
-    results = {"1": {"ref": "x:low", "ok": True, "quality": 2}, "2": {"ref": "x:high", "ok": True, "quality": 8},
-               "3": {"ref": "x:broken", "ok": False, "quality": 9}, "4": {"ref": "y:other", "ok": True, "quality": 10}}
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {"results": results})
-    assert doctor.test_ref(None, "x", SimpleNamespace(models=["m"]), "x:hand") == "x:hand"
-    assert doctor.test_ref(None, "x", SimpleNamespace(models=["m"])) == "x:high"
-
-
-def test_test_refs_credit_provider_takes_the_cheapest_from_the_catalog(monkeypatch):
-    from alice.providers import ranking
-
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
+def test_test_refs_credit_provider_takes_the_cheapest_from_the_catalog():
     catalog = [{"id": "models/big-pro"}, {"name": "tiny-nano"}, {"id": "some-flash"}, {"id": ""}]
     refs = doctor.test_refs(Router(catalog), "v", SimpleNamespace(models=[], auto=False), limit=3)
     assert refs == ["v:tiny-nano", "v:some-flash", "v:big-pro"]
 
 
-def test_test_refs_auto_provider_sorts_the_catalog_by_quality(monkeypatch):
-    from alice.providers import ranking
+def test_test_refs_follow_alices_own_order():
+    listed = [{"id": "unknown"}, {"id": "gemini-3-flash"}, {"id": "gemini-3.8-flash"}, {"id": "text-embedding-1"}]
+    refs = doctor.test_refs(Router(listed), "s", SimpleNamespace(models=[]))
+    assert refs == ["s:gemini-3.8-flash", "s:gemini-3-flash", "s:unknown"]
 
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
-    top = ranking.UNKNOWN_QUALITY
-    monkeypatch.setattr(ranking, "quality", lambda ref: {"s:good": top + 2, "s:ok": top + 1}.get(ref))
-    refs = doctor.test_refs(Router([{"id": "unknown"}, {"id": "ok"}, {"id": "good"}]), "s", SimpleNamespace(models=[]))
-    assert refs[:2] == ["s:good", "s:ok"] and "s:unknown" in refs
+
+def test_test_refs_start_with_the_model_written_in_the_role_then_the_fixed_list():
+    refs = doctor.test_refs(Router(), "p", SimpleNamespace(models=["good", "listed"]), "p:mine", limit=2)
+    assert refs == ["p:mine", "p:good"]
 
 
 def test_probe_disabled_providers_say_why(monkeypatch):
@@ -537,10 +497,8 @@ def test_probe_disabled_providers_say_why(monkeypatch):
 
 
 def test_probe_uses_the_model_written_in_a_role(monkeypatch):
-    from alice.providers import ranking
     from tests.conftest import FakeProvider, make_config
 
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
     asked: list[str] = []
 
     def reply(model, *a, **k):
@@ -554,14 +512,12 @@ def test_probe_uses_the_model_written_in_a_role(monkeypatch):
 
 
 def test_probe_credit_provider_tries_one_model_and_says_it_uses_credit(monkeypatch):
-    from alice.providers import ranking
     from tests.conftest import FakeProvider, make_config
 
     class Catalog(FakeProvider):
         def list_models(self):
             return [{"id": "big-pro"}, {"id": "small-mini"}]
 
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
     rows = doctor.probe_providers(make_config({"brain": ["auto"]},
                                               {"v": {"base_url": "http://v", "api_key_env": "", "auto": False}}),
                                   factory=lambda pc: Catalog(pc.name, lambda *a, **k: "ok"))

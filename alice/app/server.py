@@ -2874,6 +2874,7 @@ class AppState:
         ("voice", "ptt_key"): "key or off",
         ("voice", "follow_up"): (0, 3, 5),
         ("voice", "live_backend"): ("auto", "chatgpt", "gemini"),  # who hears "Hey Alice" (#1686)
+        ("voice", "live_prepare"): (True, False),  # read the window while the user talks (#1360)
         ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
@@ -2923,7 +2924,6 @@ class AppState:
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),
         ("computer_use", "background_mode"): (True, False),
-        ("computer_use", "streaming_prep"): (True, False),
         ("safety", "kill_switch"): (True, False),
         ("safety", "never_capture_apps"): "names",
         ("safety", "private_target_only"): "names",
@@ -3436,7 +3436,7 @@ class AppState:
         return None
 
     def set_key(self, key: str, value: str) -> dict[str, Any]:
-        """Write to .env and use right away: provider initialized with new key in session, model ranks re-measured.
+        """Write to .env and use right away: provider initialized with new key in session, its model list read.
         A model key is tried first (#1147): one the provider turns away is not written, and the reason comes back."""
         from alice.config import set_env_value
 
@@ -3468,10 +3468,9 @@ class AppState:
                 # Previous invalid key may have shut down provider with "auth"; recreate pool with the new key.
                 self.router.reload_providers(name)
         if value.strip():
-            from alice.providers import ranking
-
-            # Put new provider into "auto" chain: benchmark runs in background, ranking updates on completion.
-            ranking.refresh_in_background(self.router, emit=self.router.on_event, max_age=0)
+            # its models join the orders as soon as its list has been read (in the background)
+            self.router.read_lists([n for n, pc in self.router.providers_cfg.items()
+                                    if pc.api_key_env == owner[0] or key in pc.base_url])
         return {"ok": True, "check": check} if check else {"ok": True}
 
     def _try_key(self, provider: str, value: str) -> dict[str, str] | None:
@@ -3601,9 +3600,7 @@ class AppState:
             "auto": bool(d.get("auto", True)), **({"max_input_tokens": ctx} if ctx else {}),
             **({"models": models} if models else {})}
         self.router.reload_providers(name)
-        from alice.providers import ranking
-
-        ranking.refresh_in_background(self.router, emit=self.router.on_event, max_age=0)
+        self.router.read_lists([name])
         return {"ok": True, "name": name, "models": models or found[:50]}
 
     def remove_provider(self, name: str) -> dict[str, Any]:
@@ -5541,8 +5538,8 @@ def make_handler(state: AppState):
                 return self._json({"settings": state.assistant_values()})
             if u.path == "/api/voice":
                 return self._json(state.voice_view())
-            if u.path == "/api/models/scores":
-                return self._json(state.setup.scores_view())
+            if u.path == "/api/models/order":
+                return self._json(state.router.orders())
             if u.path == "/api/setup":
                 return self._json(state.setup.view())
             if u.path == "/api/features":
@@ -5920,7 +5917,11 @@ def make_handler(state: AppState):
                 if p == "/api/cliproxy/login/status":
                     from alice.app import cliproxy
 
-                    return self._json(cliproxy.login_state(str(d.get("state", ""))))
+                    done = cliproxy.login_state(str(d.get("state", "")))
+                    if done.get("status") == "ok":  # the account is back: its models are asked again at once
+                        cliproxy.refresh_models()
+                        state.router.reopen("cliproxy")
+                    return self._json(done)
                 if p == "/api/cliproxy/login/cancel":
                     from alice.app import cliproxy
 
@@ -6451,6 +6452,16 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": err}, 400)
                     state.publish_status(sid)
                     return self._json({"ok": True, **state.status(sid)})
+                if p == "/api/models/order":
+                    # Settings → Models: the order a job tries its models in; no refs = back to ALICE's own
+                    refs = d.get("refs")
+                    if refs is not None and (not isinstance(refs, list) or not refs or not all(isinstance(r, str) for r in refs)):
+                        return self._json({"ok": False, "error": _("unknown model or provider")}, 400)
+                    try:
+                        state.router.set_order(str(d.get("role") or ""), refs)
+                    except (ValueError, OSError) as e:
+                        return self._json({"ok": False, "error": str(e)}, 400)
+                    return self._json({"ok": True, "orders": state.router.orders()})
                 if p == "/api/models/hide":
                     from alice.config import set_config_value
 

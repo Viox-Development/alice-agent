@@ -986,23 +986,20 @@ function showProjects() {
   }
   $("#pageView").replaceChildren(page);
 }
-/* Getting started: 3 steps in an empty chat while setup isn't finished. Each step is read from the real state (is there a key/model,
-   were the models measured, is the core running); hidden when all are done or when dismissed. */
+/* Getting started: 2 steps in an empty chat while setup isn't finished. Each step is read from the real state (is there a
+   key/model, is the core running); hidden when all are done or when dismissed. */
 async function drawOnboarding() {
   const box = $("#onboard");
   if (!box) return;
   let hidden = false;
   try { hidden = localStorage.getItem("alice.onboard") === "0"; } catch { /* yok */ }
   if (hidden) { box.hidden = true; return; }
-  const [all, setup, sys] = await Promise.all([api("/api/models/all"), api("/api/setup"), api("/api/system")]);
+  const [all, sys] = await Promise.all([api("/api/models/all"), api("/api/system")]);
   const hasModel = !!(all && (all.providers || []).some((p) => p.enabled && !p.hidden && (p.models || []).length));
-  const probed = !!(setup && setup.models && (setup.models.probed_at || setup.models.state === "running"));
   const core = !!(sys && sys.core && sys.core.running);
   const steps = [
     [hasModel, IC.key, _("Connect a model"), _("Paste a free API key (Gemini recommended) or sign in with your ChatGPT account."),
       _("Add a key"), () => showSettings("apikeys")],
-    [probed, IC.gauge, _("Measure the models"), _("Measures once which models are fast and accurate and builds the order from that (~1-2 min)."),
-      _("Measure"), () => api("/api/setup/action", { action: "models_refresh" }).then(() => { toast(_("Measuring started")); drawOnboarding(); })],
     [core, IC.term, _("Start the core"), _("Runs in the background for notifications, scheduled tasks and \"Hey Alice\"."),
       _("Start"), () => api("/api/system/action", { action: "start" }).then(() => { toast(_("Starting the core")); setTimeout(drawOnboarding, 2500); })],
   ];

@@ -183,10 +183,9 @@ def test_deep_review_merges_focuses_and_survives_a_failing_reviewer(monkeypatch,
     assert "inceleyici (performance) hata verdi" in caplog.text
 
 
-def test_agent_gets_only_read_tools_and_the_review_models(monkeypatch, tmp_path):
+def test_agent_gets_only_read_tools_and_the_main_models_order(monkeypatch, tmp_path):
     import alice.agent
     import alice.tools
-    from alice.providers import picker
 
     class Tool:
         def __init__(self, name):
@@ -202,17 +201,10 @@ def test_agent_gets_only_read_tools_and_the_review_models(monkeypatch, tmp_path)
     monkeypatch.setattr(alice.tools, "all_tools", lambda cfg: [Tool("read_file"), Tool("shell"), Tool("grep")])
     monkeypatch.setattr(alice.agent, "Agent", Agent)
     router = SimpleNamespace(role_overrides={})
-    monkeypatch.setattr(picker, "chain_for", lambda r, domain: ["strong-model"] if domain == "review" else [])
     a = review._agent(None, router, tmp_path, "SYSTEM")
     assert [t["name"] for t in a.tool_specs()] == ["read_file", "grep"]
     assert a.is_child and a.system_prompt == "SYSTEM"
-    assert a.role == "review:code" and router.role_overrides["review:code"] == ["strong-model"]
-
-    def broken(r, domain):
-        raise RuntimeError("picker down")
-
-    monkeypatch.setattr(picker, "chain_for", broken)
-    assert review._agent(None, SimpleNamespace(role_overrides={}), tmp_path, "S").role == "brain"
+    assert a.role == "brain" and router.role_overrides == {}
 
 
 # ------------------------------------------------------------------------------------------- workflow audit

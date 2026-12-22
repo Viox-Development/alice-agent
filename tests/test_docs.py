@@ -38,6 +38,61 @@ def test_every_relative_link_resolves(dc):
     assert not problems, "broken links in the docs:\n" + "\n".join(problems)
 
 
+def test_the_guide_is_the_same_in_both_languages(dc):
+    problems = dc.check_languages()
+    assert not problems, "docs/guide and docs/guide/tr have drifted apart:\n" + "\n".join(problems)
+
+
+def _guide(tmp_path, english: str, turkish: str | None):
+    (tmp_path / "tr").mkdir()
+    (tmp_path / "x.md").write_text(english, encoding="utf-8")
+    if turkish is not None:
+        (tmp_path / "tr" / "x.md").write_text(turkish, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_translated_page_may_say_it_in_its_own_words(dc, tmp_path):
+    guide = _guide(tmp_path, "# Notes\n\n## Search\n\nSet `[voice] engine`, then:\n\n```bash\n"
+                             "alice notes search jump --days 3   # the last three\n```\n",
+                   "# Notlar\n\n## Ara\n\n```bash\nalice notes search zıplama --days 3   # son üç gün\n```\n\n"
+                   "Önce `[voice] engine` ayarla.\n")
+    assert dc.check_languages(guide) == []
+
+
+@pytest.mark.parametrize("turkish, expected", [
+    (None, "docs/guide/x.md has no Turkish page"),
+    ("# A\n\n`alice doctor`, `[voice] engine`, `~/.alice/.env`\n", "headings don't match"),
+    ("# A\n\n## B\n\n`alice doctor`, `[voice] engine`\n", "lacks what docs/guide/x.md has: ~/.alice/.env"),
+    ("# A\n\n## B\n\n`alice doctor`, `[voice] mode`, `~/.alice/.env`\n", "docs/guide/x.md lacks what"),
+])
+def test_languages_that_drift_apart_are_reported(dc, tmp_path, turkish, expected):
+    guide = _guide(tmp_path, "# A\n\n## B\n\n`alice doctor`, `[voice] engine`, `~/.alice/.env`\n", turkish)
+    problems = dc.check_languages(guide)
+    assert any(expected in p for p in problems), problems
+
+
+def test_a_turkish_page_alone_is_reported(dc, tmp_path):
+    guide = _guide(tmp_path, "# A\n", "# A\n")
+    (guide / "tr" / "y.md").write_text("# Y\n", encoding="utf-8")
+    assert dc.check_languages(guide) == ["docs/guide/tr/y.md has no English page: add docs/guide/y.md"]
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/README.tr.md"])
+def test_the_readme_keeps_its_fixed_parts(dc, name):
+    """CONTRIBUTING.md, What stays in the README: a rewrite once dropped the badges and Star History."""
+    text = (dc.ROOT / name).read_text(encoding="utf-8")
+    title, badges = text.split("\n")[0], text.split("\n")[2]
+    assert title == "# ALICE Lumière"
+    for part in ("ci.yml/badge.svg", "codeql.yml/badge.svg", "coverage-badge", "License-AGPL_v3", "badge/python-",
+                 "badge/platform-", "PRs-welcome"):
+        assert part in badges, f"{name}: the badge {part} is missing under the title"
+    assert "Artificial Logic and Intelligence Computation Engine" in text and "⭐" in text
+    star = text[text.index("## Star History"):]
+    assert star.count("\n## ") == 0, f"{name}: Star History is the last section"
+    assert "prefers-color-scheme: dark" in star and "prefers-color-scheme: light" in star
+    assert "https://www.star-history.com/?repos=viox-development%2Falice-agent" in star
+
+
 def _feature(**kw):
     base = {"id": "x", "name": "X", "area": "Extras", "summary": "s", "code": ["alice/cli.py"], "docs": []}
     base.update(kw)

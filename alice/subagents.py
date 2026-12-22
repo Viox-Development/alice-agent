@@ -321,17 +321,16 @@ def _first(parent: Any) -> str:
 
 def pick_chain(parent: Any, router: Any, want: str, prompt: str, own: list[str]) -> list[str]:
     """The model order for a child (subagent or task, #1006, #1059): small | medium | large from the family of the model
-    that served the parent last, sized to the job; auto (the best for the job's domain, any family); a role or
+    that served the parent last, sized to the job; auto (the quick order for a small job, else the main one); a role or
     provider:model. `own` is the fallback when the family has no model of that size."""
     from alice.providers import picker
     from alice.tools.base import ToolError
 
     current = (getattr(parent.router, "last_ref", {}) or {}).get(parent.role) or _first(parent)
     if want.lower() in picker.SIZES and current:
-        chain = picker.family_chain(router, current, want.lower(), prompt, fallback=own)
+        chain = picker.family_chain(router, current, want.lower(), fallback=own)
     elif want.lower() == "auto":
-        domain = picker.classify(prompt)
-        chain = picker.chain_for(router, domain, fallback="fast" if domain == "light" else "brain")
+        chain = picker.chain_for(router, picker.classify(prompt))
     else:
         try:
             chain = list(router.chain(want))

@@ -126,7 +126,7 @@ def out(monkeypatch):
 @pytest.fixture
 def env(workdir):
     cfg = make_config({"brain": ["a:m1"], "fast": ["a:f"]})
-    router = Router(cfg, auto_cache={})
+    router = Router(cfg, lists={})
     ctx = ToolContext(cwd=workdir, config=cfg)
     agent = SimpleNamespace(permissions=Permissions("auto"), tools={}, memory=None, config=cfg, compact_at=50000,
                             messages=[{"role": "system", "content": "sys"},

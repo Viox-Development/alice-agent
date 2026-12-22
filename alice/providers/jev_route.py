@@ -1,6 +1,6 @@
 """Automatic model routing with Jev: which model tier for each message?
 
-The measured ranking produced a single "best model" list; both heavy work and "naber" (Turkish for "what's up")
+One order served every message; both heavy work and "naber" (Turkish for "what's up")
 messages tried the same models, and strong models that come with the subscription (Opus 5.5 on the Claude Code proxy)
 were never queued, so their quota would not be spent. Here Jev (TypeSafe System One) gives a few small judgments about
 the message; the code decides which tier to use (truth table below):

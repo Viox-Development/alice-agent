@@ -146,8 +146,8 @@ def test_where_nothing_can_vouch_for_it_the_model_sees_its_own_mark(desk):
     assert len(pink) > 300 and img.width >= 1200, "sharp, and the mark is in it"
     # It sees that it is next door, and points into this picture
     part, _at = desk.ctx.state["close_up"]
-    res = desk.draw({"shape": "circle", "box": said(TABS[TITLES[2]], area=(part.left, part.top, part.width, part.height))},
-                    picture="close_up", clear=True)
+    desk.draw({"shape": "circle", "box": said(TABS[TITLES[2]], area=(part.left, part.top, part.width, part.height))},
+              picture="close_up", clear=True)
     assert on(TABS[TITLES[2]], desk.at)
 
 

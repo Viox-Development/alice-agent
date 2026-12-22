@@ -30,12 +30,10 @@ def test_setup_panel_errors_in_the_interface_language(lang):
 
     lang("en")
     p = panel()
-    assert p.action("weights_set", {"role": "uzay", "reset": True})["error"] == "unknown role: uzay"
-    assert p.action("weights_set", {"weights": {"zeka": 1}})["error"] == "pick a role"
     assert not chatgpt.use("no-such-key")
     assert p.action("chatgpt_use", {"key": "no-such-key"})["error"] == "no such account"
     lang("tr")
-    assert p.action("weights_set", {"weights": {"zeka": 1}})["error"] == "rol gerekli"
+    assert p.action("chatgpt_use", {"key": "no-such-key"})["error"] == "hesap yok"
 
 
 def test_plugin_that_exists_already_says_so_in_the_interface_language(lang, monkeypatch):

@@ -5,7 +5,7 @@
 # origin (main by default), installs what is missing and restarts the services. From a PC use
 # scripts/deploy_oracle.ps1, which copies this file over and runs it in the background with a log.
 #
-#   sudo bash deploy_oracle.sh [--ref main] [--host 204-216-213-242.sslip.io] [--email you@example.com]
+#   sudo bash deploy_oracle.sh [--ref main] [--host alice.example.com] [--email you@example.com]
 #
 # What it sets up:
 #   /opt/alice                 the code (root-owned git checkout) and its venv /opt/alice/venv

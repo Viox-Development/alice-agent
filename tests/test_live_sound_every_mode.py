@@ -21,6 +21,7 @@ import pytest
 from alice import feature_flags
 from alice.app import live
 from alice.voice import one_model
+from alice.voice.one_model_bar import Ear
 from alice.voice.audio import Audio
 from tests.test_live_mic_page import JS, STATIC
 from tests.test_one_model import Service, app, heard, here, picture, says, until  # noqa: F401
@@ -166,7 +167,7 @@ def test_long_speech_with_pauses_arrives_whole(app, monkeypatch, no_stt, gemini)
     st, _ = app
     one, two = recorded(), recorded("aksam-mac")
     said = (one + bytes(2 * 32000) + two + bytes(3 * 32000)) * 3
-    said += bytes(-len(said) % 3200)
+    said += bytes(-len(said) % Ear.PIECE)
     ws = gemini("uzun söz", len(said), False)
     got = st.live_voice.start(open_mic=True, one=True, mic="m", rate=16000)
     until(lambda: st.live_voice.ear.session)  # what is said before that is kept for 20 s only

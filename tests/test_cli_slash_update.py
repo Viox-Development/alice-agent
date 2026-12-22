@@ -36,7 +36,7 @@ def env(workdir):
     agent = SimpleNamespace(permissions=Permissions("auto"), tools={}, memory=None, config=cfg,
                             messages=[{"role": "system", "content": "sys"}])
     agent.rewind = lambda i: (agent.messages[i]["content"], [])
-    return cfg, Router(cfg, auto_cache={}), ToolContext(cwd=workdir, config=cfg), agent
+    return cfg, Router(cfg, lists={}), ToolContext(cwd=workdir, config=cfg), agent
 
 
 def _slash(env, text):

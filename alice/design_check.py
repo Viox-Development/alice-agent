@@ -254,24 +254,12 @@ def _vision_chat(router, text: str, images: list[str], max_tokens: int = 1500) -
     """One-off question to a model that can see images. Empty if there is no model or on error."""
     if not images or router is None:
         return ""
-    from alice.providers import picker
-
-    try:
-        chain = picker.chain_for(router, "vision")
-    except Exception:  # noqa: BLE001
-        return ""
-    if not chain:
-        return ""
-    role = f"design-vision-{id(text) % 100000}"
-    router.role_overrides[role] = chain
     parts: list[dict[str, Any]] = [{"type": "text", "text": text}]
     parts += [{"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
     try:
-        res = router.chat(role, [{"role": "user", "content": parts}], temperature=0.3, max_tokens=max_tokens)
+        res = router.chat("vision", [{"role": "user", "content": parts}], temperature=0.3, max_tokens=max_tokens)
     except Exception:  # noqa: BLE001 - no vision model or error
         return ""
-    finally:
-        router.role_overrides.pop(role, None)
     return (getattr(res, "text", "") or "").strip()
 
 

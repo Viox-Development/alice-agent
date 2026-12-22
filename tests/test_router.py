@@ -340,7 +340,7 @@ def test_dropped_pictures_are_logged_with_the_reason(tmp_path):
 
 def test_hidden_models_and_providers_leave_auto_chain_but_pin_still_works():
     cfg = make_config({"brain": ["a:m1", "a:m2", "b:m3"]}, auto_models=False, hidden_models=["a:m1"])
-    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache={})
+    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, lists={})
     assert r.chain("brain") == ["a:m2", "b:m3"]
     r.set_hidden("a", True)
     assert r.chain("brain") == ["b:m3"]
@@ -351,18 +351,6 @@ def test_hidden_models_and_providers_leave_auto_chain_but_pin_still_works():
     assert cfg.agent["hidden_models"] == ["a:m1"]
     r.role_overrides["brain"] = ["a:m1"]
     assert r.chain("brain")[0] == "a:m1"
-
-
-def test_catalog_view_groups_tested_models_by_provider():
-    cfg = make_config({"brain": ["a:m1"]}, auto_models=False, hidden_models=["b"])
-    cache = {"results": {"b:fast": {"ok": True, "quality": 70, "latency": 1.2},
-                         "b:broken": {"ok": False, "error_kind": "not_found"},
-                         "a:extra": {"ok": False, "ever_ok": True, "quality": 50}}}
-    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache=cache)
-    view = {p["name"]: p for p in r.catalog_view()}
-    assert [m["ref"] for m in view["a"]["models"]] == ["a:extra", "a:m1"]
-    assert view["b"]["hidden"] and [m["ref"] for m in view["b"]["models"]] == ["b:fast"]
-    assert view["b"]["models"][0]["tested"] and not view["a"]["models"][1]["tested"]
 
 
 def test_catalog_view_includes_custom_provider_models():
@@ -383,8 +371,8 @@ def test_catalog_view_includes_custom_provider_models():
 
 
 def test_catalog_view_lists_live_provider_catalogs(monkeypatch):
-    """The menu must not stay frozen on measured models: every provider's live catalog shows new models too.
-    Embed/tts style non-chat models are still filtered out, and OpenRouter only contributes its known families."""
+    """The menu shows what every provider offers now, new models too. Embed/tts style non-chat models are
+    filtered out, and OpenRouter only contributes its free ones."""
     cfg = make_config({"brain": ["gemini:gemini-2.5-pro"]}, auto_models=False,
                       providers={"gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                                             "api_key_env": ""},
@@ -408,7 +396,8 @@ def test_catalog_view_lists_live_provider_catalogs(monkeypatch):
     view = {p["name"]: p for p in r.catalog_view()}
     assert {m["ref"] for m in view["gemini"]["models"]} == {"gemini:gemini-2.5-pro", "gemini:gemini-4-hydrogen"}
     assert {m["ref"] for m in view["groq"]["models"]} == {"groq:brand-new-model"}
-    assert {m["ref"] for m in view["openrouter"]["models"]} == {"openrouter:deepseek/deepseek-r1:free"}
+    assert {m["ref"] for m in view["openrouter"]["models"]} == {
+        "openrouter:deepseek/deepseek-r1:free", "openrouter:some-vendor/mystery:free"}
     assert view["zai"]["models"] == []  # a fixed model list means the live catalog is not asked
     assert sorted(calls) == ["gemini", "groq", "openrouter"]
     # the catalog is cached: opening the menu again must not hit the providers a second time
@@ -440,7 +429,7 @@ def test_catalog_view_fetches_catalogs_in_parallel(monkeypatch):
 
 def test_catalog_view_survives_unreadable_catalog(monkeypatch):
     """A provider whose catalog cannot be read (timeout, auth) must not break the menu: it opens with the
-    measured models and the failure is logged instead of swallowed silently. The failure is remembered for
+    models the orders name and the failure is logged instead of swallowed silently. The failure is remembered for
     CATALOG_RETRY (a local server that is off took ~2 s on every menu open on Windows), then tried again."""
     cfg = make_config({"brain": ["groq:old"]}, auto_models=False,
                       providers={"groq": {"base_url": "https://api.groq.com/openai/v1", "api_key_env": ""}})
@@ -450,8 +439,7 @@ def test_catalog_view_survives_unreadable_catalog(monkeypatch):
         raise TimeoutError("timed out")
 
     monkeypatch.setattr(Router, "_fetch_catalog", fail)
-    cache = {"results": {"groq:old": {"ok": True, "quality": 60}}}
-    r = router_with(cfg, {"groq": FakeProvider("groq", [])}, auto_cache=cache)
+    r = router_with(cfg, {"groq": FakeProvider("groq", [])})
     r._log = logs.append
     r._real_clients = True
     view = {p["name"]: p for p in r.catalog_view()}
@@ -466,22 +454,6 @@ def test_catalog_view_survives_unreadable_catalog(monkeypatch):
     assert {m["ref"] for m in r.catalog_view()[0]["models"]} == {"groq:old"}
     r.wait_catalogs()
     assert calls == ["groq"]  # after CATALOG_RETRY it is read again
-
-
-def test_catalog_view_explains_provider_with_no_working_model():
-    """If a server added from the UI has no model answering, the card must not stay empty:
-    the provider's error must show."""
-    cfg = make_config({"brain": ["a:m1"]}, auto_models=False)
-    err = ('[quota] {"error":{"code":"free_rate_limited","message":"Free models are not available to this '
-           'account yet."}}')
-    cache = {"results": {"b:free": {"ok": False, "error_kind": "quota", "error": err}}}
-    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache=cache)
-    view = {p["name"]: p for p in r.catalog_view()}
-    assert view["b"]["models"] == [] and view["b"]["error"] == "Free models are not available to this account yet."
-    assert "error" not in view["a"]
-    from alice.providers.router import _short_error
-
-    assert _short_error('{"error":{"message":"allowance is used up — top up (req') == "allowance is used up — top up (req"
 
 
 GARBLED = ("Projeye tıklamayı denedim ama 项目视图没有找到请再试一次 Η προβολή έργου δεν βρέθηκε ProjectView "
@@ -509,21 +481,6 @@ def test_looks_garbled_spares_real_multilingual_answers():
     assert not looks_garbled("Pi sayısı π, alfa α, beta β ile gösterilir.")
 
 
-def test_real_calls_are_recorded_for_reliability():
-    from alice.providers import ranking
-
-    cfg = make_config({"brain": ["a:m1", "b:m2"]})
-    r = router_with(cfg, {"a": FakeProvider("a", [ProviderError("network", "zaman aşımı (ReadTimeout)")]),
-                          "b": FakeProvider("b", ["tamam"])})
-    r._real_clients = True  # as if running with real providers (off by default in tests)
-    # With real clients the first chat starts the background model measurement, which downloads the LMArena
-    # leaderboard from Hugging Face: mark it as already checked so the test stays offline.
-    r._probe_checked = True
-    assert r.chat("brain", [{"role": "user", "content": "hi"}]).text == "tamam"
-    assert round(ranking.reliability("a:m1")[1], 3) == 1 and ranking.reliability("b:m2")[1] == 0
-    assert ranking.load_health()["b:m2"]["ok"] == 1
-
-
 def test_thinking_model_out_of_budget_retries_with_bigger_max_tokens():
     # Cerebras qwen spent a small max_tokens on thinking and returned empty:
     # every request fell through to the next model
@@ -549,7 +506,7 @@ def test_thinking_model_at_max_budget_not_retried_and_backs_off():
     assert len(a.calls) == 1  # the budget is already at the max: the same request is not repeated for nothing
     t = __import__("time").monotonic()
     r._penalize("a:think", "a", err(), False, False)
-    assert round((r.cooldown_until["a:think"] - t) / 300) == 2  # second failure: 10 min
+    assert round((r.cooldown_until["a:think"] - t) / 600) == 2  # second failure: 20 min
 
 
 def test_repeated_timeouts_back_off_and_reset_on_success():
@@ -672,27 +629,6 @@ def test_pinned_fallback_can_be_turned_back_on():
     assert r.chain("brain") == ["b:m2", "a:m1"]
 
 
-def test_auto_brain_chain_skips_weak_models(monkeypatch):
-    # When the strong models' quota runs out, do not fall back to small models like flash-lite / gemma;
-    # hand-written entries are left alone.
-    from alice.providers import picker
-
-    scores = {"a:gemini-3.5-flash": 66, "b:gemini-flash-lite-latest": 44, "b:gemma-4-31b-it": 48}
-    monkeypatch.setattr(picker, "quality", lambda r: scores.get(r, 0))
-    cache = {"chains": {"brain": ["a:gemini-3.5-flash", "b:gemini-flash-lite-latest", "b:gemma-4-31b-it"]}}
-    cfg = make_config({"brain": ["b:mistral-small", "auto"]})
-    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache=cache)
-    assert r.chain("brain") == ["b:mistral-small", "a:gemini-3.5-flash"]
-    # If only small models are reachable, the role is not left empty.
-    weak = {"chains": {"brain": ["b:gemini-flash-lite-latest"]}}
-    r2 = router_with(make_config({"brain": ["auto"]}), {"a": FakeProvider("a", []), "b": FakeProvider("b", [])},
-                     auto_cache=weak)
-    assert r2.chain("brain") == ["b:gemini-flash-lite-latest"]
-    r3 = router_with(make_config({"brain": ["auto"]}, min_brain_quality=0),
-                     {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache=cache)
-    assert len(r3.chain("brain")) == 3
-
-
 def test_retry_on_same_model_is_not_reported_as_a_switch():
     cfg = make_config({"brain": ["a:m1"]})
     a = FakeProvider("a", [ProviderError("rate_limit", "429", 429, retry_after=1), "ok"])
@@ -703,24 +639,29 @@ def test_retry_on_same_model_is_not_reported_as_a_switch():
     assert not any("switched to" in e for e in events)
 
 
+def _subs_router(models, roles=None, **agent):
+    """Subscriptions behind the proxy, and a server of the user's own ("a") standing for everything after them."""
+    providers = {"cliproxy": {"base_url": "http://p", "api_key_env": "", "max_input_tokens": 200000,
+                              "vision_models": ["claude-*", "gemini-*"]},
+                 "a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 100000, "custom": True,
+                       "models": ["x"], "vision_models": ["*"]}}
+    roles = roles or {"brain": ["auto"], "voice": ["auto"], "fast": ["auto"], "vision": ["auto"]}
+    r = router_with(make_config(roles, providers=providers, **agent), {}, lists={})
+    r._subscription_models = models
+    return r
+
+
 def test_subscription_order_claude_then_chatgpt_then_antigravity(monkeypatch):
     """The main model's automatic order starts with subscriptions: Claude accounts first, then ChatGPT if those are
     all off, then Antigravity. A service whose accounts are all full or whose login has lapsed never enters the order."""
     from alice.app import cliproxy
-    from alice.providers import picker
 
-    providers = {"cliproxy": {"base_url": "http://p", "api_key_env": "", "max_input_tokens": 200000},
-                 "a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 100000}}
-    scores = {"cliproxy:claude-opus-5-5": 86, "cliproxy:claude-haiku-5-5": 32, "cliproxy:gpt-6-luna": 26,
-              "cliproxy:gpt-6.1-terra": 61, "cliproxy:gemini-3.8-flash-high": 76, "a:x": 80}
-    monkeypatch.setattr(picker, "quality", lambda r: scores.get(r, 0))
-    r = router_with(make_config({"brain": ["auto"]}, providers=providers), {}, auto_cache={"chains": {"brain": ["a:x"]}})
-    r._subscription_models = ["gemini-3.8-flash-high", "gpt-6-luna", "gpt-6.1-terra", "claude-haiku-5-5",
-                              "claude-opus-5-5"]
-    chain = r.chain("brain")
-    assert chain[:4] == ["cliproxy:claude-opus-5-5", "cliproxy:claude-haiku-5-5", "cliproxy:gpt-6.1-terra",
-                         "cliproxy:gpt-6-luna"]
-    assert chain[4:] == ["cliproxy:gemini-3.8-flash-high", "a:x"]
+    r = _subs_router(["gemini-3.8-flash-high", "gpt-6-luna", "gpt-6.1-terra", "claude-sonnet-5-5", "claude-opus-5-5"])
+    assert r.chain("brain") == ["cliproxy:claude-opus-5-5", "cliproxy:claude-sonnet-5-5", "cliproxy:gpt-6.1-terra",
+                                "cliproxy:gemini-3.8-flash-high", "a:x"]
+    r.config.agent["subscription_order"] = ["codex", "claude"]  # the user's own order of the services
+    assert r.chain("brain") == ["cliproxy:gpt-6.1-terra", "cliproxy:claude-opus-5-5", "cliproxy:claude-sonnet-5-5", "a:x"]
+    del r.config.agent["subscription_order"]
     r._subscription_models = None
     r._real_clients = True
     monkeypatch.setattr(cliproxy, "live_models", lambda: ["claude-opus-5-5", "gpt-6.1-terra"])
@@ -728,82 +669,59 @@ def test_subscription_order_claude_then_chatgpt_then_antigravity(monkeypatch):
     assert r.subscription_chain() == ["cliproxy:gpt-6.1-terra"]  # Claude accounts' logins have lapsed: skipped
 
 
-def _subs_router(monkeypatch, models, roles=None, **agent):
-    from alice.providers import picker
-
-    providers = {"cliproxy": {"base_url": "http://p", "api_key_env": "", "max_input_tokens": 200000,
-                              "vision_models": ["claude-*", "gemini-*"]},
-                 "a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 100000}}
-    scores = {"cliproxy:claude-fable-5-1": 99, "cliproxy:claude-opus-5-5": 86, "cliproxy:claude-sonnet-5-5": 64,
-              "cliproxy:claude-haiku-5-5": 32, "cliproxy:gpt-6.1-terra": 61, "cliproxy:gpt-6-luna": 26,
-              "cliproxy:gemini-3.8-flash-high": 76, "cliproxy:gemini-pro-astra": 98, "a:x": 80, "a:y": 50}
-    monkeypatch.setattr(picker, "quality", lambda r: scores.get(r, 0))
-    roles = roles or {"brain": ["auto"], "voice": ["auto"], "fast": ["auto"], "vision": ["auto"]}
-    r = router_with(make_config(roles, providers=providers, **agent), {},
-                    auto_cache={"chains": {"brain": ["a:x"], "voice": ["a:x"], "fast": ["a:y"], "vision": ["a:x"]}})
-    r._subscription_models = models
-    return r
-
-
 ALL_SUBS = ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-terra",
             "gpt-6-luna", "gemini-3.8-flash-high", "gemini-pro-astra"]
 
 
-def test_top_tier_models_never_enter_an_automatic_order(monkeypatch):
-    """Fable, Mythos, Astra and the like are picked by hand only (#459): not in any role's automatic order, even though
-    they score highest, but a role that names one keeps it."""
-    r = _subs_router(monkeypatch, ALL_SUBS)
+def test_top_tier_models_never_enter_an_automatic_order():
+    """Fable, Mythos, Astra and the like are picked by hand only (#459): not in any role's automatic order, but a role
+    that names one keeps it."""
+    r = _subs_router(ALL_SUBS)
     for role in ("brain", "voice", "fast", "vision"):
         chain = r.chain(role)
         assert "cliproxy:claude-fable-5-1" not in chain and "cliproxy:gemini-pro-astra" not in chain, role
     assert r.chain("brain")[0] == "cliproxy:claude-opus-5-5"
-    r = _subs_router(monkeypatch, ALL_SUBS, roles={"brain": ["cliproxy:claude-fable-5-1", "auto"]})
+    r = _subs_router(ALL_SUBS, roles={"brain": ["cliproxy:claude-fable-5-1", "auto"]})
     assert r.chain("brain")[0] == "cliproxy:claude-fable-5-1"  # written by hand: allowed
-    r = _subs_router(monkeypatch, ALL_SUBS, manual_only_models=[])  # list emptied: Fable may be picked automatically
-    assert r.chain("brain")[0] == "cliproxy:claude-fable-5-1"
 
 
-def test_each_role_gets_subscription_models_that_fit_it(monkeypatch):
+def test_each_role_gets_subscription_models_that_fit_it():
     """Subscriptions head every role (#459): the strongest for the brain, mid-size then small for voice, only small
-    ones for quick and background jobs, image-capable ones for vision. Free models follow."""
-    r = _subs_router(monkeypatch, ALL_SUBS)
-    assert r.chain("brain")[:4] == ["cliproxy:claude-opus-5-5", "cliproxy:claude-sonnet-5-5",
-                                    "cliproxy:gpt-6.1-terra", "cliproxy:gpt-6-luna"]
+    ones for quick and background jobs, image-capable ones for vision. The other models follow."""
+    r = _subs_router(ALL_SUBS)
+    assert r.chain("brain")[:3] == ["cliproxy:claude-opus-5-5", "cliproxy:claude-sonnet-5-5", "cliproxy:gpt-6.1-terra"]
     assert r.chain("voice")[:3] == ["cliproxy:claude-sonnet-5-5", "cliproxy:claude-haiku-5-5", "cliproxy:gpt-6-luna"]
     fast = r.chain("fast")
-    assert fast[:3] == ["cliproxy:claude-haiku-5-5", "cliproxy:gpt-6-luna", "cliproxy:gemini-3.8-flash-high"]
-    assert "cliproxy:claude-opus-5-5" not in fast and fast[-1] == "a:y"  # large models stay off background work
+    assert fast == ["cliproxy:claude-haiku-5-5", "cliproxy:gpt-6-luna", "cliproxy:gemini-3.8-flash-high", "a:x"]
     vision = r.chain("vision")
     assert vision[0] == "cliproxy:claude-opus-5-5" and vision[-1] == "a:x"
-    assert all(r.providers_cfg["cliproxy"].supports_vision(v.split(":", 1)[1]) for v in vision if v.startswith("cliproxy:"))
+    assert "cliproxy:gemini-3.8-flash-high" in vision and all(r.supports_vision(v) for v in vision)
 
 
-def test_no_subscription_keeps_the_free_order(monkeypatch):
-    r = _subs_router(monkeypatch, [])
-    assert r.chain("brain") == ["a:x"] and r.chain("fast") == ["a:y"]
+def test_no_subscription_leaves_the_other_models():
+    r = _subs_router([])
+    assert r.chain("brain") == ["a:x"] and r.chain("fast") == ["a:x"]
 
 
 def test_chatgpt_signed_in_directly_heads_the_order(monkeypatch):
-    """ChatGPT signed in without the proxy is a subscription too: its measured models come before free ones."""
-    from alice.providers import chatgpt, picker
+    """ChatGPT signed in without the proxy is a subscription too: its models come before free ones."""
+    from alice.providers import chatgpt
 
     monkeypatch.setattr(chatgpt, "logged_in", lambda: True)
-    monkeypatch.setattr(picker, "quality", lambda r: {"chatgpt:gpt-6.1-terra": 61, "chatgpt:gpt-6-luna": 26,
-                                                      "a:x": 80, "a:y": 50}.get(r, 0))
     providers = {"chatgpt": {"base_url": "https://chatgpt.com/backend-api/codex", "auth": "chatgpt",
                              "max_input_tokens": 200000},
-                 "a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 100000}}
-    res = {"chatgpt:gpt-6.1-terra": {"ok": True}, "chatgpt:gpt-6-luna": {"ok": True}, "a:x": {"ok": True}}
-    r = router_with(make_config({"brain": ["auto"], "fast": ["auto"]}, providers=providers), {},
-                    auto_cache={"chains": {"brain": ["a:x"], "fast": ["a:y"]}, "results": res})
-    assert r.chain("brain")[:2] == ["chatgpt:gpt-6.1-terra", "chatgpt:gpt-6-luna"]
-    assert r.chain("fast")[0] == "chatgpt:gpt-6-luna" and "chatgpt:gpt-6.1-terra" not in r.chain("fast")
+                 "a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 100000, "custom": True,
+                       "models": ["x"]}}
+    r = router_with(make_config({"brain": ["auto"], "fast": ["auto"]}, providers=providers), {}, lists={})
+    monkeypatch.setattr(r, "current_models", lambda p: {"gpt-6.1-terra", "gpt-6-luna"} if p == "chatgpt" else None)
+    assert r.chain("brain") == ["chatgpt:gpt-6.1-terra", "a:x"]
+    assert r.chain("fast") == ["chatgpt:gpt-6-luna", "a:x"]
 
 
-def test_background_work_skips_a_subscription_near_its_quota(monkeypatch):
+def test_background_work_skips_a_subscription_near_its_quota():
     """Background routers (core, tasks) and quick jobs skip a service whose quota is nearly spent (#459), so the rest
     stays for the user's own work; the user's own brain requests still use it."""
-    r = _subs_router(monkeypatch, ALL_SUBS)
+    r = _subs_router(ALL_SUBS)
     r._subscription_used = {"claude": 85, "codex": 10}
     assert r.chain("brain")[0] == "cliproxy:claude-opus-5-5"  # the user's own work: not skipped
     assert not any(x.startswith("cliproxy:claude-") for x in r.chain("fast"))
@@ -933,38 +851,14 @@ def test_fetch_catalog_uses_the_anthropic_client_for_claude_providers(monkeypatc
     assert http_made == []
 
 
-def test_catalog_view_shows_measured_and_config_only_models():
-    """Models that answered in measurement carry their score and latency; models only written in the config (a
-    paid provider with auto = false and a fixed list) still show, marked untested."""
-    cfg = make_config({"brain": ["a:measured"]}, auto_models=False, providers={
-        "a": {"base_url": "http://a", "api_key_env": ""},
-        "paid": {"base_url": "http://paid", "api_key_env": "", "auto": False, "models": ["big-1", "big-2"]},
-    })
-    cache = {"results": {"a:measured": {"ok": True, "quality": 80, "latency": 2.345},
-                         "a:once": {"ok": False, "ever_ok": True, "quality": 40, "latency": 9.0},
-                         "a:never": {"ok": False, "error_kind": "server"}}}
-    r = router_with(cfg, {"a": FakeProvider("a", []), "paid": FakeProvider("paid", [])}, auto_cache=cache)
-    view = {p["name"]: p for p in r.catalog_view()}
-    rows = {m["ref"]: m for m in view["a"]["models"]}
-    assert set(rows) == {"a:measured", "a:once"}  # a model that never answered is left out
-    assert rows["a:measured"]["tested"] and rows["a:measured"]["quality"] == 80
-    assert rows["a:measured"]["latency"] == 2.3 and rows["a:measured"]["ok"]
-    assert [m["ref"] for m in view["a"]["models"]] == ["a:measured", "a:once"]  # best score first
-    paid = {m["ref"]: m for m in view["paid"]["models"]}
-    assert set(paid) == {"paid:big-1", "paid:big-2"}
-    assert not any(m["tested"] for m in paid.values()) and all(m["ok"] for m in paid.values())
-    assert all(m["latency"] == 0 for m in paid.values())
-
-
 def test_catalog_view_status_follows_cooldowns_and_skips_retired_models():
     """A model cooling down still shows, with why it is not ready. A model written in a role but missing from the
     provider's last catalog (retired or renamed) is left out."""
     import time as _time
 
     cfg = make_config({"brain": ["a:busy", "a:retired"]}, auto_models=False)
-    cache = {"probed_ts": _time.time(), "results": {"a:busy": {"ok": True, "quality": 50}},
-             "catalog": {"a": ["busy", "other"]}}
-    r = router_with(cfg, {"a": FakeProvider("a", [])}, auto_cache=cache)
+    lists = {"read_ts": _time.time(), "catalog": {"a": ["busy", "other"]}}
+    r = router_with(cfg, {"a": FakeProvider("a", [])}, lists=lists)
     r.cooldown_until["a:busy"] = _time.monotonic() + 120
     view = {p["name"]: p for p in r.catalog_view()}
     rows = {m["ref"]: m for m in view["a"]["models"]}
@@ -974,8 +868,7 @@ def test_catalog_view_status_follows_cooldowns_and_skips_retired_models():
 
 def test_catalog_view_adds_the_model_picked_by_hand():
     cfg = make_config({"brain": ["a:m1"]}, auto_models=False)
-    cache = {"results": {"a:m1": {"ok": True, "quality": 60}}}
-    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache=cache)
+    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])})
     r.role_overrides["brain"] = ["b:picked"]
     view = {p["name"]: p for p in r.catalog_view()}
     assert [m["ref"] for m in view["b"]["models"]] == ["b:picked"]
@@ -1004,77 +897,71 @@ def _clocked_router(monkeypatch, roles=None, providers=None):
     return Router(cfg, provider_factory=lambda pc: None, sleep=lambda s: None), clock
 
 
-def test_penalized_model_moves_down_and_comes_back_after_the_window(monkeypatch):
+def _fails(r, clock, ref="a:m1", kind="server", text="503", times=1, **kw):
+    """The model fails `times` in a row, each time right after its rest ended; the rests in seconds."""
+    rests = []
+    for _ in range(times):
+        r._penalize(ref, ref.partition(":")[0], ProviderError(kind, text, 503, **kw), False, False)
+        rests.append(round(r.cooldown_until[ref] - clock.t, 3))
+        clock.t = r.cooldown_until[ref] + 1
+    return rests
+
+
+def test_a_failed_model_rests_a_moment_and_then_comes_back(monkeypatch):
     r, clock = _clocked_router(monkeypatch)
     assert r.first_available("brain") == "a:m1"
     r._penalize("a:m1", "a", ProviderError("server", "503 overloaded", 503), False, False)
-    assert r.first_available("brain") == "b:m2"
-    assert r.available("a:m1") == (False, "cooling down (30 s)")
-    clock.t += 29
-    assert r.first_available("brain") == "b:m2"
-    clock.t += 2  # the 30 s window has passed
-    assert r.first_available("brain") == "a:m1"
-    assert r.available("a:m1") == (True, "ready")
+    assert r.first_available("brain") == "b:m2" and r.available("a:m1") == (False, "cooling down (10 s)")
+    clock.t += 11
+    assert r.first_available("brain") == "a:m1" and r.available("a:m1") == (True, "ready")
 
 
-def test_repeated_failures_lengthen_the_penalty(monkeypatch):
+def test_each_failure_in_a_row_doubles_the_rest_up_to_six_hours(monkeypatch):
     r, clock = _clocked_router(monkeypatch)
-    windows = []
-    for _ in range(3):
-        start = clock.t
-        r._penalize("a:m1", "a", ProviderError("server", "503", 503), False, False)
-        windows.append(r.cooldown_until["a:m1"] - start)
-        clock.t = r.cooldown_until["a:m1"] + 1  # wait it out, then fail again
-    assert windows == [30.0, 60.0, 120.0]
-    # the doubling stops after five steps
-    r.strikes["a:m1"] = 50
-    start = clock.t
-    r._penalize("a:m1", "a", ProviderError("server", "503", 503), False, False)
-    assert r.cooldown_until["a:m1"] - start == 30.0 * 2 ** 5
-    # a server-given wait is capped at six hours
-    r._penalize("a:m1", "a", ProviderError("server", "503", 503, retry_after=10 * 86400), False, False)
-    assert r.cooldown_until["a:m1"] - start == 6 * 3600
+    rests = _fails(r, clock, times=14)
+    assert rests[:4] == [10.0, 20.0, 40.0, 80.0] and rests[-1] == 6 * 3600
+    r._answered("a:m1")
+    assert _fails(r, clock) == [10.0]  # one answer and it starts over
 
 
-def test_server_retry_after_is_respected(monkeypatch):
+@pytest.mark.parametrize(("kind", "text"), [
+    ("unreachable", "refused"), ("network", "timed out (ReadTimeout)"), ("garbled", "mixed alphabets"),
+    ("too_large", "max_tokens"), ("quota", "daily limit")])
+def test_what_would_make_the_user_wait_again_rests_ten_minutes(monkeypatch, kind, text):
     r, clock = _clocked_router(monkeypatch)
-    r._penalize("a:m1", "a", ProviderError("server", "503", 503, retry_after=90), False, False)
-    assert r.cooldown_until["a:m1"] - clock.t == 90
-    assert r.cooldown_kind["a:m1"] == "server"
+    assert _fails(r, clock, kind=kind, text=text) == [600.0]
 
 
-def test_bad_request_without_tools_benches_the_model_for_a_minute(monkeypatch):
+def test_the_time_the_provider_gives_is_taken_as_it_is(monkeypatch):
+    r, clock = _clocked_router(monkeypatch)
+    assert _fails(r, clock, retry_after=90) == [90.0]
+    r2, clock2 = _clocked_router(monkeypatch)
+    assert _fails(r2, clock2, kind="quota", retry_after=15 * 86400) == [15 * 86400]  # "resets in 15 days"
+
+
+def test_a_short_time_given_again_and_again_is_believed_twice(monkeypatch):
+    """Gemini with its quota used up keeps saying "retry in 23 s"."""
+    r, clock = _clocked_router(monkeypatch)
+    assert _fails(r, clock, kind="quota", retry_after=23, times=4) == [23.0, 23.0, 2400.0, 4800.0]
+
+
+def test_a_request_the_model_refused_is_not_always_its_fault(monkeypatch):
     r, clock = _clocked_router(monkeypatch)
     r._penalize("a:m1", "a", ProviderError("bad_request", "unsupported parameter", 400), False, False)
-    assert r.cooldown_until["a:m1"] - clock.t == 60
-    assert "a:m1" not in r.no_tools
-    # a bad request only because of a response format with no tools is not the model's fault
+    assert r.cooldown_until["a:m1"] - clock.t == 10 and "a:m1" not in r.no_tools
     r2, _clock2 = _clocked_router(monkeypatch)
     r2._penalize("a:m1", "a", ProviderError("bad_request", "response_format", 400), False, True)
     assert "a:m1" not in r2.cooldown_until
 
 
-def test_proxy_quota_fails_over_fast_then_backs_off(monkeypatch):
-    """The proxy fronts a pool of accounts: the first quota error only pauses the model briefly so the proxy can
-    switch accounts; repeated errors mean the pool is used up and back off, capped at three minutes."""
+def test_a_full_pool_behind_the_proxy_never_rests_longer_than_a_quarter_of_an_hour(monkeypatch):
+    """The proxy fronts several accounts: the next one may be free at once, whatever the full one says."""
     providers = {"cliproxy": {"base_url": "http://127.0.0.1:8317/v1", "api_key_env": ""},
                  "b": {"base_url": "http://b", "api_key_env": ""}}
     r, clock = _clocked_router(monkeypatch, {"brain": ["cliproxy:claude-x", "b:m2"]}, providers)
-    quota = ProviderError("quota", "all accounts exhausted", 429)
-    r._penalize("cliproxy:claude-x", "cliproxy", quota, False, False)
-    assert r.cooldown_until["cliproxy:claude-x"] - clock.t == 5.0
-    assert r.cooldown_kind["cliproxy:claude-x"] == "quota"
-    assert r.first_available("brain") == "b:m2"
-    clock.t += 6
-    assert r.first_available("brain") == "cliproxy:claude-x"
-    waits = []
-    for n in (2, 3, 4, 5):
-        r.strikes["cliproxy:claude-x"] = n
-        r._penalize("cliproxy:claude-x", "cliproxy", quota, False, False)
-        waits.append(r.cooldown_until["cliproxy:claude-x"] - clock.t)
-    assert waits == [60.0, 120.0, 180.0, 180.0]
-    r._penalize("cliproxy:claude-x", "cliproxy", ProviderError("quota", "x", 429, retry_after=2), False, False)
-    assert r.cooldown_until["cliproxy:claude-x"] - clock.t == 15.0  # never shorter than 15 s once repeating
+    rests = _fails(r, clock, "cliproxy:claude-x", "quota", "all accounts exhausted", times=9)
+    assert rests[:3] == [10.0, 20.0, 40.0] and rests[-1] == 900.0
+    assert _fails(r, clock, "cliproxy:claude-x", "quota", "x", retry_after=5 * 3600) == [900.0]
 
 
 def test_catalog_view_lists_the_proxys_live_models_and_survives_it_being_down(monkeypatch):

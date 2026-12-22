@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import threading
-import time
 
 import pytest
 
-from alice.providers import menu, ranking, thinking
+from alice.providers import menu, thinking
 
 
 def _entry(name, *models, hidden=(), native=False, quality=None):
@@ -88,7 +86,7 @@ def test_cheaper_models_of_the_same_provider(tmp_path):
 
     from alice.providers.router import Router
 
-    r = Router(make_config({"brain": ["a:m"]}), provider_factory=lambda pc: FakeProvider("a", []), auto_cache={})
+    r = Router(make_config({"brain": ["a:m"]}), provider_factory=lambda pc: FakeProvider("a", []), lists={})
     assert r.worker_models("a:claude-opus-5-5") == []  # nothing read yet, nothing is fetched here
     r._catalog_cache["a"] = (0, {f"a:{m}" for m in ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
                                                   "claude-haiku-5-5", "claude-fable-5-dd-7.4-korg", "grok-imagine-video")})
@@ -111,25 +109,3 @@ def test_ultracode_note_goes_to_the_model_not_to_the_screen(workdir):
 
 
 # ------------------------------------------------------------------------------------------------ measurement file
-def test_background_measurement_writes_where_it_was_started(monkeypatch, tmp_path):
-    seen = []
-    monkeypatch.setattr(ranking, "refresh", lambda router, path=None: seen.append(path) or {"chains": {}})
-    monkeypatch.setenv("ALICE_HOME", str(tmp_path / "first"))
-
-    class R:
-        class config:  # noqa: N801
-            roles = {"brain": ["auto"]}
-            agent: dict = {}
-
-        def reload_auto(self, cache):
-            pass
-
-    # A lock of its own (#1411): a background probe that an earlier test in the same worker started (the app server
-    # starts one) can hold the shared lock for longer than any fixed wait, and then refresh_in_background says no.
-    monkeypatch.setattr(ranking, "_refreshing", threading.Lock())
-    assert ranking.refresh_in_background(R(), max_age=0)
-    monkeypatch.setenv("ALICE_HOME", str(tmp_path / "second"))
-    end = time.time() + 5
-    while not seen and time.time() < end:
-        time.sleep(0.02)
-    assert seen == [tmp_path / "first" / "models.json"]

@@ -1,0 +1,84 @@
+# Sorun giderme
+
+[English](../troubleshooting.md) · Türkçe
+
+Önce bunu çalıştır. Çoğu sorunu bulur ve ne yapacağını söyler:
+
+```bash
+alice doctor
+```
+
+Aynı liste uygulamada da var: Ayarlar → Sistem → **Sağlık**, sorunlar en üstte.
+
+## ALICE cevap vermiyor
+
+* **"Model yok" diyor ya da bütün modeller hata veriyor.** En az bir çalışan anahtar ya da giriş gerekir:
+  [Model bağla](keys.md).
+* **Limit mesajıyla duruyor.** O sağlayıcının ücretsiz payı bitmiş. Söylediği saati bekle ya da ikinci bir sağlayıcı
+  ekle.
+* **Elle seçtiğin model sohbeti durduruyor.** Elle seçilen model tek başına kullanılır. Model menüsünden **Otomatik**
+  seç ya da başka modelle devam etsin istersen `[agent] pinned_fallback = true` yaz.
+* **Gemini "Set up billing" diyor.** Google'ın bugünkü ücretsiz pay bitti deme şekli bu.
+
+## Tıklamıyor, yazmıyor
+
+```bash
+alice doctor --computer-use
+```
+
+* **Bilgisayar kontrolü** özelliği kurulu olmalı: Ayarlar → Sistem → Çekirdek → **Özellikleri yönet**.
+* Ayarlar → ALICE → Bilgisayar kontrolü → **ALICE fareyi ve klavyeyi kullanabilsin** açık olmalı.
+* Windows'ta yönetici olarak çalışan programlar onu duymaz, kendisi de öyle çalışmıyorsa.
+* macOS ve Linux'ta [izinlere ve paketlere](platforms.md) bak.
+
+## "Hey Alice" deyince bir şey olmuyor
+
+1. `alice voice status` neyin eksik olduğunu gösterir.
+2. Arka plan çekirdeği çalışmalı: Ayarlar → Sistem → Çekirdek.
+3. Ayarlar → ALICE → Ses sayfasında **Mikrofon testi** var. Bir şey duymuyorsa sisteminin ses ayarından doğru mikrofonu
+   seç.
+4. ALICE Live'ın mikrofonu açıkken ya da bir arama sürerken yalnız o dinler.
+5. Sesli sohbette ya da oyunda cümle "Alice" ile başlamalı.
+
+Ses izi kaydettikten sonra seni tanımıyorsa sessiz bir anda yeniden kaydet ya da `[voice] speaker_threshold` değerini
+biraz düşür.
+
+## Telefon bağlanmıyor
+
+* Telefon ve bilgisayar aynı Wi-Fi'da, ALICE de açık olmalı.
+* Windows bir kez ALICE ağı kullansın mı diye sorar. Özel ağlara izin ver.
+* **Yeni anahtar** dediysen kodu yeniden okut.
+* Evden uzakta [ALICE hesabı ya da aktarma sunucusu](phone.md#evden-uzakta) gerekir.
+
+## Kısayol çalışmıyor
+
+Başka bir program almış olabilir. Ayarlar → ALICE → Kısayollar sayfasından, ALICE Live için Ayarlar → ALICE →
+Bilgisayar kontrolü sayfasından başka bir tuş seç, sonra çekirdeği yeniden başlat.
+
+## Ayarı değiştirdim, bir şey olmadı
+
+Ses, ekran katmanı, hızlı çubuk, akış ve kısayollar ayarlarını çekirdek başlarken okur. Ayarlar → Sistem → Çekirdek
+sayfasından yeniden başlat.
+
+## Pencere açılmıyor
+
+* Terminalde `alice app` nedenini gösterir.
+* `alice app --standalone` uygulamayı çekirdek olmadan açar.
+* `alice app --window none` adresi yazar, aynı bilgisayardaki herhangi bir tarayıcıda açabilirsin.
+
+## Günlükler
+
+`~/.alice` klasöründe, bilgisayarında kalırlar.
+
+| Dosya | İçinde ne var |
+|---|---|
+| `core.log` | arka plan çekirdeği |
+| `app.log` | uygulama penceresi |
+| `voice.log` | "Hey Alice" ne duydu, ne yaptı |
+| `logs/providers.log` | modellere giden istekler ve hataları |
+| `logs/voice-timing.log` | bir isteğin her adımı ne kadar sürdü; sözlerin yok |
+
+## Hata bildir
+
+Bir [issue](https://github.com/Viox-Development/alice-agent/issues/new/choose) aç ve `alice doctor --json` çıktısını
+yapıştır. İçinde anahtar olmaz. Bir günlüğü paylaşmadan önce içine bak: `voice.log` söylediklerini tutar.
