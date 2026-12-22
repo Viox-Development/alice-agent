@@ -130,6 +130,7 @@ class BarSession(ScreenSession):
     REFUSE = 3.0  # s after "dur": a step the model had still on its way is not taken
     WORDS_GRACE = 0.3  # s: how long a decided step waits for the transcript of what was said
     LATE_WORDS = 2.0  # s: how long a request waits for its words before it goes on without them
+    QUIET = 1.0  # s after a sound in which its words may still come: before that an empty answer does not end a job
     TAIL = 0.3  # s after the model has said it is done, in which the rest of its words may still come
     HOLD = 1.5  # s: no input is sent this long after the user's last word, until the model has answered it
     ASIDE = 2.5  # s: ...and no longer than this for words that ask for nothing else: talking to somebody is no reason to stop
@@ -383,6 +384,9 @@ class BarSession(ScreenSession):
             late = self._late
             if late is not None and (late is self._awaited or time.monotonic() - late.at < self.WORDS_GRACE):
                 late.heard += heard
+                if self._stops(late.heard):  # "dur" a moment after a step she took by herself: it is no word for that step
+                    self.hold(self.HOLD)
+                    self._end_soon(late)
             else:
                 now.heard += heard
                 self._pointer("heard")
@@ -526,6 +530,8 @@ class BarSession(ScreenSession):
                 step.at = time.monotonic()
                 self._late = None if step.heard else step
                 self._steps.put(step)
+            elif self.in_turn and not self._calls and not step.heard:
+                self._over_soon(step)
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
         if self._stops(step.heard):
             # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
@@ -553,6 +559,20 @@ class BarSession(ScreenSession):
             if self.in_turn and self._calls and step.heard:
                 self.redirect = True  # the step that runs is no longer wanted
             self._steps.put(step)
+
+    def _over_soon(self, step: Step) -> None:
+        """It has its last result and says nothing: the job is over ("then the step, no words"), not 20 s later. An empty answer
+        also comes when the user begins to speak, so their words get a moment to show up."""
+        now = self._now
+
+        def check() -> None:
+            if self.in_turn and not self._calls and now is self._now and not (now.heard or now.text) and self._steps.empty():
+                step.text, step.at = _("Done."), time.monotonic()
+                self._steps.put(step)
+
+        timer = threading.Timer(max(0.1, self._voice_at + self.QUIET - time.monotonic()), check)
+        timer.daemon = True
+        timer.start()
 
     def _start_with(self, step: Step) -> None:
         """A request the open microphone heard while no turn runs."""
@@ -582,14 +602,14 @@ class BarSession(ScreenSession):
         self._stopped = time.monotonic()
         self.on_stop()
 
-    def _end_soon(self) -> None:
+    def _end_soon(self, late: Step | None = None) -> None:
         """"dur", said while ALICE works: a moment after the last piece, as "kes" may still become "kesinlikle"."""
         if self._ending is not None:
             self._ending.cancel()
-        now = self._now
+        now = late or self._now
 
         def check() -> None:
-            if now is self._now and self._stops(now.heard):
+            if (late or now is self._now) and self._stops(now.heard):
                 self._now, self._unmet = Step(), ""
                 self._halt()
 

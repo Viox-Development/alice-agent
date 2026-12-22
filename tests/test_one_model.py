@@ -1974,3 +1974,42 @@ def test_dur_is_heard_though_she_answers_at_once(answer):
     if answer == "step":
         assert "said stop" in ws.of("toolResponse")[0]["functionResponses"][0]["response"]["result"]
     s.close()
+
+
+def test_a_step_without_a_word_ends_the_turn(app, monkeypatch):
+    """"Then the step, no words": the empty answer after the last result left ALICE at work for 20 more seconds."""
+    st, provider = app
+
+    def on(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard("şuna bas, sonra ona"), calls("reflex", goal="x", target="desktop"))
+        elif "toolResponse" in m:
+            w.say({"serverContent": {"turnComplete": True}})
+
+    connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch)
+    got = talk(st)
+    t0 = time.monotonic()
+    st.send(got["text"], sid=chat.sid, first=got["first"])
+    idle(chat)
+    assert ran == ["x"] and time.monotonic() - t0 < 5
+
+
+def test_dur_right_after_a_step_she_took_by_herself_is_no_word_for_that_step():
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    stops = []
+    s.on_stop = lambda: stops.append(1)
+    s.enter()
+    ws.say(calls("hands", cid="a", steps=[]), heard("tamam "), heard("yeterli"))
+    until(lambda: stops)
+    s.close()
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    s.on_stop = lambda: stops.append(2)
+    s.enter()
+    ws.say(calls("hands", cid="a", steps=[]), heard("kes"), heard("inlikle"))  # "kes" may still become another word
+    time.sleep(0.6)
+    assert stops == [1]
+    s.close()

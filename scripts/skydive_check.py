@@ -113,7 +113,8 @@ class Live:
             self.sounds.put(LOUD)
         time.sleep(0.35)
         self.told = time.time()
-        self.ws.say(heard(words))
+        if words:
+            self.ws.say(heard(words))
         self._go(None)
 
     def say(self, words: str) -> None:
@@ -176,6 +177,18 @@ def main(out: Path) -> int:
         yield "Selam! Buradayım."
     took = live.ask("selam", hello)
     check("0:51 selam", live.said() == "Selam! Buradayım.", f"answered in {took:.1f} s: {live.said()!r}")
+
+    # 0:27 a lasting rule, and three sounds without a word
+    def rule() -> Iterator[Any]:
+        yield [("rule", {"action": "add", "when": "parmak şıklattığımda", "do": "Gönder düğmesine bas"})]
+        yield "Tamam, her şıklatmada basarım."
+    live.ask("bundan sonra her parmak şıklattığımda Gönder düğmesine bas", rule)
+    win.rows.clear()
+    waits = []
+    for _snap in range(3):
+        waits.append(live.ask("", once([{"do": "click", "points": [at(450, 300)]}], "")))
+    taps = win.got("down")
+    check("0:27 her şıklatmada bas", len(taps) == 3, f"{len(taps)} presses for 3 snaps, {max(waits):.1f} s at most")
 
     # 3:11 eight mails, in one step, and the screen comes back with it
     win.scene("mails")
@@ -271,6 +284,20 @@ def main(out: Path) -> int:
     rate = len([t for t in keys if t < stopped]) / max(0.1, stopped - live.told) * 60
     check("9:14 kendi oynasın, dur deyince dursun", rate > 60 and not late and ended < 1,
           f"{rate:.0f} moves a minute over {len(live.results)} calls, over {ended:.2f} s after \"yeterli\", {len(late)} late keys")
+
+    # 4:30 "dur, dur", at any moment of a fast game: it once got lost beside her next step
+    waits = []
+    for n in range(8):
+        done.clear()
+        live.start("oyna", play)
+        time.sleep(1 + 0.13 * n)
+        stopped = time.time()
+        live.say(("dur dur", "tamam yeterli")[n % 2])
+        live.settle(5)
+        done.set()
+        waits.append(time.time() - stopped)
+        time.sleep(0.4)
+    check("4:30 dur dur", max(waits) < 1, f"8 times, {max(waits):.2f} s at most")
 
     # 3:51 writes, and stops in the middle
     win.scene("text")
