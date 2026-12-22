@@ -1483,6 +1483,10 @@ class AppState:
         # A finished reply or task notifies you when no ALICE page is in front (#1018); pages report via /api/focus.
         self.presence = Presence()
         self.reply_notify = ReplyNotifier(cfg.data, self.bus.publish, self.presence)
+        if hosts.place() == hosts.WEB:
+            from alice.app.web_notify import WebNotify
+
+            self.web_notify = WebNotify(self.bus, self.presence).start()
         self.router = Router(cfg, provider_factory=provider_factory,
                              on_event=lambda s: self.bus.publish({"type": "route", "text": str(s), "level": level_of(s)}))
         # Models picked by hand persist across restarts: previously they reverted to Automatic on every update. The
@@ -1536,6 +1540,7 @@ class AppState:
                                on_done=self._resume_done)
         self._update_waits = (10.0, 60.0)  # initial check, subsequent rounds (s)
         self._stt = None
+        self._stt_keys = 0
         # MCP servers (npx launched ones can be slow) should not block the UI. Servers belong to the app, not chat:
         # a closing chat should not terminate them; their tools should pass to subsequent chats as well.
         self.run_in_worker(self._attach_mcp)
@@ -4706,11 +4711,12 @@ class AppState:
 
     def transcribe(self, data: bytes, filename: str) -> str:
         """Transcribe UI microphone recording to text (Whisper)."""
-        if self._stt is None:
-            from alice.voice.stt import make_stt
+        from alice.voice.stt import make_stt, nothing_said
 
-            self._stt = make_stt(self.cfg)
-        from alice.voice.stt import nothing_said
+        # In a browser the keys come after the start: a new one counts at once.
+        keys = hash(tuple(sorted(os.environ.items()))) if hosts.place() == hosts.WEB else 0
+        if self._stt is None or keys != self._stt_keys:
+            self._stt, self._stt_keys = make_stt(self.cfg), keys
 
         text = self._stt.transcribe_file(data, filename)
         return "" if nothing_said(text) else text  # "Altyazı M.K." is what Whisper writes when nobody spoke
@@ -5312,11 +5318,12 @@ def make_handler(state: AppState):
             if u.path == "/api/workflows":
                 return self._json(state.workflows_view((q.get("sid") or [""])[0]))
             if u.path in ("/api/browser/frame", "/api/browser/tabs"):
-                from alice.app.builtin_browser import BrowserError
+                from alice.app.builtin_browser import BrowserError, find_chromium
 
                 bb = state.builtin_browser()
                 if not bb.running():
-                    return self._json({"ok": False, "idle": True, "error": _("the built-in browser is off")})
+                    none = hosts.place() == hosts.WEB and not find_chromium()  # the page says why (place.js)
+                    return self._json({"ok": False, "idle": True, "none": none, "error": _("the built-in browser is off")})
                 try:
                     if u.path == "/api/browser/tabs":
                         return self._json({"ok": True, "tabs": [{k: t[k] for k in ("id", "title", "url")}
@@ -5368,6 +5375,10 @@ def make_handler(state: AppState):
                     return self._json({"ok": True, "repos": state.github_repos((q.get("q") or [""])[0])})
                 except ToolError as e:
                     return self._json({"ok": False, "error": str(e)})
+            if u.path.startswith("/api/own/") and hosts.place() == hosts.WEB:
+                from alice.app import own_files
+
+                return own_files.get(self, state, u.path[9:], q)
             if u.path == "/api/connect":
                 return self._json(state.connections())
             if u.path == "/api/assistant":
@@ -5651,11 +5662,12 @@ def make_handler(state: AppState):
                 if p == "/api/transcribe":
                     import base64
 
-                    from alice.voice.stt import STTError
+                    from alice.voice.stt import NoKey, STTError
 
                     try:
                         data = base64.b64decode(str(d.get("audio", "")))
-                        ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        # the name's end tells the services what it is: Chrome and Firefox record webm or ogg, Safari mp4
+                        ext = next((e for e in ("ogg", "mp4", "wav") if e in str(d.get("mime", ""))), "webm")
                         if d.get("source") == "live":
                             from alice.app import live
 
@@ -5668,8 +5680,19 @@ def make_handler(state: AppState):
                         if d.get("source") != "live" or not text.strip():  # the bar's request logs these itself (#1584)
                             state.log_voice_timing(str(d.get("source") or "app"), d.get("tail_ms"), took, len(data), text)
                         return self._json({"ok": True, "text": text, "stt_ms": took})
+                    except NoKey:
+                        return self._json({"ok": False, "code": "no_key", "error": _("To write down what you say, ALICE needs a Groq, Gemini or ElevenLabs key. Add one in Settings, under Model keys and accounts.")})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
+                if p.startswith("/api/own/") and hosts.place() == hosts.WEB:
+                    from alice.app import own_files
+
+                    return own_files.post(self, state, p[9:], d)
+                if p == "/api/connect/web" and hosts.place() == hosts.WEB:  # from the account server, never from a page
+                    from alice.connect import web as connect_web
+
+                    return self._json(connect_web.begin(state.cfg, d) if d.get("do") == "begin"
+                                      else connect_web.finish(d, state.bus.publish))
                 if p == "/api/connect/auth":
                     r = state.connect_auth(str(d.get("name", "")))
                     return self._json(r, 200 if r.get("ok") else 400)

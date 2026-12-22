@@ -31,15 +31,17 @@ class Refused:
 OWN_COMPUTER = Refused("needs_pc", _("This needs ALICE on your own computer. Install her there and sign in to the same account."))
 SERVER = Refused("server", _("Whoever runs this server takes care of that."))
 SIGN_IN = Refused("not_on_web", _("Signing in to that service isn't possible in the browser yet. An API key works here."))
+BY_SERVER = Refused("foreign", _("Not found."))  # what only this server asks her
 NO_PROGRAM = Refused("needs_pc", _("ALICE runs on a server here, so no program can open this. Download it instead."), (("no_app", True),))
 
 # Everything under /api/ goes to the person's own ALICE, except what is in these tables: what the account server knows
-# better ("account", "cloud": answered in web.py), a fixed answer, or a refusal. A path that ends with "/" stands for
+# better ("account", "cloud", "push", "connect": answered in web.py), a fixed answer, or a refusal. A path that ends with "/" stands for
 # everything under it. The longest entry that fits counts.
 Rule = str | dict | Refused
 GET: dict[str, Rule] = {
     "/api/account": "account",
     "/api/cloud/": "cloud",
+    "/api/push": "push",  # notifications of this browser (push.py)
     "/api/update": {"available": False},
     "/api/remote/": OWN_COMPUTER,  # the screen, the windows and the programs of a computer
     "/api/remote/status": "",  # what she is doing: hers to say
@@ -47,6 +49,7 @@ GET: dict[str, Rule] = {
 POST: dict[str, Rule] = {
     "/api/account/action": "account",
     "/api/cloud/": "cloud",
+    "/api/push": "push",
     "/api/update/": SERVER,
     "/api/update/check": {"available": False},
     "/api/system/action": SERVER,  # starts, stops and installs parts of ALICE on this machine
@@ -57,8 +60,8 @@ POST: dict[str, Rule] = {
     "/api/live/open": OWN_COMPUTER,
     "/api/live/attach": OWN_COMPUTER,
     "/api/live/voice/": OWN_COMPUTER,
-    "/api/connect/auth": SIGN_IN,  # these wait for a browser on ALICE's own machine
-    "/api/connect/new": OWN_COMPUTER,  # opens an editor
+    "/api/connect/auth": "connect",  # the service comes back to this server (connect_return.py)
+    "/api/connect/web": BY_SERVER,
     "/api/cliproxy/": SIGN_IN,
 }
 
@@ -121,6 +124,7 @@ def shown(origin: str) -> str:
 
 # Where a browser may put what it gets from /api/. Never into a script, a style or a worker, which would run in the app's
 # origin; into a page of its own or a frame only a file the person opens.
+OPENS = ("/api/file_get", "/api/own/get")
 DATA = {"", "empty", "image", "audio", "video"}
 OPENED = DATA | {"document", "iframe"}
 PERMISSIONS = "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()"

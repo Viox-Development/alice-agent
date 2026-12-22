@@ -25,10 +25,14 @@ SX_DRAW.connect = async () => {
     const meta = el("div");
     meta.appendChild(sxText("div", "sx-item-m", (c.ready ? _("ready") : c.env ? _("no key") : short) + (c.description ? " · " + c.description : "")));
     if (more.length) meta.appendChild(sxText("div", "sx-item-m is-help", more.join(" — ")));
+    if (ALICE_WEB && c.kind === "oauth2" && !c.ready && !SX_GOOGLE.has(c.name)) {
+      meta.append(sxText("div", "sx-item-m is-help", _("In the service's own settings for your app, add this as the redirect address:")), connectAddress());
+    }
     const acts = [];
     if (c.kind === "oauth2") {
       acts.push(sxBtn(c.ready ? _("Sign out") : _("Connect"), async () => {
-        const r = c.ready ? await api("/api/connect/logout", { name: c.name }) : await api("/api/connect/auth", { name: c.name });
+        const r = c.ready ? await api("/api/connect/logout", { name: c.name })
+          : ALICE_WEB ? await connectService({ name: c.name }) : await api("/api/connect/auth", { name: c.name });
         toast((r && (r.note || r.error)) || (c.ready ? _("Signed out") : _("Check the browser")));
         sxRedraw();
       }, c.ready ? "q" : ""));
@@ -76,6 +80,7 @@ function sxNewService(page) {
     const r = await api("/api/connect/new", { name: n });
     if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
     name.value = "";
+    if (ownOpened(r)) return sxRedraw();
     toast(r.opened === false ? _("Written to {path}; open it in an editor", { path: r.path })
       : r.created ? _("{path} created and opened", { path: r.path }) : _("{path} was already there; opened it", { path: r.path }));
     sxRedraw();
@@ -92,8 +97,11 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
     (g.steps || []).forEach((st, i) => {
       const li = el("li");
       const w = el("div", "sx-steps-w");
-      w.append(sxText("b", "", st.title), sxText("span", "", st.how));
-      li.append(w, sxBtn(_("Open"), () => sxSetup("google_open", { step: i }), "q"));
+      const last = ALICE_WEB && i === g.steps.length - 1;
+      w.append(sxText("b", "", st.title), sxText("span", "", !last ? st.how
+        : _("Application type: Web application, name: ALICE. Under Authorized redirect URIs add the address below, then Create. Copy the Client ID and the Client secret from the window that opens.")));
+      if (last) w.appendChild(connectAddress());
+      li.append(w, sxBtn(_("Open"), () => (ALICE_WEB ? openAddress(st.url) : sxSetup("google_open", { step: i })), "q"));
       ol.appendChild(li);
     });
     gs.appendChild(ol);
@@ -121,7 +129,8 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
   gs.appendChild(sxLine(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"),
     sxEntry(f, sxBtn(_("Add"), async () => {
       if (!f.value.trim()) return;
-      const x = await api("/api/assistant/action", { action: "gmail_connect", account: f.value.trim() });
+      const x = ALICE_WEB ? await connectService({ name: "gmail", account: f.value.trim() })
+        : await api("/api/assistant/action", { action: "gmail_connect", account: f.value.trim() });
       toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start"));
       f.value = "";
     })), { stack: true }));

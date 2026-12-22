@@ -336,9 +336,9 @@ SX_DRAW.voice = async () => {
         if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return false; }
         toast(on ? _("voice assistant starting") : _("voice assistant turned off"));
       })),
-    sxLine(_("Microphone"), (sys.mic ? _("found") : _("not found")) + _(" · speech to text: ") + ((sys.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
+    ALICE_WEB ? webMicLine(sys.stt) : sxLine(_("Microphone"), (sys.mic ? _("found") : _("not found")) + _(" · speech to text: ") + ((sys.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
       sxDot(sys.mic ? "ok" : "bad")),
-    sxMicTest());
+    ALICE_WEB ? webMicTest() : sxMicTest());
   // config.toml [voice]: the voice module reads these when the core starts (#1158)
   const how = sxSection(page, _("Keys and volume"), _("The voice reads these when the core starts: restart it on the Core page after a change."));
   const vol = [["0.25", "25%"], ["0.5", "50%"], ["0.75", "75%"], ["1", "100%"]];
@@ -1092,8 +1092,8 @@ function sxHooks(page, d) {
 function sxPlugins(page, pl) {
   const pls = sxSection(page, _("Plugins ({n})", { n: pl.items.length }), _("Your own tools") + ". " + _("As Python files in ") + pl.dir + _(". Changes apply when ALICE restarts."));
   const name = sxField(_("new plugin name"), "");
-  pls.append(sxEntry(name, sxBtn(_("Create a template"), () => sxSetup("plugin_new", { name: name.value.trim() }).then(sxDone(_("created and opened"))).then(sxRedraw))),
-    sxActions(sxBtn(_("Open the folder"), () => sxSetup("plugin_folder").then(sxDone()))));
+  pls.append(sxEntry(name, sxBtn(_("Create a template"), () => sxSetup("plugin_new", { name: name.value.trim() }).then((r) => ownOpened(r) || sxDone(_("created and opened"))(r)).then(sxRedraw))),
+    sxActions(sxBtn(_("Open the folder"), () => sxSetup("plugin_folder").then((r) => ownOpened(r) || sxDone()(r)))));
   for (const p of pl.items) pls.appendChild(sxItem(p.name + (p.version ? " " + p.version : ""), p.mode + " · " + (p.tools.join(", ") || "-"), [], { dot: "ok" }));
   for (const e of pl.errors) pls.appendChild(sxNote(e, "bad"));
 }

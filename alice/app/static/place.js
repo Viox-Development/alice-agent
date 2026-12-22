@@ -17,6 +17,7 @@ const NEEDS_PC = {
   subscription: _("This subscription can only be used by ALICE on your own computer. Here, add an API key."),
   desktop: _("These appear on your computer's desktop, so they need ALICE there."),
   setting: _("This is a setting of ALICE on your own computer. Open it there."),
+  browser: _("A browser for every person would take too much of this server's memory. ALICE reads web pages here without one; with ALICE on your own computer you can watch hers and click in it."),
   wifi: _("This links a phone to a computer on the same Wi-Fi. Without one, sign in to this account on the phone."),
 };
 const PC_DOWNLOAD = "https://github.com/Viox-Development/alice-agent/releases/latest";

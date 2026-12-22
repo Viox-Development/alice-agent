@@ -193,6 +193,12 @@ class WebApps:
                 app.uses -= 1
                 app.last = self.clock()
 
+    def peek(self, account: str) -> App | None:
+        """The account's ALICE when she runs and answers; nothing starts, and it doesn't count as somebody being there."""
+        with self._lock:
+            app = self._apps.get(account)
+        return app if app is not None and app.ready.is_set() and not app.down else None
+
     def language(self, account: str) -> str:
         """The language this ALICE is set to, or "" while she isn't running."""
         with self._lock:

@@ -623,7 +623,8 @@ function dmwBrowserPage() {
   }, (body, draw) => {
     const t = DMWP.tabs;
     const tabs = t && t.ok ? t.tabs || [] : [];
-    if (!tabs.length) {
+    if (!tabs.length && t && t.none && ALICE_WEB) body.appendChild(dmwIn(needsPc("browser"), 1));
+    else if (!tabs.length) {
       const start = dmwBtn(_("Start the browser"), "is-p", null, async () => {
         start.disabled = true;
         start.textContent = _("Opening…");
