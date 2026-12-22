@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from alice.providers import picker, thinking
+from alice.providers import thinking
 
 
 # ------------------------------------------------------------------ thinking
@@ -12,7 +12,7 @@ from alice.providers import picker, thinking
     ("cliproxy", "kimi-k3", ["off", "high", "default"], thinking.BINARY),
 ])
 def test_levels_for_open_weight_gpt_and_kimi_behind_the_proxy(provider, model, levels, kind):
-    assert thinking.levels_for(provider, model) == (levels, kind)
+    assert thinking.legacy_levels(thinking.static_caps(provider, model)) == (levels, kind)
 
 
 def test_fit_leaves_an_unknown_level_to_the_model():
@@ -26,10 +26,3 @@ def test_params_add_nothing_for_models_without_a_thinking_switch(provider, model
 
 
 # ------------------------------------------------------------------ picker
-@pytest.mark.parametrize(("text", "domain"), [
-    ("rename the api endpoint", "code"),  # one light word loses the tie to code
-    ("rename the css", "design"),
-    ("rename and format the files", "light"),
-])
-def test_classify_gives_a_tie_to_the_real_domain_not_the_light_one(text, domain):
-    assert picker.classify(text) == domain

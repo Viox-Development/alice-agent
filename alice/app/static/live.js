@@ -758,6 +758,7 @@ function stepText(ev) {
     const key = args && TELLING.find((k) => typeof args[k] === "string" && args[k].trim());
     t = key ? args[key].trim() : t.slice(0, at).trim();
   }
+  if (ev.name === "web_search" && t) return _("Searching the web: {query}", { query: t }).slice(0, 140);
   const s = t || String(ev.name || "").replace(/_/g, " ");
   return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 140);
 }

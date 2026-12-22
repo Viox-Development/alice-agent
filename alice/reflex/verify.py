@@ -172,6 +172,9 @@ def verify_visual(action: str, before: Any = None, after: Any = None, *, changed
             changed = bool(image_changed(before, after))
         except Exception as e:  # noqa: BLE001 - unreadable images: not verified
             return unverified(action, f"could not compare the screen before and after {action}: {_short(e)}")
+    from alice.modes import own
+
+    own.verdict(changed)  # an app that shows nothing gets ALICE's next input another way
     if changed:
         return verified(action, f"the screen changed after {action}")
     return unverified(action, f"the screen did not change after {action}")

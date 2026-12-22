@@ -78,7 +78,7 @@ def test_few_per_provider_hidden_left_out_pinned_always_there():
 def test_ultracode_is_a_switch_not_a_level():
     assert "ultracode" not in thinking.LEVELS
     for provider, model in (("anthropic", "claude-opus-5-5"), ("cliproxy", "gpt-6.1-terra"), ("gemini", "gemini-3.8-flash")):
-        assert "ultracode" not in thinking.levels_for(provider, model)[0]
+        assert "ultracode" not in thinking.legacy_levels(thinking.static_caps(provider, model))[0]
 
 
 def test_cheaper_models_of_the_same_provider(tmp_path):
