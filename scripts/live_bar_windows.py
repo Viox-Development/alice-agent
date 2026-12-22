@@ -12,7 +12,13 @@ it and checks, for a microphone of 48 kHz stereo, 44.1 kHz stereo and 16 kHz mon
 - a press right after the last word, before any answer, does not throw the words away;
 - a second press gives the microphone back, and the line in voice.log says what it was like.
 
-Pictures of the whole screen go to OUT_FOLDER, and the measurements to OUT_FOLDER/report.txt. Exits with 1 when a check fails."""
+Then the window itself, at 100 % and, where the display allows it, a larger scale, low and high on the screen, light and dark:
+
+- the bar, the card and the menu are whole in every state: laid out inside the window, and inside the shape it is cut to;
+- the bar's bottom edge never moves while the card opens and closes, and its height is the one it asked for;
+- the keyboard goes back to the window the user is in now, not to the one the bar was opened over.
+
+Pictures of the whole screen, and of every state side by side, go to OUT_FOLDER, and the measurements to OUT_FOLDER/report.txt. Exits with 1 when a check fails."""
 
 from __future__ import annotations
 
@@ -260,6 +266,178 @@ class Check:
         self.expect(alike(bytes(self.sound), said)["same"] > 0.8, "pressed again right after the words: Gemini got the sentence")
         self.hurry = False
 
+    # -------------------------------------------------------------------------------------- the window and its parts
+    # state -> what the page is told; the same words as scripts/ui_shots.mjs, in the language most of its users read
+    SCENES = {
+        "idle": "",
+        "menu": "document.querySelector('#mode').click();",
+        "listening": "L.ear = L.listening = true; L.phase = 'listening';",
+        "hearing": "L.ear = L.listening = true; L.phase = 'listening'; L.hears = { state: 'hearing', said: 'merhaba, alışveriş listesini aç' };",
+        "acting": "h.user({}); L.busy = true; h.tool_start({ id: 't', name: 'reflex', summary: '{\"goal\": \"alışveriş listesini aç\"}' });",
+        "asking": "h.user({}); L.busy = true; h.permission({ id: 'p' + performance.now(), name: 'safety_gate', summary: 'Mail: iletiyi selin@example.com adresine gönder', seconds: 10, pill: true });",
+        "answer": "h.stream_end({ text: 'Merhaba, buradayım.' }); L.phase = 'done';",
+        "long": "h.stream_end({ text: '**Yarın:**\\n\\n* 09:30 Ekip toplantısı\\n* 11:00 Diş hekimi\\n* 14:00 Selin ile bütçe görüşmesi\\n* 16:30 Paketi al\\n\\n' + 'Aradaki zaman öğle yemeğine yeter. '.repeat(14) }); L.phase = 'done';",
+        "plan": "L.mode = 'dry_run'; h.tool_end({ id: 't', name: 'reflex', card: { kind: 'next_step', recap: 'x\\n1. Spotify uygulamasını aç\\n2. lofi ara\\n3. İlk listeyi çal', options: ['Run live', 'Cancel'] } });",
+        "taken": "h.user({}); L.busy = L.taken = L.paused = true; L.phase = 'taken';",
+        "microphone": "L.micNote = { title: 'Mikrofon (Realtek(R) Audio) ses vermiyor', text: 'Kapalı olmadığına ve Windows ses ayarlarında seçili giriş olduğuna bak.' };",
+        "error": "h.info({ level: 'err', text: 'Gemini Live: bağlantı reddedildi' });",
+    }
+    RESET = """const { handlers: h, live: L, draw } = window.LIVE;
+      Object.assign(L, { mode: 'drive', phase: 'idle', busy: false, taken: false, paused: false, steps: [], reply: '', replyErr: false, ask: null,
+        choice: null, plan: null, cardHidden: false, listening: false, ear: false, hears: { state: '', said: '' }, micNote: null, note: '',
+        privacyOpen: false, commands: null, attached: null });
+      if (!document.querySelector('#menu').hidden) document.querySelector('#mode').click();"""
+
+    @staticmethod
+    def window() -> int:
+        import ctypes
+
+        return int(ctypes.windll.user32.FindWindowW(None, "ALICE Live") or 0)  # type: ignore[attr-defined]
+
+    @staticmethod
+    def rect(hwnd: int) -> tuple[int, int, int, int]:
+        import ctypes
+        from ctypes import wintypes
+
+        r = wintypes.RECT()
+        ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))  # type: ignore[attr-defined]
+        return r.left, r.top, r.right, r.bottom
+
+    def scene(self, page: Page, name: str, theme: str, where: str) -> Any:
+        """Draw one state, check that all of it can be seen, and give its picture."""
+        import ctypes
+
+        from PIL import ImageGrab
+
+        page.run(f"(() => {{ document.documentElement.dataset.theme = '{theme}'; {self.RESET}; draw(); {self.SCENES[name]} draw(); }})()")
+        time.sleep(0.9)
+        hwnd = self.window()
+        left, top, right, bottom = self.rect(hwnd)
+        got = page.run("""(() => { const all = ['bar', 'card', 'menu'].map((id) => document.getElementById(id)).filter((n) => !n.hidden);
+          return { inner: [innerWidth, innerHeight], ratio: devicePixelRatio, over: all.map((n) => n.scrollHeight - n.clientHeight),
+            parts: all.map((n) => { const r = n.getBoundingClientRect(); return [n.id, r.left, r.top, r.right, r.bottom]; }) }; })()""")
+        w, h = got["inner"]
+        bad = [p for p in got["parts"] if p[1] < 0 or p[2] < 0 or p[3] > w + 0.5 or p[4] > h + 0.5]
+        # and the shape the window is cut to has the middle of each edge of each part
+        rgn = ctypes.windll.gdi32.CreateRectRgn(0, 0, 0, 0)  # type: ignore[attr-defined]
+        ctypes.windll.user32.GetWindowRgn(hwnd, rgn)  # type: ignore[attr-defined]
+        k = got["ratio"]
+        for pid, x0, y0, x1, y1 in got["parts"]:
+            for x, y in (((x0 + x1) / 2, y0 + 2), ((x0 + x1) / 2, y1 - 2), (x0 + 2, (y0 + y1) / 2), (x1 - 2, (y0 + y1) / 2)):
+                if not ctypes.windll.gdi32.PtInRegion(rgn, int(x * k), int(y * k)):  # type: ignore[attr-defined]
+                    bad.append([pid, "cut at", round(x), round(y)])
+        ctypes.windll.gdi32.DeleteObject(rgn)  # type: ignore[attr-defined]
+        self.bottoms.add(bottom)
+        self.expect(not bad, f"{where} {theme} {name}: whole ({right - left}x{bottom - top} at {left},{top}, page {w}x{h}"
+                             f"{', scrolls ' + str(got['over']) if any(v > 2 for v in got['over']) else ''}){' ' + json.dumps(bad) if bad else ''}")
+        return ImageGrab.grab((max(0, left - 16), max(0, top - 16), right + 16, bottom + 16))
+
+    def looks(self, where: str, themes: tuple[str, ...] = ("light", "dark"), high: bool = False) -> None:
+        """Every state in one window, one after the other."""
+        import ctypes
+
+        from PIL import Image
+
+        page = self.open(microphone(48000, 2))
+        try:
+            time.sleep(1)
+            if high:
+                left, _top, _right, _bottom = self.rect(self.window())
+                ctypes.windll.user32.SetWindowPos(self.window(), None, left, 260, 0, 0, 0x0001 | 0x0004 | 0x0010)  # type: ignore[attr-defined]
+                time.sleep(0.3)
+            self.bottoms: set[int] = set()
+            for theme in themes:
+                shots = [(name, self.scene(page, name, theme, where)) for name in self.SCENES]
+                half = [shots[:3], shots[3:7], shots[7:]]
+                sheet = Image.new("RGB", (sum(max(i.width for _, i in c) for c in half), max(sum(i.height for _, i in c) for c in half)), "#888")
+                x = 0
+                for column in half:
+                    y = 0
+                    for _name, img in column:
+                        sheet.paste(img, (x, y))
+                        y += img.height
+                    x += max(i.width for _, i in column)
+                sheet.save(self.out / f"looks-{where}-{theme}.png")
+            self.expect(len(self.bottoms) == 1, f"{where}: the bar stays where it is ({sorted(self.bottoms)})")
+        finally:
+            self.close()
+
+    def keyboard(self) -> None:
+        """Opened over one window, used over another: the keyboard goes to the second."""
+        import ctypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        code = "import sys, tkinter as tk; r = tk.Tk(); r.title(sys.argv[1]); r.geometry(sys.argv[2]); r.after(60000, r.destroy); r.mainloop()"
+        rows = [subprocess.Popen([sys.executable, "-c", code, t, g]) for t, g in (("First window", "500x300+20+20"), ("Second window", "500x300+90+90"))]  # noqa: S603
+
+        def bring(title: str) -> int:
+            hwnd = int(until(lambda: user32.FindWindowW(None, title), 15, f"{title} did not open"))
+            user32.keybd_event(0x12, 0, 0, 0)  # a key press by the user lets the next program take the front
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.SetForegroundWindow(hwnd)
+            time.sleep(0.5)
+            return hwnd
+
+        try:
+            bring("First window")
+            page = self.open(microphone(48000, 2))
+            second = bring("Second window")
+            bring("ALICE Live")
+            self.say(f"     in front before: {user32.GetForegroundWindow() == self.window()}")
+            page.run("giveBack()")
+            time.sleep(0.7)
+            front = user32.GetForegroundWindow()
+            self.expect(front == second, "after a request the window the user is in comes to the front, not the one the bar was opened over")
+        finally:
+            self.close()
+            for p in rows:
+                p.kill()
+
+    def larger(self) -> int:
+        """The display's scale one or two steps up, without signing out (what Settings > Display does); 0 = it can't."""
+        import ctypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        paths, modes = ctypes.c_uint32(), ctypes.c_uint32()
+        if user32.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes)):
+            return 0
+        path, mode = (ctypes.c_byte * (72 * paths.value))(), (ctypes.c_byte * (64 * modes.value))()
+        if user32.QueryDisplayConfig(2, ctypes.byref(paths), path, ctypes.byref(modes), mode, None):
+            return 0
+        low, high, source = (int.from_bytes(bytes(path)[i:i + 4], "little") for i in (0, 4, 8))
+        have = (ctypes.c_int32 * 8)(-3, 32, 0, 0, 0, 0, 0, 0)
+        for box in (have,):
+            ctypes.memmove(ctypes.byref(box, 8), (ctypes.c_uint32 * 3)(low, high, source), 12)
+        if user32.DisplayConfigGetDeviceInfo(have):
+            return 0
+        least, now, most = have[5], have[6], have[7]
+        self.say(f"     display scale steps: from {least} to {most}, now {now}")
+        if most <= now:
+            return 0
+        want = (ctypes.c_int32 * 6)(-4, 24, 0, 0, 0, min(most, now + 2))
+        ctypes.memmove(ctypes.byref(want, 8), (ctypes.c_uint32 * 3)(low, high, source), 12)
+        if user32.DisplayConfigSetDeviceInfo(want):
+            return 0
+        time.sleep(3)
+        return int(user32.GetDpiForSystem())
+
+    def windows(self) -> None:
+        import ctypes
+
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # type: ignore[attr-defined]
+        os.environ["ALICE_LANG"] = "tr"  # the longer words
+        self.say(f"     screen {ctypes.windll.user32.GetSystemMetrics(0)}x{ctypes.windll.user32.GetSystemMetrics(1)}")  # type: ignore[attr-defined]
+        self.looks("low")
+        self.looks("high", ("light",), high=True)
+        try:
+            self.keyboard()
+        except TimeoutError as e:
+            self.expect(False, f"keyboard: {e}")
+        if self.larger():
+            self.looks("scaled", ("dark",))
+        else:
+            self.say("     a larger scale could not be set on this display")
+
     # What the browser's own cleaning does to the voice: the settings the bar used to ask for beside today's
     CLEANING = """(async (audio) => {
       const s = await navigator.mediaDevices.getUserMedia({ audio }), c = new AudioContext({ sampleRate: 16000 });
@@ -300,6 +478,7 @@ class Check:
             self.hear_in_a_hurry(page, said)
         finally:
             self.close()
+        self.windows()
         for name, want in (("today", "true"), ("before", '{ echoCancellation: { ideal: "all" }, noiseSuppression: true, autoGainControl: true }')):
             page = self.open(microphone(48000, 2))
             try:
@@ -314,7 +493,7 @@ class Check:
 def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "live-bar")
     out.mkdir(parents=True, exist_ok=True)
-    threading.Timer(600, lambda: os._exit(3)).start()
+    threading.Timer(900, lambda: os._exit(3)).start()
     c = Check(out)
     try:
         c.run()

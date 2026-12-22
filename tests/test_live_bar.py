@@ -132,22 +132,32 @@ def test_region_rects_are_clipped_and_malformed_ones_dropped():
 
 
 class FakeWindow:
+    """pywebview's window: resize() keeps the edges it is given where they are."""
+
     def __init__(self):
-        self.x, self.y, self.calls = 640, 936, []
+        self.x, self.y, self.calls, self.height = 640, 936, [], live.BAR_H
 
-    def resize(self, w, h):
-        self.calls.append(("resize", w, h))
-
-    def move(self, x, y):
-        self.calls.append(("move", x, y))
-        self.x, self.y = x, y
+    def resize(self, w, h, fix):
+        self.calls.append((w, h, fix))
+        self.y, self.height = self.y + self.height - h, h
 
 
-def test_fit_grows_the_window_upwards_and_keeps_the_bar_in_place():
+@pytest.fixture
+def edges(monkeypatch):
+    from types import ModuleType
+
+    fake = ModuleType("webview.window")
+    fake.FixPoint = SimpleNamespace(NORTH=1, WEST=2, EAST=4, SOUTH=8)
+    monkeypatch.setitem(sys.modules, "webview", ModuleType("webview"))
+    monkeypatch.setitem(sys.modules, "webview.window", fake)
+
+
+def test_fit_grows_the_window_upwards_in_one_step_and_keeps_the_bar_in_place(edges):
+    """Resized and then moved, the bar jumped each time, and at 125 % it climbed up the screen."""
     api = live.WindowApi((1920, 1080))
-    api._window = FakeWindow()
-    assert api.fit(300)
-    assert api._window.calls == [("resize", live.WIDTH, 300), ("move", 640, 936 + live.BAR_H - 300)]
+    win = api._window = FakeWindow()
+    bottom = win.y + win.height
+    assert api.fit(300) and win.calls == [(live.WIDTH, 300, 8 | 2)]
     api.fit(10_000)
     assert api.height == live.MAX_H
     api.fit(1)
@@ -158,9 +168,106 @@ def test_fit_grows_the_window_upwards_and_keeps_the_bar_in_place():
     assert api.height == live.MENU_H > live.MAX_H
     # with the bar high on the screen the window takes the room there is, and the bar does not move down
     api.fit(1)
-    api._window.x, api._window.y = 640, 300
+    assert win.y + win.height == bottom
+    win.y = 300
     api.fit(10_000, True)
-    assert api.height == 300 + live.BAR_H and api._window.calls[-1] == ("move", 640, 0)
+    assert api.height == 300 + live.BAR_H and win.y == 0
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    """Windows, with the bar as window 1; `front`: which one has the keyboard, `under`: the first one below the bar."""
+    import ctypes
+
+    from alice.app import live_attach
+
+    box = SimpleNamespace(front=1, under=7, brought=[], handed=[])
+    user32 = SimpleNamespace(GetForegroundWindow=lambda: box.front, SetForegroundWindow=lambda h: bool(box.brought.append(h) or True),
+                             AllowSetForegroundWindow=box.handed.append)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    monkeypatch.setattr(live.sys, "platform", "win32")
+    monkeypatch.setattr(live_attach, "front_window", lambda: SimpleNamespace(handle=box.under) if box.under else None)
+    api = live.WindowApi((1920, 1080))
+    api._window = SimpleNamespace(native=SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 1)))
+    api.previous = 5  # opened over Discord
+    box.api = api
+    return box
+
+
+def test_the_keyboard_goes_to_the_window_the_user_is_in_now(windows):
+    assert windows.api.give_back() and windows.brought == [7]  # the browser they went on to, not Discord
+    windows.under = 0  # not known: the last one that was
+    assert windows.api.give_back() and windows.brought == [7, 7]
+
+
+def test_a_window_the_user_already_went_to_is_left_alone(windows):
+    windows.front = 9
+    assert windows.api.give_back() and windows.brought == []
+
+
+def test_the_shortcut_with_the_bar_open_brings_the_keyboard_to_it(windows):
+    from alice.app import quick
+
+    said = []
+    qb = quick.QuickBar.__new__(quick.QuickBar)
+    qb.state = SimpleNamespace(bus=SimpleNamespace(publish=said.append))
+    qb.live_launcher = lambda url: pytest.fail("a second bar")
+    live._bar["window"] = SimpleNamespace(poll=lambda: None)
+    try:
+        qb.open_live()
+    finally:
+        live._bar["window"] = None
+    assert said == [{"type": "live", "focus": True}] and windows.handed == [-1]
+    assert windows.api.focus() and windows.brought == [1]
+
+
+def test_one_bar_and_a_closed_one_opens_again_at_once(monkeypatch):
+    """For six seconds after it was closed the shortcut did nothing, and two quick presses opened two."""
+    made = []
+
+    class Proc:
+        def __init__(self, *a, **k):
+            self.code = None
+            made.append(self)
+
+        def poll(self):
+            return self.code
+
+    monkeypatch.setattr(live, "has_webview", lambda: True)
+    monkeypatch.setattr(live.subprocess, "Popen", Proc)
+    monkeypatch.setitem(live._bar, "window", None)
+    monkeypatch.setitem(live._bar, "seen", 0.0)
+    live.launch("http://127.0.0.1:1/live")
+    live.launch("http://127.0.0.1:1/live")
+    assert len(made) == 1 and live.bar_open()
+    live.mark_seen()
+    made[0].code = 0  # closed
+    assert not live.bar_open()
+    live.launch("http://127.0.0.1:1/live")
+    assert len(made) == 2
+
+
+def test_a_question_that_waits_is_in_the_state_with_the_time_it_has_left():
+    ui = SimpleNamespace(pending={"p": {"type": "permission", "id": "p", "pill": True, "seconds": 10.0, "until": live.time.monotonic() + 4}},
+                         activity=None)
+    row, = live._pending(SimpleNamespace(ui=ui))
+    assert 3 < row["seconds"] <= 4 and "until" not in row and "until" in ui.pending["p"]
+    assert live._pending(None) == []
+
+
+@pytest.mark.parametrize("key, one_alice", [(True, True), (False, False)])
+def test_the_bars_menu_turns_the_one_live_model_on_and_off(monkeypatch, key, one_alice):
+    from alice.voice import one_model
+
+    st, had, sets = fake_state(), {"one_alice": one_alice}, []
+    monkeypatch.setattr(one_model, "has_key", lambda cfg: key)
+    monkeypatch.setattr(one_model, "setting", lambda cfg, name: had.get(name, False))
+    st.assistant_set = lambda *a: sets.append(a)
+    st.bus = SimpleNamespace(publish=lambda ev: None)
+    assert live.set_engine(st, True)["ok"] is key and sets == ([("live", "one_model", True)] if key else [])
+    sets.clear()
+    assert live.set_engine(st, False)["ok"]  # "Hey Alice" and the bar as one can't go on without it
+    assert sets == [("live", "one_model", False)] + ([("live", "one_alice", False)] if one_alice else [])
 
 
 def test_quick_bar_registers_the_live_shortcut(monkeypatch):

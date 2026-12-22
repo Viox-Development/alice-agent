@@ -437,6 +437,7 @@ class AppUI:
                              **({"step": True} if step else {})}
         self.publish(self.pending[pid])
         end = time.monotonic() + seconds
+        self.pending[pid] = {**self.pending[pid], "until": end}  # for a screen that opens in the middle of it
         result = "timeout"
         while not ev.wait(0.25):
             if self.agent is not None and self.agent.cancel.is_set():
@@ -5717,6 +5718,10 @@ def make_handler(state: AppState):
                     from alice.app import live
 
                     return self._json({"ok": True, **live.set_confirm_each(state, bool(d.get("on")))})
+                if p == "/api/live/engine":  # ALICE Live: the one live model, on or off (#1590)
+                    from alice.app import live
+
+                    return self._json(live.set_engine(state, bool(d.get("on"))))
                 if p == "/api/live/open":  # the sidebar's Live button: the bar's window on this computer
                     from alice.app import live
 

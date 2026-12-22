@@ -23,7 +23,7 @@ from alice.app import live
 from alice.voice import one_model
 from alice.voice.audio import Audio
 from tests.test_live_mic_page import JS, STATIC
-from tests.test_one_model import Service, app, calls, heard, here, idle, picture, reflexes, says, until  # noqa: F401
+from tests.test_one_model import Service, app, heard, here, picture, says, until  # noqa: F401
 from tests.test_voice_assistant_paths import make
 
 VOICES = Path(__file__).parent / "fixtures" / "voice"
