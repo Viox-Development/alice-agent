@@ -4,6 +4,8 @@
    colour, the day's cards, words fading in as they arrive, and the ring round ALICE's portrait. index.html and m.html
    both load it before their own scripts; parts.css draws it. el(), svg() and _() come from the page's first script. */
 
+// what the tool of the day is, as one line: its title may end with its own full stop
+const luToolText = (card) => [card.title, card.body].filter(Boolean).join(/\.$/.test(card.title || "") ? " " : ". ");
 function luAgo(ts) {
   if (!ts) return "";
   const s = Date.now() / 1000 - ts;

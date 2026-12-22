@@ -1929,7 +1929,7 @@ function luToolCard(card) {
   const t = el("div");
   t.append(el("small", "", _("Tool of the day")), el("h3", "", card.line || ""));
   h.append(mark, t);
-  c.append(h, el("p", "", [card.title, card.body].filter(Boolean).join(". ").replace("..", ".")), luToolTrack(card));
+  c.append(h, el("p", "", luToolText(card)), luToolTrack(card));
   row2.appendChild(c);
   const answer = card.answer || LU_CHOICE[card.id];
   if (answer) row2.appendChild(luChoiceLine(answer));

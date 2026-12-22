@@ -1062,7 +1062,7 @@ function dmTool(card) {
   const row = luCardRow(card.ts);
   row.dataset.card = card.id;
   const c = dmTryCard(DM_TOOL_IC[card.icon] || "lightbulb", "blue", _("Tool of the day"), card.line,
-    [card.title, card.body].filter(Boolean).join(". ").replace("..", "."));
+    luToolText(card));
   c.appendChild(luToolTrack(card));
   row.appendChild(c);
   const answer = card.answer || DM_CHOICE[card.id];
