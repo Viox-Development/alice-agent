@@ -186,8 +186,7 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     tool, planned = hands.Hands(), dry_run.active(ctx)
     said = norm(goal)
     here, known, did, notes = "", False, [], []
-    earlier = None if planned else picture(monitor)
-    before = earlier
+    earlier = before = None
     spot: tuple[int, int] | None = None
     if at not in (None, [], ""):
         y, x = _point(at)
@@ -199,7 +198,8 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             if current_mode(ctx) == "drive" and not step_confirm.active(ctx):  # what lights up under the pointer is not what the click did
                 tool._run(ctx, [Step("move", [spot], said=1)], screen, monitor, judge=False)
                 time.sleep(HOVER)
-            before = picture(monitor)
+            # Both from now: a button that lit up under the pointer would count as something that moves by itself
+            earlier, before = picture(monitor), picture(monitor)
         res = tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False)
         if planned or "not sent" in res.text or not res.text.startswith("done:"):
             return res  # a preview, or the user said no to this step
@@ -214,6 +214,8 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     if rest:
         if spot is not None:
             time.sleep(0.12)  # the field takes the keyboard
+        elif not planned:
+            earlier, before = picture(monitor), picture(monitor)
         res = tool._run(ctx, rest, screen, monitor, judge=False)
         if planned or not res.text.startswith("done:"):
             return res

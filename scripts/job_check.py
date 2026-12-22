@@ -360,12 +360,15 @@ def paint(live: Messy, check: Any, screen: Any, shot: Any, times: Any) -> None:
 
     def painter() -> Iterator[Any]:
         yield "Paint'i açıyorum."
-        yield [("windows", {"action": "open", "name": "paint"})]
+        yield [("windows", {"action": "open", "target": "paint"})]
         end = time.monotonic() + 15
         while window() is None and time.monotonic() < end:
             time.sleep(0.2)
         time.sleep(2)
-        seen["black"] = black()
+        seen["black"] = black() if window() is not None else None
+        if window() is None:
+            yield "Paint açılmadı."
+            return
         shot("paint-open")
         if seen["black"]:
             yield [("reflex", {"goal": '"Siyah" rengini seç', "at": pt(*seen["black"])})]
