@@ -233,7 +233,8 @@ def test_type_text_non_ascii_without_pyperclip(pg, monkeypatch):
     ("esc", ("press", "escape")),
     ("ctrl+s", ("hotkey", "ctrl", "s")),
     ("Control + Shift + Esc", ("hotkey", "ctrl", "shift", "escape")),
-    ("cmd+pgdn", ("hotkey", "command", "pagedown")),
+    ("cmd+pgdn", ("hotkey", "command" if sys.platform == "darwin" else "ctrl", "pagedown")),
+    ("ArrowDown", ("press", "down")),
     ("alt++tab", ("hotkey", "alt", "tab")),  # empty parts are dropped
 ])
 def test_press_keys_aliases(pg, keys, expected):
@@ -259,7 +260,7 @@ def test_grab_screen_scales_and_stores_state(ctx, monkeypatch):
     b64, desc = computer.grab_screen(ctx)
     img = _decode(b64)
     assert img.size == (100, 50)
-    assert ctx.state["screen"] == {"scale": 2.0, "left": 10, "top": 20, "w": 100, "h": 50}
+    assert ctx.state["screen"] == {"scale": 2.0, "monitor": 1, "left": 10, "top": 20, "w": 100, "h": 50}
     assert "100x50" in desc and "200x100" in desc and "monitor 1" in desc
     # coordinate conversion should work now
     assert computer.to_real(ctx, 50, 25) == (110, 70)

@@ -273,6 +273,10 @@ class QuickBar:
         hk = WinHotkeys(mapping) if IS_WIN else PynputHotkeys(mapping)
         if hk.start():
             self._listener = hk
+            taken = getattr(hk, "failed", None) or []
+            if taken:  # the others work, and nobody said why these don't
+                self.hotkey_problem = _("another program uses these shortcuts: {keys}. Pick others in Settings, Shortcuts.",
+                                        keys=", ".join(taken))
             self._start_talk_key()
             return True
         self.hotkey_problem = getattr(hk, "problem", "") or _("the shortcuts are used by another program")

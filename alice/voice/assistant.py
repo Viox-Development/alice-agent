@@ -1602,13 +1602,13 @@ class AutoLive:
             object.__setattr__(self, "_made", True)
             try:
                 live = self._make_secondary()
-                object.__setattr__(self, "_secondary", live if live is not None and live.available else None)
+                object.__setattr__(self, "_secondary", live)
                 if self._secondary is not None:
                     for name, value in self._set.items():
                         setattr(self._secondary, name, value)
             except Exception as e:  # noqa: BLE001 - no Gemini Live: only Realtime
                 voice_log(f"Gemini Live cannot be used: {e}")
-        return self._secondary
+        return self._secondary if self._secondary is not None and self._secondary.available else None
 
     @property
     def available(self) -> bool:
@@ -1679,8 +1679,7 @@ def make_live(cfg, agent):
             voice_log(f"ChatGPT realtime cannot be used: {e}")
         if backend != "auto":
             return None
-    live = gemini()
-    return live if live.available else None
+    return gemini()  # without a key too: it is ready as soon as one is pasted in Settings
 
 
 def build_voice_agent(cfg, inner_ui=None, speaker: Speaker | None = None, cwd=None):

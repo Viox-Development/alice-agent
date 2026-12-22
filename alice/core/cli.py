@@ -65,6 +65,11 @@ def core_cmd(argv: list[str]) -> int:
         core = service.Core(cfg, decider=Decider.from_config(cfg, router), run_agent=service.make_agent_runner(cfg))
         core.prime()  # is DCS open: voice module chooses whether to use GPU based on this
         announce_update(core, updater)
+        from alice import config
+
+        if config.load_problem:
+            tell(core, _("Settings"), _("config.toml can't be read, so ALICE runs with the default settings: {error}",
+                                        error=config.load_problem))
         voice = _start_voice(cfg, core) if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv else None
         core.greeter.voice = voice  # allow answering after greeting without saying "Hey Alice"
         if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv:
@@ -98,7 +103,7 @@ def core_cmd(argv: list[str]) -> int:
             "--once" not in argv else None
         if phone is not None and shared is not None and host is not None:
             host.publish()  # phone changed the shared state key: desktop address also changed
-        quick = _start_quick(cfg, shared) if cfg.data.get("quick", {}).get("enabled", True) and \
+        quick = _start_quick(cfg, shared, tell=lambda text: tell(core, _("Shortcuts"), text)) if cfg.data.get("quick", {}).get("enabled", True) and \
             "--once" not in argv else None
         try:
             if "--once" in argv:
@@ -322,7 +327,14 @@ def _hud_show(hud):
     return client.show
 
 
-def _start_quick(cfg, state=None):
+def tell(core, title: str, text: str) -> None:
+    """Show something that doesn't work. The core has no window: what it only printed or logged nobody saw."""
+    from alice.core.notify import Notification
+
+    core.notifier.send(Notification(title=title, body=text, severity="warn", topic="pc", spoken=False))
+
+
+def _start_quick(cfg, state=None, tell=lambda text: None):
     """Start quick bar shortcuts alongside the core. On Wayland the quick bar keeps running without them, so a
     desktop shortcut bound to `alice quick --open` opens it; elsewhere it is skipped if shortcuts can't start."""
     import importlib.util
@@ -336,7 +348,11 @@ def _start_quick(cfg, state=None):
     from alice.app.quick import QuickBar
 
     qb = QuickBar(cfg, state=state)
-    if not qb.start_hotkeys() and not wayland_session():
+    works = qb.start_hotkeys()
+    problem = getattr(qb, "hotkey_problem", "")
+    if problem and not wayland_session():
+        tell(problem)
+    if not works and not wayland_session():
         qb.stop()
         return None
     return qb
