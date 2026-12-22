@@ -12,7 +12,7 @@ RUN apt-get update \
  && usermod -l ws -d /ws/.home ubuntu \
  && groupmod -n ws ubuntu \
  && rm -rf /home/ubuntu \
- && mkdir -p /ws
+ && mkdir -p /ws /home/me
 
 # The worker (alice.workspace_worker runs the file, git and web tools of a cloud chat in here). Its dependencies get
 # their own layer, so an update of ALICE's code only rebuilds the last one.
