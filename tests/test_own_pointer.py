@@ -41,6 +41,7 @@ class FakeWindows:
         self.hidden: set[int] = set()
         self.shields: list[int] = []
         self.over = 0
+        self.raised: list[int] = []
 
     def foreground(self) -> int: return self.front
     def window_at(self, x: int, y: int) -> int: return self.places.get(x // 1000 * 100 or USER, 0)
@@ -57,6 +58,9 @@ class FakeWindows:
     def gui(self, h: int) -> tuple[int, int]: return self.places.get(self.root(h), h), self.capture.get(self.root(h), 0)
     def hides_text(self, h: int) -> bool: return h in self.hidden
     def covers_screen(self, _h: int) -> bool: return self.full
+    def stays_on_top(self, _h: int) -> bool: return False
+    def above(self, _h: int) -> set[int]: return set(self.raised)
+    def raise_quietly(self, h: int) -> None: self.raised.append(h)
     def confines(self, _h: int) -> bool: return self.keeps
     def scan(self, _vk: int) -> int: return 30
     def caught_up(self, _h: int) -> None: pass
@@ -381,7 +385,7 @@ def test_the_modes_let_her_own_hand_through_only_where_she_has_one(monkeypatch):
         policy.guard(NS(), "hands", "hands")
 
 
-@pytest.mark.parametrize("value, yes", [(True, True), (None, False), (False, False), ("false", False)])
+@pytest.mark.parametrize("value, yes", [(True, True), (None, True), (False, False), ("false", False)])
 def test_the_setting(monkeypatch, value, yes):
     monkeypatch.setattr(own.sys, "platform", "win32")
     assert own.wanted(NS(data={"drive": {} if value is None else {"own_pointer": value}})) is yes
@@ -417,7 +421,7 @@ def test_a_stroke_that_is_not_hers_is_done_again_as_a_whole(win, hand, monkeypat
 def test_the_users_pointer_over_the_same_window_is_not_heard_in_a_drag(win, hand):
     hand.mouse_down(1010, 10)
     assert win.shields == [CHROME]
-    assert [m[1] for m in win.sent] == [w.WM_MOUSEMOVE, 0x0201]
+    assert [m[1] for m in win.sent] == [w.WM_MOUSEMOVE, w.WM_MOUSEMOVE, 0x0201]  # on the thing again right before the press
     hand.mouse_up()
     assert win.shields[-1] == 0
     win.shields.clear()
@@ -427,7 +431,123 @@ def test_the_users_pointer_over_the_same_window_is_not_heard_in_a_drag(win, hand
     win.sent.clear()
     hand.click(1050, 60)
     # no pause between them: an app takes these before it looks where the real pointer has gone
-    assert [m[1] for m in win.sent][-3:] == [w.WM_MOUSEMOVE, 0x0201, 0x0202]
+    assert [m[1] for m in win.sent][-4:] == [w.WM_MOUSEMOVE, 0x0201, 0x0202, w.WM_MOUSEMOVE]
+
+
+def test_the_button_counts_as_up_before_the_app_takes_the_up(win, hand):
+    """Tk asks for the button itself: with it still held there was no release, and no menu under the right button."""
+    hand.click(1050, 60, "right")
+    assert win.of(0x0204)[0][3] == {0x02} and not win.of(0x0205)[0][3]
+    hand.mouse_down(1010, 10)
+    hand.mouse_up()
+    assert win.of(0x0201)[-1][3] == {0x01} and not win.of(0x0202)[-1][3]
+
+
+def test_a_line_of_a_menu_that_closes_under_the_press_is_done_and_the_keyboard_stays_with_its_window(win, hand, monkeypatch):
+    menu, gone = 150, set()
+    monkeypatch.setattr(win, "alive", lambda h: bool(h) and h not in gone)
+    monkeypatch.setattr(win, "root", lambda h: menu if h == menu else FakeWindows.root(win, h))
+    monkeypatch.setattr(win, "pid", lambda _h: 7)
+    hand.click(1050, 60, "right")
+    monkeypatch.setattr(win, "window_at", lambda _x, _y: menu)
+    post = win.post
+
+    def closes(h: int, msg: int, wp: int, lp: int) -> bool:
+        if msg == 0x0201:
+            gone.add(h)
+            return post(h, msg, wp, lp)
+        return h not in gone and post(h, msg, wp, lp)
+    monkeypatch.setattr(win, "post", closes)
+    hand.click(1060, 90)  # no "it has just been closed"
+    assert hand.keyboard_window() == CHROME
+
+
+def test_the_keyboard_is_back_in_the_window_a_list_dropped_down_from(win, hand, monkeypatch):
+    alive = {CHROME, 150, USER}
+    monkeypatch.setattr(win, "alive", lambda h: h in alive)
+    monkeypatch.setattr(win, "root", lambda h: 150 if h == 150 else FakeWindows.root(win, h))
+    monkeypatch.setattr(win, "pid", lambda _h: 7)
+    hand.click(1050, 60)
+    monkeypatch.setattr(win, "window_at", lambda _x, _y: 150)
+    hand.click(1060, 90)
+    assert hand.keyboard_window() == 150
+    alive.discard(150)
+    assert hand.keyboard_window() == CHROME
+
+
+def test_a_window_that_keeps_itself_on_top_with_the_users_pointer_on_it_gets_the_real_mouse_for_the_stroke(win, hand, monkeypatch):
+    """It raised itself over the shield, and every line went by the user's pointer."""
+    monkeypatch.setattr(win, "stays_on_top", lambda _h: True)
+    hand.mouse_down(1010, 10)  # the user is elsewhere: hers, and covered again after the press
+    hand.mouse_up()
+    assert win.shields == [CHROME, CHROME, 0]
+    win.pointer_at = (1500, 500)
+    with pytest.raises(NotOwn, match="keeps itself on top"):
+        hand.mouse_down(1010, 10)
+    assert win.shields == [CHROME, CHROME, 0] and hand._down is None
+
+
+def test_a_drawn_line_never_moves_the_users_pointer(win, hand, monkeypatch):
+    """Her pointer passes on what it doesn't know, its name too: taken for pyautogui, the corners went out by the real mouse."""
+    from alice.tools import hands, pace
+
+    monkeypatch.setattr(pace, "every_move", lambda *_a: pytest.fail("that is the user's mouse"))
+    real = RealMouse()
+    real.__name__ = "pyautogui"
+    step = hands.Step("drag", [(1010, 10), (1020, 20), (1030, 10)], said=3, press=0.0, grip=0.0, corners=pace.WINDOWS[0])
+    hands._drag(NS(cancelled=lambda: False, config=NS(data={}), state={}), OwnPointer(hand, real), step)
+    assert len(win.of(w.WM_MOUSEMOVE)) >= 3 and not real.did and win.pointer_at == (10, 10)
+
+
+def test_her_window_that_lay_before_the_users_is_there_again_after_a_step_with_the_real_mouse(win, hand):
+    win.raised = [CHROME]  # it stays on top, and the user is in one behind it
+    with hand.lent(False):
+        win.front = CHROME
+    assert win.front == USER and win.raised == [CHROME, CHROME]
+    win.raised = []
+    with hand.lent(False):
+        win.front = CHROME
+    assert win.front == USER and not win.raised
+
+
+def test_a_window_that_opens_from_her_click_is_seen_and_the_keyboard_stays_with_the_user(win, hand, monkeypatch):
+    rects = {CHROME: (1000, 0, 1900, 900), USER: (0, 0, 900, 900), 150: (100, 100, 500, 500)}
+    monkeypatch.setattr(win, "rect", lambda h: rects[h])
+    monkeypatch.setattr(win, "root", lambda h: 150 if h == 150 else FakeWindows.root(win, h))
+    monkeypatch.setattr(win, "pid", lambda h: CHROME if h == 150 else FakeWindows.root(win, h))
+    hand.click(1050, 60)
+    win.front = 150  # a dialog of that app
+    assert hand._front() == USER and win.front == USER and win.raised == [150]
+    win.raised.clear()
+    win.front = CHROME  # the app itself: back behind
+    assert hand._front() == USER and not win.raised
+    rects[USER] = (900, 0, 1920, 1000)  # she could press there, so it lay before the user's
+    win.front = CHROME
+    assert hand._front() == USER and win.raised == [CHROME]
+
+
+def test_a_click_that_only_would_have_brought_a_window_forward_does_that_without_the_keyboard(win, hand, monkeypatch):
+    rects = {CHROME: (1000, 0, 1900, 900), USER: (1300, 300, 1700, 700)}
+    monkeypatch.setattr(win, "rect", lambda h: rects[h])
+    hand.click(1050, 60)
+    hand.verdict(True)
+    assert not win.raised  # it did something where it stands
+    hand.click(1050, 60)
+    hand.verdict(False)
+    assert win.raised == [CHROME] and win.front == USER and not hand._misses
+    rects[USER] = (0, 0, 900, 900)
+    win.raised.clear()
+    hand.click(1050, 60)
+    hand.verdict(False)
+    assert not win.raised  # nothing lies over it
+
+
+def test_a_line_of_windows_own_menu_is_pressed_by_what_it_offers(win, hand):
+    """A menu asks where the pointer was when the message was sent, and that is the user's: a click closed it."""
+    win.classes[CHROME] = "#32768"
+    win.classes[101] = "#32768"
+    hand.click(1050, 60)
+    assert hand.elements.pressed == [(1050, 60)] and not win.of(0x0201)
 
 
 def test_keys_of_the_real_keyboard_go_to_her_window_and_the_user_gets_theirs_back(win, hand):
@@ -509,4 +629,4 @@ def test_turned_off_her_pointer_is_forgotten(monkeypatch):
     monkeypatch.setattr(own.sys, "platform", "win32")
     monkeypatch.setattr(own, "_last", NS(at=(5, 5), users_window=lambda: (0, 0, 9, 9)))
     assert own.place() == (5, 5)
-    assert own.hand_for(NS(state={}, config=NS(data={}))) is None and own.place() is None and own.users_window() is None
+    assert own.hand_for(NS(state={}, config=NS(data={"drive": {"own_pointer": False}}))) is None and own.place() is None and own.users_window() is None

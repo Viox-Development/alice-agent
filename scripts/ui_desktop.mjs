@@ -67,6 +67,17 @@ export async function wider(page, name, notes) {
   if (wide.length) appendFileSync(notes, `${name}: wider than its box: ${wide.join(" | ")}\n`);
 }
 
+// the sheet's blocks stand beside each other from top to bottom: one on or under another (the task pane and Prism) is an error
+async function alone(page, name, errors) {
+  const over = await page.evaluate(() => {
+    const on = [...document.querySelectorAll(".lu-sheet > *")].filter((n) => n.getClientRects().length && getComputedStyle(n).position !== "absolute")
+      .map((n) => [n.id || n.className, n.getBoundingClientRect()]);
+    return on.flatMap(([a, p], i) => on.slice(i + 1).filter(([, q]) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1)
+      .map(([b]) => `${a} and ${b}`)).concat(on.filter(([, p]) => p.top > 1 || Math.abs(p.bottom - innerHeight) > 1).map(([a]) => `${a} not from top to bottom`));
+  });
+  if (over.length) errors.push(`desktop ${name}: out of place: ${over.join(", ")}`);
+}
+
 export async function desktopShots(browser, url, out, errors, setTheme) {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.25 })).newPage();
   page.on("pageerror", (e) => errors.push(`desktop: ${e.message}`));
@@ -100,6 +111,15 @@ export async function desktopShots(browser, url, out, errors, setTheme) {
     ["prism-kind", async () => { await click('#createKinds [data-kind="sheet"]'); await page.fill("#createInput", "December's invoices, added up by type, with a total under each one and a small chart of the months next to it"); }],
     ["prism-find", async () => { await page.fill("#createInput", ""); await click("#createKindX"); await click("#createFind"); await page.fill("#createQ", "t"); }, async () => { await click("#createFind"); }],
     ["memory", async () => { await sec("kasa"); }],
+    // every page gone to with the side pane open, and from a scene, whose own pane is open: one block of the sheet at a time
+    ...["pane", "scene"].flatMap((from) => [["prism", "projects"], ["focus", "tasks"], ["memory", "kasa"]].map(([to, s]) => [`${from}-to-${to}`, async () => {
+      await main();
+      await click(from === "pane" ? "#tasksBtn" : "#projects .lu-scene >> nth=0");
+      await page.waitForTimeout(300);
+      await sec(s);
+      await page.waitForTimeout(400);
+      await alone(page, `${from}-to-${to}`, errors);
+    }])),
     ["narrow", async () => { await page.setViewportSize({ width: 860, height: 700 }); await sec("chat"); }],
     ["narrow-pane", async () => { await click("#tasksBtn"); }],
     ["no-rail", async () => { await paneOff(); await page.setViewportSize({ width: 1100, height: 760 }); await page.keyboard.press("Control+b"); }],

@@ -38,9 +38,9 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-sheet { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; background: var(--at-surface); }
 #app:is(.tasks-open, .panel-open, .chan:not(.chan-pane-off)):not(.tasks-max, .create-max, .in-page) .lu-sheet { grid-template-columns: minmax(0, 1fr) clamp(300px, 40%, 420px); }
 .lu-side { display: none; flex-direction: column; min-width: 0; min-height: 0; border-inline-start: 1px solid var(--at-line); background: var(--at-surface); }
-#app:is(.tasks-open, .panel-open, .chan:not(.chan-pane-off)) .lu-side { display: flex; }
-/* a page of its own (Memory) takes the sheet */
-#app.in-page:not(.tasks-max, .create-max) .lu-side { display: none; }
+/* not on Prism, Memory or another page: they have the whole sheet. Said here, in the rule that shows the pane, since a
+   rule that hides it again has to outrank this one and once didn't. (Focus is the pane itself, and never .in-page.) */
+#app:is(.tasks-open, .panel-open, .chan:not(.chan-pane-off)):not(.create-max, .in-page) .lu-side { display: flex; }
 
 /* ================================================================== the rail */
 .lu-rail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 8px 0; border-inline-end: 1px solid var(--at-line); }
@@ -242,7 +242,7 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 /* ================================================================== Prism */
 .lu-prism { display: none; min-height: 0; overflow-y: auto; }
 #app.create-max .lu-prism { display: block; }
-#app.create-max .lu-talk, #app.create-max .lu-side { display: none; }
+#app.create-max .lu-talk { display: none; }
 .lu-prism-in { max-width: 1152px; margin: 0 auto; padding: 20px 44px 48px; }
 .lu-made-head { display: flex; align-items: center; gap: 2px; min-height: 40px; margin: 22px 0 8px; }
 .lu-made-head h2 { flex: 1; min-width: max-content; font-size: var(--at-fs-row); font-weight: 600; }

@@ -2,40 +2,45 @@
 
 [![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Viox-Development/alice-agent/coverage-badge/coverage.json)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml?query=branch%3Amain) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE) ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](../CONTRIBUTING.md)
 
-**Bilgisayarında iş yapan yapay zekâ ajanı: dinler, tıklar, yazar, kod yazar, hatırlar.**
+ALICE, bilgisayarını senin yerine kullanan bir yapay zekâ ajanı. Yazarak ya da konuşarak istersin; o da programları açar,
+tıklar, yazar ve dosyalarınla çalışır.
+
+[Windows için indir](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE-Setup.exe) · [Linux ve macOS](#başla) ·
+[Rehber](guide/tr/README.md) · [English](../README.md)
 
 ![ALICE Microsoft Paint'te kedi çiziyor](media/alice-paint-cat.gif)
 
-*Gerçek hızda, Windows'un kendi Paint'inde. Çizimi önceden bir model planladı; bu kayıtta canlı model yok.*
+ALICE Paint'te çiziyor, gerçek hızda. Çizimi önceden bir model planladı.
 
-[**Windows için indir**](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE-Setup.exe) ·
-[Linux ve macOS](#başla) · [Rehber](guide/tr/README.md) · [English](../README.md)
+Zaten olan bir aboneliğinle (Claude, ChatGPT ya da Google Antigravity), ücretsiz bir API anahtarıyla ya da kendi
+bilgisayarındaki bir modelle çalışır. Bir modelin kotası biterse sıradaki devralır.
 
-ALICE Lumière uygulamanın adı, içinde konuştuğun ise ALICE: **Artificial Logic and Intelligence Computation Engine**. Ne
-istediğini yazarak ya da konuşarak söylersin, o da dosyalarınla, programlarınla, tarayıcınla ve farenle yapar. Zaten
-olan bir aboneliğinle (Claude, ChatGPT, Google Antigravity), ücretsiz API anahtarlarıyla ya da kendi bilgisayarındaki
-bir modelle çalışır. Bir modelin kotası biterse sıradaki devralır.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/focus-tr-dark.png">
+  <img alt="Odak sayfası: seni bekleyen, süren ve bitmiş işler" src="media/focus-tr-light.png">
+</picture>
+
+Odak, ALICE'in neyle uğraştığını ve neyin seni beklediğini gösterir. Resimdeki işler örnektir.
 
 ## Neye yarar
 
-* **Bilgisayarında iş yapar.** "Dün indirdiğim PDF'i bul, bana özetini çıkar." Program açar, tıklar, yazar, tarayıcıyı
-  ve dosyalarını kullanır. Bunun için her pencerenin üstünde duran küçük bir çubuk var:
-  [ALICE Live](guide/tr/live.md).
-* **Konuşur.** "Hey Alice" dersin ya da bir tuşa basılı tutarsın. Sözünü kesebilirsin, "dur" deyince durur.
+* Bilgisayardaki günlük işler: "dün indirdiğim PDF'i bul, bana özetini çıkar" gibi. Bunun için her pencerenin üstünde
+  duran küçük bir çubuk var: [ALICE Live](guide/tr/live.md).
+* Yazmak yerine konuşmak. "Hey Alice" dersin ya da bir tuşa basılı tutarsın; sözünü kesebilirsin, "dur" deyince durur.
   [Ses](guide/tr/voice.md)
-* **Kod yazar ve düzeltir.** Düzenleme, komut, test, git ve pull request; plan modu ve inceleme kurulu da var. Büyük
-  işler birkaç ajanlı bir [proje](guide/tr/projects.md) olarak yürür. [Kodlama](guide/tr/coding.md)
-* **Arkada çalışmaya devam eder.** "GPU 80 derecenin üstünde kalırsa söyle", "her pazar gecesi D:\Unity'yi yedekle".
-  Sen başka işteyken [arka plan çekirdeği](guide/tr/core.md) izler ve yapar.
-* **Kaldığın yerden devam eder.** [Hafızası](guide/tr/memory.md) bilgisayarında duran düz Markdown notları; okur,
-  değiştirir, silersin.
-* **Telefondan da kullanılır.** [Android uygulaması](guide/tr/phone.md) aynı sohbetleri ve görevleri gösterir, onayını
-  sorar, seni arayabilir.
-* **Uçuşta yanında olur.** [DCS ve War Thunder](guide/tr/sims.md) için sesli uyarılar, kontrol listeleri ve uçuş sonu
-  değerlendirmesi.
+* Kod: düzenleme, komut, test, git ve pull request. Büyük işler birkaç ajanlı bir [proje](guide/tr/projects.md) olarak
+  yürür. [Kodlama](guide/tr/coding.md)
+* Sen başka işteyken süren işler: "GPU 80 derecenin üstünde kalırsa söyle", "her pazar gecesi D:\Unity'yi yedekle".
+  [Arka plan çekirdeği](guide/tr/core.md)
+* Kaldığın yerden devam etmek. [Hafızası](guide/tr/memory.md) bilgisayarında duran Markdown notları; okur, değiştirir,
+  silersin.
+* Aynı sohbetler ve görevler telefonda, [Android uygulamasıyla](guide/tr/phone.md).
+* [DCS ve War Thunder](guide/tr/sims.md) uçuşları: sesli uyarılar, kontrol listeleri ve uçuş sonu değerlendirmesi.
 
 Gmail, Google Takvim ve Drive, GitHub, Spotify, Steam, Discord ve [başkalarına](guide/tr/connections.md) da bağlanır.
 Kendi servisini ve aracını da ekleyebilirsin.
+
+ALICE'in açılımı Artificial Logic and Intelligence Computation Engine. Lumière uygulamanın adı.
 
 ## Başla
 

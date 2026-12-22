@@ -710,8 +710,8 @@ function paletteItems() {
   act(_("Actions"), IC.rewind, _("Rewind to the last message"), "/rewind", () => runCommand("/rewind"));
   act(_("Actions"), IC.update, _("Check for updates"), _("The latest version on GitHub"), checkUpdate);
   act(_("Actions"), IC.gear, _("Settings"), "", () => showSettings("general"), "Ctrl+,");
-  act(_("Go to"), IC.list, _("Projects"), _("Agent teams"), () => goSection("projects"));
-  act(_("Go to"), IC.check, _("Tasks"), _("Duties it runs in the background, and the approval box"), () => goSection("tasks"));
+  act(_("Go to"), AT_ICONS.triangle, _("Prism"), _("Ask for something, find what was made"), () => goSection("projects"));
+  act(_("Go to"), AT_ICONS["list-checks"], _("Focus"), _("Duties it runs in the background, and the approval box"), () => goSection("tasks"));
   act(_("Go to"), IC.bolt, _("Automations"), _("Rules, scheduled tasks, notifications"), () => goSection("auto"));
   act(_("Go to"), IC.term, _("System"), _("Health, core, usage, activity"), () => goSection("system"));
   act(_("Go to"), IC.plug, _("Connections"), _("Services, model keys, phone and devices"), () => goSection("connect"));

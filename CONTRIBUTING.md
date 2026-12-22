@@ -34,7 +34,8 @@ pyright                               # type check, for the packages under [tool
 python -m pytest -q -n auto
 ```
 
-CI runs the same: lint and types, and the tests on Linux (Python 3.11 and 3.13), Windows and macOS (3.12).
+CI runs the same: lint and types, and the tests on Linux (Python 3.11 and 3.13), Windows and macOS (3.12). macOS has a run
+of its own (`ci-macos.yml`): GitHub cancels it when no Mac is free, and that says nothing about the change.
 
 The repository has a [dev container](.devcontainer/devcontainer.json), so **Code → Codespaces → Create codespace** gives
 you a ready machine. In VS Code, **Dev Containers: Reopen in Container** does the same.

@@ -34,6 +34,7 @@ MAX_SECONDS = 60.0  # s of one call, waits included: after that the model looks 
 FRAME = 0.012  # s between two moves of a line
 DRAG = 0.35  # s for a drag that names no time
 GRIP = 0.05  # s the button is down before a drag moves, and before it lets go: drag and drop needs to notice both
+SHORT = 0.1  # s: a click held no longer than this is a click, given time for an app that looks at the real mouse on a clock
 FIRST_GRIP = 0.25  # s before it lets go of the first thing it moves in a call: a browser begins its first drag late, and a button
 # that was up again by then dropped the thing with the next one, in another place
 GAP = 0.03  # s between two inputs of a step that names no time
@@ -656,7 +657,8 @@ def _glide(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move
 def _visit(ctx: ToolContext, pg: Any, step: Step, pace: Pace) -> None:
     """An app joins the places in which it finds the pointer with straight lines: what counts for a drawing is that it gets
     every corner, not that the pointer moves evenly (alice/tools/pace.py)."""
-    every = pace.every and getattr(pg, "__name__", "") == "pyautogui"  # another hand than the real mouse has its own way
+    # Another hand than the real mouse has its own way. Her own on Windows passes on what it doesn't know, its name too
+    every = pace.every and getattr(pg, "__name__", "") == "pyautogui" and getattr(pg, "own", False) is not True
     for x, y in step.points[1:]:
         if every:
             pg.failSafeCheck()
@@ -733,7 +735,7 @@ def _send(ctx: ToolContext, pg: Any, step: Step) -> None:
             for i in range(clicks):
                 _rest(ctx, time.monotonic() + (0.06 if i else 0.0))
                 _hold(ctx, pg, None, button, step.seconds or held.TAKES)
-        elif step.seconds and clicks == 1:
+        elif step.seconds and clicks == 1 and not (step.seconds <= SHORT and getattr(pg, "own", False) is True):  # her own click comes whole
             _hold(ctx, pg, (x, y), button, step.seconds)
         else:
             pg.click(x, y, clicks=clicks, button=button, interval=0.06 if clicks > 1 else 0.0, _pause=False)

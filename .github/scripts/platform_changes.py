@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLATFORM_PATHS = (
     # the test run itself: a change here can break every Windows or macOS test
     ".github/workflows/ci.yml",
+    ".github/workflows/ci-macos.yml",
     ".github/actions/pytest/*",
     ".github/actions/platform/*",
     ".github/scripts/platform_changes.py",

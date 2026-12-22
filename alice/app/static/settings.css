@@ -19,7 +19,6 @@
 .sx-side { display: flex; flex-direction: column; min-height: 0; padding: 26px 14px 14px 20px; border-inline-end: 1px solid var(--at-line); }
 .sx-brand { margin: 0 0 18px; font-family: var(--at-font-serif); font-size: var(--at-fs-display); font-weight: 400; line-height: 1.15; }
 label.sx-find { display: block; margin: 0 0 16px; }
-label.sx-find > svg { display: none; }
 label.sx-find > input { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--at-line); border-radius: var(--at-r-xs);
   background: var(--at-surface); color: var(--at-text); font: inherit; font-size: var(--at-fs-small); outline: 0; }
 label.sx-find > input:focus-visible { border-color: var(--at-blue); }
@@ -151,14 +150,15 @@ label.sx-find > input::placeholder { color: var(--at-text-2); }
 .is-stack > .sx-line-c > .sx-acts { justify-content: flex-start; }
 
 /* fields */
-.sx-field, .sx-select { min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--at-line); border-radius: var(--at-r-xs); background: var(--at-surface);
+.sx-field, .sx-select { min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--at-line); border-radius: var(--at-r-xs); background-color: var(--at-surface);
   color: var(--at-text); font: inherit; font-size: var(--at-fs-body); outline: 0; transition: border-color var(--at-fast) ease; }
 textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: vertical; line-height: 1.45; }
 .sx-field.is-mono { font-family: var(--at-font-mono); font-size: var(--at-fs-small); }
 .sx-field::placeholder { color: var(--at-text-2); }
 .sx-field:focus-visible, .sx-select:focus-visible { border-color: var(--at-blue); }
 .sx-field[aria-invalid="true"] { border-color: var(--at-red); }
-.sx-select { max-width: 320px; cursor: pointer; }
+/* the arrow is app.css's (background-image), so only the colour is set above: without it a menu looked like a box to type in */
+.sx-select { max-width: 320px; padding-inline-end: 30px; cursor: pointer; }
 .sx-entry { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .sx-entry > .sx-field { flex: 1; }
 .sx-line-c > .sx-entry, .sx-sub > .sx-entry:first-child { margin-top: 0; }
@@ -169,7 +169,7 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .sx-form { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
 .sx-form-r { display: flex; align-items: center; gap: 8px; font-size: var(--at-fs-small); color: var(--at-text-2); }
 .sx-form-r > .sx-field { flex: 1; }
-.sx-time { width: 112px; }
+.sx-time { width: auto; min-width: 112px; }  /* as wide as "08:00 AM" with its clock, whatever the clock's style */
 .sx-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--at-fs-small); color: var(--at-text-2); cursor: pointer; }
 .sx-check > input { accent-color: var(--at-primary); }
 .sx-sched { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
@@ -353,6 +353,9 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
   #setRows { padding: 24px 20px 56px; }
   .sx-line { flex-direction: column; align-items: stretch; gap: 10px; }
   .sx-line-c { justify-content: flex-start; max-width: none; }
+  /* three buttons beside a service squeezed its sentence to a word or two a line: they go under it then */
+  .sx-item { flex-wrap: wrap; gap: 10px 20px; }
+  .sx-item-w { flex-basis: 170px; }
   .sx-opts, .sx-num { justify-content: flex-start; }
 }
 

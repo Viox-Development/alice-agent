@@ -353,13 +353,14 @@ async function phone() {
       }
     }
   } catch (e) { errors.push(`phone live: ${e.message}`); }
-  // the computer's Settings pages on the phone (More → Settings, m-settings.js), in the light theme only: the dark one is
-  // the same pages in the colours already seen above, and the log carries every picture
-  await setTheme(page, "light");
-  await page.evaluate(() => show("more"));
-  await page.waitForTimeout(500);
-  for (const tab of ["", ...TABS]) {
+  // the computer's Settings pages on the phone (More → Settings, m-settings.js), light and dark
+  for (const theme of THEMES) for (const tab of ["", ...TABS]) {
     try {
+      if (!tab) {
+        await setTheme(page, theme);
+        await page.evaluate(() => { show("more"); popAll("more"); });
+        await page.waitForTimeout(500);
+      }
       const ok = await page.evaluate((t) => {
         if (typeof openSettings !== "function") return false;
         if (t) sxPhoneOpen(t); else openSettings();
@@ -368,10 +369,10 @@ async function phone() {
       if (!ok) break;
       await page.waitForTimeout(1200);
       const sub = (await page.$("#v-more .page.push:last-child .scroll")) ? "#v-more .page.push:last-child .scroll" : "#v-more";
-      await shotScroll(page, sub, `phone-settings-${tab || "list"}`);
+      await shotScroll(page, sub, `phone-settings-${theme === "dark" ? "dark-" : ""}${tab || "list"}`);
       await page.evaluate(() => popAll("more"));
       await page.waitForTimeout(300);
-    } catch (e) { errors.push(`phone settings ${tab}: ${e.message}`); }
+    } catch (e) { errors.push(`phone settings ${theme} ${tab}: ${e.message}`); }
   }
   await ctx.close();
 }

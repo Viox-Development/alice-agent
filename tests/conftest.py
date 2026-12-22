@@ -260,6 +260,17 @@ def no_real_hud(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_own_mouse(request, monkeypatch):
+    """On Windows ALICE's own mouse is on by default and sends to the windows that are really there, past the fake
+    pyautogui of a test, and the user's pointer may then move without being a takeover (#1747). Tests are about the real
+    mouse, as on every other OS. tests/test_own_pointer.py has the own one, over a fake of the Windows calls."""
+    if request.path.name != "test_own_pointer.py":
+        from alice.modes import own
+
+        monkeypatch.setattr(own, "wanted", lambda config: False)
+
+
+@pytest.fixture(autouse=True)
 def no_marks_left(monkeypatch):
     """What one test draws is not looked after in the next: the follower's own thread would go on taking pictures of the
     screen there, for as long as the marks live (#1679). In a test it sees no desktop at all."""

@@ -38,7 +38,7 @@ Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler
 
 | Mod | Ne yapar |
 |---|---|
-| **Sür** | farenle ve klavyenle tıklar, yazar, çizer; Windows'ta kendininki de olabilir |
+| **Sür** | tıklar, yazar, çizer; Windows'ta kendi faresi ve klavyesiyle |
 | **Rehber** | yalnız nereye tıklayacağını gösterir, kendisi tıklamaz |
 | **Önizleme** | önce adımları listeler; **Gerçekten yap** demeden bir şey olmaz |
 | **Arka plan** | fareni ve pencereni almadan bir programda çalışır; önce ayarlardan **Arka plan işlemleri** açılır |
@@ -46,17 +46,18 @@ Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler
 Mod menüsündeki **Her adımdan önce sor** açıkken Sür ve Arka plan her tıklama ve tuştan önce **İzin ver** demeni
 bekler.
 
-### Kendi faresi (deneme aşamasında)
+### Faren sende kalır
 
-Windows'ta ALICE'in kendi faresi ve klavyesi olabilir: Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve
-klavyesi** seçeneğini aç. O bir pencerede tıklayıp yazarken sen başka bir pencerede çalışmaya devam edersin. Bazı adımlarda kısa süre seninkini kullanır: bir dosyayı ya da kartı sürüklemek, çoğu oyun, Windows tuşu.
+Windows'ta ALICE'in kendi faresi ve klavyesi var. O bir pencerede tıklayıp yazarken sen başka bir pencerede çalışmaya
+devam et. Bazı adımlarda kısa süre seninkini kullanır: bir dosyayı ya da kartı sürüklemek, çoğu oyun, Windows tuşu.
 Hemen ardından fareni ve pencereni geri verir. Arka planda seninkini hiç almaz, yapamadığı adımı söyler.
 
-Kapalı gelir: bazı sağ tık menüleri ve sürükleyerek kopyalama onunla henüz çalışmıyor.
+Her şeyde senin fareni kullansın istersen Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve klavyesi**
+seçeneğini kapat.
 
 ### Kontrolü al
 
-Fareyi oynat ya da bir tuşa bas, ALICE bırakır. Kendi faresini kullanırken yalnız çalıştığı pencereye tıklaman ya da orada tuşa basman sayılır. 2,5 saniye bir şeye dokunmazsan ekrana yeniden bakıp devam
+ALICE'in çalıştığı pencerede bir yere tıkla ya da bir tuşa bas, bırakır. Senin fareni kullanırken fareyi oynatman yeter. 2,5 saniye bir şeye dokunmazsan ekrana yeniden bakıp devam
 eder. Devam mı etsin dursun mu, ne kadar beklesin, sen seçersin: ayarlarda **Kontrolü aldığında** ve **Devam etmeden
 önce**.
 

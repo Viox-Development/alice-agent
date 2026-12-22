@@ -112,14 +112,15 @@ def close_without_saving(r: random.Random) -> Case:
 
 
 @job("windows", apart=True)
-def a_window_under_another(r: random.Random) -> Case:
-    a, b = r.sample(("Hesap", "Zamanlayıcı", "Kayıt cihazı", "Çeviri", "Hatırlatıcı"), 2)
-    button = r.choice(("Başlat", "Hazırla", "Yenile"))
-    return Case(f"{a} penceresindeki {button} düğmesine bir kere bas",
-                [("window", "pad", {"title": a, "size": "420x240+200+160", "button": button, "key": "wanted"}),
-                 ("window", "pad", {"title": b, "size": "430x250+250+215", "button": button, "key": "other"})],
-                done=lambda s: s.state["wanted"] == 1 and s.state["other"] == 0, right=("wanted",),
-                plan=lambda s: iter([[click(("wanted", 0.5, -1.55))], [click("wanted")]]))
+def one_after_the_other(r: random.Random) -> Case:
+    names = r.sample(("Radyo", "Işıklar", "Yazıcı", "Tarayıcı", "Vantilatör", "Kamera"), 3)
+    button = r.choice(("Aç", "Sına", "Sıfırla"))
+    first, last = r.sample(range(3), 2)
+    sizes = ("400x220+40+40", "400x220+500+90", "400x220+230+400")
+    return Case(f"Önce {names[first]}, sonra {names[last]} penceresindeki {button} düğmesine birer kere bas",
+                [("window", "pad", {"title": n, "size": size, "button": button, "key": f"pad{i}"}) for i, (n, size) in enumerate(zip(names, sizes))],
+                done=lambda s: all(s.state[f"pad{i}"] == (i in (first, last)) for i in range(3)), right=(f"pad{first}", f"pad{last}"),
+                plan=lambda s: iter([[click(f"pad{first}")], [click(f"pad{last}")]]))
 
 
 @job("draw", apart=True)

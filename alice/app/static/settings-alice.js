@@ -1139,7 +1139,10 @@ SX_DRAW.keys = async () => {
     sxLine(_("Ask about part of the screen"), "", sxHotkey(vals, "quick", "region_hotkey", _("Ask about part of the screen"))),
     sxLine(_("Explain the copied text"), "", sxHotkey(vals, "quick", "clipboard_hotkey", _("Explain the copied text"))));
   const cmds = sxSection(page, _("Slash commands"));
-  for (const c of S.commands || []) cmds.appendChild(sxItem("/" + c.name, (c.description || "") + (c.kind === "custom" ? _(" (custom)") : ""), [], { mono: true }));
-  if (!(S.commands || []).length) cmds.appendChild(sxEmpty(_("No commands.")));
+  // the computer's page has the list already, the phone asks for it (#1770)
+  const list = (S.commands || []).length ? S.commands : await api("/api/commands").catch(() => null);
+  const all = Array.isArray(list) ? list : [];
+  for (const c of all) cmds.appendChild(sxItem("/" + c.name, (c.description || "") + (c.kind === "custom" ? _(" (custom)") : ""), [], { mono: true }));
+  if (!all.length) cmds.appendChild(sxEmpty(_("No commands.")));
   return page;
 };

@@ -51,7 +51,7 @@ def wanted(config: Any) -> bool:
         return False
     data = getattr(config, "data", None)
     sec = data.get("drive") if isinstance(data, dict) else None
-    value = sec.get("own_pointer", False) if isinstance(sec, dict) else False
+    value = sec.get("own_pointer", True) if isinstance(sec, dict) else True
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
