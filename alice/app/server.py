@@ -3288,6 +3288,8 @@ class AppState:
                 return {"ok": False, "live": False}
         if action == "attach":
             return voice.attach(tid, d.get("attached"))
+        if action == "files":
+            return voice.attach_files(tid, d.get("files"), d.get("images"))
         if action == "end":
             return voice.end(tid)
         if action == "cancel":
@@ -3958,7 +3960,7 @@ class AppState:
                 return True, None
             if background or not self._turn_ends(chat):
                 return False, _("ALICE is running right now")
-        prompt = text
+        prompt = said = text
         if chat.live and not text.startswith("/"):
             # ALICE Live (#1562): a request that starts with a custom command's phrase runs that command
             from alice.commands import match_phrase
@@ -3981,13 +3983,17 @@ class AppState:
             # The files themselves are read in the turn's own thread (_start_turn), apart from the user's words: an
             # "@path", a command or a budget written inside a file is not something the user wrote.
             prompt, text = words_with_files(prompt, files), display_with_files(text, files)
+        if (files or images) and chat.live and not background and self._live_voice is not None:
+            self._live_voice.took_files()
         if chat.live and self.hey_alice is not None:
             self.hey_alice.step_aside()  # a voice conversation in this chat ends; what it did is in the chat by now
         if chat.live and not background:
             clock = chat.ctx.state[request.STATE_KEY] = request.RequestClock(timing)
-        if chat.live and not background and prompt == text and not images and not files:
+        # Said to the one live model, which was shown the files: it begins, and the chat model goes on if it hands over (#1726)
+        shown = bool(files and first and self.live_voice.knows(first, said))
+        if chat.live and not background and (shown or prompt == text and not images and not files):
             # The first step is already known: the turn starts with it, not with a model call
-            self.live_voice.begin(chat, text, first)
+            self.live_voice.begin(chat, said, first)
             if chat.agent.pilot is not None:
                 clock.via = "one-model"
                 clock.note("model", getattr(chat.agent.pilot, "model", ""))

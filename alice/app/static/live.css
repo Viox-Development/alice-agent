@@ -131,6 +131,14 @@ button { font: inherit; }
 .lv-att-t > b { font-weight: 500; font-size: var(--at-fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lv-att-t > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
 
+/* the files that go with the next message (#1726): two beside each other, as wide as the card lets them */
+.lv-files[hidden] { display: none; }
+.lv-files { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--at-s-2); }
+.lv-files > .at-file { width: 100%; }
+.lv-files > .at-file:only-child { grid-column: 1 / -1; }
+/* files held over the bar: its edge takes the mode's tint, and the line in it says what letting go does */
+.lv-shell[data-drop=true] { box-shadow: 0 0 0 2px var(--k), var(--at-shadow-near); }
+
 /* what Live sends and keeps (#1559): two short lists of icon rows, a line on what is never saved, the OS permissions
    with a chip each, and Got it */
 .lv-priv[hidden] { display: none; }

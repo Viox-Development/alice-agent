@@ -162,6 +162,11 @@ light or dark look chosen in ALICE's settings.
   to say for it. Add `phrases: good morning, günaydın rutini` to a command's header and saying "good morning, start
   with mail" in the bar runs that command, with "start with mail" as its `$ARGUMENTS`. Picking one puts it in the
   field.
+- **Attach files:** drop them on the bar, paste them into it, or pick them with **Attach files** in the menu. Any kind of
+  file, as in the chat (PDF, Office, archives, sound, video, pictures): up to 20 with one message, 512 MB each. They show
+  in the card and go with your next message; the × takes one back. With Gemini Live listening it sees what is in them as
+  soon as they are up, so "bunu özetle" said next is about them; what it hands over goes to the chat model with the whole
+  files. While ALICE works on something the files wait until she is done.
 - **Attach the window** (in the bar's menu, or Ctrl+Shift+A in the bar): takes the window you were using,
   a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
   so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures

@@ -29,6 +29,7 @@ const ICON = {
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   command: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
   step: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
   window: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
   area: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/><path d="M12 7v10"/>',
   pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.38 2.62a2.12 2.12 0 1 1 3 3L12.36 14.64a2 2 0 0 1-.85.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.85z"/>',
@@ -60,6 +61,8 @@ const live = {
   privacy: null, privacyOpen: false,
   // what goes with the next message (#1558, #1588): {kind: "window" | "selection" | "area", title, app, image, text}
   attached: null,
+  // files that go with it (#1726, attach.js): {name, size, text | id | image, up while it is being uploaded}
+  files: [], dropping: false,
   // the user's own commands (#1562): [{name, description, phrases}] while the list is open, else null
   commands: null,
   // start while still talking (#1555): stream on, and what was heard so far
@@ -108,6 +111,7 @@ const shownPhase = () => (live.listening && !live.ear && !["asking", "taken"].in
 function statusText() {
   const now = live.steps.find((s) => s.state === "now");
   if (live.gone) return _("ALICE isn't running. Close this bar and open it again");
+  if (live.dropping) return _("Let go to attach");
   switch (shownPhase()) {
     case "listening": return live.note ? live.note : live.partial ? "“" + live.partial + "”" : hearsText();
     case "thinking": return _("Thinking…");
@@ -131,7 +135,7 @@ function hearsText() {
 
 function cardTitle() {
   if (live.commands) return _("Your commands");
-  if (live.attached && live.phase === "idle" && !live.privacyOpen) return _("Goes with your next message");
+  if ((live.attached || live.files.length) && ["idle", "listening"].includes(live.phase) && !live.privacyOpen) return _("Goes with your next message");
   if (live.privacyOpen) return _("What ALICE Live sends and keeps");
   if (live.phase === "taken") return live.paused ? _("Paused") : _("Stopped");
   if (live.phase === "asking") return _("ALICE needs you");
@@ -169,6 +173,7 @@ function drawMenu() {
     menuSwitch(ICON.step, _("Ask before each step"), _("Drive and Background wait for your Allow."), live.confirmEach,
       () => flip("/api/live/confirm", !live.confirmEach)),
     el("hr", "lv-menu-hr"),
+    menuItem(ICON.file, _("Attach files"), "", () => $("#pick").click()),  // #1726
     menuItem(ICON.window, _("Attach the window you were using"), "Ctrl+Shift+A", attachWindow),
     menuItem(ICON.area, _("Attach a part of the screen"), "Ctrl+Shift+S", attachArea),
     menuItem(ICON.command, _("Your commands"), "", openCommands),  // #1562
@@ -300,6 +305,54 @@ async function attachToVoice(o) {
 const attachWindow = () => attach({});
 const attachArea = () => attach({ part: "area" });
 
+/* ------------------------------------------------------------------ files (#1726): dropped on the bar, pasted into it or
+   picked, of any kind (attach.js) */
+function drawFiles() {
+  $("#files").replaceChildren(...live.files.map((f) => attachChip(f, () => dropFile(f))));
+  live.cardHidden = false;
+  draw();
+}
+function dropFile(f) {
+  live.files = live.files.filter((x) => x !== f);
+  drawFiles();
+  if (f.given) giveFiles();
+}
+function addFiles(list) {
+  if (!list.length) return;
+  const add = (f) => { live.files.push(f); drawFiles(); giveFiles(); };
+  const pics = live.files.filter((f) => f.image).length, a = live.attached;
+  attachFiles(list, {
+    image: (file, other) => attachPicture(file, (image) => add({ name: file.name || _("Picture"), size: file.size, image }), other),
+    add, drop: dropFile, fail: (msg) => showError(msg),
+  }, { files: live.files.length - pics + (a && a.text ? 1 : 0), images: pics + (a && a.image ? 1 : 0) });
+  q.focus();
+}
+const filesBody = (list) => ({ files: attachPayload(list.filter((f) => !f.image)), images: list.filter((f) => f.image).map((f) => f.image) });
+// The words wait for the files that are still going up. False: one of them failed, and what was meant is not all there.
+async function filesReady() {
+  if (!attachBusy(live.files)) return true;
+  if (live.waiting) return false;
+  live.waiting = true;
+  live.note = _("Sending once the files are uploaded");
+  clearTimeout(noteTimer);
+  draw();
+  try { return (await attachSettled(live.files)) && !attachBusy(live.files); } finally { live.waiting = false; live.note = ""; draw(); }
+}
+// With the one live model listening they go to it as soon as they are up, as a window does. They stay in the bar until a
+// request takes them ("live_files"): then the chat has them too.
+let giving = 0;
+async function giveFiles() {
+  const o = one, mine = ++giving;
+  if (!o || !o.out.id || o.ending) return;
+  await attachSettled(live.files);
+  if (mine !== giving || one !== o || o.ending || !(live.files.length || o.given)) return;
+  const list = live.files.slice();
+  const r = await api("/api/live/voice/files", { id: o.out.id, ...filesBody(list) });
+  if (!r || !r.ok) { if (r && r.error) showError(r.error); return; }
+  o.given = list.length > 0;
+  for (const f of list) f.given = true;
+}
+
 /* ------------------------------------------------------------------ what Live sends and keeps (#1559) */
 const speechName = (s) => (s === "local" ? _("Whisper on this computer") : s);
 function privLine(icon, title, text) {
@@ -323,6 +376,7 @@ function drawPrivacy() {
     [_("Live's conversation, as text"), _("Until you start a new conversation. No pictures or sound.")],
     [_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")],
     [_("Long tool results"), _("7 days")],
+    [_("Files you attach"), _("A copy, 30 days")],
     [_("Voice timing"), _("Lengths only, never your words")]]) {
     const t = el("span", "lv-priv-t");
     t.append(el("b", null, title), el("small", null, text));
@@ -332,9 +386,9 @@ function drawPrivacy() {
   const one = p.one_model && p.one_model.on && p.one_model.key ? p.one_model : null;
   list.replaceChildren(
     el("h3", "lv-priv-h", _("Sent")),
-    ...(one ? [privLine("mic", _("Your voice, your words and your screen, live"), oneModelText(one)),
+    ...(one ? [privLine("mic", _("Your voice, your words, your screen and your files, live"), oneModelText(one)),
       privLine("text", _("A job the live model hands over"), _("To the chat model: {models}", { models }))]
-      : [privLine("text", _("What you type or say"), _("To the chat model: {models}", { models })),
+      : [privLine("text", _("What you type, say or attach"), _("To the chat model: {models}", { models })),
     privLine("mic", _("Your voice, while you talk"), p.voice
       ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: p.voice, speech })
       : _("To speech-to-text: {speech}", { speech }))]),
@@ -449,7 +503,8 @@ function draw() {
   $("#plan").hidden = !live.plan;
   $("#cardTitle").textContent = cardTitle();
   card.dataset.plain = String(!$("#cardTitle").textContent);
-  const waits = live.taken || live.ask || live.choice || live.plan || live.privacyOpen || live.attached || live.commands;
+  $("#files").hidden = !live.files.length;
+  const waits = live.taken || live.ask || live.choice || live.plan || live.privacyOpen || live.attached || live.files.length || live.commands;
   const has = Boolean(waits || live.reply || live.micNote);
   leaveSoon(has && !waits);
   // a question never hides: it waits on the user
@@ -711,9 +766,14 @@ function stepText(ev) {
 // spoken: how they were said, for logs/voice-timing.log (#1584): {via, last: when the last word ended, and the lengths
 // of the steps before this one}. Times only.
 async function send(text, first, spoken) {
+  const typed = text === undefined;
   text = (text ?? q.value).trim();
-  if (!text) return;
+  if (!text && !(typed && live.files.length)) return;
   openMenu(false);
+  if (live.files.length && !(await filesReady())) {
+    if (text && !q.value.trim()) q.value = text;
+    return;
+  }
   if (!live.busy) newTurn();
   const body = { text, sid: live.session };
   if (first) body.first = first;
@@ -729,8 +789,15 @@ async function send(text, first, spoken) {
     const name = (att.title || att.app || "window").slice(0, 60);
     if (att.text) body.files = [{ name: (att.kind === "selection" ? "Selected text - " : "") + name + ".txt", text: att.text }];
   }
+  const sent = live.files.slice();
+  if (sent.length) {
+    const { files, images } = filesBody(sent);
+    if (files.length) body.files = (body.files || []).concat(files);
+    if (images.length) body.images = (body.images || []).concat(images);
+  }
   const r = await api("/api/send", body);
   if (r.ok && att) { live.attached = null; draw(); }
+  if (r.ok && sent.length) { live.files = live.files.filter((f) => !sent.includes(f)); drawFiles(); }
   if (!r.ok) {  // what was said is not said again: it waits in the field
     if (!q.value.trim()) q.value = text;
     showError(r.error || _("could not send"));
@@ -817,6 +884,7 @@ const handlers = {
     live.cardHidden = false;
     handlers.live_said(ev);
   },
+  live_files: () => { live.files = live.files.filter((f) => !f.given); drawFiles(); },
   user: () => {
     if (!live.busy) newTurn();
     live.phase = "thinking";
@@ -1210,6 +1278,9 @@ async function startOne(open) {
   }
   out.id = r.id;
   if (live.attached) await attachToVoice(one);  // before the words it goes with
+  for (const f of live.files) f.given = false;  // an earlier microphone knew them, not this one
+  // so do the files, but a long one is read while the user already speaks
+  if (live.files.length) await Promise.race([giveFiles(), new Promise((ok) => setTimeout(ok, 2000))]);  // the microphone counts as gone after 4 s without sound
   out.go();
   if (!one || one.out !== out) return;  // closed meanwhile
   if (open) {
@@ -1425,11 +1496,27 @@ $("#close").addEventListener("click", () => {
 $("#cardHide").addEventListener("click", () => {
   if (live.privacyOpen) { closePrivacy(); return; }
   if (live.commands) { live.commands = null; draw(); return; }
-  if (live.busy || live.plan || live.attached) live.cardHidden = true; else over();
+  if (live.busy || live.plan || live.attached || live.files.length) live.cardHidden = true; else over();
   draw();
 });
 $("#attWhole").addEventListener("click", () => attach({ whole: true }));
 $("#attDrop").addEventListener("click", () => { live.attached = null; draw(); });
+$("#pick").addEventListener("change", (e) => { const list = Array.from(e.target.files); e.target.value = ""; addFiles(list); });
+// Copied text arrives as text; copied files, and a picture on the clipboard, are attached
+document.addEventListener("paste", (e) => {
+  const list = attachDropped(e.clipboardData, (msg) => showError(msg));
+  if (list.length) { e.preventDefault(); addFiles(list); }
+});
+let held = 0;  // how many of the page's parts the files are over: each tells of coming and going
+const dropping = (n) => { held = Math.max(0, n); if (live.dropping !== held > 0) { live.dropping = held > 0; shell.dataset.drop = String(live.dropping); draw(); } };
+document.addEventListener("dragenter", (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) dropping(held + 1); });
+document.addEventListener("dragleave", () => dropping(held - 1));
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {  // never the browser's own: it would open the file in place of the bar
+  e.preventDefault();
+  dropping(0);
+  addFiles(attachDropped(e.dataTransfer, (msg) => showError(msg)));
+});
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
 $("#askNo").addEventListener("click", () => live.ask && answer(live.ask.id, "n"));
 $("#planYes").addEventListener("click", () => { const p = live.plan; live.plan = null; if (p) send(p.run); });
