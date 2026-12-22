@@ -16,7 +16,7 @@ function sun(h) {
 // The room, in px of the viewport. W, H: the window. q: how far its top leans to the wall. t: how far it is turned from the wall
 function room(w, h) {
   const phone = w < 700, wide = Math.min(w, h * 1.9);
-  return phone ? { W: w * .92, H: h * .6, x: w * .07, y: h * .055, z: h * .03, q: .34, t: .1, k: .3, cols: [.5, .5], rows: [.2, .4, .4], bar: 8, clock: [1, 0], cat: [1, 2] }
+  return phone ? { W: w * .94, H: h * .6, x: w * .035, y: h * .055, z: h * .03, q: .34, t: .1, k: .3, cols: [.5, .5], rows: [.2, .4, .4], bar: 8, clock: [1, 0], cat: [1, 2] }
     : { W: wide * .73, H: h * .78, x: (w - wide) / 2 + wide * .13, y: h * .05, z: h * .03, q: .34, t: .16, k: 1, cols: [.31, .38, .31], rows: [.24, .38, .38], bar: Math.max(10, w * .009), clock: [1, 0], cat: [2, 2] };
 }
 // glass (u right, v down) to wall: x = a u + c v + e, y = b u + d v + f
@@ -37,19 +37,15 @@ const clockAt = (p, r) => { const em = Math.min(p.w / 2.62, p.h / .92); return {
 const catAt = (p) => { const k = Math.min(p.w * .84 / 570, p.h * .86 / 576); return { k, u: p.u + (p.w - 748 * k) / 2, v: p.v + p.h - 602.5 * k }; };
 
 // The light as one path. What lies on the glass is a hole in it, because the path is read even-odd.
-function lightPath(t, r, { hour = 0, clock = true, cat = 1, dx = 0, dy = 0 } = {}) {
+function lightPath(t, r, { cat = 1, dy = 0 } = {}) {
   if (t.up <= 0) return "";
-  const m = t.m, P = [], pt = (u, v) => { const [x, y] = put(m, u, v); return (x + dx).toFixed(1) + " " + (y + dy).toFixed(1); };
+  const m = t.m, P = [], pt = (u, v) => { const [x, y] = put(m, u, v); return x.toFixed(1) + " " + (y + dy).toFixed(1); };
   const ring = (a, u, v, k) => { let s = "M"; for (let i = 0; i < a.length; i += 2) s += (i ? "L" : "") + pt(u + a[i] * k, v + a[i + 1] * k); P.push(s + "Z"); };
   for (const p of panes(r)) {
     const roof = t.up >= 1 ? 1e9 : r.H * (t.up * 1.12 - ROOFS[p.i % 3]), h = Math.min(p.h, roof - p.v);
     if (h <= 1) continue;
     P.push(`M${pt(p.u, p.v)}L${pt(p.u + p.w, p.v)}L${pt(p.u + p.w, p.v + h)}L${pt(p.u, p.v + h)}Z`);
     if (h < p.h) continue;                   // the roofs' shadow has reached this pane: nothing on it shows any more
-    if (clock && p.i === r.clock[0] && p.j === r.clock[1]) {
-      const c = clockAt(p, r), min = ((Math.round(hour * 60) % 1440) + 1440) % 1440, k = c.em / 1000; let u = c.u;
-      for (const ch of String(min / 60 | 0).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0")) { for (const a of DIGITS[ch]) ring(a, u, c.v, k); u += (ch === ":" ? 302 : 529) * k; }
-    }
     if (cat && p.i === r.cat[0] && p.j === r.cat[1]) {
       const c = catAt(p); ring(CAT, c.u, c.v, c.k);
       // her eyes let the light through; a cat's pupils are slits at noon and round at dusk
@@ -60,7 +56,19 @@ function lightPath(t, r, { hour = 0, clock = true, cat = 1, dx = 0, dy = 0 } = {
   return P.join("");
 }
 
-// the window without its bars, for the small print
+// The hour is lettered on the glass and its shadow lies on the wall, under what hangs there
+function hourPath(t, r, hour, dy = 0) {
+  const p = panes(r).find((q) => q.i === r.clock[0] && q.j === r.clock[1]);
+  if (t.up <= 0 || (t.up < 1 && r.H * (t.up * 1.12 - ROOFS[p.i % 3]) < p.v + p.h)) return "";
+  const c = clockAt(p, r), k = c.em / 1000, min = ((Math.round(hour * 60) % 1440) + 1440) % 1440; let u = c.u, s = "";
+  for (const ch of String(min / 60 | 0).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0")) {
+    for (const a of DIGITS[ch]) { for (let i = 0; i < a.length; i += 2) { const [x, y] = put(t.m, u + a[i] * k, c.v + a[i + 1] * k); s += (i ? "L" : "M") + x.toFixed(1) + " " + (y + dy).toFixed(1); } s += "Z"; }
+    u += (ch === ":" ? 302 : 529) * k;
+  }
+  return s;
+}
+
+// the window without its bars, for the words
 function outline(t, r, dy = 0) {
   if (t.up <= 0) return "";
   const P = [], at = (u, v) => { const [x, y] = put(t.m, u, v); return x.toFixed(1) + " " + (y + dy).toFixed(1); };
@@ -78,7 +86,7 @@ const rgb = ([L, A, B]) => { const l = (L + .3963 * A + .2158 * B) ** 3, m = (L 
 for (const list of [WALL, LIT]) for (const c of list) c.push(lab(c[1]));
 function colour(list, h) { let i = 1; while (i < list.length - 1 && list[i][0] < h) i++; const [a, , p] = list[i - 1], [b, , q] = list[i], t = hold((h - a) / (b - a)); return rgb(p.map((v, j) => mix(v, q[j], t))); }
 
-// The things on the glass: the hour in the page's own serif, and the cat ALICE draws in Paint (kit/sketches/cat.svg) as one outline.
+// The things on the glass: digits in the page's own serif, and the cat ALICE draws in Paint (kit/sketches/cat.svg) as one outline.
 // Flat lists of x, y. Digits: 1000 units an em, baseline at 0. Cat: the drawing's own 700 by 620.
 const DIGITS = {
   "0": [[257,12,210,4,180,-7,152,-22,115,-54,84,-97,60,-150,44,-215,39,-264,37,-346,41,-399,54,-468,76,-526,104,-573,139,-609,180,-635,225,-650,257,-655,290,-655,337,-646,366,-635,393,-620,430,-588,461,-545,485,-492,501,-427,507,-377,509,-295,505,-243,492,-174,470,-116,441,-69,406,-33,366,-8,321,8,290,12],[280,-41,305,-46,327,-60,345,-82,359,-113,371,-153,379,-204,383,-266,384,-339,383,-392,377,-451,368,-500,356,-538,341,-567,322,-587,299,-598,273,-602,241,-596,218,-583,200,-561,185,-530,174,-489,166,-438,162,-375,161,-302,163,-234,170,-177,179,-132,192,-96,209,-70,229,-52,253,-43]],

@@ -46,8 +46,8 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .guide, .focus, .prism { padding-top: 43vh; padding-top: 43svh; }
 /* the day walks across the wall, and what hangs there walks with it */
 .mail h2 { max-width: 10em; } .mail .confirm { width: min(940px, 100%); } .confirm, .confirm img { border-radius: 4.9% 4.9% 0 0 / 30% 30% 0 0; }
-.guide { padding-left: 11vw; } .guide h2 { max-width: 10.5em; } .guide figure { width: min(1120px, 100%); } .guide .tell { margin-left: 24vw; }
-.focus { padding-left: 13vw; } .focus figure { width: min(1180px, 100%); } .focus h2 { max-width: 9.5em; }
+.mail .tell { margin-left: 3vw; } .guide { padding-left: 13vw; } .guide h2 { max-width: 10.5em; } .guide figure { width: min(1120px, 100%); } .guide .tell { margin-left: 24vw; }
+.focus { padding-left: 15vw; } .focus figure { width: min(1160px, 100%); } .focus h2 { max-width: 9.5em; }
 .prism { padding-left: 20vw; } .prism h2 { max-width: 9.4em; } .prism figure { width: min(1100px, 100%); }
 .cat { padding-left: 23vw; } .cat h2 { font-size: clamp(56px, 10.4vw, 190px); max-width: 6em; } .cat figure { width: min(900px, 100%); } .film { z-index: 3; }
 .fly { padding-left: 32vw; padding-top: 29vh; padding-top: 29svh; } .fly h2 { font-size: clamp(52px, 8.6vw, 150px); max-width: 7em; } .fly figure { width: min(560px, 100%); } .film video { background: #fff; aspect-ratio: 900 / 534; }
@@ -72,7 +72,8 @@ figcaption { margin-top: 26px; font-size: 15px; }
 /* ---- the light */
 .moving .hour { background: none; }
 .sun { position: fixed; left: 0; top: 0; width: 100%; height: 100vh; height: 100lvh; z-index: 2; overflow: hidden; pointer-events: none; contain: strict; color: var(--black); background: #ffebb6; }
-.sun .page { position: absolute; left: 0; top: 0; width: 100%; will-change: transform; }
+.hourshadow { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; fill-rule: evenodd; z-index: 1; }
+.sun .page { z-index: 1; position: absolute; left: 0; top: 0; width: 100%; will-change: transform; }
 .moving .sun .page.by-scroll { animation: with-the-page linear both; animation-timeline: scroll(root block); }
 @keyframes with-the-page { to { transform: translateY(calc(var(--end) * -1px)); } }
 /* the button is a thing on the wall, white in every light */
@@ -98,12 +99,11 @@ figcaption { margin-top: 26px; font-size: 15px; }
 .sun.words { background: none; }
 .words .page { visibility: hidden; }
 .words h2, .words .tell, .words .say > p:first-child, .words small, .words figcaption, .words .name i, .words .top { visibility: visible; }
-.sun.pill { display: none; }
 
 @media (min-width: 1001px) { .first .say { max-width: min(500px, 35vw); } }
 @media (min-width: 1001px) and (max-height: 800px) { .first .say { margin-top: 26px; font-size: 17px; } .name i { margin-top: 18px; } .act { margin-top: 16px; } .btn.big { height: 52px; } }
 @media (max-width: 1000px) {
-  .guide, .focus, .prism, .cat, .fly { padding-left: 8vw; } .guide .tell { margin-left: 0; } .fly { padding-left: 16vw; }
+  .guide, .focus, .prism, .cat, .fly { padding-left: 8vw; } .guide .tell, .mail .tell { margin-left: 0; } .fly { padding-left: 16vw; }
   .lap { width: 24vw; right: 7vw; } .floor .in { padding-bottom: calc(12svh + 24vw); } .floor ul, .floor p { max-width: none; }
 }
 @media (max-width: 700px) {

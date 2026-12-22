@@ -15,7 +15,8 @@
   for (const i of copy.querySelectorAll("img")) { i.loading = "eager"; i.src = i.getAttribute("src").replace("-dark.", "-light."); i.alt = ""; }
   for (const s of copy.querySelectorAll("source")) s.srcset = s.srcset.replace("-dark.", "-light.");
   for (const v of copy.querySelectorAll("video")) { const b = document.createElement("div"); b.style.aspectRatio = "900 / 534"; v.replaceWith(b); }
-  sun.append(copy);
+  const hourShadow = Alice.svg("svg", { class: "hourshadow" });
+  sun.append(hourShadow, copy);
   sun.setAttribute("aria-hidden", "true"); sun.inert = true; document.body.append(sun);
   // words change colour at the window's edge but not at its bars: ink stays ink where a thin shadow crosses it. Only the name is cut by both
   const words = document.createElement("div"), print = copy.cloneNode(true); words.className = "sun words"; for (const i of print.querySelectorAll("img, source")) { i.removeAttribute("src"); i.removeAttribute("srcset"); } words.append(print);
@@ -51,9 +52,10 @@
     words.style.opacity = on && h > 6.6 && h < 19.5 ? 1 : 0;                 // over a wall this dark, black print would be lost in the bars
     if (glass) { glass.style.stroke = wall; glass.firstChild?.setAttribute("transform", glassAt(t)); }
     if (!on) return;
-    const o = { hour: real, cat: drawn ? 1 : 0 };
-    sun.style.clipPath = `path(evenodd, "${lightPath(t, R, o) || "M0 0"}")`;
+        sun.style.clipPath = `path(evenodd, "${lightPath(t, R, { cat: drawn ? 1 : 0 }) || "M0 0"}")`;
     words.style.clipPath = `path("${outline(t, R) || "M0 0"}")`;
+    if (hourShadow.childNodes.length !== 1) hourShadow.replaceChildren(Alice.svg("path"));
+    hourShadow.firstChild.setAttribute("d", hourPath(t, R, real)); hourShadow.firstChild.style.fill = wall;
     sun.style.backgroundColor = lit(real); sun.classList.toggle("moon", t.moon);
     sun.style.setProperty("--shade", wall); sun.style.setProperty("--sx", t.k.toFixed(3)); sun.style.setProperty("--sy", t.s.toFixed(3));
   }
@@ -102,12 +104,12 @@
 
   /* ---- standing still: one light an hour, none of it moves */
   function stand() {
-    let P = "", Q = "";
+    let P = "", Q = ""; hourShadow.replaceChildren();
     hours.forEach((n, i) => {
       const h = i ? +n.dataset.hour : start, t = throwOf(h, R);
       n.style.setProperty("--wall", colour(WALL, h));
       const s = sunHours[i].style; s.setProperty("--lit", lit(h)); s.setProperty("--shade", colour(WALL, h)); s.setProperty("--sx", t.k); s.setProperty("--sy", t.s);
-      if (h < 21) { P += lightPath(t, R, { hour: h, dy: n.offsetTop }); if (!t.moon) Q += outline(t, R, n.offsetTop); }
+      if (h < 21) { P += lightPath(t, R, { dy: n.offsetTop }); hourShadow.append(Alice.svg("path", { d: hourPath(t, R, h, n.offsetTop), fill: colour(WALL, h) })); if (!t.moon) Q += outline(t, R, n.offsetTop); }
     });
     sun.style.clipPath = `path(evenodd, "${P}")`; words.style.clipPath = `path("${Q}")`; words.style.opacity = 1; sun.style.visibility = ""; root.style.backgroundColor = "";
   }
