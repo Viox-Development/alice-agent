@@ -101,6 +101,9 @@ light or dark look chosen in ALICE's settings.
   - Google ends every connection after a while (10 minutes to an hour) and says so shortly before. ALICE then opens the next
     one in the first quiet moment and the same conversation goes on, also in the ordinary "Hey Alice" on Gemini. What you
     say meanwhile is sent afterwards. Google doesn't say whether this counts as one of a free key's daily sessions.
+  - "Bir kedi çiz", "akış şeması çiz", "el yazısıyla doğum günün kutlu olsun yaz": with a paint program, a whiteboard or a
+    page with a canvas open, ALICE plans the whole picture first and then draws it there with your mouse, with colours and
+    fills. "Dur" stops it in the middle of a line; "geri al, yeniden çiz" takes it back and draws it again.
   - ALICE's hands wait as soon as you begin to speak (0.15 s), before your words are known. The bar answers in writing, so
     there is no voice to stop; "dur" ends the work.
   - The open microphone also hears a call or a video on your speakers. The model is told to act only on what you say to it.

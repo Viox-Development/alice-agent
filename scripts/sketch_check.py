@@ -88,7 +88,8 @@ def main(out: Path) -> int:
 
     def stop(where: str, **args: Any) -> None:
         at: list[float] = []
-        threading.Timer(3.0, lambda: (at.append(time.monotonic()), cancel.set())).start()
+        timer = threading.Timer(3.0, lambda: (at.append(time.monotonic()), cancel.set()))
+        timer.start()
         drive.monitor.reset()
         svg = (Path(__file__).parent / "sketches" / "flowchart.svg").read_text(encoding="utf-8")
         try:
@@ -98,6 +99,7 @@ def main(out: Path) -> int:
             took = time.monotonic() - at[0] if at else 99.0
             check(f"{where}: stop", took < 0.5 and "stopped" in str(e), f"{took:.2f} s after it; {str(e).splitlines()[-1]}")
         finally:
+            timer.cancel()
             cancel.clear()
 
     # ------------------------------------------------------------------ Windows' own Paint
@@ -120,9 +122,9 @@ def main(out: Path) -> int:
         def at(x: float, y: float) -> list[float]:
             """A place of the ribbon, from the window's corner."""
             return pt(w.left + x, w.top + y)
-        colours = [{"colour": c, "at": at(532 + 22 * (n % 10), 68 + 22 * (n // 10))} for n, c in enumerate(COLOURS)]
-        paper = [pt(0, w.top + 152)[0], pt(w.left + 7, 0)[1], pt(0, w.top + w.height - 32)[0], pt(w.left + 618, 0)[1]]
-        brush, pencil, bucket = {"at": at(267, 72)}, {"at": at(175, 77)}, {"at": at(199, 77)}
+        colours = [{"colour": c, "at": at(752 + 22 * (n % 10), 70 + 22 * (n // 10))} for n, c in enumerate(COLOURS)]
+        paper = [*at(14, 153), *at(626, 611)]
+        brush, pencil, bucket = {"at": at(343, 78)}, {"at": at(252, 79)}, {"at": at(276, 79)}
 
         def empty() -> None:
             drive.monitor.reset()
@@ -153,7 +155,7 @@ def main(out: Path) -> int:
     def on(x: float, y: float) -> list[float]:
         return pt((page.left + x) * page.k, (page.top + y) * page.k)
     shot("page-open")
-    colours = [{"colour": c, "at": on(21 + 34 * n, 21)} for n, c in enumerate(COLOURS)]
+    colours = [{"colour": c, "at": on(21 + 32 * n, 21)} for n, c in enumerate(COLOURS)]
     board = [*on(9, 43), *on(870, 555)]
     for name in ("cat", "bicycle", "flowchart"):
         draw("page", name, box=board, colours=colours)

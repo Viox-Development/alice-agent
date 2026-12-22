@@ -305,7 +305,12 @@ class Artist:
             for i in range(0, len(some), BATCH):
                 if self.late():
                     return False
-                self.send(*(self.step(ln) for ln in some[i:i + BATCH]))
+                try:
+                    self.send(*(self.step(ln) for ln in some[i:i + BATCH]))
+                except ToolError as e:  # "3 of 12 steps were done": they are on the canvas and can be taken back
+                    done = re.search(r"\((\d+) of \d+ steps", str(e))
+                    self.lines += int(done[1]) if done else 0
+                    raise
                 self.lines += len(some[i:i + BATCH])
         return True
 
@@ -493,7 +498,18 @@ class Artist:
         from alice.reflex.close_up import capture
 
         if colour not in self.real:
-            x, y = self.tools.colours[colour] = swatch(self.screen, *self.tools.colours[colour], colour)
+            try:
+                x, y = self.tools.colours[colour] = swatch(self.screen, *self.tools.colours[colour], colour)
+            except ToolError as e:
+                wrong = []  # one look at the app is enough for all of them
+                for c, at in self.tools.colours.items():
+                    try:
+                        swatch(self.screen, *at, c)
+                    except ToolError:
+                        wrong.append(f"#{'%02x%02x%02x' % c}")
+                if len(wrong) > 1:
+                    e.args = (f"{e} The same goes for {', '.join(w for w in wrong if w != '#%02x%02x%02x' % colour)}.",)
+                raise
             seen = capture(Region(x - 1, y - 1, 3, 3)).convert("RGB").getpixel((1, 1))
             self.real[colour] = (seen[0], seen[1], seen[2])
         return colour
@@ -543,7 +559,7 @@ class Artist:
     def take_back(self) -> None:
         """Undo the last drawing, until the canvas is as it was before it."""
         old = self.ctx.state.get("sketch")
-        if not isinstance(old, Artist) or old.before is None or not old.lines:
+        if not isinstance(old, Artist) or old.before is None:
             return
         self.ctx.state["sketch"] = None
 
