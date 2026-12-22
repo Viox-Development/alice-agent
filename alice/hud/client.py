@@ -17,12 +17,28 @@ _port = PORT
 _sock: socket.socket | None = None
 _lock = threading.Lock()
 active = False  # core started HUD: worth waiting to show (like click preview)
+# A HUD opened only for ALICE's pointer and drawings (alice/hud/ondemand.py). Cards and gauges still go the way they go
+# without a HUD, and nothing waits for it: a click is never later because its pointer can be seen.
+drawing = False
 
 
 def configure(port: int, on: bool = True) -> None:
     global _port, active
     _port = int(port)
     active = on
+
+
+def pointing() -> bool:
+    """Can ALICE's pointer and what she draws be seen?"""
+    return active or drawing
+
+
+def for_drawing(port: int, on: bool = True) -> None:
+    """A HUD listens on this port for the pointer and the drawings."""
+    global _port, drawing
+    if on:
+        _port = int(port)
+    drawing = on
 
 
 def send(msg: dict[str, Any]) -> bool:

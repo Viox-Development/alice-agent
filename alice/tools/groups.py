@@ -86,7 +86,7 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    r"\bbuddy|bad[iı]\b|tamagotchi|evcil|minik arkadaş|kairos|nöbet|arka plan(da)? (bak|kolla)|"
                    r"kendi kendine uyan"),
     "desktop": ({"computer", "computer_task", "look", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game",
-                 "guide"},
+                 "guide", "draw"},
                 "opening/closing apps and windows, screenshots, mouse/keyboard, clicking in desktop apps, clipboard, "
                 "game session (rounds, notes), showing the user where to click (Guide mode)",
                 r"tıkla|ekran|pencere|fare|mouse|klavye|screenshot|buton|düğme|menü|click|screen|pano|kopyala|"
@@ -189,6 +189,8 @@ TOOL_HINTS: dict[str, str] = {
     "ui_elements": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
     "ui_act": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
     "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl yapılır|rehber|guide|show me|where (do|is)|point",
+    "draw": r"çiz|işaretle|daire içine|ok (çiz|koy)|altını çiz|ekrana (yaz|not)|göster(ir misin)?|nerede\b|draw|circle|"
+            r"point (to|at|out)|highlight|annotat|mark (it|the)",
     "computer_task": r"ekranda .*(yap|doldur|gir)|bilgisayarı kullan|oyun|kurulum yap",
     "look": r"yakından bak|yakınlaştır|küçük (yazı|simge|ikon)|closer look|zoom in",
     "clipboard": r"pano|kopyala|yapıştır|clipboard",
@@ -395,7 +397,7 @@ def catalog(tools: dict[str, Tool], preload: frozenset[str] = frozenset(),
     for g, names in by_group.items():
         desc = groups[g][1] if g in groups else ("files, the shell, memory and tasks; open one by its name"
                                                   if g == "core" else "")
-        shown = sorted(names) if g == "core" else sorted(names)[:8] + (["…"] if len(names) > 8 else [])
+        shown = sorted(names) if g == "core" else sorted(names)[:9] + (["…"] if len(names) > 9 else [])
         lines.append(f"- {g} ({', '.join(shown)}): {_clip(desc, 90)}" if desc else f"- {g} ({', '.join(shown)})")
     if not lines:
         return ""
