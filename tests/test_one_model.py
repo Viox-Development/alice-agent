@@ -1516,7 +1516,7 @@ def test_what_is_attached_goes_with_the_next_words_said(app, monkeypatch, early)
     row, = [m for m in ws.of("clientContent") if "attached" in json.dumps(m)]
     note, picture = row["turns"][0]["parts"]
     assert not row["turnComplete"] and "Fatura.pdf" in note["text"] and "Toplam 120 TL" in note["text"] and picture["inlineData"]["data"] == "UE5H"
-    assert ear.attached is None  # once
+    until(lambda: ear.attached is None)  # once
     v.end(tid)
 
 
