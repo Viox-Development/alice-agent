@@ -566,14 +566,18 @@ class CutIn:
     _out: Any
 
     def _sound(self, out: Any) -> Any:
-        """The player of a conversation that begins. A stop belonged to the one before: the agent's flag stayed up after
-        "Alice sus", and every tool of the next conversations was refused as stopped."""
-        cancel = getattr(self.agent, "cancel", None)
-        if isinstance(cancel, threading.Event):
-            cancel.clear()
+        """The player of a conversation that begins."""
+        self._stop_is_over()
         if self.echo is not None and hasattr(out, "tap"):
             out.tap, out.on_cut = self.echo.played, self.echo.cut
         return out
+
+    def _stop_is_over(self) -> None:
+        """A stop belonged to what was said before. The agent's flag stayed up after "Alice sus", and every tool of the next
+        conversations was refused as stopped."""
+        cancel = getattr(self.agent, "cancel", None)
+        if isinstance(cancel, threading.Event):
+            cancel.clear()
 
     def wait_for_user(self, seconds: float) -> bool:
         """The user has started to speak: her voice and her hands wait for this long, or until it is said again; 0 = it was
