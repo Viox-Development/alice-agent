@@ -302,16 +302,19 @@ def main(out: Path) -> int:
     check("6:29 melodi", len(taps) == 8 and off < 0.06, f"{len(taps)} notes, at most {off * 1000:.0f} ms off")
 
     # 9:06 directions with a game in front
-    if sys.platform == "win32":
-        win.scene("draw", "2048 - Google Chrome")
+    win.scene("draw", "2048 - Google Chrome")
+    if sys.platform != "win32":  # Xvfb has no list of windows that says which one is in front
+        from alice.reflex import instant
+        from alice.safety.privacy import WindowInfo
 
-        for words, key in (("aşağı kaydır", "Down"), ("sola kaydır", "Left"), ("bir daha sağa kaydır", "Right")):
-            def same(words: str = words) -> Iterator[Any]:  # done already where the words alone are enough
-                yield [("reflex", {"goal": words, "target": "desktop"})]
-                yield "Oldu."
-            win.rows.clear()
-            took = live.ask(words, same)
-            check(f"9:06 {words}", [r["key"] for r in win.got("key")] == [key], f"{first('key'):.2f} s after the words")
+        instant.front_window = lambda *a: WindowInfo("2048 - Google Chrome", "", None, True)  # type: ignore[assignment]
+    for words, key in (("aşağı kaydır", "Down"), ("sola kaydır", "Left"), ("bir daha sağa kaydır", "Right")):
+        def same(words: str = words) -> Iterator[Any]:  # done already where the words alone are enough
+            yield [("reflex", {"goal": words, "target": "desktop"})]
+            yield "Oldu."
+        win.rows.clear()
+        took = live.ask(words, same)
+        check(f"9:06 {words}", [r["key"] for r in win.got("key")] == [key], f"{first('key'):.2f} s after the words")
 
     win.p.kill()
     print("\nfailed: " + ", ".join(bad) if bad else "\nall of it works on this desktop")

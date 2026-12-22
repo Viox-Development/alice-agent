@@ -126,7 +126,7 @@ class BarSession(ScreenSession):
         self._single = ""  # the words of a request that has had one step
         self._unmet = ""  # the words of a step that was not done, for the one that takes its place
         self._heard_at = 0.0
-        self._stopped = -1e9
+        self._stopped = self._left = -1e9  # "dur", and the end of the last turn
         self._ran: set[str] = set()
         self._stream: Any = None
         self._ending: threading.Timer | None = None
@@ -345,11 +345,20 @@ class BarSession(ScreenSession):
                 self._late = None if step.heard else step
                 self._steps.put(step)
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
+        if self._stops(step.heard):
+            # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
+            # rule, and she played on.
+            self._stopped = time.monotonic()
+            self._answer(step.calls, "not done: the user said stop. Wait for the user.")
+            threading.Thread(target=self._halt, daemon=True, name="alice-live-bar-stop").start()
+            return
         if not step.heard and time.monotonic() - self._stopped < self.REFUSE and self._voice_at < self._stopped:
             # Nobody has spoken since "dur", so this belongs to what was stopped. Her "tamam" to it is no request either: it
             # began a turn that waited for words, took those of the next request, and that one was then refused.
             self._answer(step.calls, "not done: the user said stop. Wait for the user.")
             return
+        if self.open_mic and not self.in_turn and not (step.calls or step.heard) and self._voice_at < self._left:
+            return  # the same after a job: "Oldu." to a step that needed no words is no request, and nobody has spoken since
         if not step.calls:
             self.moment.drop()
         step.at = time.monotonic()
@@ -383,6 +392,14 @@ class BarSession(ScreenSession):
     def _talking(self) -> bool:
         return bool(self.in_turn or self._now.text)
 
+    def _stops(self, words: str) -> bool:
+        return stop_words(words) and bool(self.in_turn or self.on_speech())
+
+    def _halt(self) -> None:
+        self.log("live bar: stopped by voice")
+        self._stopped = time.monotonic()
+        self.on_stop()
+
     def _end_soon(self) -> None:
         """"dur", said while ALICE works: a moment after the last piece, as "kes" may still become "kesinlikle"."""
         if self._ending is not None:
@@ -390,11 +407,9 @@ class BarSession(ScreenSession):
         now = self._now
 
         def check() -> None:
-            if now is self._now and stop_words(now.heard) and (self.in_turn or self.on_speech()):
-                self.log("live bar: stopped by voice")
+            if now is self._now and self._stops(now.heard):
                 self._now, self._unmet = Step(), ""
-                self._stopped = time.monotonic()
-                self.on_stop()
+                self._halt()
 
         self._ending = threading.Timer(0.35, check)
         self._ending.daemon = True
@@ -564,6 +579,7 @@ class BarSession(ScreenSession):
     def leave(self) -> None:
         """The turn is over, or goes on without this session. An open microphone stays open."""
         self.in_turn = False
+        self._left = time.monotonic()
         self._let_go()
         calls, self._calls = self._calls, {}
         if not self.open_mic:

@@ -1740,3 +1740,41 @@ def test_the_request_after_dur_is_done_though_she_answered_the_dur():
     assert took[0].calls[0]["id"] == "next" and s.words_of(took[0]) == "limon çiz"
     assert not ws.of("toolResponse")
     s.close()
+
+
+def test_a_remark_after_a_finished_job_is_no_request():
+    """It began a turn of its own, which took the words of the next request."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    took = []
+    s.on_step = took.append
+    s.hear(LOUD)
+    s.enter()
+    time.sleep(0.02)
+    s.leave()
+    ws.say(says("Oldu."))
+    time.sleep(0.1)
+    assert not took
+    s.hear(LOUD)
+    ws.say(says("Merhaba!"), heard("merhaba"))  # an answer whose words come after it still is one
+    until(lambda: took)
+    assert took[0].text == "Merhaba!" and s.words_of(took[0]) == "merhaba"
+    s.close()
+
+
+@pytest.mark.parametrize("answer", ["step", "words"])
+def test_dur_is_heard_though_she_answers_at_once(answer):
+    """In a game her next step comes every third of a second. The one that came right after "dur" took the word with it."""
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    stops = []
+    s.on_stop = lambda: stops.append(1)
+    s.enter()
+    s._calls = {"a": ("c0", "hands")}  # a step runs
+    ws.say(heard("tamam dur"), calls("hands", cid="next", steps=[]) if answer == "step" else says("Tamam."))
+    until(lambda: stops)
+    time.sleep(0.5)
+    assert stops == [1] and s._steps.empty()
+    if answer == "step":
+        assert "said stop" in ws.of("toolResponse")[0]["functionResponses"][0]["response"]["result"]
+    s.close()
