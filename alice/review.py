@@ -10,7 +10,7 @@ The model that wrote the code has trouble seeing its own mistakes; it carries th
    reported).
 4. If requested, the result is written to the PR as a review with line comments.
 
-For the review, the model picker uses the strongest models in the "inceleme" (review) area (alice/providers/picker.py).
+The reviewers use the main model's order.
 """
 
 from __future__ import annotations

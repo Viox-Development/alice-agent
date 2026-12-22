@@ -71,7 +71,7 @@ class Session(Tool):
                                                    "it and said continue). Prefer small, medium or large: a "
                                                    "model of your own family, small for mechanical work, medium for "
                                                    "ordinary code and writing, large for hard design, debugging or "
-                                                   "review. auto (best for the job in any family) or provider:model "
+                                                   "review. auto (the main order, any family) or provider:model "
                                                    "only when another family is clearly better or the user asked. "
                                                    "Empty: your model."},
         "permission_mode": {"type": "string", "enum": ["plan", "ask", "auto", "yolo"],

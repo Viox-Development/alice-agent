@@ -5,7 +5,7 @@ Night loop (self-improvement): overnight ALICE reads its own logs and finds repe
 asks "I found these, shall I try to fix them?" It does not change code on its own: if you say yes, it makes the fix
 with its usual tools (and approvals). Nothing gets merged without your approval.
 
-Dream mode: replays the day from the start, works out tomorrow's tasks and looks for connections you cannot see:
+Dream mode: replays the day from the start and looks for connections you cannot see:
 "On the days after you play past 1 a.m., half of your flights end without a landing." A connection is only
 mentioned when there is enough data.
 
@@ -354,18 +354,6 @@ def insights(flights: list[dict[str, Any]]) -> list[str]:
     return out
 
 
-def tomorrow(mem: Any, now: float) -> list[str]:
-    """Reminders and follow-ups due tomorrow (so what you ask first in the morning is ready)."""
-    if mem is None:
-        return []
-    try:
-        # Look ahead: follow-ups that count as "expired" at that moment are still valid today, so don't close them.
-        due = mem.due_followups(now + 36 * 3600, prune=False)
-    except Exception:  # noqa: BLE001
-        return []
-    return [f.text for f in due if (getattr(f, "due", None) or 0) > now][:5]
-
-
 # ---------------------------------------------------------------------- flow
 def analyze(store: Any, now: float, voice_log: Path | None = None, core_log: Path | None = None,
             sessions: Path | None = None) -> list[Finding]:
@@ -393,7 +381,7 @@ def analyze(store: Any, now: float, voice_log: Path | None = None, core_log: Pat
     return found
 
 
-def run(store: Any, mem: Any = None, now: float | None = None, flights: list[dict[str, Any]] | None = None,
+def run(store: Any, now: float | None = None, flights: list[dict[str, Any]] | None = None,
         **paths: Any) -> dict[str, Any]:
     now = time.time() if now is None else now
     found = analyze(store, now, **paths)
@@ -402,7 +390,7 @@ def run(store: Any, mem: Any = None, now: float | None = None, flights: list[dic
 
         flights = load_history(limit=400)
     report = {"date": datetime.fromtimestamp(now).strftime("%Y-%m-%d"), "findings": [asdict(f) for f in found],
-              "insights": insights(flights), "tomorrow": tomorrow(mem, now)}
+              "insights": insights(flights)}
     d = reports_dir()
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{report['date']}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -422,8 +410,6 @@ def render(r: dict[str, Any]) -> str:
         lines.append("")
     if r["insights"]:
         lines += [_("## Connections"), ""] + [f"- {x}" for x in r["insights"]] + [""]
-    if r["tomorrow"]:
-        lines += [_("## Tomorrow"), ""] + [f"- {x}" for x in r["tomorrow"]] + [""]
     if len(lines) == 2:
         lines.append(_("Everything looks fine."))
     return "\n".join(lines) + "\n"
@@ -437,12 +423,10 @@ def morning_text(r: dict[str, Any]) -> str:
         parts.append(_("I found {n} things overnight: {names}. Shall I try to fix them?", n=len(fs), names=names))
     if r.get("insights"):
         parts.append(r["insights"][0])
-    if r.get("tomorrow"):
-        parts.append(_("Today: {items}.", items="; ".join(r["tomorrow"][:2])))
     return " ".join(parts)
 
 
-def maybe_run(store: Any, mem: Any, now: float | None = None, **kw: Any) -> dict[str, Any] | None:
+def maybe_run(store: Any, now: float | None = None, **kw: Any) -> dict[str, Any] | None:
     """The core calls this every 10 minutes: between 03:00 and 07:00, once per night."""
     now = time.time() if now is None else now
     t = datetime.fromtimestamp(now)
@@ -452,7 +436,7 @@ def maybe_run(store: Any, mem: Any, now: float | None = None, **kw: Any) -> dict
         return None
     tries = int(st.get("tries", 0)) + 1 if st.get("tried") == day else 1
     try:
-        report = run(store, mem, now, **kw)
+        report = run(store, now, **kw)
     except Exception:
         # a broken record must not lose the night: it is tried 3 times, then that night is dropped
         _save_state(tried=day, tries=tries, **({"ran": day} if tries >= 3 else {}))
@@ -489,7 +473,7 @@ def night_cmd(argv: list[str]) -> int:
     from alice.core.store import Store
 
     with Store() as st:
-        r = run(st, None)  # the old memory engine is retired (alice.kasa): no follow-ups for "tomorrow"
+        r = run(st)
     print(render(r))
     print(f"(rapor: {r['path']})")
     return 0

@@ -164,15 +164,13 @@ def test_latency_mail_and_health_reports(tmp_path, monkeypatch):
     assert sent[-1].title == "Disk almost full" and sent[-1].severity == "warn"
 
 
-def test_weekly_sends_through_the_notifier_without_the_old_memory(tmp_path, monkeypatch):
+def test_weekly_sends_through_the_notifier(tmp_path, monkeypatch):
     from alice.extras import weekly
 
     core, sent = make_core(tmp_path)
     core._router = "router"
-    seen = []
-    monkeypatch.setattr(weekly, "maybe_send", lambda store, mem, router, send: seen.append(mem) or send("Your week", router))
+    monkeypatch.setattr(weekly, "maybe_send", lambda store, router, send: send("Your week", router))
     core._weekly()
-    assert seen == [None]  # the old memory engine is retired (#1262): the summary is made from flights, apps, modes
     assert (sent[-1].title, sent[-1].body, sent[-1].emotion) == ("Your week", "router", "cheerful")
 
 

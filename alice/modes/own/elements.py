@@ -1,0 +1,131 @@
+"""What the thing under a point offers to accessibility software (UI Automation), for toolkits that take neither messages nor
+a finger well. Each returns False when the thing offers nothing of the kind; nothing was done then."""
+
+from __future__ import annotations
+
+from typing import Any
+
+UP = 5  # a text or an icon inside a button has the button above it
+PAGE = 5  # notches: about a page
+NO_BUTTON = (50004, 50030, 50032, 50033)  # Edit, Document, Window, Pane: a press there is for the place, not for the thing
+FIELDS = (50004, 50030, 50003)  # Edit, Document, ComboBox
+_written: dict[str, Any] = {"at": None, "text": None}  # what ALICE has put into the field so far
+
+
+def _chain(x: int, y: int, up: int = UP) -> list[Any]:
+    import ctypes.wintypes as wintypes
+
+    from pywinauto.uia_defines import IUIA
+
+    uia = IUIA()
+    el, out = uia.iuia.ElementFromPoint(wintypes.POINT(int(x), int(y))), []
+    walker = uia.iuia.ControlViewWalker
+    while el and len(out) < up:
+        out.append(el)
+        el = walker.GetParentElement(el)
+    return out
+
+
+def _pattern(el: Any, name: str) -> Any:
+    from pywinauto.uia_defines import NoPatternInterfaceError, get_elem_interface
+
+    try:
+        return get_elem_interface(el, name)
+    except (NoPatternInterfaceError, ValueError, OSError):
+        return None
+
+
+def press(x: int, y: int) -> bool:
+    _written["at"] = None
+    try:
+        for el in _chain(x, y):
+            if not el.CurrentIsEnabled or el.CurrentControlType in NO_BUTTON:
+                return False
+            if (p := _pattern(el, "Invoke")) is not None:
+                p.Invoke()
+                return True
+            if (p := _pattern(el, "Toggle")) is not None:
+                p.Toggle()
+                return True
+            if (p := _pattern(el, "SelectionItem")) is not None:
+                p.Select()
+                return True
+            if (p := _pattern(el, "ExpandCollapse")) is not None:
+                (p.Collapse if p.CurrentExpandCollapseState == 1 else p.Expand)()
+                return True
+    except Exception:  # noqa: BLE001 - it went away, or its accessibility side is broken
+        return False
+    return False
+
+
+def focus(x: int, y: int) -> bool:
+    """The keyboard to the field at the point."""
+    try:
+        for el in _chain(x, y, up=2):
+            if el.CurrentControlType in FIELDS and el.CurrentIsKeyboardFocusable:
+                el.SetFocus()
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def scroll(x: int, y: int, notches: float, sideways: bool = False) -> bool:
+    try:
+        for el in _chain(x, y, up=12):
+            p = _pattern(el, "Scroll")
+            if p is None or not (p.CurrentHorizontallyScrollable if sideways else p.CurrentVerticallyScrollable):
+                continue
+            big, small = divmod(abs(notches), PAGE)
+            forward = notches > 0 if sideways else notches < 0
+            for amount, count in ((3 if forward else 0, int(big)), (4 if forward else 1, round(small) * 3)):  # large, then small steps
+                for _ in range(count):
+                    p.Scroll(*((amount, 2) if sideways else (2, amount)))  # 2: not in this direction
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def write(at: tuple[int, int] | None, text: str) -> bool:
+    """Text into the field at the point, when it is empty or holds only what ALICE has put there: where the cursor stands in
+    other text can't be told from here."""
+    if at is None or "\n" in text:
+        return False
+    try:
+        for el in _chain(*at, up=3):
+            p = _pattern(el, "Value")
+            if p is None or p.CurrentIsReadOnly:
+                continue
+            now = str(p.CurrentValue or "")
+            if now and not (_written["at"] == at and _written["text"] == now):
+                return False
+            p.SetValue(now + text)
+            _written.update(at=at, text=now + text)
+            return str(p.CurrentValue or "") == now + text
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def field(root: int, at: tuple[int, int] | None) -> tuple[str, str]:
+    """(name, role) of the field that has the keyboard in a window that is not in front. Where it can't be told which one that
+    is, but the window has a field that hides its text, the role is "password": then the user is asked."""
+    if not root:
+        return "", ""
+    try:
+        from pywinauto.uia_defines import IUIA
+
+        uia = IUIA()
+        if at is not None:
+            for el in _chain(*at, up=3):
+                if el.CurrentIsPassword:
+                    return str(el.CurrentName or "")[:120], "password"
+        window, focused, hides = uia.iuia.ElementFromHandle(root), uia.iuia.CreatePropertyCondition(30008, True), \
+            uia.iuia.CreatePropertyCondition(30019, True)
+        el = window.FindFirst(4, focused)  # 4: everything in it
+        if el and el.CurrentControlType in FIELDS:
+            return str(el.CurrentName or "")[:120], "password" if el.CurrentIsPassword else ""
+        return ("", "password") if window.FindFirst(4, hides) else ("", "")
+    except Exception:  # noqa: BLE001 - no accessibility side: as for the window in front
+        return "", ""

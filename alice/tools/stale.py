@@ -23,6 +23,7 @@ from collections import deque
 from typing import Any, Iterable
 
 from alice.reflex.close_up import Region
+from alice.tools import moved
 
 Rect = tuple[int, int, int, int]  # pixels of the desktop: left, top, right, bottom
 
@@ -269,8 +270,50 @@ class Check:
         left, top = round((part.left - whole.left) * k), round((part.top - whole.top) * k)
         return img.crop((left, top, left + round(part.width * k), top + round(part.height * k)))
 
-    def landing(self, x: int, y: int, pixels: bool = True) -> str:
-        """"" = go. Else what is wrong with this place. `pixels`: also when it is the same window."""
+    def went(self, x: int, y: int, now: Any = None) -> tuple[int, int] | str | None:
+        """The thing chosen at this place, when what stands beside it says that it has moved (alice/tools/moved.py): where it is now,
+        or LOOKS when it can't be told which one it is. None: go. `now`: a grey picture of the whole screen, if there is one."""
+        try:
+            img, at = self._picture()
+            if img is None:
+                return None
+            s, k = self.screen, img.width / self.screen.width
+            if now is not None:
+                view = moved.View(now, img.width / now.width)
+            else:
+                part = self._round(x, y)
+                shot = self._capture(part).convert("L")
+                view = moved.View(shot, part.width * k / shot.width, (part.left - s.left) * k, (part.top - s.top) * k)
+            skip = [(round((r[0] - OWN - s.left) * k), round((r[1] - OWN - s.top) * k), round((r[2] + OWN - s.left) * k), round((r[3] + OWN - s.top) * k))
+                    for r in self._own(at)]
+            to = moved.shift(img, view, round((x - s.left) * k), round((y - s.top) * k), k, skip, self._busy(at))
+        except Exception:  # noqa: BLE001 - no picture of this place: the step is worth more than the check
+            return None
+        if isinstance(to, str):
+            return self._once(x, y, LOOKS) or None
+        if to is None:
+            return None
+        place = x + round(to[0] / k), y + round(to[1] / k)
+        return place if s.holds(*place) else LOOKS
+
+    def _busy(self, at: float) -> Any:
+        """Which parts have changed in the pictures up to the one it was chosen on: a clock, a video."""
+        def busy(box: Box) -> bool:
+            if self.seen is None or self.base is None:
+                return False
+            old = [o.crop(box) for o in map(self.seen.opened, [*self.seen.before(at), self.base])]
+            return sum(not same(a, b) for a, b in zip(old, old[1:]) if a.size == b.size) >= 2
+        return busy
+
+    def _round(self, x: int, y: int) -> Region:
+        """What `went` looks at."""
+        s = self.screen
+        left, top = max(s.left, x - moved.WIDE), max(s.top, y - moved.HIGH)
+        return Region(left, top, min(s.left + s.width, x + moved.WIDE) - left, min(s.top + s.height, y + moved.HIGH) - top)
+
+    def landing(self, x: int, y: int, pixels: bool = True, click: bool = False) -> str:
+        """"" = go. Else what is wrong with this place. `pixels`: also when it is the same window. `click`: also when what stands
+        beside it has moved, and it only looks the same because every row has such a button."""
         was = self.windows.get((x, y), 0)
         if was and (now := window_under(x, y)) and now != was:
             return self._once(x, y, WINDOW)
@@ -280,10 +323,12 @@ class Check:
             img, at = self._picture()
             if img is None or _within(self._own(at), x, y):
                 return ""
+            if click:
+                self._capture(self._round(x, y))  # one picture for both
             box = around(img, self.screen, x, y)
             now_ = now_there(self.screen, img, box, self._capture)
             if same(img.crop(box), now_, self._pointer_near(x, y)) or self._moves(x, y, img, now_, at):
-                return ""
+                return LOOKS if click and self.went(x, y) is not None else ""
         except Exception:  # noqa: BLE001 - no picture of this place: the step is worth more than the check
             return ""
         return self._once(x, y, LOOKS)
@@ -299,10 +344,10 @@ class Check:
 
     @staticmethod
     def _pointer_near(x: int, y: int) -> bool:
+        from alice.modes import own
         from alice.tools.computer import mouse_position
 
-        at = mouse_position()
-        return at is not None and max(abs(at[0] - x), abs(at[1] - y)) <= NEAR
+        return any(at is not None and max(abs(at[0] - x), abs(at[1] - y)) <= NEAR for at in (mouse_position(), own.place()))
 
     def _moves(self, x: int, y: int, img: Any, now_: Any, at: float) -> bool:
         """Does this place change by itself?"""

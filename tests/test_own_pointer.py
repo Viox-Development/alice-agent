@@ -1,0 +1,499 @@
+"""ALICE's own mouse and keyboard on Windows (#1747), over a fake of the Windows calls: no window, no input, any OS."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager, nullcontext
+from types import SimpleNamespace as NS
+from typing import Any
+
+import pytest
+
+from alice.modes import drive, own, policy
+from alice.modes.own import NotOwn
+from alice.modes.own import api as w
+from alice.modes.own.hand import ELEMENT, MESSAGE, MISSES, TOUCH, Hand
+from alice.modes.own.pointer import OwnPointer
+from alice.tools.base import ToolError
+
+USER, CHROME, PAINT, WPF, DIALOG = 1, 100, 200, 300, 400
+
+
+class FakeWindows:
+    """The user is in window USER at the left; ALICE's targets are at the right."""
+
+    def __init__(self) -> None:
+        self.classes = {USER: "Notepad", CHROME: "Chrome_WidgetWin_1", 101: "Chrome_RenderWidgetHostHWND", PAINT: "MSPaintApp",
+                        201: "Microsoft.UI.Content.DesktopChildSiteBridge", WPF: "HwndWrapper[App;;1]", DIALOG: "#32770", 999: "CLIPBRDWNDCLASS"}
+        self.places = {CHROME: 101, PAINT: 201, WPF: WPF, USER: USER}
+        self.front, self.pointer_at, self.sent, self.fingers, self.state = USER, (10, 10), [], [], set()
+        self.shared: list[int] = []
+        self.capture: dict[int, int] = {}
+        self.refuses: set[int] = set()
+        self.comes_to_front = False
+        self.kept_back: list[int] = []
+        self.full = self.keeps = False
+        self.hidden: set[int] = set()
+        self.shields: list[int] = []
+        self.over = 0
+
+    def foreground(self) -> int: return self.front
+    def window_at(self, x: int, y: int) -> int: return self.places.get(x // 1000 * 100 or USER, 0)
+    def root(self, h: int) -> int: return h if h in (USER, DIALOG) else h // 100 * 100
+    def popup(self, h: int) -> int: return h
+    def child(self, h: int, _cls: str) -> int: return 0
+    def alive(self, h: int) -> bool: return bool(h)
+    def hung(self, _h: int) -> bool: return False
+    def cls(self, h: int) -> str: return self.classes.get(h, "")
+    def title(self, h: int) -> str: return f"window {h}"
+    def pid(self, h: int) -> int: return self.root(h)
+    def rect(self, h: int) -> tuple[int, int, int, int]: return (0, 0, 900, 900) if h == USER else (1000, 0, 1900, 900)
+    def client(self, _h: int, x: int, y: int) -> tuple[int, int]: return x % 1000, y
+    def gui(self, h: int) -> tuple[int, int]: return self.places.get(self.root(h), h), self.capture.get(self.root(h), 0)
+    def hides_text(self, h: int) -> bool: return h in self.hidden
+    def covers_screen(self, _h: int) -> bool: return self.full
+    def confines(self, _h: int) -> bool: return self.keeps
+    def scan(self, _vk: int) -> int: return 30
+    def caught_up(self, _h: int) -> None: pass
+
+    def shield(self, root: int, _x: int = 0, _y: int = 0) -> None:
+        self.shields.append(root)
+
+    def activate(self, _h: int) -> None: pass
+    def cursor(self) -> tuple[int, int]: return self.pointer_at
+    def put_cursor(self, x: int, y: int) -> None: self.pointer_at = (x, y)
+    def corners(self) -> list[tuple[int, int]]: return [(0, 0)]
+    def user_presses(self) -> bool: return False
+
+    def post(self, h: int, msg: int, wp: int, _lp: int) -> bool:
+        if h in self.refuses:
+            return False
+        self.sent.append((h, msg, wp, frozenset(self.state)))
+        if h == 999 and msg == w.WM_KEYDOWN and wp == 0x1B:
+            self.capture.clear()
+        if self.comes_to_front:
+            self.front = self.root(h)
+        return True
+
+    def share(self, h: int, on: bool) -> bool:
+        self.shared.append(h) if on else self.shared.remove(h)
+        return True
+
+    def held(self, keys: tuple[int, ...], down: bool) -> None:
+        self.state = self.state | set(keys) if down else self.state - set(keys)
+
+    @contextmanager
+    def not_to_front(self, root: int) -> Any:
+        self.kept_back.append(root)
+        yield
+
+    def bring_back(self, h: int) -> bool:
+        self.front = h
+        return True
+
+    def pointer(self, kind: int, x: int, y: int, flags: int) -> None:
+        self.fingers.append((kind, x, y, flags))
+
+    def of(self, *msgs: int) -> list[tuple[int, int, int, frozenset[int]]]:
+        return [m for m in self.sent if m[1] in msgs]
+
+
+class Elements:
+    def __init__(self) -> None:
+        self.pressed: list[tuple[int, int]] = []
+        self.offers = True
+
+    def press(self, x: int, y: int) -> bool:
+        self.pressed.append((x, y))
+        return self.offers
+
+    def scroll(self, *_a: Any) -> bool: return self.offers
+    def focus(self, *_a: Any) -> bool: return False
+    def write(self, *_a: Any) -> bool: return False
+    def field(self, *_a: Any) -> tuple[str, str]: return "", ""
+
+
+@pytest.fixture
+def win() -> FakeWindows:
+    return FakeWindows()
+
+
+@pytest.fixture
+def hand(win: FakeWindows) -> Any:
+    h = Hand(win, sleep=lambda s: None, elements=Elements(), show=lambda x, y: None)
+    h.borrow = nullcontext
+    yield h
+    h.rest()
+
+
+class RealMouse:
+    """pyautogui, i.e. the user's own pointer."""
+
+    def __init__(self) -> None:
+        self.did: list[tuple[Any, ...]] = []
+
+    def position(self) -> tuple[int, int]:
+        return 10, 10
+
+    def __getattr__(self, name: str) -> Any:
+        return lambda *a, **_kw: self.did.append((name, *a))
+
+
+# ---------------------------------------------------------------------- the user's stay theirs
+
+
+def test_a_click_goes_to_the_window_and_the_users_pointer_and_front_stay(win, hand):
+    hand.click(1050, 60)
+    downs, ups = win.of(0x0201), win.of(0x0202)
+    assert [d[0] for d in downs] == [101] and len(ups) == 1
+    assert 0x01 in downs[0][3]  # the app that asks whether the button is down is told so
+    assert win.pointer_at == (10, 10) and win.front == USER
+    assert not win.state and not win.shared  # and nothing stays held
+
+
+def test_an_app_that_comes_to_the_front_by_itself_goes_back(win, hand):
+    win.comes_to_front = True
+    hand.click(1050, 60)
+    assert win.front == USER
+
+
+def test_a_drag_holds_the_button_all_the_way(win, hand):
+    hand.mouse_down(1010, 10)
+    for x in range(1020, 1060, 10):
+        hand.move(x, 10)
+    hand.mouse_up()
+    moves = [m for m in win.of(w.WM_MOUSEMOVE) if m[2] == 1]
+    assert len(moves) == 4 and all(0x01 in m[3] for m in moves)
+    assert not win.state and not win.shared and win.pointer_at == (10, 10)
+
+
+def test_a_double_click_is_one(win, hand):
+    hand.click(1050, 60, clicks=2)
+    assert [m[1] for m in win.sent if m[1] in (0x0201, 0x0202, 0x0203)] == [0x0201, 0x0202, 0x0203, 0x0202]
+
+
+def test_keys_and_text_go_where_she_clicked_not_where_the_user_types(win, hand):
+    hand.click(1050, 60)
+    hand.keys(["ctrl", "s"], [0x11, 0x53])
+    hand.text("Şu 5₺\nok")
+    assert {m[0] for m in win.of(w.WM_KEYDOWN, w.WM_CHAR)} == {101}
+    s = next(m for m in win.of(w.WM_KEYDOWN) if m[2] == 0x53)
+    assert 0x11 in s[3]
+    assert "".join(chr(m[2]) for m in win.of(w.WM_CHAR)) == "Şu 5₺ok"
+    assert 0x0D in [m[2] for m in win.of(w.WM_KEYDOWN)]
+    assert not win.state and not win.shared
+
+
+def test_her_keyboard_follows_the_user_when_they_go_to_another_window(win, hand):
+    hand.click(1050, 60)
+    assert hand.keyboard_window() == CHROME
+    win.front = DIALOG
+    assert hand.keyboard_window() == DIALOG
+
+
+# ---------------------------------------------------------------------- windows that take no messages
+
+
+def test_a_winui_window_is_touched_and_kept_back(win, hand):
+    hand.click(2050, 60)
+    kinds = {f[0] for f in win.fingers}
+    assert kinds == {w.PT_TOUCH} and PAINT in win.kept_back
+    assert win.fingers[0][3] & w.DOWN and win.fingers[-1][3] & w.UP
+    assert not win.of(0x0201)
+
+
+def test_a_finger_that_takes_the_users_pointer_with_it_gives_it_back(win, hand):
+    def pointer(_kind: int, x: int, y: int, _flags: int) -> None:
+        win.pointer_at = (x, y)
+
+    win.pointer = pointer
+    hand.elements.offers = False
+    hand.click(3050, 60)
+    assert win.pointer_at == (10, 10)
+
+
+def test_a_wpf_drag_is_not_hers(win, hand):
+    with pytest.raises(NotOwn):
+        hand.mouse_down(3050, 60)
+    assert not win.sent and not win.fingers
+
+
+def test_drag_and_drop_is_taken_back_and_done_with_the_real_mouse(win, hand):
+    real = RealMouse()
+    p = OwnPointer(hand, real)
+    p.mouseDown(1010, 10)
+    win.capture[CHROME] = 999
+    p.dragTo(1040, 10, mouseDownUp=False)
+    p.dragTo(1050, 20, mouseDownUp=False)
+    p.mouseUp()
+    assert win.of(w.WM_KEYDOWN)[0][0] == 999  # Esc: nothing was dropped at the user's pointer
+    names = [d[0] for d in real.did]
+    assert names[0] == "moveTo" and names[1] == "mouseDown" and names[-1] == "mouseUp"
+    assert ("dragTo", 1050, 20) in real.did
+    assert not win.state and not win.shared
+
+
+# ---------------------------------------------------------------------- what an app takes is learned
+
+
+def test_an_app_that_shows_nothing_gets_the_real_mouse_after_a_while(win, hand):
+    real = RealMouse()
+    p = OwnPointer(hand, real)
+    for _ in range(MISSES):
+        p.click(1050, 60)
+        hand.verdict(False)
+    assert not real.did
+    p.click(1050, 60)
+    assert real.did == [("click", 1050, 60)]
+
+
+def test_an_app_that_answered_once_is_not_given_up_for_a_click_on_nothing(win, hand):
+    p = OwnPointer(hand, RealMouse())
+    p.click(1050, 60)
+    hand.verdict(True)
+    for _ in range(6):
+        p.click(1050, 60)
+        hand.verdict(False)
+    assert not p._pg.did
+
+
+def test_an_app_that_took_nothing_is_tried_again_later(win):
+    now = [0.0]
+    h = Hand(win, clock=lambda: now[0], sleep=lambda s: None, elements=Elements(), show=lambda x, y: None)
+    h.borrow = nullcontext
+    for _ in range(MISSES):
+        h.click(1050, 60)
+        h.verdict(False)
+    with pytest.raises(NotOwn):
+        h.click(1050, 60)
+    now[0] = 1000.0
+    h.click(1050, 60)
+
+
+def test_a_touch_that_shows_nothing_becomes_a_press_of_the_element(win, hand):
+    assert hand.ways(201, "click") == (TOUCH, ELEMENT) and hand.ways(101, "click") == (MESSAGE,)
+    for _ in range(MISSES):
+        hand.click(2050, 60)
+        hand.verdict(False)
+    hand.click(2050, 60)
+    assert hand.elements.pressed == [(2050, 60)]
+
+
+@pytest.mark.parametrize("trait", ["full", "keeps"])
+def test_a_game_in_front_gets_the_real_mouse_and_keyboard(win, hand, trait):
+    win.front = CHROME
+    setattr(win, trait, True)
+    with pytest.raises(NotOwn):
+        hand.click(1050, 60)
+    with pytest.raises(NotOwn):
+        hand.keys(["w"], [0x57], 1.0)
+    assert not win.sent
+
+
+@pytest.mark.parametrize("names, vks", [(["win"], [0x5B]), (["alt", "tab"], [0x12, 0x09]), (["win", "d"], [0x5B, 0x44])])
+def test_windows_own_keys_are_not_hers(win, hand, names, vks):
+    with pytest.raises(NotOwn):
+        hand.keys(names, vks)
+    assert not win.sent
+
+
+# ---------------------------------------------------------------------- it never claims what did not happen
+
+
+def test_background_mode_refuses_what_is_not_hers(win, hand):
+    hand.borrow = None
+    real = RealMouse()
+    with pytest.raises(policy.ModeRefusalError, match="Drive mode"):
+        OwnPointer(hand, real).mouseDown(3050, 60)
+    assert not real.did
+
+
+def test_an_administrators_window_is_said(win, hand):
+    win.refuses.add(101)
+    with pytest.raises(ToolError, match="administrator"):
+        hand.click(1050, 60)
+    assert not win.state and not win.shared
+
+
+def test_the_corner_stops_her_too(win, hand):
+    hand.click(1050, 60)
+    win.pointer_at = (0, 0)
+    pyautogui = pytest.importorskip("pyautogui", exc_type=Exception)
+    with pytest.raises(pyautogui.FailSafeException):
+        hand.click(1050, 60)
+
+
+def test_double_esc_lifts_the_button_at_once(win, hand):
+    from alice.safety.killswitch import held_tracker
+
+    hand.mouse_down(1010, 10)
+    held_tracker.release_all()
+    assert len(win.of(0x0202)) == 1
+    hand.mouse_up()
+    assert len(win.of(0x0202)) == 1 and not win.state and not win.shared
+
+
+def test_a_field_that_hides_its_text_is_known_behind_the_users_window(win, hand):
+    hand.click(1050, 60)
+    win.hidden.add(101)
+    assert hand.types_elsewhere() and hand.field() == ("", "password")
+
+
+# ---------------------------------------------------------------------- who has control
+
+
+def test_only_the_window_she_works_in_is_taken_over(monkeypatch):
+    m = drive.UserTakeoverMonitor()
+    took: list[str] = []
+    monkeypatch.setattr(m, "_take", lambda why, **_kw: bool(took.append(why)) or True)
+    monkeypatch.setattr(m, "own_window", lambda at: False)
+    m.anchor, m.within = (5.0, 5.0), lambda: (CHROME,)
+    where = {"window": USER}
+    monkeypatch.setattr(drive, "_window_at", lambda at: (where["window"], ""))
+    monkeypatch.setattr(m, "_ignored", lambda injected, sure=False: False)
+    m.mouse(700.0, 700.0, False)
+    m.key("a", False)
+    assert took == []
+    where["window"] = CHROME
+    m.click(False, (1050.0, 60.0))
+    assert len(took) == 1
+
+
+def test_the_modes_let_her_own_hand_through_only_where_she_has_one(monkeypatch):
+    from alice import feature_flags
+
+    monkeypatch.setattr(policy, "current_mode", lambda ctx: "background")
+    monkeypatch.setattr(feature_flags, "enabled", lambda name: True)
+    monkeypatch.setattr(own, "hand_for", lambda ctx: None)
+    with pytest.raises(policy.ModeRefusalError):
+        policy.guard(NS(), "hands", "hands")
+    monkeypatch.setattr(own, "hand_for", lambda ctx: object())
+    policy.guard(NS(), "hands", "hands")
+    with pytest.raises(policy.ModeRefusalError):
+        policy.guard(NS(), "reflex", "run")
+    monkeypatch.setattr(feature_flags, "enabled", lambda name: False)
+    with pytest.raises(policy.ModeRefusalError):
+        policy.guard(NS(), "hands", "hands")
+
+
+@pytest.mark.parametrize("value, yes", [(True, True), (None, True), (False, False), ("false", False)])
+def test_the_setting(monkeypatch, value, yes):
+    monkeypatch.setattr(own.sys, "platform", "win32")
+    assert own.wanted(NS(data={"drive": {} if value is None else {"own_pointer": value}})) is yes
+    monkeypatch.setattr(own.sys, "platform", "linux")
+    assert own.wanted(NS(data={})) is False
+
+
+def test_the_users_window_is_left_out_of_what_changed(win, hand):
+    hand.click(1050, 60)
+    assert hand.users_window() == (0, 0, 900, 900)
+    win.front = CHROME
+    assert hand.users_window() is None
+
+
+def test_a_stroke_that_is_not_hers_is_done_again_as_a_whole(win, hand, monkeypatch):
+    """The grip, the pace and the letting go of hands.py belong together: not half by her mouse and half by the real one."""
+    real, sent = RealMouse(), []
+
+    def send() -> None:
+        p = own.wrap(real)
+        sent.append(p is real)
+        p.mouseDown(1010, 10)
+        win.capture[CHROME] = 999
+        p.dragTo(1040, 10, mouseDownUp=False)
+        p.mouseUp()
+
+    with own.using(hand, nullcontext):
+        own.stroke(send)
+    assert sent == [False, True]
+    assert [d[0] for d in real.did] == ["mouseDown", "dragTo", "mouseUp"]
+
+
+def test_the_users_pointer_over_the_same_window_is_not_heard_in_a_drag(win, hand):
+    hand.mouse_down(1010, 10)
+    assert win.shields == [CHROME]
+    assert [m[1] for m in win.sent] == [w.WM_MOUSEMOVE, 0x0201]
+    hand.mouse_up()
+    assert win.shields[-1] == 0
+    win.shields.clear()
+    hand.click(1050, 60)
+    assert not win.shields  # the user's is elsewhere
+    win.pointer_at = (1500, 500)
+    win.sent.clear()
+    hand.click(1050, 60)
+    # no pause between them: an app takes these before it looks where the real pointer has gone
+    assert [m[1] for m in win.sent][-3:] == [w.WM_MOUSEMOVE, 0x0201, 0x0202]
+
+
+def test_keys_of_the_real_keyboard_go_to_her_window_and_the_user_gets_theirs_back(win, hand):
+    hand.click(1050, 60)
+    hand._misses[(hand._app(CHROME), "keys")] = (MISSES, hand.clock())
+    fronts = []
+    with own.using(hand, nullcontext):
+        own.pressed(["left"], [0x25], None, None, lambda: fronts.append(win.front))
+    assert fronts == [CHROME] and win.front == USER
+
+
+def test_a_toolkit_that_asks_for_the_pointer_itself_gets_the_real_one_for_a_drag(win, hand):
+    win.classes[CHROME] = "TkTopLevel"
+    hand.click(1050, 60)
+    with pytest.raises(NotOwn):
+        hand.mouse_down(1050, 60)
+    with pytest.raises(NotOwn):
+        hand.hovers(1050, 60)
+
+
+def test_her_window_counts_as_the_one_she_typed_in_last(win, hand):
+    hand.click(1050, 60)
+    win.front = DIALOG
+    hand.text("x")
+    assert hand.users_window() is None  # she typed where the user is: what changes there may well be hers
+
+
+def test_ctrl_stays_down_for_her_clicks_and_not_for_the_user(win, hand):
+    up = hand.hold("ctrl")
+    hand.click(1050, 60)
+    down = win.of(0x0201)[0]
+    assert down[2] & 8 and 0x11 in down[3]  # the message says it, and so does the app's own look at the keyboard
+    assert not win.state  # nothing of it is left between two inputs
+    hand.scroll(120, 1050, 60)
+    assert win.of(w.WM_MOUSEWHEEL)[0][2] & 8
+    with pytest.raises(NotOwn):
+        hand.click(2050, 60)  # a finger has no Ctrl
+    up()
+    hand.click(1050, 60)
+    assert not win.of(0x0201)[-1][2] & 8
+
+
+def test_double_esc_lets_go_of_what_she_holds(hand):
+    from alice.safety.killswitch import held_tracker
+
+    hand.hold("shift")
+    held_tracker.release_all()
+    assert hand.held_now() == []
+
+
+@pytest.mark.parametrize("step, own_mouse", [
+    ({"do": "click", "points": [[500, 500]], "hold": "ctrl"}, True), ({"do": "drag", "points": [[1, 1], [9, 9]], "hold": "shift"}, True),
+    ({"do": "move", "by": [0, 100]}, False), ({"do": "click", "here": True}, False), ({"do": "wait", "hold": "w"}, False),
+    ({"do": "move", "points": [[1, 1]], "hold": "right_button"}, False), ({"do": "click", "points": [[1, 1]], "button": "back"}, False),
+])
+def test_which_calls_are_for_the_real_mouse_as_a_whole(monkeypatch, step, own_mouse):
+    from alice.reflex.close_up import Region
+    from alice.tools import computer, hands
+
+    monkeypatch.setattr(computer, "unknown_keys", lambda names: [])  # asks pyautogui, which wants a screen
+    plan = hands.read_plan([step], Region(0, 0, 1000, 1000))
+    assert (hands.needs_the_real_mouse(plan) == "") is own_mouse
+
+
+def test_a_call_for_the_real_mouse_is_refused_in_background_mode(monkeypatch):
+    ctx = NS(state={own.STATE_KEY: object()}, config=NS(data={}))
+    monkeypatch.setattr(own.sys, "platform", "win32")
+    monkeypatch.setattr(policy, "current_mode", lambda c: "background")
+    with pytest.raises(policy.ModeRefusalError), own.real_only(ctx, "it has to be the real one"):
+        pass
+    monkeypatch.setattr(policy, "current_mode", lambda c: "drive")
+    assert own.hand_for(ctx) is not None
+    with own.real_only(ctx, "it has to be the real one"):
+        assert own.hand_for(ctx) is None
+    assert own.hand_for(ctx) is not None

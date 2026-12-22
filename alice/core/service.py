@@ -586,7 +586,7 @@ class Core:
     def _weekly(self) -> None:
         from alice.extras import weekly
 
-        weekly.maybe_send(self.store, None, self.router(), lambda t, b: self.notifier.send(
+        weekly.maybe_send(self.store, self.router(), lambda t, b: self.notifier.send(
             Notification(t, b, "info", "memory", kind="info", emotion="cheerful")))
 
     def _kasa_care(self) -> None:
@@ -619,7 +619,7 @@ class Core:
             return
         from alice import night
 
-        night.maybe_run(self.store, None)
+        night.maybe_run(self.store)
         night.maybe_tell(lambda t, b: self.notifier.send(Notification(t, b, "info", "night", kind="info")))
 
     def _step_error(self, name: str, e: Exception) -> None:

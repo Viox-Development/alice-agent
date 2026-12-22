@@ -285,7 +285,7 @@ class Fence:
         """Round the lowest functions that send an input, so it holds whichever tool sends it."""
         if sys.platform != "win32":
             return
-        from alice.tools import computer
+        from alice.tools import computer, pace
         from alice.tools.base import ToolError
 
         pg = computer._pyautogui()
@@ -311,6 +311,7 @@ class Fence:
             return go
         for name in ("click", "mouseDown", "scroll", "dragTo"):
             setattr(pg, name, pointed(getattr(pg, name), name))
+        pace.every_move = pointed(pace.every_move, "dragTo")
         for name in ("press_keys", "press_keys_game", "hold_keys"):
             setattr(computer, name, typed(getattr(computer, name), "keys"))
         for name in ("send_unicode", "type_text"):

@@ -234,6 +234,26 @@ def _point(at: Any) -> list[float]:
     return p
 
 
+FOLLOWS = 2  # times a thing that moves on is followed before the model is to look again
+
+
+def _follow(ctx: ToolContext, goal: str, went: tuple[int, int] | str, spot: tuple[int, int], pointed_at: tuple[int, int], known: bool,
+            screen: Any, edges: Edges) -> tuple[tuple[int, int], str, bool] | None:
+    """(where to click now, what is there, whether it is the thing named) for a thing that has moved since the picture; None: `spot` is right."""
+    by_name = known and max(abs(spot[0] - pointed_at[0]), abs(spot[1] - pointed_at[1])) > stale.PATCH  # found further off, where it is now
+    if isinstance(went, str):
+        if by_name:
+            return None
+        raise why.Failed(stale.told(went, 1, 1), why.CHANGED)
+    try:
+        x, y, here, named = settle_on(goal, *went, screen.holds, edges, ctx.state.get("shown_names") or ())
+    except Ask:
+        x, y, here, named = *went, "", False
+    if known and not named:  # the name is where it is going to click, and not where the picture would have it
+        return None
+    return None if max(abs(x - spot[0]), abs(y - spot[1])) <= SAME // 3 else ((x, y), here, named)
+
+
 CLOSE = "The close-up with this"  # alice/voice/one_model.py knows by it that there is one
 AGAIN = 6.0  # s: the same click after an unclear one
 SAME = 15  # px: the same place
@@ -269,11 +289,16 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     """`expect`: what the model says will be seen if it works. `place`: the picture `at`
     is a point of. Click the point, then press, type and press again: whichever of them were given, in this order."""
     from alice.agent import CLICK_DONE, CLICKED
-    from alice.modes import dry_run
+    from alice.modes import dry_run, own
     from alice.modes.policy import current_mode, guard
+    from alice.reflex.observers import user_windows
 
-    guard(ctx, "reflex", "run")
-    if title and current_mode(ctx) == "drive" and not dry_run.active(ctx):
+    guard(ctx, "hands", "hands")  # it sends through hands: Background mode allows that where ALICE has a mouse of her own
+    hand = own.hand_for(ctx)
+    theirs = next((w for w in user_windows() if norm(title) in norm(str(w.title))), None) if title and hand is not None else None
+    if hand is not None and theirs is not None and theirs.handle and hand.on_top(int(theirs.handle)):
+        hand.turn_to(int(theirs.handle))  # it is on the screen: no need to bring it before the user's window
+    elif title and current_mode(ctx) == "drive" and not dry_run.active(ctx):
         from alice.reflex.observers import foreground_title
         from alice.tools.desktop import focus_window
 
@@ -297,7 +322,7 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             # It gives the place to scroll at. A click there first stopped the video the user was watching
             up = bool(_UP.search(said)) or any(norm(str(k)).replace(" ", "") in ("up", "pageup") for k in keys or [])
             return tool._run(ctx, [Step("scroll", [(px, py)], amount=-SCROLL if up else SCROLL, said=1)], screen, monitor, expect=expect)
-        edges = (screen.left, screen.top, screen.left + screen.width, screen.top + screen.height)
+        edges, pointed_at = (screen.left, screen.top, screen.left + screen.width, screen.top + screen.height), (px, py)
         try:
             px, py, here, known = settle_on(goal, px, py, screen.holds, edges, ctx.state.get("shown_names") or ())
         except Ask as e:
@@ -308,13 +333,24 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
         # A thing that has the name is the right one wherever it has gone; a bare point is only right on the picture it is from
         if not planned and not known and place != "close_up" and (wrong := landed.landing(px, py)):
             raise why.Failed(stale.told(wrong, 1, 1), why.WRONG_WINDOW if wrong == stale.WINDOW else why.CHANGED)
+        by_eye = place != "close_up"
         do = "double_click" if _DOUBLE.search(said) else "right_click" if _RIGHT.search(said) else "click"
-        if not planned:
+        for turn in range(0 if planned else FOLLOWS + 1):
             if drives(ctx):  # what lights up under the pointer is not what the click did
                 tool._run(ctx, [Step("move", [spot], said=1)], screen, monitor, judge=False)
                 time.sleep(HOVER)
             # Both from now: a button that lit up under the pointer would count as something that moves by itself
             earlier, before = picture(monitor), picture(monitor)
+            # The last look before the press: the same button of another row has the same name and looks the same
+            went = landed.went(*pointed_at, before) if by_eye and before is not None else None
+            if went is None:
+                break
+            found = _follow(ctx, goal, went, spot, pointed_at, known, screen, edges)
+            if found is None:
+                break
+            if turn == FOLLOWS:
+                raise why.Failed(stale.told(stale.LOOKS, 1, 1), why.CHANGED)
+            spot, here, known = found
         res = tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False, looked=True)
         if planned or "not sent" in res.text or not res.text.startswith("done:"):
             return res  # a preview, or the user said no to this step
