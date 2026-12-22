@@ -13,6 +13,7 @@ import random
 import re
 import threading
 import time
+from collections import deque
 from typing import Any, Callable
 
 from alice.i18n import _, speech_language, speech_language_name
@@ -292,6 +293,7 @@ class VoiceAssistant:
         # social_ptt (social_mode = "ptt"): on Discord/in a game the mic never reaches ALICE, only push-to-talk.
         # Off by default: the voice print already filters every sentence, and "Alice naber" also went unanswered.
         self.social_ptt = social_ptt and bool(ptt_key)
+        self._not_called: deque[float] = deque(maxlen=8)  # when a sentence without her name was heard (`_room_talks`)
         self.keep_recent = False  # the core turns this on (so tests don't write to disk)
         self._social_noted = ""
         self._acks: list[str] = []  # recent short reactions ("Evet?", "Söyle."); no back-to-back repeats

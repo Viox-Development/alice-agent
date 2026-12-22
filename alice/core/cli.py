@@ -98,8 +98,8 @@ def core_cmd(argv: list[str]) -> int:
             "--once" not in argv else None
         if phone is not None and shared is not None and host is not None:
             host.publish()  # phone changed the shared state key: desktop address also changed
-        quick = _start_quick(cfg, shared) if cfg.data.get("quick", {}).get("enabled", True) and \
-            "--once" not in argv else None
+        # with [quick] off too: ALICE Live's shortcut and its hold-to-talk key are not the quick bar's (#1686)
+        quick = _start_quick(cfg, shared) if "--once" not in argv else None
         try:
             if "--once" in argv:
                 core.tick()

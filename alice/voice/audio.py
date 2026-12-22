@@ -68,40 +68,7 @@ class Audio:
         return cls(a.tobytes(), rate)
 
     @classmethod
-    _devices = threading.RLock()  # the list of sound devices is being read again, or a stream is being opened
-_open_streams = 0
-
-
-@contextmanager
-def in_use() -> Iterator[None]:
-    """A sound stream of ours is open: `refresh_devices` leaves it alone."""
-    global _open_streams
-    with _devices:
-        _open_streams += 1
-    try:
-        yield
-    finally:
-        with _devices:
-            _open_streams -= 1
-
-
-def refresh_devices() -> bool:
-    """PortAudio lists the sound devices once, when it starts, so a microphone plugged in later was not found until ALICE
-    was restarted. Start it again; not while something plays or listens, as that would cut it off (False)."""
-    with _devices:
-        if _open_streams:
-            return False
-        try:
-            import sounddevice as sd
-
-            sd._terminate()
-            sd._initialize()
-            return True
-        except Exception:  # noqa: BLE001 - no sound library, or it can't start: opening the device says why
-            return False
-
-
-def silence(cls, seconds: float, rate: int = 24000) -> "Audio":
+    def silence(cls, seconds: float, rate: int = 24000) -> "Audio":
         return cls(b"\x00\x00" * int(seconds * rate), rate)
 
     def frames(self, samples: int = 480) -> list[bytes]:
@@ -176,6 +143,39 @@ def rms(pcm: bytes) -> float:
 
 
 # ----------------------------------------------------------------------- playback
+_devices = threading.RLock()  # the list of sound devices is being read again, or a stream is being opened
+_open_streams = 0
+
+
+@contextmanager
+def in_use() -> Iterator[None]:
+    """A sound stream of ours is open: `refresh_devices` leaves it alone."""
+    global _open_streams
+    with _devices:
+        _open_streams += 1
+    try:
+        yield
+    finally:
+        with _devices:
+            _open_streams -= 1
+
+
+def refresh_devices() -> bool:
+    """PortAudio lists the sound devices once, when it starts, so a microphone plugged in later was not found until ALICE
+    was restarted. Start it again; not while something plays or listens, as that would cut it off (False)."""
+    with _devices:
+        if _open_streams:
+            return False
+        try:
+            import sounddevice as sd
+
+            sd._terminate()
+            sd._initialize()
+            return True
+        except Exception:  # noqa: BLE001 - no sound library, or it can't start: opening the device says why
+            return False
+
+
 def silence(out: Any, on_cut: Callable[[], None] | None = None, until: float = 0.0) -> float:
     """Make a sounddevice stream silent now: what it was given and has not played yet, up to a few tenths of a second, is
     dropped. `until`: when it would have run out (time.monotonic). Returns how many seconds of sound that was."""
