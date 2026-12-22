@@ -89,7 +89,8 @@ class CommandSession(RealtimeSession):
         rows = []
         for m in list(getattr(self.agent, "messages", None) or [])[1:]:
             text = m.get("_display") or m.get("content")
-            if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not m.get("_nudge"):
+            if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not (
+                    m.get("_nudge") or m.get("_error")):
                 rows.append(f"{'User' if m['role'] == 'user' else 'ALICE'}: {' '.join(text.split())[:200]}")
         return "\n".join(rows[-limit:])
 

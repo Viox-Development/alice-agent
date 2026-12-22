@@ -305,8 +305,13 @@ class Screen:
         from alice.safety.killswitch import abortable_sleep
 
         kind = a.get("action")
-        from alice.modes import drive
+        from alice.modes import drive, step_confirm
 
+        if kind != "wait":
+            skipped = step_confirm.gate(self.ctx, "computer_task", str(kind), target=self._named(a, shot),
+                                        text=str(a.get("text") or ""), keys=str(a.get("keys") or ""))
+            if skipped is not None:
+                raise step_confirm.StepSkipped(skipped)
         if kind not in ("open", "wait"):
             from alice.hud import views
 
@@ -351,6 +356,17 @@ class Screen:
         if abortable_sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)), time.sleep, time.monotonic):
             return "aborted"
         return "waited"
+
+    @staticmethod
+    def _named(a: dict[str, Any], shot: Shot) -> str:
+        """What the action is for, in the question to the user: the element's name, else the place."""
+        if a.get("target"):
+            return str(a["target"])
+        if a.get("id") is not None:
+            for e in shot.elements:
+                if str(e.get("id")) == str(a["id"]):
+                    return str(e.get("name") or e.get("role") or f"element {a['id']}")
+        return f"point {a['point']}" if a.get("point") else ""
 
     def _send(self, kind: str, a: dict[str, Any], shot: Shot, spot: tuple[int, int], interval: float) -> str:
         from alice.safety.killswitch import mouse_button_held
@@ -561,6 +577,7 @@ class ComputerAgent:
 
     def _run(self, goal: str, max_steps: int, max_seconds: float, hint: str = "") -> TaskResult:
         from alice.modes.drive import DriveNotAllowed, JobEnded, UserResumed, UserTakeover
+        from alice.modes.step_confirm import StepSkipped
         from alice.safety.killswitch import abortable_sleep, global_kill_switch
 
         steps: list[str] = []
@@ -680,7 +697,7 @@ class ComputerAgent:
                         self._clocks.mark_first_action()
                     t_act = time.monotonic()
                     results.append(self.screen.act(b, shot))
-                except (JobEnded, UserTakeover, DriveNotAllowed) as e:  # not a failed step: there is no other way
+                except (JobEnded, UserTakeover, DriveNotAllowed, StepSkipped) as e:  # not a failed step: there is no other way
                     over = str(e)
                     break
                 except UserResumed as e:  # nothing was sent: the same step on the next screen is not a repetition
