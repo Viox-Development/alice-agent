@@ -5,7 +5,7 @@ style.py holds the look of the HUD's own surfaces (the Island, the focus ring, t
 - `Bubble`: what ALICE says, written beside her pointer as she says it. It stays as long as it takes to read, a long answer
   goes on page after page instead of growing over the screen, and it changes sides before it would leave the screen;
 - the marks of the `draw` tool: a line, a highlighter, a freehand pen, a note and a number. Together with style.py's circle,
-  box and arrow they are drawn on, the way a hand would, and every stroke has a light edge, so it is seen on any window.
+  box and arrow they are drawn on, the way a hand would, all in the one colour of her pointer unless the user asks.
 
 Nothing here opens a window or knows about the operating system: window.py puts the pictures on the screen.
 """
@@ -24,9 +24,11 @@ from alice.hud.model import Item, points_of, read_seconds
 Screen = tuple[float, float, float, float]  # left, top, width, height
 
 DRAW_ON = 0.34  # s: a stroke is drawn from its start to its end
-STROKE = 4.0  # px at k=1
-EDGE = 1.6  # px at k=1: the light edge round a stroke
-PEN_PAD = 18  # px at k=1 round a stroke: its width, its edge and its shadow
+STROKE = 3.2  # px at k=1
+HEAD = 19.0  # px at k=1: how long an arrow's head is
+GAP = 6.0  # px at k=1 between a thing and the line round it
+EDGE = 1.4  # px at k=1: the light edge round a number, which often stands on a line
+PEN_PAD = 18  # px at k=1 round a stroke: its width and its light
 
 
 def screen_of(x: float, y: float, screens: list[Screen]) -> Screen:
@@ -72,45 +74,90 @@ def part(pts: list[tuple[float, float]], share: float) -> list[tuple[float, floa
     return out
 
 
-def ellipse(x: float, y: float, w: float, h: float, n: int = 72) -> list[tuple[float, float]]:
-    """Round a box, from the upper left on, as a hand begins; the end meets the start."""
-    return [(x + w / 2 + w / 2 * math.cos(a), y + h / 2 + h / 2 * math.sin(a))
-            for a in (math.radians(-130 + 360 * i / n) for i in range(n + 1))]
+def loop(x: float, y: float, w: float, h: float, gap: float, n: int = 96) -> list[tuple[float, float]]:
+    """Round a thing, from the upper left on, as a hand begins; the end meets the start. It is as round as it can be with
+    the thing still inside: a circle round an icon, a flat oval that keeps close to a wide button, so that it never runs
+    across what stands beside it."""
+    a, b = w / 2, h / 2
+    u, v = max(0.0, 1 - gap / a), max(0.0, 1 - gap / b)  # where the thing's corner is
+    lo, hi = 2.0, 9.0
+    if u ** lo + v ** lo > 0.94:
+        for _i in range(20):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if u ** mid + v ** mid > 0.94 else (lo, mid)
+    else:
+        hi = lo
+    out = []
+    for i in range(n + 1):
+        t = math.radians(-130 + 360 * i / n)
+        c, d = math.cos(t), math.sin(t)
+        r = (abs(c) ** hi + abs(d) ** hi) ** (-1 / hi)
+        out.append((x + a + a * r * c, y + b + b * r * d))
+    return out
+
+
+def _dense(pts: list[tuple[float, float]], step: float) -> list[tuple[float, float]]:
+    out = [pts[0]]
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        n = max(1, math.ceil(math.dist((ax, ay), (bx, by)) / step))
+        out += [(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) for i in range(1, n + 1)]
+    return out
+
+
+def _body(img: Image.Image, pts: list[tuple[float, float]], widths: list[float]) -> None:
+    """A line whose width changes along the way, with round ends. Pixels of `img`."""
+    d = ImageDraw.Draw(img)
+    for (ax, ay), (bx, by), wa, wb in zip(pts, pts[1:], widths, widths[1:]):
+        length = math.dist((ax, ay), (bx, by))
+        if length:
+            nx, ny = (by - ay) / length / 2, (ax - bx) / length / 2
+            d.polygon([(ax + nx * wa, ay + ny * wa), (bx + nx * wb, by + ny * wb), (bx - nx * wb, by - ny * wb),
+                       (ax - nx * wa, ay - ny * wa)], fill=255)
+    for (x, y), w in zip(pts, widths):
+        d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=255)
 
 
 def stroke(size: tuple[int, int], pts: list[tuple[float, float]], rgb: tuple[int, int, int], k: float,
-           width: float = STROKE, head: bool = False) -> Image.Image:
-    """A line with round ends, a light edge and a soft shadow; `head`: an arrow's head at its end."""
+           kind: str = "line") -> Image.Image:
+    """One stroke with a soft light of its own colour round it, like the focus ring's: that, and not an outline, sets it off
+    from what is under it. kind: "line" is even, "pen" is thinner where it begins and ends, "arrow" grows from its tail
+    into its head."""
     W, H = size
     s = 2 if W * H > 700_000 else style.SS  # a ring round half the screen needs no finer edge than its size allows
-    body, edge = Image.new("L", (W * s, H * s), 0), Image.new("L", (W * s, H * s), 0)
+    body = Image.new("L", (W * s, H * s), 0)
     tip: list[tuple[float, float]] = []
-    if head and len(pts) > 1:
+    if kind == "arrow" and len(pts) > 1:
         bx, by = pts[-1]
-        back = next((p for p in reversed(pts) if math.dist(p, pts[-1]) > 9 * k), pts[0])
-        ang, reach = math.atan2(by - back[1], bx - back[0]), 17 * k
-        tip = [(bx, by), (bx - reach * math.cos(ang - 0.46), by - reach * math.sin(ang - 0.46)),
-               (bx - 0.62 * reach * math.cos(ang), by - 0.62 * reach * math.sin(ang)),
-               (bx - reach * math.cos(ang + 0.46), by - reach * math.sin(ang + 0.46))]
-        pts = [*[p for p in pts if math.dist(p, pts[-1]) > 0.6 * reach], tip[2]]
-    for img, w in ((edge, width + 2 * EDGE), (body, width)):
-        d, r = ImageDraw.Draw(img), w * k * s / 2
-        path = [(x * s, y * s) for x, y in pts]
-        d.line(path, fill=255, width=max(1, round(2 * r)), joint="curve")
-        for x, y in (path[0], path[-1]):
-            d.ellipse([x - r, y - r, x + r, y + r], fill=255)
-        if tip:
-            corners = [(x * s, y * s) for x, y in tip]
-            d.polygon(corners, fill=255)
-            d.line([*corners, corners[0], corners[1]], fill=255, width=max(1, round((w - width + 1.5) * k * s)), joint="curve")
-    edge, body = edge.resize(size, Image.LANCZOS), body.resize(size, Image.LANCZOS)
+        back = next((p for p in reversed(pts) if math.dist(p, pts[-1]) > HEAD * 0.8 * k), pts[0])
+        ang, reach = math.atan2(by - back[1], bx - back[0]), min(HEAD * k, 0.6 * math.dist(pts[0], pts[-1]))
+        wing = lambda by_: (bx - reach * math.cos(ang + by_), by - reach * math.sin(ang + by_))  # noqa: E731
+        neck = (bx - 0.74 * reach * math.cos(ang), by - 0.74 * reach * math.sin(ang))
+        tip = [(bx, by), wing(-0.5), neck, wing(0.5)]
+        pts = [*[p for p in pts if math.dist(p, pts[-1]) > reach], neck]
+    line = _dense([(x * s, y * s) for x, y in pts], 4 * s)
+    n = max(1, len(line) - 1)
+    full = STROKE * k * s
+    if kind == "arrow":
+        widths = [full * (0.45 + 0.65 * (i / n) ** 0.8) for i in range(n + 1)]
+    elif kind == "pen":
+        ramp = max(1.0, min(n / 2, 26 * k * s / (4 * s)))
+        widths = [full * (0.45 + 0.65 * min(1.0, i / ramp, (n - i) / ramp) ** 0.6) for i in range(n + 1)]
+    else:
+        widths = [full] * (n + 1)
+    _body(body, line, widths)
+    if tip:
+        corners = [(x * s, y * s) for x, y in tip]
+        d, soft = ImageDraw.Draw(body), 2.2 * k * s  # the corners are round
+        d.polygon(corners, fill=255)
+        _body(body, [*corners, corners[0]], [soft] * 5)
+    body = body.resize(size, Image.LANCZOS)
+    small = body.resize((max(1, W // 2), max(1, H // 2)), Image.BOX)
+    glow = small.filter(ImageFilter.GaussianBlur(2.6 * k)).resize(size, Image.BILINEAR)
+    rim = body.filter(ImageFilter.GaussianBlur(0.9 * k))
     out = Image.new("RGBA", size, (0, 0, 0, 0))
-    small = edge.resize((max(1, W // 2), max(1, H // 2)))
-    dark = small.filter(ImageFilter.GaussianBlur(2.2 * k)).resize(size, Image.BILINEAR).point(lambda v: v * 80 // 255)
-    under = Image.new("RGBA", size, (0, 0, 0, 0))
-    under.paste(Image.merge("RGBA", (*[Image.new("L", size, 0)] * 3, dark)), (0, round(1.5 * k)))
-    out.alpha_composite(under)
-    for mask, colour in ((edge.point(lambda v: v * 235 // 255), (255, 255, 255)), (body, rgb)):
+    # the light; a breath of white that is only seen where the ground has the stroke's own colour; the stroke
+    for mask, colour in ((glow.point(lambda v: min(84, v)), rgb), (rim.point(lambda v: v * 90 // 255), (255, 255, 255)),
+                         (body.point(lambda v: v * 245 // 255), rgb)):
         layer = Image.new("RGBA", size, (*colour, 0))
         layer.putalpha(mask)
         out.alpha_composite(layer)
@@ -118,7 +165,11 @@ def stroke(size: tuple[int, int], pts: list[tuple[float, float]], rgb: tuple[int
 
 
 # ------------------------------------------------------------------ the marks
-def path_of(it: Item) -> list[tuple[float, float]]:
+def _gap(v: Any) -> float | None:
+    return min(200.0, max(0.0, float(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def path_of(it: Item, k: float = 1.0) -> list[tuple[float, float]]:
     """The line a mark is drawn along, on the screen; empty for what is no line."""
     d = it.data
     if it.kind == "pen":
@@ -126,14 +177,17 @@ def path_of(it: Item) -> list[tuple[float, float]]:
     if it.kind == "line":
         return [(float(d["x1"]), float(d["y1"])), (float(d["x2"]), float(d["y2"]))]
     if it.kind == "guide_arrow":
-        return style.arrow_curve(float(d["x1"]), float(d["y1"]), float(d["x2"]), float(d["y2"]))
+        bend = d.get("bend", 0.18)
+        return style.arrow_curve(float(d["x1"]), float(d["y1"]), float(d["x2"]), float(d["y2"]),
+                                 max(-0.6, min(0.6, float(bend))) if isinstance(bend, (int, float)) else 0.18)
     if it.kind == "circle":
-        return ellipse(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]))
+        return loop(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]),
+                    gap if (gap := _gap(d.get("gap"))) is not None else GAP * k)
     return []
 
 
 NOTE_W, NOTE_LINES = 300, 9  # px at k=1; more lines than this are not a note
-BADGE = 28  # px at k=1
+BADGE = 25  # px at k=1
 
 
 @lru_cache(maxsize=32)
@@ -204,19 +258,29 @@ def _box(img: Image.Image, x: float, y: float, a: float, rgb: tuple[int, int, in
 
 
 def _badge(it: Item, k: float) -> Image.Image:
-    size = round((BADGE + 2 * PEN_PAD) * k)
-    img, c = Image.new("RGBA", (size, size), (0, 0, 0, 0)), size / 2
-    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    r = BADGE * k / 2
-    ImageDraw.Draw(shadow).ellipse([c - r, c - r + 2 * k, c + r, c + r + 2 * k], fill=(0, 0, 0, 90))
-    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(3 * k)))
-    rgb = style.tint_rgb(it.data.get("tint"))
-    _dot(img, c, c, r, (255, 255, 255))
-    _dot(img, c, c, r - EDGE * k, rgb)
+    size, z = round((BADGE + 2 * PEN_PAD) * k), 4
+    img, c, r = Image.new("RGBA", (size, size), (0, 0, 0, 0)), size * z / 2, BADGE * k * z / 2
+    rgb = ink_of(it)
+
+    def disc(radius: float, dy: float = 0.0) -> Image.Image:
+        m = Image.new("L", (size * z, size * z), 0)
+        ImageDraw.Draw(m).ellipse([c - radius, c - radius + dy, c + radius, c + radius + dy], fill=255)
+        return m.resize((size, size), Image.LANCZOS)
+
+    for mask, colour in ((disc(r, 1.5 * k * z).filter(ImageFilter.GaussianBlur(2.5 * k)).point(lambda v: v * 60 // 255), (0, 0, 0)),
+                         (disc(r), (255, 255, 255)), (disc(r - EDGE * k * z), rgb)):
+        layer = Image.new("RGBA", img.size, (*colour, 0))
+        layer.putalpha(mask)
+        img.alpha_composite(layer)
     s = str(it.data["text"]).strip()[:3]
-    f = style.font(round((15 if len(s) < 3 else 12) * k), 700, False)
-    ImageDraw.Draw(img).text((c, c), s, font=f, fill=(*on_tint(rgb), 255), anchor="mm")
+    f = style.font(round((14 if len(s) < 3 else 11) * k), 700, False)
+    ImageDraw.Draw(img).text((size / 2, size / 2), s, font=f, fill=(*on_tint(rgb), 255), anchor="mm")
     return img
+
+
+def ink_of(it: Item) -> tuple[int, int, int]:
+    """A mark's colour: its tint, or white where the tint would not be seen on what is under it."""
+    return (255, 255, 255) if it.data.get("ink") == "white" else style.tint_rgb(it.data.get("tint"))
 
 
 def on_tint(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -252,7 +316,7 @@ def place(key: str, it: Item, k: float, screens: list[Screen]) -> style.Sprite:
     if it.kind == "highlight":
         return style.Sprite(key, it, round(float(d["x"])) - pad, round(float(d["y"])) - pad,
                             round(float(d["w"])) + 2 * pad, round(float(d["h"])) + 2 * pad)
-    pts = path_of(it)
+    pts = path_of(it, k)
     x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
     x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
     return style.Sprite(key, it, math.floor(x0) - pad, math.floor(y0) - pad, math.ceil(x1 - x0) + 2 * pad + 1,
@@ -269,8 +333,7 @@ def draws_on(sp: style.Sprite) -> bool:
 
 def draw(sp: style.Sprite, k: float, share: float = 1.0) -> Image.Image:
     """The mark, or the first `share` of it."""
-    it = sp.item
-    rgb = style.tint_rgb(it.data.get("tint"))
+    it, rgb = sp.item, ink_of(sp.item)
     if it.kind == "note":
         return _note(it, k)
     if it.kind == "badge":
@@ -280,10 +343,11 @@ def draw(sp: style.Sprite, k: float, share: float = 1.0) -> Image.Image:
         pad, grow = PEN_PAD * k, 3 * k
         box = (pad - grow, pad - grow, sp.w - pad + grow, sp.h - pad + grow)
         right = box[0] + (box[2] - box[0]) * max(0.02, share)
-        style._shape(img, (box[0], box[1], right, box[3]), min(7 * k, sp.h / 4), (*rgb, 88), (*rgb, 150), 1.2 * k)
+        style._shape(img, (box[0], box[1], right, box[3]), min(6 * k, sp.h / 4), (*rgb, 64), (*rgb, 0), 0)
         return img
-    pts = part([(x - sp.x, y - sp.y) for x, y in path_of(it)], share)
-    return stroke((sp.w, sp.h), pts, rgb, k, head=it.kind == "guide_arrow" and share > 0.35)
+    pts = part([(x - sp.x, y - sp.y) for x, y in path_of(it, k)], share)
+    kind = "pen" if it.kind == "pen" else "arrow" if it.kind == "guide_arrow" and share > 0.35 else "line"
+    return stroke((sp.w, sp.h), pts, rgb, k, kind)
 
 
 # ------------------------------------------------------------------ what ALICE says, beside her pointer

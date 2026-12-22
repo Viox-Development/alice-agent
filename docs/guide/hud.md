@@ -40,6 +40,8 @@ games or read their memory: it only draws its own window, like the Discord or OB
   scrolled or the window dragged; when that thing is covered, closed or replaced the mark goes away. On Windows the
   controls are found through UI Automation; where there is none (a picture, a game, macOS, Linux) a mark is taken off
   when what is under it changes. "Sil", "çizimleri temizle", "dur", the Stop button and double Esc take everything off.
+  They have the colour of her pointer, or the one chosen for drawings in Settings, and are white where that colour would
+  not be seen.
 - **Voice**: "I'm listening", "I'm thinking", "I'm speaking" or "I'm working" while a [voice](voice.md) session runs,
   and a written card for a spoken answer that holds a list or several numbers.
 - **Now playing**: the song and artist for a few seconds when the track changes.

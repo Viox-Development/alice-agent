@@ -18,7 +18,7 @@ from alice.tools.computer import as_number
 SHAPES = ("circle", "box", "arrow", "line", "highlight", "pen", "note", "number", "point")
 MOST = 8  # marks in one call: more than this nobody can take in
 KEEP, KEEP_MAX = 12.0, 60.0  # s
-TAIL = 150  # px at k=1: how long an arrow is when only its target is given
+TAIL = 104  # px at k=1: how far away an arrow begins when only its target is given
 _ids = itertools.count(1)
 
 
@@ -43,7 +43,7 @@ class Draw(Tool):
             "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "[[y, x], ...]"},
             "text": {"type": "string", "description": "A short label in the user's language; the lines of a note; the number."},
             "color": {"type": "string", "enum": ["aqua", "blue", "green", "yellow", "orange", "pink", "violet", "red"],
-                      "description": "Only when the user asks for one, or to tell marks apart."},
+                      "description": "Only when the user asks for one: your marks have your pointer's colour."},
         }, "required": ["shape"]}},
         "seconds": {"type": "number", "description": "How long they stay, up to 60. Default 12."},
         "clear": {"type": "boolean", "description": "Take your earlier marks off first."},
@@ -81,11 +81,15 @@ class Draw(Tool):
             m.about.group = group
         follower.place([m.about for m in drawn])
         look = {**ondemand.guide_label(ctx.config), "label_near": True, "top": False}  # its label stands at the mark only
-        tint = ondemand.guide_tint(ctx.config)
+        tint = _tint(ctx)
         said = []
+        if drawn:
+            see.look([m.about.rect for m in drawn])
         for m in drawn:
             m.settle()
             fields = {**look, "tint": m.tint or tint, "text": m.text, **m.fields}
+            if not m.tint and m.shape not in ("point", "note") and see.hides(m.about.rect, tint):
+                fields["ink"] = "white"
             client.show(m.kind, ttl=m.life, id=m.about.key, severity="info", **fields)
             on = f' on "{m.about.name}"' if m.about.name else ""
             said.append(m.shape + on)
@@ -108,9 +112,11 @@ class _Drawn:
         """The control's own box is known now: the mark goes on it."""
         l, t, r, b = self.about.rect
         if self.kind in ("circle", "box", "highlight"):
-            # a circle goes round the thing's corners, not through them
-            gx, gy = ((r - l) * 0.12 + self.grow, (b - t) * 0.2 + self.grow) if self.kind == "circle" else (self.grow, self.grow)
-            self.fields.update(x=round(l - gx), y=round(t - gy), w=round(r - l + 2 * gx), h=round(b - t + 2 * gy))
+            g = self.grow  # a circle keeps close to the thing: what stands beside it stays free
+            if g and max(r - l, b - t) < 1.6 * min(r - l, b - t):  # room to be round, where the thing is about square
+                g += min(16.0, max(0.0, 0.1 * (min(r - l, b - t) - 40)))
+                self.fields["gap"] = round(g, 1)
+            self.fields.update(x=round(l - g), y=round(t - g), w=round(r - l + 2 * g), h=round(b - t + 2 * g))
         elif self.shape == "point":
             # its tip on the thing, below the middle: the words on it can still be read
             fx, fy = (0.6, 0.72) if r - l > 8 else (0.5, 0.5)
@@ -126,7 +132,11 @@ class _Drawn:
         """An arrow ends at the edge of its target, on the side it comes from."""
         l, t, r, b = self.about.rect
         cx, cy = (l + r) / 2, (t + b) / 2
-        fx, fy = self.fields.pop("from")
+        start = self.fields.pop("from")
+        if not isinstance(start, tuple):  # none was given
+            self.fields.update(start.way_to(self.about.rect))
+            return
+        fx, fy = start
         dx, dy = fx - cx, fy - cy
         half_w, half_h = (r - l) / 2 + 6, (b - t) / 2 + 6
         scale = min(half_w / abs(dx) if dx else math.inf, half_h / abs(dy) if dy else math.inf, 1.0)
@@ -150,6 +160,7 @@ class Picture:
                 raise ToolError(f"the screen can't be measured here: {e}") from None
         self.left, self.top, self.width, self.height = area["left"], area["top"], area["width"], area["height"]
         self.k = max(1.0, min(2.0, self.height / 1080))
+        self._seen: tuple[Any, float, float] | None = None  # (picture, left, top) of the places drawn on
 
     def point(self, p: Any) -> tuple[float, float]:
         if not isinstance(p, (list, tuple)) or len(p) != 2:
@@ -169,13 +180,14 @@ class Picture:
         import time
 
         from alice.hud.follow import Mark
+        from alice.hud.ink import GAP
         from alice.hud.model import MAX_POINTS, read_seconds
 
         shape = str(m.get("shape") or "").strip().lower()
         if shape not in SHAPES:
             raise ToolError(f"unknown shape {shape!r}: one of {', '.join(SHAPES)}")
         text = str(m.get("text") or "").strip()
-        tint = str(m.get("color") or ("yellow" if shape == "highlight" else ""))
+        tint = str(m.get("color") or "")
         box = self.box(m["box"]) if m.get("box") else None
         raw = m.get("points") or []
         pts = [self.point(p) for p in (raw if isinstance(raw[0], (list, tuple)) else [raw])[:MAX_POINTS]] if raw else []
@@ -185,12 +197,12 @@ class Picture:
         if shape in ("circle", "box", "highlight"):
             if box is None:
                 raise ToolError(f"{shape} needs box")
-            about, grow = box, 4 * self.k if shape == "circle" else 0.0
+            about, grow = box, GAP * self.k if shape == "circle" else 0.0
         elif shape == "arrow":
             kind = "guide_arrow"
             if box is not None:
                 about = box
-                fields["from"] = pts[0] if pts else self._from(box)
+                fields["from"] = pts[0] if pts else self
             elif len(pts) >= 2:
                 about, snap = _around(pts[-1:], 12), False
                 (x1, y1), (x2, y2) = pts[0], pts[-1]
@@ -232,13 +244,118 @@ class Picture:
             text = " ".join(text.split())[:90]
         return _Drawn(shape, kind, text, tint, Mark(key, about, time.monotonic() + life, snap=snap), life, fields, grow)
 
-    def _from(self, box: tuple[float, float, float, float]) -> tuple[float, float]:
-        """Where an arrow to this thing comes from: the side with room, towards the middle of the screen."""
-        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-        mx, my = self.left + self.width / 2, self.top + self.height / 2
-        dx, dy = (mx - cx) or 1.0, (my - cy) or 1.0
-        reach = TAIL * self.k
-        return cx + math.copysign((box[2] - box[0]) / 2 + 0.75 * reach, dx), cy + math.copysign((box[3] - box[1]) / 2 + reach, dy)
+    def way_to(self, box: tuple[float, float, float, float]) -> dict[str, Any]:
+        """An arrow to this thing that ends at the middle of one of its sides, coming straight at it. Of the ways that fit on
+        the screen it takes the one over the emptiest place, so it doesn't run across the text or the button next door."""
+        l, t, r, b = box
+        cx, cy, far, side, gap = (l + r) / 2, (t + b) / 2, TAIL * self.k, 0.5 * TAIL * self.k, 5 * self.k
+        ways = []
+        for sx in (-1, 1):  # from the left, from the right
+            for sy in (1, -1):
+                ways.append(((l - gap if sx < 0 else r + gap) + sx * far, cy + sy * side, l - gap if sx < 0 else r + gap, cy))
+        for sy in (1, -1):  # from below, from above
+            for sx in (-1, 1):
+                ways.append((cx + sx * side, (b + gap if sy > 0 else t - gap) + sy * far, cx, b + gap if sy > 0 else t - gap))
+        edge = 10 * self.k
+        fits = [w for w in ways if self.left + edge <= w[0] <= self.left + self.width - edge
+                and self.top + edge <= w[1] <= self.top + self.height - edge] or ways
+        busy = self._busy((min(w[0] for w in ways), min(w[1] for w in ways), max(w[0] for w in ways), max(w[1] for w in ways)))
+        mid = self.left + self.width / 2, self.top + self.height / 2
+
+        def cost(w: tuple[float, float, float, float]) -> tuple[float, float]:
+            return round(busy(_curve(*w)), 1), math.dist(w[:2], mid)
+
+        x1, y1, x2, y2 = min(fits, key=cost)
+        return {"x1": round(x1), "y1": round(y1), "x2": round(x2), "y2": round(y2), "bend": round(_bend(x1, y1, x2, y2), 3)}
+
+    # -------------------------------------------------------------- what is there already
+    def look(self, rects: list[tuple[float, float, float, float]]) -> None:
+        """One picture of the places that are drawn on, with room for an arrow beside each."""
+        by = 1.2 * TAIL * self.k
+        area = (min(r[0] for r in rects) - by, min(r[1] for r in rects) - by, max(r[2] for r in rects) + by, max(r[3] for r in rects) + by)
+        if (area[2] - area[0]) * (area[3] - area[1]) <= 3e6:  # far apart on a large screen: each on its own
+            self._seen = self._grab(area)
+
+    def _grab(self, area: tuple[float, float, float, float]) -> tuple[Any, float, float] | None:
+        from PIL import Image
+
+        from alice.tools.imaging import screen_capture
+
+        x0, y0 = max(self.left, math.floor(area[0])), max(self.top, math.floor(area[1]))
+        w = min(self.left + self.width, math.ceil(area[2])) - x0
+        h = min(self.top + self.height, math.ceil(area[3])) - y0
+        if w < 4 or h < 4:
+            return None
+        try:
+            with screen_capture() as sct:
+                raw = sct.grab({"left": x0, "top": y0, "width": w, "height": h})
+            return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), x0, y0
+        except Exception:  # noqa: BLE001 - no picture: the marks are drawn as if on an empty place
+            return None
+
+    def _part(self, area: tuple[float, float, float, float]) -> tuple[Any, float, float] | None:
+        got = self._seen
+        if got is None:
+            return self._grab(area)
+        img, x0, y0 = got
+        l, t = max(0, math.floor(area[0] - x0)), max(0, math.floor(area[1] - y0))
+        r, b = min(img.width, math.ceil(area[2] - x0)), min(img.height, math.ceil(area[3] - y0))
+        return (img.crop((l, t, r, b)), x0 + l, y0 + t) if r - l >= 4 and b - t >= 4 else None
+
+    def hides(self, rect: tuple[float, float, float, float], tint: str) -> bool:
+        """Has the place nearly the colour of the mark?"""
+        from PIL import Image
+
+        from alice.hud.style import tint_rgb
+
+        by = 8 * self.k
+        got = self._part((rect[0] - by, rect[1] - by, rect[2] + by, rect[3] + by))
+        if got is None:
+            return False
+        small = got[0].resize((8, 8), Image.BOX)
+        ring = [small.getpixel((x, y)) for x in range(8) for y in range(8) if x in (0, 7) or y in (0, 7)]
+        near = sum(math.dist(p, tint_rgb(tint)) < 105 for p in ring)
+        return near > len(ring) / 2
+
+    def _busy(self, area: tuple[float, float, float, float]) -> Any:
+        """How much there is to see along a line, 0 = an empty place."""
+        from PIL import Image, ImageFilter
+
+        got = self._part((area[0] - 8, area[1] - 8, area[2] + 8, area[3] + 8))
+        if got is None:
+            return lambda pts: 0.0
+        img, x0, y0 = got
+        cell = max(1, round(8 * self.k))
+        seen = img.convert("L").filter(ImageFilter.FIND_EDGES).point(lambda v: 255 if v > 40 else 0)
+        seen = seen.resize((max(1, seen.width // cell), max(1, seen.height // cell)), Image.BOX)
+
+        def along(pts: list[tuple[float, float]]) -> float:
+            at = [(int((x - x0) / cell), int((y - y0) / cell)) for x, y in pts[:-3]]  # the end is at the thing itself
+            found = [seen.getpixel(p) for p in at if 0 <= p[0] < seen.width and 0 <= p[1] < seen.height]
+            return sum(found) / 255 / max(1, len(found))
+
+        return along
+
+
+def _bend(x1: float, y1: float, x2: float, y2: float) -> float:
+    """style.arrow_curve's bend for an arrow that arrives straight at the side it ends on."""
+    dx, dy = x2 - x1, y2 - y1
+    return dy / 2 / dx if abs(dx) >= abs(dy) else -dx / 2 / dy
+
+
+def _curve(x1: float, y1: float, x2: float, y2: float) -> list[tuple[float, float]]:
+    from alice.hud.style import arrow_curve
+
+    return arrow_curve(x1, y1, x2, y2, _bend(x1, y1, x2, y2))
+
+
+def _tint(ctx: ToolContext) -> str:
+    """Her pointer's colour, so that all of it is from one hand; or the one chosen for drawings in Settings."""
+    from alice.hud import ondemand
+    from alice.hud.companion import tint_of
+
+    chosen = ondemand.guide_tint(ctx.config)
+    return chosen if chosen != "aqua" else tint_of(ctx)
 
 
 def _around(pts: list[tuple[float, float]], by: float) -> tuple[float, float, float, float]:
