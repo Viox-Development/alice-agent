@@ -1,36 +1,20 @@
 name: UI shots
 
-# Screenshots of the Settings window and the phone's More screen, light and dark, for checking a design change by eye.
-# The phone-cloud-* pictures are the app with no PC (#1214 step 2): a cloud chat, a message waiting in the phone's outbox
-# ("sırada · gönderilecek") while the cloud can't be reached, and the same message sent once it is back.
-# Not a required check: it uploads the pictures as an artifact, and goes red when a page error kept pictures from
-# being taken (scripts/ui_shots.mjs exits with 1, #1173).
+# Trial branch only (trial/own-look): pictures of the look study beside today's screens. Never merged.
 on:
-  pull_request:
-    paths:
-      - "alice/app/static/**"
-      - "scripts/ui_shots*"
-      - "scripts/ui_layers.mjs"
-      - "scripts/bundle_phone_ui.py"
-      - "alice/locales/**"
-      - ".github/workflows/ui-shots.yml"
   workflow_dispatch:
     inputs:
       only:
-        description: 'Only one group of pictures: "layers", "live" or "cloud" (empty: all)'
+        description: "unused here"
         default: ""
-
-concurrency:
-  group: ui-shots-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  shots:
+  look:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -39,30 +23,12 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
-      # The phone pictures come from the UI the Android app carries (#1214), built the way the APK build builds it.
-      - name: Bundle the phone UI
-        run: python scripts/bundle_phone_ui.py "$RUNNER_TEMP/phone-ui"
-      - name: Start the app with a fake model
-        run: |
-          SHOTS_BUNDLE="$RUNNER_TEMP/phone-ui" python scripts/ui_shots_server.py > url.txt 2> server.log &
-          for i in $(seq 1 60); do [ "$(wc -l < url.txt)" -ge 3 ] && break; sleep 1; done
-          cat url.txt
-      - name: Take the screenshots
-        env:
-          SHOTS_ONLY: ${{ inputs.only }}
-        run: |
-          mkdir -p /tmp/shots-tool && cd /tmp/shots-tool && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
-          cp "$GITHUB_WORKSPACE/scripts/ui_shots.mjs" "$GITHUB_WORKSPACE/scripts/ui_layers.mjs" /tmp/shots-tool/
-          node /tmp/shots-tool/ui_shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/ui-shots" "$(sed -n 2p "$GITHUB_WORKSPACE/url.txt")" "$(sed -n 3p "$GITHUB_WORKSPACE/url.txt")"
+      - run: |
+          SHOTS_LANG=tr SHOTS_USER=ada LOGNAME=ada USER=ada python scripts/ui_shots_server.py > url.txt 2> server.log &
+          python -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1 &
+          for i in $(seq 1 60); do [ -s url.txt ] && break; sleep 1; done
+          mkdir -p /tmp/t && cd /tmp/t && npm init -y > /dev/null && npm i --no-audit --no-fund playwright-core@1.50
+          cp "$GITHUB_WORKSPACE/design/look/shots.mjs" /tmp/t/
+          node shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" http://127.0.0.1:8123 "$GITHUB_WORKSPACE/look-shots"
       - if: always()
-        run: cp server.log ui-shots/ 2>/dev/null || true
-      # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
-      - name: Pictures in the log
-        if: always()
-        run: python scripts/ui_shots_log.py ui-shots
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: ui-shots
-          path: ui-shots/
-          retention-days: 7
+        run: python scripts/ui_shots_log.py look-shots

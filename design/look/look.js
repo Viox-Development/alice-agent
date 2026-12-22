@@ -1,0 +1,74 @@
+// ALICE Lumière, look study. ?view=main|focus|prism|p-chat|p-focus|p-prism|p-rooms &mode=light|dark
+const Q = new URLSearchParams(location.search), VIEW = Q.get("view") || "main";
+document.documentElement.dataset.mode = Q.get("mode") || "light";
+// placeholders: the names wait for the user's choice and live only here
+const N = { main: "Alice", rooms: "Sahneler", room: "Yeni sahne", focus: "Odak", prism: "Prizma", memory: "Hafıza", pc: "Bilgisayar" };
+const FACE = "../../alice/app/static/alice.png";
+const i = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n] || ""}</svg>`;
+const tile = (n, k, big) => `<span class="tile${big ? " big" : ""}" data-k="${k}">${i(n)}</span>`;
+const act = (n, l) => `<button class="act" aria-label="${l}">${i(n)}</button>`;
+const face = `<span class="face"><img src="${FACE}" alt=""></span>`;
+
+const JOBS = [
+  ["needs", "orange", "hand", "PR açıklamasını göndereyim mi?", "4 dk", "Taslak hazır, senin onayını bekliyor."],
+  ["run", "blue", "loader-circle", "Portfolyo sitesini telefona uyarla", "şimdi", "Menüyü dar ekranda deniyor.", 3, 5],
+  ["run", "blue", "loader-circle", "Aralık giderlerini tabloya geçir", "2 dk", "12 faturadan 7'sini okudu.", 7, 12],
+  ["ready", "green", "check", "Kırılan tarih testini düzelt", "38 dk", "İki test de geçiyor."],
+  ["ready", "green", "check", "F/A-18C soğuk çalıştırma listesi", "1 sa", "Tek sayfa, yazdırmaya hazır."],
+];
+const LOTS = [["needs", "orange", "Seni bekliyor"], ["run", "blue", "Çalışıyor"], ["ready", "green", "Bakman için hazır"]];
+const jobs = (cur) => LOTS.map(([s, k, t]) => { const r = JOBS.filter((j) => j[0] === s);
+  return `<h2 class="lot" data-k="${k}">${t} <small>${r.length}</small></h2><ul class="jobs">` + r.map((j) =>
+    `<li data-k="${j[1]}"${j[3] === cur ? ' aria-current="true"' : ""}>${tile(j[2], j[1])}<b class="cut">${j[3]}</b><time>${j[4]}</time><p class="cut">${j[5]}</p>${j[6] ? `<div class="bar">${Array.from({ length: j[7] }, (_, n) => `<i${n < j[6] ? ' class="on"' : ""}></i>`).join("")}</div>` : ""}</li>`).join("") + "</ul>"; }).join("");
+const sieve = `<div class="sieve"><button class="chip lit" data-k="blue">Hepsi</button><button class="chip">Öneriler</button><button class="chip">Zamanlanmış</button></div>`;
+const add = `<div class="add">${i("plus")}<span class="sp">ALICE'e bir iş ver</span></div>`;
+
+const nav = (cur) => `<nav class="nav">${[["main", "sun", "yellow"], ["focus", "list-checks", "blue", 1], ["prism", "triangle", "violet"], ["memory", "brain", "pink"]].map(([n, ic, k, c]) =>
+  `<button${n === cur ? ' aria-current="page"' : ""}>${tile(ic, k)}<span class="sp">${N[n]}</span>${c ? `<span class="count" data-k="orange">${c}</span>` : ""}</button>`).join("")}</nav>`;
+const rooms = `<div class="rooms"><button>${tile("globe", "aqua")}<span class="sp cut">Portfolyo sitesi</span></button><button>${tile("plane", "blue")}<span class="sp cut">DCS notları</span></button><button>${tile("wallet", "green")}<span class="sp cut">Ev bütçesi</span></button></div>`;
+const rail = (cur) => `<aside class="rail"><div class="brand">${act("panel-left", "Kenar çubuğunu gizle")}<b class="sp">ALICE <span>Lumière</span></b>${act("ellipsis", "Diğer")}</div>${nav(cur)}
+  <div class="cap"><span class="sp">${N.rooms}</span>${act("search", "Ara")}${act("plus", N.room)}${act("list-filter", "Süz")}</div>${rooms}
+  <div class="cap"><span class="sp">Sohbetler</span>${act("plus", "Yeni sohbet")}</div>
+  <div class="past"><button>${i("code-xml")}<span class="sp"><b class="cut">Kırılan tarih testini düzelt</b><small>38 dk · dates</small></span></button><button>${i("cloud")}<span class="sp"><b class="cut">Haftayı planla</b><small>Dün · Bulut</small></span></button></div>
+  <div class="me"><span class="av">A</span><span class="sp">Ada <small>0.8.0</small></span>${act("mouse-pointer-2", "ALICE Live")}${act("settings", "Ayarlar")}</div></aside>`;
+
+const step = (ic, k, t, d, s) => `<li>${tile(ic, k)}<span>${t}</span><span class="mono sp cut">${d}</span><small>${s}</small></li>`;
+const chat = (phone) => `<div class="day">Bugün 14.25</div><div class="mine">test_dates.py kırılıyor, düzeltir misin?</div>
+  <div class="hers">Önce testleri çalıştırıp neyin kırıldığına bakıyorum.</div>
+  <ul class="done">${step("terminal", "red", "Komut", "pytest -q test_dates.py", "2 hata")}${step("file-text", "gray", "Okudu", "dates.py", "")}${step("file-pen-line", "violet", "Düzeltti", "dates.py", "+1 −1")}${step("terminal", "green", "Komut", "pytest -q test_dates.py", "geçti")}</ul>
+  <div class="hers"><p>Düzeldi. <code>days_between</code> yalnız aradaki günleri sayıyordu, artık iki ucu da sayıyor.</p>
+  <table><tr><th></th><th>Önce</th><th>Sonra</th></tr><tr><td>Aynı gün</td><td>0</td><td>1</td></tr><tr><td>1 Ocak, 7 Ocak</td><td>6</td><td>7</td></tr></table>${phone ? "" : "<pre>return (end - start).days + 1</pre>"}<p>İki test de geçiyor.</p></div>
+  <div class="mine">süper, siteyi de telefona uyarla</div>`;
+const head = (right) => `<header class="head">${face}<div class="sp"><h1>${N.main}</h1><p>Menüyü dar ekranda deniyor</p></div>${right}</header>`;
+const write = `<div class="write"><p>ALICE'e yaz</p><div class="tools">${act("plus", "Ekle")}<span class="sp"></span><button class="chip">${i("folder")}dates</button><button class="chip">${i("cpu")}Otomatik${i("chevron-down")}</button><button class="chip lit" data-k="blue">${i("shield")}Sorarak${i("chevron-down")}</button>${act("mic", "Konuş")}<button class="go" aria-label="Gönder">${i("arrow-up")}</button></div></div>`;
+
+const KINDS = [["file-text", "blue", "Belge", "Rapor, mektup, not"], ["globe", "aqua", "Web sayfası", "Tek dosya, her yerde açılır"], ["table", "green", "Tablo", "Hesaplar ve listeler"],
+  ["presentation", "yellow", "Sunum", "Anlatmaya hazır slaytlar"], ["chart-line", "orange", "Veri", "Dosyandan grafik ve özet"], ["palette", "pink", "Tasarım", "Afiş, logo, ekran"]];
+const split = `<div class="split">${KINDS.map(([ic, k, t, d]) => `<button data-k="${k}">${i(ic)}<b>${t}</b><small>${d}</small></button>`).join("")}</div>`;
+const FILES = [["file-text", "blue", "F-18C soğuk çalıştırma.docx", "Belge · 1 sa", "<b>Soğuk çalıştırma</b><span>1. Akü anahtarı: ON</span><span>2. APU: ON, yeşil ışığı bekle</span><span>3. Sağ motor: CRANK R</span><span>4. %10 devirde gaz: IDLE</span><span>5. Bleed air: NORM</span>"],
+  ["table", "green", "Aralık giderleri.xlsx", "Tablo · 2 dk", "<b>Aralık</b><table><tr><td>Market</td><td>6.420</td></tr><tr><td>Elektrik</td><td>1.180</td></tr><tr><td>İnternet</td><td>649</td></tr><tr><td>Ulaşım</td><td>1.350</td></tr></table>"],
+  ["chart-line", "orange", "Test süreleri.html", "Veri · dün", '<b>Süre, sn</b><div class="cols"><i style="height:92%"></i><i style="height:80%"></i><i style="height:84%"></i><i style="height:55%"></i><i style="height:41%"></i><i style="height:34%"></i></div>'],
+  ["globe", "aqua", "portfolyo.html", "Web sayfası · dün", "<b>Merhaba, ben Ada.</b><span>Oyun ve araç geliştiriyorum. Son işlerim aşağıda, kodları açık.</span>"]];
+
+const foot = (cur) => `<nav class="foot">${[["main", "message-circle", "yellow"], ["focus", "list-checks", "blue"], ["prism", "triangle", "violet"], ["pc", "laptop", "aqua"]].map(([n, ic, k]) => `<button data-k="${k}"${n === cur ? ' aria-current="page"' : ""}><span>${i(ic)}</span>${N[n]}</button>`).join("")}</nav>`;
+const pHead = head('<span class="av">A</span>').replace('<header class="head">', `<header class="head" style="position:relative">${act("menu", N.rooms)}`);
+
+const VIEWS = {
+  main: () => `<div class="desk">${rail("main")}<main class="sheet two"><section class="talk" data-k="blue">${head(act("panel-right", "Yan bölme"))}<div class="flow">${chat()}</div>${write}</section>
+    <aside class="side"><div class="tabs"><button aria-selected="true">${N.focus}</button><button>Bu sohbet</button><span class="sp"></span>${act("x", "Kapat")}</div><div class="pane">${sieve}${add}${jobs()}</div></aside></main></div>`,
+  focus: () => `<div class="desk">${rail("focus")}<main class="sheet list"><aside class="side"><div class="tabs"><h1>${N.focus}</h1></div><div class="pane">${sieve}${add}${jobs("Portfolyo sitesini telefona uyarla")}</div></aside>
+    <section class="talk" style="background:none"><div class="page sp" data-k="blue"><div class="tools"><span class="chip lit" data-k="blue">${i("loader-circle")}Çalışıyor</span><span class="chip">${i("clock")}6 dakikadır</span><span class="sp"></span>${act("message-circle", "Sohbeti aç")}${act("check", "Bitti")}${act("ellipsis", "Diğer")}</div>
+    <div><h2>Portfolyo sitesini telefona uyarla</h2><p class="why">Menü ve proje kartları 390 piksel genişlikte taşmadan görünecek.</p></div>
+    <div class="bar">${"<i class='on'></i>".repeat(3)}${"<i></i>".repeat(2)}</div>
+    <div><h3>Adımlar</h3><ol class="steps">${[["check", "green", "Bugünkü sayfayı üç genişlikte ölç", ""], ["check", "green", "Proje kartlarını tek sütuna al", ""], ["loader-circle", "blue", "Menüyü dar ekranda dene", "now"], ["clock", "gray", "Yazı boylarını ayarla", "later"], ["clock", "gray", "Son hali sana göster", "later"]].map(([ic, k, t, c]) => `<li class="${c}">${tile(ic, k)}${t}</li>`).join("")}</ol></div>
+    <div><h3>Son söylediği</h3><div class="hers" style="margin-top:8px">Kartlar artık tek sütun. Menü dört bağlantıyla 360 pikselde taşıyordu, açılır menüye çeviriyorum.</div></div>
+    <div class="tools" style="gap:8px"><button class="btn">${i("circle-pause")}Durdur</button></div></div><div class="write" style="display:flex;align-items:center">${act("plus", "Ekle")}<p class="sp" style="padding:0 6px">Bu iş için yaz</p>${act("mic", "Konuş")}<button class="go" aria-label="Gönder">${i("arrow-up")}</button></div></section></main></div>`,
+  prism: () => `<div class="desk">${rail("prism")}<main class="sheet"><section class="prism"><h1>Ne yapalım?</h1><div class="ask">${act("plus", "Ekle")}<p class="sp">Anlat, ALICE dosyayı hazırlayıp buraya koysun</p>${act("mic", "Konuş")}<button class="go" aria-label="Başlat">${i("arrow-up")}</button></div>${split}
+    <div class="made"><h2 class="sp">ALICE'in yaptıkları</h2><button class="chip lit" data-k="violet">Hepsi</button><button class="chip">Belgeler</button><button class="chip">Tablolar</button><button class="chip">Sayfalar</button>${act("search", "Ara")}</div>
+    <ul class="files">${FILES.map(([ic, k, n, m, h]) => `<li data-k="${k}"><div class="look"><div class="leaf">${h}</div></div><footer>${tile(ic, k)}<span class="sp"><b class="cut">${n}</b><small>${m}</small></span>${act("ellipsis", "Diğer")}</footer></li>`).join("")}</ul></section></main></div>`,
+  "p-chat": () => `<div class="phone"><section class="talk" data-k="blue">${pHead}<div class="flow">${chat(true)}</div><div class="write">${act("plus", "Ekle")}<p>ALICE'e yaz</p>${act("mic", "Konuş")}<button class="go" aria-label="Gönder">${i("arrow-up")}</button></div></section>${foot("main")}</div>`,
+  "p-focus": () => `<div class="phone" data-k="blue">${pHead}<div class="body"><h1 class="title"><span class="sp">${N.focus}</span>${act("plus", "İş ver")}</h1>${sieve}${jobs()}</div>${foot("focus")}</div>`,
+  "p-prism": () => `<div class="phone" data-k="blue">${pHead}<div class="body"><h1 class="title">Ne yapalım?</h1><div class="ask" style="margin-top:6px"><p class="sp">Anlat, ALICE hazırlasın</p><button class="go" aria-label="Başlat">${i("arrow-up")}</button></div>${split}<div class="made"><h2 class="sp">ALICE'in yaptıkları</h2>${act("search", "Ara")}</div><ul class="rows">${FILES.map(([ic, k, n, m]) => `<li>${tile(ic, k, 1)}<span class="sp"><b class="cut">${n}</b><small>${m}</small></span>${act("ellipsis", "Diğer")}</li>`).join("")}</ul></div>${foot("prism")}</div>`,
+  "p-rooms": () => `<div class="phone"><div class="drawer"><div class="brand" style="height:48px;gap:11px" data-k="blue">${face}<b class="sp" style="margin:0">ALICE <span>Lumière</span></b></div><nav class="nav"><button aria-current="page">${tile("sun", "yellow")}<span class="sp">${N.main}</span></button><button>${tile("brain", "pink")}<span class="sp">${N.memory}</span></button></nav><div class="cap"><span class="sp">${N.rooms}</span></div>${rooms}<div class="rooms" style="margin-top:auto"><button>${tile("plus", "gray")}<span class="sp">${N.room}</span></button><button>${tile("archive", "gray")}<span class="sp">Arşiv</span></button></div></div></div>`,
+};
+document.getElementById("stage").innerHTML = VIEWS[VIEW]();
