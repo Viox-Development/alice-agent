@@ -826,7 +826,7 @@ class DesktopObserver:
             x, y = self._point(item)
         except ValueError:
             return
-        views.click_target(x, y, "type" if action == "type_text" else action, wait=False)
+        views.click_target(x, y, "type" if action == "type_text" else action)
 
     def _point(self, item: Item) -> tuple[int, int]:
         if item.center is None or self._rect is None:

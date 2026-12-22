@@ -153,7 +153,7 @@ def preview_on_hud(step: PreviewStep) -> bool:
         return views.page_target(x, y, w, h, label, ttl=views.SHOW_TTL)
     if step.point is not None:
         action = "type" if step.verb in ("type", "type_text", "set_text") else step.verb
-        return views.click_target(step.point[0], step.point[1], action, wait=False)
+        return views.click_target(step.point[0], step.point[1], action)
     return False
 
 

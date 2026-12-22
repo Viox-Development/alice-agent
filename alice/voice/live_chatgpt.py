@@ -22,7 +22,7 @@ from typing import Any, Callable
 from alice.i18n import speech_language
 from alice.tools.base import ToolResult
 from alice.voice import on_screen
-from alice.voice.live import AudioOut, LiveError, LiveUI, ProxyDown, sanitize_schema
+from alice.voice.live import AudioOut, CutIn, LiveError, LiveUI, ProxyDown, sanitize_schema
 
 REALTIME_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
@@ -170,7 +170,7 @@ def resample_16_to_24(pcm: bytes) -> bytes:
     return out.tobytes()
 
 
-class RealtimeSession:
+class RealtimeSession(CutIn):
     """ChatGPT Realtime session (via CLIProxyAPI). If `available` is False, the Gemini/legacy path is used."""
 
     TOOL_TIMEOUT = 300.0
@@ -521,7 +521,7 @@ class RealtimeSession:
                 first_text = ""
         t0 = time.monotonic()
         ws, warm = self._take()
-        out = self._out_factory()
+        out = self._sound(self._out_factory())
         self._ws, self._out, self._stop = ws, out, stop
         ui = LiveUI(self.agent.ui)
         old_ui, self.agent.ui = self.agent.ui, ui
@@ -594,7 +594,7 @@ class RealtimeSession:
                     # sending it right away saves the real-time wait for silence_duration_ms (~0.6 s of the 1.75 s
                     # between the end of "Alice ..." and the first sound, Dec 1 measurement).
                     pending_audio += b"\0\0" * (24000 * self.silence_ms // 1000)
-            while not stop.is_set() and not state["done"]:
+            while not stop.is_set() and not state["done"] and not self.hushed:
                 if pending_audio:  # the sentence itself before mic frames that piled up while connecting
                     send_pcm(pending_audio)
                     pending_audio = b""
@@ -733,8 +733,7 @@ class RealtimeSession:
                             # "Sus" (be quiet), "sana demedim" (I wasn't talking to you): cut the playing audio, cancel the answer
                             # being produced and close the session. Before, only the transcript queue was emptied; the server kept
                             # producing the answer and ALICE kept talking.
-                            self.hushed = True
-                            out.clear()
+                            self.hush()
                             if state["responding"]:
                                 send({"type": "response.cancel"})
                             self.log(f"realtime hushed: {text[-80:]}")
@@ -959,6 +958,7 @@ class RealtimeSession:
 
     def _handle_calls(self, calls: list[dict[str, Any]], send: Callable[[dict[str, Any]], None]) -> None:
         """Run the tools, write the results back to the model, and regenerate the reply."""
+        self._hands()
         outputs = []
         thought = ""
         for call in calls:

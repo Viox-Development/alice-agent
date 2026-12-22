@@ -593,15 +593,13 @@ def test_speech_summary_shows_lists_and_numbers_only():
     assert long.endswith("…") and len(long) <= 260
 
 
-def test_click_target_previews_before_click(hud_on, monkeypatch):
+def test_click_target_shows_alices_pointer(hud_on):
     from alice.hud import views
 
-    waited = []
-    monkeypatch.setattr(views.time, "sleep", waited.append)
     assert views.click_target(500, 300, "double_click")
     assert hud_on[0]["kind"] == "cursor" and (hud_on[0]["x"], hud_on[0]["y"]) == (500, 300)  # ALICE's pointer
     assert hud_on[0]["action"] == "double_click"
-    assert hud_on[0]["text"] == "double-clicking" and waited == [views.CLICK_PREVIEW]
+    assert hud_on[0]["text"] == "double-clicking"
 
 
 def test_voice_ui_sends_speech_card(hud_on):

@@ -79,6 +79,10 @@ class Interjection:
         """on: the user is speaking. Off with `words`: they have finished and the words are on their way."""
         self._until = time.monotonic() + (LISTEN if on else UNDERSTAND) if on or words else 0.0
 
+    def wait(self, seconds: float) -> None:
+        """A voice has just begun, in a live conversation (#1635): no input for this long, or until it is said again."""
+        self._until = time.monotonic() + seconds if seconds > 0 else 0.0
+
     def over(self) -> None:
         """The words are here, or there were none."""
         self._until = 0.0

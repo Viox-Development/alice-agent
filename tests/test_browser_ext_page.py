@@ -458,10 +458,12 @@ def test_mouse_click_moves_the_hud_cursor_and_clicks_on_screen(os_input, monkeyp
     shown = []
     from alice.hud import views
 
+    monkeypatch.setattr(client, "active", True)
+    monkeypatch.setattr(client, "send", lambda msg: True)
     monkeypatch.setattr(views, "click_target", lambda x, y, action: shown.append((x, y, action)))
     p, _hub = page()
     p.mouse.click(100, 50, button="right", click_count=2)
-    assert shown == [(100, 130, "click")]
+    assert shown == [(100, 130, "right_click")]
     assert os_input.pg.calls == [("click", (100, 130), {"clicks": 2, "button": "right", "interval": 0.08})]
 
 

@@ -180,7 +180,7 @@ def pc(monkeypatch):
     monkeypatch.setattr(desktop, "ui_act", lambda ctx, ref, action, text=None: log.append(("ui", ref, action, text)))
     from alice.hud import views
 
-    monkeypatch.setattr(views, "click_target", lambda x, y, kind, wait: log.append(("hud", x, y, kind)))
+    monkeypatch.setattr(views, "click_target", lambda x, y, kind: log.append(("hud", x, y, kind)))
     monkeypatch.setattr(observers.time, "sleep", lambda s: log.append(("sleep", s)))
     obs = DesktopObserver(ctx=None, window_title="Untitled - Notepad")
     obs._rect = (100, 50, 200, 100)

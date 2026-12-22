@@ -175,7 +175,7 @@ def test_speed_profiles(monkeypatch, tmp_path):
     assert drive.speed(Ctx(speed="deliberate").config) == drive.SPEED_PROFILES["deliberate"]
     assert drive.speed(Ctx(speed="Fast").config) == drive.SPEED_PROFILES["fast"]
     assert drive.speed(Ctx(speed="warp").config) == drive.SPEED_PROFILES["balanced"]
-    assert drive.SPEED_PROFILES["balanced"] == drive.SpeedProfile(views.CLICK_PREVIEW, 0.01)  # what it did before
+    assert drive.SPEED_PROFILES["balanced"] == drive.SpeedProfile(0.4, 0.01)  # what it did before
     assert drive.tolerance(Ctx(takeover_tolerance="x").config) == drive.DEFAULT_TOLERANCE
     assert drive.tolerance(Ctx(takeover_tolerance=20).config) == 20
 
@@ -192,8 +192,7 @@ def test_speed_profiles(monkeypatch, tmp_path):
             seen["interval"] = interval
 
     monkeypatch.setattr(computer, "_pyautogui", lambda: Pg())
-    monkeypatch.setattr(views, "click_target", lambda x, y, action="click", wait=True, pause=None:
-                        seen.__setitem__("pause", pause))
+    monkeypatch.setattr(views, "rest", lambda since, pause: seen.__setitem__("pause", pause))
     monkeypatch.setattr(computer, "to_real", lambda ctx, x, y: (x, y))
     monkeypatch.setattr(computer, "_screen_signature", lambda monitor: None)
     ctx = ToolContext(cwd=tmp_path, config=make_config({}))
