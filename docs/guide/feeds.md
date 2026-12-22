@@ -1,97 +1,74 @@
-# Feeds: ALICE speaking up on its own
+# Feeds
 
-Translated from the "Akışlar" section of the Turkish guide, [docs/README.tr.md](../README.tr.md). The short version
-is in [docs/CONNECT.md](../CONNECT.md#feeds-watching-a-connection).
+English · [Türkçe](tr/feeds.md)
 
-An assistant answers when asked; ALICE should also say what is happening. The core service already watched the
-computer (rules such as "tell me if the GPU stays hot for long"); feeds let it watch connected services too. But an
-assistant that reads out every new message gets muted within five minutes, so the real work is deciding **what is
-worth saying**. Feeds live in `~/.alice/feeds.toml` and are polled while the core (`alice core run`) is running:
+A feed watches a [connected service](connections.md) and tells you when something new happens there. Just ask for one:
+
+> "Tell me when Ahmet starts a game on Steam, but not at night"\
+> "Let me know when someone writes to me on Discord and it's urgent"
+
+ALICE looks at what the service offers, sets it up and says what she understood. It works while the
+[background core](core.md) runs.
+
+Settings → Automations → Rules and tasks → Feeds lists them. **Try** looks right now and shows for each item whether you
+would have been told, and why.
+
+## Writing one yourself
+
+They are in `~/.alice/feeds.toml`; `alice feeds --new` makes a file with examples.
 
 ```toml
 [[feed]]
-name = "discord_genel"
+name = "discord_general"
 connector = "discord"
 action = "messages"
 args = { channel_id = "123456" }
 every_minutes = 5
 title = "Discord · {author.username}"
 body = "{content}"
-quiet = "23:00-08:00"          # hold at night, deliver a digest in the morning
-agent = "Önemli bir şey varsa bana kısaca söyle"   # optional: ALICE wakes up and does this job
+quiet = "23:00-08:00"
 
-[feed.when]                     # which messages are worth a notification
-any  = ["alice", "@everyone"]   # at least one must appear
-none = ["bot"]                  # none of these may appear
-ask  = "Bu mesaj bana bir şey soruyor ya da acil bir şey mi?"   # decided by meaning
+[feed.when]
+any = ["alice", "@everyone"]
+none = ["bot"]
+ask = "Is this message asking me something, or is it urgent?"
 
-[feed.escalate]                 # if this matches, the item is critical: told at once, even in quiet hours
-regex = '\b(acil|hemen)\b'
+[feed.escalate]
+regex = '\b(urgent|now)\b'
 ```
 
-Other optional keys: `every_minutes` (default 10, at least 1), `id_field` (what tells items apart, default `id`),
-`severity` (default `info`), `topic`, `metric` (counts the items that pass, usable as a metric in rules) and
-`enabled = false` to keep a feed without polling it.
+`title` and `body` take the item's own fields in braces.
 
-## The condition language
+### Which items count
 
-`[feed.when]` and `[feed.escalate]` are checked from the cheapest to the most expensive, and the first test that fails
-drops the item:
+`[feed.when]` decides what you hear about. Everything in it must be true:
 
-| field | what it does |
+| Key | |
 |---|---|
-| `any` / `all` / `none` | at least one / all / none of the words must appear (in the title, the body and every text field of the item; Turkish case is handled, so "ACİL" = "acil") |
-| `regex` | a regular expression |
-| `fields` | field equality: `{ "author.username" = ["ahmet", "ayşe"] }`; `"*"` means not empty |
-| `min` / `max` | numeric limits: `{ "statistics.viewCount" = 1000 }` |
-| `ask` | a yes/no question about the meaning, answered by Jev or a fast model. Because it is a model call, it runs last and only for items that passed everything else |
+| `any`, `all`, `none` | one, all or none of the words appear |
+| `regex` | a pattern matches |
+| `fields` | a field has a value: `{ "author.username" = ["ahmet"] }`; `"*"` means not empty |
+| `min`, `max` | a number is large or small enough: `{ "statistics.viewCount" = 1000 }` |
+| `ask` | a small model answers yes to your question; asked last, because it costs a request |
 
-## Two ways of watching
+An item that matches `[feed.escalate]` is urgent and comes through at once, even in quiet hours.
 
-- `mode = "new"` (default): an item new to the list (a new message, a new video).
-- `mode = "change"` with `watch = ["field"]`: a field of the same item changes. For example, watch the Steam friend
-  list and say "Ahmet joined DCS World" when `gameextrainfo` changes to something non-empty. In the template,
-  `{prev.field}` is the old value and `{changed}` lists the changed fields.
+### New items or changes
 
-## When notifications are delivered
+Normally a feed reports new items. With `mode = "change"` and `watch = ["gameextrainfo"]` it reports when that field of an
+item changes, for example when a friend starts a game. In the text, `{prev.field}` is the old value.
 
-- `quiet = "23:00-08:00"`: items are held during these hours and one digest arrives when the window ends. Windows that
-  cross midnight work.
-- `digest_minutes = 60`: an hourly digest instead of one notification per item.
-- `cooldown_minutes = 10`: after a notification, items arriving within 10 minutes are collected and sent later as a
-  digest, so a busy chat doesn't keep the phone buzzing.
-- An item that matches `[feed.escalate]` becomes `critical` and waits for none of these.
+### When you are told
 
-## Commands
+| Key | |
+|---|---|
+| `every_minutes` | how often it looks (10) |
+| `quiet` | hours to hold items back; one summary comes afterwards |
+| `digest_minutes` | one summary in this time instead of single messages |
+| `cooldown_minutes` | a pause after a message; what comes meanwhile is collected |
+| `agent` | a job for ALICE to do with it, for example "summarize it" |
+| `enabled` | `false` keeps the feed without using it |
 
-```powershell
-alice feeds                         # the feeds and what they do, in plain words
-alice feeds --new                   # an example file (with Discord and Steam "joined a game" examples)
-alice feeds --test discord_genel    # poll now: ✓/✗ for each item and why ("unwanted word: bot")
-```
+The first look reports nothing, so that you don't get everything old at once. At most five messages come per look.
 
-`--test` is the most useful tool while you set up conditions: it notifies nothing and shows why each item passed or
-was dropped.
-
-## Setting up a feed from the chat
-
-When you say "tell me when Ahmet starts a game on Steam, don't bother me at night", ALICE uses the `feeds` tool: it
-first checks which connection is ready and looks at the field names of sample items, then sets up the feed and writes
-it to `feeds.toml`. It doesn't rewrite the file: your comments and hand-made entries stay as they are, and the new
-feed is appended. A feed is validated before it is saved (a wrong action name, a missing parameter or a broken
-condition goes back to the model, which fixes it). The core notices the file changed by itself; no restart is needed.
-A feed that wakes ALICE up when it notifies (`agent`) runs unattended, so ALICE asks for approval when setting it up.
-
-## Behavior
-
-- The first round notifies nothing: the current items are marked as seen. Otherwise the last 15 messages would arrive
-  one after another the moment you set the feed up.
-- At most 5 notifications are sent per round; the rest are summed up as "3 more new items".
-- Notifications go through the mode policy: in flight or quiet mode they are muted and logged. If voice mode is on,
-  they are also spoken.
-- **Settings → Automations → Rules and tasks → Feeds** in the app lists the feeds with what each one does, has an
-  on/off switch per feed (it writes `enabled = true/false` into that feed's block of `feeds.toml`), a **Try** button
-  that polls now and shows the verdict for each item without notifying, and **Open the file** (or **Create a sample
-  file** when there is none yet).
-- A feed whose `args` still holds an unfilled sample value (like `KANAL_ID`) counts as off: it is listed with a
-  warning but not polled.
+`alice feeds --test discord_general` shows what would pass and why, without telling anyone.

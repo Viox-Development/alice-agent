@@ -330,3 +330,21 @@ def test_what_it_says_of_the_last_job_is_not_called_a_lie(monkeypatch, words, go
     assert bool(s._baseless(step)) is goes_back
     s._acted_until = time.monotonic() - 500
     assert s._baseless(step), "long ago: nothing is behind it"
+
+
+# ------------------------------------------------------------------ how long it looks
+@pytest.mark.parametrize("keys, at_once", [(["right"], True), (["up", "Left"], True), (["w", "a", "space"], True), (["enter"], False),
+                                           (["ctrl+t"], False), (["right", "enter"], False), (["f5"], False)])
+def test_a_move_in_a_game_is_not_looked_at_as_long_as_a_page_that_opens(screen, monkeypatch, keys, at_once):
+    seen = {}
+    monkeypatch.setattr(pointed, "what_changed", lambda monitor, earlier, before, most, where, rest: seen.update(most=most, rest=rest) or True)
+    screen.reflex(goal="tuşa bas", keys=keys)
+    assert (seen["most"], seen["rest"]) == ((hands.REACT_KEYS, hands.REST_PLAY) if at_once else (pointed.REACT, hands.REST))
+
+
+def test_the_screen_is_at_rest_sooner_after_a_move(monkeypatch):
+    asked = []
+    Film(monkeypatch, frame((100, 100, 900, 900)))
+    monkeypatch.setattr(computer, "settle_screen", lambda monitor=1, max_wait=0.0, react=0.3: asked.append(react) or (0.1, True))
+    assert hands.what_changed(1, BLANK, BLANK, 0.0, (), hands.REST_PLAY) is True and hands.what_changed(1, BLANK, BLANK, 0.0) is True
+    assert asked == [hands.REST_PLAY, 0.3]

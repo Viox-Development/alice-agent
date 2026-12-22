@@ -1,4 +1,4 @@
-# ALICE Atelier's design language
+# ALICE Lumière's design language
 
 Every screen of ALICE, on the desktop (`index.html`) and on the phone (`m.html`), is drawn with one set of tokens and
 components in [`alice/app/static/atelier.css`](../alice/app/static/atelier.css). The language grew out of the phone's

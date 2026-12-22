@@ -1,0 +1,117 @@
+# Özelleştir
+
+[English](../customize.md) · Türkçe
+
+Çoğu düz metin dosyası. Kendi klasöründe (`~/.alice`) her yerde, projenin `.alice` klasöründe yalnız orada geçerli
+olurlar. Projenin `.claude` klasöründeki dosyalar da okunur.
+
+| Ne istiyorsun | Ne kullan |
+|---|---|
+| ALICE bir şeyi hep bilsin ya da yapsın | [Talimatlar](#talimatlar) |
+| sık yazdığın isteğin kısa bir adı olsun | [Komutlar](#komutlar) |
+| bir işin nasıl yapıldığını öğretmek | [Skill'ler](#skilller) |
+| tek işi, az yetkisi olan bir yardımcı | [Alt ajanlar](#alt-ajanlar) |
+| belli bir anda kendi programın çalışsın | [Hook'lar](#hooklar) |
+| bir MCP sunucusunun araçları | [MCP sunucuları](#mcp-sunucuları) |
+| kendin araç eklemek | [Eklentiler](plugins.md) |
+
+## Talimatlar
+
+| Dosya | |
+|---|---|
+| `~/.alice/instructions.md` | sen kimsin, ne her zaman geçerli |
+| `~/.alice/personality.md` | seninle nasıl konuşsun |
+| projedeki `ALICE.md` | o projede geçerli olanlar; `/init` yazar |
+
+## Komutlar
+
+`~/.alice/commands/changes.md` dosyası `/changes` komutu olur:
+
+```markdown
+---
+description: Değişiklikleri incele
+phrases: değişikliklere bak, değişiklikleri incele
+---
+Bu projedeki son değişikliklere bak, riskli yerleri listele. Odak: $ARGUMENTS
+```
+
+`/changes hız` bu metni `$ARGUMENTS` yerine "hız" yazarak gönderir. `phrases` varsa [ALICE Live](live.md) içinde
+söyleyebilirsin de.
+
+## Skill'ler
+
+Skill bir işin nasıl yapıldığını anlatır. ALICE lazım olana kadar yalnız açıklamasını görür.
+
+`~/.alice/skills/unity-build/SKILL.md`:
+
+```markdown
+---
+name: unity-build
+description: Unity projesinden editörü açmadan Windows sürümü al
+---
+1. Projenin yolunu ve Unity sürümünü bul.
+2. Unity.exe'yi `-batchmode -quit -projectPath <yol> -buildWindows64Player <çıktı>` ile çalıştır.
+```
+
+Yanına betik ve başka dosyalar koyabilirsin. Ayarlar → ALICE → Araçlar → Skill'ler ve alt ajanlar bölümünde
+**Yeni skill** ile de yazılır, her biri oradan açılıp kapanır.
+
+## Alt ajanlar
+
+Kendi talimatı, araçları ve modeli olan yardımcı. `~/.alice/agents/reviewer.md`:
+
+```markdown
+---
+name: reviewer
+description: Kod değişikliklerini bir şeyi değiştirmeden inceler
+tools: read_file, grep, glob, list_dir, git
+model: brain
+max_steps: 30
+---
+Dikkatli bir kod inceleyicisisin. Yalnız gerçek hataları bildir.
+```
+
+`model` bir rol (`brain`, `fast`) ya da `gemini:gemini-flash-latest` gibi bir model olur. Alt ajanın yetkisi onu başlatan
+sohbetten fazla olamaz.
+
+## Hook'lar
+
+Hook belli bir anda senin komutunu çalıştırır. `config.toml` ya da `~/.alice/hooks.toml` içine yaz:
+
+```toml
+[[hooks.PostToolUse]]
+matcher = "edit_file|write_file|multi_edit"
+command = "ruff format \"$ALICE_TOOL_PATH\""
+
+[[hooks.Stop]]
+command = "pytest -q -x || (echo testler bozuk 1>&2 && exit 2)"
+```
+
+| Olay | Ne zaman | Çıkış kodu 2 olursa |
+|---|---|---|
+| `SessionStart` | sohbet başlarken | |
+| `UserPromptSubmit` | mesaj gönderince | mesajı durdurur |
+| `PreToolUse` | araç çalışmadan önce | aracı durdurur |
+| `PostToolUse` | araç çalıştıktan sonra | hata yazını ona verir |
+| `Stop` | bitirmek üzereyken | işe geri yollar, en çok üç kez |
+
+Olay standart girdiden JSON olarak gelir. `SessionStart` ve `UserPromptSubmit` ne yazarsa sohbete eklenir. Çıkış kodu 0
+olan bir `PreToolUse` hook'u Claude Code'daki gibi JSON yazabilir (`updatedInput`, `permissionDecision`,
+`additionalContext`).
+
+Bozulan hook atlanır, `on_failure = "block"` yazmadıysan. Klonladığın bir depodaki hook'lar asla çalışmaz.
+
+## MCP sunucuları
+
+Ayarlar → ALICE → Araçlar → MCP sunucuları bir formla ekler, başlatır, araçlarını gösterir. Ya da `config.toml` içine:
+
+```toml
+[mcp.servers.files]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Projects"]
+```
+
+Gizli bilgiyi `~/.alice/.env` dosyasına koy, sunucunun ortamında `${AD}` diye an.
+
+Sunucu kendi araçlarına zararsız diyebilir. ALICE buna güvenmez; sen güveniyorsan `trust_annotations = true` ekle.
+Sunucu başlamıyorsa `~/.alice/mcp-<ad>.log` dosyasına bak.
