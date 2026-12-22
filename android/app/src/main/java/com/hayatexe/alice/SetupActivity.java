@@ -8,7 +8,6 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -30,27 +29,27 @@ public class SetupActivity extends Activity {
     private EditText field;
     private TextView status;
     private Button connect;
+    private LinearLayout wifi;  // where the Wi-Fi address is typed, once asked for
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         CrashLog.install(this);
         v = new Views(this);
-        v.page(64);
+        v.page(24);
         scanner = new Scanner(this, this::onScanned, t -> status.setText(t));
 
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.mipmap.ic_launcher_round);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(v.dp(64), v.dp(64));
-        lp.bottomMargin = v.dp(20);
-        v.col.addView(logo, lp);
         boolean change = getIntent().getBooleanExtra("change", false), in = AccountHome.signedIn(this);
-        v.title(change ? R.string.setup_change : R.string.setup_title);
-        v.para(getString(R.string.setup_help));
-
-        v.button(in ? R.string.setup_account : R.string.door_continue, true, x -> startActivity(new Intent(this, AccountActivity.class)));
-        v.button(R.string.door_scan, false, x -> scanner.scan());
-        v.para(getString(R.string.setup_scan_help)).setPadding(0, v.dp(8), 0, 0);
+        v.centered = true;
+        if (in) {
+            v.face();
+            v.title(R.string.setup_change);
+            v.para(getString(R.string.setup_help));
+            v.button(R.string.setup_account, true, x -> startActivity(new Intent(this, AccountActivity.class)));
+            v.button(R.string.setup_scan, false, x -> scanner.scan(R.string.scan_prompt_wifi));
+        } else {
+            v.door(this::withAccount, () -> scanner.scan(R.string.scan_prompt_pc));
+        }
         status = v.text("", 14, false, R.color.muted);
         status.setPadding(0, v.dp(14), 0, 0);
         status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -61,6 +60,10 @@ public class SetupActivity extends Activity {
             more[0].setVisibility(TextView.GONE);
             wifi();
         });
+        wifi = new LinearLayout(this);
+        wifi.setOrientation(LinearLayout.VERTICAL);
+        v.col.addView(wifi);
+        if (!in) v.ownServer(this::withAccount);
         if (change && !Prefs.lanUrl(this).isEmpty() && !in) more[0].performClick();
         CrashLog.showIfAny(this);
         String offered = getIntent().getStringExtra(OFFERED);
@@ -68,6 +71,12 @@ public class SetupActivity extends Activity {
             getIntent().removeExtra(OFFERED);
             offer(offered);
         }
+    }
+
+    /** Straight on to the browser: the account's own screen would only ask the same once more. */
+    private void withAccount(String server) {
+        AccountActivity.begin = server;
+        startActivity(new Intent(this, AccountActivity.class));
     }
 
     /** A web page or another app asks the phone to use this computer: name it, and what it would replace. */
@@ -82,6 +91,8 @@ public class SetupActivity extends Activity {
 
     /** The same Wi-Fi without an account: the address "alice phone" shows. */
     private void wifi() {
+        LinearLayout page = v.col;
+        v.col = wifi;
         v.para(getString(R.string.setup_wifi_help));
         field = v.field("http://192.168.1.24:8765/m?t=…", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setText(Prefs.lanUrl(this));
@@ -91,6 +102,7 @@ public class SetupActivity extends Activity {
             if (c != null && c.getItemCount() > 0 && c.getItemAt(0).getText() != null) field.setText(c.getItemAt(0).getText());
         });
         connect = v.button(R.string.setup_connect, true, x -> tryConnect(field.getText().toString()));
+        v.col = page;
     }
 
     @Override

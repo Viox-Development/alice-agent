@@ -98,7 +98,7 @@ def test_every_listed_shortcut_has_a_handler():
     alice = src("settings-alice.js")
     block = alice[alice.index("const SHORTCUTS = ["):alice.index("];", alice.index("const SHORTCUTS = ["))]
     keys = re.findall(r'\["([^"]+)", _\(', block)
-    handlers = src("ui.js") + src("duet.js") + src("procs.js")
+    handlers = src("ui.js") + src("lumiere.js") + src("procs.js")
     for k in keys:
         m = re.fullmatch(r"Ctrl\+(Shift\+)?(.)", k)
         if not m:
@@ -170,7 +170,7 @@ def test_phone_counts_rules_and_tasks_the_same_way():
 
 
 def test_a_disabled_button_an_empty_box_and_two_fields_can_be_told_apart():
-    assert ".dialog .btn:disabled" in src("duet.css")
+    assert ".dialog .btn:disabled" in src("lumiere.css")
     css = src("settings.css")
     assert ".acct-tick input:not(:checked) { border-color: var(--at-text-2)" in css and ".acct-letin > .sx-field + .sx-field" in css
 

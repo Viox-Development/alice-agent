@@ -1,19 +1,9 @@
 "use strict";
 
-/* The Duet shell's extras: the tasks pane on the right of the chat, the account menu in the rail footer, and the
-   draggable rail width. The pane reads the same data as the Tasks page (TASKS from tasks.js): approvals waiting for an
-   answer are "Needs attention", running and failed tasks follow, the rest "Can wait". Opening an approval row shows
-   Duet's decision card (approve / deny / answer) right under it. */
+/* The desktop page's side parts: the rows of Focus (approvals and scheduled tasks, from tasks.js; lumiere.js adds the rest
+   and draws them), the card that answers an approval, the account menu under the rail, and the rail's width. */
 
-const PANE = { tab: "all", open: null, closed: {} };
-const RING = {
-  needs: '<circle cx="12" cy="12" r="8.5" stroke-dasharray="3 2.4"/>',
-  ready: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/>',
-  run: '<path d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/>',
-  err: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5M12 15.8v.2"/>',
-  idle: '<circle cx="12" cy="12" r="8.5"/>',
-  off: '<circle cx="12" cy="12" r="8.5" stroke-dasharray="1.5 3"/>',
-};
+const PANE = { tab: "all", closed: {} };
 
 function paneOpen(open) {
   app.classList.toggle("tasks-open", open);
@@ -36,107 +26,7 @@ function paneRows() {
   return rows;
 }
 
-function drawPane() {
-  const box = $("#tasksPane");
-  if (!box || !app.classList.contains("tasks-open")) return;
-  const keep = box.querySelector(".tp-scroll") ? box.querySelector(".tp-scroll").scrollTop : 0;
-  box.replaceChildren();
-
-  const head = el("div", "tp-head");
-  const tabs = el("div", "tp-tabs");
-  tabs.setAttribute("role", "tablist");
-  tabs.setAttribute("aria-label", _("Tasks to show"));
-  for (const [id, label] of [["all", _("All")], ["needs", _("Needs you")], ["scheduled", _("Scheduled")]]) {
-    const b = el("button", "tp-tab", label);
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", String(PANE.tab === id));
-    b.addEventListener("click", () => { PANE.tab = id; drawPane(); });
-    tabs.appendChild(b);
-  }
-  const full = el("button", "icon-btn");
-  full.title = _("Open the Tasks page");
-  full.setAttribute("aria-label", full.title);
-  full.appendChild(svg(IC.expand));
-  full.addEventListener("click", () => goSection("tasks"));
-  const close = el("button", "icon-btn");
-  close.title = _("Close");
-  close.setAttribute("aria-label", close.title);
-  close.appendChild(svg(IC.x));
-  close.addEventListener("click", () => paneOpen(false));
-  head.append(tabs, full, close);
-  box.appendChild(head);
-
-  // Quick add: the sentence goes to the task form, where the fast model fills in the rest.
-  const add = el("label", "tp-add");
-  add.appendChild(svg(IC.plus));
-  const inp = el("input");
-  inp.type = "text";
-  inp.placeholder = _("Add a task, ALICE handles it");
-  inp.setAttribute("aria-label", inp.placeholder);
-  const go = el("button", "icon-btn");
-  go.title = _("Add");
-  go.setAttribute("aria-label", go.title);
-  go.appendChild(svg(IC.up));
-  const submit = () => { const v = inp.value.trim(); if (!v) return; inp.value = ""; taskDialog({ responsibility: v }); };
-  go.addEventListener("click", submit);
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
-  add.append(inp, go);
-  box.appendChild(add);
-
-  const scroll = el("div", "tp-scroll");
-  if (TASKS && TASKS.core === false) {
-    const w = el("div", "tp-warn");
-    w.appendChild(el("span", "", _("The core isn't running; tasks wait until it starts.")));
-    const s = el("button", "d-btn ghost", _("Start"));
-    s.addEventListener("click", () => api("/api/system/action", { action: "start" }).then(() => { toast(_("Starting the core")); setTimeout(() => loadTasks().then(() => drawPane()), 3000); }));
-    w.appendChild(s);
-    scroll.appendChild(w);
-  }
-  let rows = paneRows();
-  if (PANE.tab === "needs") rows = rows.filter((r) => r.kind === "needs" || r.kind === "err");
-  if (PANE.tab === "scheduled") rows = rows.filter((r) => r.scheduled);
-  if (!rows.length) {
-    scroll.appendChild(el("div", "tp-empty", TASKS ? (PANE.tab === "all" ? _("No tasks yet. Write one above and ALICE keeps doing it in the background.")
-      : _("Nothing here.")) : "…"));
-  }
-  for (const [gid, title] of [["now", _("Important")], ["later", _("Can wait")]]) {
-    const part = rows.filter((r) => r.group === gid);
-    if (!part.length) continue;
-    const sec = el("button", "tp-sec");
-    sec.setAttribute("aria-expanded", String(!PANE.closed[gid]));
-    sec.append(svg(IC.chev), document.createTextNode(title), el("small", "", "· " + part.length));
-    sec.addEventListener("click", () => { PANE.closed[gid] = !PANE.closed[gid]; drawPane(); });
-    const g = el("div", "tp-group");
-    for (const r of part) g.appendChild(paneRow(r));
-    scroll.append(sec, g);
-  }
-  box.appendChild(scroll);
-  scroll.scrollTop = keep;
-}
-
-function paneRow(r) {
-  const wrap = el("div");
-  const b = el("button", "tp-row" + (PANE.open === r.key ? " open" : ""));
-  const ring = el("span", "tp-ring " + r.kind);
-  ring.appendChild(svg(RING[r.kind] || RING.idle));
-  const txt = el("span", "tp-txt");
-  const top = el("span", "tp-top");
-  top.append(el("span", "tp-title", r.title || _("(untitled)")), el("span", "tp-ago", r.ago ? relTime(r.ago) : ""));
-  const meta = el("span", "tp-meta");
-  meta.appendChild(el("b", r.kind, r.meta[0]));
-  if (r.meta[1]) meta.appendChild(document.createTextNode(" · " + r.meta[1]));
-  txt.append(top, meta);
-  b.append(ring, txt);
-  b.addEventListener("click", () => {
-    if (r.approval) { PANE.open = PANE.open === r.key ? null : r.key; drawPane(); }
-    else taskLog(r.task.id);
-  });
-  wrap.appendChild(b);
-  if (r.approval && PANE.open === r.key) wrap.appendChild(decisionCard(r.approval));
-  return wrap;
-}
-
-// Duet's decision card: pick an option, then confirm; a written answer is the third way.
+// An approval's card: pick an option, then confirm; a written answer is the third way.
 function decisionCard(a) {
   const card = el("div", "tp-decide");
   card.appendChild(el("b", "", a.title));
@@ -145,7 +35,7 @@ function decisionCard(a) {
   const opts = el("div", "tp-opts");
   opts.setAttribute("role", "radiogroup");
   let choice = null;
-  const send = el("button", "d-btn tp-send", _("Confirm"));
+  const send = el("button", "btn primary tp-send", _("Confirm"));
   send.disabled = true;
   for (const [id, label] of [["approve", _("Approve")], ["reject", _("Deny")]]) {
     const o = el("button", "tp-opt");
@@ -171,7 +61,6 @@ function decisionCard(a) {
     card.style.opacity = ".5";
     send.disabled = true;
     taskCall("answer", { id: a.id, decision, reply }).then((r) => {
-      PANE.open = null;
       taskAfter(decision === "approve" ? _("approved, ALICE is doing it") : decision === "reject" ? _("denied") : _("answer sent"))(r);
       loadTasks().then(() => drawPane());
     });
@@ -182,7 +71,7 @@ function decisionCard(a) {
   return card;
 }
 
-/* Account menu in the rail footer: the sections that don't have a row in the rail live here (Duet keeps Settings there). */
+/* Account menu in the rail footer: the sections that don't have a row in the rail live here. */
 function accountMenu() {
   openMenu($("#accountBtn"), (m) => {
     menuItem(m, IC.gear, _("Settings"), "", () => goSection("settings"));
@@ -195,7 +84,7 @@ function accountMenu() {
   }, "left", false);
 }
 
-/* Dragging the rail's right edge sets its width (200–420px), remembered like Duet. */
+/* Dragging the rail's right edge sets its width (200–420px), kept for the next start. */
 function railResize() {
   const h = $(".rail-resize");
   if (!h) return;
@@ -223,7 +112,7 @@ $("#accountBtn").addEventListener("click", accountMenu);
 $("#liveBtn").addEventListener("click", () => api("/api/live/open", {}));
 $("#tasksBtn").addEventListener("click", () => paneOpen(!app.classList.contains("tasks-open")));
 railResize();
-// Open by default on a wide window, like Duet; the choice is remembered.
+// Open by default on a wide window; the choice is remembered.
 (() => {
   let saved = null;
   try { saved = localStorage.getItem("alice.pane"); } catch { /* yok */ }

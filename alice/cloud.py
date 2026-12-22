@@ -711,7 +711,7 @@ def server_cmd(argv: list[str]) -> int:
         from alice.account import serve
 
         print(serve.invitation(alice_home()))
-        print(_("It opens one account, for 7 days. On the sign-in page: Another way to sign in > I have an invitation."))
+        print(_("It opens one account, for 7 days. On the sign-in page: Sign in another way > I have an invitation."))
         return 0
     if sub == "remove" and len(argv) >= 2 and set(argv[2:]) <= {"--yes"}:
         account = argv[1]

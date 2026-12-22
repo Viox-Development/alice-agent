@@ -54,7 +54,7 @@ class GenerateImage(Tool):
     parallel_safe = True
     description = ("Makes a picture from a description (an illustration, a logo idea, a wallpaper, a photo-like "
                    "scene) and shows it to the user in the chat; it is saved to their Pictures/ALICE folder and "
-                   "listed in Create.\n"
+                   "listed in Prism, the page of the files ALICE makes (Prizma in Turkish; it was once called Create).\n"
                    "- Write the prompt in English, concrete and visual: subject, setting, style, light, colours, "
                    "composition. Text inside the picture comes out unreliably: keep it to a word or two, in quotes.\n"
                    "- One call makes one picture; for variations call it again with a changed prompt.\n"

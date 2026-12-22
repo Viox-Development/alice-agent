@@ -60,7 +60,7 @@ def test_without_an_account_there_is_one_button_and_no_address():
         {"/api/account": {"ok": True, "signed_in": False, "url": "https://alice.example", "own_server": False}},
         """
         const s = await draw();
-        has(s, "It goes on without this PC", "Continue with your account", "Your own server");
+        has(s, "Let ALICE work while your computer is off", "Continue with your account", "Advanced: your own server", "goes on working on this computer as it is");
         hasNot(s, "alice.example", "Password");
         """,
     )
@@ -79,6 +79,8 @@ def test_signing_in_goes_through_the_browser_and_shows_the_recovery_code_once():
                 {"ok": True, "state": "finished", "result": {"ok": True, "state": "approved", "recovery_code": "AAAA-BBBB"}},
             ],
             "recovery_seen": {"ok": True},
+            "upload": [{"ok": True, "state": "ask", "preview": PREVIEW}],
+            "give": {"ok": True},
         },
         """
         await draw();
@@ -87,13 +89,76 @@ def test_signing_in_goes_through_the_browser_and_shows_the_recovery_code_once():
         await tick(2500);
         has(dialog.textContent, "Go on in your browser", "Open the page again");
         await tick(3000);
-        has(dialog.textContent, "AAAA-BBBB", "Write it on paper");
-        await press(dialog, "I wrote it down");
+        has(dialog.textContent, "AAAA-BBBB", "only this code opens your encrypted data");
+        button(dialog, "Continue").click();  // not before it was kept
+        eq(sent("recovery_seen").length, 0);
+        await press(dialog, "Save as a file");
+        eq(saved.map((f) => [f.name, f.text.includes("AAAA-BBBB")]), [["ALICE recovery code.txt", true]]);
+        await press(dialog, "Continue");
         eq(sent("recovery_seen").length, 1);
         eq(sent("connect_cancel").length, 0);
+        // then what a new account still needs: who answers in the cloud
+        has(dialog.textContent, "Which one should work in the cloud?", "Your Claude account");
+        const box = [...dialog.all()].find((n) => n.type === "checkbox");
+        eq(box.checked, false);
+        box.checked = true;
+        [...dialog.all()].find((n) => n.className === "acct-list").fire("change");
+        answers["/api/cloud/state"] = [{ ok: true, model_ready: false }, { ok: true, model_ready: true, model: "claude:x" }];
+        await press(dialog, "Start");
+        has(dialog.textContent, "Your first cloud chat is getting ready");
+        await tick(12000);
+        eq(calls.filter((c) => c[0] === "newCloudChat").length, 1);
         if (!overlay.hidden) throw new Error("the window stayed open");
         """,
     )
+
+
+@node
+def test_the_place_for_the_pages_code_shows_only_when_the_browser_did_not_come_back():
+    run(
+        {
+            "/api/account": {"ok": True, "signed_in": False, "url": "", "own_server": False},
+            "connect": {"ok": True},
+            "connect_state": [{"ok": True, "state": "opened"}, {"ok": True, "state": "done"}],
+            "connect_code": {"ok": False, "error": "That code isn't right.", "code": "code"},
+        },
+        """
+        const real = Date.now, t0 = real();
+        Date.now = () => t0 + now;
+        await draw();
+        await press(page, "Continue with your account");
+        const typed = dialog.querySelector(".acct-typed");
+        await tick(1000);
+        eq(typed.hidden, true);
+        await tick(3000);
+        eq(typed.hidden, true);  // the browser is on its way back
+        await tick(4000);
+        eq(typed.hidden, false);
+        has(typed.textContent, "the page shows a code. Type it here.", "press Back in your browser");
+        await press(typed, "Continue");
+        has(dialog.textContent, "That code isn't right.");
+        """,
+    )
+
+
+@node
+def test_an_account_without_an_address_is_asked_once():
+    ways = {"identities": [], "passkeys": [], "password": True, "name": "ada"}
+    info = INFO | {"ways": ways, "offers": {"email": True, "google": False}}
+    run(
+        HOME | {"about": {"ok": True, "info": info}, "connect": {"ok": True}, "connect_cancel": {"ok": True}, "connect_state": {"ok": True, "state": "opened"}},
+        """
+        has(await draw(), "Add a mail address to your account", "with a code sent to your mail");
+        await press(page, "Add my address");
+        eq(sent("connect").map((c) => c.mode), ["add"]);
+        await press(dialog, "Cancel");
+        await press(page, "Later");
+        hasNot(page.textContent, "Add a mail address");
+        hasNot(await draw(), "Add a mail address");
+        """,
+    )
+    for other in ({"offers": {"email": False, "google": False}}, {"ways": INFO["ways"]}):  # nothing to add it with; has one
+        run(HOME | {"about": {"ok": True, "info": info | other}}, 'hasNot(await draw(), "Add a mail address");')
 
 
 @node
@@ -130,7 +195,7 @@ def test_a_server_from_before_the_page_takes_a_name_and_a_password_here():
         """
         await draw();
         await press(page, "Continue with your account");
-        has(page.textContent, "Sign in with a name and a password", "Create account");
+        has(page.textContent, "Sign in with a name and a password", "Back");
         """,
     )
 
@@ -149,12 +214,12 @@ def test_the_steps_lead_to_a_model_and_nothing_goes_up_unticked():
         const s = await draw();
         has(s, "It has no model yet", "Choose", "Google", "chat, search the web".slice(0, 0) + "Commands in the cloud", "waiting to be let in");
         await press(page, "Choose");
-        has(dialog.textContent, "The server can read what you tick here", "Claude", "GROQ_API_KEY", "OPENAI_API_KEY", "42 notes");
+        has(dialog.textContent, "The server can read what you tick.", "Your Claude account ada", "Your Groq key", "Your OpenAI key", "42 notes");
         const boxes = [...dialog.all()].filter((n) => n.type === "checkbox");
         eq(boxes.map((b) => b.checked), [false, true, false, false]);
         boxes[1].checked = false;
         boxes[0].checked = true;
-        await press(dialog, "Let the cloud use these");
+        await press(dialog, "Start");
         eq(sent("give"), [{ action: "give", logins: ["claude-ada.json"], keys: [], memory: false, forget: false }]);
         has(page.textContent, "Getting its model");
         await tick(6000);
@@ -176,9 +241,13 @@ def test_a_new_device_waits_shows_its_code_and_goes_on_by_itself():
         },
         """
         const s = await draw();
-        has(s, "One more step", "123456", "AB12 CD34", "Use your recovery code", "Lost every device and the code?");
+        has(s, "Last step: approve it on your phone", "press “Add a device”", "My phone isn't with me");
+        hasNot(s, "123456", "Recovery code");  // folded away: the phone is the short way
+        unfold(page);
+        has(page.textContent, "123456", "AB12 CD34", "With your recovery code", "Lost every device and the code?");
         await tick(9000);
         has(page.textContent, "ALICE in the cloud");
+        has(dialog.textContent, "This computer was added", "Open my chats");
         """,
     )
 
@@ -196,14 +265,14 @@ def test_a_phone_is_let_in_with_one_yes_and_an_old_sign_in_is_asked_again():
         },
         """
         await draw();
-        button(page, "Show the code").click();
+        button(page, "Add my phone").click();
         await tick(1000);
         eq(sent("connect")[0].mode, "confirm");
         eq(sent("invite").length, 2);
-        has(dialog.textContent, "Scan this with ALICE on your phone");
+        has(dialog.textContent, "Scan this square with your phone");
         await tick(3200);
-        has(dialog.textContent, "Let Pixel in?");
-        await press(dialog, "Let it in");
+        has(dialog.textContent, "Add this phone?", "Pixel scanned the square just now");
+        await press(dialog, "Add");
         eq(sent("invite_accept").length, 1);
         """,
     )
@@ -269,7 +338,7 @@ def test_the_first_yes_needs_something_ticked():
         """
         await draw();
         await press(page, "Choose");
-        eq(button(dialog, "Let the cloud use these").disabled, true);
+        eq(button(dialog, "Start").disabled, true);
         """,
     )
 
@@ -374,7 +443,8 @@ def test_a_window_that_shows_a_code_once_is_kept_and_the_next_one_is_not():
         await draw();
         await press(page, "New recovery code");
         eq(dialog.classList.contains("is-kept"), true);
-        await press(dialog, "I wrote it down");
+        await press(dialog, "I wrote it down on paper");
+        await press(dialog, "Continue");
         ctx.showDialog(() => {});
         eq(dialog.classList.contains("is-kept"), false);
         """,
@@ -391,6 +461,7 @@ def test_a_new_code_takes_the_old_ones_place_without_wiping_the_recovery_code_be
         },
         """
         await draw();
+        unfold(page);
         const field = [...page.all()].find((n) => n.tagName === "INPUT");
         field.value = "7KQP-M2";
         await tick(65 * 4000 + 1000);
@@ -414,7 +485,7 @@ def test_a_pc_that_was_let_in_shows_the_account_fingerprint_to_compare():
         """
         await draw();
         await tick(4500);
-        has(dialog.textContent, "This PC is in", "5F2A-91C0", "it shows the same account fingerprint");
+        has(dialog.textContent, "This computer was added", "5F2A-91C0", "If it shows another one, sign out here");
         """,
     )
 
@@ -488,12 +559,12 @@ def test_letting_a_phone_in_asks_for_a_fresh_proof_when_the_last_one_ran_out_mea
         },
         """
         await draw();
-        await press(page, "Show the code");
+        await press(page, "Add my phone");
         await tick(1600);
-        button(dialog, "Let it in").click();
+        button(dialog, "Add").click();
         await tick(1000);
         eq(sent("invite_accept").length, 2);
-        has(toasts.join(), "Your phone is in");
+        has(toasts.join(), "Your phone was added");
         """,
     )
 
@@ -504,7 +575,7 @@ def test_a_known_phone_that_scans_the_code_again_is_simply_back():
         HOME | {"invite": {"ok": True, "qr": "<svg/>", "ends": 99999999999}, "invite_state": {"ok": True, "found": {"name": "Pixel", "kind": "phone", "known": True}}},
         """
         await draw();
-        await press(page, "Show the code");
+        await press(page, "Add my phone");
         await tick(1600);
         has(toasts.join(), "Pixel is back in");
         eq(overlay.hidden, true);
@@ -520,18 +591,14 @@ def test_a_new_account_whose_set_up_was_cut_off_gets_its_recovery_code_when_the_
 
 # --------------------------------------------------------------------------------------- the rest of the window (cloud.js)
 CLOUD_JS = """
-const li = new Node_("li"), a = new Node_("a"), icon = new Node_("span"), name = new Node_("span"), dot = new Node_("span");
-const rail = new Node_("ul"), plus = new Node_("button"), side = new Node_("div"), wrap = new Node_("div"), composer = new Node_("div");
-rail.id = "rail"; plus.id = "newChat"; composer.id = "composer"; dot.id = "projDot"; dot.dataset.part = "new-dot";
-a.dataset.sec = "projects"; icon.dataset.cds = "Icon"; name.dataset.i18n = ""; name.textContent = "Create";
-const own = icon.cloneNode(); plus.append(own);
-a.append(icon, name, dot); li.append(a); rail.append(li); side.append(rail, plus); wrap.append(composer); body.append(side, wrap);
-const plain = Node_.prototype.removeAttribute;
-Node_.prototype.removeAttribute = function (k) { if (k.startsWith("data-")) delete this.dataset[k.slice(5).replace(/-(\\w)/g, (x, c) => c.toUpperCase())]; plain.call(this, k); };
-const find = (q) => (q === "#rail [data-sec=projects]" ? rail.querySelector("[data-sec=projects]") : body.querySelector(q));
+const rail = new Node_("ul"), li = new Node_("li"), plus = new Node_("button"), side = new Node_("div"), wrap = new Node_("div"), composer = new Node_("div");
+rail.id = "rail"; plus.id = "newChat"; composer.id = "composer"; wrap.id = "composerWrap"; li.textContent = "Prism";
+rail.append(li); side.append(rail, plus); wrap.append(composer); body.append(side, wrap);
 Object.assign(ctx, {
-  $: (q) => ({ "#overlay": overlay, "#dialog": dialog })[q] || find(q), window: ctx, app: new Node_("div"), input: new Node_("textarea"),
-  setCdsIcon: (n, i) => { n.dataset.icon = i; }, S: { sessions: [], pcSessions: [], status: {} }, drawSessions() {}, markSection() {}, closeProject() {},
+  $: (q) => ({ "#overlay": overlay, "#dialog": dialog })[q] || body.querySelector(q), window: ctx, app: new Node_("div"), input: new Node_("textarea"),
+  atIc: (i) => { const n = new Node_("i"); n.dataset.ic = i; return n; },
+  luIconBtn: (i, label, f) => { const b = new Node_("button"); b.title = label; b.addEventListener("click", f); return b; },
+  S: { sessions: [], pcSessions: [], status: {} }, drawSessions() {}, markSection() {}, closeProject() {},
   leaveChat() {}, renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
   EventSource: class { close() {} }, sessionStorage: { getItem: () => null, removeItem() {} },
 });
@@ -555,9 +622,7 @@ def test_the_cloud_is_in_the_sidebar_and_its_button_leads_in_without_an_account(
         const row = body.querySelector("#cloudRow");
         eq(rail.children.length, 2);
         has(row.textContent, "Cloud", "sign in");
-        hasNot(row.textContent, "Create");
-        if (row.querySelector("#projDot") || row.dataset.sec) throw new Error("the row is still the projects row");
-        eq(rail.children[0].textContent, "Create");
+        eq(rail.children[0].textContent, "Prism");
         row.click();
         const button = body.querySelector("#newCloudChat");
         eq(side.children.indexOf(button) + 1, side.children.indexOf(plus));
@@ -582,14 +647,14 @@ def test_a_cloud_chat_says_where_it_runs_and_that_it_has_no_model():
         answers["/api/cloud/sessions"] = () => [];
         await ctx.newCloudChat();
         await flush();
-        eq(body.querySelector("#cloudRow").querySelector(".d-cloud-state").textContent, "");
+        eq(body.querySelector("#cloudRow").querySelector(".lu-cloud-state").textContent, "");
         const line = body.querySelector("#cloudLine");
         eq(wrap.children.indexOf(line) + 1, wrap.children.indexOf(composer));
         has(line.textContent, "no model yet", "Choose one");
         line.querySelector("button").click();
         eq(shown, ["account"]);
         await ctx.newCloudChat();
-        has(body.querySelector("#cloudLine").textContent, "goes on with your PC off");
+        has(body.querySelector("#cloudLine").textContent, "it goes on while your PC is off");
         hasNot(body.querySelector("#cloudLine").textContent, "Choose one");
         ctx.leaveCloud();
         eq(body.querySelector("#cloudLine"), null);

@@ -137,7 +137,7 @@ def environment_lines(cfg: Any = None, now: datetime | None = None) -> list[str]
 # ------------------------------------------------------------------------------------------------ per message
 def clock(now: datetime | None = None) -> str:
     """'saat 14:55, Wed 2026-12-16, UTC+03:00'. It starts with 'saat' like the old stamp: the app strips a trailing
-    '[saat ...]' from text it shows (duet.js), and tools are not guessed from it."""
+    '[saat ...]' from text it shows (lumiere.js), and tools are not guessed from it."""
     now = now or datetime.now()
     return f"saat {now:%H:%M}, {DAYS[now.weekday()]} {now:%Y-%m-%d}, {utc_offset(now)}"
 

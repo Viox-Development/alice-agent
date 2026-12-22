@@ -23,7 +23,6 @@ from typing import Any
 
 from alice.account import client as cl
 from alice.account import device
-from alice.account import passwords
 from alice.i18n import _
 
 KIND = "pc"  # this PC runs PC chats: the "hands" of #1050
@@ -84,7 +83,6 @@ class _Holder:
         self.lock = threading.Lock()  # for this object's own fields, never held during a call to the server
         self.doing = threading.Lock()  # one change to the account at a time (not in _FREE)
         self.client: cl.AccountClient | None = None
-        self.signup: tuple[str, bytes] | None = None  # (server URL, TOTP secret) between "totp" and "sign_up"
         self.link: _Link | None = None  # a sign-in going on in the browser
         self.came: str = ""  # the last link that worked: its page may come back twice
         self.invite: dict[str, Any] | None = None  # the QR code shown for a new phone: {"key", "ends"}
@@ -125,14 +123,6 @@ class AccountPanel:
     @_client.setter
     def _client(self, value: cl.AccountClient | None) -> None:
         self._h.client = value
-
-    @property
-    def _signup(self) -> tuple[str, bytes] | None:
-        return self._h.signup
-
-    @_signup.setter
-    def _signup(self, value: tuple[str, bytes] | None) -> None:
-        self._h.signup = value
 
     # ---------------------------------------------------------------------------------------------------- helpers
     def _make(self, url: str) -> cl.AccountClient:
@@ -452,20 +442,6 @@ class AccountPanel:
             return {}
         if action == "reset_start":
             return {"recovery_code": self._made(self._need().start_over())}
-        if action == "totp":
-            c = self._make(text("url") or cl.default_server())
-            secret, typed = c.new_totp()
-            self._signup = (c.url, secret)
-            from alice import qr
-
-            return {"secret": typed, "qr": qr.svg(passwords.totp_uri(secret, text("name") or "ALICE", "ALICE Lumière"))}
-        if action == "sign_up":
-            if self._signup is None or self._signup[0] != cl.check_url(text("url") or cl.default_server()):
-                raise cl.AccountClientError(_("Start again: get a new authenticator code first."))
-            c = self._make(self._signup[0])
-            code = c.sign_up(text("name"), str(d.get("password") or ""), self._signup[1], text("totp"))
-            self._signup, self._client = None, c
-            return {"recovery_code": self._made(code), "state": c.state}
         if action == "sign_in":
             c = self._make(text("url") or cl.default_server())
             try:

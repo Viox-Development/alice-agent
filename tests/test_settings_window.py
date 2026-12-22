@@ -22,7 +22,7 @@ ALL_JS = JS + "".join(PAGE_JS.values())
 
 def test_the_window_and_its_pages_are_served_and_loaded_in_order():
     assert STATIC_FILES["settings.js"] == "text/javascript" and STATIC_FILES["settings.css"] == "text/css"
-    order = [HTML.index('src="/static/ui.js"'), HTML.index('src="/static/duet.js"'), HTML.index('src="/static/settings.js"')]
+    order = [HTML.index('src="/static/ui.js"'), HTML.index('src="/static/lumiere.js"'), HTML.index('src="/static/settings.js"')]
     order += [HTML.index(f'src="/static/{n}"') for n in PAGES] + [HTML.index('src="/static/main.js"')]
     assert order == sorted(order)
     for n in PAGES:

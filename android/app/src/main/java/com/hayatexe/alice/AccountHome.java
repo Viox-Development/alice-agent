@@ -147,6 +147,10 @@ final class AccountHome {
         else sp(c).edit().remove("recovery_unseen").apply();
     }
 
+    /** The user said "later" to adding a mail address to an account that has none: asked once, not every time. */
+    static boolean mailLater(Context c) { return sp(c).getBoolean("mail_later", false); }
+    static void setMailLater(Context c) { sp(c).edit().putBoolean("mail_later", true).apply(); }
+
     static void chooseCloud(Context c) { choosePc(c, CLOUD); }
 
     /** The one tunnel to the chosen PC. The server hands each envelope out once, so the page, notifications and
@@ -170,7 +174,7 @@ final class AccountHome {
         if (a != null) a.signOut();
         synchronized (AccountHome.class) {
             sp(c).edit().remove("server").remove("pc").remove("session").remove("link").remove("link_url").remove("link_mode")
-                    .remove("recovery_unseen").apply();
+                    .remove("recovery_unseen").remove("mail_later").apply();
             client = null;
             tunnel = null;
         }

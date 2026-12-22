@@ -204,11 +204,9 @@ function show(tab) {
   if (S.tab === tab && STACK[tab].length) { popAll(tab); return; }
   S.tab = tab;
   $$("#views .view").forEach((v) => { v.hidden = v.dataset.tab !== tab; });
-  $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   try { localStorage.setItem("alice-tab", tab); } catch (e) { /* private window */ }
   RENDER[tab]();
 }
-$$("#tabs button").forEach((b) => b.addEventListener("click", () => { haptic(); show(b.dataset.tab); }));
 // Opens a detail page over a tab (project, agent, automations...). The Android back key and "‹" close it.
 function push(tab, title, build, backLabel) {
   const v = $("#v-" + tab);
@@ -440,85 +438,10 @@ function levelText(table) {
   return ((table[S.status.thinking_effective || S.status.thinking] || [_("thinking")])[0]);
 }
 
-function buildChat() {
-  const v = $("#v-chat");
-  v.replaceChildren();
-  const hd = el("div", "hd center");
-  hd.id = "chatHd";
-  const body = el("div", "scroll");
-  body.id = "chatScroll";
-  const msgs = el("div");
-  msgs.id = "msgs";
-  body.appendChild(msgs);
-  const chips = el("div", "chips");
-  chips.id = "chips";
-  const comp = el("form", "comp");
-  comp.id = "composer";
-  comp.autocomplete = "off";
-  const plus = el("button", "plus");
-  plus.type = "button";
-  plus.setAttribute("aria-label", _("Attach"));
-  plus.appendChild(svg("plus"));
-  plus.addEventListener("click", () => { haptic(); attachMenu(); });
-  const box = el("div", "in");
-  const att = el("div", "att");
-  att.id = "att";
-  att.hidden = true;
-  const ta = el("textarea");
-  ta.id = "q";
-  ta.rows = 1;
-  ta.placeholder = _("Write to ALICE…");
-  ta.setAttribute("enterkeyhint", "send");
-  box.append(att, ta);
-  const go = el("button", "round");
-  go.type = "button";
-  go.id = "go";
-  comp.append(plus, box, go);
-  v.append(hd, body, chips, comp);
-  ta.addEventListener("input", () => { autosize(ta); updateComposer(); });
-  ta.addEventListener("focus", () => document.body.classList.add("kb"));
-  ta.addEventListener("blur", () => setTimeout(() => document.body.classList.remove("kb"), 120));
-  ta.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); send(); }
-  });
-  go.addEventListener("click", () => {
-    haptic();
-    if (S.busy && !ta.value.trim()) { api("/api/stop", { sid: S.sid }); return; }
-    if (ta.value.trim() || S.images.length || S.files.length) send();
-    else voiceSheet();
-  });
-  S.chatBuilt = true;
-  drawChatHead();
-  drawChips();
-  updateComposer();
-  wfLine();
-  loadHistory();
-}
+function buildChat() {}  // dm.js has it
 function autosize(ta) { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; }
-function updateComposer() {
-  const go = $("#go"), ta = $("#q");
-  if (!go) return;
-  const has = !!(ta.value.trim() || S.images.length || S.files.length);
-  go.replaceChildren();
-  go.classList.toggle("stop", S.busy && !has);
-  if (S.busy && !has) { go.appendChild(svg("stop")); go.setAttribute("aria-label", _("Stop")); }
-  else if (has) { go.appendChild(svg("up")); go.setAttribute("aria-label", _("Send")); }
-  else { go.appendChild(svg("mic")); go.setAttribute("aria-label", _("Dictate")); }
-}
-function drawChatHead() {
-  const hd = $("#chatHd");
-  if (!hd) return;
-  hd.replaceChildren();
-  const s = S.sessions.find((x) => x.id === S.sid);
-  const t = el("button", "t");
-  t.append(el("b", "", s ? s.title || _("(empty)") : _("New chat")));
-  const conn = el("small", S.online ? "" : "off", (AliceBackend.kind === "cloud" ? _("Cloud") : S.remote && S.remote.host ? S.remote.host : _("Computer")) + (S.online ? _(" · connected") : _(" · not connected")));
-  t.appendChild(conn);
-  if (s) t.addEventListener("click", () => renameSession(s));
-  hd.append(iconBtn("hist", _("Past chats"), historySheet), t,
-    iconBtn("phone", _("Call ALICE"), () => startCall()),
-    iconBtn("plus", _("New chat"), newChat));
-}
+function updateComposer() {}  // dm.js has it
+function drawChatHead() {}  // dm.js has it
 function drawChips() {
   const c = $("#chips");
   if (!c) return;
@@ -664,15 +587,7 @@ function showCleared() {
   $("#msgs").replaceChildren();
   emptyChat();
 }
-function emptyChat() {
-  const e = el("div", "empty");
-  e.id = "chatEmpty";
-  const img = el("img");
-  img.src = "/static/alice.png";
-  img.alt = "";
-  e.append(img, el("div", "", S.status.user ? _("Hi {name}. What shall we do?", { name: S.status.user }) : _("What shall we do?")));
-  $("#msgs").appendChild(e);
-}
+function emptyChat() {}  // dm.js has it
 function addNode(n) {
   const e = $("#chatEmpty");
   if (e) e.remove();
@@ -686,34 +601,19 @@ function stick(force) {
   if (force || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 160) sc.scrollTop = sc.scrollHeight;
 }
 let typingEl = null;
-function showTyping(on) {
-  if (on && !typingEl && S.chatBuilt) { typingEl = el("div", "typing"); typingEl.append(el("i"), el("i"), el("i")); addNode(typingEl); }
-  if (!on && typingEl) { typingEl.remove(); typingEl = null; }
-  if (on && typingEl && typingEl !== $("#msgs").lastElementChild) $("#msgs").appendChild(typingEl);
-}
+function showTyping() {}  // dm.js has it
 /* ALICE's emoji reactions on a user message (👍 done, 👌 got it, 👀 looking into it...), on its bubble's corner */
 function showReactions(row, emojis) {
   if (!row) return;
   let box = row.querySelector(".reacts");
   if (!emojis || !emojis.length) { if (box) box.remove(); return; }
   // the pill sits on the bubble's bottom corner (absolute, so it never changes the layout): the bubble is the row's
-  // .bubble / Duet's [data-row-bubble], or the row itself on the phone's plain .u
-  if (!box) { box = el("div", "reacts"); (row.querySelector("[data-row-bubble], .bubble") || row).appendChild(box); }
+  // .lu-mine, or the row itself where a plain .u was drawn
+  if (!box) { box = el("div", "reacts"); (row.querySelector(".lu-mine") || row).appendChild(box); }
   box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
 }
 const userRowFor = (text) => [...$$(".u, .turn-user", $("#msgs"))].reverse().find((r) => r.dataset.say === text) || null;
-function addUser(text, images) {
-  const b = el("div", "u");
-  b.dataset.say = text || "";
-  for (const src of images || []) {
-    const i = el("img");
-    i.src = src.startsWith("data:") ? src : "data:image/png;base64," + src;
-    b.appendChild(i);
-  }
-  if (text) b.appendChild(document.createTextNode(text));
-  addNode(b);
-  stick(true);
-}
+function addUser() {}  // dm.js has it
 // Tools in a row share one "steps" card; the header is a summary, a tap opens the list.
 function makeSteps() {
   const box = el("div", "steps run");
@@ -764,7 +664,7 @@ let historyRenderCount = 80;
 
 // Everything's day cards (morning brief, tool of the day) and suggestion cards: dm.js draws them
 // eslint-disable-next-line no-unused-vars
-function cardNode(card) { return null; }
+function cardNode() {}  // dm.js has it
 function renderHistoryBatch(items) {
   const msgs = $("#msgs");
   if (!msgs) return;
@@ -1264,15 +1164,16 @@ function renameSession(s) {
 /* Three ways: the phone's speech recognition in the Android app (live text), the browser microphone on a secure connection,
    and when neither is there, the phone's voice recorder (a file), transcribed on the computer (/api/transcribe). */
 let voice = null;
-function voiceSheet() {
-  if (!NATIVE && !(navigator.mediaDevices && window.isSecureContext && window.MediaRecorder)) { $("#audioPick").click(); return; }
-  voice = { text: "", partial: "", t0: Date.now(), timer: null, rec: null, chunks: [], stream: null };
+// put(text): where what was said goes; without it, into the chat and off
+function voiceSheet(put) {
+  if (!NATIVE && !(navigator.mediaDevices && window.isSecureContext && window.MediaRecorder)) { audioInto = put; $("#audioPick").click(); return; }
+  voice = { put, text: "", partial: "", t0: Date.now(), timer: null, rec: null, chunks: [], stream: null };
   let wave, heard, info, root;
   openSheet((c) => {
     root = el("div", "voice");
     const top = el("div", "row");
     info = el("span", "", _("Listening · 0:00"));
-    top.append(info, el("span", "", _("Sends when you stop talking")));
+    top.append(info, el("span", "", put ? _("Goes into the box when you stop talking") : _("Sends when you stop talking")));
     wave = el("div", "wave");
     for (let i = 0; i < 18; i++) wave.appendChild(el("i"));
     heard = el("div", "heard", "");
@@ -1343,7 +1244,7 @@ async function stopVoice(sendIt) {
     try { if (sendIt) NATIVE.stopListening(); else NATIVE.cancelListening(); } catch (e) { /* yok */ }
     const text = (v.text + " " + v.partial).trim();
     closeSheet();
-    if (sendIt && text) putAndSend(text);
+    if (sendIt && text) (v.put || putAndSend)(text);
     return;
   }
   if (v.rec) {
@@ -1354,19 +1255,20 @@ async function stopVoice(sendIt) {
   }
   closeSheet();
   if (!sendIt || !v.chunks.length) return;
-  transcribeAndSend(new Blob(v.chunks, { type: v.rec.mimeType || "audio/webm" }));
+  transcribeAndSend(new Blob(v.chunks, { type: v.rec.mimeType || "audio/webm" }), v.put);
 }
+let audioInto = null;
 $("#audioPick").addEventListener("change", (e) => {
   const f = e.target.files && e.target.files[0];
   e.target.value = "";
-  if (f) transcribeAndSend(f);
+  if (f) transcribeAndSend(f, audioInto);
 });
-async function transcribeAndSend(blob) {
+async function transcribeAndSend(blob, put) {
   toast(_("Transcribing…"));
   const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
   const r = await api("/api/transcribe", { audio: b64, mime: blob.type || "audio/webm" });
   if (!r || !r.ok || !r.text) return toast((r && r.error) || _("Couldn't make out the audio"));
-  putAndSend(r.text);
+  (put || putAndSend)(r.text);
 }
 function putAndSend(text) {
   const ta = $("#q");
@@ -1393,53 +1295,8 @@ async function loadProjects() {
   if (S.tab === "proj" && top && top.refresh) top.refresh();
   updateBellBadge();
 }
-function renderProjects() {
-  const v = $("#v-proj");
-  if (STACK.proj.length) return;
-  v.replaceChildren();
-  const hd = el("div", "hd");
-  hd.appendChild(el("h1", "", _("Projects")));
-  const body = el("div", "scroll");
-  body.id = "projList";
-  const fab = btn("fab", _("New project"), newProject, "plus");
-  v.append(hd, body, fab);
-  drawProjects();
-  loadProjects();
-}
-async function drawProjects() {
-  const body = $("#projList");
-  if (!body) return;
-  body.replaceChildren();
-  if (!S.projects.length) {
-    body.appendChild(el("div", "empty", _("No projects yet. Give a big job to an agent team led by ALICE: it splits the work, reviews what's finished and writes you a summary at the end.")));
-    return;
-  }
-  // The details of projects that ask a question are fetched so the question shows on the card.
-  const asking = S.projects.filter((p) => p.questions).slice(0, 4);
-  const details = Object.fromEntries(await Promise.all(asking.map(async (p) => [p.id, await api("/api/project?id=" + encodeURIComponent(p.id))])));
-  body.replaceChildren();
-  for (const p of S.projects.slice(0, 40)) {
-    const card = el("div", "proj");
-    card.setAttribute("role", "button");
-    const h = el("div", "h");
-    const st = p.questions ? "needs_you" : p.status;
-    h.append(el("b", "", p.title || _("(untitled)")), el("span", "st st-" + st, PST[st] || st));
-    card.appendChild(h);
-    const d = details[p.id];
-    for (const q of ((d && d.questions) || []).filter((x) => !x.answer).slice(0, 1)) card.appendChild(askBox(p.id, q));
-    const mem = p.members || [];
-    const done = mem.filter((m) => m.status === "done").length;
-    if (mem.length && p.status !== "done") { const bar = el("div", "bar"); const i = el("i"); i.style.width = Math.round(100 * done / mem.length) + "%"; bar.appendChild(i); card.appendChild(bar); }
-    const meta = el("div", "meta");
-    const avs = el("span", "avs");
-    for (const m of wvTeamGroups(mem).live.slice(0, 5)) { const a = el("i", "", m.name[0].toUpperCase()); a.style.background = colorOf(m.name); avs.appendChild(a); }
-    // who is at work now, not every agent the project ever made (#1223)
-    meta.append(avs, el("span", "", wvTeamLine(mem) || _("no agents")), el("span", "", "· " + rel(p.updated || p.created)));
-    card.appendChild(meta);
-    card.addEventListener("click", (e) => { if (!e.target.closest(".ask")) { haptic(); openProject(p); } });
-    body.appendChild(card);
-  }
-}
+function renderProjects() {}  // dm-create.js has it
+function drawProjects() {}  // dm-create.js has it
 function askBox(pid, q) {
   const box = el("div", "ask");
   const p = el("div");
@@ -1626,7 +1483,7 @@ function renderPc() {
   const img = el("img");
   img.alt = "";
   img.hidden = true;
-  const none = el("div", "none d-loading", _("Loading the screen…"));
+  const none = el("div", "none lu-loading", _("Loading the screen…"));
   const ov = el("div", "ov");
   const g = el("div", "grow");
   g.append(el("b", "", ""), el("small", "stale", _("connecting")));
@@ -1806,7 +1663,7 @@ async function grabShot(target) {
     return true;
   } catch (e) {
     const none = $("#hero .none");
-    if (none) { none.hidden = false; none.classList.remove("d-loading"); none.textContent = _("Could not get the screen. The computer may be locked or asleep."); }
+    if (none) { none.hidden = false; none.classList.remove("lu-loading"); none.textContent = _("Could not get the screen. The computer may be locked or asleep."); }
     const hi = $("#hero img");
     if (hi && !hi.getAttribute("src")) hi.hidden = true;
     const sm = $("#hero small");
@@ -1957,13 +1814,7 @@ function drawTaskAsks(body) {
     body.appendChild(box);
   }
 }
-function updateBellBadge() {
-  const n = S.pending.size + S.taskAsks.length + S.projects.filter((p) => p.questions).length;
-  const b = $("#bellBadge");
-  b.hidden = !n;
-  b.textContent = n;
-  try { if (NATIVE && NATIVE.setBadge) NATIVE.setBadge(n); } catch (e) { /* yok */ }
-}
+function updateBellBadge() {}  // dm.js has it
 function renderBell() {
   const v = $("#v-bell");
   if (STACK.bell.length) return;

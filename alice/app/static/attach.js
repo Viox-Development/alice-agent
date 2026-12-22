@@ -141,21 +141,23 @@ async function attachUpload(f, file, wait) {
   }
 }
 
-/* Sort picked, dropped or pasted files. to: {image(file, other), add(f), drop(f), fail(message)}, have: {files, images}
+/* Sort picked, dropped or pasted files. to: {image(file, other), add(f), drop(f), fail(message)} and, for a message that
+   doesn't go to the open chat, home(): where its files go. have: {files, images}
    already there. image() calls other() when the browser can't show the picture after all: it then goes as a file. A
    file shows at once and fills up while it goes; one that fails is dropped with a message. Nothing goes without a word. */
 async function attachFiles(files, to, have) {
   let n = (have && have.files) || 0, pics = (have && have.images) || 0;
+  const homeOf = to.home || attachHome;
   const wait = to.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const asFile = async (file) => {
     const name = String(file.name || "file");
     if (n >= ATTACH_FILES_MAX) return to.fail(_("at most {n} files can be attached to one message", { n: ATTACH_FILES_MAX }));
-    const home = attachHome(), most = home === "cloud" ? ATTACH_CLOUD_MAX : ATTACH_MAX;
+    const home = homeOf(), most = home === "cloud" ? ATTACH_CLOUD_MAX : ATTACH_MAX;
     if (file.size > most) return to.fail(_("{name} is too large to attach (at most {mb} MB)", { name, mb: most / 1000000 }));
     n++;
     const f = { name, size: file.size, sent: 0, home };
     f.go = () => {  // up to where the open chat's files go; again when that has changed (attachRehome)
-      Object.assign(f, { home: attachHome(), sent: 0, id: undefined });
+      Object.assign(f, { home: homeOf(), sent: 0, id: undefined });
       delete f.text;
       f.up = attachUpload(f, file, wait).then(() => { f.up = null; if (f.draw) f.draw(); }, (e) => {
         f.up = null; f.failed = true; n--;
@@ -169,7 +171,7 @@ async function attachFiles(files, to, have) {
     if (text !== null) f.text = text; else f.go();
     to.add(f);
   };
-  const most = attachHome() === "cloud" ? ATTACH_CLOUD_IMAGES : ATTACH_IMAGES_MAX;
+  const most = homeOf() === "cloud" ? ATTACH_CLOUD_IMAGES : ATTACH_IMAGES_MAX;
   for (const file of Array.from(files || [])) {
     if (attachIsImage(file) && pics < most) { pics++; to.image(file, () => asFile(file)); } else await asFile(file);
   }

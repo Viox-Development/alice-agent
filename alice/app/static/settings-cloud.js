@@ -6,28 +6,64 @@
    The crypto runs in ALICE on this PC (alice/account/client.py, alice/app/account_panel.py): these screens only ask for
    what a person has to say or type, over /api/account and /api/account/action. */
 
+/* One thing to read or do, in the middle of the page or of a window: ALICE's picture, a title, a sentence, buttons. */
+function acctScene(root, o) {
+  root.classList.add("acct-scene");
+  if (o.face) {
+    const img = el("img", "acct-face");
+    img.src = "/static/alice.png";
+    img.alt = "";
+    root.appendChild(img);
+  }
+  const title = el("h2", "at-display", o.title), text = el("p", "acct-lead", o.text || "");
+  root.append(title, text);
+  root.append(...(o.body || []).filter(Boolean));
+  if (o.buttons) { const b = el("div", "acct-acts"); b.append(...o.buttons.filter(Boolean)); root.appendChild(b); }
+  if (o.note) root.appendChild(el("p", "at-note", o.note));
+  return { title, text };
+}
+function acctBtn(label, act, main) {
+  const b = el("button", "at-btn" + (main ? " is-p" : ""), label);
+  b.type = "button";
+  b.addEventListener("click", act);
+  return b;
+}
+/* The recovery code is shown once, here: nothing else on the PC keeps it. The window goes on only after the code was
+   saved, copied or written down, and until then the page goes on saying that nobody kept it. Resolves when it closes. */
 function acctShowCode(title, text, code) {
-  // The recovery code is shown once, here: nothing else on the PC keeps it. Until the button is pressed the page goes on
-  // saying that no recovery code was written down.
-  showDialog((d) => {
-    d.classList.add("is-kept");
-    d.append(el("h2", "", title), el("p", "", text), el("pre", "sx-code is-big", code));
-    const row = el("div", "row");
-    const copy = el("button", "btn", _("Copy"));
-    copy.addEventListener("click", () => navigator.clipboard.writeText(code).then(() => toast(_("Copied"))));
-    const ok = el("button", "btn primary", _("I wrote it down"));
-    ok.addEventListener("click", () => { api("/api/account/action", { action: "recovery_seen" }).then(() => sxRedraw()); closeDialog(); });
-    row.append(copy, ok);
-    d.appendChild(row);
+  return new Promise((resolve) => {
+    showDialog((d) => {
+      d.classList.add("acct-go", "is-kept");
+      const go = acctBtn(_("Continue"), () => { api("/api/account/action", { action: "recovery_seen" }).then(() => sxRedraw()); closeDialog(); resolve(); });
+      go.disabled = true;
+      const kept = () => { go.disabled = false; };
+      const paper = el("button", "acct-link", _("I wrote it down on paper"));
+      paper.type = "button";
+      paper.addEventListener("click", () => { kept(); go.focus(); });
+      acctScene(d, { title, text, body: [el("pre", "sx-code is-big", code)],
+        buttons: [acctBtn(_("Save as a file"), () => { acctSaveCode(code); kept(); }, true),
+          acctBtn(_("Copy"), () => navigator.clipboard.writeText(code).then(() => { toast(_("Copied")); kept(); })), go, paper],
+        note: _("You can go on once you have kept it. ALICE won't show it again.") });
+    });
   });
 }
+function acctSaveCode(code) {
+  const url = URL.createObjectURL(new Blob([_("ALICE Lumière recovery code") + "\n\n" + code + "\n\n" + _("If you lose all your devices, only this code opens your encrypted data. Don't show it to anyone.") + "\n"], { type: "text/plain;charset=utf-8" }));
+  const a = el("a");
+  a.href = url;
+  a.download = _("ALICE recovery code") + ".txt";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 function acctNewCode(code) {
-  acctShowCode(_("Your recovery code"), _("If you lose every device, this code is the only way back to what you keep in your account. Write it on paper and keep it somewhere safe. ALICE won't show it again."), code);
+  return acctShowCode(_("Keep your recovery code"), _("If you lose all your devices, only this code opens your encrypted data."), code);
 }
 async function acctAct(action, body) {
   const r = await api("/api/account/action", Object.assign({ action: action }, body || {}));
   if (r && r.recovery_code && !r.ok) {
-    acctShowCode(_("New recovery code"), _("Removing the device stopped halfway, but this new recovery code is already the only one that works. Write it down, then press Finish under Your devices."), r.recovery_code);
+    acctShowCode(_("New recovery code"), _("Removing the device stopped halfway, but this new recovery code is already the only one that works. Keep it, then press Finish under Your devices."), r.recovery_code);
   } else if (!r || !r.ok) {
     if (!(r && r.code === "confirm")) toast((r && r.error) || _("didn't work"));
   }
@@ -47,7 +83,7 @@ async function acctSure(action, body) {
    ({state, new, recovery_code} or {added}), or null when it was given up. */
 function acctBrowser(o) {
   return new Promise((resolve) => {
-    let done = false;
+    let done = false, since = 0;
     const end = (result) => { if (done) return; done = true; onDialogClose = null; closeDialog(); resolve(result); };
     showDialog((d) => {
       d.classList.add("acct-go", "is-kept");
@@ -57,8 +93,10 @@ function acctBrowser(o) {
       say.hidden = true;
       const code = sxField(_("Code from the page"), "", { mono: true });
       code.autocomplete = "off";
-      const typed = el("details", "acct-typed");
-      typed.append(el("summary", "", _("The page shows a code instead of coming back?")),
+      const typed = el("div", "acct-typed");
+      typed.hidden = true;
+      typed.open = true;
+      typed.append(el("p", "", _("If ALICE didn't come to the front, the page shows a code. Type it here. If you see an error page instead, press Back in your browser.")),
         sxEntry(code, sxBtn(_("Continue"), async () => {
           const r = await api("/api/account/action", { action: "connect_code", code: code.value });
           if (r && r.ok) return handle(r);
@@ -80,6 +118,9 @@ function acctBrowser(o) {
           return false;
         }
         if (r.state === "gone" || r.state === "none") { over(_("The page ran out"), _("It is good for ten minutes. Start again.")); return false; }
+        // done there, but the browser hasn't come back for a while: now the page shows its code, and this has a place for it
+        since = r.state === "done" ? since || Date.now() : 0;
+        typed.hidden = !since || Date.now() - since < 4000;
         title.textContent = r.state === "opened" ? _("Go on in your browser") : r.state === "done" ? _("Signing in") : _("Opening your browser");
         return true;
       };
@@ -101,7 +142,7 @@ function acctBrowser(o) {
         }
         text.textContent = o.mode === "confirm" ? _("Show there that it's you, then this goes on by itself.")
           : o.mode === "add" ? _("Choose there what you want to add, then this goes on by itself.")
-            : _("Sign in there, or make an account. This goes on by itself when you are done.");
+            : _("Sign in there. This goes on by itself when you are done.");
         setTimeout(poll, 900);
       })();
     });
@@ -115,10 +156,10 @@ async function acctContinue(url) {
   if (typeof refreshCloudSessions === "function") refreshCloudSessions(true);
   if (r.state === "approved" && !r.recovery_code) toast(_("Signed in"));
   await showSettings("account");
-  if (r.recovery_code) acctNewCode(r.recovery_code);
+  if (r.recovery_code) { await acctNewCode(r.recovery_code); sxGive(true); }  // a new account: keep the code, then choose who answers
   return true;
 }
-const SX_ACCOUNT = { mode: "in", old: null, reset: 0 };
+const SX_ACCOUNT = { old: null };
 function sxMB(bytes) { return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
 const sxDay = (ts) => new Date(ts * 1000).toLocaleDateString(ALICE_LOCALE, { day: "numeric", month: "long" });
 function sxPicture(svg, alt) {
@@ -166,13 +207,12 @@ async function sxAccount(page) {
 /* Nobody is signed in: what the cloud is for, and one button. */
 function sxCloudDoor(page, d) {
   if (SX_ACCOUNT.old !== null) return sxOldSignIn(page, SX_ACCOUNT.old || d.url);
-  const s = sxSection(page, _("ALICE in the cloud"));
-  s.append(
-    sxLine(_("It goes on without this PC"), _("Start a chat in the cloud, switch the PC off, read the answer on your phone.")),
-    sxLine(_("This PC stays yours"), _("Your chats, files and keys stay here. Nothing the server can read goes up until you choose it.")),
-    sxLine(_("One account for all your devices"), _("New or not, it is the same button. Your browser opens, and you come back here signed in.")),
-    sxActions(sxBtn(_("Continue with your account"), () => acctContinue(), "p")));
-  s.appendChild(sxDisclose(_("Your own server"), (b) => {
+  const s = sxSection(page, "");
+  acctScene(s, { face: true, title: _("Let ALICE work while your computer is off"),
+    text: _("Start something, switch the computer off, read the answer on your phone."),
+    buttons: [acctBtn(_("Continue with your account"), () => acctContinue(), true)],
+    note: _("If you don't want an account, ALICE goes on working on this computer as it is.") });
+  page.appendChild(sxDisclose(_("Advanced: your own server"), (b) => {
     const url = sxField("https://", d.own_server ? d.url : "", { type: "url", mono: true });
     b.append(sxNote(_("Only if you run an ALICE server yourself.")),
       sxEntry(url, sxBtn(_("Continue"), () => { if (url.value.trim()) acctContinue(url.value.trim()); })));
@@ -181,70 +221,57 @@ function sxCloudDoor(page, d) {
 /* A server from before the sign-in page: name, password and authenticator, here. */
 function sxOldSignIn(page, server) {
   const s = sxSection(page, _("Sign in with a name and a password"), _("This server is older than your ALICE and has no sign-in page yet. Whoever runs it can update it."));
-  const up = SX_ACCOUNT.mode === "up";
-  s.appendChild(sxOptions([["in", _("Sign in")], ["up", _("Create account")]], SX_ACCOUNT.mode, (v) => { SX_ACCOUNT.mode = v; sxRedraw(); }, _("Sign in or create an account")));
-  const name = sxField(_("User name"), "");
+  const name = sxField(_("Name"), "");
   const pw = sxField(_("Password"), "", { type: "password" });
-  pw.autocomplete = up ? "new-password" : "current-password";
+  pw.autocomplete = "current-password";
   const totp = sxField(_("6-digit code from your authenticator app"), "");
   totp.inputMode = "numeric";
   totp.autocomplete = "one-time-code";
-  s.append(sxLine(_("User name"), "", name, { stack: true }), sxLine(_("Password"), up ? _("At least 10 characters") : "", pw, { stack: true }));
-  if (up) {
-    const setup = el("div", "sx-totp");
-    s.append(sxLine(_("Second step"), _("A code from an app on your phone is asked at every sign-in"), sxBtn(_("Set up the authenticator"), async () => {
-      const r = await acctAct("totp", { url: server, name: name.value });
+  s.append(sxLine(_("Name"), "", name, { stack: true }), sxLine(_("Password"), "", pw, { stack: true }),
+    sxLine(_("Code"), "", totp, { stack: true }), sxActions(sxBtn(_("Sign in"), async () => {
+      const r = await acctAct("sign_in", { url: server, name: name.value, password: pw.value, totp: totp.value });
       if (!r.ok) return;
-      setup.replaceChildren(sxText("p", "sx-hint", _("Scan this with an authenticator app (or type the key), then enter the code it shows.")), sxPicture(r.qr, _("QR code")), sxCode(r.secret));
-    })), setup);
-  }
-  s.append(sxLine(_("Code"), "", totp, { stack: true }), sxActions(sxBtn(up ? _("Create account") : _("Sign in"), async () => {
-    const r = await acctAct(up ? "sign_up" : "sign_in", { url: server, name: name.value, password: pw.value, totp: totp.value });
-    if (!r.ok) return;
-    pw.value = "";
-    SX_ACCOUNT.old = null;
-    if (r.recovery_code) acctNewCode(r.recovery_code);
-    sxRedraw();
-  }, "p"), sxBtn(_("Back"), () => { SX_ACCOUNT.old = null; sxRedraw(); }, "q")));
+      pw.value = "";
+      SX_ACCOUNT.old = null;
+      sxRedraw();
+    }, "p"), sxBtn(_("Back"), () => { SX_ACCOUNT.old = null; sxRedraw(); }, "q")));
 }
 
-/* Signed in, but no device of the account has let this PC in yet. */
+/* Signed in, but no device of the account has let this PC in yet: the phone scans this square. */
 async function sxCloudPending(page, d) {
-  const s = sxSection(page, _("One more step: let this PC in"), _("You are signed in. Your other devices keep the keys, so one of them has to say yes."));
-  const box = el("div", "sx-phone");
+  const s = sxSection(page, ""), pic = el("div", "acct-pic"), typed = el("div");
+  const more = sxDisclose(_("My phone isn't with me"), (b) => b.appendChild(others));
+  const others = el("div"), wait = sxNote(_("Waiting for your phone. This page goes on by itself."));
+  acctScene(s, { title: _("Last step: approve it on your phone"), text: _("Open ALICE on your phone, press “Add a device” in your account, and scan this square."),
+    body: [pic, wait, more] });
   // The code is good for five minutes. A new one takes its place without drawing the page again: someone may be typing
   // the recovery code below.
   const show = async () => {
     const r = await acctAct("approval_code");
     if (!r.ok) return false;
-    const w = el("div", "sx-phone-w");
-    w.append(sxText("p", "", _("On your phone, open your account in ALICE, choose “Scan its code” under “Let a device in”, and point it at this picture.")),
-      sxText("p", "", _("From another PC: Settings, Cloud and phone, this PC's name, Approve. It asks for these two:")),
-      sxCode(r.code + "\n" + r.fingerprint));
-    box.replaceChildren(sxPicture(r.qr, _("QR code for your phone")), w);
+    pic.replaceChildren(sxPicture(r.qr, _("QR code for your phone")));
+    typed.replaceChildren(sxCode(r.code + "\n" + r.fingerprint));
     return true;
   };
   if (await show()) {
-    s.appendChild(box);
-    const wait = sxNote(_("Waiting for your other device. This page goes on by itself."));
-    s.appendChild(wait);
     let left = 65;
     sxPoll(wait, async () => {
       const c = await acctRead("check");
       if (c.ok && c.state !== "pending") {
         if (typeof refreshCloudSessions === "function") refreshCloudSessions(true);
         await sxRedraw();
-        acctLetIn(_("This PC is in"), _("Look at the device that let this PC in: it shows the same account fingerprint. If it doesn't, sign out here and don't use this server."), c.account_fingerprint);
+        acctIn(c.account_fingerprint);
         return false;
       }
       if (--left <= 0) { left = 65; await show(); }
       return true;
     }, 4000);
-  }
+  } else wait.remove();
+  const o = others;
+  o.appendChild(sxLine(_("From another computer"), _("There: Cloud, this computer's name, Approve. It asks for this code and this fingerprint:"), typed, { stack: true }));
   const rc = sxField(_("Recovery code"), "", { mono: true });
-  const o = sxSection(page, _("No other device at hand?"));
-  o.appendChild(sxLine(_("Use your recovery code"), _("The one you wrote down when you made the account."),
-    sxEntry(rc, sxBtn(_("Continue"), async () => { const c = await acctAct("recover", { recovery_code: rc.value }); if (c.ok) sxRedraw(); })), { stack: true }));
+  o.appendChild(sxLine(_("With your recovery code"), _("The one you kept when you opened the account."),
+    sxEntry(rc, sxBtn(_("Continue"), async () => { const c = await acctAct("recover", { recovery_code: rc.value }); if (c.ok) { await sxRedraw(); acctIn(""); } })), { stack: true }));
   const about = await acctRead("about"), asked = about.ok && about.info.reset;
   if (asked && asked.mine) {
     const ready = asked.at * 1000 <= Date.now();
@@ -263,6 +290,15 @@ async function sxCloudPending(page, d) {
       }, "q")));
   }
   sxSection(page, "").appendChild(sxLine(d.name, _("Not in the account yet"), acctOutBtn()));
+}
+/* This PC was let in. The account's fingerprint is the one thing a dishonest server can't make the same as on the phone. */
+function acctIn(print) {
+  showDialog((d) => {
+    d.classList.add("acct-go");
+    acctScene(d, { face: true, title: _("This computer was added"), text: _("Your cloud chats and memory are here."),
+      buttons: [acctBtn(_("Open my chats"), () => { closeDialog(); closeSettingsWindow(); }, true)],
+      note: print ? _("The device that approved it shows this account fingerprint: {fp}. If it shows another one, sign out here.", { fp: print }) : "" });
+  });
 }
 /* After a device was let in by its code: both screens show the account's fingerprint, the one thing a dishonest server
    can't make the same. (A scanned code carries it, so there is nothing to compare then.) */
@@ -292,6 +328,7 @@ async function sxCloudHome(page, d) {
     page.appendChild(sxNote(_("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it.", { date: sxDay(info.reset.at) }), "bad"));
     page.appendChild(sxActions(sxBtn(_("Stop it"), async () => { if ((await acctAct("reset_stop")).ok) sxRedraw(); }, "p")));
   }
+  sxCloudAddress(page, info);
   if (old) page.appendChild(sxNote(_("This server is older than your ALICE. Until whoever runs it updates it, adding a phone by its code, other ways to sign in and deleting the account are missing here.")));
   sxCloudState(page, d, cloud || {}, up, used);
   if (up.ok && up.state === "on" && used.ok) sxCloudUses(page, up, used);
@@ -299,12 +336,20 @@ async function sxCloudHome(page, d) {
   sxCloudWays(page, info);
   sxCloudEnd(page, d, info, old);
 }
+/* An account from before there were addresses: offered once, and never again after Later. */
+function sxCloudAddress(page, info) {
+  const o = info.offers || {};
+  if (!info.ways || (info.ways.identities || []).length || !(o.email || o.google) || localStorage.getItem("acctNoAddress")) return;
+  const s = sxSection(page, _("Add a mail address to your account"), _("Then you can sign in with Google or with a code sent to your mail."));
+  s.appendChild(sxActions(sxBtn(_("Add my address"), sxAddWay, "p"),
+    sxBtn(_("Later"), () => { localStorage.setItem("acctNoAddress", "1"); s.remove(); }, "q")));
+}
 /* The steps from an empty account to an answer from the cloud, as they stand; the next one has the button. */
 function sxCloudState(page, d, cloud, up, used) {
   const s = sxSection(page, _("ALICE in the cloud"));
   const line = (state, title, help, control) => { const l = sxLine(title, help, control || null); l.classList.add("is-" + state); s.appendChild(l); return l; };
   if (d.recovery_unseen) {
-    line("warn", _("Your recovery code"), _("You haven't said that you wrote it down. Without it, losing every device means losing what is in the account."),
+    line("warn", _("Your recovery code"), _("You haven't kept it yet. Without it, losing all your devices means losing what is in the account."),
       sxBtn(_("Make a new code"), async () => { const r = await acctSure("new_recovery"); if (r.ok) acctNewCode(r.recovery_code); }));
   }
   if (cloud.error) {
@@ -332,14 +377,22 @@ function sxCloudState(page, d, cloud, up, used) {
       sxBtn(_("Choose"), () => sxGive(), "p"));
   }
 }
-/* The user's yes, item by item: what goes up so that the cloud can answer. */
-async function sxGive() {
+/* What a key is called by people who never saw a .env file. */
+const SX_KEYS = { GEMINI_API_KEY: "Gemini", ANTHROPIC_API_KEY: "Claude", OPENAI_API_KEY: "OpenAI", OPENROUTER_API_KEY: "OpenRouter", GROQ_API_KEY: "Groq",
+  CEREBRAS_API_KEY: "Cerebras", MISTRAL_API_KEY: "Mistral", NVIDIA_API_KEY: "NVIDIA", COHERE_API_KEY: "Cohere", SAMBANOVA_API_KEY: "SambaNova", ZAI_API_KEY: "Z.ai",
+  AI_GATEWAY_API_KEY: "Vercel AI Gateway", ELEVENLABS_API_KEY: "ElevenLabs", YOUTUBE_API_KEY: "YouTube", STEAM_API_KEY: "Steam" };
+const sxKeyName = (k) => (SX_KEYS[k] ? _("Your {name} key", { name: SX_KEYS[k] }) : k);
+const sxLoginName = (x) => _("Your {name} account", { name: SX_AI[x.provider] || x.provider });
+const sxLoginWho = (x) => { const n = x.name.replace(/\.json$/, ""), at = n.indexOf(x.provider + "-"); return at === 0 ? n.slice(x.provider.length + 1) : n; };
+/* The user's yes, item by item: what goes up so that the cloud can answer. first: straight after the account was opened;
+   then the window stays until the cloud can answer, and a cloud chat opens. */
+async function sxGive(first) {
   const r = await acctAct("upload", { preview: true });
   if (!r.ok || !r.preview) return;
   const p = r.preview, logins = p.logins || [], keys = [...(p.keys || []), ...(p.keys_left || [])], m = p.memory || {};
   showDialog((d) => {
     d.classList.add("acct-give");
-    d.append(el("h2", "", _("What may ALICE in the cloud use?")));
+    d.append(el("h2", "at-display", _("Which one should work in the cloud?")));
     if (!logins.length && !keys.length) {
       d.append(el("p", "", _("This PC has no AI account or key yet. Connect one first, then come back.")));
       const row = el("div", "row"), go = el("button", "btn primary", _("Connect one"));
@@ -348,7 +401,7 @@ async function sxGive() {
       d.appendChild(row);
       return;
     }
-    d.append(el("p", "", _("The server can read what you tick here: it has to, to answer you while this PC is off. A sign-in you don't tick goes to your own devices only, encrypted, and a key stays here.")));
+    d.append(el("p", "", _("ALICE answers with it while your computer is off.")));
     const list = el("div", "acct-list");
     const box = (label, note, value, on) => {
       const l = el("label", "acct-tick"), i = document.createElement("input"), w = el("span", "acct-tick-w");
@@ -359,20 +412,20 @@ async function sxGive() {
       return i;
     };
     const ticks = [];
-    for (const x of logins) ticks.push(["login", box(SX_AI[x.provider] || x.provider, x.name.replace(/\.json$/, ""), x.name, r.state === "on" && x.where === "cloud")]);
-    for (const k of keys) ticks.push(["key", box(k, _("API key"), k, (p.keys || []).includes(k))]);
+    for (const x of logins) ticks.push(["login", box(sxLoginName(x), sxLoginWho(x), x.name, r.state === "on" && x.where === "cloud")]);
+    for (const k of keys) ticks.push(["key", box(sxKeyName(k), SX_KEYS[k] ? k : _("API key"), k, (p.keys || []).includes(k))]);
     // sent before, and left there when it isn't ticked: nothing but this deletes it
     const drop = m.on && m.in_cloud ? box(_("Delete the notes that are in the cloud"), _("{n} are there from before. Left alone, the server can go on reading them.", { n: m.in_cloud }), "forget", false) : null;
     const dropLine = drop && list.lastChild;
     if (drop) dropLine.remove();
     const notes = m.on ? box(_("What ALICE remembers about you"), _("{n} notes, {size}", { n: m.files, size: sxMB(m.bytes || 0) }), "memory", r.state === "on" && r.memory !== false) : null;
     if (drop) list.appendChild(dropLine);
-    d.appendChild(list);
-    const row = el("div", "row"), no = el("button", "btn", _("Cancel")), yes = el("button", "btn primary", "");
+    d.append(list, el("p", "at-note", _("The server can read what you tick. What you don't tick stays with you.")));
+    const row = el("div", "row"), no = el("button", "btn", first ? _("Later") : _("Cancel")), yes = el("button", "btn primary", "");
     const look = () => {
       const some = ticks.some(([, i]) => i.checked);
       if (drop) { dropLine.hidden = notes.checked; if (notes.checked) drop.checked = false; }
-      yes.textContent = some || r.state === "ask" ? _("Let the cloud use these") : _("Take everything back");
+      yes.textContent = r.state === "ask" ? _("Start") : some ? _("Save") : _("Take everything back");
       yes.disabled = !some && r.state === "ask";
     };
     list.addEventListener("change", look);
@@ -383,6 +436,7 @@ async function sxGive() {
       const on = (kind) => ticks.filter(([k, i]) => k === kind && i.checked).map(([, i]) => i.value);
       const a = await acctAct("give", { logins: on("login"), keys: on("key"), memory: !!(notes && notes.checked), forget: !!(drop && drop.checked) });
       if (!a.ok) { look(); return; }
+      if (first) { sxGetReady(d); return; }
       closeDialog();
       if (drop && drop.checked) acctForgot(a);
       sxRedraw();
@@ -390,6 +444,23 @@ async function sxGive() {
     row.append(no, yes);
     d.appendChild(row);
   });
+}
+/* Until the cloud has what was chosen: about a minute. Closing the window changes nothing, the page says the same. */
+function sxGetReady(d) {
+  d.replaceChildren();
+  d.classList.remove("acct-give");
+  const wait = el("p", "acct-wait", _("This takes about a minute."));
+  acctScene(d, { face: true, title: _("Your first cloud chat is getting ready"), text: _("It opens by itself. You can also close this window and go on with something else."), body: [wait],
+    buttons: [acctBtn(_("Close"), closeDialog)] });
+  sxRedraw();
+  const look = async () => {
+    if (!wait.isConnected || $("#overlay").hidden) return;
+    const c = await api("/api/cloud/state");
+    if (!wait.isConnected || $("#overlay").hidden) return;
+    if (c && c.model_ready) { closeDialog(); closeSettingsWindow(); newCloudChat(); return; }
+    setTimeout(look, 4000);
+  };
+  setTimeout(look, 4000);
 }
 function acctForgot(a) {
   toast(a.kept_by ? _("The notes stay in the cloud: {pcs} still sends its own. Turn them off there too.", { pcs: a.kept_by.join(", ") })
@@ -401,11 +472,11 @@ function sxCloudUses(page, up, r) {
   const s = sxSection(page, _("What ALICE in the cloud may use"), _("On: the server can read it and answer with it. Off: it only goes between your own devices, encrypted, and the server can't read it."));
   for (const x of r.logins || []) {
     const cloud = (x.moving_to || x.where) === "cloud";
-    s.appendChild(sxLine(SX_AI[x.provider] || x.provider, x.name.replace(/\.json$/, "") + (x.moving_to ? " · " + _("moving") : x.where === "local" ? " · " + _("on this PC, not synced yet") : ""),
+    s.appendChild(sxLine(sxLoginName(x), sxLoginWho(x) + (x.moving_to ? " · " + _("moving") : x.where === "local" ? " · " + _("on this PC, not synced yet") : ""),
       sxSwitch(cloud, async (v) => { const a = await acctAct("secret_where", { name: x.name, devices_only: !v }); if (!a.ok) return false; }, x.name)));
   }
   for (const k of r.env || []) {
-    s.appendChild(sxLine(k.name, _("API key") + (k.marked && !k.in_cloud ? " · " + _("on its way") : ""),
+    s.appendChild(sxLine(sxKeyName(k.name), (SX_KEYS[k.name] ? k.name : _("API key")) + (k.marked && !k.in_cloud ? " · " + _("on its way") : ""),
       sxSwitch(k.marked, async (v) => { const a = await acctAct("secret_env", { name: k.name, on: v }); if (!a.ok) return false; }, k.name)));
   }
   s.appendChild(sxLine(_("What ALICE remembers about you"), _("Your memory notes, kept the same here and in the cloud. The server can read them."),
@@ -430,14 +501,14 @@ function sxCloudDevices(page, d, r, g, old) {
     const l = sxLine(_("Removing a device isn't finished"), _("The vaults still have the keys it knew, so nothing new goes in until they change."), sxBtn(_("Finish"), async () => {
       const a = await acctSure("rotate");
       if (!a.ok) return;
-      if (a.recovery_code) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Write this one down."), a.recovery_code);
+      if (a.recovery_code) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Keep this one."), a.recovery_code);
       sxRedraw();
     }, "p"));
     l.classList.add("is-warn");
     devs.appendChild(l);
   }
   if (old) devs.appendChild(sxLine(_("Add your phone"), _("Sign in on the phone with your name and password. It then waits here for your Approve.")));
-  else devs.appendChild(sxLine(_("Add your phone"), _("Open ALICE on the phone, choose “Scan the code on my computer”, and point it at the code shown here."), sxBtn(_("Show the code"), sxInvite, "p")));
+  else devs.appendChild(sxLine(_("Add your phone"), _("Open ALICE on the phone, press “Scan the square on my computer”, and point it at the square shown here."), sxBtn(_("Add my phone"), sxInvite, "p")));
   if (!r.ok) devs.appendChild(sxNote(r.error || _("didn't work")));
   for (const x of r.devices || []) {
     const odd = x.state === "unverified";
@@ -448,7 +519,7 @@ function sxCloudDevices(page, d, r, g, old) {
           if (!(await confirmDialog(_("Remove {name}?", { name: x.name || x.kind }), _("It loses access at once, and the vaults move to new keys. That also gives you a new recovery code."), _("Remove")))) return;
           const a = await acctSure("revoke", { device: x.id });
           if (!a.ok) return;
-          if (a.recovery_code) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Write this one down."), a.recovery_code);
+          if (a.recovery_code) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Keep this one."), a.recovery_code);
           sxRedraw();
         }, "d"),
       ], { mono: false, dot: x.state === "pending" || odd ? "warn" : "ok" }));
@@ -490,7 +561,7 @@ async function sxInvite() {
   if (!r.ok) return;
   showDialog((d) => {
     d.classList.add("acct-invite");
-    const title = el("h2", "", _("Scan this with ALICE on your phone")), text = el("p", "", _("On the phone: ALICE, “Scan the code on my computer”. The code is good for five minutes."));
+    const title = el("h2", "at-display", _("Scan this square with your phone")), text = el("p", "", _("On the phone: ALICE, “Scan the square on my computer”. It is good for five minutes."));
     const row = el("div", "row"), no = el("button", "btn", _("Close"));
     no.addEventListener("click", closeDialog);
     row.append(no);
@@ -498,19 +569,19 @@ async function sxInvite() {
     d.append(title, pic, text, row);
     const poll = async () => {
       if (!pic.isConnected || $("#overlay").hidden) return;
-      if (Date.now() / 1000 > r.ends) { title.textContent = _("The code ran out"); text.textContent = _("Close this and show a new one."); pic.remove(); return; }
+      if (Date.now() / 1000 > r.ends) { title.textContent = _("This square ran out"); text.textContent = _("Close this and show a new one."); pic.remove(); return; }
       const s = await api("/api/account/action", { action: "invite_state" });
       if (!pic.isConnected || $("#overlay").hidden) return;
       if (!s || !s.found) { setTimeout(poll, 1500); return; }
       if (s.found.known) { closeDialog(); toast(_("{name} is back in", { name: s.found.name || _("this phone") })); sxRedraw(); return; }
-      title.textContent = _("Let {name} in?", { name: s.found.name || _("this phone") });
-      text.textContent = _("It scanned the code just now. It will see your account's chats and what your devices share.");
+      title.textContent = _("Add this phone?");
+      text.textContent = _("{name} scanned the square just now. It will see the chats in your account.", { name: s.found.name || _("This phone") });
       pic.remove();
-      const yes = el("button", "btn primary", _("Let it in"));
+      const yes = el("button", "btn primary", _("Add"));
       yes.addEventListener("click", async () => {
         yes.disabled = true;
         const a = await acctSure("invite_accept");
-        if (a.ok) { closeDialog(); toast(_("Your phone is in")); sxRedraw(); } else yes.disabled = false;
+        if (a.ok) { closeDialog(); toast(_("Your phone was added")); sxRedraw(); } else yes.disabled = false;
       });
       no.textContent = _("No");
       row.append(yes);
@@ -537,17 +608,18 @@ function sxCloudSignIn(page, w) {
     if ((await acctSure("remove_way", { kind, id })).ok) sxRedraw();
   }, "d");
   for (const i of w.identities || []) {
-    const title = i.kind === "google" ? "Google" : _("E-mail");
+    const title = i.kind === "google" ? "Google" : _("Code by e-mail");
     s.appendChild(sxItem(title, i.hint, [gone(i.kind, i.id, title)], { mono: false, dot: "ok" }));
   }
   for (const k of w.passkeys || []) {
     s.appendChild(sxItem(_("Fingerprint, face or screen lock"), _("added {date}", { date: sxDay(k.created) }) + (k.last_used ? " · " + _("last used {date}", { date: sxDay(k.last_used) }) : ""), [gone("passkey", k.id, _("Fingerprint, face or screen lock"))], { mono: false, dot: "ok" }));
   }
   if (w.password) s.appendChild(sxItem(_("Name and password"), w.name, [gone("password", "", _("Name and password"))], { mono: false, dot: "ok" }));
-  s.appendChild(sxActions(sxBtn(_("Add another way"), async () => {
-    const r = await acctBrowserAdd();
-    if (r && r.added) { toast(_("Added")); sxRedraw(); }
-  })));
+  s.appendChild(sxActions(sxBtn(_("Add another way"), sxAddWay)));
+}
+async function sxAddWay() {
+  const r = await acctBrowserAdd();
+  if (r && r.added) { toast(_("Added")); sxRedraw(); }
 }
 async function acctBrowserAdd() {
   // "add" itself asks for a fresh proof: with an older sign-in the page opens twice, first to confirm

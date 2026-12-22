@@ -1,4 +1,4 @@
-"""Duet's Tasks and Create, for ALICE.
+"""Focus and Prism: the work ALICE has on, and the files she made.
 
 - Tasks: a job the user gives ALICE that takes more than one answer runs in its own chat (the session tool); that chat
   is a task. Its session meta carries {"task": {"parent": <chat that started it>, "started": ts, "archived": ts}}:
@@ -43,7 +43,7 @@ def _save(name: str, rows: list[dict[str, Any]]) -> None:
 
 # ----------------------------------------------------------------------- Create: files ALICE made
 def record_created(files: list[dict[str, Any]], sid: str = "") -> None:
-    """send_file showed these files to the user: they go to the top of Create (a file sent again moves up)."""
+    """send_file showed these files to the user: they go to the top of Prism (a file sent again moves up)."""
     if not files:
         return
     now = time.time()
@@ -168,6 +168,7 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
             updated = float(t.get("started") or 0)
         state = "running" if sid in running else "done" if t.get("archived") else "ready"
         last, steps = "", 0
+        plan: list[int] = []
         act: dict[str, Any] | None = None
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
@@ -181,6 +182,7 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
                     for c in msg.get("tool_calls") or []:
                         if _call_text(c):
                             act = {"kind": "tool", "text": _call_text(c)}
+                        plan = _plan_of(c) or plan
         except (OSError, ValueError, AttributeError):
             pass
         if act is not None:  # the file is saved after every step: its time is the step's (#1396)
@@ -188,24 +190,39 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
         rows.append({"id": sid, "title": str(m.get("title") or m.get("auto_title") or ""), "parent": t.get("parent", ""),
                      "started": t.get("started") or 0, "updated": updated, "state": state, "steps": steps,
                      "summary": " ".join(last.split())[:400], "archived": t.get("archived") or 0,
-                     "outcome": str(t.get("outcome") or ""), "activity": act})
+                     "outcome": str(t.get("outcome") or ""), "activity": act, "plan": plan})
     rows.sort(key=lambda r: r["updated"], reverse=True)
     return rows
 
 
-def _call_text(call: Any) -> str:
-    """A saved tool call as one short line: the tool and its first text argument ("run_command pytest -q")."""
+def _call_of(call: Any) -> tuple[str, dict[str, Any]]:
+    """A saved tool call as its tool's name and arguments ("" and {} when it can't be read)."""
     fn = call.get("function") if isinstance(call, dict) else None
     if not isinstance(fn, dict):
-        return ""
+        return "", {}
     args: Any = fn.get("arguments")
     if isinstance(args, str):
         try:
             args = json.loads(args)
         except ValueError:
             args = {}
-    first = next((v for v in args.values() if isinstance(v, str) and v.strip()), "") if isinstance(args, dict) else ""
-    return " ".join(f"{fn.get('name') or ''} {first}".split())[:160]
+    return str(fn.get("name") or ""), args if isinstance(args, dict) else {}
+
+
+def _call_text(call: Any) -> str:
+    """A saved tool call as one short line: the tool and its first text argument ("run_command pytest -q")."""
+    name, args = _call_of(call)
+    first = next((v for v in args.values() if isinstance(v, str) and v.strip()), "")
+    return " ".join(f"{name} {first}".split())[:160]
+
+
+def _plan_of(call: Any) -> list[int]:
+    """The steps a todo_write call lists, as [done, all]: the bar on the task's row in Focus. [] for any other call."""
+    name, args = _call_of(call)
+    todos = args.get("todos")
+    if name != "todo_write" or not isinstance(todos, list) or not todos:
+        return []
+    return [sum(1 for t in todos if isinstance(t, dict) and t.get("status") == "done"), len(todos)]
 
 
 QUIET_AFTER = 15 * 60  # s: a running task with no step for this long may be stuck (the same limit as the session tool)
@@ -272,8 +289,8 @@ def task_status(row: dict[str, Any], live: dict[str, Any] | None = None, resume_
     return out
 
 
-# ----------------------------------------------------------------------- Everything: Duet's day cards
-# The main chat gets two cards a day, like Duet's: in the morning a brief (greeting, what is waiting today), in the
+# ----------------------------------------------------------------------- ALICE's own chat: the day's cards
+# The main chat gets two cards a day: in the morning a brief (greeting, what is waiting today), in the
 # afternoon "Tool of the day" (one thing ALICE can do, with a card to try it). A card belongs to the chat that was in
 # front when it was made and sits after the messages that chat had then ("after"), so it keeps its place on reload.
 # Kept in ~/.alice/feed.json for the app; the next turn tells the model about them as its own earlier turns
@@ -286,12 +303,12 @@ TOOLS_OF_DAY: list[dict[str, str]] = [
     {"key": "task", "icon": "tasks",
      "line": "Hand ALICE a long job and let her finish it in the background",
      "title": "Give ALICE your first task",
-     "body": "Write a job that takes several steps on Create. ALICE starts it in Tasks and tells you when it is ready.",
+     "body": "Write a job that takes several steps in Prism. ALICE starts it in Focus and tells you when it is ready.",
      "go": "create"},
     {"key": "create", "icon": "create",
      "line": "Have ALICE make documents and files for you",
      "title": "Get a ready-to-use file",
-     "body": "Ask for a note, a table or a document: ALICE makes the file and keeps it on Create for you.",
+     "body": "Ask for a note, a table or a document: ALICE makes the file and keeps it in Prism for you.",
      "send": "Make me a one-page Markdown study plan for this week and send me the file"},
     {"key": "schedule", "icon": "clock",
      "line": "Let the jobs that repeat run on their own",
@@ -300,8 +317,8 @@ TOOLS_OF_DAY: list[dict[str, str]] = [
      "send": "Every weekday at 08:00, prepare my morning summary"},
     {"key": "channel", "icon": "channel",
      "line": "Keep each topic in its own room",
-     "title": "Open a channel for a topic",
-     "body": "A channel is a chat for one topic with its own purpose; your main chat stays as it is.",
+     "title": "Open a scene for a topic",
+     "body": "A scene is a chat for one topic with its own purpose; your main chat stays as it is.",
      "go": "channels"},
     {"key": "research", "icon": "globe",
      "line": "Have ALICE research the web and sum it up",
@@ -408,7 +425,7 @@ def greeting(name: str, now: float | None = None) -> str:
 
 
 # ----------------------------------------------------------------------- Everything: the one main chat
-# Duet's Everything is a single chat that never ends: ALICE opens it at every start (not a new chat), it is not listed
+# ALICE's own chat is a single one that never ends: ALICE opens it at every start (not a new chat), it is not listed
 # under Sessions, and the day cards go there. Its id is kept in ~/.alice/main.json.
 def main_sid() -> str:
     try:
@@ -425,7 +442,7 @@ def set_main(sid: str) -> None:
 
 
 def pick_main(sessions: list[str], meta: dict[str, dict[str, Any]]) -> str:
-    """The first time: the newest chat that is neither a channel nor a task (the one the user was writing in)."""
+    """The first time: the newest chat that is neither a scene nor a task (the one the user was writing in)."""
     for sid in sessions:
         m = meta.get(sid) or {}
         if not m.get("channel") and not m.get("task"):

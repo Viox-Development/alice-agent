@@ -29,7 +29,7 @@ class Node_ {
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   fire(t, e = {}) { for (let n = this; n; n = n.parent) for (const f of n.listeners[t] || []) f({ type: t, target: this, preventDefault() {}, ...e }); }
-  click() { if (!this.disabled) this.fire("click"); }
+  click() { if (this.download) saved.push({ name: this.download, text: this.href.text }); if (!this.disabled) this.fire("click"); }
   matches() { return false; }
   contains(n) { for (; n; n = n.parent) if (n === this) return true; return false; }
   get lastChild() { return this.children[this.children.length - 1] || null; }
@@ -60,10 +60,12 @@ overlay.hidden = true;
 body.append(overlay);
 overlay.append(dialog);
 let now = 0, timers = [], timerId = 0;
-const answers = {}, calls = [], toasts = [];
+const answers = {}, calls = [], toasts = [], saved = [], kept = {};
+URL.createObjectURL = (blob) => blob;
+URL.revokeObjectURL = () => {};
 const ctx = {
   console, URL, Date, Math, JSON, Promise, Set, Map, Object, encodeURIComponent, ALICE_LOCALE: "en-US",
-  document: { createElement: (t) => new Node_(t) },
+  document: { createElement: (t) => new Node_(t), body },
   el(tag, cls, text) { const e = new Node_(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; },
   _: (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? String(v[k]) : m)),
   $: (q) => ({ "#overlay": overlay, "#dialog": dialog })[q] || null,
@@ -72,6 +74,8 @@ const ctx = {
   clearTimeout: (id) => { timers = timers.filter((t) => t.id !== id); },
   confirmDialog: async () => true,
   navigator: { clipboard: { writeText: async () => {} } },
+  localStorage: { getItem: (k) => kept[k] || null, setItem: (k, v) => { kept[k] = v; } },
+  Blob: class { constructor(parts) { this.text = parts.join(""); } },
   refreshCloudSessions() {}, newCloudChat() { calls.push(["newCloudChat"]); }, closeSettingsWindow() {},
   // what the server says: answers["/api/account"], or an action's name; a list is used up one by one, its last one stays
   api: async (url, sent) => {
@@ -116,6 +120,7 @@ async function draw() {
 }
 ctx.sxRedraw = draw;
 ctx.showSettings = draw;
+const unfold = (root) => { for (const d of root.querySelectorAll("details")) { d.open = true; d.fire("toggle"); } };
 const button = (root, words) => {
   const b = [...root.all()].filter((n) => (n.tagName === "BUTTON") && n.textContent === words);
   if (!b.length) throw new Error("no button " + words + " in: " + root.textContent);

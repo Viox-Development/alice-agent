@@ -11,14 +11,28 @@ import os
 import re
 import subprocess
 import threading
+import time
+from pathlib import Path
 
 import pytest
 
-from tests.test_account_client import device, fast_argon  # noqa: F401 (autouse fixture)
+from alice.account import passwords as pw
+from tests.test_account_client import PASSWORD, SECRET, device, fast_argon  # noqa: F401 (autouse fixture)
 from tests.test_account_link import Page, Server, by_mail
 
 CLASSPATH = os.environ.get("ALICE_ANDROID_TEST_CLASSPATH", "")
 java = pytest.mark.skipif(not CLASSPATH, reason="needs the Android account code compiled: ALICE_ANDROID_TEST_CLASSPATH")
+
+
+def test_both_languages_say_the_same_things_in_everyday_words():
+    names = {}
+    for folder in ("values", "values-tr"):
+        text = (Path(__file__).parents[1] / "android/app/src/main/res" / folder / "strings.xml").read_text(encoding="utf-8")
+        names[folder] = dict(re.findall(r'<string name="(\w+)"[^>]*>(.*?)</string>', text, re.S))
+    assert names["values"].keys() == names["values-tr"].keys()
+    for name, said in names["values-tr"].items():
+        assert not re.search(r"e-posta|[Şş]ifre(?!li)", said, re.I), name  # "mail" and "parola", as everywhere in ALICE
+        assert said.count("%") == names["values"][name].count("%"), name
 
 
 class Phone:
@@ -39,8 +53,6 @@ class Phone:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """(server, phone(), pc(name)): a real HTTP server on this machine, on the real clock."""
-    import time
-
     from alice.account import api
 
     server = Server(tmp_path)
@@ -82,7 +94,10 @@ def by_page(server, phone, address, mode="signin"):
         out = page.call("create")
     server.post.sent.clear()
     assert out["back"].startswith("alice://linked?")
-    return phone("finish", back=out["back"])
+    assert phone("state", link=begun["link"]) == {"state": "done"}  # from here the screen counts the seconds to the code
+    answer = phone("finish", back=out["back"])
+    assert phone("state", link=begun["link"])["code"] == "gone"
+    return answer
 
 
 @java
@@ -129,6 +144,24 @@ def test_a_phone_joins_with_the_computers_code_and_can_pass_the_keys_on(world):
     first.put("cloud", "k", b"v")
     assert second.get("cloud", "k") == b"v"
     assert a("join", text=invite["text"])["code"] == "gone"  # once
+
+
+@java
+def test_an_account_without_an_address_gets_one_from_the_phone(world):
+    server, phone, pc = world
+    now = lambda: pw.totp_at(SECRET, int(time.time() // pw.TOTP_STEP) + 1)  # noqa: E731 - a code works once: the next one
+    old = pc()  # an account with a name and a password, from before there were addresses
+    old.sign_up("ada", PASSWORD, SECRET, pw.totp_at(SECRET, int(time.time() // pw.TOTP_STEP)), server.store.make_invite())
+    a = phone()
+    joined(server, old, a)
+    assert a("info")["info"]["ways"]["identities"] == []  # what makes the phone's screen ask
+    assert a("begin", mode="add")["code"] == "confirm"  # not without proof of who holds the phone
+    begun = a("begin", mode="confirm")
+    page = Page(server, begun)
+    page.call("open")
+    assert a("finish", back=page.call("password", name="ada", password=PASSWORD, totp_code=now())["back"])["state"] == "approved"
+    assert by_page(server, a, "ada@example.com", "add")["added"] == "email"
+    assert by_mail(server, pc("new")) == {"state": "pending", "new": False}  # the address opens the same account
 
 
 @java

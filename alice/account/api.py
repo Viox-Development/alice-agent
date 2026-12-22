@@ -506,7 +506,8 @@ class AccountAPI:
                                "reset": {"device": asked[0], "at": asked[1]} if asked else None}
         if device.state == "approved":
             out.update(ways=self.store.ways(account), usage=self.store.usage(account), limited=self.is_limited(account),
-                       fresh=self.store.fresh(device.id, FRESH), notice=self.settings.notice)
+                       fresh=self.store.fresh(device.id, FRESH), notice=self.settings.notice,
+                       offers=self.links.offered())
         return out
 
     def is_limited(self, account: str) -> bool:

@@ -59,59 +59,46 @@ function refreshCloudSessions(force) {
 // Sessions' header gets a second button beside New chat, New cloud chat. It is there without an account too: then it
 // opens the page that says what the cloud is and signs in (newCloudChat).
 function drawCloudButton() {
+  if ($("#newCloudChat")) return;
   const plus = $("#newChat");
-  if (!plus || $("#newCloudChat")) return;
-  const b = plus.cloneNode(true);
+  if (!plus) return;
+  const b = luIconBtn("cloud", _("New cloud chat"), newCloudChat);
   b.id = "newCloudChat";
-  b.removeAttribute("aria-keyshortcuts");
-  b.removeAttribute("data-i18n-attr");
+  b.classList.add("is-sm");
   b.title = _("New cloud chat: runs on your ALICE account, even with this PC off");
-  b.setAttribute("aria-label", _("New cloud chat"));
-  setCdsIcon(b.querySelector('[data-cds="Icon"]'), "cloud");
-  b.addEventListener("click", newCloudChat);
   plus.before(b);
 }
-// The sidebar's last row, Cloud: the way in, with where it stands beside it. It opens Settings → Cloud and phone.
+// Under Prism in the rail: Cloud, the way in, with where it stands beside it. It opens Settings → Cloud and phone.
 function drawCloudRow() {
-  let a = $("#cloudRow");
-  if (!a) {
-    const from = $("#rail [data-sec=projects]");
-    if (!from) return;
-    const li = from.closest("li").cloneNode(true);
-    a = li.querySelector("a");
-    a.id = "cloudRow";
-    a.removeAttribute("data-sec");
-    a.classList.remove("rbtn", "on");
-    a.removeAttribute("aria-current");
-    li.querySelectorAll("[data-part=new-dot]").forEach((x) => x.remove());
-    setCdsIcon(a.querySelector('[data-cds="Icon"]'), "cloud");
-    const name = a.querySelector("[data-i18n]");
-    name.removeAttribute("data-i18n");
-    name.textContent = _("Cloud");
-    a.appendChild(el("span", "d-cloud-state"));
-    const open = () => showSettings("account");
-    a.addEventListener("click", open);
-    a.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
-    from.closest("li").after(li);
+  let b = $("#cloudRow");
+  if (!b) {
+    const rail = $("#rail");
+    if (!rail) return;
+    const li = el("li");
+    b = el("button", "lu-nav-b");
+    b.type = "button";
+    b.id = "cloudRow";
+    b.append(atIc("cloud"), el("span", "lu-cut", _("Cloud")), el("small", "lu-cloud-state"));
+    b.addEventListener("click", () => showSettings("account"));
+    li.appendChild(b);
+    rail.appendChild(li);
   }
-  a.querySelector(".d-cloud-state").textContent = CLOUD.state === "approved" ? "" : CLOUD.state === "pending" ? _("waiting") : _("sign in");
+  b.querySelector(".lu-cloud-state").textContent = CLOUD.state === "approved" ? "" : CLOUD.state === "pending" ? _("waiting") : _("sign in");
 }
 // Over the composer while a cloud chat is open: where this chat runs, and what it still needs.
 function drawCloudLine() {
   let l = $("#cloudLine");
   if (!CLOUD.sid) { if (l) l.remove(); return; }
   if (!l) {
-    l = el("div", "d-cloud-line");
+    l = el("div", "lu-cloud-line");
     l.id = "cloudLine";
     l.setAttribute("role", "status");
     $("#composer").before(l);
   }
-  const icon = el("span", "d-cloud-line-i");
-  setCdsIcon(icon, "cloud");
   l.classList.toggle("is-warn", !CLOUD.model);
-  l.replaceChildren(icon, el("span", "", CLOUD.model ? _("In the cloud: this chat goes on with your PC off, and is on your phone too.") : _("ALICE in the cloud has no model yet, so it can't answer.")));
+  l.replaceChildren(atIc("cloud"), el("span", "", CLOUD.model ? _("Cloud chat: it goes on while your PC is off.") : _("ALICE in the cloud has no model yet, so it can't answer.")));
   if (!CLOUD.model) {
-    const b = el("button", "d-cloud-line-b", _("Choose one"));
+    const b = el("button", "at-btn is-sm", _("Choose one"));
     b.type = "button";
     b.addEventListener("click", () => showSettings("account"));
     l.appendChild(b);
@@ -154,7 +141,7 @@ function enterCloud(sid, history, state) {
   CLOUD.sid = sid;
   app.classList.add("cloud-chat");
   drawCloudLine();
-  if (typeof dFitComposer === "function") dFitComposer();  // the PC's folder / model / mode pills go (duet.css)
+  if (typeof luFitComposer === "function") luFitComposer();  // the PC's folder / model / mode pills go (lumiere.css)
   renderHistory(history || []);
   applyStatus(cloudStatus(state));
   if (!history) loadCloudHistory();  // an open that brought no history
@@ -168,7 +155,7 @@ function leaveCloud() {
   if (CLOUD.es) { CLOUD.es.close(); CLOUD.es = null; }
   app.classList.remove("cloud-chat");
   drawCloudLine();
-  if (typeof dFitComposer === "function") dFitComposer();
+  if (typeof luFitComposer === "function") luFitComposer();
   drawChatTitle();  // the composer's placeholder goes back to the PC's
 }
 

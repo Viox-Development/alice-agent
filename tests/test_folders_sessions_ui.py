@@ -104,7 +104,7 @@ def test_channel_is_a_named_chat_with_its_purpose_in_the_prompt(channel_client):
     assert r["ok"] and r["id"] == state.chat.sid
     sid = r["id"]
     system = state.chat.agent.messages[0]["content"]
-    assert "#Uçaklar" in system and "Rafale ve uçuş modeli" in system
+    assert "Uçaklar" in system and "Rafale ve uçuş modeli" in system
     row = next(x for x in c.get("/api/sessions").json() if x["id"] == sid)
     assert row["title"] == "Uçaklar" and row["channel"] == {"purpose": "Rafale ve uçuş modeli", "tint": "blue"}
     # editing replaces the block instead of adding a second one

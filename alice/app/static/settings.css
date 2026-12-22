@@ -286,13 +286,24 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .sx-qr { flex: none; width: 150px; height: 150px; padding: 8px; border-radius: var(--at-r-xs); background: white; }
 .sx-totp > .sx-qr { margin-top: 10px; }
 
-/* ------------------------------------------------------------------ the account's windows (settings-connect.js) */
+/* ------------------------------------------------------------------ the account's windows (settings-cloud.js) */
+.acct-scene { display: grid; justify-items: center; text-align: center; }
+.sx-sec.acct-scene { padding: 28px 0 8px; }
+.acct-face { width: 64px; height: 64px; margin-bottom: 14px; border-radius: var(--at-r-full); object-fit: cover; }
+.acct-scene > .at-display, .dialog.acct-give > h2, .dialog.acct-invite > h2 { margin: 0 0 8px; font: 500 var(--at-fs-display)/1.25 var(--at-font-serif); letter-spacing: 0; text-wrap: balance; }
+.acct-scene > .acct-lead { max-width: 42ch; margin: 0 0 18px; color: var(--at-text-2); text-wrap: pretty; }
+.acct-acts { display: grid; gap: 8px; width: min(340px, 100%); }
+.acct-acts > .at-btn { justify-content: center; min-height: 40px; }
+.acct-scene > .at-note { max-width: 44ch; margin: 12px 0 0; }
+.acct-scene > .sx-code { width: min(340px, 100%); margin: 0 0 16px; text-align: center; }
+.acct-link { min-height: 36px; color: var(--at-text-2); font-size: var(--at-fs-small); text-decoration: underline; text-underline-offset: 3px; }
+.acct-pic > .sx-qr { width: 208px; height: 208px; margin: 0 auto 8px; }
+.acct-scene > .sx-more { width: 100%; text-align: start; }
 .dialog.acct-go, .dialog.acct-give, .dialog.acct-invite { width: min(480px, 100%); }
 .acct-say { color: var(--at-red) !important; }
 .acct-say[hidden] { display: none; }
 .acct-typed { margin: 0 0 14px; color: var(--at-text-2); font-size: var(--at-fs-small); }
-.acct-typed > summary { padding: 6px 0; border-radius: var(--at-r-xs); cursor: pointer; }
-.acct-typed > summary:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; }
+.acct-typed[hidden] { display: none; }
 .acct-list { max-height: calc(var(--vh) * 44); overflow-y: auto; }
 .acct-tick { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--at-line); cursor: pointer; }
 .acct-tick:last-child { border-bottom: 0; }

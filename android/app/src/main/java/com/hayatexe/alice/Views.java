@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.PersistableBundle;
 import android.text.InputType;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -24,10 +25,13 @@ import com.google.zxing.WriterException;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
 
+import java.util.function.Consumer;
+
 /** The pieces the app's own screens are built from (SetupActivity, AccountActivity): one column of texts, fields and buttons. */
 final class Views {
     private final Activity a;
     LinearLayout col;
+    boolean centered;  // texts in the middle: the screens that say one thing and offer one or two buttons
 
     Views(Activity a) { this.a = a; }
 
@@ -52,11 +56,13 @@ final class Views {
         t.setTextColor(a.getColor(color));
         t.setLineSpacing(0, 1.2f);
         if (bold) t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        if (centered) t.setGravity(Gravity.CENTER_HORIZONTAL);
         return t;
     }
 
     TextView title(int res) {
-        TextView t = text(a.getString(res), 26, true, R.color.text);
+        TextView t = text(a.getString(res), 26, false, R.color.text);
+        t.setTypeface(Typeface.create("serif", Typeface.NORMAL));  // ALICE's display titles (docs/DESIGN.md)
         t.setPadding(0, 0, 0, dp(10));
         if (android.os.Build.VERSION.SDK_INT >= 28) t.setAccessibilityHeading(true);
         col.addView(t);
@@ -97,20 +103,80 @@ final class Views {
         if (b != null) b.setFilterTouchesWhenObscured(true);
     }
 
-    /** A secret code to write down. Copied only with its button, marked so that the clipboard doesn't show it. */
+    /** A secret code to keep, in a box of its own. It can't be selected: Copy goes through copySecret(). */
     void secret(String code) {
-        TextView t = big(code);
-        t.setTextIsSelectable(false);
-        t.setPadding(0, dp(18), 0, dp(12));
-        button(R.string.copy, false, x -> {
-            ClipboardManager cm = a.getSystemService(ClipboardManager.class);
-            if (cm == null) return;
-            ClipData c = ClipData.newPlainText(a.getString(R.string.recovery_title), code);
-            PersistableBundle p = new PersistableBundle();
-            p.putBoolean("android.content.extra.IS_SENSITIVE", true);  // ClipDescription.EXTRA_IS_SENSITIVE, from Android 13
-            c.getDescription().setExtras(p);
-            cm.setPrimaryClip(c);
+        TextView t = text(code, 17, false, R.color.text);
+        t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        t.setPadding(dp(14), dp(16), dp(14), dp(16));
+        t.setBackground(round(R.color.card, R.color.line));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(16);
+        lp.bottomMargin = dp(8);
+        col.addView(t, lp);
+    }
+
+    /** Copy a secret, marked so that the clipboard doesn't show it. false: this phone has no clipboard to use. */
+    static boolean copySecret(Activity a, String code) {
+        ClipboardManager cm = a.getSystemService(ClipboardManager.class);
+        if (cm == null) return false;
+        ClipData c = ClipData.newPlainText(a.getString(R.string.recovery_title), code);
+        PersistableBundle p = new PersistableBundle();
+        p.putBoolean("android.content.extra.IS_SENSITIVE", true);  // ClipDescription.EXTRA_IS_SENSITIVE, from Android 13
+        c.getDescription().setExtras(p);
+        cm.setPrimaryClip(c);
+        return true;
+    }
+
+    /** ALICE's picture over a screen's title. */
+    void face() {
+        ImageView logo = new ImageView(a);
+        logo.setImageResource(R.mipmap.ic_launcher_round);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.topMargin = dp(48);
+        lp.bottomMargin = dp(18);
+        col.addView(logo, lp);
+    }
+
+    /** The first screen, the same wherever nobody is signed in: go on with an account (on whose server), or scan the
+     *  computer's code. The own server stays behind a quiet line. */
+    void door(Consumer<String> go, Runnable scan) {
+        face();
+        title(R.string.setup_title);
+        para(a.getString(R.string.door_text));
+        button(R.string.door_continue, true, x -> go.accept(Prefs.DEFAULT_SERVER));
+        button(R.string.door_scan, false, x -> scan.run());
+        note(R.string.door_scan_help);
+    }
+
+    /** The own server's line, after everything else on the first screen. */
+    void ownServer(Consumer<String> go) {
+        LinearLayout in = new LinearLayout(a);
+        in.setOrientation(LinearLayout.VERTICAL);
+        TextView[] own = new TextView[1];
+        own[0] = link(R.string.door_own_server, x -> {
+            own[0].setVisibility(View.GONE);
+            LinearLayout page = col;
+            col = in;
+            para(a.getString(R.string.door_own_help));
+            EditText url = field("https://", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            button(R.string.go_on, false, y -> go.accept(url.getText().toString().trim()));
+            col = page;
+            url.requestFocus();
         });
+        own[0].setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        own[0].setTextColor(a.getColor(R.color.muted));
+        col.addView(in);
+    }
+
+    /** A small line under a button. */
+    TextView note(int res) {
+        TextView t = text(a.getString(res), 13, false, R.color.muted);
+        t.setPadding(0, dp(10), 0, dp(4));
+        col.addView(t);
+        return t;
     }
 
     /** Something to read off the screen: a code, a fingerprint. */
@@ -183,6 +249,7 @@ final class Views {
             v.setContentDescription(a.getString(what));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
             lp.topMargin = dp(16);
+            lp.gravity = Gravity.CENTER_HORIZONTAL;
             col.addView(v, lp);
         } catch (WriterException ignored) {
             // the code and the fingerprint under it say the same

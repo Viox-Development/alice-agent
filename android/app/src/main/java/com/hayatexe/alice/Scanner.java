@@ -18,6 +18,7 @@ final class Scanner {
     private final Activity a;
     private final Consumer<String> found;
     private final Consumer<String> failed;
+    private int prompt = R.string.scan_prompt_pc;
 
     Scanner(Activity a, Consumer<String> found, Consumer<String> failed) {
         this.a = a;
@@ -25,7 +26,9 @@ final class Scanner {
         this.failed = failed;
     }
 
-    void scan() {
+    /** prompt: what to point the camera at, on two lines. */
+    void scan(int prompt) {
+        this.prompt = prompt;
         if (a.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
             return;
@@ -33,7 +36,7 @@ final class Scanner {
         try {
             ScanOptions o = new ScanOptions();
             o.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
-            o.setPrompt(a.getString(R.string.setup_scan_prompt));
+            o.setPrompt(a.getString(prompt));
             o.setBeepEnabled(false);
             o.setOrientationLocked(false);
             a.startActivityForResult(o.createScanIntent(a), REQ_SCAN);
@@ -44,7 +47,7 @@ final class Scanner {
 
     void onPermission(int req, int[] results) {
         if (req != REQ_CAMERA) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) scan();
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) scan(prompt);
         else failed.accept(a.getString(R.string.setup_no_camera));
     }
 

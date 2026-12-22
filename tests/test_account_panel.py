@@ -3,7 +3,6 @@ recovery, and the phone server refusing the routes."""
 
 from __future__ import annotations
 
-import base64
 import os
 
 import pytest
@@ -46,13 +45,12 @@ def panel(server):
 
 
 def sign_up(server, p):
-    started = p.action("totp", {"url": URL, "name": "hayat"})
-    assert started["ok"], started
-    assert started["secret"]
-    secret = base64.b32decode(started["secret"] + "=" * (-len(started["secret"]) % 8))
-    done = p.action("sign_up", {"url": URL, "name": "hayat", "password": PASSWORD, "totp": server.code(secret)})
-    assert done["ok"], done
-    return secret, done["recovery_code"]
+    """This PC in a new account with a password, as if it had come back from the sign-in page."""
+    secret = pw.new_totp_secret()
+    client = p._make(URL)
+    code = client.sign_up("hayat", PASSWORD, secret, server.code(secret))
+    p._client = client
+    return secret, p._made(code)
 
 
 def test_signed_out_view_makes_no_call(server):
@@ -118,12 +116,6 @@ def test_recovery_code_approves_a_pending_pc(server, tmp_path):
     good = p.action("recover", {"recovery_code": code})
     assert good["ok"], good
     assert good["state"] == "approved"
-
-
-def test_sign_up_needs_its_own_totp_step(server):
-    p = panel(server)
-    out = p.action("sign_up", {"url": URL, "name": "hayat", "password": PASSWORD, "totp": "123456"})
-    assert not out["ok"]
 
 
 def test_actions_need_a_sign_in(server):
