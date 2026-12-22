@@ -378,7 +378,10 @@ def test_default_config_has_claude_models_in_menu(monkeypatch, tmp_path):
     pc = cfg.providers()["anthropic"]
     assert pc.kind == "anthropic" and not pc.auto and not pc.enabled
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: [
+        {"id": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5"}] if name == "anthropic" else [])
     r = Router(cfg, provider_factory=FakeClient, usage_path=tmp_path / "u.json", auto_cache={})
+    r._real_clients = True  # the menu lists what the API offers this key
     rows = next(x for x in r.catalog_view() if x["name"] == "anthropic")["models"]
     assert {x["ref"] for x in rows} >= {"anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5"}
     assert "anthropic:claude-opus-5-5" not in r.chain("brain")  # paid: does not enter the automatic chain

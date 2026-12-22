@@ -152,6 +152,37 @@ def refresh_models() -> None:
     _ready_cache["at"] = 0.0
 
 
+CATALOG_REFRESH = 600.0  # s: how often opening a model list may ask the proxy to read its catalog again
+CATALOG_TIMEOUT = 30.0  # s: the proxy downloads the catalog while the request waits
+_catalog_cache: dict[str, float] = {"at": 0.0}  # when it was last asked
+
+
+def refresh_catalog(fetch: Any = None, _now: bool = False) -> None:
+    """Ask the proxy to read its model catalog again, in the background, at most every CATALOG_REFRESH seconds.
+
+    CLIProxyAPI does not ask Claude or ChatGPT which models an account has: it offers what a catalog on the internet
+    names, and reads that when it starts and then every three hours. A model released in between was missing here for
+    hours, though the catalog had it (Opus 5.6). Called when a model list is opened, not on every message."""
+    now = time.monotonic()
+    if not _now:
+        if not _catalog_cache["at"] or now - _catalog_cache["at"] >= CATALOG_REFRESH:
+            _catalog_cache["at"] = now
+            _later(refresh_catalog, "catalog")
+        return
+    try:
+        _req("POST", "/v8/management/models/refresh", timeout=CATALOG_TIMEOUT)
+    except Exception:  # noqa: BLE001 - proxy off, no internet, or a proxy too old to be asked: its own schedule stays
+        _catalog_cache["at"] = now - CATALOG_REFRESH + 60.0  # try again in a minute
+    # Read after a failure too: the proxy reads several catalogs, and answers with an error when only one failed.
+    live_models(_now=True)
+
+
+def catalog_refreshing() -> bool:
+    """Is the proxy reading its catalog right now? The Models page asks again once it is done."""
+    with _refresh_lock:
+        return "catalog" in _refreshing
+
+
 def model_owners() -> dict[str, str]:
     """model ID -> credential/provider that owns it (e.g. "antigravity", "claude"). Populated by live_models().
     Antigravity accounts serve Claude & GPT models under Antigravity's own quota; this mapping lets model_group()
@@ -223,12 +254,12 @@ def tidy_models(ids: list[str], keep: int = 2) -> list[str]:
     return sorted(out)
 
 
-def _req(method: str, path: str) -> dict[str, Any]:
+def _req(method: str, path: str, timeout: float = TIMEOUT) -> dict[str, Any]:
     s = settings()
     if not s["key"]:
         raise RuntimeError(_("no CLIProxyAPI management key (~/.alice/cliproxy/keys.txt)"))
     url = f"http://127.0.0.1:{s['port']}{path}"
-    with httpx.Client(timeout=TIMEOUT) as c:
+    with httpx.Client(timeout=timeout) as c:
         r = c.request(method, url, headers={"Authorization": f"Bearer {s['key']}"})
     if r.status_code >= 400:
         raise RuntimeError(f"proxy {r.status_code}: {r.text[:160]}")

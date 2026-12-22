@@ -700,6 +700,9 @@ class Router:
         None when unknown: nothing can be called retired then (a provider that is off, a local server)."""
         live = self._catalog_ids.get(provider)
         if live:
+            if provider.startswith("cliproxy-") and self._real_clients:
+                # The same proxy's other endpoint: a model the proxy has just added is not in this catalog yet.
+                return live | set(self._proxy_models())
             return live
         if provider == "cliproxy":
             if not self._real_clients:
@@ -721,6 +724,16 @@ class Router:
             return None
         measured = (self.auto_cache.get("catalog") or {}).get(provider)
         return {str(m) for m in measured} if measured else None
+
+    @staticmethod
+    def _proxy_models() -> list[str]:
+        """What the subscription proxy offers now; empty when it is off."""
+        try:
+            from alice.app.cliproxy import live_models
+
+            return live_models()
+        except Exception:  # noqa: BLE001 - proxy off: unknown
+            return []
 
     def retired(self, ref: str) -> bool:
         """Has the provider stopped offering this model? It is missing from the provider's current model list, or
@@ -850,7 +863,9 @@ class Router:
 
     def catalogs_refreshing(self) -> bool:
         """Is a provider catalog being read in the background? The Models page asks again once it is done."""
-        return bool(self._catalog_busy)
+        from alice.app.cliproxy import catalog_refreshing
+
+        return bool(self._catalog_busy) or catalog_refreshing()
 
     def wait_catalogs(self, timeout: float = 5.0) -> None:
         """Wait for background catalog reads to finish (tests, and a caller that wants the fresh list)."""
@@ -912,13 +927,8 @@ class Router:
                 if (name == "cliproxy" or name.startswith("cliproxy-")) and getattr(self, "_real_clients", False):
                     # config lists a few proxy models by name; an account may not have them (gpt-6.1-terra on a plan
                     # without it): offering them ended in "unknown provider for model". The proxy's list decides.
-                    try:
-                        from alice.app.cliproxy import live_models
-
-                        served = set(live_models())
-                    except Exception:  # noqa: BLE001 - proxy off: keep the configured list
-                        served = set()
-                    if served:
+                    served = set(self._proxy_models())
+                    if served:  # empty: the proxy is off, keep the configured list
                         models = [m for m in models if m in served]
                 refs.update(f"{name}:{m}" for m in models)
         if getattr(self, "_real_clients", False):
@@ -931,19 +941,24 @@ class Router:
                      if pc.enabled and not getattr(pc, "models", None)
                      and name not in ("ollama", "cliproxy", "chatgpt")]
             refs.update(self._catalog_refs(names))
-        cp = self.providers_cfg.get("cliproxy")
-        if cp is not None and cp.enabled and getattr(self, "_real_clients", False):
-            try:  # real model list of the accounts connected to the proxy (Kimi, Antigravity, new accounts)
-                from alice.app.cliproxy import live_models, tidy_models
+        proxies = [name for name, pc in self.providers_cfg.items()
+                   if pc.enabled and (name == "cliproxy" or name.startswith("cliproxy-"))]
+        if proxies and getattr(self, "_real_clients", False):
+            # real model list of the accounts connected to the proxy (Kimi, Antigravity, new accounts), and a request
+            # to the proxy to look for models released since it last read its catalog
+            from alice.app import cliproxy
 
-                refs.update(f"cliproxy:{m}" for m in tidy_models(live_models()))
-            except Exception:  # noqa: BLE001
-                pass
+            cliproxy.refresh_catalog()
+            offered = cliproxy.tidy_models(self._proxy_models())
+            for name in proxies:
+                # The proxy's native Claude endpoint (kind = "anthropic") serves the Claude accounts' models.
+                native = self.providers_cfg[name].kind == "anthropic"
+                refs.update(f"{name}:{m}" for m in offered if not native or cliproxy.model_group(m)[0] == "claude")
         cg = self.providers_cfg.get("chatgpt")
         if cg is not None and cg.auth == "chatgpt" and cg.enabled:
             from alice.providers.chatgpt import cached_models, ensure_models
 
-            ensure_models(cg)  # read in background if missing; menu shows it on next open
+            ensure_models(cg)  # read in background if missing or old; menu shows it on next open
             refs.update(f"chatgpt:{m}" for m in cached_models())  # selectable after login, even before measurement
         for role in self.config.roles:
             try:

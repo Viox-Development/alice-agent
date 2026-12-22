@@ -37,13 +37,21 @@ CONTEXT_EDIT_BETA = "context-management-2025-06-27"
 # If a replayed block still does not match its conversation, the API drops it instead of failing the request.
 BINDING_BETA = "thinking-binding-controls-2026-08-01"
 THINKING_KEY = "_claude_thinking"  # internal message key: {"prefix": fingerprint, "blocks": [...]} (other providers never see it)
-# Models that support server-side fallback (not Haiku).
-FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5")
+# Server-side fallback: the first version of each family that supports it. Later versions do too (Haiku doesn't), so a
+# new model gets it without a change here.
+FALLBACK_SINCE = {"opus": (5, 0), "fable": (5, 1), "sonnet": (5, 5)}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Type of an in-stream "error" event -> its HTTP equivalent (for classification).
 _STREAM_ERROR_STATUS = {"overloaded_error": 529, "rate_limit_error": 429, "request_too_large": 413,
                         "authentication_error": 401, "permission_error": 403, "not_found_error": 404,
                         "billing_error": 402, "invalid_request_error": 400, "api_error": 500}
+
+
+def server_fallback(model: str) -> bool:
+    """Can the API retry a refused request on another model by itself (fallbacks="default")?"""
+    m = re.fullmatch(r"claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?", model)
+    since = FALLBACK_SINCE.get(m.group(1)) if m else None
+    return bool(m and since and (int(m.group(2)), int(m.group(3) or 0)) >= since)
 
 
 def _sdk() -> Any:
@@ -469,7 +477,7 @@ class AnthropicProvider:
         betas: list[str] = []
         if "block_binding" in kw.get("thinking", {}):
             betas.append(BINDING_BETA)
-        if model in FALLBACK_MODELS:
+        if server_fallback(model):
             betas.append(FALLBACK_BETA)
             kw["fallbacks"] = "default"
         edit = (extra or {}).get("_context_edit")
