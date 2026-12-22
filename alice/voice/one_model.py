@@ -32,6 +32,7 @@ from typing import Any, Callable
 from alice.hud.companion import ALICE, tint_of, wipe_words
 from alice.i18n import _
 from alice.modes.interject import stop_words
+from alice.tools import stale
 from alice.tools.base import ToolResult
 from alice.voice import deeds, live_models, live_usage, one_alice
 from alice.voice.kept_line import Line, Row, shut
@@ -84,6 +85,8 @@ into one call; one call per card or per key is far too slow. Leave `seconds` out
 "ben dur diyene kadar" or "play on", every answer is the next call, with a few steps in it, until THEY say stop: a sentence
 from you ends nothing, a lost game is started again. "Daha hızlı": more steps in each call. Something that shows only for a moment: one call that starts it and then does
 watch, so you get its pictures. Something that moves: follow.
+Where the next step needs something that has yet to come, put a wait with until between them (there, gone, still), not
+seconds. A key or button that stays down while you do something else is hold on that step.
 You have a pointer of your own on their screen, and what you say appears beside it. When they ask where, how, which or what
 something is, show it: call draw on the thing in the newest picture, with its name as it is written there, while you explain in
 a sentence. A tab, an icon or a menu entry is tiny in the picture: if you can't read which one it is, look at that part first,
@@ -249,6 +252,7 @@ class Wire:
         self.on_close: Callable[[], None] = lambda: None
         self.keep: Callable[[Wire], bool] | None = None  # takes the connection over at the end; False: it is closed
         self.owed = False  # the service has an answer to finish
+        self.asked: Callable[[], None] = lambda: None  # what it says next is made from what it has got up to now
         self._own: tuple[float, dict[str, Any], Callable[[], bool]] | None = None
         self.calls: dict[str, str] = {}  # tool calls without a result yet
         self.change: Callable[[str], str] = lambda data: data
@@ -263,8 +267,10 @@ class Wire:
             data = self.change(data)
             rows = json.loads(data).get("toolResponse", {}).get("functionResponses", [{}])
             self.owed = bool(self.calls) or any(r.get("scheduling") != "SILENT" for r in rows)
+            self.asked()
         elif data.startswith(('{"realtimeInput": {"activityEnd"', '{"clientContent"')):
             self.owed = self.owed or '"turnComplete": false' not in data
+            self.asked()
         self.ws.send(data)
 
     def settle(self, still: Callable[[], bool]) -> None:
@@ -349,6 +355,7 @@ class ScreenSession(LiveSession):
         self.silence_ms = min(self.silence_ms, SILENCE_MS)
         self.screen = "off"  # LiveSession's own pictures, one per turn: the feed sends them
         self.feed: ScreenFeed | None = None
+        self.seen = stale.Seen()  # which picture a step was chosen on
         self.wire: Wire | None = None
         self._troubled: Wire | None = None  # the connection whose end was dealt with
         self.killed = False
@@ -395,6 +402,7 @@ class ScreenSession(LiveSession):
         if isinstance(state, dict):
             state["talk_over"] = self._talk_over
             state["close_looks"] = []  # `look` leaves its picture here, for `_show`
+            state["seen_screen"] = self.seen
 
     def _close_look(self) -> str:
         """The picture the oldest `look` left ("" = none)."""
@@ -409,6 +417,7 @@ class ScreenSession(LiveSession):
         if isinstance(state, dict) and state.get("talk_over") == self._talk_over:
             state.pop("talk_over", None)
             state.pop("close_looks", None)
+            state.pop("seen_screen", None)
 
     # -------------------------------------------------------------- her words beside her pointer (alice/hud/companion.py)
     def _pointer(self, what: str, text: str = "") -> None:
@@ -469,6 +478,7 @@ class ScreenSession(LiveSession):
             self.feed.push()
             return
         jpeg = self.feed.shot(self.still)
+        self.seen.picture(jpeg)
         if jpeg:
             row["parts"] = [self._part(jpeg)]
             self._used.add("parts")
@@ -488,6 +498,7 @@ class ScreenSession(LiveSession):
         """Speech is about to be sent. With a new sentence the model sees the screen of that moment first."""
         now = time.monotonic()
         began, self._voice_at = now - self._voice_at > PAUSE, now
+        self.seen.ask()
         if not began or self.wire is None or now - self._looked < PAUSE:
             return
         if self.wire.owed or self.wire.calls or self._talking():  # a message of its own would cut the answer off
@@ -622,9 +633,10 @@ class ScreenSession(LiveSession):
         from alice.safety.privacy import announce_frames
 
         wire = Wire(ws, on_message, on_lost, on_sound)
+        wire.asked = self.seen.ask
         wire.model = self.model.removeprefix(MARK)
         feed = ScreenFeed(lambda jpeg: ws.send(json.dumps({"realtimeInput": {"video": {
-            "data": jpeg, "mimeType": "image/jpeg"}}})), lambda: self.grab(), self._why_not, self.log)
+            "data": jpeg, "mimeType": "image/jpeg"}}})), lambda: self.grab(), self._why_not, self.log, seen=self.seen.picture)
         self.wire, self.feed, wire.on_close = wire, feed, feed.stop
         announce_frames(PROVIDER)
         ALICE.warm(self.cfg)
@@ -682,7 +694,7 @@ class OneModelSession(ScreenSession):
         self.gone.clear()
         self._ran: set[str] = set()
         self._waiting = 0  # calls that came and have not been run
-        self._rest = 0  # ...of them, those that came with a step whose effect was unclear: it has to look first
+        self._put_off = 0  # ...of them, those that came with a step whose effect was unclear: it has to look first
         self._shoot = False
         self._saying = ""  # her answer so far
         self._wiped = False  # what the user said is done already
@@ -1057,10 +1069,10 @@ class OneModelSession(ScreenSession):
         why = self._not_meant(str(fc.get("name")), fc.get("args") or {}, self._request) if self.moment.kept else ""
         if self._wiped:
             why, self._wiped = WIPED, False
-        if self._rest > 0:
+        if self._put_off > 0:
             from alice.agent import Agent
 
-            self._rest -= 1
+            self._put_off -= 1
             why = why or ("" if self._is_read(fc) else Agent.LOOK_FIRST)
         if why:
             ws.send(json.dumps({"toolResponse": {"functionResponses": [
@@ -1092,7 +1104,7 @@ class OneModelSession(ScreenSession):
         from alice.tools.hands import unclear
 
         if fn["name"] in ("reflex", "hands", "ui_act") and res is not None and unclear(res.text or "") and not self.lasting:
-            self._rest = self._waiting  # planned for a screen that isn't there, or a second way to do the same (alice/agent.py)
+            self._put_off = self._waiting  # planned for a screen that isn't there, or a second way to do the same (alice/agent.py)
         self._shoot = True  # the model reads the result with the screen it left in front of it
         return res
 

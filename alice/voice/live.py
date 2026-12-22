@@ -2126,7 +2126,11 @@ class LiveSession(CutIn):
                 pass
 
         def too_slow() -> None:
-            self.log(f"live tool timed out: {fc.get('name')} {json.dumps(fc.get('args') or {}, ensure_ascii=False)[:120]}")
+            from alice.tools import why
+
+            state = getattr(getattr(self.agent, "ctx", None), "state", None)
+            self.log(f"live tool timed out: {fc.get('name')} "
+                     f"{json.dumps(why.loggable(fc.get('args') or {}, state), ensure_ascii=False)[:120]}")
             respond(f"ERROR: the tool did not finish within {self.TOOL_TIMEOUT:.0f} s; the job was NOT done. Tell the user "
                     "briefly that it didn't happen (don't say it's done); try another way (e.g. computer_task).")
 

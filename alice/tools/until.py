@@ -51,11 +51,19 @@ def in_window(want: str, screen: Region) -> bool | None:
         return None
 
 
+def in_front() -> int:
+    from alice.modes import drive
+
+    found = drive._window_at(None)
+    return 0 if found is None else found[0]
+
+
 def front_part(screen: Region) -> Region:
     """The part of the screen the window in front takes."""
     from alice.safety import privacy
 
-    front = privacy.foreground_window()
+    windows = privacy.visible_windows() or []
+    front = next((w for w in windows if w.handle and w.handle == in_front()), None)
     if front is None or not front.rect:
         return screen
     left, top = max(screen.left, front.rect[0]), max(screen.top, front.rect[1])
@@ -179,10 +187,8 @@ def wait(kind: str, want: str, screen: Region, picture: Callable[[], Any], befor
         pause(EVERY)
 
 
-def told(kind: str, want: str, waited: float, n: int, of: int, result: bool | None) -> str:
-    what = {THERE: f'"{want[:60]}" did not come', GONE: f'"{want[:60]}" is still there', CHANGE: "nothing changed",
-            STILL: "the screen did not come to rest"}[kind]
-    if result is None:
+def told(kind: str, want: str, waited: float, came: bool | None) -> str:
+    what = {THERE: f'"{want[:60]}" did not come', GONE: f'"{want[:60]}" is still there', CHANGE: "nothing on the screen changed"}[kind]
+    if came is None:
         what = "it can't be told here whether that is so" if kind in (THERE, GONE) else "there is no picture of this screen"
-    left = f" Steps {n + 1} to {of} were not sent." if of > n + 1 else f" Step {of} was not sent." if of > n else ""
-    return f"NOT RUN: waited {waited:.1f} s, and {what}.{left} Look at the newest picture and go on from there."
+    return f"NOT RUN any further: waited {waited:.1f} s, and {what}. Look at the newest picture and go on from there."

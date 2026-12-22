@@ -31,6 +31,7 @@ TAKES_NONE = {50000: "button", 50002: "check box", 50005: "link", 50006: "pictur
               50019: "tab", 50031: "button"}
 
 IN, NOT_IN, OTHER = "in", "not in", "other"
+LANDED = "the text is in the field."
 
 
 @dataclass
@@ -145,6 +146,16 @@ def ready(clicked: tuple[int, int] | None, look: Callable[[], Focus | None], the
         if not wrong or time.monotonic() >= end:
             return f, wrong
         pause(LOOK)
+
+
+def wait_for_field(clicked: tuple[int, int], most: float = 0.12) -> None:
+    """After a click: until the field has the keyboard, or as long as that takes where nobody says so."""
+    end = time.monotonic() + most
+    while (left := end - time.monotonic()) > 0:
+        f = focus()
+        if f is not None and f.field and f.holds(clicked):
+            return
+        time.sleep(min(left, LOOK))
 
 
 # ------------------------------------------------------------------ after

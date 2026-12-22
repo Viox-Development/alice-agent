@@ -381,6 +381,8 @@ def main(out: Path) -> int:
     videos = len(page.got("video"))
     text = told("reflex", goal="aşağı kaydır", at=at(660, 260), keys=["down"])
     check("truth: scrolling over a video doesn't stop it", bool(page.got("scrolled", wait=1)) and len(page.got("video")) == videos, text)
+    told("reflex", goal="yukarı kaydır", at=at(660, 260), keys=["up"])  # back to where the buttons are
+    time.sleep(1)
     page.rows[:] = [r for r in page.rows if r["ev"] != "button"]
     text = told("reflex", goal='"Arşivle" düğmesine tıkla', at=at(328, 26), expect="arşivlendi yazısı")
     picture = next((p["inlineData"]["data"] for r in live.results for p in r.get("parts") or []), "")

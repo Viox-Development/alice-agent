@@ -8,7 +8,7 @@ first of them changed anything.
 it was asked, not the newest one of all. `Check` compares the small part of the screen round a point with that picture right
 before the input goes out. Only what makes the point land on another thing counts:
 
-- a thing that got lighter, darker or a frame (the pointer is on it) is still that thing, and so is one with a caret in it;
+- a thing that lit up under the pointer is still that thing, and so is one with a caret in it;
 - a plain area that is still plain has nothing to hit wrongly: paint under a drawing may change its colour;
 - what ALICE did there herself is no surprise: her own line, the card she dropped;
 - what moves by itself, a video, an advert, was moving before she chose it.
@@ -29,8 +29,11 @@ Rect = tuple[int, int, int, int]  # pixels of the desktop: left, top, right, bot
 PATCH = 36  # px each way round the point
 LEAST = 11  # px each way in a picture that was made smaller
 PIXEL = 30  # 0-255: a pixel is another one; below it lies what JPEG does to a picture
-SHARE = 0.12  # of the patch: a caret, a badge or a clock is less
-ALIKE = 0.7  # how much the two patches have the same shapes, 0-1, for it to be the same thing in other colours
+CARET = 3  # columns that changed: no more than a blinking caret
+# Measured with drawn buttons, links, icons and lists, text of 11 to 18 px, in pictures of 0.42 to 1 of the screen's size, as JPEG:
+ALIKE = 0.9  # the same thing has 0.94 to 1, another word on a button of the same size 0.45 to 0.88
+LIT = 0.7  # of the fine lines, for a thing that lit up under the pointer; another word has less in 97 of 100
+NEAR = 90  # px from the pointer
 PLAIN = 6.0  # 0-255: the spread of the grey values of an area with nothing in it
 OWN = 40  # px round her own input that she has changed herself
 APART = 0.08  # s between two looks at a place that may be moving by itself
@@ -108,40 +111,64 @@ def window_under(x: int, y: int) -> int:
 
 
 # ------------------------------------------------------------------ two pictures of one place
-def patch(img: Any, screen: Region, x: int, y: int) -> Any:
+Box = tuple[int, int, int, int]  # pixels of a picture
+
+
+def around(img: Any, screen: Region, x: int, y: int) -> Box:
     """The part of a picture of the whole screen round this point."""
     k = img.width / screen.width
     r = max(LEAST, round(PATCH * k))
     cx, cy = round((x - screen.left) * k), round((y - screen.top) * k)
     cx, cy = min(max(cx, r), img.width - r), min(max(cy, r), img.height - r)
-    return img.crop((cx - r, cy - r, cx + r, cy + r))
+    return cx - r, cy - r, cx + r, cy + r
 
 
-def now_there(screen: Region, x: int, y: int, size: tuple[int, int] | None = None) -> Any:
-    """The same part of the screen as it is now, grey, as large as `size`."""
+def now_there(screen: Region, img: Any, box: Box) -> Any:
+    """The same part of the screen as it is now, made as small as in that picture. Exactly the same part: half a pixel beside it
+    the letters of a word come out as other greys, and look like another word."""
     from alice.reflex.close_up import capture
 
-    left = min(max(x - PATCH, screen.left), screen.left + screen.width - 2 * PATCH)
-    top = min(max(y - PATCH, screen.top), screen.top + screen.height - 2 * PATCH)
-    img = capture(Region(left, top, 2 * PATCH, 2 * PATCH)).convert("L")
-    return img if size is None or img.size == size else img.resize(size)
+    kx, ky = screen.width / img.width, screen.height / img.height
+    x0, y0, x1, y1 = box[0] * kx, box[1] * ky, box[2] * kx, box[3] * ky
+    left, top = int(x0), int(y0)
+    w, h = min(screen.width, int(x1) + 1) - left, min(screen.height, int(y1) + 1) - top
+    raw = capture(Region(screen.left + left, screen.top + top, w, h)).convert("L")
+    m = raw.width / w  # macOS: points and pixels
+    return raw.resize((box[2] - box[0], box[3] - box[1]), box=((x0 - left) * m, (y0 - top) * m, min(raw.width, (x1 - left) * m), min(raw.height, (y1 - top) * m)))
 
 
-def same(a: Any, b: Any) -> bool:
-    """Is it the same thing in both?"""
+def likeness(a: Any, b: Any) -> float:
+    """How much two pictures show the same shapes: 1 = the same, 0 = nothing in common."""
+    p, q = a.tobytes(), b.tobytes()
+    n = len(p)
+    mp, mq = sum(p) / n, sum(q) / n
+    vp, vq = sum(v * v for v in p) / n - mp * mp, sum(v * v for v in q) / n - mq * mq
+    return 0.0 if vp <= 0 or vq <= 0 else (sum(v * w for v, w in zip(p, q)) / n - mp * mq) / (vp * vq) ** 0.5
+
+
+def _fine(img: Any) -> Any:
+    """Only the fine lines: a letter stays when the ground under it gets another colour."""
+    from PIL import ImageChops, ImageFilter
+
+    return ImageChops.subtract(img, img.filter(ImageFilter.GaussianBlur(2)), scale=1, offset=128)
+
+
+def _columns(diff: Any) -> int:
+    """In how many columns something changed: a caret has one or two."""
+    raw, w = diff.tobytes(), diff.width
+    return sum(sum(v > PIXEL for v in raw[x::w]) > 2 for x in range(w))
+
+
+def same(a: Any, b: Any, pointed_at: bool = False) -> bool:
+    """Is it the same thing in both? `pointed_at`: the pointer is there now, so it may have lit up."""
     from PIL import ImageChops, ImageStat
 
-    if a.size != b.size:
-        b = b.resize(a.size)
-    n = a.width * a.height
-    if sum(ImageChops.difference(a, b).histogram()[PIXEL + 1:]) < SHARE * n:
+    empty = [ImageStat.Stat(i).stddev[0] < PLAIN for i in (a, b)]
+    if any(empty):
+        return all(empty) or _columns(ImageChops.difference(a, b)) <= CARET
+    if likeness(a, b) >= ALIKE or _columns(ImageChops.difference(a, b)) <= CARET:
         return True
-    sa, sb = ImageStat.Stat(a), ImageStat.Stat(b)
-    da, db = sa.stddev[0], sb.stddev[0]
-    if da < PLAIN or db < PLAIN:
-        return da < PLAIN and db < PLAIN
-    together = sum(p * q for p, q in zip(a.tobytes(), b.tobytes())) / n - sa.mean[0] * sb.mean[0]
-    return abs(together) / (da * db) >= ALIKE  # also when dark and light have changed places
+    return pointed_at and likeness(_fine(a), _fine(b)) >= LIT
 
 
 def _within(rects: Iterable[Rect], x: int, y: int) -> bool:
@@ -169,6 +196,11 @@ class Check:
         """Which windows these points are on, before the first step."""
         for p in points:
             self.windows.setdefault(p, window_under(*p))
+
+    def now(self, picture: Any) -> None:
+        """The screen as it is now is the one the next steps are meant for."""
+        self.base, self.start, self.began, self.own, self.keyed = None, picture, time.monotonic(), [], True
+        self.windows = {p: window_under(*p) for p in self.windows}
 
     def did(self, points: list[tuple[int, int]]) -> None:
         """She has clicked, dragged or drawn there."""
@@ -199,9 +231,9 @@ class Check:
             img, at = self._picture()
             if img is None or _within(self._own(at), x, y):
                 return ""
-            before = patch(img, self.screen, x, y)
-            now_ = now_there(self.screen, x, y, before.size)
-            if same(before, now_) or self._moves(x, y, now_, at):
+            box = around(img, self.screen, x, y)
+            now_ = now_there(self.screen, img, box)
+            if same(img.crop(box), now_, self._pointer_near(x, y)) or self._moves(x, y, img, now_, at):
                 return ""
         except Exception:  # noqa: BLE001 - no picture of this place: the step is worth more than the check
             return ""
@@ -216,16 +248,22 @@ class Check:
                 return ""
         return what
 
-    def _moves(self, x: int, y: int, now_: Any, at: float) -> bool:
+    @staticmethod
+    def _pointer_near(x: int, y: int) -> bool:
+        from alice.tools.computer import mouse_position
+
+        at = mouse_position()
+        return at is not None and max(abs(at[0] - x), abs(at[1] - y)) <= NEAR
+
+    def _moves(self, x: int, y: int, img: Any, now_: Any, at: float) -> bool:
         """Does this place change by itself?"""
         time.sleep(APART)
-        if not same(now_, now_there(self.screen, x, y, now_.size)):
+        if not same(now_, now_there(self.screen, img, around(img, self.screen, x, y))):
             return True
         if self.seen is None or self.base is None:
             return False
-        rows = [*self.seen.before(at), self.base]
-        old = [patch(self.seen.opened(r), self.screen, x, y) for r in rows]
-        return sum(not same(a, b) for a, b in zip(old, old[1:])) >= 2
+        old = [o.crop(around(o, self.screen, x, y)) for o in map(self.seen.opened, [*self.seen.before(at), self.base])]
+        return sum(not same(a, b.resize(a.size)) for a, b in zip(old, old[1:])) >= 2
 
     def keyboard(self) -> str:
         """For keys and text: another window has come to the front since it was asked, and not by her."""

@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
-from alice.safety.killswitch import held_tracker
+from alice.safety.killswitch import held_tracker, lift
 from alice.tools.base import ToolError
 
 BUTTONS = {"left_button": "left", "right_button": "right", "middle_button": "middle", "left_mouse": "left", "right_mouse": "right",
@@ -52,12 +52,8 @@ class Grip:
         self._down: dict[str, Callable[[], None]] = {}
 
     @property
-    def keys(self) -> list[str]:
-        return [k for k in self._down if k not in BUTTONS]
-
-    @property
-    def button(self) -> str:
-        return next((BUTTONS[k] for k in self._down if k in BUTTONS), "")
+    def down(self) -> list[str]:
+        return list(self._down)
 
     def change(self, names: list[str]) -> bool:
         """From now on these are down, and nothing else. Did a key or button move?"""
@@ -85,7 +81,7 @@ class Grip:
         def up() -> None:
             if which in held_tracker.held_mouse_buttons:  # else double Esc or the user's hand has lifted it
                 held_tracker.track_mouse_up(which)
-                self.pg.mouseUp(button=which, _pause=False)
+                lift(self.pg, which, _pause=False)
 
         return up
 
