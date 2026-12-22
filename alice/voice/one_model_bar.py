@@ -736,6 +736,7 @@ class Ear:
             except queue.Empty:
                 if time.monotonic() - last > self.GONE:
                     self.close("the bar is gone")
+                self._pass_on(b"", False)  # what came before the connection was there
                 self._tick()
                 continue
             last = time.monotonic()

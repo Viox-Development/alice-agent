@@ -619,6 +619,7 @@ function pollState() {
 setInterval(async () => {
   if (live.busy) return;
   const s = await api("/api/live/state?bar=1");
+  if (!live.listening) applyState(s);  // what was changed in Settings meanwhile counts for the next press
   // the one live model was turned on while the bar was open: what goes out now is said before anything is (#1590)
   if (s && s.privacy_seen === false && live.privacy && live.privacy.seen && !live.privacyOpen && !live.listening) openPrivacy();
 }, 3000);

@@ -177,15 +177,18 @@ def test_long_speech_with_pauses_arrives_whole(app, monkeypatch, no_stt, gemini)
     st.live_voice.end(got["id"])
 
 
-def test_a_microphone_at_its_own_rate_is_brought_to_the_services(app, no_stt, gemini):  # noqa: F811
-    """The second try, when the browser gives nothing but zeros at 16 kHz."""
+def test_a_microphone_at_its_own_rate_is_brought_to_the_services(app, monkeypatch, no_stt, gemini):  # noqa: F811
+    """The second try, when the browser gives nothing but zeros at 16 kHz. The connection is there only after the last word."""
     st, _ = app
     said = Audio(recorded(), 16000)
-    ws = gemini("x", 10 ** 9, False)
+    ws, there = gemini("x", 10 ** 9, False), threading.Event()
+    monkeypatch.setattr(one_model.ScreenSession, "_open", lambda s: (there.wait(5), setattr(s, "model", "one-model m"), ws)[2])
     got = st.live_voice.start(open_mic=True, one=True, mic="m", rate=48000)
     high = said.resample(48000).pcm
     for i in range(0, len(high), 9600):
         st.live_voice.mic(got["id"], high[i:i + 9600])
+    until(lambda: st.live_voice.ear._q.empty())
+    there.set()
     until(lambda: len(sound_of(ws)) >= len(said.pcm) - 3200)
     st.live_voice.end(got["id"])
     import array
