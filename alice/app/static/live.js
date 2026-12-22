@@ -611,12 +611,14 @@ function stepText(ev) {
 
 // first: the key of the step the live voice model chose for these words (server: alice/app/live_voice.py), if any
 async function send(text, first) {
+  const spoken = text !== undefined && live.lastWordAt;
   text = (text ?? q.value).trim();
   if (!text) return;
   openMenu(false);
   if (!live.busy) newTurn();
   const body = { text, sid: live.session };
   if (first) body.first = first;
+  if (live.busy && spoken) body.word_ms = Math.round(performance.now() - live.lastWordAt);
   const att = live.attached;
   if (att) {  // what the user attached goes with this message: its picture, and its text as a file (#1558)
     if (att.image) body.images = [att.image];
@@ -873,6 +875,7 @@ function openVoice(ctx, src, open, opened) {
 let ear = null;
 function openEar(voice, ctx, stream) {
   if (!rec) return;  // pressed again before the answer came
+  hold(false);  // from here on it hears for itself when they speak
   rec.onstop = null;
   rec.stop();
   rec = null;
@@ -896,10 +899,23 @@ function openEar(voice, ctx, stream) {
   giveBack();  // what the user talks about is in their window, not in the bar
 }
 
+/* While ALICE works and the user talks to her she sends no input (#1582). Said again as long as it records, so a bar that
+   is closed in the middle holds nothing up; `words`: they have finished and the words are on their way. */
+let holding = 0;
+function hold(on, words) {
+  if (!on && !holding) return;
+  clearInterval(holding);
+  holding = 0;
+  const tell = () => api("/api/live/listening", { on, words: Boolean(words) });
+  tell();
+  if (on) holding = setInterval(tell, 1500);
+}
+
 async function startRec(open) {
   wantRec = true;
   if (rec || opening || ear) return;
   opening = true;
+  if (live.busy) hold(true);
   live.partial = "";
   lastPartial = performance.now();
   api("/api/live/prewarm", {});  // Live's chat and speech-to-text get ready while the user talks (#1555)
@@ -944,10 +960,13 @@ async function startRec(open) {
       ctx.close();
       stream.getTracks().forEach((t) => t.stop());
       const blob = new Blob(chunks, { type: rec.mimeType });
+      const said = blob.size >= 2000, held = holding > 0;
+      hold(false, said);
+      const nothing = () => { if (held) api("/api/live/listening", { on: false }); };
       rec = null;
       live.listening = false;
       live.partial = "";
-      if (blob.size < 2000) {
+      if (!said) {
         if (voice) voice.cancel();
         live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
         draw();
@@ -957,6 +976,7 @@ async function startRec(open) {
       draw();
       const got = await asked;
       if (got && got.done) {  // the job that runs heard it itself (#1582)
+        nothing();
         if (!live.busy) live.phase = live.steps.length || live.reply ? "done" : "idle";
         draw();
         giveBack();
@@ -976,6 +996,7 @@ async function startRec(open) {
       const tail = voiceTimes.heard ? Math.round(performance.now() - voiceTimes.last) : 0;
       const r = await api("/api/transcribe", { audio: b64, mime: blob.type, source: "live", tail_ms: tail });
       if (!live.busy && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle";
+      if (!r.ok || !r.text) nothing();
       if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
       if (r.text) { live.lastWordAt = voiceTimes.last || 0; send(r.text); }
     };
@@ -987,6 +1008,7 @@ async function startRec(open) {
     if (!wantRec) stopRec();
   } catch (e) {
     opening = false;
+    hold(false);
     showError(_("could not open the microphone: {error}", { error: e }));
   }
 }

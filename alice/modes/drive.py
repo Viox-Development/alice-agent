@@ -20,6 +20,9 @@ in charge:
 - The mouse and keyboard the user answers ALICE's own question with (Allow, Confirm, a choice) is not a takeover (#1581,
   `question`): while it is open she sends nothing, and what they allow is sent. Moving on after the answer, or working in
   another window while it is open, still takes control.
+- What the user says while she works counts before her next input (#1582, `hear_out`): she sends nothing while they
+  speak, and a wish for something else, or Stop, ends the job there. The key they talk with is no takeover, and what they
+  press in one of ALICE's own windows only ever pauses her: they are talking to her.
 
 `drive_takeover_guard` in the computer-use feature flags (#1383) turns the monitor off; the opt-in and the speed stay.
 """
@@ -75,11 +78,18 @@ class UserResumed(ToolError):
     kind = "user_resumed"
 
 
-class UserSpoke(ToolError):
-    """The user asked for something else while ALICE worked (alice/voice/one_model.py): the running screen job ends here,
-    as after a refusal by the mode, and is not tried another way."""
+class JobEnded(ToolError):
+    """The user ended the running screen job: nothing more is sent for it, and it is not tried another way."""
 
     kind = "mode_refusal"
+
+
+class UserSpoke(JobEnded):
+    """The user asked for something else while ALICE worked (#1582)."""
+
+
+class JobStopped(JobEnded):
+    """The user pressed or said Stop."""
 
 
 def settings(config: Any) -> dict[str, Any]:
@@ -240,6 +250,8 @@ class UserTakeoverMonitor:
         self.pausing = False  # a takeover pauses ALICE (on_takeover = "pause") instead of stopping her
         self.last_user_at = 0.0  # the user's last own event while they have control
         self.moved_only = False  # the takeover was a mouse move, with no click or key since
+        self.to_alice = False  # it was a press in one of ALICE's own windows: a pause, whatever on_takeover says
+        self.talk_keys: frozenset[str] = frozenset()  # held to speak to her, in any app
         self.own_window: Callable[[tuple[float, float] | None], bool | None] = _alices_window
         self._questions: tuple[Question, ...] = ()
         self._armed_until = 0.0
@@ -269,7 +281,7 @@ class UserTakeoverMonitor:
     @property
     def paused(self) -> bool:
         """The user has control and ALICE waits for them to let go."""
-        return self.taken and self.pausing
+        return self.taken and (self.pausing or self.to_alice)
 
     def idle_for(self) -> float:
         """Seconds since the user's last own event while they have control."""
@@ -340,29 +352,31 @@ class UserTakeoverMonitor:
     def click(self, injected: bool = False, at: tuple[float, float] | None = None) -> bool:
         if self._pressed(at or self.anchor, injected):
             return False
-        return self._press("a mouse button was pressed", injected)
+        return self._press("a mouse button was pressed", injected, at or self.anchor)
 
     def key(self, name: str = "", injected: bool = False) -> bool:
+        if name and name in self.talk_keys:
+            return False
         if self._pressed(None, injected):
             return False
         return self._press(f"a key was pressed{f' ({name})' if name else ''}", injected)
 
-    def _press(self, why: str, injected: bool) -> bool:
+    def _press(self, why: str, injected: bool, at: tuple[float, float] | None = None) -> bool:
         if self._ignored(injected):
             if self.taken and not injected and not self.tag.active:
                 self.moved_only = False
             return False
-        return self._take(why)
+        return self._take(why, to_alice=self.own_window(at) is True)
 
-    def _take(self, why: str, moved: bool = False) -> bool:
+    def _take(self, why: str, moved: bool = False, to_alice: bool = False) -> bool:
         with self._lock:
             if self.taken_at is not None:
                 return False
-            self.taken_at, self.why, self.moved_only = self.clock(), why, moved
+            self.taken_at, self.why, self.moved_only, self.to_alice = self.clock(), why, moved, to_alice
             self.last_user_at = self.taken_at
             self._armed_until = 0.0
         try:
-            self.on_takeover()
+            (_let_go if to_alice else self.on_takeover)()
         except Exception:  # noqa: BLE001 - the takeover is recorded; the next step refuses either way
             pass
         return True
@@ -411,6 +425,50 @@ def question(step: bool = True) -> Any:
     return monitor.asking(step)
 
 
+def listening(mon: UserTakeoverMonitor | None = None) -> None:
+    """The user has started to talk to ALICE: reaching for the key, the bar or its microphone was not taking control."""
+    m = mon or monitor
+    if m.taken and (m.moved_only or m.to_alice):
+        m.resume(m.anchor)
+
+
+def hear_out(ctx: Any, sending: bool = False) -> None:
+    """The user comes first (#1582): wait while they speak, and end the job here when they stopped it or asked for
+    something else. Called between the steps of a screen job, and with `sending` right before an input: one that had to
+    wait is chosen again, as the screen and the focus may have moved on meanwhile."""
+    from alice.modes.interject import Interjection
+    from alice.safety.killswitch import global_kill_switch
+
+    state = getattr(ctx, "state", None)
+    agent = state.get("agent") if isinstance(state, dict) else None
+    cancel = getattr(agent, "cancel", None)
+    said = getattr(agent, "interjection", None)
+    said = said if isinstance(said, Interjection) else None
+
+    def stopped() -> bool:
+        return isinstance(cancel, threading.Event) and cancel.is_set()
+
+    waited = False
+    while said is not None and said.speaking and not stopped() and not global_kill_switch.aborted:
+        waited = True
+        time.sleep(0.02)
+    if stopped():
+        raise JobStopped("mode_refusal: the user stopped ALICE; nothing more was sent for this")
+    if said is not None and said.redirected():
+        raise UserSpoke("mode_refusal: the user said something else while this ran, so it ends here. What was done stays "
+                        "done; their message comes next")
+    if waited and sending:
+        raise UserResumed("user_resumed: the user was speaking, so this step was not sent. Look at the screen again, then "
+                          "go on.")
+
+
+def _talk_keys(config: Any) -> frozenset[str]:
+    """The keys held to speak to ALICE, by the listener's names ("f9", "scroll_lock")."""
+    data = getattr(config, "data", None) or {}
+    names = [(data.get(sec, {}) or {}).get(key) for sec, key in (("live", "talk_key"), ("voice", "ptt_key"))]
+    return frozenset(str(n).strip().strip("<>").lower() for n in names if n)
+
+
 def _pointer(m: UserTakeoverMonitor | None = None) -> tuple[float, float] | None:
     """Where the pointer is, read through the listener's own library; None without a listener (nothing to compare)."""
     if not (m or monitor)._listeners:
@@ -431,6 +489,7 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     if not drive_allowed(config):
         raise DriveNotAllowed("drive_not_allowed: ALICE may not use the mouse and keyboard ([drive] "
                               "allow_drive_mode = false). Show the step instead (guide) or ask the user to turn it on.")
+    hear_out(ctx, sending=True)
     state = getattr(ctx, "state", None)
     talk_over = state.get("talk_over") if isinstance(state, dict) else None
     if talk_over is not None:  # one live model hears the user while ALICE works (#1590): wait, or give this step up
@@ -442,8 +501,9 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     m = mon or monitor
     m.pausing = on_takeover(config) == "pause"
     m.on_takeover = _let_go if m.pausing else _abort_all
+    m.talk_keys = _talk_keys(config)
     if m.taken:
-        if not m.pausing:
+        if not m.paused:
             raise UserTakeover(f"user_takeover: the user took over ({m.why}); stop and ask before using the mouse or "
                                "keyboard again")
         wait_for_user(ctx, m, resume_after(config))
@@ -471,6 +531,7 @@ def wait_for_user(ctx: Any, m: UserTakeoverMonitor, after: float, max_pause: flo
         if global_kill_switch.aborted or (cancel is not None and cancel.is_set()):
             _frame(None)
             raise UserTakeover("user_takeover: the user took over and then stopped ALICE; do not go on")
+        hear_out(ctx)  # they may have taken the mouse to show her what they mean
         if m.idle_for() >= after:
             m.resume(_pointer(m))
             _frame("blue")

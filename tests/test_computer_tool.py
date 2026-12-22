@@ -429,7 +429,7 @@ def fake_agent_mod(monkeypatch):
     rec: dict = {"logs": [], "status": "done"}
 
     class FakeAgent:
-        def __init__(self, screen, ask, emit, stop):
+        def __init__(self, screen, ask, emit, stop, hear=None):
             rec["screen"], rec["ask"], rec["emit"], rec["stop"] = screen, ask, emit, stop
 
         def run(self, goal, max_steps):
@@ -478,7 +478,7 @@ def test_computer_task_shows_progress_on_hud(ctx, fake_agent_mod, monkeypatch):
     monkeypatch.setattr(client, "send", lambda m: sent.append(m) or True)
 
     class StepAgent:
-        def __init__(self, screen, ask, emit, stop):
+        def __init__(self, screen, ask, emit, stop, hear=None):
             self.emit = emit
 
         def run(self, goal, max_steps):

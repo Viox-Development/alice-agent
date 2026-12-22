@@ -21,6 +21,7 @@ from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _
 from alice.mediatype import data_url
+from alice.modes.interject import Interjection
 from alice.permissions import Permissions
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
@@ -498,6 +499,8 @@ class Agent:
         self._inbox: list[tuple[str, list[str]]] = []
         self._inbox_lock = threading.Lock()
         self._steering = False  # is the turn at a point where it can take the inbox (closed in finally)
+        # The same messages as the running screen job sees them: it ends for one that asks for something else (#1582).
+        self.interjection = Interjection(self._user_waiting)
         # Quick replies the app gave to such messages right away, by the message's text: the turn's model sees the
         # reply with the message, so it doesn't answer it again (note_reply).
         self._replies: dict[str, str] = {}
@@ -893,6 +896,7 @@ class Agent:
         # The stop flag is cleared before everything else: a Stop pressed during recall and setup must not be lost
         # (it used to be cleared inside _run_turn; a stop request arriving in between was erased and the turn went on).
         self.cancel.clear()
+        self.interjection.over()  # what was being said belonged to the turn before
         if not self.is_child:
             # A new top-level turn: the kill switch abort belonged to the turn that was stopped (#1378)
             from alice.modes import drive
@@ -1593,12 +1597,18 @@ class Agent:
             self._inbox_ids.append(mid)
             if note:
                 self._steer_notes[text] = note
+        self.interjection.over()
         if not text.startswith("["):  # a user's message, not the result of some background work
             from alice.tools.shell import background_foreground
 
             # The message used to wait until the command ended, which can take half an hour.
             background_foreground(self.ctx, "message", grace=2.0)
         return True
+
+    def _user_waiting(self) -> list[str]:
+        """What the user wrote or said and the turn has not read yet (not a background result or a parent's note)."""
+        with self._inbox_lock:
+            return [t for t, _imgs in self._inbox if not t.startswith("[") and t not in self._steer_notes]
 
     def note_reply(self, text: str, reply: str) -> bool:
         """The app answered a message the user wrote while this turn works (a quick reply, the way a coordinator answers
