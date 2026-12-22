@@ -13,10 +13,10 @@
 
    A task in the Tasks list opens as the same kind of page: "3 of 18" with arrows to walk the list, the task's title,
    its state, its request, what it did, its answer and files. The reply box under it keeps talking to the task's chat
-   (duet.js).
+   (lumiere.js).
 
    The rules (titles, the state sentence, states, folding, order) live in workview.js, shared with the phone. Loaded
-   after duet.js, ui.js and atelier.js; it takes over the pane's drawing (renderPanel and the three live views). */
+   after lumiere.js, ui.js and atelier.js; it takes over the pane's drawing (renderPanel and the three live views). */
 
 const LD = { planOpen: false, taskOpen: {}, hist: {}, files: {}, prFold: {}, prHist: {},
   peek: { prs: null, subs: null, tabs: null, at: 0, busy: false }, peekTimer: 0, prTimer: 0, prBusy: false };
@@ -133,7 +133,7 @@ async function ldPeek(force) {
     const [prs, subs, tabs] = await Promise.all([api("/api/prs"), api("/api/subagents"), api("/api/browser/tabs")]);
     P.prs = prs || null; P.subs = subs || null; P.tabs = tabs || null; P.at = Date.now();
   } finally { P.busy = false; }
-  if (PREFS.panel && PREFS.tab === "plan") dChatPage();
+  if (PREFS.panel && PREFS.tab === "plan") luChatPage();
 }
 function ldPeekLoop() {
   clearInterval(LD.peekTimer);
@@ -224,28 +224,28 @@ function ldDoors() {
 function ldChatRow() {
   const id = S.status.session;
   if (!id) return null;
-  if (id === DUET.main || id === S.status.main) return { id, main: true };
+  if (id === LUM.main || id === S.status.main) return { id, main: true };
   const row = (S.sessions || []).find((x) => x.id === id);
   if (row) return row;
   return { id, title: S.status.title || "" };
 }
-function dChatPage() {
+function luChatPage() {
   const body = $("#panelBody");
   if (!body) return;
   const keep = body.scrollTop;
   const row = ldChatRow();
-  const name = wvChatTitle(row, DUET.main);
+  const name = wvChatTitle(row, LUM.main);
   const items = parseTodo(S.todo);
   const needs = S.perms ? S.perms.size : 0;
   const state = wvChatState({ busy: S.busy, needs, items });
-  const kicker = [name.kicker, row && row.updated ? _("updated {ago}", { ago: dAgo(row.updated) }) : ""].filter(Boolean).join(" · ");
+  const kicker = [name.kicker, row && row.updated ? _("updated {ago}", { ago: luAgo(row.updated) }) : ""].filter(Boolean).join(" · ");
   const page = el("div", "ld-page ld-chat");
   page.appendChild(ldIn(ldHead(kicker, name.title, state, wvChatLine(state, items, needs)), 0));
   if (items.length) {
     const plan = el("section", "ld-plan");
     const h = el("div", "ld-plan-h");
     h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", wvPlanCount(items)));
-    plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; dChatPage(); }));
+    plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; luChatPage(); }));
     page.appendChild(ldIn(plan, 1));
   }
   page.appendChild(ldIn(ldDoors(), 2));
@@ -722,19 +722,22 @@ function ldAgentForm(a, box, defs) {
   renderPanel = function () {
     if (!PREFS.panel) return;
     if (!LD_PARTS.includes(PREFS.tab)) PREFS.tab = "plan";
-    app.classList.remove("d-chat-detail");
     app.classList.add("ld-on");
     app.classList.toggle("panel-browser", PREFS.tab === "browser");
-    if (typeof dChatBack === "function") dChatBack(null);
     const tab = PREFS.tab;
-    if (tab === "plan") dChatPage();
+    $$("#panel .tab").forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));  // screen readers announce the open tab
+    });
+    if (tab === "plan") luChatPage();
     else if (tab === "changes") ldChangesPage();
     else if (tab === "context") ldContextPage();
     else if (tab === "browser") ldBrowserPage();
     else if (tab === "prs") ldPrsPage(false);
     else if (tab === "agents") { loadWorkflows(); ldAgentsPage(); }
   };
-  // ui.js and duet.js call these by name (a status, a flag, a new subagent): they draw this page's views now
+  // ui.js and lumiere.js call these by name (a status, a flag, a new subagent): they draw this page's views now
   // eslint-disable-next-line no-func-assign
   renderPrPane = function (force) { return ldPrsPage(force); };
   // eslint-disable-next-line no-func-assign
@@ -748,16 +751,7 @@ if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
 /* ================================================================== a task's page */
 // The rows in the order the list shows them, for "3 of 18" and the arrows.
 function ldListKeys() {
-  let rows = paneRows();
-  if (PANE.tab === "needs") rows = rows.filter((r) => r.suggestion);
-  else if (PANE.tab === "scheduled") {
-    rows = rows.filter((r) => r.task);
-    rows = rows.filter((r) => r.task.enabled).concat(rows.filter((r) => !r.task.enabled));
-  } else {
-    rows = rows.filter((r) => !r.task && !r.suggestion);
-    rows = rows.filter((r) => r.group === "now").concat(rows.filter((r) => r.group !== "now"));
-  }
-  return rows.map((r) => r.key);
+  return luLots(PANE.tab).flatMap((lot) => lot[3]).map((r) => r.key);
 }
 function ldNav(r) {
   const nav = wvNav(ldListKeys(), r.key);
@@ -783,12 +777,8 @@ function ldTaskHost() {
   if (!host) {
     host = el("div", "ld-page ld-task");
     host.id = "svTask";
-    const old = $('#taskPage [data-part="task-overview"]');
-    old.parentElement.prepend(host);
+    $("#tpScroll").appendChild(host);
   }
-  // the page's old overview is drawn by duet.js underneath; this page takes its place
-  $('#taskPage [data-part="task-overview"]').hidden = true;
-  $("#tpExtra").hidden = true;
   return host;
 }
 // An answer reads as prose on the page, with a rule down its side, not as a box.
@@ -815,13 +805,13 @@ function ldWorkPage(r, host) {
   if (!items) {
     api("/api/history?sid=" + encodeURIComponent(w.id)).then((x) => {
       LD.hist[w.id] = { updated: w.updated, items: Array.isArray(x) ? x : (x && x.messages) || [] };
-      if (DUET.pageTask === r.key) ldTaskPage(r);
+      if (LUM.pageTask === r.key) ldTaskPage(r);
     });
   }
   const said = wvFromHistory(items || []);
-  const kicker = [_("Task"), w.updated ? _("updated {ago}", { ago: dAgo(w.updated) }) : ""].filter(Boolean).join(" · ");
+  const kicker = [_("Task"), w.updated ? _("updated {ago}", { ago: luAgo(w.updated) }) : ""].filter(Boolean).join(" · ");
   // the state, then why it waits or stopped, or what it did last and when (#1396)
-  const line = r.done ? "" : wvTaskLine(w, dAgo);
+  const line = r.done ? "" : wvTaskLine(w, luAgo);
   host.appendChild(ldIn(ldHead(kicker, r.title, state, [ldLabel(state), line].filter(Boolean).join(" · "),
     wvSummary(said.ask || w.summary || "", 260)), 1));
   const acts = [ldBtn(_("Open the chat"), "is-sm", () => { closeTaskPage(); resume(w.id); })];
@@ -830,15 +820,15 @@ function ldWorkPage(r, host) {
   if (w.state !== "running" && !r.done && (state === "stopped" || state === "wait")) {
     acts.push(ldBtn(_("Continue"), "is-p is-sm", () => api("/api/send", { text: _("Continue"), sid: w.id }).then((x) => {
       if (!x || !x.ok) toast((x && x.error) || _("Could not send"));
-      dWorkSoon();
+      luWorkSoon();
     })));
     // the same task on another model, when the one it stopped on can't go on (#1225)
-    const other = ldBtn(_("Another model"), "is-sm", () => wvResumeWithModel(other, w.id, dWorkSoon));
+    const other = ldBtn(_("Another model"), "is-sm", () => wvResumeWithModel(other, w.id, luWorkSoon));
     acts.push(other);
   }
-  if (w.state === "running") acts.push(ldBtn(_("Stop"), "is-sm", () => api("/api/stop", { sid: w.id }).then(dWorkSoon)));
-  else if (r.done) acts.push(ldBtn(_("Mark as not done"), "is-sm", () => dWorkReopen(w)));
-  else acts.push(ldBtn(_("Mark as done"), "is-p is-sm", () => dWorkDone(w).then(() => closeTaskPage())));
+  if (w.state === "running") acts.push(ldBtn(_("Stop"), "is-sm", () => api("/api/stop", { sid: w.id }).then(luWorkSoon)));
+  else if (r.done) acts.push(ldBtn(_("Mark as not done"), "is-sm", () => luWorkReopen(w)));
+  else acts.push(ldBtn(_("Mark as done"), "is-p is-sm", () => luWorkDone(w).then(() => closeTaskPage())));
   host.appendChild(ldIn(ldActs(acts), 2));
   if (!items) { host.appendChild(ldIn(el("span", "at-skel"), 3)); return; }
   const steps = wvTaskSteps(items, w.state === "running", (it) => verbFor(it.name)[0]);
@@ -852,29 +842,29 @@ function ldWorkPage(r, host) {
 }
 function ldSuggestPage(r, host) {
   const g = r.suggestion;
-  const kicker = [_("Suggestion"), g.ts ? _("added {ago}", { ago: dAgo(g.ts) }) : ""].filter(Boolean).join(" · ");
+  const kicker = [_("Suggestion"), g.ts ? _("added {ago}", { ago: luAgo(g.ts) }) : ""].filter(Boolean).join(" · ");
   host.appendChild(ldIn(ldHead(kicker, r.title, "suggested", _("Waiting for you to start it, or to set it aside."), wvSummary(g.why || "", 260)), 1));
-  host.appendChild(ldIn(ldActs([ldBtn(_("Start"), "is-p is-sm", () => dSuggestion(g, "accept")),
-    ldBtn(_("Not now"), "is-sm", () => dSuggestion(g, "dismiss").then(() => closeTaskPage()))]), 2));
+  host.appendChild(ldIn(ldActs([ldBtn(_("Start"), "is-p is-sm", () => luSuggestion(g, "accept")),
+    ldBtn(_("Not now"), "is-sm", () => luSuggestion(g, "dismiss").then(() => closeTaskPage()))]), 2));
   if (g.prompt) host.appendChild(ldSection(_("What ALICE would do"), ldAnswer(g.prompt), 3));
 }
 function ldSchedulePage(r, host) {
   const x = r.task;
   const state = x.enabled ? "scheduled" : "off";
-  const line = x.enabled ? [x.when || "", x.next_run ? _("Next run: {when}", { when: dWhen(x.next_run) }) : ""].filter(Boolean).join(" · ")
+  const line = x.enabled ? [x.when || "", x.next_run ? _("Next run: {when}", { when: luWhen(x.next_run) }) : ""].filter(Boolean).join(" · ")
     : _("Paused. It runs again when you resume it.");
   host.appendChild(ldIn(ldHead(_("Scheduled task"), x.name || r.title, state, line || ldLabel(state), wvSummary(x.responsibility || x.description || "", 260)), 1));
   host.appendChild(ldIn(ldActs([ldBtn(_("Run now"), "is-p is-sm", () => taskCall("run", { id: x.id }).then(taskAfter(_("started")))),
     ldBtn(x.enabled ? _("Pause") : _("Resume"), "is-sm",
       () => taskCall("enable", { id: x.id, enabled: !x.enabled }).then(taskAfter(x.enabled ? _("paused") : _("running again")))),
     ldBtn(_("View history"), "is-sm", () => taskLog(x.id))]), 2));
-  if (x.last_result) host.appendChild(ldSection(x.last_run ? _("Last run: {when}", { when: dWhen(x.last_run) }) : _("Last run"), ldAnswer(x.last_result), 3));
+  if (x.last_result) host.appendChild(ldSection(x.last_run ? _("Last run: {when}", { when: luWhen(x.last_run) }) : _("Last run"), ldAnswer(x.last_result), 3));
 }
 function ldProjectPage(r, host) {
   const p = r.project;
   const state = { needs: "needs", err: "stopped", ready: "review", off: "paused", run: "run" }[r.kind] || "idle";
   const n = (p.members || []).length;
-  const kicker = [_("Team"), p.updated ? _("updated {ago}", { ago: dAgo(p.updated) }) : ""].filter(Boolean).join(" · ");
+  const kicker = [_("Team"), p.updated ? _("updated {ago}", { ago: luAgo(p.updated) }) : ""].filter(Boolean).join(" · ");
   const line = [ldLabel(state), n ? wvTeamLine(p.members) : ""].filter(Boolean).join(" · ");
   host.appendChild(ldIn(ldHead(kicker, r.title, state, line, wvSummary(p.goal || "", 260)), 1));
   host.appendChild(ldIn(ldActs([ldBtn(_("Open the team"), "is-sm", () => { closeTaskPage(); openProject(p.id); })]), 2));
@@ -886,14 +876,14 @@ function ldProjectPage(r, host) {
 }
 function ldApprovalPage(r, host) {
   const a = r.approval;
-  const kicker = [_("Waiting for you"), r.ago ? _("updated {ago}", { ago: dAgo(r.ago) }) : ""].filter(Boolean).join(" · ");
+  const kicker = [_("Waiting for you"), r.ago ? _("updated {ago}", { ago: luAgo(r.ago) }) : ""].filter(Boolean).join(" · ");
   host.appendChild(ldIn(ldHead(kicker, r.title, "needs", _("ALICE stopped here and goes on once you answer."), wvSummary(a.body || "", 260)), 1));
   host.appendChild(ldSection(_("Your answer"), decisionCard(a), 2));
 }
 function ldTaskPage(r) {
   const host = ldTaskHost();
   // a redraw keeps the reader where they were
-  const scroller = host.closest('[data-part="thread-scroller"]');
+  const scroller = $("#tpScroll");
   const top = scroller && host.dataset.key === r.key ? scroller.scrollTop : 0;
   host.dataset.key = r.key;
   host.replaceChildren(ldIn(ldNav(r), 0));

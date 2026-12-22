@@ -564,7 +564,7 @@ function githubPicker(err) {
   const q = el("input"); q.type = "text"; q.placeholder = _("Search GitHub repositories…");
   q.setAttribute("aria-label", q.placeholder);
   const list = el("div", "gh-list");
-  const note = el("div", "note d-loading", _("Loading repositories…"));
+  const note = el("div", "note lu-loading", _("Loading repositories…"));
   box.append(el("h3", "", _("Open from GitHub")), q, note, list);
   let repos = [];
   const draw = () => {
@@ -577,7 +577,7 @@ function githubPicker(err) {
       b.append(l, el("span", "r" + (r.local ? " ok" : ""), r.local ? _("on this computer") : r.private ? _("private") : ""));
       b.addEventListener("click", async () => {
         list.querySelectorAll("button").forEach((x) => (x.disabled = true));
-        note.classList.add("d-loading");
+        note.classList.add("lu-loading");
         note.textContent = r.local ? _("Updating {repo}…", { repo: r.full_name }) : _("Cloning {repo}…", { repo: r.full_name });
         const res = await api("/api/github/open", { repo: r.full_name });
         if (!res.ok) {
@@ -589,12 +589,12 @@ function githubPicker(err) {
       });
       return b;
     }));
-    if (repos.length) note.classList.remove("d-loading");
+    if (repos.length) note.classList.remove("lu-loading");
     note.textContent = rows.length ? "" : (repos.length ? _("No matching repositories") : note.textContent);
   };
   q.addEventListener("input", draw);
   api("/api/github/repos").then((r) => {
-    note.classList.remove("d-loading");
+    note.classList.remove("lu-loading");
     if (!r.ok) { note.textContent = r.error; note.classList.add("warn"); return; }
     repos = r.repos || [];
     note.textContent = repos.length ? "" : _("No repositories");
@@ -692,93 +692,7 @@ function emptyState(icon, title, text) {
   e.append(svg(icon), el("b", "", title), el("p", "", text));
   return e;
 }
-function renderPanel() {
-  if (!PREFS.panel) return;
-  $$("#panel .tab").forEach((b) => {
-    const on = b.dataset.tab === PREFS.tab;
-    b.classList.toggle("on", on);
-    b.setAttribute("aria-selected", String(on));  // screen readers announce the open tab
-  });
-  app.classList.toggle("panel-browser", PREFS.tab === "browser");
-  if (PREFS.tab === "browser") { renderBrowserPane(); return; }
-  if (PREFS.tab === "prs") { renderPrPane(); return; }
-  if (PREFS.tab === "agents") { loadWorkflows(); renderAgentsPane(); return; }
-  const body = $("#panelBody");
-  const keep = body.scrollTop;
-  body.replaceChildren();
-  if (PREFS.tab === "plan") {
-    if (!parseTodo(S.todo).length) {
-      body.appendChild(emptyState(IC.list, _("No plan yet"),
-        _("When ALICE starts a multi-step task it lists the steps here and checks them off as it goes.")));
-    } else body.appendChild(renderTodo(S.todo, true));
-  } else if (PREFS.tab === "changes") {
-    if (!S.changes.length) {
-      body.appendChild(emptyState(IC.diff, _("No changes"),
-        _("When ALICE changes a file with the file tools in this session, the diff shows here. You can undo it file by file.")));
-    } else {
-      const { a, d, n } = changeTotals();
-      const head = el("div", "ch-sum");
-      head.append(el("b", "", _("{n} files changed", { n })), el("span", "a", `+${a}`), el("span", "d", `−${d}`));
-      const fold = el("button", "act", _("Collapse all"));
-      fold.addEventListener("click", () => $$(".ch-file", body).forEach((f) => f.classList.remove("open")));
-      head.append(el("span", "grow"), fold);
-      body.appendChild(head);
-      S.changes.forEach((c, i) => {
-        const f = el("div", "ch-file" + (i < 3 ? " open" : ""));
-        const row = el("div", "ch-row");
-        const stLabel = { added: _("added"), deleted: _("deleted"), modified: _("modified") }[c.status] || c.status;
-        const badge = el("span", "ch-st " + c.status, stLabel[0].toUpperCase());
-        badge.title = stLabel;
-        row.append(svg(IC.chev, "tchev"), badge);
-        const name = el("span", "ch-name");
-        const slash = c.path.lastIndexOf("/");
-        if (slash >= 0) name.appendChild(el("small", "", c.path.slice(0, slash + 1)));
-        name.appendChild(document.createTextNode(c.path.slice(slash + 1)));
-        row.append(name, el("span", "a", `+${c.added}`), el("span", "d", `−${c.removed}`));
-        const rv = el("button", "act ch-revert");
-        rv.title = _("Undo this file");
-        rv.append(svg(IC.rewind), document.createTextNode(_("Undo")));
-        rv.addEventListener("click", (e) => { e.stopPropagation(); revertFile(c); });
-        row.appendChild(rv);
-        row.addEventListener("click", () => f.classList.toggle("open"));
-        const inner = el("div", "ch-body");
-        if (c.binary) inner.appendChild(el("div", "note", _("Binary file, no diff to show")));
-        else if (c.diff) inner.appendChild(renderDiff(c.diff, c.path).box);
-        f.append(row, inner);
-        body.appendChild(f);
-      });
-    }
-  } else {
-    const st = S.status;
-    const win = st.ctx_window || st.ctx_limit || 0;
-    const pct = win ? Math.min(100, (100 * st.ctx_tokens) / win) : 0;
-    const ctx = el("div", "ctx-card");
-    const big = el("div", "ctx-big");
-    big.append(el("b", "", `${Math.round(pct)}%`), el("span", "", `${fmtTok(st.ctx_tokens || 0)} / ${fmtTok(win)} token`));
-    const meter = el("i", "ctx-meter" + (pct > 75 ? " hot" : ""));
-    const fill = el("i");
-    fill.style.width = pct + "%";
-    meter.appendChild(fill);
-    const cp = el("button", "btn", _("Summarize now"));
-    cp.addEventListener("click", () => runCommand("/compact"));
-    ctx.append(el("div", "sec", _("Context usage")), big, meter,
-      el("p", "", _("The model's window is {win} tokens. At {limit} tokens the older conversation is summarized automatically. The number is the tokens the provider counted on the last request (tool definitions included).",
-        { win: fmtTok(win), limit: fmtTok(st.ctx_limit || 0) })), cp);
-    body.appendChild(ctx);
-    const kv = el("dl", "kv");
-    const mins = Math.floor((Date.now() - S.started) / 60000);
-    const { a, d, n } = changeTotals();
-    for (const [k, v] of [[_("Model"), st.model || _("none")], [_("Effort"), (thinkLabel(st) || [st.thinking || "?"])[0]],
-      [_("Permission mode"), (MODES[st.mode] || [st.mode])[0]], [_("Decider"), st.decider || "-"], [_("Folder"), st.cwd || ""],
-      [_("Git branch"), st.branch || "-"], [_("Session"), st.session || ""], [_("Open for"), mins < 1 ? _("under 1 min") : _("{m} min", { m: mins })],
-      [_("Today"), _("{n} requests", { n: st.today_requests || 0 })], [_("Changes"), n ? _("{n} files", { n }) + ` +${a} −${d}` : _("none")]]) {
-      kv.append(el("dt", "", k), el("dd", "", v));
-    }
-    const sec = el("div", "sec", _("Session"));
-    body.append(sec, kv);
-  }
-  body.scrollTop = keep;
-}
+function renderPanel() {}  // side.js has it
 
 /* ============================================================ komut paleti */
 function paletteItems() {
@@ -943,8 +857,6 @@ const secOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k][1].includes
 function markSection(sec) {
   app.dataset.sec = sec;
   for (const b of document.querySelectorAll("#sidebar [data-sec]")) b.classList.toggle("on", b.dataset.sec === sec && b.classList.contains("rbtn"));
-  $("#sideTitle").textContent = sec === "chat" ? _("Chats") : sec === "projects" ? _("Projects") : sec === "tasks" ? _("Tasks")
-    : sec === "kasa" ? _("Memory") : SECTIONS[sec][0];
   const inPage = sec in SECTIONS || sec === "tasks" || sec === "kasa" || (sec === "projects" && !S.proj);
   if (!(sec in SECTIONS)) $("#sideNav").replaceChildren();
   app.classList.toggle("in-page", inPage);
@@ -956,53 +868,21 @@ function showChat() {
   markSection("chat");
   if (S.proj) closeProject();
 }
-function showProjects() {
-  if (S.proj) { markSection("projects"); return; }
-  markSection("projects");
-  const page = el("div", "page");
-  const head = el("div", "page-head");
-  const t = el("div");
-  t.append(el("h1", "", _("Projects")),
-    el("p", "", _("Big jobs are run by agent teams working in parallel, led by ALICE. Choose a project on the left or start a new one.")));
-  const nb = el("button", "btn primary");
-  nb.append(svg(IC.plus), document.createTextNode(_("New project")));
-  nb.addEventListener("click", () => projectDialog(null));
-  head.append(t, el("span", "grow"), nb);
-  page.appendChild(head);
-  const rows = S.projects || [];
-  if (!rows.length) {
-    page.appendChild(emptyState(IC.list, _("No projects yet"), _("Write a goal; ALICE splits the work between agents, reviews what they finish and writes you a summary at the end.")));
-  } else {
-    const list = el("div", "card-list");
-    for (const p of rows.slice(0, 30)) {
-      const r = el("button", "card-row");
-      const l = el("span", "l");
-      l.append(el("b", "", p.title || _("(untitled)")), el("small", "", p.goal || ""));
-      r.append(el("i", "dot st-" + p.status), l, el("span", "r", `${PROJ_ST[p.status] || p.status} · ${wvTeamLine(p.members) || _("no agents yet")} · ${relTime(p.updated || p.created)}`));
-      r.addEventListener("click", () => openProject(p.id));
-      list.appendChild(r);
-    }
-    page.appendChild(list);
-  }
-  $("#pageView").replaceChildren(page);
-}
-/* Getting started: 3 steps in an empty chat while setup isn't finished. Each step is read from the real state (is there a key/model,
-   were the models measured, is the core running); hidden when all are done or when dismissed. */
+function showProjects() {}  // lumiere.js has it
+/* Getting started: 2 steps in an empty chat while setup isn't finished. Each step is read from the real state (is there a
+   key/model, is the core running); hidden when all are done or when dismissed. */
 async function drawOnboarding() {
   const box = $("#onboard");
   if (!box) return;
   let hidden = false;
   try { hidden = localStorage.getItem("alice.onboard") === "0"; } catch { /* yok */ }
   if (hidden) { box.hidden = true; return; }
-  const [all, setup, sys] = await Promise.all([api("/api/models/all"), api("/api/setup"), api("/api/system")]);
+  const [all, sys] = await Promise.all([api("/api/models/all"), api("/api/system")]);
   const hasModel = !!(all && (all.providers || []).some((p) => p.enabled && !p.hidden && (p.models || []).length));
-  const probed = !!(setup && setup.models && (setup.models.probed_at || setup.models.state === "running"));
   const core = !!(sys && sys.core && sys.core.running);
   const steps = [
     [hasModel, IC.key, _("Connect a model"), _("Paste a free API key (Gemini recommended) or sign in with your ChatGPT account."),
       _("Add a key"), () => showSettings("apikeys")],
-    [probed, IC.gauge, _("Measure the models"), _("Measures once which models are fast and accurate and builds the order from that (~1-2 min)."),
-      _("Measure"), () => api("/api/setup/action", { action: "models_refresh" }).then(() => { toast(_("Measuring started")); drawOnboarding(); })],
     [core, IC.term, _("Start the core"), _("Runs in the background for notifications, scheduled tasks and \"Hey Alice\"."),
       _("Start"), () => api("/api/system/action", { action: "start" }).then(() => { toast(_("Starting the core")); setTimeout(drawOnboarding, 2500); })],
   ];
@@ -1448,11 +1328,6 @@ $("#chatTitle").addEventListener("click", () => {
   const s = (S.sessions || []).find((x) => x.id === S.status.session);
   if (s && s.host !== "cloud") renameSession(s, $("#chatTitle"));  // a cloud chat keeps its title for now
 });
-$$(".sg").forEach((b) => b.addEventListener("click", () => {
-  input.value = b.dataset.text; autosize(); input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-  if (!b.dataset.text.endsWith(": ")) submit();
-}));
 function toggleSide() {
   if (window.innerWidth <= 760) app.classList.toggle("side-open");
   else app.classList.toggle("side-hidden");
@@ -1605,70 +1480,7 @@ list.addEventListener("click", chatClick);
    ALICE's own browser (alice/app/builtin_browser.py): it shows live here while the agent drives the page. Clicking,
    typing or scrolling on the image takes over control; address bar, back/forward/reload and tabs. */
 const BB = { timer: null, busy: false, frame: null, tabs: [], cur: "" };
-function renderBrowserPane() {
-  const body = $("#panelBody");
-  if (body.querySelector(".bb")) return;  // already drawn: only the frame is updated
-  body.replaceChildren();
-  const wrap = el("div", "bb");
-  const bar = el("div", "bb-bar");
-  const mk = (icon, title, fn) => { const b = iconAct(icon, title, fn); b.classList.add("bb-btn"); return b; };
-  bar.append(mk(IC.back, _("Back"), () => bbSend({ type: "back" })),
-    mk(IC.fwd, _("Forward"), () => bbSend({ type: "forward" })),
-    mk(IC.reload, _("Reload"), () => bbSend({ type: "reload" })));
-  const url = el("input", "bb-url");
-  url.placeholder = _("Address or search");
-  url.setAttribute("aria-label", url.placeholder);
-  url.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { bbSend({ type: "navigate", url: url.value }); url.blur(); }
-  });
-  url.addEventListener("focus", () => url.select());
-  bar.appendChild(url);
-  const tabsBtn = mk(IC.list, _("Tabs"), () => bbTabsMenu(tabsBtn));
-  bar.appendChild(tabsBtn);
-  const view = el("div", "bb-view");
-  view.tabIndex = 0;
-  const img = el("img", "bb-img");
-  img.alt = "";
-  img.draggable = false;
-  const idle = el("div", "bb-idle");
-  const start = el("button", "btn accent", _("Start the browser"));
-  start.addEventListener("click", async () => {
-    start.disabled = true; start.textContent = _("Opening…");
-    const r = await api("/api/browser/input", { type: "start" });
-    if (!r.ok) { toast(r.error || _("could not open")); start.disabled = false; start.textContent = _("Start the browser"); }
-  });
-  idle.append(el("b", "", _("ALICE's browser")),
-    el("p", "", _("When ALICE works on the web you see it live here; you can take over at any time by clicking and typing. Sites you sign in to stay signed in next time.")), start);
-  view.append(img, idle);
-  const pos = (e) => {
-    const f = BB.frame, r = img.getBoundingClientRect();
-    return f ? { x: ((e.clientX - r.left) / r.width) * f.w, y: ((e.clientY - r.top) / r.height) * f.h } : null;
-  };
-  img.addEventListener("click", (e) => { const p = pos(e); if (p) { view.focus(); bbSend({ type: "click", ...p }); } });
-  img.addEventListener("dblclick", (e) => { const p = pos(e); if (p) bbSend({ type: "click", ...p, count: 2 }); });
-  img.addEventListener("contextmenu", (e) => { e.preventDefault(); const p = pos(e); if (p) bbSend({ type: "click", ...p, button: "right" }); });
-  view.addEventListener("wheel", (e) => {
-    e.preventDefault();
-    const p = pos(e) || { x: 0, y: 0 };
-    bbSend({ type: "scroll", ...p, dy: e.deltaY });
-  }, { passive: false });
-  const SPECIAL = new Set(["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowLeft", "ArrowUp", "ArrowRight",
-    "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
-  view.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;  // shortcuts stay in the app (paste arrives as a paste event)
-    if (SPECIAL.has(e.key)) { e.preventDefault(); bbSend({ type: "key", key: e.key }); }
-    else if (e.key.length === 1) { e.preventDefault(); bbSend({ type: "text", text: e.key }); }
-  });
-  view.addEventListener("paste", (e) => {
-    const t = e.clipboardData && e.clipboardData.getData("text");
-    if (t) { e.preventDefault(); bbSend({ type: "text", text: t }); }
-  });
-  const foot = el("div", "bb-foot");
-  wrap.append(bar, view, foot);
-  body.appendChild(wrap);
-  BB.url = url; BB.img = img; BB.idle = idle; BB.foot = foot;
-  browserLoop();
-}
+function renderBrowserPane() {}  // side.js has it
 async function bbSend(cmd) {
   const r = await api("/api/browser/input", cmd);
   if (r && !r.ok && r.error) toast(r.error);
@@ -1732,123 +1544,7 @@ const PR_FLAGS = [
   ["auto_review", _("Review every commit independently")],
   ["auto_merge", _("Merge when everything is green")],
 ];
-async function prAct(path, body) {
-  const r = await api("/api/prs/" + path, body);
-  if (!r || !r.ok) toast((r && r.error) || _("didn't work"));
-  else if (r.note && path !== "flag") toast(r.note);
-  renderPrPane(true);
-}
-async function renderPrPane(force) {
-  const body = $("#panelBody");
-  clearInterval(PRP.timer);
-  PRP.timer = setInterval(() => {
-    if (!(PREFS.panel && PREFS.tab === "prs")) { clearInterval(PRP.timer); return; }
-    if (!document.hidden) renderPrPane(false);
-  }, 30000);
-  if (PRP.busy) return;
-  if (!body.querySelector(".prp")) body.replaceChildren(el("div", "prp note", _("Loading PRs…")));
-  PRP.busy = true;
-  let r;
-  try { r = await api("/api/prs" + (force ? "?force=1" : "")); } finally { PRP.busy = false; }
-  if (!(PREFS.panel && PREFS.tab === "prs")) return;
-  const wrap = el("div", "prp");
-  const head = el("div", "prp-head");
-  head.append(el("b", "", _("Watched PRs")), el("span", "grow"),
-    iconAct(IC.rewind, _("Refresh"), () => renderPrPane(true)));
-  wrap.appendChild(head);
-  if (!r || (!r.ok && !r.watching.length)) {
-    wrap.appendChild(el("div", "note", (r && r.error) || _("Could not reach GitHub")));
-  }
-  if (r && r.suggest) {
-    const s = r.suggest, card = el("div", "prp-suggest");
-    card.append(el("div", "", _("The open PR of this branch ({branch}) isn't watched:", { branch: s.head })),
-      el("b", "", `#${s.number} ${s.title}`));
-    const b = el("button", "btn accent", _("Watch it"));
-    b.addEventListener("click", () => { b.disabled = true; prAct("watch", { repo: s.repo, number: s.number }); });
-    card.appendChild(b);
-    wrap.appendChild(card);
-  }
-  const rows = (r && r.watching) || [];
-  if (!rows.length && !(r && r.suggest)) {
-    wrap.appendChild(emptyState(IC.branch, _("No watched PRs"),
-      _("Shows up here when ALICE opens a PR or you say \"follow this PR\" in a chat: when CI turns red, or a review comment or conflict arrives, it fixes it itself.")));
-  }
-  for (const w of rows) wrap.appendChild(prCard(w));
-  if (rows.length) wrap.appendChild(el("div", "prp-foot",
-    _("The ALICE core checks every few minutes; fixes arrive in the chat that opened the PR.")));
-  body.replaceChildren(wrap);
-}
-function prCard(w) {
-  const c = el("div", "prp-card");
-  const top = el("div", "prp-top");
-  const ci = w.state === "merged" ? "merged" : w.state === "closed" ? "closed" : (w.ci || "none");
-  const dot = el("span", "prp-dot " + ci);
-  dot.title = { success: _("CI green"), failure: _("CI red"), pending: _("CI running"), none: _("No CI"),
-    merged: _("merged"), closed: _("closed") }[ci] || ci;
-  const title = el("a", "prp-title", `#${w.number} ${w.title || ""}`);
-  if (w.url) { title.href = w.url; title.target = "_blank"; title.rel = "noopener"; }
-  top.append(dot, title);
-  c.appendChild(top);
-  const meta = el("div", "prp-meta");
-  const bits = [w.repo];
-  if (w.head) bits.push(`${w.head} → ${w.base}`);
-  if (w.sha) bits.push(w.sha);
-  if (w.draft) bits.push(_("draft"));
-  meta.textContent = bits.join(" · ");
-  c.appendChild(meta);
-  const chips = el("div", "prp-chips");
-  const chip = (cls, text) => chips.appendChild(el("span", "prp-chip " + cls, text));
-  if (w.error) chip("bad", w.error);
-  if (ci === "failure") chip("bad", _("{n} jobs red: {names}", { n: w.failed.length, names: w.failed.slice(0, 3).join(", ") }));
-  else if (ci === "pending") chip("wait", _("{n} jobs running", { n: w.pending.length }));
-  else if (ci === "success") chip("ok", _("{n} checks green", { n: w.checks }));
-  if (w.open_threads > 0) chip("wait", _("{n} open comments", { n: w.open_threads }));
-  if (w.mergeable === false) chip("bad", _("has conflicts"));
-  if (chips.childNodes.length) c.appendChild(chips);
-  if (w.status) c.appendChild(el("div", "prp-status", w.status));
-  if (w.finished) {  // merged/closed: no behavior switches, only "stop watching"
-    const bar = el("div", "prp-acts");
-    const un = el("button", "act", _("Remove"));
-    un.addEventListener("click", () => prAct("unwatch", { repo: w.repo, number: w.number }));
-    bar.append(el("span", "grow"), un);
-    c.appendChild(bar);
-    return c;
-  }
-  const flags = el("div", "prp-flags");
-  for (const [k, label] of PR_FLAGS) {
-    const row = el("div", "prp-flag");
-    row.append(el("span", "", label), switchEl(!!w[k], label, async (v) => {
-      let confirmed = false;
-      if (k === "auto_merge" && v) {
-        confirmed = await confirmDialog(_("Automatic merge"),
-          _("#{n}: ALICE will merge the PR itself when CI is green and there are no open comments or conflicts.", { n: w.number }), _("Turn on"));
-        if (!confirmed) return;
-      }
-      prAct("flag", { repo: w.repo, number: w.number, flag: k, value: v, confirmed });
-    }));
-    flags.appendChild(row);
-  }
-  c.appendChild(flags);
-  const acts = el("div", "prp-acts");
-  if (ci === "failure") {
-    const b = el("button", "act", _("Re-run the failed ones"));
-    b.addEventListener("click", () => { b.disabled = true; prAct("rerun", { repo: w.repo, number: w.number }); });
-    acts.appendChild(b);
-  }
-  if (w.history && w.history.length) {
-    const b = el("button", "act", _("History"));
-    b.addEventListener("click", () => c.classList.toggle("open"));
-    acts.appendChild(b);
-  }
-  const un = el("button", "act", _("Stop watching"));
-  un.addEventListener("click", () => prAct("unwatch", { repo: w.repo, number: w.number }));
-  acts.append(el("span", "grow"), un);
-  c.appendChild(acts);
-  const hist = el("div", "prp-hist");
-  for (const h of w.history || []) hist.appendChild(el("div", "", h));
-  c.appendChild(hist);
-  return c;
-}
+function renderPrPane() {}  // side.js has it
 
 /* ============================================================= Agents panel
    This chat's subagents (task tool, alice/subagents.py): live state, last tool, stopping, and a follow-up message to a finished
@@ -1870,74 +1566,7 @@ async function agAct(path, body) {
   renderAgentsPane();
   return r && r.ok;
 }
-async function renderAgentsPane() {
-  const body = $("#panelBody");
-  if (AGP.busy) { AGP.again = true; return; }
-  AGP.busy = true;
-  let r;
-  try { r = await api("/api/subagents"); } finally { AGP.busy = false; }
-  if (AGP.again) { AGP.again = false; setTimeout(renderAgentsPane, 50); }
-  if (!(PREFS.panel && PREFS.tab === "agents") || !r) return;
-  const wrap = el("div", "prp");
-  const head = el("div", "prp-head");
-  head.append(el("b", "", _("Subagents")), el("span", "grow"), iconAct(IC.reload, _("Refresh"), renderAgentsPane));
-  wrap.appendChild(head);
-  if (!(r.subs || []).length && WF.runs.size) wrap.appendChild(el("div", "prp-foot", _("No subagents in this chat")));
-  else if (!(r.subs || []).length) {
-    wrap.appendChild(emptyState(IC.spark, _("No subagents in this chat"),
-      _("When ALICE hands a job to a subagent (\"research this in the background\", \"review the three modules in parallel\") it shows here live: what it is doing and how many steps it took. You can stop it, or write a follow-up to a finished agent.")));
-  }
-  for (const s of r.subs || []) wrap.appendChild(subCard(s));
-  const dh = el("div", "prp-head agp-defs");
-  const add = el("button", "act", _("New agent"));
-  const defsBox = el("div", "prp");
-  add.addEventListener("click", () => { AGP.editing = {}; drawAgentDefs(defsBox, r.defs || []); });
-  dh.append(el("b", "", _("Custom agents")), el("span", "grow"), add);
-  wrap.appendChild(dh);
-  drawAgentDefs(defsBox, r.defs || []);
-  wrap.appendChild(defsBox);
-  wfMount(body, wrap);
-}
-function subCard(s) {
-  const c = el("div", "prp-card");
-  const [label, cls] = AG_STATUS[s.status] || [s.status, "none"];
-  const top = el("div", "prp-top");
-  const dot = el("span", "prp-dot " + cls);
-  dot.title = label;
-  top.append(dot, el("span", "prp-title", `${s.id} · ${s.label}`));
-  c.appendChild(top);
-  const bits = [label, _("{n} steps", { n: s.steps }), _("{secs} s", { secs: s.secs })];
-  if (s.kind) bits.push(s.kind);
-  if (s.background) bits.push(_("in the background"));
-  if (s.turns > 1) bits.push(_("turn {n}", { n: s.turns }));
-  c.appendChild(el("div", "prp-meta", bits.join(" · ")));
-  if (s.status === "running" && s.last) c.appendChild(el("div", "prp-status", s.last));
-  if (s.result) c.appendChild(el("div", "agp-result", s.result));
-  const acts = el("div", "prp-acts");
-  if (s.status === "running") {
-    const b = el("button", "act", _("Stop"));
-    b.addEventListener("click", () => { b.disabled = true; agAct("/api/subagents/stop", { id: s.id }); });
-    acts.appendChild(b);
-  } else {
-    const inp = el("input", "agp-send");
-    inp.type = "text";
-    inp.placeholder = _("A follow-up for this agent…");
-    inp.setAttribute("aria-label", inp.placeholder);
-    const go = el("button", "act", _("Send"));
-    const send = () => {
-      const t = inp.value.trim();
-      if (!t || go.disabled) return;
-      go.disabled = true;
-      agAct("/api/subagents/send", { id: s.id, text: t });
-    };
-    go.addEventListener("click", send);
-    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
-    inp.addEventListener("blur", () => { if (!inp.value && AGP.stale) { AGP.stale = false; renderAgentsPane(); } });
-    acts.append(inp, go);
-  }
-  c.appendChild(acts);
-  return c;
-}
+function renderAgentsPane() {}  // side.js has it
 function drawAgentDefs(box, defs) {
   box.replaceChildren();
   if (AGP.editing) box.appendChild(agentForm(AGP.editing, box, defs));

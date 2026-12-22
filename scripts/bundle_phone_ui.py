@@ -130,8 +130,11 @@ def page(langs: list[list]) -> str:
     html = html.replace(i18n, i18n + '\n<script src="/static/bundle-boot.js"></script>', 1)
     html = html.replace("{{TOKEN}}", "").replace("{{LANG}}", "en").replace("{{I18N}}", data)
     html = re.sub(r'<link[^>]*rel="manifest"[^>]*>\n?', "", html)
-    html = html.replace('<meta charset="utf-8"/>', '<meta charset="utf-8"/>\n<meta http-equiv="Content-Security-Policy" '
-                        f'content="{CSP}"/>\n<meta name="alice-bundle" content="{core_version()}"/>', 1)
+    charset = '<meta charset="utf-8">'
+    if charset not in html:  # without it the app's page would run with no Content-Security-Policy at all
+        raise SystemExit(f"{PAGE}: {charset} is missing, the Content-Security-Policy goes after it")
+    html = html.replace(charset, charset + f'\n<meta http-equiv="Content-Security-Policy" content="{CSP}"/>'
+                        f'\n<meta name="alice-bundle" content="{core_version()}"/>', 1)
     if "{{" in html:
         raise SystemExit(f"{PAGE}: a placeholder was left unfilled")
     return html

@@ -1,8 +1,8 @@
-# ALICE Atelier's design language
+# ALICE Lumière's design language
 
 Every screen of ALICE, on the desktop (`index.html`) and on the phone (`m.html`), is drawn with one set of tokens and
 components in [`alice/app/static/atelier.css`](../alice/app/static/atelier.css). The language grew out of the phone's
-Create screen (#1035) and Computer screen (#1040): calm surfaces, one tint per kind mixed into them, rounded groups of
+Prism screen (#1035, then called Create) and Computer screen (#1040): calm surfaces, one tint per kind mixed into them, rounded groups of
 rows, a serif display title, motion that rises in and then stays still.
 
 **The rule:** a new screen, or a screen you change, takes its colours, radii, sizes and motion from `atelier.css` and
@@ -16,19 +16,21 @@ It is ALICE's own look. Don't copy another product's name, logo or exact screens
 ## Tokens
 
 All tokens are CSS custom properties on `:root`, prefixed `--at-`. Light is the default; `<html data-mode="dark">`
-(set by `duet-mode.js` on both pages from the Appearance setting) switches the ones that change. Where the page has
-its theme tokens (`--cds-*`) the colours follow them, so ALICE's screens match the shell around them.
+(set by `mode.js` on both pages from the Appearance setting) switches the ones that change.
 
 | Group | Tokens | Use |
 | --- | --- | --- |
-| Ink | `--at-text`, `--at-text-2` | Main text; secondary text (descriptions, values, small headings). |
-| Paper | `--at-surface`, `--at-surface-2`, `--at-raised` | The page; the area behind it; a chip or menu that sits above. |
+| Ink | `--at-text`, `--at-text-2`, `--at-text-3` | Main text; secondary text (descriptions, values, small headings); a field's hint, a time. |
+| Paper | `--at-surface`, `--at-surface-2`, `--at-side`, `--at-card`, `--at-raised` | The page; the area behind it; the list on the left and the phone's tab bar; a box to write in, a card; a chip or menu that sits above. |
+| Talk | `--at-mine`, `--at-hers` | The user's bubble (warm); ALICE's sheet (quiet). |
+| Prism | `--at-prism` | The ground of Prism's opening, and only there. |
 | Fills | `--at-ghost`, `--at-ghost-sel` | The soft fill of groups, fields and buttons; the same when chosen or pressed. |
 | Lines | `--at-line` | Hairlines between rows and around cards. |
 | Primary | `--at-primary`, `--at-on-primary` | The one main act on a screen (a button, a switch that is on), and its text. |
-| States | `--at-red`, `--at-green`, `--at-yellow`, `--at-blue` | Errors and removal; running and fine; warnings; links and focus. |
-| Overlay | `--at-scrim`, `--at-shadow` | Behind a window or sheet; under a window. |
-| Layers | `--at-z-frame` < `--at-z-bar` < `--at-z-pop` < `--at-z-banner` < `--at-z-window` < `--at-z-setup` < `--at-z-viewer` < `--at-z-dialog` < `--at-z-menu` < `--at-z-palette` < `--at-z-drop` < `--at-z-toast` < `--at-z-stop` | What opens over what. Anything fixed to the window takes its `z-index` from here, so what opens from inside a window is never behind it. |
+| States | `--at-red`, `--at-green`, `--at-yellow`, `--at-blue`, `--at-run` | Errors and removal; running and fine; warnings; links and focus; what ALICE is doing now (the ring round her picture, a task's steps). |
+| State ink | `--at-ink-blue`, `-orange`, `-green`, `-yellow`, `-violet`, `-aqua`, `-pink`, `-peach`, `-red`, `-gray`, `--at-ink-mix` | The same colours dark enough to read as a word or an icon, and how much of one goes into the tile behind it. |
+| Overlay | `--at-scrim`, `--at-shadow`, `--at-shadow-near` | Behind a window or sheet; under a window; under something that lies almost on the page. |
+| Layers | `--at-z-frame` < `--at-z-pop` < `--at-z-banner` < `--at-z-window` < `--at-z-setup` < `--at-z-viewer` < `--at-z-dialog` < `--at-z-menu` < `--at-z-palette` < `--at-z-drop` < `--at-z-toast` < `--at-z-stop` | What opens over what. Anything fixed to the window takes its `z-index` from here, so what opens from inside a window is never behind it. |
 | Tints | `--at-tint-blue`, `-orange`, `-aqua`, `-yellow`, `-violet`, `-pink`, `-green`, `-red`, `-gray` | One colour per kind or section. |
 | Radii | `--at-r-xs` 8, `--at-r-sm` 10, `--at-r-md` 13, `--at-r-lg` 16, `--at-r-xl` 18, `--at-r-2xl` 24, `--at-r-full` | Chips and options; buttons; fields and thumbnails; groups; cards; heroes; pills. |
 | Space | `--at-s-1` 4 … `--at-s-6` 28 | A 4px step: 8 inside a row, 12 between a row's parts, 22 between parts of a page. |
@@ -41,7 +43,24 @@ its theme tokens (`--cds-*`) the colours follow them, so ALICE's screens match t
 A tint is a name, not a colour: put `data-tint="blue"` (or orange, aqua, yellow, violet, pink, green, red, gray) on an
 element and `--k` carries that colour to everything inside it. Components mix `--k` into the surfaces with
 `color-mix()` instead of painting it flat, so a tint reads the same on light and dark. Give each kind or section one tint
-and keep it everywhere that kind appears (Create's document is always blue, a web page always orange).
+and keep it everywhere that kind appears (Prism's document is always blue, a web page always orange).
+
+`data-k="blue"` does the same with the state inks: `--k` is then a colour for a word or an icon. A task that waits for the
+user is orange, one that runs blue, one that is ready green.
+
+## The pages
+
+| File | What it holds |
+| --- | --- |
+| `index.html`, `lumiere.css`, `lumiere.js` | The desktop page: the list on the left, the conversation, the side pane, Focus, the search. |
+| `m.html`, `dm.css`, `dm.js`, `dm-*.css/js` | The phone page. |
+| `parts.css`, `parts.js` | What both draw the same way: ALICE's picture and its ring, bubbles, tiles, a task's row, file cards. |
+| `prism.css`, `prism.js` | Prism on both: the six kinds and their glass pictures, a look into a file. |
+| `icons.js` | The icons (Lucide, see `LUCIDE-LICENSE.txt`) by name; `<i data-ic="name">` in the markup draws one. |
+
+The places have names of their own: **ALICE** (the main chat, in capitals in every language), **Scenes** (a chat for one
+topic), **Focus** (the tasks) and **Prism** (making things, and the files made). In Turkish: Sahneler, Odak, Prizma. One job
+is still a task; code, the API and stored data keep their older words (`channel`, `work`, `created`).
 
 ## Components
 
@@ -90,7 +109,7 @@ Every class is prefixed `.at-`. Modifiers are `is-*` classes on the same element
 
 ### Motion
 
-Every screen moves the way the phone's Create screen does: things arrive by rising a little and settling, small
+Every screen moves the way the phone's Prism screen does: things arrive by rising a little and settling, small
 things pop with a slight overshoot, and then everything stays still. Motion says where something came from; it never
 loops and never makes anyone wait (a shimmer is the only thing that repeats: a placeholder's, and the line in ALICE
 Live that says what ALICE is doing while she works).
@@ -106,7 +125,7 @@ Live that says what ALICE is doing while she works).
 | `--at-step` | 35ms | The gap between parts that follow one another. |
 | `--at-from` | 24px | Where a slide starts; set it to -24px on something that lives on the left. |
 | `--at-shimmer` | 1.2s | One pass of a shimmer: a placeholder (`.at-skel`), or ALICE Live's line saying what ALICE is doing. |
-| `--at-ease` | settle | Arriving and moving (Create's curve). |
+| `--at-ease` | settle | Arriving and moving (Prism's curve). |
 | `--at-spring` | overshoot | Small things that pop: a chip, a badge, a knob. |
 | `--at-ease-in` | accelerate | Leaving. |
 
@@ -137,9 +156,9 @@ is used, so screens don't all open the same way. Ask where the thing comes from 
 
 | The screen is… | It moves… | Like |
 | --- | --- | --- |
-| A list of rows to scan | the rows follow one another (`.at-stagger`), the newest or most urgent first | Tasks, a settings page |
-| A grid of cards or files | the cards grow into place one after another (`.at-stagger.is-grow`) | Create's tiles |
-| A page that opens with a hero or a big choice | the hero rises, then its parts follow (`.at-in` with `--i`) | Create, Computer |
+| A list of rows to scan | the rows follow one another (`.at-stagger`), the newest or most urgent first | Focus, a settings page |
+| A grid of cards or files | the cards grow into place one after another (`.at-stagger.is-grow`) | Prism's files |
+| A page that opens with a hero or a big choice | the hero rises, then its parts follow (`.at-in` with `--i`) | Prism, Computer |
 | A panel or a page pushed over another | it slides in from the side it lives on (`is-slide`; from the right, or set `--at-from: -24px` on something that lives on the left) | a detail page, the side pane |
 | A whole view swapped by a tab | it only fades (`is-fade`); its own parts bring the movement | the phone's tabs |
 | A conversation | each new message rises from where it was sent; switching chats only fades | Chat |

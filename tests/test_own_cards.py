@@ -12,7 +12,7 @@ from alice.app.server import AppState, card_notes, display_history
 from tests.conftest import FakeProvider, make_config
 
 BRIEF = {"title": "Good morning, Hayat", "lead": "Two tasks wait for a look.",
-         "items": [{"title": "Review the report", "body": "It is ready in Tasks."}], "foot": "Have a good day."}
+         "items": [{"title": "Review the report", "body": "It is ready in Focus."}], "foot": "Have a good day."}
 
 
 @pytest.fixture
@@ -53,7 +53,7 @@ def test_the_morning_brief_is_in_what_the_model_reads_before_the_users_reply(sta
     _turn(state, "which task?")
     said = [m["content"] for m in _sent(state, "which task?")]
     brief = next(t for t in said if "morning brief" in t)
-    assert "Two tasks wait for a look." in brief and "- Review the report: It is ready in Tasks." in brief
+    assert "Two tasks wait for a look." in brief and "- Review the report: It is ready in Focus." in brief
     # her note comes right before the user's reply, and only once
     i = next(i for i, m in enumerate(state.agent.messages) if m.get("_card_note") == card["id"])
     assert state.agent.messages[i + 1]["content"].startswith("which task?")

@@ -20,6 +20,7 @@ What it can't do is in the service, not here: a picture a second is the most it 
 
 from __future__ import annotations
 
+import copy
 import base64
 import json
 import os
@@ -32,6 +33,7 @@ from typing import Any, Callable
 from alice.hud.companion import ALICE, tint_of, wipe_words
 from alice.i18n import _
 from alice.modes.interject import stop_words
+from alice.tools import stale
 from alice.tools.base import ToolResult
 from alice.voice import deeds, live_models, live_usage, one_alice
 from alice.voice.kept_line import Line, Row, shut
@@ -89,6 +91,8 @@ into one call; one call per card or per key is far too slow. Leave `seconds` out
 "ben dur diyene kadar" or "play on", every answer is the next call, with a few steps in it, until THEY say stop: a sentence
 from you ends nothing, a lost game is started again. "Daha hızlı": more steps in each call. Something that shows only for a moment: one call that starts it and then does
 watch, so you get its pictures. Something that moves: follow.
+Where the next step needs something that has yet to come, put a wait with until between them (there, gone, still), not
+seconds. A key or button that stays down while you do something else is hold on that step.
 You have a pointer of your own on their screen, and what you say appears beside it. When they ask where, how, which or what
 something is, show it: call draw on the thing in the newest picture, with its name as it is written there, while you explain in
 a sentence. A tab, an icon or a menu entry is tiny in the picture: if you can't read which one it is, look at that part first,
@@ -123,13 +127,29 @@ SEEN_REFLEX = {
 }
 
 
+# With a step that changes something: what it knows itself to be unfinished isn't "done" afterwards (alice/voice/deeds.py loose_ends)
+LEFT = {"type": "string", "description": "Only when this is not the last step: what of their request is still to be done after it, in a few words"}
+STEPS = deeds.ON_SCREEN
+
+
 def seen_specs(have: dict[str, Any], names: tuple[str, ...]) -> list[dict[str, Any]]:
     """The tools a live model gets."""
-    return [SEEN_REFLEX if n == "reflex" else have[n].spec() for n in names if n in have]
+    out = []
+    for n in names:
+        if n not in have:
+            continue
+        spec = copy.deepcopy(SEEN_REFLEX if n == "reflex" else have[n].spec())
+        if n in STEPS:
+            (spec.get("function") or spec)["parameters"]["properties"]["left"] = LEFT
+        out.append(spec)
+    return out
 
 
 def seen_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Its `reflex` call with what the tool itself asks for."""
+    """Its `reflex` call with what the tool itself asks for, and any call without what is only for the session (`LEFT`)."""
+    args = {k: v for k, v in args.items() if k != "left"} if name in STEPS else args
+    if name == "web_search":  # somebody is waiting: alice/tools/web.py quick_search
+        return {**args, "quick": True}
     return {"goal": "", "target": "desktop", **args} if name == "reflex" else args
 
 
@@ -256,6 +276,7 @@ class Wire:
         self.on_close: Callable[[], None] = lambda: None
         self.keep: Callable[[Wire], bool] | None = None  # takes the connection over at the end; False: it is closed
         self.owed = False  # the service has an answer to finish
+        self.asked: Callable[[], None] = lambda: None  # what it says next is made from what it has got up to now
         self._own: tuple[float, dict[str, Any], Callable[[], bool]] | None = None
         self.calls: dict[str, str] = {}  # tool calls without a result yet
         self.change: Callable[[str], str] = lambda data: data
@@ -270,8 +291,10 @@ class Wire:
             data = self.change(data)
             rows = json.loads(data).get("toolResponse", {}).get("functionResponses", [{}])
             self.owed = bool(self.calls) or any(r.get("scheduling") != "SILENT" for r in rows)
+            self.asked()
         elif data.startswith(('{"realtimeInput": {"activityEnd"', '{"clientContent"')):
             self.owed = self.owed or '"turnComplete": false' not in data
+            self.asked()
         self.ws.send(data)
 
     def settle(self, still: Callable[[], bool]) -> None:
@@ -356,6 +379,7 @@ class ScreenSession(LiveSession):
         self.silence_ms = min(self.silence_ms, SILENCE_MS)
         self.screen = "off"  # LiveSession's own pictures, one per turn: the feed sends them
         self.feed: ScreenFeed | None = None
+        self.seen = stale.Seen()  # which picture a step was chosen on
         self.wire: Wire | None = None
         self._troubled: Wire | None = None  # the connection whose end was dealt with
         self.killed = False
@@ -402,6 +426,7 @@ class ScreenSession(LiveSession):
         if isinstance(state, dict):
             state["talk_over"] = self._talk_over
             state["close_looks"] = []  # `look` leaves its picture here, for `_show`
+            state["seen_screen"] = self.seen
 
     def _close_look(self) -> str:
         """The picture the oldest `look` left ("" = none)."""
@@ -416,6 +441,7 @@ class ScreenSession(LiveSession):
         if isinstance(state, dict) and state.get("talk_over") == self._talk_over:
             state.pop("talk_over", None)
             state.pop("close_looks", None)
+            state.pop("seen_screen", None)
 
     # -------------------------------------------------------------- her words beside her pointer (alice/hud/companion.py)
     def _pointer(self, what: str, text: str = "") -> None:
@@ -476,6 +502,7 @@ class ScreenSession(LiveSession):
             self.feed.push()
             return
         jpeg = self.feed.shot(self.still)
+        self.seen.picture(jpeg)
         if jpeg:
             row["parts"] = [self._part(jpeg)]
             self._used.add("parts")
@@ -489,12 +516,15 @@ class ScreenSession(LiveSession):
             ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
                 {"text": "[The screen now, as the user begins to speak]"}, self._part(jpeg)]}], "turnComplete": False}}))
             self._used.add("still")
+            self.seen.picture(jpeg)
+            self.seen.ask()
         return bool(jpeg)
 
     def _speaking(self) -> None:
         """Speech is about to be sent. With a new sentence the model sees the screen of that moment first."""
         now = time.monotonic()
         began, self._voice_at = now - self._voice_at > PAUSE, now
+        self.seen.ask()
         if not began or self.wire is None or now - self._looked < PAUSE:
             return
         if self.wire.owed or self.wire.calls or self._talking():  # a message of its own would cut the answer off
@@ -512,8 +542,9 @@ class ScreenSession(LiveSession):
     def _not_meant(self, name: str, args: dict[str, Any], words: str) -> str:
         """Before a request's first step: why it is for something else than the user pointed at ("" = it is not)."""
         why = self.moment.not_meant(str(args.get("goal") or ""), words) if name == "reflex" else ""
-        if not why:
-            self.moment.drop()  # what comes after is about the screen the steps make
+        # What comes after is about the screen the steps make. Refused, it has looked at the picture of that moment: when it still
+        # means the same thing, that counts more than a reading of the screen that may have missed it, or no request could be done.
+        self.moment.drop()
         return why
 
     def _trouble(self, why: str) -> None:
@@ -629,9 +660,10 @@ class ScreenSession(LiveSession):
         from alice.safety.privacy import announce_frames
 
         wire = Wire(ws, on_message, on_lost, on_sound)
+        wire.asked = self.seen.ask
         wire.model = self.model.removeprefix(MARK)
         feed = ScreenFeed(lambda jpeg: ws.send(json.dumps({"realtimeInput": {"video": {
-            "data": jpeg, "mimeType": "image/jpeg"}}})), lambda: self.grab(), self._why_not, self.log)
+            "data": jpeg, "mimeType": "image/jpeg"}}})), lambda: self.grab(), self._why_not, self.log, seen=self.seen.picture)
         self.wire, self.feed, wire.on_close = wire, feed, feed.stop
         announce_frames(PROVIDER)
         ALICE.warm(self.cfg)

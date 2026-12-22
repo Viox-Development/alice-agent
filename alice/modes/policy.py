@@ -123,6 +123,16 @@ class ModePolicy:
         return cls(current_mode(ctx))
 
 
+# What sends every input through drive.driving, and so by ALICE's own mouse and keyboard where she has them.
+OWN_HAND_TOOLS = frozenset({"hands", "computer", "sketch"})
+
+
 def guard(ctx: Any, tool: str, verb: str) -> None:
     """Raise ModeRefusalError when the active mode forbids `verb` of `tool` (call it before any OS / DOM input)."""
+    if tool in OWN_HAND_TOOLS and current_mode(ctx) == "background":
+        from alice import feature_flags
+        from alice.modes import own
+
+        if feature_flags.enabled("background_mode") and own.hand_for(ctx) is not None:
+            return  # never the user's: what her own hand can't do is refused where it is tried (#1747)
     ModePolicy.of(ctx).check_verb(tool, verb)

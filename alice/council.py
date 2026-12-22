@@ -89,9 +89,6 @@ ROLES: dict[str, Role] = {
         r"user|tasarım|design|form|dialog|pencere|menü"),
 }
 CORE = ("critic", "advocate", "verifier")
-# The role's domain, used for smart model selection
-ROLE_DOMAIN = {"critic": "review", "advocate": "review", "verifier": "review", "security": "review",
-               "performance": "code", "ux": "design"}
 
 
 # Plan council: with no code yet, it does not hunt for implementation details; it checks the plan's steps.
@@ -428,15 +425,9 @@ class Council:
         agent.ui = _QuietUI(ui, self, role)
         model, think = self.model_for(role)
         rname = f"council:{self.id}:{role}"
-        if model in ("brain", "vision"):
-            # For roles that need a strong model, the best model for the job's domain (critique/verification: review,
-            # performance: code, user's eye: design, or vision if there are screenshots).
-            from alice.providers import picker
-
-            domain = "vision" if model == "vision" else ROLE_DOMAIN.get(role, "review")
-            chain = picker.chain_for(router, domain, fallback=model)
-        else:
-            chain = list(router.chain(model))
+        chain = list(router.chain(model))
+        if model == "vision":  # no model that sees pictures answers: the review still goes on
+            chain += [r for r in router.chain("brain") if r not in chain]
         router.role_overrides[rname] = chain
         router.thinking_overrides[rname] = think
         self._roles_router.append(rname)

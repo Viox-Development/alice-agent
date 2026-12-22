@@ -1,4 +1,4 @@
-"""react: put an emoji reaction on the user's message, the way people (and Claude Duet's coordinator) answer a chat
+"""react: put an emoji reaction on the user's message, the way people answer a chat
 message that needs no words: 👍 for "done", 👌 for "got it", 👀 for "looking into it".
 
 The set is fixed and each emoji has one meaning, so the user can read them at a glance. A reaction is kept on the

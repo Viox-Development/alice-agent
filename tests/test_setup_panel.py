@@ -1,4 +1,4 @@
-"""Settings → Setup: doctor, measure models, Google, phone, DCS, plugins, shortcut from the app."""
+"""Settings → Setup: doctor, Google, phone, DCS, plugins, shortcut from the app."""
 
 from __future__ import annotations
 
@@ -6,16 +6,11 @@ import json
 import os
 
 from alice.app.setup_panel import Job, SetupPanel, qr_svg
-from alice.config import alice_home
 from tests.conftest import make_config
 
 
 class FakeRouter:
-    def __init__(self):
-        self.reloaded = []
-
-    def reload_auto(self, cache):
-        self.reloaded.append(cache)
+    pass
 
 
 class FakeSystem:
@@ -51,29 +46,8 @@ def test_view_and_unknown_actions():
     p = panel()
     v = p.view()
     assert v["google"]["steps"][0]["title"] == "Project" and not v["google"]["client"]
-    assert v["phone"]["enabled"] is False and v["plugins"]["items"] == [] and v["models"]["state"] == "idle"
+    assert v["phone"]["enabled"] is False and v["plugins"]["items"] == []
     assert not p.action("uç", {})["ok"] and not p.action("_run_doctor", {})["ok"]
-
-
-def test_models_refresh_and_auto(monkeypatch):
-    from alice.providers import ranking
-
-    p = panel()
-
-    def fake_refresh(router, emit=lambda s: None, **k):
-        emit("3 aday ölçülüyor")
-        return {"chains": {"brain": ["groq:x", "gemini:y"]}, "probed_at": "bugün",
-                "results": {"a": {"ok": True}, "b": {"ok": False}}}
-
-    monkeypatch.setattr(ranking, "refresh", fake_refresh)
-    assert p.action("models_refresh", {})["ok"]
-    p.models._thread.join(5)
-    m = p.view()["models"]
-    assert m["state"] == "done" and m["result"]["working"] == 1 and m["lines"] == ["3 aday ölçülüyor"]
-    assert p.router.reloaded
-    assert p.action("models_auto", {})["ok"]
-    text = (alice_home() / "config.toml").read_text(encoding="utf-8")
-    assert 'brain = ["auto", "ollama:qwen3:8b"]' in text and p.cfg.roles["brain"][0] == "auto"
 
 
 def test_google_client_from_paste_and_download(tmp_path, monkeypatch):
@@ -215,9 +189,6 @@ def test_probe_explains_each_provider_without_false_alarms(monkeypatch):
             return "ok"
         return reply
 
-    from alice.providers import ranking
-
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
     rows = {r["name"]: r for r in probe_providers(make_config({"brain": ["auto"]}, prov),
                                                     factory=lambda pc: FakeProvider(pc.name, script(pc.name)))}
     assert rows["zai"]["status"] == "ok" and seen["zai"] == PROBE_TOKENS >= 400  # let a thinking model answer
@@ -248,7 +219,7 @@ def test_timed_out_model_is_skipped_for_ten_minutes():
     import time
 
     left = rt.cooldown_until["a:m"] - time.monotonic()
-    assert left > router_mod.TIMEOUT_COOLDOWN - 5  # not 30 s: don't wait out the timeout again on every request
+    assert left > router_mod.REST_LONG - 5  # not a few seconds: don't wait out the timeout again on every request
     rt.chat("brain", [{"role": "user", "content": "y"}])
     assert calls == ["a", "b", "b"]
 
@@ -256,11 +227,9 @@ def test_timed_out_model_is_skipped_for_ten_minutes():
 def test_probe_uses_catalog_tries_siblings_and_cheapest_credit_model(monkeypatch):
     # User: "Why can't I use SambaNova, Z.ai, Vercel? Why aren't they sending requests?"
     from alice.doctor import probe_providers
-    from alice.providers import ranking
     from alice.providers.openai_compat import ProviderError
     from tests.conftest import FakeProvider
 
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
     for k in ("SK", "ZK", "VK"):
         monkeypatch.setenv(k, "k")
     prov = {
@@ -293,88 +262,6 @@ def test_probe_uses_catalog_tries_siblings_and_cheapest_credit_model(monkeypatch
     assert "credit" in rows["vercel"]["detail"] and not any("claude" in a for a in asked)
 
 
-def _seed_cache():
-    from alice.providers import ranking
-
-    results = {
-        "a:glm-5": {"ref": "a:glm-5", "ok": True, "quality": 90, "latency": 9, "ttft": 4, "tps": 30},
-        "b:qwen3.8-27b": {"ref": "b:qwen3.8-27b", "ok": True, "quality": 85, "latency": 1, "ttft": 0.3, "tps": 400},
-        "b:yeni-model": {"ref": "b:yeni-model", "ok": True, "quality": 45, "latency": 1, "ttft": 0.3, "tps": 100},
-        "a:dead": {"ref": "a:dead", "ok": False, "quality": 80, "error_kind": "not_found"},
-    }
-    cache = {"probed_at": "2026-10-25T06:00:00", "probed_ts": 0, "results": results, "chains": {}}
-    ranking.cache_path().parent.mkdir(parents=True, exist_ok=True)
-    ranking.cache_path().write_text(json.dumps(cache), encoding="utf-8")
-
-
-def test_score_table_and_weights_reorder_chains_without_reprobing():
-    from alice.providers import ranking
-
-    _seed_cache()
-    p = panel()
-    p.router.providers_cfg = make_config({"brain": []}, {"a": {"base_url": "http://a", "api_key_env": ""},
-                                                          "b": {"base_url": "http://b", "api_key_env": ""}}).providers()
-    v = p.scores_view()
-    rows = {r["ref"]: r for r in v["rows"]}
-    assert rows["b:yeni-model"]["known"] is False and rows["a:glm-5"]["known"]
-    assert rows["a:dead"]["scores"] == {} and set(rows["a:glm-5"]["scores"]) == set(ranking.DEFAULT_WEIGHTS)
-    r = p.action("weights_set", {"role": "brain", "weights": {"zeka": 100, "hiz": 0, "tepki": 0, "akis": 0}})
-    assert r["ok"] and r["chains"]["brain"][0] == "a:glm-5" and p.router.reloaded  # intelligence only
-    r = p.action("weights_set", {"role": "brain", "weights": {"zeka": 10, "hiz": 90, "tepki": 0, "akis": 0}})
-    assert r["chains"]["brain"][0] == "b:qwen3.8-27b"  # speed first
-    assert ranking.load_weights()["brain"]["hiz"] == 90  # saved
-    assert "b:yeni-model" not in r["chains"]["brain"]  # a model with unknown intelligence doesn't enter the main chain
-    assert not p.action("weights_set", {"role": "brain", "weights": {"zeka": 0, "hiz": 0, "tepki": 0, "akis": 0, "baglam": 0,
-                                                                       "guven": 0}})["ok"]
-    assert not p.action("weights_set", {"role": "uzay", "weights": {}})["ok"]
-    # Resetting an unknown role and non-dict / non-numeric weights return an error response, not a 500.
-    assert not p.action("weights_set", {"role": "uzay", "reset": True})["ok"]
-    assert not p.action("weights_set", {"role": "brain", "weights": [1, 2]})["ok"]
-    assert not p.action("weights_set", {"role": "brain", "weights": "zeka=100"})["ok"]
-    assert not p.action("weights_set", {"role": "brain", "weights": {"zeka": [1]}})["ok"]
-    assert not p.action("weights_set", {"role": "brain", "weights": {"zeka": "çok"}})["ok"]
-    assert ranking.load_weights()["brain"]["hiz"] == 90  # rejected requests didn't corrupt the saved data
-    p.action("weights_set", {"role": "brain", "reset": True})
-    assert ranking.load_weights()["brain"] == ranking.DEFAULT_WEIGHTS["brain"]
-
-
-def test_score_table_says_why_a_model_is_not_in_the_chain():
-    from alice.providers import ranking
-
-    pcs = make_config({"brain": []}, {"a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 128000},
-                                      "b": {"base_url": "http://b", "api_key_env": "", "max_input_tokens": 8000}}).providers()
-    cache = {"chains": {"brain": ["a:glm-5"]}, "results": {
-        "a:glm-5": {"ok": True, "quality": 90, "latency": 2},
-        "b:qwen3.8-27b": {"ok": True, "quality": 85, "latency": 1},
-        "b:yeni": {"ok": True, "quality": 45, "latency": 1}}}
-    rows = {r["ref"]: r for r in ranking.score_table(cache, None, pcs)}
-    assert "brain" not in rows["a:glm-5"]["why"]
-    assert "small context (8K)" in rows["b:qwen3.8-27b"]["why"]["brain"]
-    assert rows["b:yeni"]["why"]["brain"] == "intelligence score unknown"
-
-
-def test_context_counts_in_score():
-    # User: "context should count in the evaluation too".
-    from alice.providers import ranking
-
-    pcs = make_config({"brain": []}, {"big": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 128000},
-                                      "small": {"base_url": "http://b", "api_key_env": "", "max_input_tokens": 8000}}).providers()
-    assert ranking.context_of("big:m", pcs, 32000) == 32000 and ranking.context_of("big:m", pcs) == 128000
-    assert ranking.context_of("small:m", pcs, 200000) == 8000  # ALICE never sends that provider more than 8K
-    # #1226: a Settings server without a context value isn't scored as 32K for a model with a 1M window.
-    gw = make_config({"brain": []}, {"gw": {"base_url": "http://g", "api_key_env": "", "custom": True}}).providers()
-    assert ranking.context_of("gw:glm-5.3", gw, 1_000_000) == 1_000_000
-    assert ranking.context_of("gw:unknown-model", gw, 200000) == 32000
-    same = {"quality": 85, "latency": 2, "ttft": 0.5, "tps": 100}
-    big = ranking.with_context(same, "big:m", pcs)
-    small = ranking.with_context(same, "small:m", pcs)
-    assert ranking.metric_scores(big)["baglam"] == 100 and ranking.metric_scores(small)["baglam"] == 20
-    assert ranking.role_score(big, "brain") > ranking.role_score(small, "brain")
-    assert ranking.role_score(big, "voice") == ranking.role_score(small, "voice")  # context has zero weight for voice
-    rows = {r["ref"]: r for r in ranking.score_table({"results": {"small:m": {**same, "ok": True}}}, None, pcs)}
-    assert rows["small:m"]["context"] == 8000
-
-
 def test_short_err_turns_raw_json_into_readable_text():
     from alice.doctor import short_err
 
@@ -389,11 +276,9 @@ def test_short_err_turns_raw_json_into_readable_text():
 
 def test_payment_required_stops_trying_other_models(monkeypatch):
     from alice.doctor import probe_providers
-    from alice.providers import ranking
     from alice.providers.openai_compat import ProviderError
     from tests.conftest import FakeProvider
 
-    monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
     monkeypatch.setenv("SK", "k")
     asked = []
 
@@ -404,23 +289,3 @@ def test_payment_required_stops_trying_other_models(monkeypatch):
     prov = {"samba": {"base_url": "http://s", "api_key_env": "SK", "models": ["a", "b", "c"]}}
     row = probe_providers(make_config({"brain": ["auto"]}, prov), factory=lambda pc: FakeProvider(pc.name, reply))[0]
     assert row["status"] == "fail" and row["detail"].startswith("wants a payment method") and asked == ["a"]
-
-
-def test_scores_view_shows_current_order_not_the_one_from_measurement_time():
-    # User's screen: numbers didn't match scores (the order was built with the old formula at measurement time).
-    from alice.providers import ranking
-    from alice.providers.router import Router
-
-    _seed_cache()
-    cache = ranking.load_cache()
-    cache["chains"] = {"brain": ["b:qwen3.8-27b", "a:glm-5"]}  # old, wrong order
-    ranking.cache_path().write_text(json.dumps(cache), encoding="utf-8")
-    cfg = make_config({"brain": ["auto"]}, {"a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 128000},
-                                            "b": {"base_url": "http://b", "api_key_env": "", "max_input_tokens": 128000}})
-    p = SetupPanel(cfg, Router(cfg, provider_factory=lambda pc: None), FakeSystem())
-    v = p.scores_view()
-    rows = {r["ref"]: r for r in v["rows"]}
-    brain = v["chains"]["brain"]
-    in_chain = [r for r in brain if r in rows]
-    assert in_chain == sorted(in_chain, key=lambda r: -rows[r]["scores"]["brain"])  # numbers are in score order
-    assert ranking.load_cache()["chains"]["brain"] != ["b:qwen3.8-27b", "a:glm-5"] or in_chain[0] == "b:qwen3.8-27b"

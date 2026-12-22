@@ -1,0 +1,168 @@
+# Computer use
+
+How ALICE works on the screen: which tool does what, how a step is chosen and checked, and what keeps each mode honest.
+For users: [ALICE Live](../guide/live.md) and [How ALICE works](../guide/architecture.md).
+
+## The tools
+
+| Tool | For | Code |
+|---|---|---|
+| `reflex` | a goal on things that have names: read, pick, act, check, again | `alice/reflex/agent.py` |
+| `hands` | up to 60 steps at points the model sees: click, drag, hold, keys, text, a beat with exact times, `follow`, `watch` | `alice/tools/hands.py` |
+| `sketch` | a whole drawing as one SVG | `alice/tools/sketch.py` |
+| `ui_elements`, `ui_act` | one control by its ID | `alice/tools/desktop.py` |
+| `computer` | one plain action or a screenshot | `alice/tools/computer.py` |
+| `computer_task` | the slower agent that works from pictures | `alice/computer_agent.py` |
+| `guide` | shows the user the steps | `alice/modes/guide.py` |
+| `browser` | a page in ALICE's browser or, with the extension, the user's | `alice/tools/browser.py`, `browser_ext.py` |
+
+`alice reflex "goal"` runs the same screen agent from a terminal. `--dry-run` prints the steps, and with
+`ALICE_DRY_RUN=1` that is the default until `--live`.
+
+## A step in `reflex`
+
+1. **Read.** The page's DOM, or the window's accessibility tree (UI Automation, AT-SPI, Accessibility API) with the text
+   read from a screenshot, becomes a numbered list of items.
+2. **Decide.** The [decision engine](architecture.md#the-decision-engine) gets short typed questions, one per request:
+   which kind of action, which item, which key, is the goal done, is the target missing from the list.
+3. **Guard.** Right before the input, `guards.py` checks that process, window and page are still the ones that were
+   read. Otherwise the step ends as `stale_target` or `off_target_window`. An element that moved is located again.
+4. **Act**, then **verify** (`verify.py`): did the expected thing change?
+5. **Recover** (`recovery.py`): read again, deliver it another way, ask the brain with the evidence (twice at most), stop
+   and say what failed. What a mode refused is never tried again.
+
+The cheapest route wins (`router.py`): native command, then the named items without a picture, and a screenshot only when
+no item fits, the decision was unsure, or an action didn't work. A decision is kept for 20 seconds for the same screen
+and goal.
+
+A goal with several parts is split into at most eight steps that are verified one by one. The state of a job
+(`alice/modes/state_machine.py`) is explicit, and a pause keeps a checkpoint, so it goes on at the step it stopped at.
+Each step is a line in `~/.alice/reflex-trace.jsonl`.
+
+### Without a model
+
+| | |
+|---|---|
+| `instant.py` | commands whose words say everything: "scroll down", "aşağı kaydırır mısın", "next tab", "open Notepad". Anything with a second job goes to the loop. "Biraz daha" repeats for 15 seconds. |
+| `play.py` | directions in a game played with the arrow keys |
+| `target.py` | one click on something you name: by name, kind, place ("the second") or the pointer. If two fit, it answers `needs_choice`. |
+| `chain.py` | several such steps in one sentence, if all of them are on the screen now |
+
+### Small and nameless things
+
+A picture of the whole screen is smaller than the screen. `close_up.py` is the one place that turns a point in an
+enlarged part back into screen pixels. `hands` takes the points a model sees. Its helpers keep them steady in any program:
+
+| | |
+|---|---|
+| `mouse.py` | all five buttons, the wheel sideways, and moves by an amount, for games and 3D programs that catch the pointer |
+| `held.py` | keys and buttons that stay down over several steps. A stop, an error, the user's hand and the end of the call lift everything. |
+| `until.py` | `wait` goes on when a window or a thing is there or gone, when something changed, or when the screen rests. If that never comes, the steps after it aren't sent. |
+| `stale.py` | right before a click, the spot is compared with the picture the model answered from. If another thing is there, the call ends and the model looks again. |
+| `typed.py` | text goes only into the field that was clicked, and is read back where Windows allows it. Password fields are never read, and their text isn't logged. |
+| `why.py` | one word for each failure in `logs/tools.log`, such as `wrong_target`, `screen_changed` or `not_typed` |
+
+`sketch` keeps the proportions on any canvas, leaves out what lies behind something else (`penplan.py`), writes in single
+lines (`lettering.py`) and fills with the bucket, or with the pen. The first line is looked at before the second is
+drawn, and a bucket that runs over is undone.
+
+## Modes
+
+`alice/modes/policy.py` enforces the mode in code, not in the prompt. The tool dispatcher asks it, and each tool asks
+again before any input call.
+
+| Mode | What is enforced |
+|---|---|
+| Drive | the takeover guard and the kill switch must be there |
+| Guide | everything that writes, runs, sends or touches the screen is refused with `guide_mode_refusal` |
+| Preview (`dry_run`) | the same tools record each step in a `PreviewPlan` right before the input call instead of making it (`dry_run.py`) |
+| Background | only actions that need no focus, pointer or keyboard of the user's; anything else is `background_mode_refusal`. On Windows `hands`, `sketch` and a click on a point use ALICE's own mouse |
+
+### Drive
+
+`alice/modes/drive.py` watches the physical mouse and keyboard while ALICE works and for up to 15 seconds between two
+inputs. A move past `[drive] takeover_tolerance` pixels, a click or a key stops her like a double Esc: everything held is
+let go. While she uses a mouse of her own, only a click or a key in the window she works in counts. Her own events don't count, and neither does the user answering her question. What the user says is heard before
+the next input (`alice/modes/interject.py`).
+
+Before a step that can't be undone, `alice/safety/` shows the confirmation pill. `killswitch.py` is the double Esc.
+
+### Her own mouse and keyboard
+
+On Windows `drive.driving(ctx)` picks a hand of ALICE's own (`alice/modes/own/`, `[drive] own_pointer`, off by default), and
+`alice/tools/computer.py` sends through it. Windows has one pointer and one keyboard focus for a desktop, and `SendInput`
+drives those, so the hand gives each input to the window it is meant for:
+
+| Way | For |
+|---|---|
+| window messages, the button or modifier held in that window's own thread only | Chrome, Edge, Electron, classic windows |
+| a finger of her own (`InjectSyntheticPointerInput`) | WinUI and Store apps, such as Paint and Settings of Windows 11, and WPF |
+| UI Automation | buttons, scrolling and fields the other two don't reach |
+
+The window is kept from coming to the front, and one that does goes back. A way that shows nothing on the screen twice is
+followed by the next. `NotOwn` is raised for what can't be hers: drag and drop between two things (Windows carries it with
+its one pointer), dragging in WPF and Tk, a full-screen game, side buttons, keys held through other steps, the Windows key.
+Drive then uses the real mouse for that stroke and gives it back; Background refuses with the reason. All the checks lie in front of both.
+
+### Guide
+
+The loop circles the control, waits until the user has done the step (it reads the window every 100 ms through a
+read-only observer), then shows the next. It ends with Stop, Esc twice, or ten minutes without the last step.
+
+### Background
+
+The executor is bound to one program: its process, the process's start time and its window. It reads the front window and
+the pointer around every step. A change is `focus_stolen`: the user's window comes back, Background stops for that
+program, and the chat offers to switch the mode. An action the program ignores is `background_unsupported`, never a false
+"ok".
+
+What each system can do (`alice/modes/background/capabilities.py`; a test keeps this table equal to the code):
+
+| Action | windows | macos | linux-x11 | linux-wayland |
+|---|---|---|---|---|
+| press a button, link or menu item | UIA Invoke | AXPress | AT-SPI Action | no |
+| switch a check box or toggle | UIA Toggle | AXPress | AT-SPI Action | no |
+| select a list or tab item | UIA SelectionItem | AXPick | AT-SPI Selection | no |
+| set a field's text | UIA Value | AXValue | AT-SPI EditableText | no |
+| type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | no | no |
+| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | no | no |
+| scroll the wheel | WM_MOUSEWHEEL to the target's window | no | no | no |
+| press keys | no | no | no | no |
+| shortcuts with Ctrl, Alt, Command or Win | no | no | no | no |
+
+- **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.
+- **macos:** ALICE needs the Accessibility permission.
+- **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on.
+- **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
+
+## Several chats at once
+
+`alice/tools/scoped_lock.py` gives each resource one owner: the real mouse, keyboard and focus (`physical_hid`), each
+browser profile, each Background program. A tool takes all it needs at once and keeps it until the turn ends. A request
+that would make two chats wait for each other is refused.
+
+## What the model sees
+
+With `[agent] screen_context = "step"` a screenshot is sent only when the model asks. With `"change"` each action waits
+for the screen to settle and adds a new picture if something changed. Excluded programs (`[safety] never_capture_apps`)
+are painted black in one place, before anyone sees the picture (`alice/safety/privacy.py`).
+
+## Switches
+
+The flags in `[computer_use]` (`alice/feature_flags.py`) turn the newer parts off one by one. They are read again when the
+file changes, so the next step already takes the older path. What each one does is in
+[How ALICE works](../guide/architecture.md#if-a-new-part-misbehaves).
+
+## Trying it on a real desktop
+
+These need a real Windows screen and also run as workflows:
+
+| Script | |
+|---|---|
+| `scripts/hands_check.py` | every kind of step `hands` can do |
+| `scripts/steady_check.py` | the helpers above, and what they cost in time |
+| `scripts/sketch_check.py` | seven pictures in Paint and three on a page |
+| `scripts/live_screen_check.py` | whether Google's live models really use the pictures; needs a key |
+| [evals/screen](../../evals/screen/README.md) | whole jobs, to compare before and after a change |
+
+The offline benchmark that guards pull requests is in [Contributing](../../CONTRIBUTING.md#screen-work).

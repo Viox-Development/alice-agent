@@ -89,7 +89,7 @@ def test_prompt_enter_backslash_and_newline_bindings(workdir):
     agent = SimpleNamespace(permissions=Permissions("auto"), decider=None, compact_at=50000,
                             context_tokens=lambda: 0)
     with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
-        ps = cli.make_prompt_session(agent, Router(cfg, auto_cache={}), ToolContext(cwd=workdir, config=cfg))
+        ps = cli.make_prompt_session(agent, Router(cfg, lists={}), ToolContext(cwd=workdir, config=cfg))
         binds = {b.keys: b.handler for b in ps.key_bindings.bindings}
     enter = binds[(Keys.ControlM,)]
     cont = _Buf("first line\\")

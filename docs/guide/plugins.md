@@ -1,22 +1,33 @@
 # Plugins
 
-Written from the "Eklentiler" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)).
+English · [Türkçe](tr/plugins.md)
 
-Adding a new ability doesn't need changes to the core code: put a Python file in `~/.alice/plugins/`.
+A plugin gives ALICE a new tool. It is one Python file.
 
-```powershell
-alice plugins new spotify     # template: ~/.alice/plugins/spotify.py
-alice plugins                 # installed plugins, their tools and their errors
+Put it in `~/.alice/plugins/` and restart ALICE. Settings → ALICE → Tools → Plugins shows it with its tools, or says what
+is wrong with it. `alice plugins` shows the same in a terminal.
+
+A plugin is a program that runs with your rights. Only use one you trust.
+
+To turn one off, or all of them:
+
+```toml
+[plugins]
+disabled = ["spotify"]
+# enabled = false
 ```
 
-Plugins are loaded from three places: `*.py` files and package folders (with an `__init__.py`) in
-`~/.alice/plugins/`, the files and folders listed in `[plugins] paths` in `~/.alice/config.toml`, and the
-`alice.plugins` entry points of installed Python packages. A broken plugin doesn't stop ALICE; its error is listed.
-`[plugins] disabled = ["name"]` turns one off, `enabled = false` turns them all off.
+`paths` in the same section adds files or folders from other places.
 
-Plugin tools stay in their own group and are opened by keywords in your message (the plugin's `keywords`) or with
-`load_tools`; a plugin with `always = True` sends its tools with every request, and with `live = True` its group is
-open from the start in Gemini Live voice conversations. Details and an example: [docs/PLUGINS.md](../PLUGINS.md).
+## Write one
 
-In the app, **Settings → ALICE → Tools → Plugins** lists the loaded plugins with their tools and errors, creates a
-template from a name (**Create a template**) and opens the plugin folder. Changes apply when ALICE restarts.
+**Create a template** on the same page, or `alice plugins new <name>`, gives you a working start.
+[Write a plugin](../PLUGINS.md) explains the rest, and there are [examples](../../examples/plugins/README.md).
+
+## Tools ALICE writes herself
+
+When she has no tool for a job, ALICE can write one. She tells you what it does and which addresses, folders and programs
+it uses, tests it in a sandbox, and asks you. Without your approval nothing is added.
+
+"Which tools did you write yourself?" lists them. A tool that fails three times switches itself off. One that sends
+messages, spends money or deletes things asks again each time.

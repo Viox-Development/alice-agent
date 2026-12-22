@@ -557,7 +557,7 @@ async function settle() {
   hold(slide ? tall : null);
   if (up) last = up;
   // it goes back into the bar with what is on it, not as an empty box. A copy does: what is `hidden` stays hidden, whatever live.css
-  // says (alice-ui.css has it as !important in a layer).
+  // says (its base layer has it as !important).
   const goBack = (n) => {
     if (ghost) ghost.remove();
     ghost = n ? n.cloneNode(true) : null;
@@ -758,6 +758,7 @@ function stepText(ev) {
     const key = args && TELLING.find((k) => typeof args[k] === "string" && args[k].trim());
     t = key ? args[key].trim() : t.slice(0, at).trim();
   }
+  if (ev.name === "web_search" && t) return _("Searching the web: {query}", { query: t }).slice(0, 140);
   const s = t || String(ev.name || "").replace(/_/g, " ");
   return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 140);
 }

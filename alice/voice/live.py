@@ -1967,6 +1967,9 @@ class LiveSession(CutIn):
         key = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
         last = turn.get("last")
         repeatable = any(w in str(args.get("action", "")) for w in ("scroll", "key", "wait", "press", "screenshot"))
+        from alice.tools.web import LATE
+
+        repeatable = repeatable or LATE in str(turn.get("seen", {}).get(key) or (last[2] if last and last[0] == key else ""))
         if last and last[0] == key and time.monotonic() - last[1] < 5 and not repeatable:
             self.log(f"live same tool call repeated, not run: {name}")
             return ("You made exactly this call a moment ago; it was not run again. The previous result: " + last[2][:1500]
@@ -2129,7 +2132,11 @@ class LiveSession(CutIn):
         limit = self.LONG_TOOLS.get(str(fc.get("name")), self.TOOL_TIMEOUT)
 
         def too_slow() -> None:
-            self.log(f"live tool timed out: {fc.get('name')} {json.dumps(fc.get('args') or {}, ensure_ascii=False)[:120]}")
+            from alice.tools import why
+
+            state = getattr(getattr(self.agent, "ctx", None), "state", None)
+            self.log(f"live tool timed out: {fc.get('name')} "
+                     f"{json.dumps(why.loggable(fc.get('args') or {}, state), ensure_ascii=False)[:120]}")
             respond(f"ERROR: the tool did not finish within {limit:.0f} s; the job was NOT done. Tell the user "
                     "briefly that it didn't happen (don't say it's done); try another way (e.g. computer_task).")
 

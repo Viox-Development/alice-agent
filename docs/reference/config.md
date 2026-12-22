@@ -52,7 +52,7 @@ preload_tools = true
 # Tools ALICE doesn't get (Settings → Tools): a tool's name, or a name ending in * for all that start with it
 # (e.g. "mcp__github__*" for one MCP server). Read again at every turn: a change applies without a restart.
 tools_off = []
-# Steps for a background task (a chat started with the session tool, listed in Tasks); the turn token budget above
+# Steps for a background task (a chat started with the session tool, listed in Focus); the turn token budget above
 # stays the real guard. Both are read again at every turn: a change applies without a restart.
 session_max_steps = 400
 # When every model is at a short (5-hour) usage limit: wait until it resets and continue the chat or task by itself.
@@ -97,6 +97,9 @@ parallel_commands = true
 # runs out or it fails, it falls back to DuckDuckGo/Bing.
 search_grounding = true
 grounding_model = "gemini-flash-latest"
+# In a live conversation you wait for the answer, so there a lighter model looks it up on Google while DuckDuckGo and Bing are
+# asked too; after 4 s without Google's summary their results do. "" = grounding_model there as well.
+grounding_quick_model = "gemini-flash-lite-latest"
 # When the conversation passes this many tokens, the old part is summarised. "auto": 60% of the context window of the
 # model in use (a 1M window on GLM 5.3 and Gemini, the provider's max_input_tokens on narrow free tiers like Groq).
 compact_at_tokens = "auto"
@@ -158,14 +161,10 @@ browser_bridge_port = 9339
 browser_ext_port = 9340
 # Only the first paired extension can connect to this port (its id is in ~/.alice/browser-ext-id); if you loaded the
 # extension from another folder, delete that file or write the id here: browser_ext_ids = ["..."]
-# true: the best measured free models are added to the end of the role chain even if you don't write "auto".
+# true: ALICE's own order ("auto", see [roles]) goes on where a chain you wrote ends, even if you don't write "auto".
 auto_models = true
 # Models or providers hidden in the interface ("groq" or "groq:model"): not used in automatic chains.
 hidden_models = []
-# The lowest intelligence score (0-100) to enter the main model's automatic order. When the strong models' quota runs
-# out, ALICE doesn't switch to smaller models below this; it stops and says so. Doesn't apply to models you write or
-# pick yourself. 0 = off.
-min_brain_quality = 60
 # Subscription sign-ins (Claude, ChatGPT/Codex, Antigravity through the Claude Code proxy, or ChatGPT signed in
 # directly) head every role's automatic order, with models that fit the role: the strongest for the main brain,
 # mid-size then small for voice, only small ones (Haiku, gpt-luna, Flash) for quick and background jobs. Free models
@@ -360,7 +359,8 @@ Feature: [Reflex (System One)](../FEATURES.md#reflex-system-one)
 instant_commands = true
 # Read only the part of the window that changed, and stop waiting as soon as the screen settles (#1358).
 diff_perception = true
-# Guide mode: ALICE shows what to do and never clicks or types itself (#1366).
+# When you ask how something is done, ALICE shows the steps on the screen instead of doing them (#1367). false: it tells
+# you in words, unless you choose the Guide mode yourself.
 guide_mode = true
 # Background actions that do not steal focus. Off until it passes its tests on this system.
 background_mode = false
@@ -368,8 +368,6 @@ background_mode = false
 drive_takeover_guard = true
 # Check after each action that it really changed something, and never report "done" without proof (#1362).
 verify_outcomes = true
-# Prepare the next steps while the model is still answering. Off until it passes its tests on this system.
-streaming_prep = false
 ```
 
 ## drive
@@ -381,6 +379,10 @@ Feature: [Reflex (System One)](../FEATURES.md#reflex-system-one)
 [drive]
 # false: ALICE refuses to use the mouse and keyboard and shows the steps instead (Guide).
 allow_drive_mode = true
+# Windows: ALICE clicks, types and drags with a mouse and a keyboard of her own, so yours stay free while she works. Where
+# an app doesn't take that, she uses yours for that one step. false: always yours. Off by default: some menus
+# and copying by dragging don't work with hers yet (#1747).
+own_pointer = false
 # How deliberately ALICE drives: "deliberate" (longer click preview, slower typing), "balanced" or "fast".
 speed = "balanced"
 # Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over.
@@ -452,7 +454,7 @@ live_prepare = false
 # When the model calls a tool without saying anything, a short ready-made sentence ("One second.") plays in Live's voice
 # while waiting.
 live_fillers = true
-# think's models, in order. Empty = the fast models measured for voice, then the brain chain.
+# think's models, in order. Empty = the first models of the voice chain, then the brain chain.
 live_think_models = []
 # Seconds think may take before the live talk moves on (ALICE says it is still working); the job keeps running and
 # its result is said when it is done. Longer waits felt like ALICE was stuck.
@@ -813,14 +815,13 @@ Feature: [Models, router and providers](../FEATURES.md#models-router-and-provide
 
 ```toml
 # Model chain per role. Tried from left to right; on 429, quota, 5xx, missing model and the like the next one is used.
-# "auto": the free models of every provider you have a key for are measured with a real tool call (does it work, how
-# fast) and sorted by quality first, speed second. The measurement is refreshed once a day in the background
-# (~/.alice/models.json); by hand: `alice models --refresh`. You can also write fixed models before/after "auto",
-# e.g. brain = ["gemini:gemini-flash-latest", "auto"].
+# "auto": ALICE's own order (alice/providers/order.py): the models of your subscriptions first, then those of the free
+# keys you have. Nothing is measured; which models are there is read from the providers' lists once a day. Settings →
+# Models shows the order and changes it. You can also write models here before or after "auto", e.g.
+# brain = ["gemini:gemini-flash", "auto"]: a name without a version is the newest of that family.
 [roles]
 # Main brain (System 2): planning, writing code, using tools.
-# Measured best free models first; local Ollama as the last resort. (GLM 5.3 on NVIDIA used to lead this chain but
-# was retired by the provider: every first request timed out before falling back.)
+# Local Ollama is the last resort.
 brain = ["auto", "ollama:qwen3:8b"]
 # Voice assistant: models as capable as the brain but whose first word comes the fastest (so speech doesn't start late).
 voice = ["auto", "ollama:qwen3:8b"]
@@ -938,7 +939,7 @@ api_key_env = "CEREBRAS_API_KEY"
 vision_models = []
 max_input_tokens = 30000
 
-# These are measured and queued automatically once you add a key (all have a free tier):
+# These join the automatic order once you add a key (all have a free tier):
 [providers.mistral]
 base_url = "https://api.mistral.ai/v1"
 api_key_env = "MISTRAL_API_KEY"

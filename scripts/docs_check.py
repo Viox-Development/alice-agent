@@ -3,6 +3,7 @@
     python scripts/docs_check.py            check everything (exit 1 and a list of problems if something is off)
     python scripts/docs_check.py --write    regenerate docs/FEATURES.md and docs/reference/config.md, then check
     python scripts/docs_check.py --gaps     also list features that have no doc page yet
+    python scripts/docs_check.py --stale    also list guide pages whose English text changed after the Turkish one
 
 What it checks:
   * docs/features.toml, the feature registry: every code path exists, every config section is in DEFAULT_CONFIG_TOML,
@@ -10,6 +11,8 @@ What it checks:
   * Coverage: every config section, every `alice` subcommand and every docs/guide page belongs to some feature, so a
     new section, command or page can't land without an entry.
   * Generated pages: docs/FEATURES.md and docs/reference/config.md match what --write would make now.
+  * Two languages: every page of docs/guide has the same page in docs/guide/tr and the other way round, with the same
+    heading levels in the same order and the same commands, settings, paths and variables.
   * Links: every relative link in every Markdown file points at a file that exists, and every #anchor at a heading.
 
 It reads the code as text (ast and regular expressions), imports nothing from alice, and needs no network, so it runs
@@ -21,6 +24,7 @@ from __future__ import annotations
 import argparse
 import ast
 import re
+import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -162,6 +166,61 @@ def check_links(files: list[Path] | None = None) -> list[str]:
     return problems
 
 
+# ------------------------------------------------------------------------------------------ the two languages
+
+GUIDE = ROOT / "docs" / "guide"
+
+
+# What must be the same in both languages. An example inside code (a phrase, a <placeholder>) may be translated.
+FACTS = (
+    r"\balice(?: (?:[a-z][a-z-]+))",  # alice doctor
+    r"(?<![\w-])--[a-z][a-z-]+",  # --yes
+    r"(?<=[`\n])\[\[?[a-z][\w.]*\]\]?(?: [a-z][a-z_]+)?",  # [voice] and [voice] engine
+    r"(?<=`)[a-z]+(?:_[a-z]+)+(?=[` ])",  # quiet_start
+    r"~/[\w./*-]+",  # ~/.alice/config.toml
+    r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b",  # GEMINI_API_KEY
+)
+
+
+def fact_spans(text: str) -> set[str]:
+    """The commands, options, settings, paths and variables a page names in its code blocks and code spans."""
+    fence = r"^([ \t]*)(?:```|~~~)[^\n]*\n(.*?)^\1(?:```|~~~)[^\n]*$"
+    blocks = ["\n" + re.sub(r"(?m)(?:^|\s)#\s.*$", "", m.group(2)) for m in re.finditer(fence, text, re.S | re.M)]
+    spans = [f"`{s}`" for s in re.findall(r"`([^`\n]+)`", re.sub(fence, "", text, flags=re.S | re.M))]
+    return {m.group(0) for code in blocks + spans for fact in FACTS for m in re.finditer(fact, code)}
+
+
+def heading_levels(text: str) -> list[int]:
+    no_fences = re.sub(r"^([ \t]*)(```|~~~).*?^\1\2[^\n]*$", "", text, flags=re.S | re.M)
+    return [len(h) for h in re.findall(r"^(#{1,6})\s", no_fences, re.M)]
+
+
+def check_languages(guide: Path = GUIDE) -> list[str]:
+    """English and Turkish guide pages that don't match."""
+    english, turkish = ({p.name for p in folder.glob("*.md")} for folder in (guide, guide / "tr"))
+    problems = [f"docs/guide/{n} has no Turkish page: add docs/guide/tr/{n}" for n in sorted(english - turkish)]
+    problems += [f"docs/guide/tr/{n} has no English page: add docs/guide/{n}" for n in sorted(turkish - english)]
+    for name in sorted(english & turkish):
+        en, tr = ((folder / name).read_text(encoding="utf-8") for folder in (guide, guide / "tr"))
+        if heading_levels(en) != heading_levels(tr):
+            problems.append(f"docs/guide/tr/{name}: its headings don't match docs/guide/{name} (same ones, same order)")
+        a, b = fact_spans(en), fact_spans(tr)
+        if a - b:
+            problems.append(f"docs/guide/tr/{name} lacks what docs/guide/{name} has: {', '.join(sorted(a - b))}")
+        if b - a:
+            problems.append(f"docs/guide/{name} lacks what docs/guide/tr/{name} has: {', '.join(sorted(b - a))}")
+    return problems
+
+
+def stale_translations(guide: Path = GUIDE) -> list[str]:
+    """Pages whose English text was committed after the Turkish one. A hint for people, never a failure."""
+    def changed(path: Path) -> int:
+        out = subprocess.run(["git", "log", "-1", "--format=%ct", "--", str(path)], cwd=ROOT, capture_output=True,
+                             text=True, check=False).stdout.strip()
+        return int(out or 0)
+    return [p.name for p in sorted(guide.glob("*.md")) if changed(p) > changed(guide / "tr" / p.name)]
+
+
 # ------------------------------------------------------------------------------------------- the registry
 
 @dataclass
@@ -253,7 +312,7 @@ def _md_escape(text: str) -> str:
 
 
 def render_features(features: list[dict]) -> str:
-    out = ["# ALICE features", "", GENERATED_NOTE.format(source="docs/features.toml"), "",
+    out = ["# ALICE Lumière features", "", GENERATED_NOTE.format(source="docs/features.toml"), "",
            ("Every feature of ALICE in one list: what it does, where it lives in the code, which settings and commands "
             "belong to it, and which page describes it. The source is [features.toml](features.toml); "
             "[CONTRIBUTING.md](../CONTRIBUTING.md#documentation) says how to keep it current."), ""]
@@ -360,13 +419,14 @@ def write_generated() -> None:
 
 
 def run_checks() -> list[str]:
-    return check_registry(load_registry(), collect_facts()) + check_generated() + check_links()
+    return check_registry(load_registry(), collect_facts()) + check_generated() + check_languages() + check_links()
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check the docs against the code and regenerate the generated pages.")
     ap.add_argument("--write", action="store_true", help="regenerate docs/FEATURES.md and docs/reference/config.md")
     ap.add_argument("--gaps", action="store_true", help="also list features that have no doc page yet")
+    ap.add_argument("--stale", action="store_true", help="also list pages whose Turkish text may be behind")
     args = ap.parse_args(argv)
     if args.write:
         write_generated()
@@ -376,6 +436,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.gaps:
         for g in gaps(load_registry()):
             print(f"no doc page yet: {g}")
+    if args.stale:
+        for name in stale_translations():
+            print(f"English changed after Turkish: docs/guide/{name}")
     if problems:
         print(f"\n{len(problems)} problem(s). The registry is docs/features.toml; see CONTRIBUTING.md#documentation.")
         return 1

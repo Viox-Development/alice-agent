@@ -64,7 +64,8 @@ def family(model: str) -> tuple[str, tuple[float, ...], int]:
 
 
 def mark(entries: list[dict[str, Any]], keep: set[str] = frozenset()) -> None:
-    """Set row["main"] on every model row: True if the menu shows it without opening "More models". `keep`: refs that are
+    """Set row["main"] on every model row: True if the menu shows it without opening "More models". The rows come best
+    first, which decides when there are more families than places. `keep`: refs that are
     always shown (the pinned model). row["chat"] is False for models that cannot chat."""
     native = {r["model"] for e in entries if _native(e) for r in e["models"] if r["ok"] and not r["hidden"]}
     for e in entries:
@@ -81,7 +82,7 @@ def mark(entries: list[dict[str, Any]], keep: set[str] = frozenset()) -> None:
             rank = (bool(r["ok"]), version, -variants, -len(r["model"]))
             if fam not in best or rank > best[fam]["rank"]:
                 best[fam] = {"rank": rank, "row": r}
-        top = sorted((b["row"] for b in best.values()), key=lambda r: (not r["ok"], -r["quality"], r["model"]))
+        top = sorted((b["row"] for b in best.values()), key=lambda r: not r["ok"])
         for r in top[:PER_CLAUDE if claude else PER_GROUP]:
             r["main"] = True
         for r in e["models"]:

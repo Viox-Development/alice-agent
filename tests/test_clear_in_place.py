@@ -148,7 +148,7 @@ def test_terminal_clear_empties_the_saved_chat_too(workdir, monkeypatch):
     buf = io.StringIO()
     monkeypatch.setattr(cli, "console", Console(file=buf, width=200, highlight=False, color_system=None))
     cfg = make_config({"brain": ["a:m1"], "fast": ["a:f"]})
-    router = Router(cfg, auto_cache={})
+    router = Router(cfg, lists={})
     ctx = ToolContext(cwd=workdir, config=cfg)
     agent = SimpleNamespace(permissions=Permissions("auto"), tools={}, memory=None, config=cfg, messages=[])
     sid = sess.new_session_id()

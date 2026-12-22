@@ -18,7 +18,7 @@ const put = (...els) => document.body.append(...els);
 const heading = text => put(make('h1', {text}));
 
 // What the user of the story does by themselves, sent by the runner.
-let user = () => {};
+let user = _what => {};
 const asks = setInterval(async () => {
   try { const c = await (await fetch('/cmd')).json(); if (c) user(c); } catch { clearInterval(asks); document.body.replaceChildren(); window.close(); } // the runner is gone
 }, 250);

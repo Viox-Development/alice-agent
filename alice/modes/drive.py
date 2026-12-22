@@ -316,6 +316,7 @@ class UserTakeoverMonitor:
         self.talk_keys: frozenset[str] = frozenset()  # held to speak to her, in any app
         self.own_window: Callable[[tuple[float, float] | None], bool | None] = _alices_window
         self.driver = 0  # whose input it was last (`_job`)
+        self.within: Callable[[], tuple[int, ...]] | None = None  # ALICE's own hand: the windows she works in; the user's hand counts there only
         self._questions: tuple[Question, ...] = ()
         self._armed_until = 0.0
         self._lock = threading.Lock()
@@ -394,42 +395,54 @@ class UserTakeoverMonitor:
         return True
 
     # ------------------------------------------------------------------ events
-    def _ignored(self, injected: bool) -> bool:
-        if self.taken and not injected and not self.tag.active:
-            self.last_user_at = self.clock()  # still the user's hand: a pause waits until it rests
-        return injected or self.tag.active or not self.armed or self.taken
+    # `sure`: the system marks ALICE's own events, so one without the mark is the user's, also while she is sending. Without it a
+    # user who reached for the mouse was not noticed before a long drag or a key held for seconds was over.
+    def _hers(self, injected: bool, sure: bool = False) -> bool:
+        return injected or (self.tag.active and not sure)
 
-    def mouse(self, x: float, y: float, injected: bool = False) -> bool:
+    def _ignored(self, injected: bool, sure: bool = False) -> bool:
+        hers = self._hers(injected, sure)
+        if self.taken and not hers:
+            self.last_user_at = self.clock()  # still the user's hand: a pause waits until it rests
+        return hers or not (self.armed or self.tag.sending) or self.taken
+
+    def mouse(self, x: float, y: float, injected: bool = False, sure: bool = False) -> bool:
         """A pointer position. True when it was the user taking over."""
-        if self._ignored(injected) or self._questions:
-            if injected or self.tag.active or self._questions:
+        if self._ignored(injected, sure) or self._questions:
+            if self._hers(injected, sure) or self._questions:
                 self.anchor = (float(x), float(y))  # ALICE's own move, or the user's way to her question
             return False
-        if self.anchor is None:
-            self.anchor = (float(x), float(y))
+        if self.anchor is None or self.within is not None:
+            self.anchor = (float(x), float(y))  # with a pointer of her own, the user's goes where it likes
             return False
         if math.hypot(x - self.anchor[0], y - self.anchor[1]) <= self.tolerance:
             return False  # drift, not a deliberate move
         return self._take("the mouse moved", moved=True)
 
-    def click(self, injected: bool = False, at: tuple[float, float] | None = None) -> bool:
+    def click(self, injected: bool = False, at: tuple[float, float] | None = None, sure: bool = False) -> bool:
         if self._pressed(at or self.anchor, injected):
             return False
-        return self._press("a mouse button was pressed", injected, at or self.anchor)
+        return self._press("a mouse button was pressed", injected, at or self.anchor, sure)
 
-    def key(self, name: str = "", injected: bool = False) -> bool:
+    def key(self, name: str = "", injected: bool = False, sure: bool = False) -> bool:
         if name and name in self.talk_keys:
             return False
         if self._pressed(None, injected):
             return False
-        return self._press(f"a key was pressed{f' ({name})' if name else ''}", injected)
+        return self._press(f"a key was pressed{f' ({name})' if name else ''}", injected, sure=sure)
 
-    def _press(self, why: str, injected: bool, at: tuple[float, float] | None = None) -> bool:
-        if self._ignored(injected):
-            if self.taken and not injected and not self.tag.active:
+    def _press(self, why: str, injected: bool, at: tuple[float, float] | None = None, sure: bool = False) -> bool:
+        if self.within is not None and not self.taken and not self._in_her_window(at):
+            return False
+        if self._ignored(injected, sure):
+            if self.taken and not self._hers(injected, sure):
                 self.moved_only = False
             return False
         return self._take(why, to_alice=self.own_window(at) is True)
+
+    def _in_her_window(self, at: tuple[float, float] | None) -> bool:
+        windows, found = self.within() if self.within is not None else (), _window_at(at)
+        return found is not None and found[0] in windows
 
     def _take(self, why: str, moved: bool = False, to_alice: bool = False) -> bool:
         with self._lock:
@@ -458,15 +471,18 @@ class UserTakeoverMonitor:
             # pynput >= 1.8 passes the OS's "injected" flag as the last argument where the platform has one.
             return bool(args) and type(args[-1]) is bool and args[-1]
 
+        def sure(args: tuple[Any, ...]) -> bool:
+            return sys.platform == "win32" and bool(args) and type(args[-1]) is bool
+
         def on_move(x: Any, y: Any, *rest: Any) -> None:
-            self.mouse(float(x), float(y), injected(rest))
+            self.mouse(float(x), float(y), injected(rest), sure(rest))
 
         def on_click(x: Any, y: Any, button: Any, pressed: Any, *rest: Any) -> None:
             if pressed:
-                self.click(injected(rest), (float(x), float(y)))
+                self.click(injected(rest), (float(x), float(y)), sure(rest))
 
         def on_press(key: Any, *rest: Any) -> None:
-            self.key(str(getattr(key, "name", "") or getattr(key, "char", "") or ""), injected(rest))
+            self.key(str(getattr(key, "name", "") or getattr(key, "char", "") or ""), injected(rest), sure(rest))
 
         try:
             ms = mouse.Listener(on_move=on_move, on_click=on_click)
@@ -552,11 +568,14 @@ def _taken(m: UserTakeoverMonitor) -> UserTakeover:
     return UserTakeover(f"user_takeover: the user took over ({m.why}); stop and ask before using the mouse or keyboard again")
 
 
-def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
+def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None, own: Any = None) -> None:
     """Right before ALICE's own mouse / keyboard input in Drive mode: refuse when Drive is off in the settings or the
-    user has taken over; otherwise watch the user from now on."""
+    user has taken over; otherwise watch the user from now on. own: the hand of ALICE's own she sends with
+    (alice/modes/own/). The user goes on with their mouse and keyboard then, and takes over only in the window she works in."""
+    from alice.modes.policy import current_mode
+
     config = getattr(ctx, "config", None)
-    if not drive_allowed(config):
+    if not drive_allowed(config) and current_mode(ctx) != "background":
         raise DriveNotAllowed("drive_not_allowed: ALICE may not use the mouse and keyboard ([drive] "
                               "allow_drive_mode = false). Show the step instead (guide) or ask the user to turn it on.")
     from alice.safety.killswitch import global_kill_switch, live_blocked_reason
@@ -576,6 +595,7 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     if not feature_flags.enabled("drive_takeover_guard"):
         return
     m.driver = _job(ctx)
+    m.within = own.window_now if own is not None else None
     m.pausing = on_takeover(config) == "pause"
     m.on_takeover = _let_go if m.pausing else _abort_all
     m.talk_keys = _talk_keys(config)
@@ -629,8 +649,18 @@ def driving(ctx: Any, mon: UserTakeoverMonitor | None = None) -> Iterator[None]:
     and a dry run send nothing and pass through (their own gates refuse or record the input)."""
     from alice.modes.policy import current_mode
 
-    if current_mode(ctx) != "drive" or _sending.get() == _job(ctx):
+    from alice.modes import own
+
+    if _sending.get() == _job(ctx):
         yield  # inside a step that was checked already (an observer's step that goes through ui_act)
+        return
+    hand = own.hand_for(ctx)
+    if hand is not None:
+        with _own_driving(ctx, mon or monitor, hand):
+            yield
+        return
+    if current_mode(ctx) != "drive":
+        yield
         return
     m = mon or monitor
     before_input(ctx, m)
@@ -638,6 +668,40 @@ def driving(ctx: Any, mon: UserTakeoverMonitor | None = None) -> Iterator[None]:
     token = _sending.set(_job(ctx))
     try:
         with m.tag.ours():
+            yield
+    finally:
+        _sending.reset(token)
+        m.arm(_pointer(m))
+
+
+@contextmanager
+def _own_driving(ctx: Any, m: UserTakeoverMonitor, hand: Any) -> Iterator[None]:
+    """`driving` with a mouse and a keyboard of ALICE's own (#1747): the same checks before each input, and the user's stay
+    theirs. In Drive mode, what can't be done that way borrows them for this one input, checked as ever; Background mode refuses it."""
+    from alice.modes import own
+    from alice.modes.policy import current_mode
+
+    drives = current_mode(ctx) == "drive"
+    before_input(ctx, m, hand)
+    if drives:
+        _frame("blue")
+
+    @contextmanager
+    def borrow() -> Iterator[None]:
+        before_input(ctx, m)
+        from alice.tools.computer import unpark_mouse
+
+        x, y = hand.at or (0, 0)
+        unpark_mouse(int(x), int(y))  # resting in a corner all along it was no emergency stop
+        try:
+            yield
+        finally:
+            m.arm(_pointer(m))
+            m.within = hand.window_now
+
+    token = _sending.set(_job(ctx))
+    try:
+        with m.tag.ours(), own.using(hand, borrow if drives else None):
             yield
     finally:
         _sending.reset(token)

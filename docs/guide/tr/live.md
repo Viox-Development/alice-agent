@@ -1,0 +1,139 @@
+# ALICE Live
+
+[English](../live.md) · Türkçe
+
+ALICE Live ekranın altında duran küçük bir çubuk. Her pencerenin üstünde kalır, ALICE oradan gördüğün şeyin üzerinde
+çalışır: tıklar, yazar, kaydırır, program açar, form doldurur.
+
+Hangi programda olursan ol **Ctrl+Alt+Space** ile ya da ALICE'in sol tarafının altındaki imleç düğmesiyle aç.
+**Bilgisayar kontrolü** özelliği kurulu olmalı ([Kurulum](install.md#seçmeli-özellikler)).
+
+## Ne yapacağını söyle
+
+Çubuğa yazıp Enter'a bas ya da mikrofona basıp konuş. Bitirdiğini kendisi anlar.
+
+> "Spotify'ı aç, sakin bir şey çal"\
+> "İkinci videoya tıkla"\
+> "Bu formu adresimle doldur"\
+> "Bu hata ne demek?"
+
+"Aşağı kaydır", "sonraki sekme", "sesi aç", "sekmeyi kapat" gibi kısa komutlar modele sorulmadan hemen olur. "Biraz
+daha" deyince sonuncuyu tekrarlar.
+
+"Şuna tıkla" ve "ikinci bağlantı", konuşmaya başladığın anda ekranında ne varsa onu anlatır. İki şey uyuyorsa hangisi
+diye sorar.
+
+### Düzelt ya da durdur
+
+Çalışırken konuş ya da yaz. "O değil, öbürü" yaptığı işi değiştirir. **"Dur"**, kırmızı düğme ya da iki kez Esc hemen
+bitirir.
+
+Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler.
+
+"Ben dur diyene kadar devam et" dersen sen durdurana kadar sürdürür.
+
+## Nasıl çalışacağını seç
+
+Çubuktaki renkli etiket moddur.
+
+| Mod | Ne yapar |
+|---|---|
+| **Sür** | farenle ve klavyenle tıklar, yazar, çizer; Windows'ta kendininki de olabilir |
+| **Rehber** | yalnız nereye tıklayacağını gösterir, kendisi tıklamaz |
+| **Önizleme** | önce adımları listeler; **Gerçekten yap** demeden bir şey olmaz |
+| **Arka plan** | fareni ve pencereni almadan bir programda çalışır; önce ayarlardan **Arka plan işlemleri** açılır |
+
+Mod menüsündeki **Her adımdan önce sor** açıkken Sür ve Arka plan her tıklama ve tuştan önce **İzin ver** demeni
+bekler.
+
+### Kendi faresi (deneme aşamasında)
+
+Windows'ta ALICE'in kendi faresi ve klavyesi olabilir: Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve
+klavyesi** seçeneğini aç. O bir pencerede tıklayıp yazarken sen başka bir pencerede çalışmaya devam edersin. Bazı adımlarda kısa süre seninkini kullanır: bir dosyayı ya da kartı sürüklemek, çoğu oyun, Windows tuşu.
+Hemen ardından fareni ve pencereni geri verir. Arka planda seninkini hiç almaz, yapamadığı adımı söyler.
+
+Kapalı gelir: bazı sağ tık menüleri ve sürükleyerek kopyalama onunla henüz çalışmıyor.
+
+### Kontrolü al
+
+Fareyi oynat ya da bir tuşa bas, ALICE bırakır. Kendi faresini kullanırken yalnız çalıştığı pencereye tıklaman ya da orada tuşa basman sayılır. 2,5 saniye bir şeye dokunmazsan ekrana yeniden bakıp devam
+eder. Devam mı etsin dursun mu, ne kadar beklesin, sen seçersin: ayarlarda **Kontrolü aldığında** ve **Devam etmeden
+önce**.
+
+### Geri alınamayacak bir şeyden önce
+
+Göndermeden, silmeden ya da ödemeden önce bir kart 10 saniyeden geri sayar. Yalnız **Onayla** dersen yapar. Hiçbir şeye
+basmazsan bir şey olmaz.
+
+## Ona bir şey göster
+
+Hepsi çubuğun menüsünde, sonraki mesajınla gider:
+
+* **Dosya ekle** ya da dosyayı çubuğa bırak
+* **Kullandığın pencereyi ekle** (Ctrl+Shift+A). İçinde seçili yazı varsa yalnız o yazı gider.
+* **Ekranın bir parçasını ekle** (Ctrl+Shift+S), fareyle çizersin
+
+Bilgisayarda çalan sesi de dinleyebilir: "bu videoda ne diyor, yazıya dök" (Windows ve Linux).
+
+## Çizdir
+
+Paint, bir beyaz tahta ya da tuvali olan başka bir program açıkken "bir kedi çiz", "akış şeması çiz" ya da "el yazısıyla
+doğum günün kutlu olsun yaz" de. Resmin tamamını önceden planlar, sonra çizer.
+
+![ALICE Microsoft Paint'te kedi çiziyor](../../media/alice-paint-cat.gif)
+
+## Tek canlı model
+
+Normalde işi birkaç model paylaşır: biri duyar, biri karar verir, biri ekrana bakar. **Her işi tek canlı model yapsın**
+(Ayarlar → ALICE → Bilgisayar kontrolü) açıkken seni tek bir Gemini Live modeli duyar, ekranı izler ve tıklar. Daha
+hızlıdır, çalışırken onunla konuşabilirsin. Gemini API anahtarı ister, ücretsizi yeter.
+
+Senin için ne değişir:
+
+* Bir basış mikrofonu açar; yeniden basana kadar ya da bir dakika hiç konuşmazsan kapanana kadar açık kalır.
+* Kalıcı bir isteği tutar: "bundan sonra her parmak şıklattığımda Gönder'e bas". Dur diyene kadar geçerlidir.
+* **Mikrofon açıkken sesin, o dinlerken ya da çalışırken de ekranın Google'a gider**, saniyede en çok bir görüntü.
+  Ücretsiz anahtarda Google ikisini de ürünlerini geliştirmek için kullanabilir.
+
+İkinci bir düğme, **"Hey Alice" ve çubuk tek ALICE olsun**, ikisini birleştirir: birine söylediğini öteki de bilir.
+Çubuk yazıyla, "Hey Alice" pencere açmadan sesle cevap verir. Birine "dur" dersen ikisi de durur.
+
+Düğmeyi kapatırsan sonraki isteğinden itibaren her şey eskisi gibi olur.
+
+## Ayarlar
+
+Yeri Ayarlar → ALICE → **Bilgisayar kontrolü**. En çok sorulanlar:
+
+| Ayar | |
+|---|---|
+| **ALICE Live'ı aç** | kısayol |
+| **Basılı tut, konuş** | basılı tuttuğun sürece dinleyen tuş, her programda |
+| **Sessizlikte dinlemeyi bırak** | ne kadar susarsan cümlen bitmiş sayılır |
+| **Ben konuşurken başla** | sen konuşurken hazırlanır, bitirince yapar |
+| **Önceden hazırla** | sen konuşurken penceredeki adları okur, tıklama daha çabuk gelir; bilgisayarından çıkmaz |
+| **ALICE bilgisayarını nasıl kullansın** | kendi sözlerinle, örneğin "tarayıcı sekmelerimi hiç kapatma" |
+| **Hız** | tıklamadan önce yerini ne kadar göstersin |
+| **ALICE'in görmediği uygulamalar** | aldığı her görüntüde pencereleri siyah çıkar |
+
+Kısayolu değiştirince çekirdeği yeniden başlat (Ayarlar → Sistem → Çekirdek).
+
+## Neyi gönderir, neyi saklar
+
+Çubuğun menüsündeki **ALICE Live neyi gönderir, neyi saklar** kullandığın servislerin adlarıyla gösterir. Kısaca:
+
+* Söylediğin ses ya da yazıya dökme servisine, yazdığın sohbet modeline, ekran da ona bakan modele gider.
+* Bilgisayarında **Yeni konuşma** diyene kadar konuşmanın yazısı, resimsiz küçük bir adım kaydı ve işlerin ne kadar
+  sürdüğü kalır.
+* ALICE ses de ekran görüntüsü de saklamaz.
+
+## Telefondan
+
+[Telefon uygulaması](phone.md) ALICE'in bilgisayarda ne yaptığını gösterir; oradan durdurabilir, yeni bir iş
+verebilirsin.
+
+## Bir şey ters giderse
+
+* Bir şey yapmıyor: `alice doctor --computer-use` neyin eksik olduğunu söyler.
+* Yavaş: `alice voice latency` hangi adımın zaman aldığını gösterir.
+* Devamı [Sorun giderme](troubleshooting.md#tıklamıyor-yazmıyor) sayfasında. Aradığını nasıl bulup denetlediği
+  [ALICE nasıl çalışır](architecture.md) sayfasında.

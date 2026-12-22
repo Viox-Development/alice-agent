@@ -15,7 +15,7 @@ from alice.modes import dry_run, drive, step_confirm
 from alice.reflex import close_up
 from alice.reflex.close_up import Region
 from alice.safety.killswitch import global_kill_switch
-from alice.tools import computer, hands, lettering, penplan, sketch, svg
+from alice.tools import computer, hands, lettering, pace, penplan, sketch, svg
 from alice.tools.base import COMPUTER, ToolContext, ToolError
 from tests.conftest import make_config
 
@@ -134,8 +134,11 @@ def app(monkeypatch, tmp_path):
             pg.sheet = pg.undo.pop()
     monkeypatch.setattr(hands, "_key", key)
     monkeypatch.setattr(drive, "_alices_window", lambda at=None: None)
-    for name, value in (("CORNER", 0.0), ("HOVER", 0.0), ("GRIP", 0.0), ("APPEARS", 0.1), ("FILLS", 0.1)):
+    for name, value in (("HOVER", 0.0), ("GRIP", 0.0), ("APPEARS", 0.1), ("FILLS", 0.1), ("BEHIND", 1.5)):
         monkeypatch.setattr(sketch, name, value)
+    monkeypatch.setattr(pace, "ELSEWHERE", tuple(pace.Pace(s) for s in (0.0, 0.004, 0.015, 0.03)))
+    monkeypatch.setattr(sketch, "LEARNED", {})
+    monkeypatch.setattr(pace.sys, "platform", "linux")
     global_kill_switch.reset()
     drive.monitor.reset()
     agent = SimpleNamespace(cancel=threading.Event(), ui=None)
@@ -262,11 +265,10 @@ def test_what_stands_on_something_the_pen_fills_is_drawn_after_it(app):
 
 
 def test_a_pen_that_leaves_gaps_does_not_make_it_slow(app, monkeypatch):
-    monkeypatch.setattr(sketch, "CORNER", 0.001)
-    monkeypatch.setattr(sketch, "FRAMES", 0.002)
+    monkeypatch.setattr(pace, "ELSEWHERE", (pace.Pace(0.001), pace.Pace(0.0015), pace.Pace(0.04), pace.Pace(0.06), pace.Pace(0.08)))
     app.pg.gappy = True
     draw(app, "".join(f'<circle cx="{25 + 30 * i}" cy="50" r="12" stroke="black" fill="none"/>' for i in range(6)))
-    assert app.pg.lines < 16 and app.ctx.state["sketch"].corner <= sketch.CORNER * sketch.SLOWER  # tried slower, then no more
+    assert app.pg.lines < 16 and app.ctx.state["sketch"].at <= 1  # tried slower, then no more
 
 
 def test_colours_the_app_does_not_have(app):
@@ -306,7 +308,26 @@ def test_a_rubber_is_noticed_before_anything_else_is_drawn(app):
     app.pg.tool = "rubber"
     with pytest.raises(ToolError, match="left nothing"):
         draw(app, '<circle cx="100" cy="50" r="40"/><circle cx="100" cy="50" r="20"/>', pen=None, bucket=None)
-    assert app.pg.lines == 1
+    assert app.pg.lines == 3  # the same line again, slowly, and a click on the colour before it
+
+
+def test_an_app_that_stands_still_at_first_is_waited_for(app, monkeypatch):
+    """A page that was just opened showed nothing for two seconds, and the drawing was given up while its line was on the way."""
+    empty, drawn = app.pg.sheet.copy(), []
+
+    def late(region):
+        if app.pg.lines and not drawn:
+            drawn.append(time.monotonic())
+        if drawn and time.monotonic() - drawn[0] < 1.3:
+            now, app.pg.sheet = app.pg.sheet, empty
+            try:
+                return app.pg.screen(region)
+            finally:
+                app.pg.sheet = now
+        return app.pg.screen(region)
+    monkeypatch.setattr(close_up, "capture", late)
+    res = draw(app, '<circle cx="100" cy="50" r="40" stroke="black" fill="none"/><circle cx="100" cy="50" r="20" stroke="black" fill="none"/>')
+    assert "NOT" not in res.text.split("RESULT")[0]
 
 
 def test_a_bucket_where_the_pen_should_be_is_undone(app):
@@ -346,13 +367,97 @@ def test_places_that_make_no_sense(app, args, says):
 def test_an_app_that_looks_seldom_still_gets_every_corner(app, monkeypatch):
     """Paint on a slow computer and every page in a browser: points that came faster than a frame were left out, and circles had
     five corners."""
-    monkeypatch.setattr(sketch, "CORNER", 0.004)
     app.pg.frame = 0.012
     res = draw(app, '<circle cx="100" cy="50" r="40" fill="#ed1c24" stroke="black"/>')
     assert "NOT" not in res.text.split("RESULT")[0]
     much, box = share(app, RED)
     assert much / ((box[2] - box[0]) * (box[3] - box[1]) / (app.pg.sheet.width * app.pg.sheet.height)) == pytest.approx(math.pi / 4, abs=0.03)
-    assert app.ctx.state["sketch"].corner > 0.01 and app.pg.lines < 10
+    assert app.pg.lines < 30  # a busy computer may need another try, but it comes to an end
+
+
+@pytest.mark.parametrize("seconds", [0.04, 0.0015])
+def test_each_corner_gets_its_time_and_no_more(monkeypatch, seconds):
+    """Not less after a hitch: on a busy Mac what one corner had lost was made up for on the next ones, and the app missed them
+    (#1759). Not more where the clock is coarse: Windows' monotonic goes in steps of 16 ms."""
+    now, at = [0.0], []
+
+    def to(x, y, **_kw):
+        at.append(now[0])
+        if len(at) == 3:
+            now[0] += 0.5
+    monkeypatch.setattr(hands.time, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(hands.time, "monotonic", lambda: now[0] // 0.016 * 0.016)
+    monkeypatch.setattr(hands.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    step = hands.Step("drag", [(i, 0) for i in range(12)], corners=pace.Pace(seconds))
+    hands._visit(SimpleNamespace(cancelled=lambda: False), SimpleNamespace(dragTo=to), step, step.corners)
+    gaps = [b - a for a, b in zip(at, at[1:])]
+    assert len(at) == 11 and min(gaps) >= 0.99 * seconds and sorted(gaps)[-2] <= 1.1 * seconds
+
+
+@pytest.fixture
+def windows(app, monkeypatch):
+    """The two things Windows can do: hand on every move, and tell when the screen was drawn."""
+    app.pg.__name__, app.pg.failSafeCheck, app.pg.each = "pyautogui", lambda: None, 0
+    app.pg.merges = False  # a browser: of all moves between two frames only the last one counts
+
+    def every(x, y):
+        app.pg.each += 1
+        if not app.pg.merges:
+            app.pg._to((x, y))
+        app.pg.at = (x, y)
+
+    def drag(x, y, **_kw):
+        app.pg.at = (x, y)
+
+    def frame():
+        if app.pg.down:
+            app.pg._to(app.pg.at)
+    app.pg.dragTo, app.pg.frame = drag, 9.0
+    monkeypatch.setattr(sketch, "WINDOWS", pace.WINDOWS)
+    monkeypatch.setattr(sketch, "paces", lambda: pace.WINDOWS)
+    monkeypatch.setattr(sketch, "next_frame", lambda: None)
+    monkeypatch.setattr(pace, "every_move", every)
+    monkeypatch.setattr(pace, "next_frame", frame)
+    monkeypatch.setattr(sketch.Artist, "window", lambda self: 7)
+    return app
+
+
+def test_an_app_that_gets_every_move_is_not_waited_for(windows):
+    res = draw(windows, '<circle cx="100" cy="50" r="40" fill="#ed1c24" stroke="black"/>')
+    done = windows.ctx.state["sketch"]
+    assert "NOT" not in res.text.split("RESULT")[0] and done.at == 0 and not any(done.again_for.values()) and windows.pg.each > 20
+
+
+def test_a_page_gets_one_corner_for_each_frame_and_that_is_known_the_next_time(windows):
+    """A browser takes one place of the pointer for each picture of the screen."""
+    windows.pg.merges = True
+    draw(windows, '<circle cx="100" cy="50" r="40" fill="#ed1c24" stroke="black"/>')
+    much, box = share(windows, RED)
+    assert much / ((box[2] - box[0]) * (box[3] - box[1]) / (windows.pg.sheet.width * windows.pg.sheet.height)) == pytest.approx(math.pi / 4, abs=0.03)
+    assert windows.ctx.state["sketch"].at == 1 and windows.pg.lines < 6
+    assert windows.ctx.state["sketch"].pen == pytest.approx(3, abs=0.8)  # not of the half line that went too fast: the hatching goes by it
+    windows.pg.each = 0
+    draw(windows, '<circle cx="50" cy="50" r="20" stroke="black" fill="none"/>')
+    assert not windows.pg.each and not any(windows.ctx.state["sketch"].again_for.values())
+
+
+def test_a_computer_that_was_busy_once_does_not_make_the_rest_slow(windows):
+    def busy():
+        windows.pg.merges = windows.pg.lines == 5
+    windows.pg.on_line = busy
+    draw(windows, "".join(f'<circle cx="{25 + 30 * i}" cy="50" r="12" stroke="black" fill="none"/>' for i in range(6)))
+    done = windows.ctx.state["sketch"]
+    assert done.again_for["shape"] and done.at == 0
+
+
+def test_dur_ends_a_line_between_two_corners(windows, monkeypatch):
+    windows.pg.merges = True
+    sketch.LEARNED[7] = 1
+    seen = []
+    monkeypatch.setattr(pace, "next_frame", lambda: (seen.append(1), len(seen) == 5 and windows.agent.cancel.set()))
+    with pytest.raises(ToolError, match="stopped"):
+        draw(windows, '<circle cx="100" cy="50" r="40" stroke="black" fill="none"/>')
+    assert len(seen) == 5 and not windows.pg.down
 
 
 def test_a_colour_the_app_did_not_take_is_chosen_again(app, monkeypatch):
@@ -361,6 +466,24 @@ def test_a_colour_the_app_did_not_take_is_chosen_again(app, monkeypatch):
     app.pg.hover = 0.04
     draw(app, '<circle cx="50" cy="50" r="35" fill="#ed1c24"/><circle cx="150" cy="50" r="35" fill="#22b14c" stroke="black"/>')
     assert share(app, RED)[0] > 0.1 and share(app, GREEN)[0] > 0.1 and share(app, BLACK)[0] < 0.05
+
+
+def test_a_first_line_that_can_not_be_seen_is_tried_once_more(app, monkeypatch):
+    """Paint lost the click on black after a drawing that ended in white: white on white is nothing."""
+    monkeypatch.setattr(sketch, "HOVER_LONG", 0.06)
+    app.pg.colour, app.pg.hover = WHITE, 0.04
+    draw(app, '<circle cx="100" cy="50" r="35" stroke="black" fill="none"/>')
+    left, top, right, bottom = share(app, BLACK)[1]
+    assert right - left > 150 and abs((right - left) - (bottom - top)) < 6  # the whole ring
+
+
+def test_a_first_line_is_not_tried_for_ever(app, monkeypatch):
+    app.pg.colour, app.pg.hover = WHITE, 99
+    tried, step = [], sketch.Artist.step
+    monkeypatch.setattr(sketch.Artist, "step", lambda self, line: tried.append(line) or step(self, line))
+    with pytest.raises(ToolError, match="left nothing"):
+        draw(app, '<circle cx="100" cy="50" r="35" stroke="black" fill="none"/>')
+    assert len(tried) == 2
 
 
 # ------------------------------------------------------------- the user decides
@@ -413,9 +536,12 @@ def test_the_live_model_gets_it_and_its_picture():
     assert LiveSession.LONG_TOOLS["sketch"] > sketch.MAX_SECONDS and LiveSession.LONG_TOOLS["hands"] > hands.MAX_SECONDS
 
 
-def test_the_plan_is_ready_before_anybody_notices():
-    """Forty shapes on a large canvas."""
-    shapes = "".join(f'<circle cx="{20 + 40 * (i % 10)}" cy="{30 + 60 * (i // 10)}" r="28" fill="#{i * 5:02x}80c0" stroke="black"/>' for i in range(40))
-    began = time.process_time()
-    plan = penplan.make(svg.read(f'<svg viewBox="0 0 420 260">{shapes}</svg>'), 1600, 900, 3, WHITE, True, lambda c: c, lambda c: c)
-    assert len(plan.areas) >= 40 and time.process_time() - began < 6
+def test_the_plan_takes_no_more_time_for_each_shape_when_there_are_many():
+    """On a large canvas. The seconds are the computer's; what must not happen is that each shape is held against every other."""
+    def plan(n):
+        shapes = "".join(f'<circle cx="{20 + 40 * (i % 10)}" cy="{30 + 60 * (i // 10)}" r="28" fill="#{i * 5:02x}80c0" stroke="black"/>' for i in range(n))
+        began = time.process_time()
+        made = penplan.make(svg.read(f'<svg viewBox="0 0 420 260">{shapes}</svg>'), 1600, 900, 3, WHITE, True, lambda c: c, lambda c: c)
+        return len(made.areas), time.process_time() - began
+    (few, short), (many, long) = plan(10), plan(40)
+    assert few >= 10 and many >= 40 and long < 9 * short  # 4 times as many shapes take 3.4 times as long

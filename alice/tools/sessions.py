@@ -45,7 +45,7 @@ def _waiting_note(api: Any, new_sid: str) -> str:
 class Session(Tool):
     name = "session"
     description = (
-        "Starts a job as a TASK: it runs in its own conversation, the user follows it in Tasks, and its result comes "
+        "Starts a job as a TASK: it runs in its own conversation, the user follows it in Focus (Odak), and its result comes "
         "back here as a '[Session finished] ...' message.\n"
         "- Use it for jobs of several steps or that take a while (research, a document or site, code changes, going "
         "through files or mails) and when the user says 'hallet', 'arkada yap', 'do it in the background'. Start "
@@ -71,7 +71,7 @@ class Session(Tool):
                                                    "it and said continue). Prefer small, medium or large: a "
                                                    "model of your own family, small for mechanical work, medium for "
                                                    "ordinary code and writing, large for hard design, debugging or "
-                                                   "review. auto (best for the job in any family) or provider:model "
+                                                   "review. auto (the main order, any family) or provider:model "
                                                    "only when another family is clearly better or the user asked. "
                                                    "Empty: your model."},
         "permission_mode": {"type": "string", "enum": ["plan", "ask", "auto", "yolo"],

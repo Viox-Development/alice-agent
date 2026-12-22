@@ -12,7 +12,6 @@ import httpx
 import pytest
 
 from alice.config import ProviderConfig
-from alice.providers import router as router_mod
 from alice.providers.openai_compat import OpenAICompatProvider, StreamCancelled
 from alice.providers.router import Router, UsageTracker, _accepts, _short_error, seconds_until_reset
 from tests.conftest import FakeProvider, make_config
@@ -104,9 +103,8 @@ def test_cooldown_file_that_is_json_but_not_an_object_is_ignored(tmp_path, saved
 
 
 def test_bad_number_settings_fall_back_to_defaults():
-    cfg = make_config({"brain": ["a:m"]}, min_brain_quality="high", background_quota_limit="most")
+    cfg = make_config({"brain": ["a:m"]}, background_quota_limit="most")
     r = router_with(cfg, {"a": FakeProvider("a", [])})
-    assert r.brain_floor() == router_mod.ranking.BRAIN_MIN_QUALITY
     assert r.background_quota_limit() == 80
 
 

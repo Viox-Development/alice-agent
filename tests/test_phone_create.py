@@ -1,4 +1,5 @@
-"""The phone's Create screen (alice/app/static/dm-create.js and dm-create.css)."""
+"""Prism, the screen that makes things: what both pages share (alice/app/static/prism.js, prism.css) and the phone's own
+part (dm-create.js, dm-create.css)."""
 
 from __future__ import annotations
 
@@ -12,17 +13,19 @@ import pytest
 from alice.app.server import STATIC
 
 JS = (STATIC / "dm-create.js").read_text(encoding="utf-8")
+PRISM = (STATIC / "prism.js").read_text(encoding="utf-8")
+PRISM_CSS = (STATIC / "prism.css").read_text(encoding="utf-8")
+DESK = (STATIC / "lumiere.js").read_text(encoding="utf-8")
 CSS = (STATIC / "dm-create.css").read_text(encoding="utf-8")
 PAGE = (STATIC / "m.html").read_text(encoding="utf-8")
 node = pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
 
 
-def _fn(name: str) -> str:
-    """The body of one top-level function (or `name = function`) in dm-create.js."""
-    m = re.search(rf"^(?:async )?function {re.escape(name)}\(|^{re.escape(name)} = function \(", JS, re.M)
+def _fn(name: str, src: str = JS) -> str:
+    """The body of one top-level function (or `name = function`) in a script, dm-create.js unless told."""
+    m = re.search(rf"^(?:async )?function {re.escape(name)}\(|^{re.escape(name)} = function \(", src, re.M)
     assert m, name
-    end = JS.index("\n}", m.start())
-    return JS[m.start():end]
+    return src[m.start():src.index("\n}", m.start())]
 
 
 def test_the_phone_page_loads_create_after_dm():
@@ -45,7 +48,7 @@ def test_phone_scripts_share_scope_without_conflicts(tmp_path):
 
 
 def _run_pure(script: str) -> object:
-    pure = JS[JS.index("/* pure:start"):JS.index("/* pure:end */")]
+    pure = PRISM[PRISM.index("/* pure:start"):PRISM.index("/* pure:end */")]
     prelude = "const _ = (s, a) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (a && k in a ? a[k] : m));\n"
     p = subprocess.run(["node", "-e", prelude + pure + "\nconsole.log(JSON.stringify((() => {" + script + "})()));"],
                        capture_output=True, text=True, encoding="utf-8")
@@ -67,11 +70,11 @@ ROWS = [
 def test_files_sort_filter_and_search():
     out = _run_pure(f"""
       const rows = {json.dumps(ROWS)};
-      const names = (o) => dmcView(rows, o).map((r) => r.name);
+      const names = (o) => prView(rows, o).map((r) => r.name);
       return {{
         recent: names({{}}), name: names({{sort: "name"}}), size: names({{sort: "size"}}),
         images: names({{type: "image"}}), search: names({{q: "SHOT 1"}}), both: names({{type: "image", q: "budget"}}),
-        types: dmcTypesIn(rows), kinds: rows.map((r) => dmcType(r.name)), ext: [dmcExt("a.jpeg"), dmcExt("notes")],
+        types: prTypesIn(rows), kinds: rows.map((r) => prType(r.name)), ext: [prExt("a.jpeg"), prExt("notes")],
         untouched: rows.map((r) => r.name),
       }};
     """)
@@ -105,11 +108,14 @@ def test_events_redraw_only_the_list_not_the_box():
 
 
 def test_pictures_load_when_seen_and_are_kept():
-    item = _fn("dmcItem")
-    # no picture is fetched while the list is drawn; it waits for the row to scroll into view
-    assert "dmFileBlob" not in item and "dmcThumbUrl" not in item
-    watch = _fn("dmcWatchThumbs")
-    assert "IntersectionObserver" in watch and "dmcLoadThumb" in watch
+    # nothing is fetched while the cards are drawn; a file is looked into when its card scrolls into view
+    for item in (_fn("dmcItem"), _fn("luMadeCard", DESK), _fn("prLook", PRISM)):
+        assert "dmFileBlob" not in item and "dmcThumbUrl" not in item and "prFill" not in item and "api(" not in item
+    watch = _fn("prWatch", PRISM)
+    assert "IntersectionObserver" in watch and "prFill" in watch
+    assert "prWatch(ul" in _fn("dmcDrawList") and "prWatch(grid" in _fn("drawCreate", DESK)
+    fill = _fn("prFill", PRISM)
+    assert "PR_LOOKS.has(key)" in fill and "PR_LOOKS.size > 60" in fill  # read once, and not all kept for ever
     url = _fn("dmcThumbUrl")
     assert "DMC.thumbs.get(key)" in url and "URL.revokeObjectURL" in url
 
@@ -124,11 +130,12 @@ def test_make_it_keeps_the_text_until_the_task_starts():
 
 
 def test_the_list_leaves_room_for_the_tab_bar_and_respects_reduced_motion():
-    assert re.search(r"\.dmc-scroll \{[^}]*var\(--messages-phone-bar-room", CSS)
-    assert "@media (prefers-reduced-motion: reduce)" in CSS
-    # an image no longer shows at its own size over the list: it is a cropped square, or a 4:3 tile in the grid
-    assert re.search(r"\.dmc-thumb img \{[^}]*object-fit: cover", CSS)
-    assert re.search(r'\[data-view=grid\] \.dmc-thumb \{[^}]*aspect-ratio: 4 / 3', CSS)
+    # the bar stands under the page, not over it (test_app), so the list only needs its own end
+    assert re.search(r"\.dmc-scroll \{[^}]*padding-bottom: 16px", CSS)
+    assert "@media (prefers-reduced-motion: reduce)" in CSS and "@media (prefers-reduced-motion: reduce)" in PRISM_CSS
+    # an image no longer shows at its own size over the list: it is cropped to its card
+    assert re.search(r"\.pr-look > img \{[^}]*object-fit: cover", PRISM_CSS)
+    assert re.search(r"\[data-view=grid\] \.pr-look \{ height: 122px", CSS)
 
 
 def test_every_script_and_stylesheet_of_the_phone_page_is_served():
@@ -142,7 +149,32 @@ def test_every_script_and_stylesheet_of_the_phone_page_is_served():
     assert not wanted - set(STATIC_FILES), sorted(wanted - set(STATIC_FILES))
 
 
-def test_create_title_is_centred():
-    css = (STATIC / "dm-create.css").read_text(encoding="utf-8")
-    assert ".dmc > .dm-hd { justify-content: center; }" in css
-    assert "text-align: center" in css.split(".dmc > .dm-hd > .dm-title", 1)[1].split("}", 1)[0]
+def test_the_question_is_centred_and_names_the_box_on_both_pages():
+    assert re.search(r"\.pr-open :is\(h1, h2\) \{[^}]*text-align: center", PRISM_CSS)
+    desk = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'<h1 id="createTitle" data-i18n>What shall ALICE make\?</h1>', desk)
+    assert re.search(r'id="createInput"[^>]*aria-labelledby="createTitle"', desk)
+    assert '"aria-labelledby", "dmcTitle"' in _fn("dmcHero")
+
+
+@node
+def test_a_small_look_reads_cells_as_a_spreadsheet_does():
+    out = _run_pure("""
+      return [prCells('a;"b, c";d\\n1;2;3', "x.csv", 5, 2), prCells('"Rent, May",900\\nPower,80', "x.csv", 1, 9), prCells("a\\tb,c", "x.tsv", 5, 5)];
+    """)
+    assert out == [[["a", "b, c"], ["1", "2"]], [["Rent, May", "900"]], [["a", "b,c"]]]
+
+
+def test_a_file_seen_small_runs_nothing():
+    """A card shows the file itself: a web page in a frame without scripts, everything else through DOMPurify or as text."""
+    sheet = _fn("prSheet", PRISM)
+    assert 'f.setAttribute("sandbox", "")' in sheet
+    assert sheet.count("innerHTML") == sheet.count("DOMPurify.sanitize(") == 2
+    assert "ALLOWED_ATTR: []" in PRISM
+
+
+def test_each_picture_is_drawn_with_its_own_names():
+    # a gradient or mask shared with a picture on a hidden page is not drawn at all
+    art = _fn("prArt", PRISM)
+    assert '"pr" + ++prArtN' in art
+    assert set(re.findall(r'id="\$\{(\w+)\}(\w)"', art)) == {("id", "f"), ("id", "m"), ("id", "g")}

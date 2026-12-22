@@ -13,7 +13,7 @@ from alice import child_permissions as cp
 from alice import subagents
 from alice.agent import Agent, NullUI
 from alice.permissions import Permissions
-from alice.providers import picker
+from alice.providers import order, picker
 from alice.providers.router import Router
 from alice.tools import all_tools
 from alice.tools.base import ToolContext, ToolError
@@ -57,8 +57,8 @@ def test_family_reads_the_model_name_whatever_serves_it(ref, fam):
 
 
 def test_size_follows_the_name():
-    assert [picker.size(r) for r in CLAUDE] == [2, 1, 0]
-    assert [picker.size(r) for r in GPT] == [2, 0]
+    assert [order.size(r) for r in CLAUDE] == [2, 1, 0]
+    assert [order.size(r) for r in GPT] == [2, 0]
 
 
 @pytest.mark.parametrize(("brain", "want", "first"), [
@@ -80,7 +80,7 @@ def test_size_words_pick_from_the_parents_family(workdir, brain, want, first):
 
 def test_family_chain_falls_back_to_the_parents_order(workdir):
     agent, _ = _parent(workdir)
-    chain = picker.family_chain(agent.router, "a:mystery-1", "small", "x", fallback=["a:claude-opus-5"])
+    chain = picker.family_chain(agent.router, "a:mystery-1", "small", fallback=["a:claude-opus-5"])
     assert chain == ["a:mystery-1", "a:claude-opus-5"]
 
 
@@ -102,7 +102,7 @@ def test_model_auto_role_and_reference(workdir):
 
 def test_model_with_nothing_to_offer_is_refused(workdir, monkeypatch):
     agent, _ = _parent(workdir)
-    monkeypatch.setattr(picker, "chain_for", lambda *a, **k: [])
+    monkeypatch.setattr(type(agent.router), "_role_chain", lambda self, role: [])
     with pytest.raises(ToolError, match="no model available"):
         _start(agent, model="auto")
 

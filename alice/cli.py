@@ -904,38 +904,26 @@ def doctor(cfg: Config) -> int:
 
 # ------------------------------------------------------------------- models
 def models_cmd(cfg: Config, refresh: bool, write: bool) -> int:
-    """Benchmark and rank free models live (result in ~/.alice/models.json, "auto" chains use this)."""
-    from alice.providers import ranking
-
+    """The order each job tries its models in, and which of them are ready."""
     router = Router(cfg)
-    cache = ranking.load_cache()
-    if refresh or not cache:
-        with console.status(_("measuring models (each with a real tool call, ~1-2 min)...")) as st:
-            cache = ranking.refresh(router, emit=lambda s: st.update(_("measuring models... {step}", step=s)))
-        router.reload_auto(cache)
-    t = Table(title=_("Free models (measured: {when})", when=cache.get("probed_at", "?")))
-    cols = (_("model"), _("status"), _("quality"), _("time s"), _("first token s"), _("tokens"), _("tokens/s"))
-    for i, c in enumerate(cols):
-        t.add_column(c, justify="left" if i < 2 else "right")
-    for r in cache.get("results", {}).values():
-        state = _("[green]working[/]") if r["ok"] else f"[red]{r['error_kind']}[/]"
-        t.add_row(r["ref"], state, str(r["quality"]), f"{r['latency']:.1f}", f"{r['ttft']:.1f}",
-                  str(r["tokens"]), f"{r['tps']:.0f}")
-    console.print(t)
-    for p, e in (cache.get("catalog_errors") or {}).items():
-        console.print(f"[dim]{p}: {e}[/]")
-    console.print(_("[bold]Automatic order (\"auto\"):[/]"))
-    for role, refs in (cache.get("chains") or {}).items():
-        console.print(f"  {role}: {', '.join(refs) or '-'}")
-    console.print(_("[bold]Current chains:[/]"))
-    for role in ("brain", "fast", "vision"):
-        console.print(f"  {role}: {', '.join(router.chain(role))}")
+    if refresh:
+        with console.status(_("reading the providers' model lists...")):
+            router.read_lists()
+            router.wait_catalogs(timeout=router.CATALOG_TIMEOUT + 4)
+        for name, error in router.catalog_errors().items():
+            console.print(f"[dim]{name}: {escape(error)}[/]")
     if write:
         path = write_roles({"brain": ["auto", "ollama:qwen3:8b"], "fast": ["auto", "ollama:qwen3:8b"],
                             "vision": ["auto", "gemini:gemini-flash-lite-latest"]})
         console.print(_("[green]config roles set to \"auto\":[/] {path}", path=path))
-    elif any("auto" not in (cfg.roles.get(r) or []) for r in ("brain", "fast", "vision")):
-        console.print(_("[dim]To build the chains entirely from the measurements: alice models --write[/]"))
+        router = Router(load_config())
+    for role, made in router.orders().items():
+        t = Table(title=role + (_(" (your order)") if made["own"] else ""), title_justify="left")
+        for i, c in enumerate(("", _("model"), _("status"))):
+            t.add_column(c, justify="right" if not i else "left")
+        for i, r in enumerate(made["rows"], 1):
+            t.add_row(str(i), r["ref"], f"[green]{r['status']}[/]" if r["ok"] else f"[dim]{escape(r['status'])}[/]")
+        console.print(t)
     return 0
 
 
@@ -1446,9 +1434,8 @@ def _dispatch(argv: list[str]) -> int:
     if cmd == "completion":
         return completion_cmd(argv[1:])
     if cmd == "models":
-        mp = TrArgumentParser(prog="alice models", description=_("Measure and rank the free models live "
-                                                                      "(the result goes to ~/.alice/models.json)."))
-        mp.add_argument("--refresh", action="store_true", help=_("ignore the cache and measure again now (~1-2 min)"))
+        mp = TrArgumentParser(prog="alice models", description=_("Show the order each job tries its models in."))
+        mp.add_argument("--refresh", action="store_true", help=_("read the providers' model lists again first"))
         mp.add_argument("--write", action="store_true", help=_("set the brain/fast/vision chains in config.toml to auto"))
         a = mp.parse_args(argv[1:])
         return models_cmd(load_config(), a.refresh, a.write)

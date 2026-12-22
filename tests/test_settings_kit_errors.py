@@ -98,7 +98,7 @@ def test_every_listed_shortcut_has_a_handler():
     alice = src("settings-alice.js")
     block = alice[alice.index("const SHORTCUTS = ["):alice.index("];", alice.index("const SHORTCUTS = ["))]
     keys = re.findall(r'\["([^"]+)", _\(', block)
-    handlers = src("ui.js") + src("duet.js") + src("procs.js")
+    handlers = src("ui.js") + src("lumiere.js") + src("procs.js")
     for k in keys:
         m = re.fullmatch(r"Ctrl\+(Shift\+)?(.)", k)
         if not m:
@@ -119,7 +119,7 @@ def test_every_listed_shortcut_has_a_handler():
 def test_models_shows_the_order_once():
     alice = src("settings-alice.js")
     assert '"{role} order"' not in alice
-    assert "Order for {role}" in alice
+    assert alice.count('sxSection(page, _("Order")') == 1
 
 
 def test_the_updates_line_describes_the_chosen_mode():

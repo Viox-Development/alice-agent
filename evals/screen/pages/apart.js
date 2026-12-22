@@ -49,14 +49,18 @@ scenes.colours = ({parts, inks}) => {
   put(make('div', {className: 'row', css: 'align-items:flex-start;gap:24px'}, sample(400, 400, parts), make('div', {}, make('div', {className: 'row'}, ...pots), board(400, 400, () => now, 4))));
 };
 
-scenes.moving = ({title, rows, settle}) => {
-  heading(title);
-  set({opened: ''});
-  const list = make('div', {css: 'background:#fff;border:1px solid #bbb;width:560px'});
-  const draw = rs => list.replaceChildren(...rs.map(r => make('div', {id: 'row:' + r, css: 'display:flex;justify-content:space-between;align-items:center;padding:10px;border-bottom:1px solid #eee'},
-    make('span', {text: r}), make('button', {id: 'open:' + r, text: 'Aç', onclick: () => { draw([r]); set({opened: S.opened + r + ';'}); }}))));
-  put(list); draw(rows.slice(0, 3));
-  settle.forEach((order, i) => setTimeout(() => { if (!S.opened) draw(order); }, 1500 * (i + 1))); // more of it arrives, above what is there
+scenes.search = ({names, wait}) => {
+  heading('Mağazada ara');
+  set({asked: '', opened: ''});
+  const q = make('input', {id: 'q', size: 30, 'aria-label': 'Ara'}), found = make('div', {css: 'width:480px;margin-top:16px'});
+  const show = some => found.replaceChildren(...some.map(n => make('button', {id: 'open:' + n, text: n, css: 'display:block;width:100%;text-align:left;margin:4px 0;padding:10px',
+    onclick: () => set({opened: S.opened + n + ';'})})));
+  const go = () => {
+    set({asked: q.value.trim().toLocaleLowerCase('tr')}); found.replaceChildren(make('p', {text: 'Aranıyor…'}));
+    setTimeout(() => show(names.slice(0, 2)), wait); setTimeout(() => show([names[3], names[2], ...names.slice(0, 2)]), wait + 900); // more come in above
+  };
+  q.onkeydown = e => { if (e.key === 'Enter') go(); };
+  put(make('div', {className: 'row'}, q, make('button', {id: 'find', text: 'Ara', onclick: go})), found);
 };
 
 scenes.toggle = ({title, label, on, shown}) => {

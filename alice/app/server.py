@@ -52,14 +52,14 @@ from alice.tools.base import DesktopLock, ToolError, ToolResult
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
+                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "lumiere.css": "text/css", "parts.css": "text/css", "parts.js": "text/javascript", "prism.css": "text/css", "prism.js": "text/javascript", "pane.js": "text/javascript", "mode.js": "text/javascript", "lumiere.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript", "backend.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
                 "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
-                "alice-ui.css": "text/css", "icons.js": "text/javascript",
+                "icons.js": "text/javascript",
                 "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
                 "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
 # media-src: "Listen" sample in Settings → ALICE → Voice is played from a data: URL. Missing; default-src 'none' caused
@@ -244,23 +244,6 @@ def _page(name: str, token: str) -> str:
         version = _catalog_script(lang)[0].strip('"')
         data += f'</script>\n<script src="/static/i18n/{lang}.js?v={version}">'
     page = (STATIC / name).read_text(encoding="utf-8")
-    # A local interface skin: static/duet/head-<page>.html (never in the repo) holds the <link>/<style> tags that
-    # take the place of our own stylesheet, so a skin dropped into that folder draws the page instead of alice-ui.css.
-    duet = _duet_files()
-    skin = duet.get(f"head-{Path(name).stem}.html")
-    if skin is not None:
-        try:
-            page = page.replace('<link href="/static/alice-ui.css" rel="stylesheet"/>',
-                                skin.read_text(encoding="utf-8"), 1)
-            # skin-icons.json: the skin's own icon for each icon span of the page, in page order (a list per page).
-            icons = json.loads(duet["skin-icons.json"].read_text(encoding="utf-8")).get(Path(name).stem, []) \
-                if "skin-icons.json" in duet else []
-            spans = iter(icons)
-            page = re.sub(r'(<span[^>]*data-cds="Icon"[^>]*>)<svg class="cds-icon".*?</svg>(</span>)',
-                          lambda m: m.group(1) + next(spans, "").replace("<", "&lt;") + m.group(2)
-                          if icons else m.group(0), page, flags=re.S)
-        except (OSError, ValueError):
-            pass
     return page.replace("{{TOKEN}}", token).replace("{{LANG}}", lang).replace("{{I18N}}", data)
 
 
@@ -617,7 +600,7 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
             kind = sess.hidden_kind(m)
             if kind:
                 # A task's result or a system note (#1219): never the user's bubble. Pages that don't know the type
-                # skip it; Duet hangs a task's result on ALICE's reply as the task's label.
+                # skip it; the page hangs a task's result on ALICE's reply as the task's label.
                 items.append({"type": "report", "kind": kind, "text": text})
                 continue
             if sess.is_summary(text):
@@ -841,15 +824,6 @@ def connect_new(name: str) -> dict[str, Any]:
     except OSError:  # no program opens .toml files: the page says where it is
         return {"ok": True, "path": str(path), "created": created, "opened": False}
     return {"ok": True, "path": str(path), "created": created}
-
-
-def _duet_files() -> dict[str, Path]:
-    """Files in the optional local static/duet/ folder, by name (one flat folder; nothing below it)."""
-    folder = STATIC / "duet"
-    try:
-        return {f.name: f for f in folder.iterdir() if f.is_file() and not f.name.startswith(".")}
-    except OSError:
-        return {}
 
 
 def _file_content(path: str, allowed: set[str]) -> dict[str, Any]:
@@ -1129,7 +1103,7 @@ class Chat:
         self.apply_channel()
 
     def apply_channel(self) -> None:
-        """A channel is a chat with a name and a purpose (Duet's channels): the purpose goes at the end of this chat's
+        """A scene is a chat with a name and a purpose: the purpose goes at the end of this chat's
         system prompt, in a marked block that is replaced when it changes and dropped when the chat is no channel."""
         msgs = self.agent.messages
         if not msgs or msgs[0].get("role") != "system" or not isinstance(msgs[0].get("content"), str):
@@ -1139,8 +1113,8 @@ class Chat:
         if isinstance(ch, dict):
             name = (sess.load_meta().get(self.sid) or {}).get("title") or ""
             purpose = str(ch.get("purpose") or "").strip()
-            block = (f"\n\n<channel>\nThis chat is the user's channel #{name}: a place for one topic, kept apart from the "
-                     "main chat. Keep to that topic here." + (f"\nThe channel's purpose, in the user's words: {purpose}" if purpose else "")
+            block = (f"\n\n<channel>\nThis chat is the user's scene \"{name}\" (Sahne in Turkish; scenes were once called "
+                     "channels): a place for one topic, kept apart from the main chat. Keep to that topic here." + (f"\nThe scene's purpose, in the user's words: {purpose}" if purpose else "")
                      + "\n</channel>")
             base += block
         msgs[0]["content"] = base
@@ -1247,7 +1221,7 @@ def side_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return head + [m for m in fork_messages(list(messages)) if not m.get("_image")]
 
 
-# A message the user writes while ALICE works: answered at once, the way Claude Duet's coordinator does.
+# A message the user writes while ALICE works: answered at once, while the job goes on.
 QUICK_REPLY_NOTE = (
     "[Quick reply: the user wrote this while you are still working on the job above, which keeps running and will "
     "see this message too. Answer them right now, without tools, in their language, briefly and naturally (one to "
@@ -1399,7 +1373,7 @@ class SessionsAPI:
         try:
             from alice import work
 
-            # a job ALICE runs in its own chat is a task (Duet's Tasks): it is listed there until marked done
+            # a job ALICE runs in its own chat is a task (Focus): it is listed there until marked done
             meta = work.task_meta(parent.sid)
             if opts.permission_mode:
                 meta["permission_mode"] = opts.permission_mode  # kept when the task is reopened from disk
@@ -1429,7 +1403,7 @@ class SessionsAPI:
                 own = list(chat.router.chain("brain"))
             except KeyError:
                 own = []
-            chain = subagents.pick_chain(parent, chat.router, opts.model, prompt, own)
+            chain = subagents.pick_chain(parent, chat.router, opts.model, own)
             chat.router.role_overrides["brain"] = chain
             notes.append(f"model {chain[0]}" + (f" ({opts.model})" if opts.model != chain[0] else ""))
         if opts.thinking == "default":
@@ -1583,7 +1557,7 @@ class SessionsAPI:
                 own = list(chat.router.chain("brain"))
             except KeyError:
                 own = []
-            chain = subagents.pick_chain(self.chat.agent, chat.router, want, prompt, own)
+            chain = subagents.pick_chain(self.chat.agent, chat.router, want, own)
         return [str(r) for r in chain]
 
     def stop(self, sid: str) -> str:
@@ -1686,7 +1660,7 @@ class AppState:
         self._open_main()
 
     def _open_main(self) -> None:
-        """Everything is one chat: at start ALICE opens it instead of a new one (work.main_sid)."""
+        """ALICE (the main chat) is one chat: at start ALICE opens it instead of a new one (work.main_sid)."""
         from alice import work
 
         try:
@@ -1714,7 +1688,7 @@ class AppState:
             if getattr(self, "_quota_watch", None) is None:
                 from alice.quota_watch import QuotaWatch
 
-                # its own event, not "info": the app shows it as one quiet line over the message box (Duet's
+                # its own event, not "info": the app shows it as one quiet line over the message box (a
                 # limit notice), not as a note in the chat
                 self._quota_watch = QuotaWatch(lambda s: self.bus.publish({"type": "quota", "text": s}))
             self._quota_watch.maybe_check()
@@ -2874,6 +2848,7 @@ class AppState:
         ("voice", "ptt_key"): "key or off",
         ("voice", "follow_up"): (0, 3, 5),
         ("voice", "live_backend"): ("auto", "chatgpt", "gemini"),  # who hears "Hey Alice" (#1686)
+        ("voice", "live_prepare"): (True, False),  # read the window while the user talks (#1360)
         ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
@@ -2898,6 +2873,7 @@ class AppState:
         ("timeline", "keep_days"): (7, 30, 90),
         # Computer control (#1375, #1378, #1380, #1383): Settings → Computer control
         ("drive", "allow_drive_mode"): (True, False),
+        ("drive", "own_pointer"): (True, False),
         ("drive", "speed"): ("deliberate", "balanced", "fast"),
         ("drive", "takeover_tolerance"): (4, 8, 16, 32),
         ("drive", "on_takeover"): ("pause", "stop"),
@@ -2923,7 +2899,6 @@ class AppState:
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),
         ("computer_use", "background_mode"): (True, False),
-        ("computer_use", "streaming_prep"): (True, False),
         ("safety", "kill_switch"): (True, False),
         ("safety", "never_capture_apps"): "names",
         ("safety", "private_target_only"): "names",
@@ -3436,7 +3411,7 @@ class AppState:
         return None
 
     def set_key(self, key: str, value: str) -> dict[str, Any]:
-        """Write to .env and use right away: provider initialized with new key in session, model ranks re-measured.
+        """Write to .env and use right away: provider initialized with new key in session, its model list read.
         A model key is tried first (#1147): one the provider turns away is not written, and the reason comes back."""
         from alice.config import set_env_value
 
@@ -3468,10 +3443,9 @@ class AppState:
                 # Previous invalid key may have shut down provider with "auth"; recreate pool with the new key.
                 self.router.reload_providers(name)
         if value.strip():
-            from alice.providers import ranking
-
-            # Put new provider into "auto" chain: benchmark runs in background, ranking updates on completion.
-            ranking.refresh_in_background(self.router, emit=self.router.on_event, max_age=0)
+            # its models join the orders as soon as its list has been read (in the background)
+            self.router.read_lists([n for n, pc in self.router.providers_cfg.items()
+                                    if pc.api_key_env == owner[0] or key in pc.base_url])
         return {"ok": True, "check": check} if check else {"ok": True}
 
     def _try_key(self, provider: str, value: str) -> dict[str, str] | None:
@@ -3601,9 +3575,7 @@ class AppState:
             "auto": bool(d.get("auto", True)), **({"max_input_tokens": ctx} if ctx else {}),
             **({"models": models} if models else {})}
         self.router.reload_providers(name)
-        from alice.providers import ranking
-
-        ranking.refresh_in_background(self.router, emit=self.router.on_event, max_age=0)
+        self.router.read_lists([name])
         return {"ok": True, "name": name, "models": models or found[:50]}
 
     def remove_provider(self, name: str) -> dict[str, Any]:
@@ -4111,7 +4083,7 @@ class AppState:
     _feed_busy = False
 
     def feed_tick(self) -> list[str]:
-        """Everything's day cards (Duet's morning brief and "Tool of the day"): the app asks when it shows the main
+        """ALICE's own chat, the day's cards (the morning brief and "Tool of the day"): the app asks when it shows the main
         chat; whatever is due today is made in the background and arrives as a "card" event. Not while the chat in
         front is working: the card would land in the middle of a turn."""
         from alice import work
@@ -4194,7 +4166,7 @@ class AppState:
         return facts
 
     def _brief_card(self) -> dict[str, Any]:
-        """Duet's brief: a greeting, one or two warm sentences about the day, the things waiting as a short list."""
+        """The morning brief: a greeting, one or two warm sentences about the day, the things waiting as a short list."""
         from alice import work
 
         name = _profile_name() or _user_name()
@@ -4227,7 +4199,7 @@ class AppState:
             ready, running = facts.get("ready_for_review") or [], facts.get("running") or []
             if ready:
                 lead = _("{n} tasks are waiting for you to look at.", n=len(ready))
-                items = items or [{"title": t, "body": _("Ready for review in Tasks.")} for t in ready[:3]]
+                items = items or [{"title": t, "body": _("Ready for review in Focus.")} for t in ready[:3]]
             elif running:
                 lead = _("ALICE is still working on {n} tasks.", n=len(running))
             else:
@@ -4637,7 +4609,7 @@ class AppState:
                 self._tell_cards(chat)
                 if quiet or maybe_silent:
                     pass  # neither the report nor anything of this turn reaches the chat (#1390); or not yet
-                elif kind:  # only ALICE's reply shows; the page may hang the task's label on it (duet.js addReport)
+                elif kind:  # only ALICE's reply shows; the page may hang the task's label on it (lumiere.js addReport)
                     pub({"type": "report", "kind": kind, "text": text})
                 else:
                     pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
@@ -5251,17 +5223,6 @@ def make_handler(state: AppState):
                 return self._preview(u.path)
             if u.path.startswith("/static/"):
                 name = u.path[len("/static/"):]
-                # Interface skin files dropped into static/duet/ (styles, fonts, icons): one flat folder, by name only.
-                # Served before the token check, so the name is a plain file name (no "\" either: on Windows that
-                # is a separator) and the file must sit directly in that folder.
-                if name.startswith("duet/"):
-                    # the file comes from the folder's own listing: the request only picks a name in it
-                    f = _duet_files().get(name[5:])
-                    kind = {".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png",
-                            ".webp": "image/webp", ".js": "text/javascript"}.get(f.suffix.lower()) if f is not None else None
-                    if f is not None and kind:
-                        return self._send(200, f.read_bytes(), kind)
-                    return self._send(404, b"not found", "text/plain")
                 if name.startswith("i18n/"):
                     return self._catalog(name[5:], q)
                 if name not in STATIC_FILES:
@@ -5379,11 +5340,11 @@ def make_handler(state: AppState):
                     r["pinned"] = bool(m.get("pinned"))
                     if r["id"] == main:  # Everything: shown as Everything, not again under Sessions
                         r["main"] = True
-                    if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Tasks, not in Sessions
+                    if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Focus, not in Sessions
                         r["task"] = True
                 return self._json(rows)
             if u.path == "/api/work":
-                # Duet's Tasks: ALICE's work chats (state, steps, last answer) and her suggestions
+                # Focus: ALICE's work chats (state, steps, last answer) and her suggestions
                 from alice import work
 
                 archived = (q.get("archived") or [""])[0] == "1"
@@ -5426,7 +5387,7 @@ def make_handler(state: AppState):
                     return self._json({"ok": False, "error": str(e)}, 400)
                 return self._json({"ok": False, "error": "not found"}, 404)
             if u.path == "/api/created":
-                # Duet's Create: the files ALICE made and sent; Open/Preview/Download work on them as on the chat cards
+                # Prism: the files ALICE made and sent; Open/Preview/Download work on them as on the chat cards
                 from alice import work
                 from alice.tools.meta import SENT_FILES
 
@@ -5541,8 +5502,8 @@ def make_handler(state: AppState):
                 return self._json({"settings": state.assistant_values()})
             if u.path == "/api/voice":
                 return self._json(state.voice_view())
-            if u.path == "/api/models/scores":
-                return self._json(state.setup.scores_view())
+            if u.path == "/api/models/order":
+                return self._json(state.router.orders())
             if u.path == "/api/setup":
                 return self._json(state.setup.view())
             if u.path == "/api/features":
@@ -5727,7 +5688,7 @@ def make_handler(state: AppState):
                             state.bus.publish({"type": "work"})
                             return self._json({"ok": True, "id": new})
                     elif act == "start":
-                        # Duet's "Add a task": the sentence starts a task from the main chat
+                        # Focus, "Add a task": the sentence starts a task from the main chat
                         text = str(d.get("text") or "").strip()
                         if not text:
                             return self._json({"ok": False, "error": _("empty message")}, 400)
@@ -5920,7 +5881,11 @@ def make_handler(state: AppState):
                 if p == "/api/cliproxy/login/status":
                     from alice.app import cliproxy
 
-                    return self._json(cliproxy.login_state(str(d.get("state", ""))))
+                    done = cliproxy.login_state(str(d.get("state", "")))
+                    if done.get("status") == "ok":  # the account is back: its models are asked again at once
+                        cliproxy.refresh_models()
+                        state.router.reopen("cliproxy")
+                    return self._json(done)
                 if p == "/api/cliproxy/login/cancel":
                     from alice.app import cliproxy
 
@@ -6347,7 +6312,7 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": _("this chat is running in the background; let it finish first")}, 409)
                     return self._json(state.delete_session(sid))
                 if p == "/api/channel":
-                    # Duet's channels: a chat with a name, a purpose and a colour. No id: a new chat becomes the channel
+                    # scenes: a chat with a name, a purpose and a colour. No id: a new chat becomes the channel
                     # (and the foreground chat); "remove": the channel turns back into a plain chat.
                     sid = str(d.get("id") or "")
                     if not sid:
@@ -6362,7 +6327,7 @@ def make_handler(state: AppState):
                     else:
                         name = str(d.get("name", "")).strip().lstrip("#").strip()[:80]
                         if not name:
-                            return self._json({"ok": False, "error": _("a channel needs a name")}, 400)
+                            return self._json({"ok": False, "error": _("a scene needs a name")}, 400)
                         tint = str(d.get("tint") or "")
                         row = sess.set_meta(sid, title=name, channel={"purpose": str(d.get("purpose") or "").strip()[:2000],
                                                                      "tint": tint if tint.isalpha() and len(tint) < 16 else ""})
@@ -6451,6 +6416,16 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": err}, 400)
                     state.publish_status(sid)
                     return self._json({"ok": True, **state.status(sid)})
+                if p == "/api/models/order":
+                    # Settings → Models: the order a job tries its models in; no refs = back to ALICE's own
+                    refs = d.get("refs")
+                    if refs is not None and (not isinstance(refs, list) or not refs or not all(isinstance(r, str) for r in refs)):
+                        return self._json({"ok": False, "error": _("unknown model or provider")}, 400)
+                    try:
+                        state.router.set_order(str(d.get("role") or ""), refs)
+                    except (ValueError, OSError) as e:
+                        return self._json({"ok": False, "error": str(e)}, 400)
+                    return self._json({"ok": True, "orders": state.router.orders()})
                 if p == "/api/models/hide":
                     from alice.config import set_config_value
 

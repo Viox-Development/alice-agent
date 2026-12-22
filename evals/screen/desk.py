@@ -14,11 +14,13 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
+SCRIPTS = [HERE / "pages" / f for f in ("kit.js", "scenes.js", "apart.js")]
 ROOT = HERE.parents[1]
 WORDS = "ALICE'in ekran testi sürüyor.\nDurdurmak için iki kez Esc'ye bas."
 
@@ -32,6 +34,7 @@ class Screen:
         self.said: list[str] = []  # what the user said while ALICE worked
         self.stopped = self.ended = 0.0  # when the user said "dur", and when the turn was over
         self._rects: dict[int, dict[str, Any]] = {}
+        self._were: deque[tuple[float, dict[int, dict[str, Any]]]] = deque(maxlen=400)  # (when, how the things stood from then on)
         self.origin: dict[int, tuple[float, float, float]] = {}  # window -> left, top, scale
         self.changed = threading.Condition()
 
@@ -45,12 +48,21 @@ class Screen:
             if ev == "state":
                 self.state.update(row["state"])
             elif ev == "rects":
-                self._rects[win] = {k: (win, *v) for k, v in row["rects"].items()}
+                self._rects = {**self._rects, win: {k: (win, *v) for k, v in row["rects"].items()}}
+                self._were.append((time.monotonic(), self._rects))
             elif ev == "origin":
                 self.origin[win] = (row["x"], row["y"], row["k"])
             if ev != "rects":
                 self.events.append({**row, "win": win})
             self.changed.notify_all()
+
+    def then(self, at: float) -> Screen:
+        """How the things stood at that moment (monotonic)."""
+        old = Screen()
+        with self.changed:
+            old._rects = next((rects for t, rects in reversed(self._were) if t <= at), {})
+            old.origin = dict(self.origin)
+        return old
 
     def visible(self, name: str) -> bool:
         return name in self.rects and bool(self.rects[name][5])
@@ -111,9 +123,6 @@ class Program:
         self.p.wait(5)
 
 
-SCRIPTS = {f"/{name}": HERE / "pages" / name for name in ("kit.js", "scenes.js", "apart.js")}
-
-
 def browser() -> Path | None:
     places = [Path(os.environ.get(v, "C:/"), *p) for v in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")
               for p in (("Google", "Chrome", "Application", "chrome.exe"), ("Microsoft", "Edge", "Application", "msedge.exe"))]
@@ -141,8 +150,8 @@ class Page:
                 kind, body = "text/html", b""
                 if self.path == "/cmd":
                     kind, body = "application/json", json.dumps(inbox.pop(0) if inbox else None).encode()
-                elif self.path in SCRIPTS:
-                    kind, body = "text/javascript", SCRIPTS[self.path].read_bytes()
+                elif script := next((f for f in SCRIPTS if self.path == f"/{f.name}"), None):
+                    kind, body = "text/javascript", script.read_bytes()
                 elif self.path == "/":
                     text = (HERE / "pages" / "page.html").read_text(encoding="utf-8")
                     body = (text.replace("__TITLE__", page.title).replace("__SCENE__", scene)
@@ -198,6 +207,9 @@ class Folder:
         subprocess.Popen(["explorer.exe", str(self.dir)])
 
         def watch() -> None:
+            from alice import uia
+
+            uia.ready()
             from pywinauto import Desktop
 
             seen: list[str] = []
@@ -284,7 +296,7 @@ class Fence:
         """Round the lowest functions that send an input, so it holds whichever tool sends it."""
         if sys.platform != "win32":
             return
-        from alice.tools import computer
+        from alice.tools import computer, pace
         from alice.tools.base import ToolError
 
         pg = computer._pyautogui()
@@ -310,6 +322,7 @@ class Fence:
             return go
         for name in ("click", "mouseDown", "scroll", "dragTo"):
             setattr(pg, name, pointed(getattr(pg, name), name))
+        pace.every_move = pointed(pace.every_move, "dragTo")
         for name in ("press_keys", "press_keys_game", "hold_keys"):
             setattr(computer, name, typed(getattr(computer, name), "keys"))
         for name in ("send_unicode", "type_text"):
@@ -442,7 +455,7 @@ class Desk:
                 if true(self.screen):
                     return True
             except (KeyError, IndexError):
-                pass
+                pass  # not told yet
             with self.screen.changed:
                 self.screen.changed.wait(0.05)
         return False

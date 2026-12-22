@@ -186,48 +186,24 @@ class Router:
         return SimpleNamespace(text=self.text)
 
 
-@pytest.fixture
-def chain(monkeypatch):
-    from alice.providers import picker
-
-    box = {"chain": ["g:v"]}
-
-    def chain_for(router, domain, fallback="brain"):
-        if isinstance(box["chain"], Exception):
-            raise box["chain"]
-        return box["chain"]
-
-    monkeypatch.setattr(picker, "chain_for", chain_for)
-    return box
-
-
-def test_vision_chat_needs_images_and_a_router(chain):
+def test_vision_chat_needs_images_and_a_router():
     r = Router()
     assert dc._vision_chat(r, "t", []) == "" and dc._vision_chat(None, "t", ["AA"]) == ""
     assert r.calls == []
 
 
-def test_vision_chat_without_a_chain(chain):
-    r = Router()
-    chain["chain"] = []
-    assert dc._vision_chat(r, "t", ["AA"]) == ""
-    chain["chain"] = RuntimeError("bad config")
-    assert dc._vision_chat(r, "t", ["AA"]) == ""
-    assert r.calls == [] and r.role_overrides == {}
-
-
-def test_vision_chat_error_leaves_no_override(chain):
+def test_vision_chat_error_leaves_no_override():
     r = Router(fail=True)
     assert dc._vision_chat(r, "t", ["AA"]) == ""
-    assert len(r.calls) == 1 and r.calls[0][1] == ["g:v"] and r.role_overrides == {}
+    assert len(r.calls) == 1 and r.calls[0][0] == "vision"
 
 
-def test_vision_chat_strips_and_tolerates_empty_text(chain):
+def test_vision_chat_strips_and_tolerates_empty_text():
     assert dc._vision_chat(Router(text="  fine \n"), "t", ["AA"]) == "fine"
     assert dc._vision_chat(Router(text=None), "t", ["AA"]) == ""
 
 
-def test_study_sends_url_goal_note_and_all_shots(chain):
+def test_study_sends_url_goal_note_and_all_shots():
     r = Router(text="1. Sakin")
     out = dc.study(r, {"masaüstü": "AA", "uzun": "BB"}, "https://example.org", "x" * 900, note="başlıklar")
     role, _chain, messages, kw = r.calls[0]
@@ -241,7 +217,7 @@ def test_study_sends_url_goal_note_and_all_shots(chain):
     assert "Look especially" not in r.calls[1][2][0]["content"][0]["text"]
 
 
-def test_critique_compares_with_two_references_at_most(chain):
+def test_critique_compares_with_two_references_at_most():
     r = Router(text="İlk izlenim")
     out = dc.critique(r, {"masaüstü": "AA"}, "g", refs={"ref1": "R1", "ref2": "R2", "ref3": "R3"})
     parts = r.calls[0][2][0]["content"]

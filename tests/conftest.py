@@ -245,26 +245,6 @@ def no_real_browser(monkeypatch):
     monkeypatch.setattr(stealth, "render", no_render)
 
 
-def _offline_arena() -> None:
-    """No test downloads the LMArena leaderboard from Hugging Face (#1459). The guard is set once for the whole run, not
-    per test: a model probe that a test with real clients started (Router._real_clients) runs in a thread that can
-    outlive its test, and a per-test monkeypatch was already undone when that thread called arena.fetch. A test that
-    needs the real function gets it from the closure (real_fetch); a supplied `get` still works."""
-    from alice.providers import arena
-
-    real_fetch = arena.fetch
-
-    def offline_fetch(get=None, workers=8):
-        if get is None:
-            raise RuntimeError("tests do not download the LMArena leaderboard")
-        return real_fetch(get, workers)
-
-    arena.fetch = offline_fetch
-
-
-_offline_arena()
-
-
 @pytest.fixture(autouse=True)
 def no_real_hud(monkeypatch):
     """Tests never start a HUD process: Guide and Preview start one when none listens (#1557). Here a HUD "listens"
@@ -299,13 +279,6 @@ def isolated_home(tmp_path, monkeypatch):
     from alice import sandbox
 
     monkeypatch.setattr(sandbox, "user_home", lambda: tmp_path / "user-home")  # no real ~/.ssh in the secret list
-    from alice.providers import ranking
-
-    monkeypatch.setattr(ranking, "_health", None)  # every test starts with an empty usage record
-    from alice.providers import arena
-
-    monkeypatch.setattr(arena, "_cache", None)  # no LMArena data: tests use the hand-written table
-    monkeypatch.setattr(ranking, "_offset", (0.0, 0))
     from alice import plugins
 
     # Loaded plugins live in module globals, not under ALICE_HOME: a test that loads one (test_plugins.py) must not
