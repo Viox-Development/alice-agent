@@ -433,7 +433,15 @@ def film(check: Any, ctx: Any) -> None:
         for word, worked in (("Kaydet", False), ("Boya", True), ("Beklet", True)):
             hits.clear()
             t = time.monotonic()
-            res = ScreenAgent(DesktopObserver(ctx(), "Film", word), Nobody()).run(f"{word}'e tıkla")
+            obs = DesktopObserver(ctx(), "Film", word)
+            agent = ScreenAgent(obs, Nobody(), emit=lambda line: print("     ", line, flush=True))
+            try:
+                res = agent.run(f"{word}'e tıkla")
+            except RuntimeError as e:
+                read = agent.last
+                check(f"a click beside a video: {word}", False, f"{e}; {hits}; read: "
+                      + "; ".join(i.describe() for i in (read.items if read is not None else [])[:12]))
+                continue
             took = time.monotonic() - t
             time.sleep(0.3)
             check(f"a click beside a video: {word}", (res.status == "done") is worked and hits[:1] == [word] and (not worked or len(hits) == 1),
