@@ -52,6 +52,7 @@ SELECTORS: dict[str, list[str]] = {
     "NSScreen": ["+screens", "frame", "backingScaleFactor"],
     "NSArray": ["count", "objectAtIndex:"],
     "NSEvent": ["+mouseLocation"],
+    "NSWorkspace": ["+sharedWorkspace", "accessibilityDisplayShouldReduceMotion"],
     "NSDate": ["+dateWithTimeIntervalSinceNow:"],
     "NSString": ["+stringWithUTF8String:", "retain"],
     "NSColor": ["+clearColor"],
@@ -285,6 +286,13 @@ class Cocoa:
             return None
         s = self.scale
         return round(p.x * s), round((self.main_h - p.y) * s)
+
+    def reduced_motion(self) -> bool:
+        """System Settings > Accessibility > Display > Reduce motion."""
+        o = self.objc
+        with o.pool():
+            return bool(o.msg(o.msg(o.cls("NSWorkspace"), "sharedWorkspace"), "accessibilityDisplayShouldReduceMotion",
+                              res=ctypes.c_bool))
 
     def update_layered(self, panel: int, img, x: int, y: int) -> bool:
         """Put the RGBA image on the panel (premultiplied BGRA) and move it so its top left is at pixel (x, y)."""

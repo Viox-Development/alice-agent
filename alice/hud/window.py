@@ -25,7 +25,7 @@ import time
 from dataclasses import replace
 from typing import Any, Callable
 
-from alice.hud import PORT, backend, ink, style
+from alice.hud import PORT, backend, ink, style, writing
 from alice.hud.model import DRAWN, HudModel, parse, shifted
 from alice.i18n import _
 
@@ -43,6 +43,7 @@ SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = -1
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x1, 0x2, 0x10, 0x40
 ULW_ALPHA = 0x2
+SPI_GETCLIENTAREAANIMATION = 0x1042
 
 HOTKEYS = {"mode_hotkey": "<ctrl>+<alt>+k", "history_hotkey": "<ctrl>+<alt>+j"}  # density mode, recent notifications
 TICK_MS = 16            # animation frame and command queue; only the moving item is repainted
@@ -222,6 +223,12 @@ class Win32:
             return None
         return pt.x, pt.y
 
+    def reduced_motion(self) -> bool:
+        """Settings > Accessibility > Visual effects > Animation effects is off."""
+        on = self.wt.BOOL(True)
+        asked = self.user32.SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, self.ctypes.byref(on), 0)
+        return bool(asked) and not on.value
+
     def update_layered(self, hwnd: int, img, x: int, y: int) -> bool:
         """Paint the RGBA image onto the window with per-pixel alpha and move the window to (x, y)."""
         ct, wt, g, u = self.ctypes, self.wt, self.gdi32, self.user32
@@ -270,6 +277,8 @@ class Slot:
         self.top, self.hwnd, self.anim = top, hwnd, anim
         self.sprite: style.Sprite | None = None
         self.base: tuple[Any, Any] | None = None  # (key, image): an unchanged item is not redrawn
+        self.page: tuple[Any, writing.Page | None] = (None, None)  # (key, the pictures its words are written with)
+        self.hand = writing.Hand()
         self.visible = False
         self.last: tuple | None = None
 
@@ -344,9 +353,19 @@ class HudWindow:
         if ink.draws_on(sp):  # a stroke is drawn from its start to its end
             share = round(style.ease_out((now - slot.anim.shown_at) / ink.DRAW_ON), 2)
             moving = moving or share < 1
-        key = (sp.item.seq, sp.w, sp.h, round(sp.angle), pulse, share)
+        look = (sp.item.seq, sp.w, sp.h, round(sp.angle), pulse, share)
+        if slot.page[0] != look[:3]:  # something new: its words are written, those that only got more go on
+            found = style.words(sp, self.h)
+            slot.page = (look[:3], found[1] if found else None)
+            if found:
+                slot.hand.write(found[0], now, again=not found[0].startswith(slot.hand.text or ""), still=self._still())
+        letters = round(slot.hand.letters(now), 1) if slot.hand.busy(now) and slot.page[1] is not None else None
+        moving = moving or (letters is not None and slot.anim.gone_at is None)
+        key = (*look, letters)
         if slot.base is None or slot.base[0] != key:
-            slot.base = (key, style.render(sp, self.h, pulse=pulse, share=share))
+            page = slot.page[1]
+            slot.base = (key, style.render(sp, self.h, pulse=pulse, share=share) if page is None
+                         else page.full if letters is None else page.at(letters))
         a = alpha * self.opacity
         frame = (round(a, 2), round(grow, 3), key, sp.x, sp.y)
         if frame == slot.last:
@@ -359,6 +378,13 @@ class HudWindow:
                 self.win32.show(slot.hwnd, True)
         slot.visible = True
         return moving
+
+    def _still(self) -> bool:
+        """Has the user switched animations off in the system's settings? Then words are not written, they are there."""
+        try:
+            return bool(self.win32.reduced_motion())
+        except Exception:  # noqa: BLE001 - it can't be asked here
+            return False
 
     def _backdrop_source(self) -> Callable[[], Any]:
         """The blurred part of the screen under the Island. HUD windows are excluded from screenshots, so the glass
@@ -392,7 +418,10 @@ class HudWindow:
 
     def _paint_island(self, now: float) -> None:
         """Island: one window; its content and size live in style.Island. Not repainted while nothing moves."""
-        visible = self.island.update(style.entries(self.model.visible()), now)
+        found = style.entries(self.model.visible())
+        if found and self.island.current is None:
+            self.island.still = self._still()
+        visible = self.island.update(found, now)
         slot = self.slots.get(ISLAND_KEY)
         if not visible:
             if slot is not None:
@@ -463,6 +492,8 @@ class HudWindow:
                 p.go(*self._rest_spot(mouse), "", now, mouse)
         elif cur is None:
             p.leave(now)
+        if say is not None and not self.bubble.active:
+            self.bubble.still = self._still()
         self.bubble.update(say, now)
         p.name = "" if self.bubble.active else p.tag  # her words say whose it is
         img, x, y, moving = p.frame(now) if p.active else (None, 0.0, 0.0, False)

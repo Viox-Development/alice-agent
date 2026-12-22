@@ -134,6 +134,9 @@ def test_linux_gets_x11_windows_a_loop_and_the_monitor(monkeypatch):
         def destroy(self, xid):
             made.remove(xid)
 
+        def ask_motion(self):
+            pass
+
     monkeypatch.setattr(backend.sys, "platform", "linux")
     monkeypatch.setattr(backend, "unsupported_reason", lambda: None)
     monkeypatch.setattr(x11, "X11", FakeX11)
