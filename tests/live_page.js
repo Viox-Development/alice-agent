@@ -11,7 +11,7 @@ class Node_ {
   }
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(" "); }
-  set innerHTML(v) { this.textContent = String(v).replace(/<[^>]*>/g, ""); }
+  set innerHTML(v) { this.textContent = String(v).split("<").map((p, i) => (i ? p.slice(p.indexOf(">") + 1) : p)).join(""); }  // the words
   append(...n) { this.children.push(...n); }
   replaceChildren(...n) { this.text = ""; this.children = n; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -52,7 +52,7 @@ async function wait(ms) {
 }
 const state = { ok: true, sid: "alice-live", mode: "drive", busy: false, privacy_seen: true, one: true, one_key: true };
 const posts = [], asked = [];  // what the page sent; what it asked of its window
-let reply = () => ({ ok: true }), down = false;
+let reply = (_path, _body) => ({ ok: true }), down = false;
 const windowApi = new Proxy({}, { get: (_t, k) => (...a) => { asked.push([k, ...a]); } });
 Object.assign(win, { pywebview: { api: windowApi } });
 const ctx = {
@@ -80,3 +80,4 @@ const key = (t, k) => doc.fire(t, k);
 const line = () => ($.status.hidden ? "" : $.status.textContent);
 const card = () => ($.card.hidden ? null : $.reply.hidden ? "" : $.reply.textContent);
 const out = (o) => { console.log(JSON.stringify(o)); process.exit(0); };
+void [wait, L, send, key, line, card, out];  // for the test's script

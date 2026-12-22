@@ -186,6 +186,8 @@ button { font: inherit; }
 .lv-reply > :first-child { margin-top: 0; }
 .lv-reply > :last-child { margin-bottom: 0; }
 .lv-reply p { margin: 0 0 6px; }
+.lv-reply :is(ul, ol) { margin: 0 0 6px; padding-left: 20px; list-style: disc; }
+.lv-reply ol { list-style: decimal; }
 .lv-reply code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px 4px; border-radius: 5px; background: var(--at-ghost); }
 .lv-reply pre { margin: 6px 0; padding: 8px 10px; border-radius: var(--at-r-xs); background: var(--at-ghost); overflow-x: auto; }
 .lv-reply pre code { padding: 0; background: none; }
@@ -195,11 +197,12 @@ button { font: inherit; }
 .lv-plan .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
 
 /* ================================================================== the mode menu, over the card's place */
-.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2); width: 340px; padding: 6px; box-sizing: border-box;
+.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2);
+  width: 470px; /* each line of it stays one line, so all of it fits on a small screen */ padding: 6px; box-sizing: border-box;
   max-height: calc(100vh - 56px - var(--at-s-2) * 3); overflow-y: auto; /* a window that could not grow: it scrolls */
   border-radius: var(--at-r-xl); display: flex; flex-direction: column; gap: 2px; transform-origin: bottom right;
   animation: at-menu var(--at-fast) var(--at-ease) both; }
-.lv-opt { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 8px 10px; border: 0; border-radius: var(--at-r-md);
+.lv-opt { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 6px 10px; border: 0; border-radius: var(--at-r-md);
   background: none; color: var(--at-text); text-align: start; cursor: pointer; transition: background-color var(--at-fast) ease; }
 .lv-opt:hover { background: var(--at-ghost); }
 .lv-opt[aria-checked=true] { background: color-mix(in srgb, var(--k) 10%, transparent); }

@@ -721,14 +721,11 @@ class WindowApi:
         request brought Discord to the front, and ALICE worked there."""
         import ctypes
 
-        from alice.app.live_attach import front_window
-
         user32 = ctypes.windll.user32  # type: ignore[attr-defined]
         own, front = int(self._window.native.Handle.ToInt64()), int(user32.GetForegroundWindow() or 0)
         if front and front != own:
             return True  # they are in it already
-        under = front_window()  # the first one below the bar
-        target = int(getattr(under, "handle", 0) or 0) or self.previous
+        target = _window_under(own) or self.previous
         if target:
             self.previous = target
         return bool(target and user32.SetForegroundWindow(target))
@@ -777,6 +774,29 @@ def ctypes_dpi_scale(hwnd: int) -> float:
         return ctypes.windll.user32.GetDpiForWindow(hwnd) / 96.0  # type: ignore[attr-defined]
     except Exception:  # noqa: BLE001
         return 1.0
+
+
+def _window_under(hwnd: int) -> int:
+    """Windows: the first window below this one that a user works in; 0 = none. By the order on the screen alone, without
+    the names and programs live_attach.front_window reads: this runs after every request."""
+    import ctypes
+    from ctypes import wintypes
+
+    from alice.app import live_attach
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    user32.GetWindow.restype = wintypes.HWND
+    under = int(user32.GetWindow(wintypes.HWND(hwnd), 2) or 0)  # GW_HWNDNEXT
+    while under:
+        title, r = ctypes.create_unicode_buffer(80), wintypes.RECT()
+        user32.GetWindowTextW(wintypes.HWND(under), title, 80)
+        user32.GetWindowRect(wintypes.HWND(under), ctypes.byref(r))
+        if (user32.IsWindowVisible(wintypes.HWND(under)) and not user32.IsIconic(wintypes.HWND(under))
+                and title.value.strip() not in ("", live_attach.BAR_TITLE, "Program Manager")
+                and min(r.right - r.left, r.bottom - r.top) >= live_attach.MIN_SIZE and live_attach._on_the_desktop(under)):
+            return under
+        under = int(user32.GetWindow(wintypes.HWND(under), 2) or 0)
+    return 0
 
 
 def _window_size(hwnd: int, scale: float) -> tuple[int, int] | None:

@@ -383,10 +383,16 @@ class Check:
             page = self.open(microphone(48000, 2))
             second = bring("Second window")
             bring("ALICE Live")
-            self.say(f"     in front before: {user32.GetForegroundWindow() == self.window()}")
-            page.run("giveBack()")
-            time.sleep(0.7)
-            front = user32.GetForegroundWindow()
+            from alice.app import live_attach
+
+            under = live_attach.front_window()
+            self.say(f"     in front before: {user32.GetForegroundWindow() == self.window()}, under it: {under.title if under else None!r}")
+            t0 = time.monotonic()
+            got = page.run("winApi().give_back()")
+            took, front = time.monotonic() - t0, int(user32.GetForegroundWindow() or 0)
+            name = ctypes.create_unicode_buffer(200)
+            user32.GetWindowTextW(front, name, 200)
+            self.say(f"     gave back: {got} in {took:.2f} s, now in front: {name.value!r}")
             self.expect(front == second, "after a request the window the user is in comes to the front, not the one the bar was opened over")
         finally:
             self.close()

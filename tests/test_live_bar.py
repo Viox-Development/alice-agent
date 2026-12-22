@@ -179,14 +179,12 @@ def windows(monkeypatch):
     """Windows, with the bar as window 1; `front`: which one has the keyboard, `under`: the first one below the bar."""
     import ctypes
 
-    from alice.app import live_attach
-
     box = SimpleNamespace(front=1, under=7, brought=[], handed=[])
     user32 = SimpleNamespace(GetForegroundWindow=lambda: box.front, SetForegroundWindow=lambda h: bool(box.brought.append(h) or True),
                              AllowSetForegroundWindow=box.handed.append)
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
     monkeypatch.setattr(live.sys, "platform", "win32")
-    monkeypatch.setattr(live_attach, "front_window", lambda: SimpleNamespace(handle=box.under) if box.under else None)
+    monkeypatch.setattr(live, "_window_under", lambda hwnd: box.under)
     api = live.WindowApi((1920, 1080))
     api._window = SimpleNamespace(native=SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 1)))
     api.previous = 5  # opened over Discord
@@ -198,6 +196,36 @@ def test_the_keyboard_goes_to_the_window_the_user_is_in_now(windows):
     assert windows.api.give_back() and windows.brought == [7]  # the browser they went on to, not Discord
     windows.under = 0  # not known: the last one that was
     assert windows.api.give_back() and windows.brought == [7, 7]
+
+
+def test_the_window_below_the_bar_is_the_first_one_a_user_works_in(monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+
+    from alice.app import live_attach
+
+    # front to back: the bar (1), the taskbar, an overlay, one minimised, a tooltip, the browser, Discord
+    rows = {2: ("", True, False, 900), 3: ("Overlay", True, False, 900), 4: ("Mail", True, True, 900), 5: ("Tip", True, False, 20),
+            7: ("Browser", True, False, 900), 8: ("Discord", True, False, 900)}
+    order = [1, *rows]
+
+    def key(h):
+        return getattr(h, "value", h)
+
+    def rect(h, out):
+        out._obj.right = out._obj.bottom = rows[key(h)][3]
+
+    class GetWindow:
+        def __call__(self, h, what):
+            i = order.index(key(h)) + 1
+            return order[i] if what == 2 and i < len(order) else None
+
+    user32 = SimpleNamespace(GetWindow=GetWindow(), IsWindowVisible=lambda h: rows[key(h)][1], IsIconic=lambda h: rows[key(h)][2],
+                             GetWindowTextW=lambda h, buf, n: setattr(buf, "value", rows[key(h)][0]), GetWindowRect=rect)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    monkeypatch.setattr(live_attach, "_on_the_desktop", lambda h: h != 3)
+    assert wintypes.HWND and live._window_under(1) == 7
+    assert live._window_under(8) == 0
 
 
 def test_a_window_the_user_already_went_to_is_left_alone(windows):
