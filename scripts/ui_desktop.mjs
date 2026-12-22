@@ -44,7 +44,7 @@ async function feed(page) {
     // a made-up chat can't be opened by the server: it answers with its own state and the made-up conversation
     if (p.pathname.endsWith("/api/resume")) {
       const id = (r.request().postDataJSON() || {}).id;
-      return r.fetch({ url: `${p.origin}/api/status`, method: "GET", postData: "" }).then((x) => x.json()).then((st) => send({ ...st, ok: true, session: id, history: HISTORY }));
+      return r.fetch({ url: `${p.origin}/api/state`, method: "GET" }).then((x) => x.json()).then((st) => send({ ...st, ok: true, session: id, history: HISTORY }));
     }
     return r.continue();
   });
