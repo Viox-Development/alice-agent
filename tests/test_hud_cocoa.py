@@ -395,3 +395,8 @@ def test_objc_send_picks_stret_only_for_big_structs_on_intel(monkeypatch):
     o._protos = {}
     cocoa.ObjC.msg(o, "x", "frame", res=cocoa.NSRect)
     assert calls == [2, 1, 1]
+
+
+def test_reduce_motion_is_asked_of_the_workspace(mac, objc):
+    assert mac.reduced_motion() is False
+    assert objc.selectors()[-2:] == ["sharedWorkspace", "accessibilityDisplayShouldReduceMotion"] and objc.open_pools == 0

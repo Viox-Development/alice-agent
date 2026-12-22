@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import subprocess
 import time
 from typing import Any, Callable
 
@@ -117,6 +118,7 @@ class X11:
         if not x.XGetSelectionOwner(self.dpy, self._atom(f"_NET_WM_CM_S{self.screen}")):
             raise Unsupported(_("no compositing window manager is running, so the HUD can't be see-through"))
         self.colormap = x.XCreateColormap(self.dpy, self.root, self.vinfo.visual, ALLOC_NONE)
+        self._no_motion = False
         self._type = (self._atom("_NET_WM_WINDOW_TYPE"), self._atom("_NET_WM_WINDOW_TYPE_NOTIFICATION"))
 
     def _atom(self, name: str) -> int:
@@ -197,6 +199,19 @@ class X11:
                                     ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(m)):
             return None
         return rx.value, ry.value
+
+    def ask_motion(self) -> None:
+        """Look the desktop's "Reduce animation" switch up (GNOME and the desktops that share its settings). It starts a
+        program, so backend.open_native does it beside the HUD's opening, once."""
+        try:
+            got = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "enable-animations"],
+                                 capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return  # another desktop: nothing says so
+        self._no_motion = got.stdout.strip() == "false"
+
+    def reduced_motion(self) -> bool:
+        return self._no_motion
 
     def update_layered(self, xid: int, img, x: int, y: int) -> bool:
         """Put the RGBA image on the window as its background (premultiplied ARGB32) and move it to (x, y)."""

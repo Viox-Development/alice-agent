@@ -132,7 +132,7 @@ def bubble(text: str = "Merhaba!", tip=(400.0, 400.0), now: float = 0.0, **more)
 
 
 def settled(b, tip, start=0.0, screens=ONE):
-    for i in range(40):
+    for i in range(90):  # the words are written by then
         out = b.frame(start + i / 60, tip, screens)
     return out
 

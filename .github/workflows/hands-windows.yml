@@ -8,6 +8,10 @@ on:
     paths:
       - "alice/tools/hands.py"
       - "alice/tools/pointed.py"
+      - "alice/tools/sketch.py"
+      - "alice/tools/penplan.py"
+      - "alice/tools/lettering.py"
+      - "alice/tools/svg.py"
       - "alice/tools/named.py"
       - "alice/tools/computer.py"
       - "alice/reflex/play.py"
@@ -22,6 +26,7 @@ on:
       - "scripts/hands_check.py"
       - "scripts/skydive_check.py"
       - "scripts/job_check.py"
+      - "scripts/sketch_check.py"
       - ".github/workflows/hands-windows.yml"
   workflow_dispatch:
 
@@ -48,6 +53,8 @@ jobs:
             script: skydive_check
           - what: 2048 until "dur" and a plane in Paint, with a live model that talks instead of acting
             script: job_check
+          - what: Whole pictures in Paint and on a page
+            script: sketch_check
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
