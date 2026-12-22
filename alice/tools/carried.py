@@ -19,6 +19,7 @@ from typing import Any
 CARRIER = "CLIPBRDWNDCLASS"  # the window that holds the mouse while Windows carries something
 LATE = 1.0  # s at most until a thing is picked up, once another one of the same call was
 SHOWN = 0.05  # s over the place where it goes, after it was picked up: that place has to say that it takes it
+NUDGE = (6, 12, 6, 0)  # px beside it: a thing picked up when the mouse was already there hears of the place only when the mouse moves
 LET_GO = 0.5  # s at most until it is put down, before the next one is taken
 
 
@@ -52,20 +53,24 @@ class Carry:
     picked: int = 0  # that were seen to be picked up
     left: list[int] = field(default_factory=list)  # steps that weren't
 
-    def hold(self, step: int, grip: float, rest: Any) -> bool:
+    def hold(self, step: int, grip: float, rest: Any, nudge: Any) -> bool:
         """Over the place where it goes, with the button still down: `grip` seconds, or until it was picked up.
         After three that weren't, the call has other things to drag too, and none of them waits longer."""
-        start = time.monotonic()
+        start, late = time.monotonic(), False
         end = start + (LATE if self.picked and len(self.left) < 3 else grip)
         while not (carried := carrying()) and time.monotonic() < end:
             if carried is None:
                 rest(start + grip)
                 return False
+            late = True
             rest(time.monotonic() + 0.01)
         if not carried:
             self.left.append(step)
             return False
         self.picked += 1
+        for px in NUDGE if late else ():
+            nudge(px)
+            rest(time.monotonic() + 0.015)
         rest(time.monotonic() + SHOWN)
         return True
 
