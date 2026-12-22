@@ -682,7 +682,7 @@ class OneModelSession(ScreenSession):
         self.gone.clear()
         self._ran: set[str] = set()
         self._waiting = 0  # calls that came and have not been run
-        self._rest = 0  # ...of them, those that came with a step whose effect was unclear: it has to look first
+        self._put_off = 0  # ...of them, those that came with a step whose effect was unclear: it has to look first
         self._shoot = False
         self._saying = ""  # her answer so far
         self._wiped = False  # what the user said is done already
@@ -1057,10 +1057,10 @@ class OneModelSession(ScreenSession):
         why = self._not_meant(str(fc.get("name")), fc.get("args") or {}, self._request) if self.moment.kept else ""
         if self._wiped:
             why, self._wiped = WIPED, False
-        if self._rest > 0:
+        if self._put_off > 0:
             from alice.agent import Agent
 
-            self._rest -= 1
+            self._put_off -= 1
             why = why or ("" if self._is_read(fc) else Agent.LOOK_FIRST)
         if why:
             ws.send(json.dumps({"toolResponse": {"functionResponses": [
@@ -1092,7 +1092,7 @@ class OneModelSession(ScreenSession):
         from alice.tools.hands import unclear
 
         if fn["name"] in ("reflex", "hands", "ui_act") and res is not None and unclear(res.text or "") and not self.lasting:
-            self._rest = self._waiting  # planned for a screen that isn't there, or a second way to do the same (alice/agent.py)
+            self._put_off = self._waiting  # planned for a screen that isn't there, or a second way to do the same (alice/agent.py)
         self._shoot = True  # the model reads the result with the screen it left in front of it
         return res
 
