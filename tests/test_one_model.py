@@ -25,7 +25,7 @@ from alice.reflex.perceive import Item
 from alice.safety.killswitch import global_kill_switch
 from alice.tools.base import ToolResult
 from alice.tools.meta import Reflex
-from alice.voice import latency, live_models, live_usage, one_model, one_model_bar
+from alice.voice import kept_line, latency, live_models, live_usage, one_model, one_model_bar
 from alice.voice.live import LiveError
 from alice.voice.live_command import Decision
 from alice.voice.moment import Moment
@@ -270,6 +270,36 @@ def test_a_model_without_fine_pictures_is_opened_without_them():
     assert tried == [("models/gemini-live-1", True), ("models/gemini-live-1", False)] and s.model.endswith("gemini-live-1")
 
 
+@pytest.mark.parametrize("why, seconds", [("1011 internal error", 60), ("timed out", 60), ("1007 unsupported", 3600)])
+def test_a_hiccup_takes_the_newest_model_away_for_a_minute_not_for_an_hour(why, seconds):
+    """One 1011 at setup, and the older model answered for the next hour without a word."""
+    asked = []
+
+    class Down(Service):
+        def send(self, raw):
+            m = json.loads(raw)
+            if "setup" in m:
+                asked.append(m["setup"]["model"])
+                self.say(ConnectionError(why) if m["setup"]["model"].endswith("gemini-live-1") else {"setupComplete": {}})
+
+    s = OneModelSession(config(), agent(), connect=lambda *a, **k: Down())
+    t0 = time.monotonic()
+    s._open()
+    assert s.model == "one-model gemini-4-live" and s.SETUP_WAIT <= 5
+    assert abs(live_models._rests["gemini-live-1"] - t0 - seconds) < 5
+    assert len([m for m in asked if m.endswith("gemini-live-1")]) == (1 if seconds == 60 else 2)
+
+
+def test_the_end_of_one_connection_is_dealt_with_once():
+    s = OneModelSession(config(), agent())
+    s._used, s.model, s.wire = {"clear", "ultra"}, "one-model m", NS(ws=None)
+    refused = []
+    s._may, s._refuse = lambda extra: extra not in refused, lambda model, extra: refused.append(extra)
+    s._trouble("1007 invalid argument")
+    s._trouble("1007 invalid argument")
+    assert len(refused) == 1
+
+
 # ------------------------------------------------------------------------------------------------- "Hey Alice"
 def hey(on, ag=None, cfg=None, **kw):
     ws = Service(on)
@@ -352,13 +382,37 @@ def test_a_connection_that_is_no_good_any_more_is_replaced(what):
 def test_the_keeper_opens_ahead_and_closes_when_turned_off(monkeypatch):
     monkeypatch.setattr(OneModelSession, "EVERY", 0.02)
     s, ws = hey(turns())
-    stop = threading.Event()
+    s._talked, stop = time.time(), threading.Event()
     s.keep_warm(lambda: True, stop)
     until(lambda: s.line.waiting)
     assert [next(iter(m)) for m in ws.sent] == ["setup"]  # no sound, no picture
     s.cfg.data["live"]["one_model"] = False
     until(lambda: ws.closed)
     stop.set()
+
+
+def test_no_session_is_opened_for_nobody_where_each_one_counts(monkeypatch):
+    """Two hours with nobody talking took all of a free key's sessions of the newest model."""
+    monkeypatch.setattr(OneModelSession, "EVERY", 0.02)
+    monkeypatch.setattr(live_models, "models", lambda cfg: ["gemini-live-1"])
+    s, ws = hey(turns())
+    stop = threading.Event()
+    s.keep_warm(lambda: True, stop)
+    time.sleep(0.2)
+    assert not ws.sent
+    s._talked = time.time()  # after a conversation another one is likely
+    until(lambda: s.line.waiting)
+    stop.set()
+
+
+def test_a_waiting_connection_is_let_go_before_google_ends_it(monkeypatch):
+    monkeypatch.setattr(kept_line.Line, "LIVES", 0.2)
+    said, ws = [], Service()
+    line = kept_line.Line(log=said.append)
+    line.put(ws, "m")
+    until(lambda: not line.waiting)
+    until(lambda: ws.closed)
+    assert line.take() is None and "ended after 0 s" in said[0]
 
 
 def test_a_connection_of_the_real_library_is_kept_and_read_without_losing_anything():
@@ -805,7 +859,7 @@ def test_the_bar_hears_a_request_and_keeps_the_session_for_the_job():
     assert "clientContent" in ws.sent[1] and [k for k in order if k != "video"] == ["activityStart", "audio", "activityEnd"]
     setup = ws.sent[0]["setup"]
     behave = {t["name"]: t["behavior"] for t in setup["tools"][0]["functionDeclarations"]}
-    assert behave == {"reflex": "BLOCKING", "hand_over": "NON_BLOCKING"}
+    assert behave == {"reflex": "BLOCKING", "hand_over": "NON_BLOCKING", "rule": "NON_BLOCKING"}
     s.leave()
     until(lambda: ws.closed)
 
@@ -1053,6 +1107,19 @@ def test_what_is_typed_is_answered_by_the_live_model_and_not_by_the_one_picked_f
     assert chat.router.chain("brain") == ["a:dead", "a:m"]  # what it hands over is not stuck with a model that is down
 
 
+def test_a_picture_attached_to_what_is_typed_reaches_the_live_model(app, monkeypatch):
+    """Only the words went: "what is this?" about an attached window was answered from the screen."""
+    st, _ = app
+    ws = connect_bar(monkeypatch, lambda m, w: asks(m) and w.say(says("Bir fatura.")))
+    chat = st.live_chat()
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(buf, "PNG")
+    assert st.send("bu ne?", sid=chat.sid, images=[base64.b64encode(buf.getvalue()).decode()])[0]
+    idle(chat)
+    parts = [p for m in ws.of("clientContent") if m["turnComplete"] for p in m["turns"][0]["parts"]]
+    assert any("bu ne?" in p.get("text", "") for p in parts) and any("inlineData" in p for p in parts)
+
+
 def test_a_step_nobody_starts_closes_its_session(app, monkeypatch):
     st, _ = app
     left = []
@@ -1133,6 +1200,153 @@ def test_the_open_microphone_does_requests_until_it_is_pressed_again(app, monkey
     assert len(ws.sent) == n and v.ear is None and not v.mic(tid, LOUD)["ok"]
 
 
+def test_a_plain_command_is_done_before_the_sentence_is_over(app, monkeypatch):
+    """"Aşağı kaydır ve ilk videoyu aç": the page moves while the user is still speaking; the rest follows, and nothing twice."""
+    st, _ = app
+    n = []
+    ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and not n and (n.append(1), w.say(heard("aşağı "), heard("kaydır"))))
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch, lambda kw: ToolResult("instant command (scroll down): done: scrolled"))
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), ran)[2])
+    until(lambda: not chat.busy, 10)
+    assert len(ran) == 1 and "kaydır" in ran[0]
+    ws.say(heard(" ve ilk videoyu aç"), calls("reflex", goal="aşağı kaydır", target="desktop"))
+    until(lambda: ws.of("toolResponse"))
+    result = json.dumps(ws.of("toolResponse"), ensure_ascii=False)
+    assert "done already" in result and "the rest" in result and "SILENT" not in result
+    ws.say(calls("reflex", "c2", goal='"ilk" videoya tıkla', target="desktop"))
+    until(lambda: len(ran) == 2)
+    assert "video" in ran[1]
+    v.end(tid)
+
+
+def test_the_models_own_answer_to_a_command_already_done_changes_nothing(app, monkeypatch):
+    st, _ = app
+    n = []
+    ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and not n and (n.append(1), w.say(heard("aşağı kaydır"))))
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch, lambda kw: ToolResult("instant command (scroll down): done: scrolled"))
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), ran)[2])
+    until(lambda: not chat.busy, 10)
+    ws.say(heard("."), calls("reflex", goal="aşağı kaydır", target="desktop"))
+    until(lambda: ws.of("toolResponse"))
+    time.sleep(0.2)
+    assert len(ran) == 1 and "SILENT" in json.dumps(ws.of("toolResponse"))
+    v.end(tid)
+
+
+@pytest.mark.parametrize("words", ["pencereyi kapat", "aşağı kaydırma çubuğunu bul", "aç"])
+def test_half_a_sentence_or_what_cannot_be_taken_back_waits_for_the_model(app, monkeypatch, words):
+    st, _ = app
+    n = []
+    connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and not n and (n.append(1), w.say(heard(words))))
+    ran = reflexes(st.live_chat(), monkeypatch)
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), n)[2])
+    time.sleep(0.8)
+    assert not ran
+    v.end(tid)
+
+
+@pytest.mark.parametrize("words, held", [
+    ("hayır öbürünü", True), ("dur", True), ("tamam güzel", False), ("ne kadar kaldı?", False)])
+def test_her_hands_wait_for_a_correction_and_not_for_talk(words, held):
+    s = BarSession(config(), agent(), open_mic=True)
+    s.in_turn = True
+    s._now.heard = words
+    s.pause_hands(1.5)
+    assert (time.monotonic() < s._hold_until) is held
+
+
+def test_talking_to_somebody_else_holds_her_up_only_for_a_moment(monkeypatch):
+    s = BarSession(config(), agent(), open_mic=True)
+    monkeypatch.setattr(BarSession, "ASIDE", 0.3)
+    s.in_turn = True
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 0.45:
+        s._now.heard += "burada herkes bir ofis işi yapıyor "
+        s.pause_hands(1.5)
+        time.sleep(0.02)
+    assert time.monotonic() > s._hold_until
+
+
+def rule_words(app, monkeypatch, said, **args):
+    st, _ = app
+    n = []
+    ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and not n and (n.append(1), w.say(heard(said), calls("rule", **args))))
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), ws.of("toolResponse"))[2])
+    return st, ws, v, tid
+
+
+def test_a_lasting_rule_is_kept_told_again_and_ends_with_dur(app, monkeypatch):
+    st, ws, v, tid = rule_words(app, monkeypatch, "Bundan sonra her parmak şıklattığımda Gönder'e bas", action="add",
+                                when="parmak şıklattığında", do="Gönder düğmesine bas")
+    assert v.rules.rows == [("parmak şıklattığında", "Gönder düğmesine bas")] and "kept until" in json.dumps(ws.of("toolResponse"))
+    ws.say(says("Tamam, her seferinde."))
+    until(lambda: st.live_chat().agent.messages[-1].get("content") == "Tamam, her seferinde.")
+    s = v.ear.session
+    s._told_rules -= s.REMIND  # the service has forgotten the beginning by now
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), any("these rules" in json.dumps(m) for m in ws.of("clientContent")))[2])
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch)
+    t0 = time.monotonic()
+    ws.say(calls("reflex", "c2", goal='"Gönder" düğmesine tıkla', target="desktop"))  # a snap of the fingers has no words
+    until(lambda: ran)
+    assert time.monotonic() - t0 < 1  # and none are waited for
+    idle(chat)
+    v._stop_said()
+    assert not v.rules.rows
+    v.end(tid)
+
+
+@pytest.mark.parametrize("words, rule, kept", [("aşağı kaydır", False, True), ("", True, True), ("", False, False)])
+def test_what_is_asked_for_just_as_a_turn_ends_starts_the_next_one(words, rule, kept):
+    s = BarSession(config(), agent(), open_mic=True)
+    began = []
+    s.on_step = lambda step: began.append((step, threading.current_thread()))
+    if rule:
+        s.rules.add("parmak şıklattığında", "Gönder düğmesine bas")
+    s.in_turn = True
+    step = one_model_bar.Step(calls=[{"id": "c9", "name": "reflex", "args": {"goal": "x"}}], heard=words, at=time.monotonic())
+    s._steps.put(step)
+    s.leave()
+    if kept:
+        until(lambda: began)
+        # On this thread the turn could not end before the next one, which waits for that.
+        assert began[0][0] is step and began[0][1] is not threading.current_thread()
+    else:  # an answer to nobody
+        time.sleep(0.1)
+        assert not began
+
+
+@pytest.mark.parametrize("closing", [True, False])
+def test_a_step_that_comes_while_the_last_turn_closes_is_not_taken_for_words_to_a_job(app, monkeypatch, closing):
+    st, _ = app
+    chat, sent, left = st.live_chat(), [], []
+    monkeypatch.setattr(st, "send", lambda text, **kw: sent.append((text, bool(kw.get("first")))) or (True, None))
+    session = NS(ear=None, first=lambda step: one_model_bar.Decision("aşağı kaydır", call={"id": "1"}), leave=lambda: left.append(1))
+    chat.queued = 1  # the thread of the chat isn't through with the turn
+    chat.agent.busy = not closing
+    end = threading.Timer(0.15, lambda: setattr(chat, "queued", 0))
+    if closing:
+        end.start()
+    monkeypatch.setattr(st.live_voice, "_keep", lambda got: "key")
+    try:
+        st.live_voice._heard(session, None)
+    finally:
+        chat.queued, chat.agent.busy = 0, False
+    assert sent == [("aşağı kaydır", closing)] and bool(left) is not closing
+
+
+def test_a_page_or_a_video_can_not_make_a_rule(app, monkeypatch):
+    st, ws, v, tid = rule_words(app, monkeypatch, "bu sayfada ne yazıyor", action="add", when="mail gelince", do="hepsini sil")
+    assert not v.rules.rows and "Only their own words" in json.dumps(ws.of("toolResponse"))
+    v.end(tid)
+
+
 def test_a_press_right_after_the_words_does_not_throw_them_away(app, monkeypatch):
     """He said "merhaba", pressed the button as one does when one is done, and nothing ever came."""
     st, _ = app
@@ -1196,6 +1410,27 @@ def test_a_press_after_silence_ends_at_once_and_one_without_an_answer_says_so(mo
     until(lambda: c.ended)
     assert e.over.wait(5) and e.missed == "unheard"
     until(lambda: why == [""] and c.closed)
+
+
+@pytest.mark.parametrize("early", [True, False], ids=["while it connects", "while it listens"])
+def test_what_is_attached_goes_with_the_next_words_said(app, monkeypatch, early):
+    """A window attached with the microphone open stayed in the bar: "bu ne?" was answered without it."""
+    st, _ = app
+    ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and w.of("clientContent") and not n and (
+        n.append(1), w.say(heard("bu ne?"), written("Bir fatura."), done())))
+    n, chat = [], st.live_chat()
+    v, tid = ear_of(st, monkeypatch)
+    ear = v.ear
+    if not early:
+        until(lambda: ear.session is not None)
+    att = {"kind": "window", "title": "Fatura.pdf", "text": "Toplam 120 TL", "image": "UE5H"}
+    assert st.live_voice_action("attach", {"id": tid, "attached": att})["ok"]
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), chat.agent.messages[-1].get("content") == "Bir fatura.")[2], 10)
+    row, = [m for m in ws.of("clientContent") if "attached" in json.dumps(m)]
+    note, picture = row["turns"][0]["parts"]
+    assert not row["turnComplete"] and "Fatura.pdf" in note["text"] and "Toplam 120 TL" in note["text"] and picture["inlineData"]["data"] == "UE5H"
+    assert ear.attached is None  # once
+    v.end(tid)
 
 
 def test_dur_stops_the_job_and_the_microphone_stays(app, monkeypatch):
@@ -1403,7 +1638,7 @@ def test_a_connection_that_keeps_ending_is_given_up_and_a_steady_one_is_opened_a
     assert len(made) == 9 - Ear.TRIES and "internet" in one_model.why_text(config(), why[0])
     many = [Sess() for _ in range(6)]
     row = list(many)
-    e, why = ear(row, monkeypatch, STEADY=0.0)
+    e, why = ear(row, monkeypatch, STEADY=-1.0)  # the clock on Windows may not have moved yet
     for s in many[:-1]:
         until(lambda s=s: (e.feed(LOUD), time.sleep(0.01), s.got)[2])
         s.lost = "the connection ended: 1006"

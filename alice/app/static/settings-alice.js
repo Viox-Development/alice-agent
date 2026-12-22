@@ -818,7 +818,9 @@ SX_DRAW.computer = async () => {
     sec.append(
       sxLine(_("The screen, when ALICE looks at it"), pv.vision
         ? _("To {vision}, which describes it for the chat model", { vision: pv.vision }) : _("To the chat model: {models}", { models })),
-      sxLine(_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")),
+      sxLine(_("What the computer plays, only when you ask about it"), _("To speech-to-text: {speech}", { speech: (pv.speech || [])
+        .filter((s) => s !== "ElevenLabs").map((s) => (s === "local" ? _("Whisper on this computer") : s)).join(", ") || _("no speech-to-text is set up") })),
+      sxLine(_("Live's conversation, as text"), _("Until you start a new conversation. No pictures or sound.")),
       sxLine(_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")),
       sxLine(_("Long tool results"), _("7 days")),
       sxLine(_("Voice timing"), _("Lengths only, never your words")));

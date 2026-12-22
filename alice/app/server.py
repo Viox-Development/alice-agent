@@ -437,6 +437,7 @@ class AppUI:
                              **({"step": True} if step else {})}
         self.publish(self.pending[pid])
         end = time.monotonic() + seconds
+        self.pending[pid] = {**self.pending[pid], "until": end}  # for a screen that opens in the middle of it
         result = "timeout"
         while not ev.wait(0.25):
             if self.agent is not None and self.agent.cancel.is_set():
@@ -3215,6 +3216,8 @@ class AppState:
                 return voice.mic(tid, base64.b64decode(str(d.get("pcm", "")), validate=True))
             except ValueError:
                 return {"ok": False, "live": False}
+        if action == "attach":
+            return voice.attach(tid, d.get("attached"))
         if action == "end":
             return voice.end(tid)
         if action == "cancel":
@@ -3907,6 +3910,11 @@ class AppState:
                 clock.note("first", "voice" if first else "rules")
             elif chat.agent.pilot is None:
                 self._read_beside(chat, text)
+        elif chat.live and not background and len(prompt) <= self.live_voice.READS:
+            # something attached, or a command of the user's own: the live model answers this as well
+            self.live_voice.begin(chat, "", "")
+            if chat.agent.pilot is not None:
+                clock.via = "one-model"
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
@@ -5753,6 +5761,10 @@ def make_handler(state: AppState):
                     from alice.app import live
 
                     return self._json({"ok": True, **live.set_confirm_each(state, bool(d.get("on")))})
+                if p == "/api/live/engine":  # ALICE Live: the one live model, on or off (#1590)
+                    from alice.app import live
+
+                    return self._json(live.set_engine(state, bool(d.get("on"))))
                 if p == "/api/live/open":  # the sidebar's Live button: the bar's window on this computer
                     from alice.app import live
 

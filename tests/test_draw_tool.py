@@ -16,6 +16,7 @@ from alice.modes.policy import ModePolicy
 from alice.tools import drawtool
 from alice.tools.base import ToolError
 
+REAL_PICTURE = drawtool.Picture
 AREA = {"left": 0, "top": 0, "width": 2000, "height": 1000}
 
 
@@ -38,6 +39,7 @@ def screen(monkeypatch):
     monkeypatch.setattr(client, "send", lambda m: sent.append(m) or True)
     monkeypatch.setattr(client, "drawing", True)
     real = drawtool.Picture
+    monkeypatch.setattr(real, "_grab", lambda self, area: None)  # an empty screen; the tests about what is there put theirs
     monkeypatch.setattr(drawtool, "Picture", lambda: real(AREA))
     return SimpleNamespace(sent=sent, her=her, ctx=SimpleNamespace(config=SimpleNamespace(data={"hud": {}}), state={}))
 
@@ -49,7 +51,7 @@ def draw(screen, *marks, **kw):
 def test_a_circle_goes_round_the_control_that_was_meant(screen):
     res = draw(screen, {"shape": "circle", "box": [98, 98, 142, 152], "text": "Buraya bas"})
     m, = screen.sent
-    assert m["kind"] == "circle" and m["text"] == "Buraya bas" and m["tint"] == "aqua" and m["label_near"] is True
+    assert m["kind"] == "circle" and m["text"] == "Buraya bas" and m["tint"] == "blue" and m["label_near"] is True
     assert m["x"] < 200 and m["x"] + m["w"] > 300 and m["y"] < 100 and m["y"] + m["h"] > 140
     assert 'circle on "Kaydet"' in res.text and not res.is_error
 
@@ -78,6 +80,36 @@ def test_an_arrow_ends_at_the_edge_of_its_target(screen):
     draw(screen, {"shape": "arrow", "box": [100, 100, 140, 150], "points": [[500, 125]]})
     m, = screen.sent
     assert (m["x1"], m["y1"]) == (250, 500) and m["x2"] == 250 and 140 <= m["y2"] <= 150
+
+
+def ground(monkeypatch, back, *things):
+    """A screen of one colour with some busy places on it."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (AREA["width"], AREA["height"]), back)
+    d = ImageDraw.Draw(img)
+    for l, t, r, b in things:
+        for x in range(l, r, 6):
+            d.line([(x, t), (x, b)], fill=(0, 0, 0), width=2)
+    monkeypatch.setattr(REAL_PICTURE, "_grab", lambda self, a: (
+        img.crop((max(0, int(a[0])), max(0, int(a[1])), int(a[2]), int(a[3]))), max(0, int(a[0])), max(0, int(a[1]))))
+
+
+def test_an_arrow_comes_over_the_empty_side_and_ends_at_the_middle_of_the_thing(screen, monkeypatch):
+    for busy, side in (((310, 0, 520, 400), "left"), ((0, 0, 190, 400), "right")):
+        ground(monkeypatch, (255, 255, 255), busy, (200, 40, 300, 90), (200, 150, 300, 300))
+        screen.sent.clear()
+        draw(screen, {"shape": "arrow", "box": [100, 100, 140, 150]})
+        m, = screen.sent
+        assert m["y2"] == 120 and (m["x1"] < m["x2"] < 200 if side == "left" else 300 < m["x2"] < m["x1"])
+
+
+def test_where_her_colour_would_not_be_seen_the_mark_is_white(screen, monkeypatch):
+    for back, ink in (((60, 130, 240), "white"), ((255, 255, 255), None), ((20, 20, 24), None)):
+        ground(monkeypatch, back)
+        screen.sent.clear()
+        draw(screen, {"shape": "circle", "box": [98, 98, 142, 152]}, {"shape": "box", "box": [500, 500, 600, 700], "color": "blue"})
+        assert screen.sent[0].get("ink") == ink and "ink" not in screen.sent[1], "a colour the user asked for stays"
 
 
 def test_what_is_wrong_is_said_and_the_rest_is_drawn(screen):

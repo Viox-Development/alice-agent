@@ -371,6 +371,14 @@ def _send(ctx: ToolContext, pg: Any, step: Step) -> None:
         _key(ctx, step.keys[0], step.seconds)
 
 
+def _played(keys: list[str]) -> None:
+    """Arrow keys both ways make this window a game: a direction the user says next is a key of it (reflex/play.py)."""
+    from alice.reflex import instant, play
+
+    if any(k in play.ARROWS for k in keys) and (window := instant.front_window()) is not None:
+        play.played(window.title or "", keys)
+
+
 def type_out(text: str) -> None:
     """Characters as they are, on any keyboard layout and without the clipboard; a new line is Enter."""
     from alice.tools.computer import press_keys, send_unicode, type_text
@@ -673,6 +681,8 @@ class Hands(Tool):
                         _send(ctx, _pyautogui(), stroke)
                 if ctx.cancelled():  # it was cut short (a held key), so it is not said to be done
                     raise _Stopped
+        if step.do == "key":
+            _played(step.keys)
         return note
 
     @staticmethod

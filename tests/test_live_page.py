@@ -1,0 +1,151 @@
+"""ALICE Live's bar as a page: all of live.js runs, against a server that is told what to answer (tests/live_page.js)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).parent
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+
+def page(tmp_path, script: str):
+    f = tmp_path / "bar.js"
+    head = (HERE / "live_page.js").read_text(encoding="utf-8").replace("__dirname", json.dumps(str(HERE)))
+    f.write_text(head + "\n(async () => {\nawait wait(50);\n" + script + "\n})();", encoding="utf-8")
+    res = subprocess.run(["node", str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+JOB = """send({ type: "user" }); send({ type: "busy", value: true }); state.busy = true;
+  send({ type: "tool_start", id: "t1", name: "reflex", summary: "Opening Mail" });
+  const finish = (text) => { send({ type: "stream_start" }); send({ type: "delta", text }); send({ type: "stream_end", text }); state.busy = false; send({ type: "busy", value: false }); };
+"""
+
+
+def test_the_step_is_the_line_and_the_answer_leaves_by_itself(tmp_path):
+    got = page(tmp_path, JOB + """
+      const working = [line(), card(), $.stop.hidden, $.close.hidden];
+      finish("Mail is open.");
+      const done = [line(), card()];
+      await wait(3000); const still = card();
+      await wait(9000);
+      out({ working, done, still, later: [line(), card()] });""")
+    assert got == {"working": ["Opening Mail", None, False, True], "done": ["Done", "Mail is open."], "still": "Mail is open.", "later": ["", None]}
+
+
+def test_a_short_answer_that_stands_beside_the_pointer_too_leaves_the_bar_sooner(tmp_path):
+    got = page(tmp_path, "state.beside = 160; await wait(3100);" + JOB + """
+      finish("Mail is open."); await wait(5200); const short = card();
+      send({ type: "user" }); finish("A long one. ".repeat(20)); await wait(5200); const long = card();
+      send({ type: "user" }); send({ type: "info", level: "err", text: "it broke" }); await wait(5200);
+      out([short, long !== null, card()]);""")
+    assert got == [None, True, "it broke"]
+
+
+def test_the_answer_waits_while_it_is_pointed_at(tmp_path):
+    assert page(tmp_path, JOB + """finish("Mail is open."); $.card.matches = () => true; await wait(60000);
+      const kept = card(); $.card.matches = () => false; await wait(4000); out([kept, card()]);""") == ["Mail is open.", None]
+
+
+def test_nothing_of_an_old_error_is_left_in_a_new_job(tmp_path):
+    got = page(tmp_path, JOB + """
+      send({ type: "info", level: "err", text: "model x failed, trying the next" });
+      const error = card();
+      send({ type: "stream_start" }); send({ type: "delta", text: "First words" }); send({ type: "stream_end", text: "First words" });
+      send({ type: "stream_start" }); send({ type: "delta", text: "The answer" });
+      const answer = card();
+      send({ type: "info", level: "err", text: "it broke" }); state.busy = false; send({ type: "busy", value: false });
+      const failed = [line(), card()];
+      send({ type: "user" });
+      out({ error, answer, failed, next: [line(), card()] });""")
+    assert got == {"error": "model x failed, trying the next", "answer": "The answer", "failed": ["Stopped", "it broke"], "next": ["Thinking…", None]}
+
+
+def test_an_error_shows_even_after_the_card_was_put_away(tmp_path):
+    assert page(tmp_path, JOB + """send({ type: "delta", text: "a" }); $.cardHide.click(); const away = card();
+      state.busy = false; send({ type: "busy", value: false }); $.mic.click(); await wait(50); out([away, card()]);""") == [
+        None, "ALICE may not use the microphone. Windows: Settings > Privacy & security > Microphone"]
+
+
+@pytest.mark.parametrize("summary, said", [
+    ('{"goal": "open the settings", "target": "desktop"}', "Open the settings"), ('reflex {"request": "scroll down"}', "Scroll down"),
+    ('look {"x": 3}', "Look"), ("Clicked [Send]", "Clicked [Send]"), ("", "Ui act")])
+def test_a_step_is_words_never_the_tools_arguments(tmp_path, summary, said):
+    assert page(tmp_path, f"""send({{ type: "busy", value: true }});
+      send({{ type: "tool_start", id: "t", name: "ui_act", summary: {json.dumps(summary)} }}); out(line());""") == said
+
+
+def test_a_question_asked_before_the_bar_opened_is_shown_and_can_be_answered(tmp_path):
+    got = page(tmp_path, """
+      state.busy = true; state.pending = [{ type: "permission", id: "p1", name: "safety_gate", pill: true, summary: "Delete 3 files", seconds: 6.2 }];
+      await wait(3100);
+      const asked1 = [$.ask.hidden, $.askText.textContent, $.askLeft.textContent, line()];
+      $.askYes.click(); await settle();
+      send({ type: "permission_done", id: "p1", answer: "y" });
+      await wait(1100);  // a state read just before still has it
+      out({ asked1, sent: posts.filter((p) => p[0] === "/api/permission"), after: $.ask.hidden });""")
+    assert got == {"asked1": [False, "Delete 3 files", "7", "Waiting for you"], "sent": [["/api/permission", {"id": "p1", "answer": "y"}]], "after": True}
+
+
+def test_a_question_comes_before_what_was_open_in_the_card(tmp_path):
+    assert page(tmp_path, JOB + """L.privacy = { models: [], speech: [], permissions: [] }; L.privacyOpen = true; win.LIVE.draw();
+      send({ type: "permission", id: "p", name: "safety_gate", pill: true, summary: "Send the mail", seconds: 10 });
+      out([$.privacy.hidden, $.ask.hidden, $.cardTitle.textContent]);""") == [True, False, "ALICE needs you"]
+
+
+def test_when_alice_is_gone_the_bar_says_so_and_can_be_closed(tmp_path):
+    got = page(tmp_path, JOB + """
+      down = true; await wait(1500); const early = line();
+      await wait(3000);
+      const gone = [line(), $.stop.hidden, $.close.hidden];
+      down = false; state.busy = false; await wait(3100);
+      out({ early, gone, back: line() });""")
+    assert got == {"early": "Opening Mail", "gone": ["ALICE isn't running. Close this bar and open it again", True, False], "back": ""}
+
+
+def test_words_that_could_not_be_sent_wait_in_the_field(tmp_path):
+    assert page(tmp_path, """reply = () => ({ ok: false, error: "no model" }); ctx.words = "open my mail";
+      vm.runInContext('send(words, "", { via: "voice" })', ctx); await settle();
+      out([$.q.value, card()]);""") == ["open my mail", "no model"]
+
+
+def test_a_switch_that_did_not_turn_says_so(tmp_path):
+    got = page(tmp_path, """reply = () => ({ ok: false, error: "read only" });
+      $.mode.click();
+      const sw = $.menu.children.flatMap((c) => c.children).filter((c) => c.attrs.role === "switch");
+      const names = sw.map((s) => [s.attrs["aria-label"], s.attrs["aria-checked"]]);
+      sw[0].click(); await settle(); sw[1].click(); await settle();
+      out({ names, sent: posts, card: card() });""")
+    assert got == {"names": [["Gemini Live", "true"], ["Ask before each step", "false"]],
+                   "sent": [["/api/live/engine", {"on": False}], ["/api/live/confirm", {"on": True}]], "card": "That couldn't be changed: read only"}
+
+
+def test_a_key_let_go_in_another_window_ends_the_recording(tmp_path):
+    got = page(tmp_path, """
+      vm.runInContext("startRec = () => { calls.push('start'); }; ", Object.assign(ctx, { calls: [] }));
+      const on = { ctrlKey: true, code: "Space", key: " " };
+      key("keydown", on); win.fire("blur"); key("keydown", on);
+      out(ctx.calls);""")
+    assert got == ["start", "start"]  # the second hold counts again
+
+
+def test_the_shortcut_brings_the_keyboard_to_an_open_bar(tmp_path):
+    assert page(tmp_path, """asked.length = 0; send({ type: "live", focus: true }); out([asked.some((a) => a[0] === "focus"), doc.activeElement === $.q]);""") == [True, True]
+
+
+def test_the_bar_is_left_out_of_pictures_only_while_alice_works(tmp_path):
+    assert page(tmp_path, "asked.length = 0;" + JOB + """finish("Mail is open."); out(asked.filter((a) => a[0] === "unseen"));""") == [
+        ["unseen", True], ["unseen", False]]
+
+
+def test_one_place_says_what_alice_has_to_say(tmp_path):
+    """For whatever else shows it: a pointer of her own on the screen."""
+    got = page(tmp_path, JOB + """const during = win.LIVE.said(); finish("Mail is open."); out([during, win.LIVE.said()]);""")
+    assert got == [{"phase": "acting", "line": "Opening Mail", "answer": "", "failed": False},
+                   {"phase": "done", "line": "Done", "answer": "Mail is open.", "failed": False}]

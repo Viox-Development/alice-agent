@@ -25,6 +25,8 @@ own process, so it never shares a GUI loop with the main window); on Windows its
 
 from __future__ import annotations
 
+import math
+import os
 import subprocess
 import sys
 import threading
@@ -56,6 +58,27 @@ def _one(cfg: Any) -> bool:
     from alice.voice import one_model
 
     return one_model.enabled(cfg)
+
+
+def _one_key(cfg: Any) -> bool:
+    from alice.voice import one_model
+
+    return one_model.has_key(cfg)
+
+
+def set_engine(state: Any, on: bool) -> dict[str, Any]:
+    """The bar's own switch for the one live model (#1590), the same one as in Settings. "Hey Alice" and the bar as one
+    (`one_alice`) needs it, so turning it off turns that off too."""
+    from alice.voice import one_model
+
+    if on and not _one_key(state.cfg):
+        return {**live_state(state), "ok": False}
+    state.assistant_set("live", "one_model", on)
+    if not on and one_model.setting(state.cfg, "one_alice"):
+        state.assistant_set("live", "one_alice", False)
+    snap = live_state(state)
+    state.bus.publish({"type": "live", **snap})
+    return {**snap, "ok": True}
 
 
 def _live_chat(state: Any, make: bool = False) -> Any:
@@ -104,11 +127,14 @@ def live_state(state: Any) -> dict[str, Any]:
         "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
         "privacy_seen": _privacy_seen(cfg),  # the bar shows what it sends and keeps the first time (#1559)
         "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
+        "one_key": _one_key(cfg),  # ...and there is a key for it: it can be chosen in the bar's menu
         "one": _one(cfg),  # the one live model hears and answers (#1590): the page sends it the sound itself
         "stream": stream_on(cfg),  # start while the user is still talking (#1555)
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
+        "beside": _beside(cfg),  # characters of an answer that stand beside ALICE's own pointer too; 0 = it says nothing
+        "pending": _pending(chat),  # questions that wait: a bar opened after they were asked shows them too
     }
 
 
@@ -116,7 +142,7 @@ def live_state(state: Any) -> dict[str, Any]:
 # #1554: a key held in any app opens the bar (if it is closed) and makes it listen until the key is let go. The bar
 # says it is open by reading /api/live/state?bar=1 every few seconds; the phone's reads don't count.
 SEEN_FOR = 6.0  # s: a bar that read the state this recently is open
-_bar = {"seen": 0.0, "talk": False}
+_bar: dict[str, Any] = {"seen": 0.0, "talk": False, "window": None}  # window: the bar's own process, once it was started
 _bar_lock = threading.Lock()
 
 
@@ -127,7 +153,21 @@ def mark_seen() -> None:
 
 def bar_open() -> bool:
     with _bar_lock:
+        window = _bar["window"]
+        if window is not None:  # known for certain: open at once, so a second press opens no second bar; closed at once
+            if window.poll() is None:
+                return True
+            _bar.update(window=None, seen=0.0)
+            return False
         return bool(_bar["seen"]) and time.monotonic() - _bar["seen"] < SEEN_FOR
+
+
+def come_here(publish: Callable[[dict[str, Any]], None]) -> None:
+    if sys.platform == "win32":  # only the program the shortcut went to may hand the keyboard on
+        import ctypes
+
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)  # type: ignore[attr-defined]
+    publish({"type": "live", "focus": True})
 
 
 def talking() -> bool:
@@ -212,6 +252,24 @@ def keep_focus(cfg: Any) -> bool:
     data = getattr(cfg, "data", None) or {}
     value = (data.get("live", {}) or {}).get("keep_focus", False)
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _beside(cfg: Any) -> int:
+    from alice.hud.companion import SUM, Companion
+
+    try:
+        return SUM if Companion.on(cfg) else 0
+    except Exception:  # noqa: BLE001 - no pointer here: the bar is the only place
+        return 0
+
+
+def _pending(chat: Any) -> list[dict[str, Any]]:
+    now = time.monotonic()
+    rows = [dict(r) for r in list((getattr(getattr(chat, "ui", None), "pending", None) or {}).values())]
+    for r in rows:
+        if "until" in r:
+            r["seconds"] = max(1.0, round(r.pop("until") - now, 1))  # what is left of the countdown
+    return rows
 
 
 def _step(chat: Any) -> str:
@@ -540,10 +598,44 @@ def has_webview() -> bool:
 
 
 def launch(url: str) -> None:
-    """Open the bar: its own pywebview process where pywebview runs, otherwise an app window of Edge/Chrome."""
-    if has_webview():
-        subprocess.Popen(window_command(url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """Open the bar, if it isn't: its own pywebview process where pywebview runs, otherwise an app window of Edge/Chrome."""
+    if bar_open():
         return
+    if has_webview():
+        with _bar_log() as log:
+            window = subprocess.Popen(window_command(url), stdout=subprocess.DEVNULL, stderr=log)
+        with _bar_lock:
+            _bar["window"] = window
+        threading.Thread(target=_opened, args=(window, url), daemon=True, name="alice-live-bar-opened").start()
+        return
+    _browser_window(url)
+
+
+def _bar_log() -> Any:
+    """What the bar's own process says when it can't open."""
+    try:
+        path = alice_home() / "logs" / "live-bar.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return open(path, "wb")
+    except OSError:
+        return open(os.devnull, "wb")
+
+
+FIRST = 8.0  # s in which a bar that can't be shown ends
+
+
+def _opened(window: Any, url: str) -> None:
+    """The bar's process that ends at once with an error opened nothing (no WebView2, a broken pywebview): then a browser
+    window does, instead of a shortcut that seems dead."""
+    try:
+        code = window.wait(FIRST)
+    except subprocess.TimeoutExpired:
+        return
+    if code:
+        _browser_window(url)
+
+
+def _browser_window(url: str) -> None:
     from alice.app.quick import screen_size
     from alice.app.window import _browser_candidates
 
@@ -608,7 +700,8 @@ class WindowApi:
         self._window: Any = None
         self.screen = screen
         self.height = BAR_H
-        self.previous = 0  # Windows: the window in front when the bar opened
+        self.previous = 0  # Windows: the window the user was in last, the bar and ALICE's own drawings aside
+        self._rects: list[Any] = []  # the shapes the page drew last, in a window of self.height
         self._back: threading.Timer | None = None  # brings the bar back when it stepped aside
 
     def fit(self, height: Any, menu: Any = False) -> bool:
@@ -620,15 +713,19 @@ class WindowApi:
             h = max(BAR_H, min(MENU_H if menu else MAX_H, int(height)))
         except (TypeError, ValueError):
             return False
-        x, y = int(getattr(self._window, "x", 0) or 0), int(getattr(self._window, "y", 0) or 0)
+        y = int(getattr(self._window, "y", 0) or 0)
         bottom = y + self.height
         if y >= 0:  # (below 0: a screen above the main one)
             h = max(BAR_H, min(h, bottom))
         if h == self.height:
             return True
-        self._window.resize(WIDTH, h)
-        self._window.move(x, max(0, bottom - h))
-        self.height = h
+        from webview.window import FixPoint  # type: ignore[import-not-found]
+
+        # In one step, with the bottom edge where it is: resized and moved one after the other, the bar jumped each time.
+        self._window.resize(WIDTH, h, FixPoint.SOUTH | FixPoint.WEST)
+        by, self.height = h - self.height, h
+        if self._rects:  # what was drawn keeps its distance to the bottom; the page sends the new shapes a moment later
+            self.shape([[x, y + by, w, tall, r] for x, y, w, tall, r in self._rects])
         return True
 
     def shape(self, rects: Any) -> bool:
@@ -637,7 +734,11 @@ class WindowApi:
             return False
         try:
             hwnd = int(self._window.native.Handle.ToInt64())
-            _shape_windows(hwnd, region_rects(rects, WIDTH, self.height), ctypes_dpi_scale(hwnd))
+            scale = ctypes_dpi_scale(hwnd)
+            # By the size the window has, not the one that was asked for: they differed once, and the bar was cut in half.
+            cut = region_rects(rects, *(_window_size(hwnd, scale) or (WIDTH, self.height)))
+            _shape_windows(hwnd, cut, scale)
+            self._rects = [list(r) for r in cut]
         except Exception:  # noqa: BLE001 - an unshaped window is square, never broken
             return False
         return True
@@ -645,10 +746,8 @@ class WindowApi:
     def give_back(self) -> bool:
         """The keyboard goes back to the window the user was in before the bar (where ALICE works)."""
         try:
-            if sys.platform == "win32" and self.previous:
-                import ctypes
-
-                return bool(ctypes.windll.user32.SetForegroundWindow(self.previous))  # type: ignore[attr-defined]
+            if sys.platform == "win32":
+                return self._to_the_users_window()
             if sys.platform == "darwin":
                 from AppKit import NSApplication  # type: ignore[import-not-found]
 
@@ -657,6 +756,43 @@ class WindowApi:
         except Exception:  # noqa: BLE001 - the keyboard stays in the bar
             return False
         return False
+
+    def _to_the_users_window(self) -> bool:
+        """The one they are in now, not the one the bar was opened over: opened over Discord and used over a browser, every
+        request brought Discord to the front, and ALICE worked there."""
+        import ctypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        own, front = int(self._window.native.Handle.ToInt64()), int(user32.GetForegroundWindow() or 0)
+        if front and front != own:
+            return True  # they are in it already
+        target = _window_under(own) or self.previous
+        if not target:
+            return False
+        self.previous = target
+        return _bring(target)
+
+    def focus(self) -> bool:
+        """The shortcut was pressed with the bar open: the keyboard comes to it."""
+        if self._window is None or sys.platform != "win32":
+            return False
+        try:
+            return _bring(int(self._window.native.Handle.ToInt64()))
+        except Exception:  # noqa: BLE001 - a click does it
+            return False
+
+    def unseen(self, on: Any) -> bool:
+        """While ALICE works the bar is left out of pictures of the screen: she read the words in it as if they were in the
+        user's window, and clicked them. Only then, so that the user can take a picture of it at any other time."""
+        if self._window is None or sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+
+            hwnd = int(self._window.native.Handle.ToInt64())
+            return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11 if on else 0))  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - before Windows 10 2004 it can't be left out
+            return False
 
     def aside(self, on: Any) -> bool:
         """Out of the way while the user picks a part of the screen, and back after it (#1588)."""
@@ -693,6 +829,63 @@ def ctypes_dpi_scale(hwnd: int) -> float:
         return 1.0
 
 
+def _bring(hwnd: int) -> bool:
+    """Windows: this window to the front, with the keyboard. Windows refuses a plain request at times, as when a key is held
+    or a menu was open; asked for by the thread that has the keyboard now, it does it."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    if user32.SetForegroundWindow(wintypes.HWND(hwnd)) and int(user32.GetForegroundWindow() or 0) == hwnd:
+        return True
+    front = user32.GetWindowThreadProcessId(wintypes.HWND(int(user32.GetForegroundWindow() or 0)), None)
+    me = ctypes.windll.kernel32.GetCurrentThreadId()  # type: ignore[attr-defined]
+    joined = bool(front and front != me and user32.AttachThreadInput(me, front, True))
+    try:
+        user32.BringWindowToTop(wintypes.HWND(hwnd))
+        user32.SetForegroundWindow(wintypes.HWND(hwnd))
+        if int(user32.GetForegroundWindow() or 0) != hwnd:
+            user32.SwitchToThisWindow(wintypes.HWND(hwnd), True)  # as Alt+Tab does
+    finally:
+        if joined:
+            user32.AttachThreadInput(me, front, False)
+    return int(user32.GetForegroundWindow() or 0) == hwnd
+
+
+def _window_under(hwnd: int) -> int:
+    """Windows: the first window below this one that a user works in; 0 = none. By the order on the screen alone, without
+    the names and programs live_attach.front_window reads: this runs after every request."""
+    import ctypes
+    from ctypes import wintypes
+
+    from alice.app import live_attach
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    user32.GetWindow.restype = wintypes.HWND
+    under = int(user32.GetWindow(wintypes.HWND(hwnd), 2) or 0)  # GW_HWNDNEXT
+    while under:
+        title, r = ctypes.create_unicode_buffer(80), wintypes.RECT()
+        user32.GetWindowTextW(wintypes.HWND(under), title, 80)
+        user32.GetWindowRect(wintypes.HWND(under), ctypes.byref(r))
+        if (user32.IsWindowVisible(wintypes.HWND(under)) and not user32.IsIconic(wintypes.HWND(under))
+                and title.value.strip() not in ("", live_attach.BAR_TITLE, "Program Manager")
+                and min(r.right - r.left, r.bottom - r.top) >= live_attach.MIN_SIZE and live_attach._on_the_desktop(under)):
+            return under
+        under = int(user32.GetWindow(wintypes.HWND(under), 2) or 0)
+    return 0
+
+
+def _window_size(hwnd: int, scale: float) -> tuple[int, int] | None:
+    """Windows: the window's real size in CSS px."""
+    import ctypes
+    from ctypes import wintypes
+
+    r = wintypes.RECT()
+    if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)):  # type: ignore[attr-defined]
+        return None
+    return math.ceil((r.right - r.left) / scale), math.ceil((r.bottom - r.top) / scale)
+
+
 def window_main(url: str) -> int:
     """The bar's own process: one frameless pywebview window, on top, bottom centre."""
     if not url.startswith("http://127.0.0.1:"):
@@ -701,6 +894,10 @@ def window_main(url: str) -> int:
 
     from alice.app.quick import screen_size
     from alice.app.window import allow_microphone
+
+    settings = getattr(webview, "settings", {})
+    if "DRAG_REGION_DIRECT_TARGET_ONLY" in settings:  # selecting words in the field moved the bar
+        settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
 
     sw, sh = screen_size()
     api = WindowApi((sw, sh))
@@ -713,6 +910,8 @@ def window_main(url: str) -> int:
             api.previous = 0
     x, y = window_position(sw, sh)
     win = webview.create_window("ALICE Live", url + "&win=1", js_api=api, width=WIDTH, height=BAR_H, x=x, y=y, resizable=False,
+                                # pywebview's own least height is 100: the bar's window stayed 28 px taller than it thought
+                                min_size=(WIDTH, BAR_H),
                                 frameless=True, easy_drag=False, on_top=True, transparent=sys.platform == "darwin",
                                 # Windows draws the shadow's frame around the whole square, also where the shape is cut away
                                 shadow=sys.platform != "win32",

@@ -67,6 +67,15 @@ def changes(text: str) -> bool:
     return not (_QUESTION.search(words) or text.rstrip().endswith("?"))
 
 
+_CORRECTS = re.compile(r"\b(hay[ıi]r|yok|dur|bekle|de[gğ]il|yanl[ıi][sş]\w*|[oö]b[uü]r\w*|di[gğ]er\w*|geri al|b[ıi]rak|no|not|don'?t|wait|stop|wrong|other|"
+                       r"instead|undo)\b", re.I)
+
+
+def corrects(text: str) -> bool:
+    """Do these words turn down what is being done ("hayır, öbürü"), however many others there are?"""
+    return bool(_CORRECTS.search(_words(text)))
+
+
 class Interjection:
     def __init__(self, waiting: Callable[[], list[str]]):
         self._waiting = waiting  # the user's messages the turn has not read yet

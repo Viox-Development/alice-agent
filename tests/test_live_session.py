@@ -203,13 +203,10 @@ def test_the_phone_card_talks_to_lives_chat():
     assert '"/api/send", { text, sid }' in card and '"/api/stop", { sid:' in card
 
 
-def test_the_bar_shows_the_conversation():
+def test_the_bar_is_no_chat_and_starts_over_from_its_menu():
     html = (STATIC / "live.html").read_text(encoding="utf-8")
-    for el in ('id="histBtn"', 'id="hist"', 'id="histList"', 'id="histNew"'):
-        assert el in html, el
-    assert "/api/history?brief=1&sid=" in JS and '"/api/clear", { sid: live.session }' in JS
-    css = (STATIC / "live.css").read_text(encoding="utf-8")
-    assert ".lv-turn-you" in css and "var(--at-ghost)" in css
+    assert 'id="hist' not in html and "/api/history" not in JS
+    assert '_("New conversation"), "", newConversation)' in JS and '"/api/clear", { sid: live.session }' in JS
 
 
 def test_live_state_names_lives_chat_without_a_front_chat_step():

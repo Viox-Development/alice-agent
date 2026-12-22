@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -136,10 +137,23 @@ def page(langs: list[list]) -> str:
     return html
 
 
+def clear(folder: Path, tries: int = 30, wait: float = 0.1) -> None:
+    """Remove the old bundle. On Windows a virus scanner or the indexer may hold a file that was written a moment ago, and
+    until it lets go neither the file nor its folder can be removed (#1662)."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            if folder.exists():
+                shutil.rmtree(folder)
+            return
+        except OSError:
+            if not left:
+                raise
+            time.sleep(wait)
+
+
 def build(out: Path) -> dict:
     out = Path(out)
-    if out.exists():
-        shutil.rmtree(out)
+    clear(out)
     (out / "ui").mkdir(parents=True)
     (out / "static" / "i18n").mkdir(parents=True)
     langs = languages()

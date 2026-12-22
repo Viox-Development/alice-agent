@@ -28,7 +28,7 @@ button { font: inherit; }
 .lv-orb::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
   box-shadow: 0 0 0 calc(2px + var(--lv-level, 0) * 5px) color-mix(in srgb, var(--k) 38%, transparent);
   transition: box-shadow var(--at-fast) ease; }
-.lv-orb > img { position: relative; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+.lv-orb > img { pointer-events: none; position: relative; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
 #live:is([data-phase=thinking], [data-phase=acting]) .lv-orb::before { box-shadow: 0 0 0 2.5px var(--k); }
 #live[data-phase=listening] .lv-orb::before { box-shadow: 0 0 0 calc(2.5px + var(--lv-level, 0) * 6px) var(--k); }
 /* the user's control is green, a question waiting for the user orange, a finished job green: the ring and the line */
@@ -77,29 +77,12 @@ button { font: inherit; }
 .lv-card[hidden], .lv-menu[hidden] { display: none; }
 .lv-card:not([hidden]) { animation: at-sheet var(--at-base) var(--at-ease) both; }
 .lv-card-head { display: flex; align-items: center; gap: var(--at-s-2); min-height: 28px; margin-bottom: -4px; }
+/* an answer, or a line of state, needs no title: only the way to put it away, in its corner */
+.lv-card[data-plain=true] { padding: 14px 44px 14px 16px; position: relative; }
+.lv-card[data-plain=true] > .lv-card-head { position: absolute; top: 10px; right: 10px; margin: 0; }
+.lv-card[data-plain=true] .lv-card-t { display: none; }
 .lv-card-t { flex: 1; min-width: 0; font-size: var(--at-fs-small); font-weight: 500; color: var(--at-text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* the conversation so far (#1561): each turn is what the user said (a quiet bubble on the right, as in a chat) and
-   ALICE's answer under it; a hairline between turns, the step count in grey */
-.lv-hist { display: flex; flex-direction: column; }
-.lv-hist[hidden], .lv-hist-empty[hidden] { display: none; }
-.lv-hist-empty { margin: 4px 0; font-size: var(--at-fs-small); color: var(--at-text-2); }
-.lv-hist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.lv-turn { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; }
-.lv-turn + .lv-turn { border-top: 1px solid var(--at-line); }
-.lv-turn:first-child { padding-top: 2px; }
-.lv-turn-you { align-self: flex-end; max-width: 85%; margin: 0; padding: 6px 10px; border-radius: var(--at-r-lg);
-  background: var(--at-ghost); font-size: var(--at-fs-small); overflow-wrap: anywhere; }
-.lv-turn-alice { font-size: var(--at-fs-small); line-height: 1.5; overflow-wrap: anywhere; }
-.lv-turn-alice > :first-child { margin-top: 0; }
-.lv-turn-alice > :last-child { margin-bottom: 0; }
-.lv-turn-alice p { margin: 0 0 4px; }
-.lv-turn-alice code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px 4px; border-radius: 5px;
-  background: var(--at-ghost); }
-.lv-turn-n { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
-.lv-turn.is-now { padding-bottom: 0; }  /* what was asked now; the card's steps and answer follow right under it */
-#histBtn[aria-pressed=true] { background: var(--at-ghost-sel); color: var(--at-text); }
 
 /* the user's own commands (#1562): the name in mono, what it does, and the phrases to say for it as chips */
 .lv-cmds[hidden] { display: none; }
@@ -203,6 +186,8 @@ button { font: inherit; }
 .lv-reply > :first-child { margin-top: 0; }
 .lv-reply > :last-child { margin-bottom: 0; }
 .lv-reply p { margin: 0 0 6px; }
+.lv-reply :is(ul, ol) { margin: 0 0 6px; padding-left: 20px; list-style: disc; }
+.lv-reply ol { list-style: decimal; }
 .lv-reply code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px 4px; border-radius: 5px; background: var(--at-ghost); }
 .lv-reply pre { margin: 6px 0; padding: 8px 10px; border-radius: var(--at-r-xs); background: var(--at-ghost); overflow-x: auto; }
 .lv-reply pre code { padding: 0; background: none; }
@@ -212,11 +197,12 @@ button { font: inherit; }
 .lv-plan .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
 
 /* ================================================================== the mode menu, over the card's place */
-.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2); width: 340px; padding: 6px; box-sizing: border-box;
+.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2);
+  width: 470px; /* each line of it stays one line, so all of it fits on a small screen */ padding: 6px; box-sizing: border-box;
   max-height: calc(100vh - 56px - var(--at-s-2) * 3); overflow-y: auto; /* a window that could not grow: it scrolls */
   border-radius: var(--at-r-xl); display: flex; flex-direction: column; gap: 2px; transform-origin: bottom right;
   animation: at-menu var(--at-fast) var(--at-ease) both; }
-.lv-opt { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 8px 10px; border: 0; border-radius: var(--at-r-md);
+.lv-opt { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 6px 10px; border: 0; border-radius: var(--at-r-md);
   background: none; color: var(--at-text); text-align: start; cursor: pointer; transition: background-color var(--at-fast) ease; }
 .lv-opt:hover { background: var(--at-ghost); }
 .lv-opt[aria-checked=true] { background: color-mix(in srgb, var(--k) 10%, transparent); }
@@ -225,7 +211,13 @@ button { font: inherit; }
 .lv-opt-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .lv-opt-t > b { font-weight: 500; font-size: var(--at-fs-body); }
 .lv-opt-t > small { font-size: var(--at-fs-tiny); line-height: 1.35; color: var(--at-text-2); }
-/* ask before each step (#1560): a switch under the modes */
+/* one line: what else can be done from here, with its keys */
+.lv-opt.is-line { padding: 5px 10px; }
+.lv-opt.is-line > b { flex: 1; min-width: 0; font-weight: 400; font-size: var(--at-fs-body); }
+.lv-opt.is-line > .at-ic { --k: var(--at-tint-gray); width: 26px; height: 26px; border-radius: 8px; }
+.lv-opt.is-line > .at-ic > .at-i { width: 14px; height: 14px; }
+.lv-opt.is-line > kbd { flex: none; font: inherit; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+/* a switch under the modes (#1560, #1590) */
 .lv-menu-hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--at-line); }
 .lv-opt-sw { cursor: default; }
 .lv-opt-sw:hover { background: transparent; }

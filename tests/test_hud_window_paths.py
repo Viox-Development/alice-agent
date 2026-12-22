@@ -10,6 +10,7 @@ from __future__ import annotations
 import queue
 import socket
 import sys
+import threading
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -247,8 +248,8 @@ def capture(monkeypatch):
     from alice.tools import imaging
 
     cap = FakeCapture()
-    opened = []
-    monkeypatch.setattr(imaging, "screen_capture", lambda: opened.append(cap) or cap)
+    opened, me = [], threading.get_ident()  # a thread an earlier test left behind may look at the screen too (#1682)
+    monkeypatch.setattr(imaging, "screen_capture", lambda: opened.append(cap) or cap if threading.get_ident() == me else FakeCapture())
     monkeypatch.setattr(style, "blur_backdrop", lambda img, k: ("blurred", img.size, img.getpixel((0, 0))))
     cap.opened = opened
     return cap
