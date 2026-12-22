@@ -63,12 +63,22 @@ def folder() -> Path:
     return alice_home() / "attachments"
 
 
+def _entry(name: str) -> Path | None:
+    """The entry of the attachments folder with this name. What comes back is the folder's own listing, never a path
+    made from what a request said."""
+    try:
+        return next((e for e in folder().iterdir() if e.name == name), None)
+    except OSError:
+        return None
+
+
 def find(fid: Any) -> Path | None:
     """The kept file of an upload, or None. The id is all that comes from the request, and only hex digits."""
-    if not isinstance(fid, str) or not _ID.fullmatch(fid):
+    home = _entry(fid) if isinstance(fid, str) and _ID.fullmatch(fid) else None
+    if home is None or not home.is_dir():
         return None
     try:
-        return next((f for f in (folder() / fid).iterdir() if f.is_file()), None)
+        return next((f for f in home.iterdir() if f.is_file()), None)
     except OSError:
         return None
 
@@ -82,6 +92,13 @@ class UploadError(Exception):
 class _Upload:
     def __init__(self, name: str, size: int, part: Path):
         self.name, self.size, self.part = name, size, part
+        self.home = part.with_suffix("")
+        # _clean_name leaves no separators; this makes sure the file lands in its own folder whatever the name is
+        base = os.path.realpath(self.home)
+        target = os.path.realpath(os.path.join(base, name))
+        if not target.startswith(base + os.sep):
+            raise UploadError(_("the attached files could not be read"))
+        self.target = Path(target)
         self.got, self.lock, self.at = 0, threading.Lock(), time.time()
 
 
@@ -123,18 +140,16 @@ def upload(d: dict[str, Any]) -> dict[str, Any]:
             up.got, up.at = up.got + len(new), time.time()
             if up.got < up.size:
                 return {"id": fid, "got": up.got, "done": False}
-            home = folder() / fid
-            home.mkdir(mode=0o700, exist_ok=True)
-            target = home / up.name
-            os.replace(up.part, target)
+            up.home.mkdir(mode=0o700, exist_ok=True)
+            os.replace(up.part, up.target)
         except OSError as e:
             raise UploadError(_("the file could not be saved: {error}", error=e.strerror or e), 500) from None
         finally:
             if up.got >= up.size:
                 with _lock:
                     _uploads.pop(fid, None)
-    _mark_outside(target)
-    _reading(target)
+    _mark_outside(up.target)
+    _reading(up.target)
     return {"id": fid, "got": up.size, "done": True, "name": up.name}
 
 
@@ -151,12 +166,12 @@ def _begin(d: dict[str, Any]) -> str:
         if shutil.disk_usage(folder()).free < size + FREE_BYTES:
             raise UploadError(_("there is not enough free space on the disk for {name}", name=name), 507)
         fid = secrets.token_hex(8)
-        part = folder() / f"{fid}.part"
-        os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        up = _Upload(name, size, folder() / f"{fid}.part")
+        os.close(os.open(up.part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     except OSError as e:
         raise UploadError(_("the file could not be saved: {error}", error=e.strerror or e), 500) from None
     with _lock:
-        _uploads[fid] = _Upload(name, size, part)
+        _uploads[fid] = up
     return fid
 
 
@@ -165,8 +180,11 @@ def _cancel(fid: Any) -> dict[str, Any]:
         raise UploadError(_("file not found"), 404)
     with _lock:
         _uploads.pop(fid, None)
-    (folder() / f"{fid}.part").unlink(missing_ok=True)
-    shutil.rmtree(folder() / fid, ignore_errors=True)
+    part, home = _entry(f"{fid}.part"), _entry(fid)
+    if part is not None:
+        part.unlink(missing_ok=True)
+    if home is not None:
+        shutil.rmtree(home, ignore_errors=True)
     return {"id": fid}
 
 
@@ -217,11 +235,12 @@ _read: dict[str, Future[docread.Doc]] = {}
 def _reading(p: Path) -> Future[docread.Doc]:
     """The file is read as soon as it is here, so it is ready when the message is sent."""
     with _lock:
-        f = _read.get(str(p))
+        key = os.path.realpath(p)  # one key however the folder is spelled
+        f = _read.get(key)
         if f is None:
             while len(_read) >= 40:
                 _read.pop(next(iter(_read)))
-            f = _read[str(p)] = _pool.submit(docread.read, p, MAX_CHARS)
+            f = _read[key] = _pool.submit(docread.read, p, MAX_CHARS)
         return f
 
 

@@ -129,14 +129,16 @@ async function shotAttached(page, name, send) {
   await page.waitForTimeout(400);
   const r = await page.evaluate(() => [...document.querySelectorAll(".at-file")].map((n) => {
     const b = n.getBoundingClientRect(), t = n.querySelector("b").getBoundingClientRect(), x = n.querySelector(".at-file-x").getBoundingClientRect();
-    return { in: b.left >= 0 && b.right <= innerWidth && t.right <= x.left + 1 && x.right <= b.right, sub: n.querySelector("small").textContent };
+    return { in: t.right <= x.left + 1 && x.right <= b.right, sub: n.querySelector("small").textContent };
   }));
   if (r.length !== 6 || r.some((x) => !x.in) || !r.some((x) => x.sub.startsWith("40%"))) errors.push(`${name}: attached files are not drawn right: ${JSON.stringify(r)}`);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+  if (wide) errors.push(`${name}: the attached files make the page wider than the screen`);
   await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 82 });
   await page.evaluate(() => [...document.querySelectorAll(".at-file")].find((n) => /film/.test(n.title)).querySelector(".at-file-x").click());
   await send();
-  await page.waitForFunction(() => !document.querySelector(".at-file") && /Fatura 2026-12\.pdf/.test((document.querySelector(".turn-user:last-of-type, .turn-user") || {}).textContent || ""), null, { timeout: 20000 });
-  await page.waitForTimeout(700);
+  await page.waitForFunction(() => !document.querySelector(".at-file") && [...document.querySelectorAll(".turn-user")].some((n) => /Fatura 2026-12\.pdf/.test(n.textContent)), null, { timeout: 20000 });
+  await page.waitForTimeout(1500);
   await page.screenshot({ path: join(out, `${name}-sent.jpg`), type: "jpeg", quality: 82 });
   await page.unroute("**/api/upload", hold);
   await page.unroute("**/api/v1/upload", hold);

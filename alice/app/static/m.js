@@ -1142,7 +1142,7 @@ function addFiles(files) {
   const list = Array.from(files || []), kept = cloud ? list.filter(attachIsImage) : list;
   if (kept.length < list.length) no();
   return attachFiles(kept, { image: (f, other) => addImageBlob(f, cloud ? no : other),
-    add: (f) => { S.files.push(f); drawAttachments(); updateComposer(); }, drop: dropFile, fail: (msg) => toast(msg) },
+    add: (f) => { S.files.push(f); drawAttachments(); updateComposer(); const a = $("#att"); if (a) a.scrollLeft = a.scrollWidth; }, drop: dropFile, fail: (msg) => toast(msg) },
     { files: S.files.length, images: S.images.length });
 }
 // A file copied in another app, or put in by the keyboard (a GIF, a screenshot); and a drop, on a tablet or a computer.

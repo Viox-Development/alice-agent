@@ -205,6 +205,14 @@ def test_the_name_is_only_a_label(given, name):
     assert p.name == name and p.parent == attachments.folder() / r["id"]
 
 
+def test_a_name_that_would_leave_the_folder_is_refused(monkeypatch):
+    monkeypatch.setattr(attachments, "_clean_name", lambda raw: str(raw))
+    for name in ("../x", "..", ".", str(Path.home() / "x")):
+        with pytest.raises(attachments.UploadError):
+            attachments.upload({"name": name, "size": 1, "data": _b(b"x")})
+    assert not list(attachments.folder().iterdir())
+
+
 def test_only_an_id_finds_a_file():
     r = attachments.upload({"name": "a.txt", "size": 1, "data": _b(b"x")})
     for bad in ("..", "../x", r["id"] + "/..", r["id"].upper() + "\n", "", None, 5, ["a"]):
