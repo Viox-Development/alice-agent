@@ -145,6 +145,102 @@ def test_a_tv_does_not_keep_the_conversation_open():
     assert 0.7 < time.monotonic() - t0 < 5 and any("nothing for ALICE" in m for m in logs)
 
 
+def sentence_without_an_end(s, ws=None, answer_after=None):
+    """Somebody speaks and never pauses. `answer_after` s the service answers."""
+    s.gated, s.quiet_for, s.ROOM = True, lambda: 0.0, 0.3
+    frames, over = queue.Queue(), threading.Event()
+
+    def speak():
+        t0 = time.monotonic()
+        while not over.is_set():
+            frames.put(LOUD)
+            if answer_after is not None and time.monotonic() - t0 > answer_after:
+                for m in [sc(outputTranscription={"text": "Tamam."}), sc(turnComplete=True)]:
+                    ws.inbox.put(m)
+                return
+            time.sleep(0.03)
+
+    threading.Thread(target=speak, daemon=True).start()
+    told = []
+    s.announce = told.append
+    try:
+        s.converse("", frames, threading.Event(), first_audio=LOUD * 10)
+    finally:
+        over.set()
+    return told
+
+
+def test_a_long_request_is_heard_to_its_end():
+    """More than ROOM seconds without a pause, right after "Hey Alice": the conversation was closed without a word."""
+    ws = ScriptWS([], late=True)
+    s, _ = session(ws, live_idle=0.3)
+    said = []
+    s._flush_log = lambda state, ui: said.extend(state["said"])
+    assert not sentence_without_an_end(s, ws, answer_after=1.0) and "Tamam." in said
+
+
+@pytest.mark.parametrize("pieces, told", [(("Hey Alice bana", " bir şey"), 1), ((), 0)])
+def test_talk_without_an_end_is_over_some_time_and_not_silently(pieces, told):
+    s, logs = session(ScriptWS(words(*pieces)), live_idle=0.3)
+    s.LONGEST = 1.0
+    t0 = time.monotonic()
+    assert [("without a pause" in t) for t in sentence_without_an_end(s)] == [True] * told
+    assert 0.9 < time.monotonic() - t0 < 5 and any("nothing for ALICE" in m for m in logs)
+
+
+# ------------------------------------------------------------------ the same with ChatGPT's voice
+def chatgpt(*events):
+    """The events come as given; a number waits so many seconds. (session, stopped the work, s from the last event to the end)"""
+    from tests.test_live_chatgpt import FakeWS, make_session
+
+    class WS(FakeWS):
+        last = 0.0
+
+        def recv(self, timeout=None):
+            if self.events and isinstance(self.events[0], float):
+                time.sleep(self.events.pop(0))
+            if self.events:
+                self.last = time.monotonic()
+            return super().recv(timeout)
+
+    ws, stops = WS([{"type": "session.created"}, *events]), []
+    s = make_session(live_idle=0.6)
+    s._connect, s._secret = (lambda url, secret: ws), (lambda: "k")
+    s.agent.stop = lambda: stops.append(1)
+    s.converse("", queue.Queue(), threading.Event(), first_audio=LOUD)
+    return s, bool(stops), time.monotonic() - ws.last
+
+
+def written(text):
+    return {"type": "conversation.item.input_audio_transcription.completed", "transcript": text}
+
+
+SPEAKS, STOPS = {"type": "input_audio_buffer.speech_started"}, {"type": "input_audio_buffer.speech_stopped"}
+
+
+@pytest.mark.parametrize("text", ["Dur, onu değil ötekini aç", "Teşekkürler, şimdi Spotify'ı aç", "Boşver, müziği aç", "Dur. Onu değil, ötekini aç."])
+def test_with_chatgpt_a_request_that_begins_with_stop_is_a_request(text):
+    s, stopped, _ = chatgpt(written(text))
+    assert not s.hushed and not stopped
+
+
+@pytest.mark.parametrize("text, stops", [("Dur", True), ("Dur ya, bekle.", True), ("Sus bir dakika", True), ("Tamam, teşekkürler.", False)])
+def test_with_chatgpt_stop_alone_stops_at_once(text, stops):
+    s, stopped, took = chatgpt(SPEAKS, STOPS, written(text))
+    assert s.hushed and stopped is stops and took < 0.5
+
+
+def test_with_chatgpt_a_breath_after_stop_may_be_followed_by_what_they_want():
+    s, stopped, _ = chatgpt(SPEAKS, STOPS, SPEAKS, written("Dur."), 0.3, STOPS, written("Onu değil, ötekini aç."))
+    assert not s.hushed and not stopped
+    from alice.voice.live_chatgpt import RealtimeSession
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(RealtimeSession, "STOP_LONGEST", 0.4)  # nothing follows: a TV, or they talk to somebody
+        s, stopped, _ = chatgpt(SPEAKS, STOPS, SPEAKS, written("Dur."))
+    assert s.hushed and stopped
+
+
 # ------------------------------------------------------------------ the assistant around it
 @pytest.fixture
 def log(monkeypatch):

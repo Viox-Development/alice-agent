@@ -284,6 +284,8 @@ def test_live_declares_all_builtin_tools_upfront(monkeypatch):
     assert names(live_tools="*") == ["blender", "computer"]
     assert names(live_think=False) == ["blender", "computer"]  # nobody else would do the job
     assert names() == ["computer"] and names(live_tools=["blender"]) == ["blender"]
+    assert names(live_tools=True) == ["computer"] and names(live_tools="blender") == ["blender"]  # true ended the live voice
+    assert names(live_tools=False) == []
     monkeypatch.setattr("alice.plugins.live_groups", lambda: {"p"})
     monkeypatch.setattr("alice.tools.groups.group_of", lambda n: "p" if n == "blender" else None)
     assert names() == ["blender", "computer"]  # a plugin's own tools for live voice stay

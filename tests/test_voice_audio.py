@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import array
 import io
+import random
 import sys
 import threading
 import wave
@@ -271,6 +272,39 @@ def test_auto_gain_raises_a_quiet_mic_and_leaves_loud_or_empty_frames(monkeypatc
     assert mic.gain > 5 and array.array("h", got)[0] > 300 * 5
     with mic:
         assert mic.read() != b"\x00\x01" * Microphone.FRAME  # read() goes through the gain
+
+
+def _sound(peak, frames, seed=1):
+    """Noise whose frames reach about this peak."""
+    rng = random.Random(seed)
+    return [array.array("h", (int(max(-1, min(1, rng.gauss(0, 1 / 3))) * peak * 32767) for _ in range(480))).tobytes() for _ in range(frames)]
+
+
+def test_the_noise_of_a_quiet_room_is_not_turned_up(monkeypatch):
+    """The gain stood at 16 after half a minute without speech, and came down over the "Hey Alice" that followed."""
+    _fake_input_sd(monkeypatch, DEVICES, [MME])
+    mic = Microphone(device=0)
+    gains = []
+    for peak, frames in ((0.004, 1000), (0.3, 40), (0.004, 2000), (0.02, 600)):
+        for frame in _sound(peak, frames):
+            mic._apply_gain(frame)
+        gains.append(mic.gain)
+    assert all(g < 1.7 for g in gains), gains
+    mic = Microphone(device=0)
+    for frame in _sound(0.02, 600):  # a fan, from the start: nobody has spoken yet
+        mic._apply_gain(frame)
+    assert mic.gain < 1.2
+
+
+def test_a_quiet_microphone_stays_turned_up_between_two_sentences(monkeypatch):
+    _fake_input_sd(monkeypatch, DEVICES, [MME])
+    mic = Microphone(device=0)
+    for frame in _sound(0.0003, 200) + _sound(0.02, 100):
+        mic._apply_gain(frame)
+    assert mic.gain > 12
+    for frame in _sound(0.0003, 2000):
+        mic._apply_gain(frame)
+    assert mic.gain > 12
 
 
 def test_a_huge_gain_comes_down_before_it_clips(monkeypatch):
