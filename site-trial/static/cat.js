@@ -130,7 +130,7 @@ function start(page) {
   // the tail grows to L, her pointer at its tip
   async function chase(L, token, ms = 0) { const a = tail.L; if (L - a < 2) return true; from(); token.at = "tail"; const [x, y] = tip(a); await her.go(x, y, { slow: 1 }); if (token.off) return false; return run(ms || clamp((L - a) / 4.5, 140, 700), (u) => { grow(a + (L - a) * u); her.at(...tip(tail.L)); }, token); }
 
-  let wake = () => {}, job = null, stopped = false, begun = false;
+  let wake = () => {}, job = null, ran = false, stopped = false, begun = false;
   const top = (n) => her.box(n).y;
   function next() {
     if (job) { const j = job; job = null; return j; }
@@ -140,8 +140,8 @@ function start(page) {
     const passed = until(v.y - 80); if (passed > tail.L) grow(passed);
     if (!begun) { begun = true; if (stations[0]?.matches("[data-intro]")) { if (v.y < 200) return intro; finish(stations[0]); } }
     const s = stations.find((n) => !n.matches(".done") && !("after" in n.dataset && tail.L < tail.all - 2) && low > top(n) + Math.min(n.offsetHeight * .3, v.h * .4));
-    const goal = Math.min(until(low - 30), s ? until(top(s) + 90) : Infinity);
-    if (goal - tail.L > 30) return (t) => chase(Math.min(goal, tail.L + 2600), t);
+    const goal = until(low - 30), turn = s && ran; ran = false;                                                                                // tail and drawings take turns, so neither waits for the other while you scroll
+    if (goal - tail.L > 30 && !turn) { ran = true; return (t) => chase(Math.min(goal, tail.L + 2600), t); }
     return s ? (t) => play(s, t) : null;
   }
   async function live() { while (!dead) { const t = document.hidden ? null : next(); if (!t) { await new Promise((ok) => { wake = ok; }); continue; } life = {}; her.token = life; try { await t(life); } catch (e) { console.error(e); stations.forEach((s) => s.matches(".on") && finish(s)); } } }

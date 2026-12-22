@@ -174,10 +174,17 @@ def tail(*marks: tuple) -> str:
     """Where the cat's tail passes, in % of the sheet: (x, y) on a computer and (x, y) on a phone. None: not a mark there. "f": in front of the words."""
     out = ""
     for desk, phone, *flag in marks:
+        if phone and not 1 < phone[0] < 99:   # beside the words of a phone it runs half off the edge
+            phone = (100.6 if phone[0] > 50 else -.6, phone[1])
         cls = "t" + (" n" if desk is None else "") + (" w" if phone is None else "") + "".join(f" {f}" for f in flag)
         st = (f"--a:{desk[0]};--b:{desk[1]};" if desk else "") + (f"--c:{phone[0]};--d:{phone[1]}" if phone else "")
         out += f'<i class="{cls}" style="{st}"></i>'
     return out
+
+
+def lane(*marks: tuple) -> str:
+    """A free strip over the whole width, for the tail to change sides without touching a word."""
+    return f'<div class="lane">{tail(*marks)}</div>'
 
 
 def pair_img(stem: str, w: int, h: int, alt: str, lazy: bool = True) -> str:
@@ -229,7 +236,7 @@ CAT_START = '<i class="t" style="left:var(--tx);top:calc(100% - var(--ty))"></i>
 
 
 def home() -> tuple[str, str, str]:
-    caps = "".join(f'<i data-w style="left:{x}%">{w}</i> ' for w, x in (("Artificial", 0), ("Logic and", 24.6), ("Intelligence", 45), ("Computation", 58), ("Engine", 79.9)))
+    caps = "".join(f'<i data-w style="left:{x}%">{w}</i> ' for w, x in (("Artificial", 0), ("Logic and", 24.6), ("Intelligence", 45), ("Computation", 58.4), ("Engine", 80.3)))
     ways = "".join(f'<li><a href="{url(p)}"{" data-next" if p == "lumiere" else ""}><span>{n}</span> <small>{d}</small></a></li>' for p, (n, d) in rooms().items())
     more = "".join(f'<section class="part"><h2>{e(q["name"])}</h2><p class="lead">{e(q[LANG])}</p>{buttons((L("Read more", "Ayrıntısı"), url(q["id"])))}</section>' for q in CFG["product"][1:])
     body = f"""<section class="hero st" data-intro><h1><span class="sr">ALICE, <span lang="en">Artificial Logic and Intelligence Computation Engine</span></span>
@@ -250,10 +257,10 @@ def lumiere() -> tuple[str, str, str]:
 <figure><video src="{asset("img/paint-cat.mp4")}" poster="{asset("img/paint-cat.webp")}" width="900" height="534" muted playsinline controls preload="none" data-play aria-label="{L("ALICE draws a cat in Microsoft Paint", "ALICE Microsoft Paint'te kedi çiziyor")}"></video>
 <figcaption>{L("The same cat, this time in Paint. ALICE draws it in real time; a model planned the drawing beforehand.", "Aynı kedi, bu kez Paint'te. ALICE gerçek hızda çiziyor, çizimi önceden bir model planladı.")}</figcaption></figure></section>
 <section class="row click st f-yellow">{tail(((14, 0), (14, -1)), ((1.5, 12), (.5, 7)), ((.5, 50), (.5, 50)), ((2, 88), (.5, 91)), ((16, 101), (16, 101)), ((52, 98), None))}
-<p class="q">{L("“Click the second video”", "“İkinci videoya tıkla”")}</p>
+<h2 class="q">{L("“Click the second video”", "“İkinci videoya tıkla”")}</h2>
 {tell("ALICE Live", L("A small bar that stays on top of every window. From there she works on what you see: she clicks, types, scrolls and fills forms. Open it with Ctrl+Alt+Space.", "Her pencerenin üstünde duran küçük bir çubuk. Oradan gördüğün şeyin üzerinde çalışır: tıklar, yazar, kaydırır, form doldurur. Ctrl+Alt+Space ile açılır."))}{art("screens")}</section>
 <section class="row hey st f-yellow">{tail(((86, 1), (86, 1.5)), ((98, 20), (99.5, 11)), ((98.5, 60), (99.5, 60)), ((96, 90), (99, 95)))}
-{art("arcs")}<p class="q">{L("“Hey Alice, what does this error mean?”", "“Hey Alice, bu hata ne demek?”")}</p>
+{art("arcs")}<h2 class="q">{L("“Hey Alice, what does this error mean?”", "“Hey Alice, bu hata ne demek?”")}</h2>
 {tell(L("Talking", "Konuşmak"), L("Say her name or hold a key. You can interrupt her, and “stop” stops her.", "Adını söyle ya da bir tuşa basılı tut. Sözünü kesebilirsin, “dur” deyince durur."))}</section>
 {door("lumiere/jobs", "green", ((92, 12), (97, 10)), ((84, 50), (96, 50)), ((82, 104), (96, 104)))}"""
     return (L("ALICE Lumière on your screen", "ALICE Lumière ekranında"), L("What you can ask ALICE Lumière: she clicks, types and draws on your screen, and you can talk to her.", "ALICE Lumière'den ne isteyebilirsin: ekranında tıklar, yazar, çizer; onunla konuşabilirsin."), body)
@@ -264,18 +271,19 @@ def jobs() -> tuple[str, str, str]:
     done = L("passes", "geçiyor")
     code = (f'“test_dates.py <span class="cut">{L("fails,", "kırılıyor,")}{art("strike")}<i class="hand" data-w aria-hidden="true">{done}</i></span> {L("can you fix it?", "düzeltir misin?")}”')
     body = f"""<h1 class="sr">{L("Jobs", "İşler")}</h1>
-<div class="pair f-green" style="padding-top:max(30px, 2vw)">{tail(((82, -3), (96, -3)), ((66, 5), (99.5, 20)), ((49.5, 26), (99.5, 60)), ((50.5, 62), None), ((42, 95), (99.5, 93)), (None, (84, 99.6)))}
-<section class="row pdf st"><p class="q">{L("“Find the PDF I downloaded yesterday and send me a summary”", "“Dün indirdiğim PDF'i bul, bana özetini çıkar”")}</p>{art("sheet")}
+<div class="pair f-green" style="padding-top:max(30px, 2vw)">{tail(((82, -3), (96, -3)), ((69, 3.6), (99.5, 6)), ((54, 7.5), (99.5, 40)), ((48.6, 22), (99.5, 80)), ((50.5, 62), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
+<section class="row pdf st"><h2 class="q">{L("“Find the PDF I downloaded yesterday and send me a summary”", "“Dün indirdiğim PDF'i bul, bana özetini çıkar”")}</h2>{art("sheet")}
 {tell(L("Everyday jobs", "Günlük işler"), L("She looks through your files, opens what she finds and answers in the chat.", "Dosyalarına bakar, bulduğunu açar, cevabı sohbete yazar."))}</section>
-<section class="row code st"><p class="q">{code}</p>
+<section class="row code st"><h2 class="q">{code}</h2>
 {tell(L("Code", "Kod"), L("She edits files, runs commands and tests, and opens pull requests. Bigger jobs run as a project with several agents.", "Dosyaları düzenler, komut ve test çalıştırır, pull request açar. Büyük işler birkaç ajanlı bir proje olarak yürür."))}</section></div>
-<section class="row gpu st f-green">{tail(((20, 2), (16, 1.5)), ((2, 10), (.5, 8)), ((.6, 44), (.5, 50)), ((9, 84), (.5, 90)), ((34, 97), (16, 100)))}
-{art("chart")}<p class="q">{L("“Tell me if the GPU stays above 80 degrees”", "“GPU 80 derecenin üstünde kalırsa söyle”")}</p>
+<section class="row gpu st f-green">{tail(((20, 1.5), (16, 1.5)), ((1.4, 9), (.5, 7)), ((.4, 44), (.5, 50)), ((9, 84), (.5, 97)), ((34, 97), None))}
+{art("chart")}<h2 class="q">{L("“Tell me if the GPU stays above 80 degrees”", "“GPU 80 derecenin üstünde kalırsa söyle”")}</h2>
 <p class="hand" data-w aria-hidden="true">{L("It went over 80, I'm telling you", "80'i geçti, haber veriyorum")}</p>
 {tell(L("While you do something else", "Sen başka işteyken"), L("Watches, rules and jobs at a set time keep running in the background, like “every Sunday night back up D:\\Unity”.", "Takipler, kurallar ve zamanlanmış görevler arka planda sürer: “her pazar gecesi D:\\Unity'yi yedekle” gibi."))}</section>
-<section class="row fly st f-green">{tail(((64, 2), (84, 2.5)), ((93, 9), (99.5, 10)), ((96, 30), (99.5, 46)), ((78, 52), (97, 77)), ((44, 64), None), ((24, 86), (40, 90)))}
-<p class="q">{L("“Read me the cold start checklist”", "“Soğuk çalıştırma listesini oku”")}</p>{art("jet")}
-<ul class="ticks" aria-label="{L("Example list", "Örnek liste")}">{ticks}</ul>
+<div class="f-green only">{lane((None, (4, 34)), (None, (50, 52)), (None, (95, 66)))}</div>
+<section class="row fly st f-green">{tail(((64, 2), (99.5, 5)), ((93, 9), (99.5, 20)), ((97, 28), (99.5, 60)), ((84, 49), (97, 79)), ((54, 59), None), ((38, 72), None), ((30, 90), (40, 90)))}
+<h2 class="q">{L("“Read me the cold start checklist”", "“Soğuk çalıştırma listesini oku”")}</h2>
+<ul class="ticks" aria-label="{L("Example list", "Örnek liste")}">{ticks}</ul>{art("jet")}
 {tell(L("Flying", "Uçuş"), L("In DCS and War Thunder she gives spoken warnings and goes through the flight with you afterwards. In DCS she also reads checklists. Windows only.", "DCS ve War Thunder'da sesli uyarı verir, uçuştan sonra seninle değerlendirir. DCS'te kontrol listesi de okur. Yalnız Windows'ta."))}</section>
 {door("lumiere/app", "paper", ((30, 6), (60, 5)), ((78, 14), (94, 14)), ((90, 50), (97, 50)), ((88, 104), (96, 104)))}"""
     return (L("Jobs for ALICE Lumière", "ALICE Lumière'e verebileceğin işler"), L("Files, code, things to watch while you do something else, and flying in DCS and War Thunder.", "Dosyalar, kod, sen başka işteyken süren takipler, DCS ve War Thunder'da uçuş."), body)
@@ -284,15 +292,15 @@ def jobs() -> tuple[str, str, str]:
 def app() -> tuple[str, str, str]:
     ex = f'<figcaption>{L("The jobs in this picture are examples.", "Resimdeki işler örnektir.")}</figcaption>'
     body = f"""<h1 class="sr">{L("The app", "Uygulama")}</h1>
-<section class="odak f-paper st">{tail(((88, -3), (96, -3)), ((70, 5), (60, 3)), ((22, 7), (3, 6)), ((3, 22), (.5, 14)), ((8, 52), (.5, 50)), ((40, 80), (.5, 92)), ((88, 92), (14, 99.7)))}
+<section class="odak f-paper st">{tail(((88, -3), (96, -3)), ((97.5, 8), (99.5, 5)), ((98.5, 26), (99.5, 20)), ((80, 44), None), ((40, 42), None), ((16, 44), None), ((5, 50), None), ((12, 57), None), ((40, 60), None), ((74, 80), (99.5, 80)), ((88, 95), (99.5, 97)))}
 <h2>{L("Focus", "Odak")}</h2><p class="lead">{L("Every job has a line here: what waits for your answer, what she is working on now, and what is ready for you to look at.", "Her işin burada bir satırı var: cevabını bekleyenler, şu an üzerinde çalıştıkları ve bakman için hazır olanlar.")}</p>
 <figure class="pic"><div class="crop">{pair_img("focus", 2000, 1250, L("The Focus page: jobs waiting for you, jobs in progress and a finished one opened", "ALICE Lumière'in Odak sayfası: seni bekleyen, süren ve bitmiş işler"))}{art("mark_focus")}</div>{ex}</figure>
 <p class="hand" data-w>{L("This one waits for you. I go on when you answer.", "Bu seni bekliyor. Sen cevap verince devam ederim.")}</p></section>
-<section class="prizma f-violet st">{tail(((98, 10), (84, 2)), ((99, 34), (99.5, 9)), ((99, 62), (99.5, 50)), ((88, 87), (99.5, 92)), ((50, 92), None), ((12, 99), (84, 99.5)))}
+<section class="prizma f-violet st">{tail(((98.6, 9), (99.5, 9)), ((99.4, 34), (99.5, 50)), ((98.6, 66), (99.5, 88)), ((86, 88), (94, 95)), ((50, 92), (50, 96.5)), ((14, 96), (6, 98)))}{tail(((5, 99.5), None))}
 <h2>{L("Prism", "Prizma")}</h2><p class="lead">{L("Documents, web pages, spreadsheets, presentations, charts and designs. You say what you need, and the files she made stay below, newest first.", "Belge, web sayfası, tablo, sunum, grafik ve tasarım. Ne istediğini söylersin, hazırladığı dosyalar altta, en yenisi başta sıralanır.")}</p>
 <figure class="pic"><div class="crop">{pair_img("prism", 2000, 1250, L("Prism: a box to say what ALICE should make, six kinds and the latest files", "Prizma: ALICE'in ne yapacağını yazdığın kutu, altı tür ve son dosyalar"))}{art("mark_prism")}</div><figcaption>{L("The files in this picture are examples.", "Resimdeki dosyalar örnektir.")}</figcaption></figure>
 <p class="hand" data-w>{L("You write it like this, and the spreadsheet comes here.", "Böyle yazarsın, tablo buraya gelir.")}</p></section>
-<section class="telefon f-aqua st">{tail(((1.5, 14), (16, 2)), ((.8, 46), (.5, 9)), ((3, 82), (.5, 57)), ((30, 91), (24, 74)), ((60, 74), (50, 80)), ((75, 56), None), ((97, 66), (99.5, 86)), ((93, 97), (90, 99.8)))}
+<section class="telefon f-aqua st">{tail(((.9, 10), (.5, 3)), ((.6, 46), (.5, 9)), ((.7, 74), (.5, 57)), ((8, 90), None), ((30, 93), (24, 74)), ((60, 74), (50, 80)), ((75, 56), None), ((97, 66), (99.5, 86)), ((93, 97), (90, 99.8)))}
 <div class="txt"><h2>{L("On your phone", "Telefonunda")}</h2><p class="lead">{L("The Android app has the same chats and jobs as your computer. She sends her questions as a notification, and you answer with Allow or Deny.", "Android uygulamasında bilgisayarındaki sohbetler ve işler var. Bir şey soracağında bildirim gelir, İzin ver ya da Reddet dersin.")}</p>
 <p>{L("It connects to ALICE on your computer by scanning a code.", "Bilgisayarındaki ALICE'e bir kod okutarak bağlanır.")}</p>
 <p class="os2"><span class="yes">Android{art("yes")}</span> <span class="no"><span class="sr">{L("no: ", "yok: ")}</span>iPhone{art("no")}</span></p></div>
@@ -308,20 +316,21 @@ def control() -> tuple[str, str, str]:
             ("preview", L("Preview mode", "Önizleme"), L("She lists the steps first. Nothing happens until you press Run live.", "Önce adımları listeler. Sen “Gerçekten yap” demeden bir şey olmaz.")),
             ("background", L("Background", "Arka plan"), L("She works in a program without taking your mouse or window. You turn it on in the settings first.", "Fareni ve pencereni almadan bir programda çalışır. Önce ayarlardan açılır."))]
     four = "".join(f"<li>{art('mode_' + k)}<h3>{t}</h3><p>{d}</p></li>" for k, t, d in ways)
-    body = f"""<section class="kontrol f-peach st" style="padding-top:max(92px, 8vw)">{tail(((88, -3), (96, -3)), ((97.5, 12), (99.5, 6)), ((97, 40), (99.5, 30)), ((86, 53), (90, 46)), ((50, 54), (30, 48.5)), ((8, 56), (1, 56)), ((3, 68), (.5, 70)), ((20, 80), (.5, 90)), ((40.5, 82), None), ((50, 98), (16, 99)))}
+    body = f"""<section class="kontrol f-peach st" style="padding-top:max(92px, 8vw)">{tail(((88, -3), (96, -3)), ((98.6, 9), (99.5, 5)), ((98.6, 30), (99.5, 30)))}
 <h1 class="big">{L("You decide", "Kontrol sende")}</h1>
 <figure class="ask"><div class="pic1" data-click=".928 .62" data-wait><div>{pair_img("confirm", 1248, 206, alt)}</div><div class="two" aria-hidden="true">{pair_img("confirm", 1248, 206, "")}</div></div>
 <figcaption>{L("Before she presses Send, Delete or Pay on your screen, she waits ten seconds for your Confirm. If you don't answer, she doesn't do it.", "Ekranında Gönder, Sil ya da Öde'ye basmadan önce on saniye onayını bekler. Cevap vermezsen yapmaz.")}</figcaption></figure>
 <p class="hand" data-w>{L("You press this one. I wait.", "Buna sen basarsın, ben beklerim.")}</p>
-<div class="stop"><div class="keys"><button type="button" class="key" data-esc>Esc</button><button type="button" class="key" data-esc>Esc</button></div>
-<div><h3>{L("You can stop her", "Durdurabilirsin")}</h3><p>{L("Press Esc twice and everything she does on the screen stops. It works on this page too, try it.", "İki kez Esc'e bas, ekranda yaptığı her şey durur. Bu sayfada da öyle, dene.")}</p></div></div></section>
-<section class="modes f-peach st">{tail(((62, 6), (6, 3)), ((92, 12), (1, 10)), ((98.5, 40), (.5, 50)), ((97, 80), (.5, 88)), ((84, 99), (20, 99.5)))}
+{lane(((95, -30), (99.5, 0)), ((82, 50), (88, 50)), ((50, 52), (50, 52)), ((16, 46), (12, 54)))}<div class="bleed">{tail(((3.4, 16), (.5, 20)), ((5, 56), (.5, 60)), ((20, 72), (.5, 100)), ((40, 74), None), ((49, 106), None))}<div class="stop"><div class="keys"><button type="button" class="key" data-esc>Esc</button><button type="button" class="key" data-esc>Esc</button></div>
+<div><h2 class="h3">{L("You can stop her", "Durdurabilirsin")}</h2><p>{L("Press Esc twice and everything she does on the screen stops. It works on this page too, try it.", "İki kez Esc'e bas, ekranda yaptığı her şey durur. Bu sayfada da öyle, dene.")}</p></div></div></div></section>
+<section class="modes f-peach st">{tail(((66, 5), (.5, 5)), ((92, 12), (.5, 30)), ((98.8, 40), (.5, 60)), ((98.8, 90), (.5, 97)))}
 <h2 class="q">{L("Four ways to work on your screen", "Ekranında dört şekilde çalışır")}</h2><ul>{four}</ul></section>
-<section class="part f-peach" style="padding-top:2vw">{tail(((60, 4), (70, 4)), ((48, 30), (98, 16)), ((50, 80), (99, 70)), ((40, 100), (80, 99)))}
+<div class="f-peach only">{lane((None, (4, 34)), (None, (50, 52)), (None, (95, 66)))}</div>
+<section class="part f-peach" style="padding-top:2vw">{tail(((96, 16), (99.5, 8)), ((89, 50), (99.5, 50)), ((93, 86), (99.5, 92)))}
 <div class="more" style="margin:0"><div><h3>{L("What she reads is not an order", "Okuduğu şey emir değil")}</h3><p>{L("Text on a web page or in a mail is text to her. She doesn't follow instructions in it.", "Bir web sayfasında ya da mailde yazan şey onun için yalnız yazıdır, içindeki talimata uymaz.")}</p>
 <h3 style="margin-top:34px">{L("She asks first", "Önce sorar")}</h3><p>{L("Before dangerous commands and before a message goes to another person, unless you give her full access.", "Tehlikeli komutlardan ve başka birine mesaj göndermeden önce sorar, tam erişim verirsen sormaz.")}</p></div>
 <div><h3>{L("Your files stay with you", "Dosyaların sende kalır")}</h3><p>{L("Unless you use ALICE in the cloud, chats, memory and keys are files on your own computer. What you ask, and the screen while she works on it, goes to the model service you chose.", "ALICE'i bulutta kullanmıyorsan sohbetler, hafıza ve anahtarlar kendi bilgisayarındaki dosyalardır. Sorduğun şey ve üzerinde çalışırken ekranın, seçtiğin model servisine gider.")}</p></div></div></section>
-{door("download", "blue", ((60, 10), (92, 8)), ((88, 26), (97, 40)), ((92, 66), (97, 70)), ((86, 104), (96, 104)))}"""
+{door("download", "blue", ((96, 14), (97, 8)), ((95, 50), (97, 50)), ((86, 104), (96, 104)))}"""
     return (L("You decide what ALICE Lumière does", "ALICE Lumière'de kontrol sende"), L("When ALICE asks you first, how you stop her, and the four ways she works on your screen.", "ALICE ne zaman önce sorar, nasıl durdurursun ve ekranında hangi dört şekilde çalışır."), body)
 
 
@@ -431,7 +440,7 @@ def models() -> tuple[str, str, str]:
     top = max((m.get("params") or 1 for m in MODELS), default=1)
     balls = "".join(f'<a href="{url("models/" + slug(m["name"]))}">{e(m["name"])}{yarn(i, f"{8 + 8 * ((m.get("params") or top) / top) ** .5:.1f}vw")}</a>' for i, m in enumerate(MODELS[:5]))
     body = f"""<section class="sheet1 f-violet st" style="padding-bottom:0"><h1>{L("Models", "Modeller")}</h1><p class="lead">{L("The language models published under the ALICE name. You can run them on your own computer, with or without ALICE Lumière.", "ALICE adıyla yayınlanan dil modelleri. Kendi bilgisayarında çalıştırabilirsin, ALICE Lumière ile ya da onsuz.")}</p>
-<div class="shelf">{art("cat")}{balls}</div>{tail(((26, 98), (50, 97)))}</section>
+<div class="shelf">{art("cat")}{balls}</div>{tail(((24, 98.6), (34, 99)))}</section>
 <section class="part f-violet">{tail(((31, 4), (80, 5)), ((60, 9), (97, 20)), ((90, 14), (98, 50)), ((96, 45), (94, 80)), ((90, 74), None))}<div style="padding:7vw 12vw 0 0">{model_rows("h2")}</div></section>
 {last("paper")}"""
     return (L("Models", "Modeller"), L("Language models published under the ALICE name.", "ALICE adıyla yayınlanan dil modelleri."), body)
@@ -456,7 +465,7 @@ def model(m: dict) -> tuple[str, str, str]:
     link = "" if m.get("draft") else buttons((L("Files on Hugging Face", "Dosyalar Hugging Face'te"), e(m["url"])))
     text = prose(own.read_text("utf-8")) if own.exists() else ""
     body = f"""<section class="sheet1 f-violet st" style="padding-bottom:0"><h1>{e(m['name'])}</h1><p class="lead"><a href="{url("models")}">{L("All models", "Bütün modeller")}</a></p>{note}{link}
-<div class="shelf">{art("cat")}{yarn(MODELS.index(m), "17vw")}</div>{tail(((26, 98), (50, 97)))}</section>
+<div class="shelf">{art("cat")}{yarn(MODELS.index(m), "17vw")}</div>{tail(((24, 98.6), (34, 99)))}</section>
 <section class="part f-violet">{tail(((31, 3), (80, 3)), ((60, 6), (97, 10)), ((93, 10), (98.5, 50)), ((97, 50), (98, 90)), ((92, 90), None))}<div class="duo" style="padding:7vw 9vw 0 0"><div class="text">{text}{run}
 <h2>{L("Test results", "Test sonuçları")}</h2>{f'<div class="scroll"><table><thead><tr><th>{L("Test", "Test")}</th><th>{L("Measure", "Ölçü")}</th><th>{L("Result", "Sonuç")}</th></tr></thead><tbody>{tests}</tbody></table></div>' if tests else f"<p>{L('The card has no test results.', 'Kartta test sonucu yok.')}</p>"}
 <h2>{L("Files", "Dosyalar")}</h2><div class="scroll"><table><tbody>{files}</tbody></table></div></div>
@@ -468,8 +477,8 @@ def model(m: dict) -> tuple[str, str, str]:
 def privacy() -> tuple[str, str, str]:
     note = "" if CFG["privacy_approved"] else f'<p class="note"><mark>{L("Draft", "Taslak")}</mark> {L("Not approved yet. Marked words are blanks to fill in.", "Henüz onaylanmadı. İşaretli yerler doldurulacak.")}</p>'
     body = f"""<section class="sheet1 f-aqua"><h1>{L("Privacy", "Gizlilik")}</h1><p class="lead">{L("What this site, the app and an ALICE account keep, and who can read it.", "Bu sitenin, uygulamanın ve ALICE hesabının ne sakladığı ve kimin okuyabildiği.")}</p>{note}</section>
-<section class="looks f-aqua st">{tail(((70, 98), (80, 98)), ((78, 99.4), None))}<figure>{art("head")}<figcaption>{L("The server can read this", "Sunucu bunları okuyabilir")}</figcaption></figure><figure>{art("head_shut")}<figcaption>{L("It can't read this", "Bunları okuyamaz")}</figcaption></figure></section>
-<section class="part f-paper">{tail(((88, 2), (97, 1)), ((92, 14), (99.5, 6)), ((86, 30), (99.5, 30)), ((93, 48), (99.5, 50)), ((86, 66), (99.5, 70)), ((92, 84), (99.5, 90)), ((82, 95), (90, 98)))}<div class="text long">{prose((HERE / 'text' / f'privacy.{LANG}.md').read_text('utf-8'))}</div></section>
+<section class="looks f-aqua st">{tail(((62, 42), (74, 34)), ((80, 46), (97, 44)), ((88, 78), (99.5, 80)))}<figure>{art("head")}<figcaption>{L("The server can read this", "Sunucu bunları okuyabilir")}</figcaption></figure><figure>{art("head_shut")}<figcaption>{L("It can't read this", "Bunları okuyamaz")}</figcaption></figure></section>
+<section class="part f-paper">{tail(((90, 3), (99.5, 3)), ((92, 14), (99.5, 10)), ((86, 30), (99.5, 30)), ((93, 48), (99.5, 50)), ((86, 66), (99.5, 70)), ((92, 84), (99.5, 90)), ((82, 95), (90, 98)))}<div class="text long">{prose((HERE / 'text' / f'privacy.{LANG}.md').read_text('utf-8'))}</div></section>
 {last("aqua")}"""
     return (L("Privacy", "Gizlilik"), L("What this site, the app and an ALICE account keep, and who can read it.", "Bu sitenin, uygulamanın ve ALICE hesabının ne sakladığı ve kimin okuyabildiği."), body)
 
@@ -516,9 +525,9 @@ def frame(page: str, main: str) -> str:
     links = "".join(f'<a href="{url(p)}"{" aria-current=page" if page == p else ""}>{n}</a>' for p, (n, _) in rooms().items())
     swap = f'<a class="lang" href="{url(page, other)}" lang="{other}" hreflang="{other}" data-lang="{other}">{"Türkçe" if other == "tr" else "English"}</a>'
     job = lambda k, en, tr: f'<button type="button" data-job="{k}">{L(en, tr)}</button>'  # noqa: E731
-    dock = f"""<div class="dock" role="region" aria-label="{L("Give ALICE a job", "ALICE'e iş ver")}"><div class="jobs" id="{pid}-jobs"><p>{L("No model runs on this page: the pointer is the app's own, the drawings and jobs are prepared.", "Bu sayfada bir model çalışmıyor: imleç uygulamanınki, çizimler ve işler önceden hazır.")}</p>
+    dock = f"""<div class="dock" role="region" aria-label="{L("Give ALICE a job", "ALICE'e iş ver")}"><div class="jobs" id="{pid}-dock"><p>{L("No model runs on this page: the pointer is the app's own, the drawings and jobs are prepared.", "Bu sayfada bir model çalışmıyor: imleç uygulamanınki, çizimler ve işler önceden hazır.")}</p>
 {job("cat", "Draw a cat", "Kedi çiz")}{job("house", "Draw a house", "Ev çiz")}{job("bike", "Draw a bicycle", "Bisiklet çiz")}{job("dark", "Make it dark", "Sayfayı karart")}{job("where", "Where's the download?", "İndirme nerede?")}{job("pick", "Let me show you a place", "Bir yer göstereyim")}</div>
-<button type="button" class="open" aria-expanded="false" aria-controls="{pid}-jobs">{L("Give ALICE a job", "ALICE'e iş ver")}</button><button type="button" class="halt" data-halt>{L("Stop", "Dur")}</button><button type="button" class="wipe" data-wipe hidden>{L("Wipe", "Sil")}</button></div><p class="sr said" role="status"></p>"""
+<button type="button" class="open" aria-expanded="false" aria-controls="{pid}-dock">{L("Give ALICE a job", "ALICE'e iş ver")}</button><button type="button" class="halt" data-halt>{L("Stop", "Dur")}</button><button type="button" class="wipe" data-wipe hidden>{L("Wipe", "Sil")}</button></div><p class="sr said" role="status"></p>"""
     inner = f"""<a class="skip" href="#{'main' if not ONE else pid}">{L("Skip to the content", "İçeriğe geç")}</a>
 <header><a class="home" href="{url('')}">{SUN}ALICE</a><button type="button" class="menu" aria-expanded="false">{L("Menu", "Menü")}</button><nav class="all" aria-label="{L('Pages', 'Sayfalar')}">{links}{swap}</nav></header>
 <main{'' if ONE else ' id="main"'}>{main}</main>{dock}"""
