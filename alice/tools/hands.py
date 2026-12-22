@@ -507,7 +507,9 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
                 _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
                        lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
             if step.carry is not None:
-                carried = step.carry.hold(step.number, step.grip, lambda until: _rest(ctx, until))
+                x, y = step.points[-1]
+                carried = step.carry.hold(step.number, step.grip, lambda until: _rest(ctx, until), lambda px: pg.dragTo(
+                    x - px, y, button=step.button, mouseDownUp=False, _pause=False))
             else:
                 _rest(ctx, time.monotonic() + step.grip)
         finally:
