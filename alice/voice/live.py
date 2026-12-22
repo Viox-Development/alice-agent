@@ -55,7 +55,7 @@ LIVE_GROUPS = {"desktop", "browser", "personal", "system", "automation"}
 # The memory vault's context sent after a spoken turn: bounded, so a long session does not flood the context.
 KASA_CONTEXT_CHARS = 4000
 # Detail on the Island while a tool runs: "Çalışıyorum · ..." (Working...)
-HUD_TOOLS = {"reflex": "ekranda", "computer_task": "ekranda", "computer": "ekranda", "ui_act": "ekranda",
+HUD_TOOLS = {"reflex": "ekranda", "hands": "ekranda", "computer_task": "ekranda", "computer": "ekranda", "ui_act": "ekranda",
              "browser": "tarayıcıda", "windows": "pencerelerde", "web_search": "arıyorum", "web_fetch": "okuyorum"}
 # live_screen = "auto": send a frame when the user talks about the screen ("şuna tıkla", "ekrandaki", "bu ne").
 SCREEN_WORDS = re.compile(

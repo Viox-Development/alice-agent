@@ -165,7 +165,7 @@ def test_text_goes_out_in_pieces_and_says_how_far_it_got(desk, monkeypatch):
     assert "".join(desk.typed) == "ığüşöç " * 10 and max(map(len, desk.typed)) == hands.CHUNK
     desk.typed.clear()
     monkeypatch.setattr(hands, "type_out", lambda t: (desk.typed.append(t), desk.agent.cancel.set()))
-    with pytest.raises(ToolError, match="24 of 70 characters"):
+    with pytest.raises(ToolError, match="40 of 70 characters"):
         desk.do({"do": "type", "text": "ığüşöç " * 10})
     assert len(desk.typed) == 1
 
@@ -331,6 +331,44 @@ def test_following_stays_on_the_one_that_was_meant(desk, monkeypatch):
     assert "followed it" in text and len(offs) > 8 and sorted(offs)[len(offs) // 2] < 40
 
 
+def test_following_finds_what_has_left_the_point_by_its_colour(desk, monkeypatch):
+    """The model's picture is a second old: at the point it gives there is only background by then."""
+    t0 = time.monotonic()
+    offs = []
+
+    def ball():
+        return -700 + 250 * (time.monotonic() - t0), 250
+
+    def paint(d, ox, oy):
+        d.ellipse((ox - 940, oy + 230, ox - 900, oy + 270), fill="red")  # nearer to the point, and it stays
+        x, y = ball()
+        d.ellipse((ox + x - 25, oy + y - 25, ox + x + 25, oy + y + 25), fill="red")
+
+    show(monkeypatch, paint)
+    desk.pg.on_call = lambda name: offs.append(math.hypot(desk.pg.at[0] - ball()[0], desk.pg.at[1] - ball()[1]))
+    text = desk.do({"do": "follow", "points": [[500, 150]], "colour": "#dd2020", "seconds": 1.5})
+    assert "followed it" in text and len(offs) > 8 and sorted(offs)[len(offs) // 2] < 40
+    with pytest.raises(ToolError, match="rrggbb"):
+        desk.do({"do": "follow", "points": [[500, 150]], "colour": "red"})
+
+
+def test_the_agent_asks_once_and_waits_no_second_time():
+    """`hands` asks before each step by itself and returns when the screen is at rest."""
+    from alice.agent import Agent
+    from alice.tools import outcome
+
+    assert "hands" in Agent.ASKS_ITSELF
+    slept = []
+    monkey = pytest.MonkeyPatch()
+    with monkey.context() as m:
+        m.setattr(outcome, "IS_WIN", True)
+        m.setattr(outcome, "windows", dict)
+        m.setattr(outcome, "uac_open", lambda: False)
+        m.setattr(outcome, "foreground", lambda: 0)
+        outcome.Watch(settled=True).note(slept.append)
+    assert sum(slept) == 0
+
+
 def test_following_ends_when_it_is_gone_or_the_user_takes_the_mouse(desk, monkeypatch):
     seen = iter(range(1000))
     show(monkeypatch, lambda d, ox, oy: next(seen) < 4 and d.ellipse((ox - 525, oy + 225, ox - 475, oy + 275), fill="red"))
@@ -351,3 +389,20 @@ def test_it_is_there_for_the_model_and_counts_as_control_of_the_computer():
     assert tool.summary({"steps": [{"do": "drag"}, {"do": "key"}]}) == "drag, key"
     step = declarations([tool.spec()])[0]["parameters"]["properties"]["steps"]["items"]
     assert step["properties"]["points"]["items"]["items"] and "drag" in step["properties"]["do"]["enum"]
+
+
+def test_stop_does_not_wait_for_the_marks_to_go(monkeypatch):
+    """Without a HUD, Windows takes two seconds to say so, and "dur" waited for that."""
+    from alice.hud.companion import ALICE
+    from alice.agent import Agent
+    from types import SimpleNamespace
+
+    cancel = threading.Event()
+    seen = []
+    monkeypatch.setattr(ALICE, "wipe", lambda: seen.append(cancel.is_set()))
+    monkeypatch.setattr("alice.tools.shell.background_foreground", lambda ctx, why: set())
+    monkeypatch.setattr("alice.tools.shell.kill_foreground", lambda ctx, skip=(): None)
+    monkeypatch.setattr("alice.tools.browser.abort_browser", lambda ctx, why: None)
+    monkeypatch.setattr("alice.tools.workflow.stop_runs", lambda ctx: None)
+    Agent.stop(SimpleNamespace(is_child=False, cancel=cancel, ctx=SimpleNamespace(state={})))
+    assert seen == [True]

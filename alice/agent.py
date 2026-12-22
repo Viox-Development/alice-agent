@@ -1945,10 +1945,6 @@ class Agent:
         from alice.tools.browser import abort_browser
         from alice.tools.shell import background_foreground, kill_foreground
 
-        if not self.is_child:  # what ALICE wrote and drew on the screen goes too
-            from alice.hud.companion import ALICE
-
-            ALICE.wipe()
         moved = background_foreground(self.ctx, "stop")  # before cancel: the waiting command must see it first
         self.cancel.set()
         plan = self.ctx.state.get("active_task")
@@ -1959,6 +1955,10 @@ class Agent:
             from alice.tools.workflow import stop_runs
 
             stop_runs(self.ctx)
+        if not self.is_child:  # what ALICE wrote and drew on the screen goes too; after the cancel, which must not wait for it
+            from alice.hud.companion import ALICE
+
+            ALICE.wipe()
         kill_foreground(self.ctx, skip=moved)
         abort_browser(self.ctx, "stop")  # a stuck browser call (only if one is running)
 
@@ -2403,7 +2403,7 @@ class Agent:
         return None
 
     # They ask for themselves, step by step (the first five), or send the computer no input (the rest).
-    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "ui_act", "browser", "ui_elements",
+    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "ui_act", "browser", "ui_elements",
                              "run_plan", "clipboard", "app"})
 
     def _step_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
@@ -2452,6 +2452,8 @@ class Agent:
 
         if not outcome.IS_WIN:
             return None
+        if tool.name == "hands":  # it has waited for the screen itself, and is called again and again in a game
+            return outcome.Watch(settled=True)
         return outcome.Watch(opening=tool.name in ("windows", "app") and args.get("action") in ("open", "launch"))
 
     def _fence(self, tool: Tool, result: ToolResult) -> ToolResult:
