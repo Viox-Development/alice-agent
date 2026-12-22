@@ -224,7 +224,7 @@ function greet() {
 // goes to the model only and is never the user's bubble: the chat shows ALICE's reply to it. lumiere.js hangs a
 // task's result on that reply as the task's label.
 // eslint-disable-next-line no-unused-vars
-function addReport(it) { return null; }
+function addReport() {}  // lumiere.js has it
 function addUser(text, mi, images) {
   const wrap = el("div", "turn-user");
   wrap.dataset.say = text;  // when the answer gets a 👎, know which request it answered
@@ -260,20 +260,7 @@ function addUser(text, mi, images) {
 }
 
 // The indicator also shows the time spent, so the interface doesn't look frozen during a long step.
-function showWorking(label) {
-  if (S.working) { S.working.querySelector(".lbl").textContent = label; return; }
-  const w = el("div", "working");
-  w.appendChild(svg(IC.spark, "spark"));
-  w.appendChild(el("span", "lbl shimmer", label));
-  const secs = el("span", "secs");
-  w.appendChild(secs);
-  const t0 = S.turnStart || performance.now();
-  w._timer = setInterval(() => {
-    const s = Math.round((performance.now() - t0) / 1000);
-    secs.textContent = s >= 3 ? fmtSecs(s) : "";
-  }, 1000);
-  S.working = add(w);
-}
+function showWorking() {}  // lumiere.js has it
 function hideWorking() { if (S.working) { clearInterval(S.working._timer); S.working.remove(); S.working = null; } }
 function fmtSecs(s) { return s < 60 ? _("{secs} s", { secs: s }) : _("{m} min {s} s", { m: Math.floor(s / 60), s: s % 60 }); }
 
@@ -341,23 +328,7 @@ function closeThought(c) {
   c.thought.sum.lastChild.textContent = _("thought for {secs} s", { secs });
 }
 
-function onDelta(t) {
-  const c = ensureAi();
-  closeThought(c);
-  c.text += t;
-  if (!c.raf) {
-    c.raf = true;
-    requestAnimationFrame(() => {
-      c.raf = false;
-      if (S.cur !== c) return;
-      const stick = nearBottom();
-      setMd(c.prose, c.text);
-      c.prose.classList.add("cursor");
-      if (stick) scroller.scrollTop = scroller.scrollHeight;
-      else updateJump();
-    });
-  }
-}
+function onDelta() {}  // lumiere.js has it
 function onStreamEnd(text, source) {
   const c = S.cur;
   if (!text) {
@@ -824,28 +795,7 @@ function fileKind(name) {
   for (const [rx, label, color] of FILE_KIND) if (rx.test(name)) return [label, color];
   return [_("file"), "var(--faint)"];
 }
-function fileCards(files) {
-  const box = el("div", "file-cards");
-  for (const f of files) {
-    const [kind, color] = fileKind(f.name);
-    const card = el("div", "file-card");
-    const ext = el("span", "fc-ext", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
-    ext.style.setProperty("--fc", color);
-    const meta = el("span", "fc-meta");
-    const dir = (f.path || "").replace(/[\\/][^\\/]*$/, "");
-    meta.append(el("b", "", f.name), el("small", "", `${kind} · ${fmtSize(f.size || 0)}` + (dir ? ` · ${dir}` : "")));
-    const acts = el("span", "fc-acts");
-    const open = el("button", "btn ghost", _("Open"));
-    open.addEventListener("click", () => openFile(f));
-    const folder = iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true }));
-    acts.append(open, folder);
-    card.title = f.path;
-    card.append(ext, meta, acts);
-    meta.addEventListener("click", () => openFile(f));
-    box.appendChild(card);
-  }
-  return box;
-}
+function fileCards() {}  // lumiere.js has it
 // Show a file without leaving the app: markdown is rendered, code highlighted, CSV becomes a table, HTML is in an isolated frame.
 async function previewFile(f) {
   const r = await api("/api/file_preview?path=" + encodeURIComponent(f.path));
@@ -925,7 +875,7 @@ async function previewFile(f) {
    its text as the answer. Only the last box is clickable; once a new message is written the older ones fade. */
 // the day's cards and suggestion cards (lumiere.js draws them and replaces this)
 // eslint-disable-next-line no-unused-vars
-function cardNode(card) { return null; }
+function cardNode() {}  // lumiere.js has it
 function nextStepCard(card, live) {
   $$(".next-step").forEach((n) => n.classList.add("stale"));
   const box = el("div", "next-step" + (live ? "" : " stale"));

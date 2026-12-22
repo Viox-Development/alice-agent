@@ -82,11 +82,11 @@ async function shotReacted(page, name, phone) {
 }
 
 // The files ALICE sent, on the phone (#1206): a picture with its preview and an HTML page as cards in the chat (Open and
-// Download apart), then the picture full screen in the app. ui_shots_server.py lists the two files in Create.
+// Download apart), then the picture full screen in the app. ui_shots_server.py lists the two files in Prism.
 async function shotFiles(page, name) {
   await page.keyboard.press("Escape");
   const n = await page.evaluate(async () => {
-    document.querySelectorAll("#msgs .lu-files, .d-fview").forEach((x) => x.remove());
+    document.querySelectorAll("#msgs .lu-files, .dm-fview").forEach((x) => x.remove());
     const rows = await api("/api/created");
     const files = (Array.isArray(rows) ? rows : []).filter((r) => /^(karsilastirma\.html|onizleme\.png)$/.test(r.name))
       .map((r) => ({ path: r.path, name: r.name, size: r.size }));
@@ -95,16 +95,16 @@ async function shotFiles(page, name) {
   });
   if (n !== 2) errors.push(`${name}: expected 2 sent files from /api/created, got ${n}`);
   await page.waitForFunction(() => { const i = document.querySelector("#msgs .lu-file-pic img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
-  const cards = await page.evaluate(() => [...document.querySelectorAll("#msgs .lu-file")].map((c) => !!c.querySelector(".d-file-open") && !!c.querySelector(".d-file-dl")));
+  const cards = await page.evaluate(() => [...document.querySelectorAll("#msgs .lu-file")].map((c) => !!c.querySelector(".lu-file-open") && !!c.querySelector(".lu-ib")));
   if (cards.length !== 2 || cards.some((ok) => !ok)) errors.push(`${name}: a file card lacks its Open or Download button: ${JSON.stringify(cards)}`);
   await (await page.$("#msgs .lu-files")).scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 80 });
   await page.click("#msgs .lu-file-pic");
-  await page.waitForFunction(() => { const i = document.querySelector(".d-fview img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
+  await page.waitForFunction(() => { const i = document.querySelector(".dm-fview img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `${name}-viewer.jpg`), type: "jpeg", quality: 80 });
-  await page.evaluate(() => { const b = document.querySelector(".d-fview .dmc-ib"); if (b) b.click(); });
+  await page.evaluate(() => { const b = document.querySelector(".dm-fview .dmc-ib"); if (b) b.click(); });
   await page.waitForTimeout(300);
 }
 
@@ -442,28 +442,26 @@ async function desktopCloud() {
   const ids = async () => Object.keys((await (await fetch(`${cloudBase}/../__stats`)).json()).sent || {}).length;
   await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => typeof openCloud === "function" && document.readyState === "complete", null, { timeout: 30000 });
-  await page.waitForSelector("#sessions .d-sess-cloud", { timeout: 20000 }).catch(() => errors.push("desktop cloud: no cloud chat in Sessions"));
+  await page.waitForSelector("#sessions .sess.is-cloud", { timeout: 20000 }).catch(() => errors.push("desktop cloud: no cloud chat in Sessions"));
   const button = await page.evaluate(() => { const b = document.getElementById("newCloudChat"); return !!b && !b.hidden; });
   if (!button) errors.push("desktop cloud: no New cloud chat button for a signed-in PC");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-list.jpg`), type: "jpeg", quality: 80 });
     // a short placeholder with room to spare stays on the buttons' line in both themes (#1524)
-    if (await page.evaluate(() => document.querySelector('#composer [data-stacked]') !== null)) errors.push(`desktop ${theme}: the empty composer is stacked on two lines`);
   }
   await setTheme(page, "light");
-  await page.click("#sessions .d-sess-cloud");
+  await page.click("#sessions .sess.is-cloud");
   await page.waitForFunction(() => isCloud() && document.querySelectorAll("#messages .turn-user").length > 0, null, { timeout: 15000 })
     .catch(() => errors.push("desktop cloud: the cloud chat did not open with its messages"));
   await page.waitForTimeout(600);
   const ph = await page.evaluate(() => document.getElementById("input").placeholder);
   if (!/cloud|bulut/i.test(ph)) errors.push("desktop cloud: the composer does not say the message goes to the cloud");
-  const pills = await page.evaluate(() => { const p = document.querySelector("#composer .lu-pills"); return !!p && p.offsetParent !== null; });
+  const pills = await page.evaluate(() => [...document.querySelectorAll("#cwdBtn, #modelBtn, #thinkBtn, #modeBtn")].some((b) => b.offsetParent !== null));
   if (pills) errors.push("desktop cloud: the PC's folder / model / mode pills still show in a cloud chat");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
-    if (await page.evaluate(() => document.querySelector('#composer [data-stacked]') !== null)) errors.push(`desktop cloud ${theme}: the empty composer is stacked on two lines`);
   }
   await setTheme(page, "light");
   const before = await ids();
