@@ -31,33 +31,47 @@ socketserver.BaseServer.serve_forever = _serve_forever_quick_stop  # type: ignor
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 
-# A test that replaces time.sleep or time.monotonic replaces it for the whole process, and threads that an earlier test
-# left behind (daemons; some wait for minutes) got the fake too: their sleeps stood in the test's list, their looks at the
-# clock moved it on, and it failed now and then on a busy machine (#1682). Those threads keep the real functions.
+# A test that replaces a function of the standard library (time.sleep, os.replace, subprocess.run) replaces it for the whole
+# process, and threads that an earlier test left behind (daemons; some wait for minutes) got the fake too: their sleeps
+# stood in the test's list, their looks at the clock moved it on, their saved file was the one that had to fail, and the
+# test failed now and then on a busy machine (#1682). Those threads keep the real function.
+import functools  # noqa: E402
+import inspect  # noqa: E402
+import sys  # noqa: E402
 import threading  # noqa: E402
-import time  # noqa: E402
+import types  # noqa: E402
 
-_REAL_TIME = {n: getattr(time, n) for n in ("sleep", "monotonic", "time", "perf_counter")}
 _left_behind: set[threading.Thread] = set()
 _real_setattr = pytest.MonkeyPatch.setattr
+_FUNCTIONS = (types.FunctionType, types.MethodType, types.BuiltinFunctionType, functools.partial)
 
 
-def _for_this_test_only(name: str, fake: Callable[..., Any]) -> Callable[..., Any]:
-    real = _REAL_TIME[name]
+def _of_the_standard_library(owner: Any) -> bool:
+    name = owner.__name__ if inspect.ismodule(owner) else owner.__module__ if inspect.isclass(owner) else ""
+    return name.partition(".")[0] in sys.stdlib_module_names
 
+
+def _for_this_test_only(real: Callable[..., Any], fake: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fake)
     def call(*a: Any, **kw: Any) -> Any:
         return (real if threading.current_thread() in _left_behind else fake)(*a, **kw)
 
-    call.fake = fake  # type: ignore[attr-defined]
+    call.replaces = real  # type: ignore[attr-defined]
     return call
 
 
-def _setattr(self, target, name, *a, **kw):
-    _real_setattr(self, target, name, *a, **kw)
-    for n, real in _REAL_TIME.items():
-        now = getattr(time, n)
-        if now is not real and not hasattr(now, "fake") and callable(now):
-            setattr(time, n, _for_this_test_only(n, now))
+def _setattr(self, *a, **kw):
+    before = len(self._setattr)
+    _real_setattr(self, *a, **kw)
+    if len(self._setattr) == before:
+        return
+    owner, name, old = self._setattr[-1]
+    fake = inspect.getattr_static(owner, name, None)
+    kinds = types.FunctionType if inspect.isclass(owner) else _FUNCTIONS  # in a class anything else has no self to pass on
+    if (_of_the_standard_library(owner) and isinstance(fake, kinds) and isinstance(old, (*_FUNCTIONS, type))
+            and not hasattr(fake, "replaces") and not inspect.iscoroutinefunction(fake)
+            and getattr(fake, "__globals__", None) is not globals()):  # this file's own guards hold for every thread
+        setattr(owner, name, _for_this_test_only(getattr(old, "replaces", old), fake))
 
 
 pytest.MonkeyPatch.setattr = _setattr  # type: ignore[method-assign]
