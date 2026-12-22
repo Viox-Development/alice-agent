@@ -1544,9 +1544,11 @@ class Agent:
             self.lasting = self._lasted = words
         elif self._lasted and not self.lasting and deeds.resumes(words):
             self.lasting = self._lasted
-        elif not self.lasting and deeds.order(words):
+        elif self.lasting:
+            self.lasting = deeds.with_more(self.lasting, words)
+        elif deeds.order(words):
             self._lasted = ""  # another job: a later "devam et" is about this one
-        self._lasts_since = time.monotonic()
+        self._idle, self._lasts_since = 0, time.monotonic()
 
     def _not_over(self, answer: str) -> str:
         """In a job that lasts until "dur", a sentence is no end: what the model is told then ("" = the turn may end). It

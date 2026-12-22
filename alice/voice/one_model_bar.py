@@ -190,6 +190,7 @@ class BarSession(ScreenSession):
         self._mode = "drive"  # what the service knows of the bar's mode
         self._acted = False  # a step was taken for the running request
         self._last = ""  # what the last step came to
+        self._wanted = ""  # what the user asked for in this turn, spoken or typed
         self._pushed = 0  # answers in a row that went back to the model because nothing was behind them (deeds.py)
         self._mended = 0  # connections this turn has had after its first
 
@@ -595,13 +596,15 @@ class BarSession(ScreenSession):
                     return
                 except LiveError:
                     pass  # known by `lost`
-            elif not self._acted and (not step.heard or deeds.order(step.heard)):
+            elif not self._acted and deeds.order(step.heard or self._wanted):
                 self.log("live bar: it said it did something and had not, twice; the user is told")
                 if self._stream is not None:
                     self._stream.on_reset()
                 step.text = deeds.honest()
         else:
             self._pushed = 0
+        if not (self.in_turn or step.calls):
+            self._acted = False  # (a rule that was kept) the next request has nothing behind it yet
         self._pointer("said" if step.text.strip() else "quiet", step.text)
         if self._wipes(step.heard) and step.calls:
             self._answer(step.calls, WIPED)
@@ -653,7 +656,7 @@ class BarSession(ScreenSession):
         if ALICE.drawn and wipe_words(step.heard):
             return ""  # they are off the screen already
         said = step.text.strip()
-        if step.heard and (deeds.question(step.heard) or self.in_turn and not deeds.order(step.heard)):
+        if deeds.question(step.heard or self._wanted) or step.heard and self.in_turn and not deeds.order(step.heard):
             return ""  # "yaptın mı?", or a word beside the job
         if not self._acted or step.heard and self.in_turn:
             return deeds.nothing_done(said)
@@ -897,12 +900,13 @@ class BarSession(ScreenSession):
     def enter(self) -> None:
         """A turn starts with this session's step."""
         self.in_turn = True
-        self._acted, self._last, self._pushed, self._mended = False, "", 0, 0
+        self._acted, self._last, self._wanted, self._pushed, self._mended = False, "", "", 0, 0
         self._listen_in()
 
     def leave(self) -> None:
         """The turn is over, or goes on without this session. An open microphone stays open."""
-        self.in_turn = False
+        self.in_turn = self._acted = False
+        self._wanted = ""
         self._left = time.monotonic()
         self._let_go()
         calls, self._calls = self._calls, {}
@@ -944,6 +948,7 @@ class BarSession(ScreenSession):
         self.redirect = False
         if set(calls) - set(results) or not (calls or notes or shown):
             raise LiveError("the conversation went on without it")
+        self._wanted = wish = _wish(messages)
         if calls:
             self._acted, self._last = True, results[list(calls)[-1]]
         rows: list[dict[str, Any]] = []
@@ -962,7 +967,7 @@ class BarSession(ScreenSession):
             self._stream = None
             return ChatResult({"role": "assistant", "content": _("Done.")}, "gemini", self.model, {}, time.monotonic() - t0)
         self._single = ""
-        if rows and (wish := _wish(messages)):
+        if rows and wish:
             # Every picture pushes the oldest part of the session out of its memory, and after a few steps that was what the
             # user had asked for: it answered "what next?". So each result carries the request.
             rows[-1]["response"]["the_user_asked"] = wish
@@ -996,7 +1001,7 @@ class BarSession(ScreenSession):
                 raise
             if stream is not None:
                 stream.on_reset()
-            step = self._from_here(messages, rows, told, shown, stopped)
+            step = self._from_here(rows, told, shown, stopped)
         finally:
             self._stream = None
         if step.heard:
@@ -1011,12 +1016,12 @@ class BarSession(ScreenSession):
         return ChatResult(msg, "gemini", self.model, step.usage, time.monotonic() - t0)
 
 
-    def _from_here(self, messages: list[dict[str, Any]], rows: list[dict[str, Any]], notes: list[str],
-                   shown: list[dict[str, Any]], stopped: Callable[[], bool]) -> Step:
+    def _from_here(self, rows: list[dict[str, Any]], notes: list[str], shown: list[dict[str, Any]],
+                   stopped: Callable[[], bool]) -> Step:
         """The job, told to a connection that wasn't there for it."""
         done = [f"{r['name']}: {' '.join(str(r['response']['result']).split())[:1500]}" for r in rows]
         text = ("[A note, not the user: this is a new connection in the middle of a job of yours. They asked: \""
-                + _wish(messages) + "\"." + ("\nWhat came of your last step:\n" + "\n".join(done) if done else "")
+                + self._wanted + "\"." + ("\nWhat came of your last step:\n" + "\n".join(done) if done else "")
                 + "\nThe newest picture shows how it stands. Take the next step now, and don't repeat what is done.]")
         self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": "\n\n".join([text, *notes])}, *shown]}],
                                       "turnComplete": True}})

@@ -105,6 +105,47 @@ def test_a_question_and_a_chat_are_answered_as_they_are(app, monkeypatch):
     assert "called no tool" not in json.dumps(sent)
 
 
+def test_the_next_request_has_nothing_behind_it_either(app, monkeypatch):
+    """The first of several was done; the promises to the ones after it came at 14:55, 14:56 and 14:57."""
+    st, _ = app
+
+    def on(m, w):
+        if "called no tool" in json.dumps(m):
+            w.say(calls("reflex", cid="c2", goal="paint", at=[1, 1]))
+        elif "toolResponse" in m:
+            w.say(says("Oldu."))
+
+    ws = connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch)
+    v, tid = ear_of(st, monkeypatch)
+    for said, goal in ((("ayarları aç", calls("reflex", goal="ayarlar", at=[1, 1])), "ayarlar"), (("Paint'i aç", says("Hemen açıyorum.")), "paint")):
+        for _ in range(4):
+            v.mic(tid, LOUD)
+        until(lambda: v.ear.session is not None and v.ear.session.usable)
+        ws.say(heard(said[0]), said[1])
+        until(lambda goal=goal: goal in ran)
+        until(lambda: not chat.busy)
+        time.sleep(0.4)  # words sooner than a person can say them count to the answer before (WORDS_GRACE)
+    v.end(tid)
+
+
+def test_what_was_typed_as_a_question_is_answered_as_it_is(app, monkeypatch):
+    st, _ = app
+    sent = []
+
+    def on(m, w):
+        sent.append(m)
+        if m.get("clientContent", {}).get("turnComplete"):
+            w.say(says("Kod yazdım."))
+
+    connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    st.send("bugün ne yaptın?", sid=chat.sid)
+    idle(chat)
+    assert chat.agent.messages[-1]["content"] == "Kod yazdım." and "called no tool" not in json.dumps(sent)
+
+
 def test_done_on_top_of_a_failed_step_goes_back_once(app, monkeypatch):
     st, _ = app
     notes = []
@@ -207,6 +248,10 @@ def test_the_chat_model_goes_on_too_and_devam_et_takes_the_job_up_again(app, mon
     a = chat.agent
     a._keep_on(UNTIL)
     assert a.lasting == UNTIL and "Take the next step" in a._not_over("Biraz oynadım.")
+    a._keep_on("aferin")
+    assert a.lasting == UNTIL
+    a._keep_on("bırak onu, Paint'i aç")
+    assert "Paint'i aç" in a.lasting and UNTIL[:20] in a._not_over("Tamam.")
     a.lasting = ""  # the turn ended by itself
     a._keep_on("niye durdun, devam et")
     assert a.lasting == UNTIL

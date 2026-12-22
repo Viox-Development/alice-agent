@@ -989,7 +989,9 @@ class OneModelSession(ScreenSession):
             self.lasting = self._lasted = words.strip()
         elif self._lasted and not self.lasting and deeds.resumes(words):
             self.lasting = self._lasted
-        elif not self.lasting and deeds.order(words):
+        elif self.lasting:
+            self.lasting = deeds.with_more(self.lasting, words)
+        elif deeds.order(words):
             self._lasted = ""
         self._idle, self._lasts_since = 0, time.monotonic()
 

@@ -119,6 +119,12 @@ def resumes(words: str) -> bool:
     return bool(_RESUMES.search(said)) and len(said.split()) <= 6
 
 
+def with_more(job: str, words: str) -> str:
+    """The job as it is now: "bırak onu, Paint'i aç" or "daha hızlı oyna" said into it counts from then on."""
+    words = " ".join(words.split())
+    return f"{job[:150]} / {words[:120]}" if order(words) else job
+
+
 def goes_on(text: str) -> bool:
     """An answer in a job that lasts until "dur" which is no reason to end it."""
     text = (text or "").strip()
@@ -126,4 +132,4 @@ def goes_on(text: str) -> bool:
 
 
 def go_on(words: str) -> str:
-    return GO_ON.format(words=_short(words, 200))
+    return GO_ON.format(words=_short(words, 300))
