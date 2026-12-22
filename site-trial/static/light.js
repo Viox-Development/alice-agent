@@ -120,7 +120,7 @@
       }
       // ten seconds as a day: the light crosses the sky while the number runs down
       counter(p, rest, o, end) {
-        const slim = W < 700, mid = () => ({ ...rest, x: p.x + p.w / 2, e: this.live ? Math.max(60, this.light(p.base).e) : rest.e }), a = slim ? [14, 120] : [26, 205]; this.span = [p.x + p.w * .24, p.x + p.w * .76]; this.end = end;
+        const slim = W < 700, mid = () => ({ ...rest, x: this.live ? p.x + p.w / 2 : rest.x, e: this.live ? Math.max(60, this.light(p.base).e) : rest.e }), a = slim ? [14, 120] : [26, 205]; this.span = [p.x + p.w * .24, p.x + p.w * .76]; this.end = end;
         this.sign = (t) => { const m = mid(), done = t === end, at = done ? { ...m, x: rest.x } : m; o.word = G.sign(G.text(t), at, { x: p.x, w: p.w, a1: a[0], a2: Math.min(a[1], G.reach(at, p.h) * (done ? .74 : .9)), wide: done ? .9 : 1.15, fill: done ? .6 : .8, left: 16, right: W - 30 }); this.now = t; ask(); };
         this.sign(this.now || "10"); this.items.push({ base: p.base, draw: (L) => { o.draw(L); this.speak(o.t, L, o.word); } });
       }
@@ -285,7 +285,7 @@
     first.classList.contains("open") ? new Opening(first) : new Floor(first);
     $$(".lit").forEach((n) => { if (n !== first) new Floor(n); });
     const boards = $$(".board").map((n) => new Board(n));
-    wear(); lamp.classList.add("is-live"); layout();
+    root.classList.add("js"); wear(); lamp.classList.add("is-live"); layout();
     addEventListener("scroll", () => { scrolled = scrollY; ask(); }, { passive: true, ...on });
     addEventListener("resize", layoutSoon, on); addEventListener("load", layoutSoon, on); document.fonts?.ready.then(layoutSoon);
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => { if (!store.get("light") && e.matches !== night) hand(); }, on);

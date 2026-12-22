@@ -102,7 +102,7 @@ kbd { padding: 1px 7px; border-radius: 6px; background: var(--ghost-sel); font: 
 /* --- everything that stands on the floor */
 .lit { position: relative; overflow: hidden; padding: clamp(80px, 13vh, 140px) var(--edge) 0; }
 .floor { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; -webkit-mask: linear-gradient(#000 45%, transparent); mask: linear-gradient(#000 45%, transparent); }
-.floor canvas, .floor svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; } .floor canvas { opacity: .8; } .is-night .floor canvas { opacity: .42; }
+.floor canvas, .floor svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; } .floor canvas { opacity: .8; } .is-night .floor canvas { opacity: .55; }
 .lit > :not(.floor, .sky) { position: relative; z-index: 2; }
 .lit.first { padding-top: clamp(150px, 19vh, 190px); }
 .two { display: grid; grid-template-columns: 1fr 1.1fr; gap: 28px clamp(28px, 6vw, 100px); align-items: end; }
@@ -158,7 +158,7 @@ dl { margin: 18px 0 0; } dl div { padding: 11px 0; border-bottom: 1px solid var(
 @media (min-width: 900px) { .baked.slim { display: none; } }
 @media (max-width: 699px) {
   .six { width: 90%; gap: 0 5px; margin-top: 34px; } .six li { border-radius: 6px 6px 0 0; aspect-ratio: 1 / 2.3; } .after { margin-top: 260px; } .focus .stand { width: 264px; margin: 36px auto 0 0; } .focus .stand img { aspect-ratio: 780 / 1280; object-fit: cover; object-position: top; } .charge .stand { width: auto; margin: 44px -20px 0; border-radius: 18px 18px 0 0; } .keeps { grid-template-columns: 1fr; }
-  .panes { gap: 0 6px; width: 96%; margin-top: 40px; } .panes :is(a, div) { height: 128px; font-size: 15px; border-radius: 9px 9px 0 0; padding: 0 4px; gap: 6px; } .panes small { font-size: 12px; } .panes.few { width: 78%; } .panes.few :is(a, div) { font-size: 19px; } .get { padding-bottom: 260px; }
+  .panes { gap: 0 6px; width: 96%; margin-top: 40px; } .panes :is(a, div) { height: 128px; font-size: 15px; border-radius: 9px 9px 0 0; padding: 0 4px; gap: 6px; } .panes small { font-size: 12px; } .panes.few { width: 88%; } .panes.few :is(a, div) { font-size: 17px; } .get { padding-bottom: 260px; }
   .top .long, .top .extra { display: none; } .top .short { display: inline; } .cmd pre { padding-right: 18px; padding-bottom: 60px; } .copy { top: auto; bottom: 8px; }
 }
 @media (max-width: 359px) { .top .home { display: none; } }
