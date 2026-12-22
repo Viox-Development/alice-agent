@@ -7,7 +7,7 @@ SHOTS_DEMO=1 gives the README pictures something to show (#230): a small project
 folder, and a scripted model that, when asked, runs the test, reads the code, fixes it and runs the test again. The
 tools really run (the test really fails and then passes); only the model's words are scripted.
 
-SHOTS_HOME: the throwaway home, in place of a new one. SHOTS_KASA=1: with Memory. SHOTS_SOCKET: listen on this Unix
+SHOTS_HOME: a home that is already filled (scripts/ui_compare_demo.py), in place of a new empty one; Memory is on there. SHOTS_SOCKET: listen on this Unix
 socket instead of a port, with the key in ALICE_WEB_TOKEN, as one person's ALICE on the web does (scripts/web_app/run.py)."""
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 HOME = {"ALICE_HOME": os.environ.get("SHOTS_HOME") or tempfile.mkdtemp(prefix="alice-shots-"),
-        "ALICE_KASA": os.environ.get("SHOTS_KASA", "0")}
+        "ALICE_KASA": os.environ.get("SHOTS_KASA") or ("1" if os.environ.get("SHOTS_HOME") else "0")}
 os.environ.update(HOME)
 os.environ.setdefault("ALICE_LANG", os.environ.get("SHOTS_LANG", "en"))
 # The pictures show a made-up user, not whoever takes them (the app greets and labels the account by the login name)

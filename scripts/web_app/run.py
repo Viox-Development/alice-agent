@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +34,11 @@ os.environ["ALICE_HOME"] = str(STATE / "server")
 LANG = os.environ.get("SHOTS_LANG", "en")
 SHOTS = {"SHOTS_DEMO": "1", "SHOTS_KASA": os.environ.get("SHOTS_KASA", "1"), "SHOTS_LANG": LANG}
 ADDRESS = "ada@example.com"
+WORK, NOW = STATE / "work", time.time()  # the same folder and the same day for both, so their pictures can be compared
 
 from alice import cloud  # noqa: E402
 from alice.account import api, crypto, link, mailer, settings, store, web, webapps  # noqa: E402
+from scripts import ui_compare_demo  # noqa: E402
 
 
 class Mail:
@@ -57,8 +60,9 @@ class Mail:
 def demo_command(account: str, root: Path, path: Path, token: str, lang: str) -> tuple[list[str], dict[str, str]]:
     """webapps.web_app_command(), with the demo in place of an empty ALICE."""
     _command, env = webapps.web_app_command(account, root, path, token, lang)
-    env.update(SHOTS, SHOTS_SOCKET=str(path), SHOTS_HOME=env["ALICE_HOME"], SHOTS_WORK=env["HOME"])
-    Path(env["ALICE_HOME"]).mkdir(parents=True, exist_ok=True)
+    env.update(SHOTS, SHOTS_SOCKET=str(path), SHOTS_HOME=env["ALICE_HOME"], SHOTS_WORK=str(WORK))
+    if not Path(env["ALICE_HOME"], "config.toml").exists():
+        ui_compare_demo.seed(Path(env["ALICE_HOME"]), WORK, LANG, NOW)
     return [sys.executable, str(ROOT / "scripts" / "ui_shots_server.py")], env
 
 
@@ -99,9 +103,10 @@ def main() -> None:
     options = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
     site, httpd = account_server(options.port, webapps.web_app_command if options.real else demo_command)
+    ui_compare_demo.seed(STATE / "desktop", WORK, LANG, NOW)
     desktop = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "ui_shots_server.py")], stdout=subprocess.PIPE,
                                text=True, env={**os.environ, **SHOTS, "SHOTS_HOME": str(STATE / "desktop"),
-                                               "SHOTS_WORK": str(STATE / "desktop-work")})
+                                               "SHOTS_WORK": str(WORK)})
     try:
         cookie = signed_in(site)
         print(json.dumps({"url": site.conf.origin + "/", "cookie": cookie,
