@@ -99,6 +99,19 @@ def test_windows_elevation_mismatch_is_blocking(monkeypatch):
     assert rep.get("elevation").status == readiness.OK
 
 
+def test_the_window_behind_the_bar_is_the_one_asked_about(monkeypatch):
+    """The user has just spoken to the bar, so it is the window in front, and it never runs as administrator."""
+    from alice.reflex import instant, observers
+    from alice.safety.privacy import WindowInfo
+
+    front = ["ALICE Live"]
+    monkeypatch.setattr(observers, "foreground_title", lambda: front[0])
+    monkeypatch.setattr(instant, "front_window", lambda: WindowInfo("Task Manager", "", (0, 0, 900, 700), False, 77))
+    assert readiness._behind_the_bar() == 77
+    front[0] = "Notepad"
+    assert readiness._behind_the_bar() == 0
+
+
 def test_windows_uia_and_microphone(monkeypatch):
     monkeypatch.setattr(readiness, "_module_available", lambda name: name != "pywinauto")
     monkeypatch.setattr(readiness, "_win_microphone_denied", lambda: True)

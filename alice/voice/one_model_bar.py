@@ -128,7 +128,7 @@ class BarSession(ScreenSession):
     STEP_WAIT = 20.0  # s for each step after that
     SETTLED = 0.15  # s without a new piece of transcript after they finished: these are all their words
     REFUSE = 3.0  # s after "dur": a step the model had still on its way is not taken
-    TAIL = 0.5  # s: a sound this soon after "dur" took effect is the rest of that word, not the next request
+    END_OF_DUR = 0.3  # s: a sound this soon after "dur" took effect is the rest of that word, not the next request
     WORDS_GRACE = 0.3  # s: how long a decided step waits for the transcript of what was said
     LATE_WORDS = 2.0  # s: how long a request waits for its words before it goes on without them
     QUIET = 1.0  # s after a sound in which its words may still come: before that an empty answer does not end a job
@@ -541,7 +541,7 @@ class BarSession(ScreenSession):
             self._answer(step.calls, "not done: the user said stop. Wait for the user.")
             threading.Thread(target=self._halt, daemon=True, name="alice-live-bar-stop").start()
             return
-        if not step.heard and time.monotonic() - self._stopped < self.REFUSE and self._voice_at < self._stopped + self.TAIL:
+        if not step.heard and time.monotonic() - self._stopped < self.REFUSE and self._voice_at < self._stopped + self.END_OF_DUR:
             # Nobody has spoken since "dur", so this belongs to what was stopped. Her "tamam" to it is no request either: it
             # began a turn that waited for words, took those of the next request, and that one was then refused.
             self._answer(step.calls, "not done: the user said stop. Wait for the user.")
