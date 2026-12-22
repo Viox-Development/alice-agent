@@ -34,6 +34,11 @@ def chat_model(model: str) -> bool:
     return not _NOT_CHAT.search(model.lower())
 
 
+def _parts(number: str) -> list[float]:
+    """"5.10" is newer than "5.9"."""
+    return [float(x) for x in number.split(".")]
+
+
 def family(model: str) -> tuple[str, tuple[float, ...], int]:
     """(family, version, number of variant words): "claude-opus-4-8" -> ("claude opus", (4, 8), 0)."""
     name = re.split(r"[/]", model.lower())[-1].split(":")[0]
@@ -47,12 +52,12 @@ def family(model: str) -> tuple[str, tuple[float, ...], int]:
                 words.append(tok)
         elif re.fullmatch(r"\d+(\.\d+)?", tok):
             if len(tok.split(".")[0]) < 4:  # a longer number is a date
-                version.append(float(tok))
+                version += _parts(tok)
         elif tok in _VARIANT:
             variants += 1
         elif m := re.fullmatch(r"([a-z]+?)v?(\d+(?:\.\d+)?)", tok):  # k3.1, qwen3.8, v4.1
             words.append(m.group(1))
-            version.append(float(m.group(2)))
+            version += _parts(m.group(2))
         else:
             words.append(tok)
     return " ".join(words), tuple(version), variants
