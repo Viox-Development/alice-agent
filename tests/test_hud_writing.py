@@ -149,6 +149,12 @@ def test_the_marks_of_a_moved_page_are_not_written_anew(monkeypatch):
     assert len(s.of("guide:n")) == count, "nothing is painted while nothing moves"
 
 
+def test_the_island_opens_wide_enough_for_the_sentence_that_is_written_in_it(monkeypatch):
+    s = Screen(monkeypatch)
+    s.run(0.03, GUIDE)
+    assert (s.hud.island.w.x, s.hud.island.h.x) == (s.hud.island.w.target, s.hud.island.h.target)
+
+
 def test_guides_next_sentence_is_written_from_its_beginning(monkeypatch):
     s = Screen(monkeypatch)
     s.run(0.3, GUIDE)

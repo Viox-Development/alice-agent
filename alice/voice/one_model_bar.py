@@ -618,7 +618,7 @@ class BarSession(ScreenSession):
                 if self._stream is not None:
                     self._stream.on_reset()
                 self.log("live bar: it said it did something and had not; sent back to do it" if not self._acted or deeds.failed(self._last)
-                         else "live bar: it said it was done; sent back to hold that against the whole request")
+                         else "live bar: what it said does not fit its steps; sent back to hold it against the whole request")
                 try:
                     self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": note}]}], "turnComplete": True}})
                     self._no_better(step)
@@ -718,9 +718,14 @@ class BarSession(ScreenSession):
     LOOKS = 2  # times a turn's "done" goes back: once it was wrong it may be wrong again, but the user waits for each
 
     def _half_done(self, step: Step) -> str:
-        """"Yaptım", and every step worked, but none was about a part of what they asked for: what the model is told."""
+        """"Yaptım", and every step worked, but none was about a part of what they asked for; or "yapamadım", and every step
+        worked: what the model is told."""
         if (step.calls or self._calls or self._cut or step.heard or not (self.in_turn and self._acted) or self._looked_over >= self.LOOKS
-                or str(getattr(self.agent, "lasting", "") or "") or deeds.question(self._wanted) or not deeds.says_it_acts(step.text, self._wanted)):
+                or str(getattr(self.agent, "lasting", "") or "") or deeds.question(self._wanted)):
+            return ""
+        if deeds.says_it_did_not(step.text):
+            return deeds.look_again(step.text.strip(), self._wanted, self._last) if self._steps_made and not deeds.failed(self._last) else ""
+        if not deeds.says_it_acts(step.text, self._wanted):
             return ""
         left = deeds.loose_ends(self._wanted, self._steps_made, self._left_over)
         return deeds.look_over(step.text.strip(), self._wanted, left) if left else ""

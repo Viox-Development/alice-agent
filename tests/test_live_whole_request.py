@@ -49,7 +49,7 @@ def run(app, monkeypatch, request, on):
         sent.append(json.dumps(m, ensure_ascii=False))
         if "activityEnd" in m.get("realtimeInput", {}):
             w.say(heard(request), calls("reflex", goal='"Mavi" kutusuna tıkla', at=[100, 100], **on.get("first", {})))
-        elif "part by part" in sent[-1]:
+        elif "part by part" in sent[-1] or "your steps worked" in sent[-1]:
             w.say(on["back"].pop(0))
         elif "toolResponse" in m:
             w.say(says(on["says"].pop(0)))
@@ -79,10 +79,23 @@ def test_when_it_looked_and_all_is_there_its_word_counts(app, monkeypatch):
     assert len(ran) == 1 and said == ["Evet, ikisi de tamamlandı."] and sum("part by part" in s for s in sent) == 1
 
 
-def test_a_request_of_one_step_and_a_no_are_not_asked_about(app, monkeypatch):
-    for request, word in (("Mavi'yi seç", "Seçtim."), ("Mavi'yi seç ve formu gönder", "Gönderemedim, düğme kapalı.")):
-        _ran, said, sent, _shown = run(app, monkeypatch, request, {"says": [word], "back": []})
-        assert said[-1] == word and not any("part by part" in s for s in sent)
+def test_a_request_of_one_step_is_not_asked_about(app, monkeypatch):
+    _ran, said, sent, _shown = run(app, monkeypatch, "Mavi'yi seç", {"says": ["Seçtim."], "back": []})
+    assert said[-1] == "Seçtim." and not any("part by part" in s for s in sent)
+
+
+@pytest.mark.parametrize("again", ["Seçili, oldu.", "Seçemedim, kutu kapalı."])
+def test_a_no_on_top_of_steps_that_worked_is_looked_at_once_more(app, monkeypatch, again):
+    """The user's other complaint: "yaptığı şeye yapmadım diyor"."""
+    _ran, said, sent, shown = run(app, monkeypatch, "Mavi'yi seç", {"says": ["Yapamadım, olmadı."], "back": [says(again)]})
+    assert said == [again] and sum("your steps worked" in s for s in sent) == 1 and not any("olmadı" in t for t in shown)
+
+
+@pytest.mark.parametrize("text, yes", [("Yapamadım, olmadı.", True), ("Açamıyorum, düğme kapalı.", True), ("I couldn't save it.", True), ("It didn't work.", True),
+                                       ("Tam anlayamadım, hangisi?", False), ("Seni duyamadım.", False), ("Öyle bir düğme bulamadım.", False), ("Kaydettim.", False),
+                                       ("Seçtim, artık mavi.", False)])
+def test_what_says_that_it_did_not_work(text, yes):
+    assert deeds.says_it_did_not(text) is yes
 
 
 def test_what_it_says_is_left_is_for_the_session_and_not_for_the_tool(app, monkeypatch):
