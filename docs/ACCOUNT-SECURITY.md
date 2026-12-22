@@ -42,8 +42,14 @@ account, the vault, the key's generation and the item's name. A vault's key is w
 the device that made them, and devices remember the key they have seen, so the server can't slip in one of its own.
 What the server sees of any vault: the names, sizes and times of items.
 
+**An account** belongs to a mail address its owner has proven, with a mailed code or with Google where Google runs the
+mailbox (Gmail and Workspace). One address is one account, whichever of the two is used; Gmail's dots and plus names count
+as one address. A passkey or a password with an authenticator is added later and opens no account by itself. Only on a
+server that has neither mail nor Google can its owner make an invitation, which opens one account with a passkey or a
+password, once, within a week.
+
 **Signing in.** The app asks for a link and opens the server's page in the browser; there you use Google, a code sent to
-your mail, a passkey, or a password with an authenticator. The page never touches a vault key or the recovery code: the
+your mail, or a passkey or password you have added. The page never touches a vault key or the recovery code: the
 server delivers the page, so whatever the page could open, the server could too. The page hands a finish code to the app
 through `127.0.0.1` or the app's own link, and the app completes the sign-in with a signed request.
 
@@ -58,11 +64,17 @@ can keep a new device from using the password, and then the owner signs in anoth
 
 **Google and mail.** Google is asked for `openid` and `email` only, with PKCE, a state and a nonce; the person is Google's
 `sub`, and none of Google's tokens is kept. A Google account with the same address as an existing account isn't linked on
-its own: the owner proves the mailbox or signs in first. A mailed code has six digits, lasts ten minutes, works in the
-browser that asked, allows five tries, and the page answers the same whether the address has an account or not. How many
-codes a mailbox gets is counted for each network that asks, so a stranger can't use up the owner's, and for all together,
-so nobody's mailbox is flooded. When most of a day's mails are gone, the rest is kept for people who have an account; the
-page then tells everyone alike that a code may not come.
+Google's word: a code to that mailbox comes first, and the mailbox is then told that Google was added. A mailed code has
+six digits, lasts ten minutes and works in the browser that asked; a page allows five tries altogether, also with new
+codes. The page answers the same, after the same work, whether the address has an account or not. How many codes a mailbox
+gets is counted for each network that asks, so a stranger can't use up the owner's, and for all together, so nobody's
+mailbox is flooded. When most of a day's mails are gone, the rest is kept for people who have an account; the page then
+tells everyone alike that a code may not come. A device that is already in the account has a few codes of its own that
+nobody else can use up.
+
+A sign-in that was proven but not finished ends when the way it was proven with is removed or changed, so taking an
+address or a password out of the account also shuts out whoever used it a minute before. An account always keeps one mail
+address; to change it, add the new one first.
 
 **A new device** waits until an approved one lets it in: by scanning a QR code, or by typing the code and comparing the
 fingerprint it shows. The approval is an entry in a signed, chained device list that every device checks for itself. If

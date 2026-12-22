@@ -2288,7 +2288,7 @@
  "Remove {name}?": "{name} kaldırılsın mı?",
  "Removes the suggestion": "Öneriyi kaldırır",
  "Removing a device isn't finished": "Cihaz kaldırma yarım kaldı",
- "Removing the device stopped halfway, but this new recovery code is already the only one that works. Keep it, then press Finish under Your devices.": "Cihazı kaldırma yarıda kaldı ama artık yalnız bu yeni kurtarma kodu geçerli. Kodu sakla, sonra Cihazların altında Bitir'e bas.",
+ "Removing the device stopped halfway, but this new recovery code is already the only one that works. Keep it, then press Finish under Your devices.": "Cihazı kaldırma yarıda kaldı ama artık yalnız bu yeni kurtarma kodu geçerli. Kodu sakla, sonra Cihazların altında Tamamla'ya bas.",
  "Removing the device stopped halfway, but this new recovery code is already the only one that works. Write it down, then try again.": "Cihazı kaldırma yarıda kaldı ama artık geçerli olan tek kurtarma kodu bu yeni kod. Önce not al, sonra tekrar dene.",
  "Rename": "Yeniden adlandır",
  "Rename this chat (/rename <name>)": "Bu sohbetin adını değiştir (/rename <ad>)",

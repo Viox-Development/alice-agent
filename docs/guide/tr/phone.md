@@ -10,7 +10,7 @@ uygulaması yok; aynı sayfa telefonun tarayıcısında da açılır ama daha az
 1. Bilgisayarda: Ayarlar → Bağlantılar → **Bulut ve telefon** → **Telefondan ALICE** düğmesini aç. Bir QR kod çıkar.
 2. Telefonda [`ALICE.apk`](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE.apk) dosyasını
    indirip aç. Android bir kez oradan uygulama kurulsun mu diye sorar.
-3. Uygulamada **Bilgisayarımdaki kodu tara** düğmesine bas.
+3. Uygulamada **Bilgisayarımdaki kareyi okut** düğmesine bas.
 
 Bunun için telefon ve bilgisayar aynı Wi-Fi'da olmalı. Kod ALICE'inin anahtarını taşır, başkasına gösterme. **Yeni
 anahtar** eskisini geçersiz yapar.
@@ -41,16 +41,21 @@ Wi-Fi'nın dışından ALICE'e ulaşmanın iki yolu var.
 **ALICE hesabı.** Hesapla birlikte **bulutta ALICE** de gelir: bir sunucuda çalışan, bütün bilgisayarların kapalıyken de
 cevap veren ikinci bir ALICE.
 
-1. Bilgisayarda kenar çubuğundaki **Bulut**'a tıkla ve **Hesabınla devam et**'e bas. Tarayıcın açılır. Orada giriş yap ya da
-   hesap aç, ikisi de aynı sayfa. ALICE kendiliğinden devam eder.
-2. Gösterdiği kurtarma kodunu bir yere yaz. Bütün cihazlarını kaybedersen hesaptakilere dönmenin tek yolu o.
-3. **Seç**'e bas ve bulutun neleri kullanabileceğini işaretle: yapay zeka hesaplarından ya da anahtarlarından biri,
-   istersen notların da. İşaretlediklerini sunucu okuyabilir, çünkü bilgisayarın olmadan cevap vermesi gerekiyor.
-   İşaretlemediklerinin hiçbirini okuyamaz.
-4. **Yeni bulut sohbeti**'ne bas. Yazı kutusunun üstündeki satır sohbetin bulutta olduğunu söyler. Bilgisayar kapalıyken
-   de sürer, telefonunda da görünür.
-5. Telefon için **Telefonunu ekle** satırındaki **Kodu göster**'e bas. Uygulamada **Bilgisayarımdaki kodu tara**'yı seç,
-   sonra bilgisayarda **İçeri al**'a bas.
+1. Bilgisayarda kenar çubuğundaki **Bulut**'a tıkla ve **Hesabınla devam et**'e bas. Tarayıcın açılır. Google'ı seç ya da
+   mail adresini yazıp gelen kodu gir. Henüz hesabın yoksa sayfa bir kez açılsın mı diye sorar. ALICE kendiliğinden devam
+   eder.
+2. Gösterdiği kurtarma kodunu sakla: dosya olarak kaydet ya da bir yere yaz. Bütün cihazlarını kaybedersen hesaptaki
+   şifreli bilgileri yalnız bu kod açar.
+3. Bulutun hangi yapay zeka hesabın ya da anahtarınla çalışacağını seç. ALICE'in senin hakkında hatırladıklarını orada da
+   bilsin istersen onu da işaretle, sonra **Başla**'ya bas. Seçtiklerini sunucu okuyabilir, çünkü bilgisayarın olmadan
+   cevap vermesi gerekiyor. Okuyabileceği başka hiçbir şey gitmez.
+4. İlk bulut sohbetin açılır. Yazı kutusunun üstündeki satır bulutta olduğunu söyler. Bilgisayar kapalıyken de sürer,
+   telefonunda da görünür. Yenisini **Yeni bulut sohbeti** ile açarsın.
+5. Telefon için **Telefonumu ekle**'ye bas. Uygulamada **Bilgisayarımdaki kareyi okut**'u seç, sonra bilgisayarda
+   **Ekle**'ye bas.
+
+Google ile de gelsen kodla da gelsen bir mail adresi bir hesaptır. Parolayı ya da parmak izini sonradan **Nasıl giriş
+yapıyorsun** altından eklersin, onlar var olan hesabını açar.
 
 Telefondan da başlayabilirsin: **Hesabınla devam et**, bilgisayar gerekmez. Yalnız bulutun modeli bir bilgisayardan gelir,
 çünkü yapay zeka hesapların orada.
@@ -62,8 +67,9 @@ kullan**'ı aç. Bulut sohbetinde dosyalar ve internet vardır ama bilgisayarın
 Bir şeyi geri almak için o sayfada **Yeniden seç**'e bas ve işaretini kaldır. Daha önce gönderilen notlar, orada
 **Buluttaki notları sil**'i işaretleyene kadar sunucuda kalır. Bilgisayarındaki notlar durur.
 
-Yeni bir cihaz için her zaman kullandığın cihazlardan birinin onayı gerekir. Kodu okutmadan onayladıysan iki ekranda da
-hesabın parmak izi çıkar, aynı olduğuna bak. Yanında başka cihaz yoksa kurtarma kodu içeri alır. İkisi
+Yeni bir cihaz için her zaman kullandığın cihazlardan birinin onayı gerekir, mailine giren biri sohbetlerine giremesin
+diye. Yeni bilgisayar bir kare gösterir: telefonda hesabını aç, **Cihaz ekle**'ye bas ve onu okut. Kodu elle yazdıysan iki
+ekranda da hesabın parmak izi çıkar, aynı olduğuna bak. Yanında başka cihaz yoksa kurtarma kodu içeri alır. İkisi
 de yoksa bir hafta sonra hesabı boşaltıp baştan başlayabilirsin. Aynı sayfadaki **Hesabı sil** içindeki her şeyi siler.
 
 **Kendi aktarma sunucun.** Hesap olmadan, kendi ücretsiz Cloudflare hesabındaki küçük bir program mesajları aktarabilir.
