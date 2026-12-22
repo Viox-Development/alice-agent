@@ -137,6 +137,9 @@ def _latency(cfg, argv) -> int:
     console.print(_("[bold]Voice mode latency[/] (last {days} days, from you going quiet to ALICE's first sound):",
                     days=f"{a.days:g}"), highlight=False)
     console.print(escape(text) if text else _("[dim]no records yet: they pile up as you use voice mode[/]"))
+    live = latency.live_summary(a.days)
+    if live:
+        console.print(escape(live), highlight=False)
     return 0
 
 

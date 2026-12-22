@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from alice.reflex.close_up import Region
+from alice.telemetry import request
 from alice.telemetry.clocks import (SixClocksTracker, estimate_messages_tokens, estimate_text_tokens,
                                     exception_status, normalize_status)
 
@@ -172,6 +173,7 @@ class Screen:
         from alice.tools.computer import _dpi_aware
 
         _dpi_aware()
+        request.saw(self.ctx)
         elements: list[dict[str, Any]] = []
         title = ""
         try:
@@ -315,11 +317,11 @@ class Screen:
                 if spot is not None:
                     self._still_there(shot, spot)
                 with drive.driving(self.ctx):  # the same checks as every other real input, for each one (#1613)
+                    request.acted(self.ctx)
                     return self._send(str(kind), a, shot, spot or (0, 0), pace.type_interval)
         drive.hear_out(self.ctx)
         if kind == "open":
             from alice.tools.desktop import open_app
-
             from alice.tools.desktop import is_script_target
 
             target = str(a.get("target") or "").strip()
@@ -327,6 +329,7 @@ class Screen:
                 raise ValueError("open: target is required")
             if is_script_target(target):  # do not run a script read from the screen without confirmation
                 raise ValueError("a script/installer file isn't opened from a screen task; ask the user")
+            request.acted(self.ctx)
             res = open_app(target)
             if abortable_sleep(1.5, time.sleep, time.monotonic):
                 return "aborted"

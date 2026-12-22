@@ -58,9 +58,8 @@ const live = {
   attached: null,
   // the user's own commands (#1562): [{name, description, phrases}] while the list is open, else null
   commands: null,
-  // start while still talking (#1555): stream on, what was heard so far, and when the last word of a spoken request
-  // ended (performance.now()), to measure the time to ALICE's first action
-  stream: false, partial: "", lastWordAt: 0,
+  // start while still talking (#1555): stream on, and what was heard so far
+  stream: false, partial: "",
   // the microphone stays open and the one live model listens until it is pressed again (#1590)
   ear: false,
   note: "",  // a line for a few seconds: another live model goes on (#1590)
@@ -609,16 +608,22 @@ function stepText(ev) {
   return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 140);
 }
 
-// first: the key of the step the live voice model chose for these words (server: alice/app/live_voice.py), if any
-async function send(text, first) {
-  const spoken = text !== undefined && live.lastWordAt;
+// first: the key of the step the live voice model chose for these words (server: alice/app/live_voice.py), if any.
+// spoken: how they were said, for logs/voice-timing.log (#1584): {via, last: when the last word ended, and the lengths
+// of the steps before this one}. Times only.
+async function send(text, first, spoken) {
   text = (text ?? q.value).trim();
   if (!text) return;
   openMenu(false);
   if (!live.busy) newTurn();
   const body = { text, sid: live.session };
   if (first) body.first = first;
-  if (live.busy && spoken) body.word_ms = Math.round(performance.now() - live.lastWordAt);
+  if (spoken) {
+    const { last, ...timing } = spoken;
+    if (last) timing.since_ms = Math.round(performance.now() - last);
+    body.timing = timing;
+    if (last && live.busy) body.word_ms = timing.since_ms;  // more words for the job that runs (#1582)
+  }
   const att = live.attached;
   if (att) {  // what the user attached goes with this message: its picture, and its text as a file (#1558)
     if (att.image) body.images = [att.image];
@@ -682,7 +687,6 @@ const handlers = {
   },
   user: () => {
     if (!live.busy) newTurn();
-    if (ear) live.lastWordAt = voiceTimes.last || 0;
     live.phase = "thinking";
     draw();
   },
@@ -692,10 +696,6 @@ const handlers = {
   stream_reset: () => { live.reply = ""; draw(); },
   stream_end: (ev) => { if (ev.text) live.reply = ev.text; draw(); },
   tool_start: (ev) => {
-    if (live.lastWordAt) {  // from the last word to the first thing ALICE does about it (#1555)
-      api("/api/live/timing", { first_action_ms: Math.round(performance.now() - live.lastWordAt) });
-      live.lastWordAt = 0;
-    }
     for (const s of live.steps) if (s.state === "now") s.state = "done";
     live.steps.push({ id: ev.id, text: stepText(ev), state: "now" });
     if (!live.ask && !live.choice) live.phase = "acting";
@@ -804,6 +804,7 @@ function hearEarly() {
     const r = await api("/api/live/pause", { audio: await b64Of(blob), mime: blob.type });
     if (!r || !r.ok || at !== voiceTimes.last) return;  // the user went on talking
     mine.text = r.text || "";
+    mine.stt_ms = r.stt_ms;
     pauseSays = r.pause || "";
   })().catch(() => {}).finally(() => { earlyBusy = false; });
 }
@@ -987,23 +988,26 @@ async function startRec(open) {
         giveBack();
         return;
       }
-      if (got) { live.lastWordAt = voiceTimes.last || 0; await send(got.text, got.first); return; }
+      const last = voiceTimes.heard ? voiceTimes.last : 0;
+      if (got) {
+        await send(got.text, got.first, { via: "voice", last, decided_ms: got.decided_ms, ready_ms: got.ready_ms });
+        return;
+      }
       if (early && early.at === voiceTimes.last) await early.done;  // asked in this pause: not a second time
       if (early && early.at === voiceTimes.last && early.text) {
         if (!live.busy && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle";
-        live.lastWordAt = voiceTimes.last;
-        send(early.text);
+        send(early.text, "", { via: "stt", last, stt_ms: early.stt_ms });
         return;
       }
       const b64 = await b64Of(blob);
-      // how long from the last word to the upload (the silence wait, if any, and the encoding): the server logs it with
-      // the speech-to-text time, so a shorter wait shows in logs/voice-timing.log (#1553)
-      const tail = voiceTimes.heard ? Math.round(performance.now() - voiceTimes.last) : 0;
+      // how long from the last word to the upload (the silence wait, if any, and the encoding): it goes with the request,
+      // so a shorter wait shows in logs/voice-timing.log (#1553)
+      const tail = last ? Math.round(performance.now() - last) : 0;
       const r = await api("/api/transcribe", { audio: b64, mime: blob.type, source: "live", tail_ms: tail });
       if (!live.busy && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle";
       if (!r.ok || !r.text) nothing();
       if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
-      if (r.text) { live.lastWordAt = voiceTimes.last || 0; send(r.text); }
+      if (r.text) send(r.text, "", { via: "stt", last, upload_ms: tail, stt_ms: r.stt_ms });
     };
     // stream on (#1555): the recorder hands over a chunk every second, so what was said so far can be sent
     rec.start(live.stream ? 1000 : undefined);

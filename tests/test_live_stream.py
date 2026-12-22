@@ -1,5 +1,4 @@
-"""ALICE Live gets ready while the user still talks (#1555): prewarm, what was said so far, and the time from the last
-word to the first action."""
+"""ALICE Live gets ready while the user still talks (#1555): prewarm, what was said so far."""
 
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ import pytest
 
 from alice.app import live
 from alice.app.server import AppServer, AppState
-from alice.config import alice_home, default_config_dict
+from alice.config import default_config_dict
 from tests.conftest import FakeProvider, make_config
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
@@ -64,13 +63,6 @@ def test_a_partial_opens_the_tools_it_points_to_and_never_starts_a_turn():
     assert enabled == ["youtube'u aç"]
 
 
-def test_first_action_timing_is_logged():
-    live.log_first_action(1830)
-    live.log_first_action("soon")
-    log = (alice_home() / "logs" / "voice-timing.log").read_text(encoding="utf-8")
-    assert "source=live first_action_ms=1830" in log and "soon" not in log
-
-
 @pytest.fixture
 def app(workdir):
     c = make_config({"brain": ["a:m"], "fast": ["a:m"]})
@@ -90,11 +82,9 @@ def test_partials_are_refused_unless_streaming_is_on(app, monkeypatch):
     r = client.post("/api/live/partial", json={"audio": audio}).json()
     assert r == {"ok": True, "text": "open"}
     assert client.post("/api/live/prewarm", json={}).json()["ok"]
-    assert client.post("/api/live/timing", json={"first_action_ms": 900}).json()["ok"]
 
 
 def test_the_bar_streams_shows_and_measures():
     assert 'rec.start(live.stream ? 1000 : undefined);' in JS and 'api("/api/live/partial"' in JS
     assert 'api("/api/live/prewarm", {});' in JS
     assert 'case "listening": return live.note ? live.note : live.partial ?' in JS
-    assert 'api("/api/live/timing", { first_action_ms:' in JS and "live.lastWordAt = voiceTimes.last || 0;" in JS
