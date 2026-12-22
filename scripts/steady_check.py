@@ -246,6 +246,8 @@ def main(out: Path) -> int:
                     {"do": "move", "by": [-50, 200], "seconds": 0.5}, {"do": "click", "here": True}, {"do": "move", "by": [0, -100], "hold": "right_button w"})
     press_keys("f12")
     x, y, seen = json.loads(game.stdout.readline())
+    game.wait(10)
+    _pyautogui().click(round((page.left + 700) * page.k), round((page.top + 14) * page.k))  # back to the page
     check("mouse: looking round in a game, then with the right button and W down", abs(x - 0.1 * screen.width) < 3 and abs(y + 0.05 * screen.height) < 3 and
           seen[:2] == ["down 1", "up 1"] and sorted(seen[2:]) == ["down 3", "down w", "up 3", "up w"], f"turned {x}, {y}, {seen} in {took:.2f} s | {text[:100]}")
     ctx = scene("F2")
