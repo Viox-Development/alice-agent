@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -446,14 +447,14 @@ QUEUE_MAX = 1800  # longest wait for a slot (seconds) before the command gives u
 
 
 def _exchange(ctx, argv, data, timeout):
-    """Bound both directions. Never spool unlimited command output onto the host.
+    """Bound both directions. Never spool unlimited command output onto the host. data: bytes, or a file to send whole.
 
     The helper emits a ready delimiter BEFORE starting any untrusted process;
     only the preamble can suspend the execution timeout or emit progress.
     """
     from alice.tools.shell import track_foreground
 
-    if len(data) > MAX_BYTES:
+    if not isinstance(data, Path) and len(data) > MAX_BYTES:
         raise WorkspaceError("workspace input too large")
     out, err = bytearray(), bytearray()
     started = threading.Event()
@@ -490,7 +491,11 @@ def _exchange(ctx, argv, data, timeout):
     def feed(pipe):
         try:
             with pipe:
-                pipe.write(data)
+                if isinstance(data, Path):  # an attached file (put())
+                    with data.open("rb") as f:
+                        shutil.copyfileobj(f, pipe, 1 << 20)
+                else:
+                    pipe.write(data)
         except BrokenPipeError:
             pass
 
@@ -563,6 +568,42 @@ def _checked_images(images: Any) -> list[str]:
     return images
 
 
+ATTACHED = "attachments"  # the folder in a chat's workspace that the files of its messages go to
+PUT_SECONDS = 300
+
+
+def put(ctx, src: Path, name: str) -> dict[str, Any]:
+    """An attached file goes into the chat's folder and is read there, in the account's container (#1725): {"path"
+    (relative to the chat's folder), "doc" (alice/docread.py)}. The server process only passes its bytes on."""
+    from alice.docread import Doc
+
+    argv = wrap_command([*WORKER, "put", name, str(src.stat().st_size)], Path(ctx.cwd))
+    rc, out, _err, _note = _exchange(ctx, argv, src, PUT_SECONDS)
+    ctx.state["workspace_used"] = time.time()
+    try:
+        reply = json.loads(out) if rc == 0 else None
+    except ValueError:
+        reply = None
+    if not isinstance(reply, dict):
+        raise WorkspaceError(f"workspace worker failed (exit {rc})")
+    if reply.get("error"):
+        raise WorkspaceError(str(reply.get("text"))[:300])
+    path, doc = reply.get("path"), reply.get("doc")
+    if not isinstance(path, str) or Path(path).parts[:1] != (ATTACHED,) or len(Path(path).parts) != 2 or not isinstance(doc, dict):
+        raise WorkspaceError("invalid workspace result")
+    pages = doc.get("pages")
+    return {"path": path, "doc": Doc(str(doc.get("kind") or "file")[:80], str(doc.get("text") or ""), bool(doc.get("cut")),
+                                     str(doc.get("note") or "")[:500], pages if type(pages) is int else 0,
+                                     _checked_images(doc.get("images") or []))}
+
+
+def _reads_attached(name: str, args: dict[str, Any], cwd: Path) -> bool:
+    if name != "read_file":
+        return False
+    path = os.path.normpath(str(args.get("path") or "")).replace("\\", "/")
+    return path.removeprefix(f"/ws/{cwd.name}/").startswith(ATTACHED + "/")
+
+
 def invoke(ctx, name: str, args: dict[str, Any]):
     """Only command argv or a narrow JSON request crosses into the account container.
     Replies are data: no file cards, host paths, arbitrary state, pickle or callbacks.
@@ -618,7 +659,14 @@ def invoke(ctx, name: str, args: dict[str, Any]):
         while len(reads) > 512:
             reads.pop(next(iter(reads)), None)
         images = _checked_images(reply.get("images", []))
-        return ToolResult((reply["text"][:limit] + "\n" + note).rstrip(), images=images,
+        text = reply["text"][:limit]
+        if _reads_attached(name, args, cwd):  # outside content each time it is read, as on the PC (tools/files.py)
+            from alice import guard
+
+            if guard.enabled(ctx):
+                guard.mark(ctx, "attached file")
+                text = guard.wrap("attached file", text)
+        return ToolResult((text + "\n" + note).rstrip(), images=images,
                           diff=str(reply.get("diff", ""))[:limit], is_error=bool(reply.get("failed")))
     except (ValueError, OSError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError) as e:
         raise ToolError(f"cloud workspace: {e}") from e

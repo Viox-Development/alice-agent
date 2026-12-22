@@ -26,6 +26,10 @@ const ATTACH_IMAGES_MAX = 6;
 // One piece: with base64 twice over it still fits an envelope of the ALICE account (4 MB), the narrowest way to the PC.
 const ATTACH_PIECE = 1500000;
 const ATTACH_TRIES = 5;
+// A cloud chat (#1725): the account's server takes smaller files and pieces, and fewer pictures (alice/account/cloud_app.py).
+const ATTACH_CLOUD_MAX = 100000000;
+const ATTACH_CLOUD_PIECE = 700000;
+const ATTACH_CLOUD_IMAGES = 4;
 // Pictures no browser here shows; the computer reads some of them (TIFF) and keeps the others as files.
 const ATTACH_NO_SHOW = /^image\/(hei[cf]|tiff?|x-|vnd)/;
 
@@ -55,6 +59,13 @@ async function attachReadText(file) {
   if (!attachIsText(file) || file.size > ATTACH_TEXT_MAX) return null;
   const text = await file.text();
   return text.includes("\u0000") || text.includes("\ufffd") ? null : text;
+}
+
+// Where the open chat's files go: "cloud", the ALICE account's server, or "pc".
+function attachHome() {
+  if (typeof AliceBackend !== "undefined") return AliceBackend.kind === "cloud" ? "cloud" : "pc";
+  const project = typeof S !== "undefined" && S.proj;  // a project is the PC's, also when a cloud chat is open behind it
+  return typeof isCloud === "function" && isCloud() && !project ? "cloud" : "pc";
 }
 
 // A picture as every provider takes it: PNG, base64, at most 1600 px. other(): the browser can't show it after all.
@@ -87,29 +98,32 @@ function attachB64(blob) {
 }
 // {status, body}: the phone goes through its backend (the PC at home, or the way to it from outside), a page of the
 // computer straight to it. status 0: no way through just now.
-async function attachPost(body) {
+async function attachPost(body, home) {
+  const path = home === "cloud" && typeof AliceBackend === "undefined" ? "/api/cloud/upload" : "/api/upload";
   const phone = typeof AliceBackend !== "undefined";
   const headers = { "Content-Type": "application/json" };
   if (phone) headers["X-Alice-Client"] = "phone"; else headers["X-Alice-Token"] = TOKEN;
   let r;
   try {
     const opts = { method: "POST", headers, body: JSON.stringify(body) };
-    r = await (phone ? AliceBackend.fetch("/api/upload", opts) : fetch("/api/upload", opts));
+    r = await (phone ? AliceBackend.fetch(path, opts) : fetch(path, opts));
   } catch (e) { return { status: 0, body: {} }; }
   let j = {};
   try { j = await r.json(); } catch (e) { /* an answer that isn't ALICE's own */ }
   return { status: r.status, body: j && typeof j === "object" ? j : {} };
 }
 async function attachUpload(f, file, wait) {
+  const home = f.home, cloud = home === "cloud", piece = cloud ? ATTACH_CLOUD_PIECE : ATTACH_PIECE, most = cloud ? ATTACH_CLOUD_MAX : ATTACH_MAX;
+  if (file.size > most) throw new Error(_("{name} is too large to attach (at most {mb} MB)", { name: f.name, mb: most / 1000000 }));
   let at = 0, tries = 0, id;
   for (;;) {
     let data;
-    try { data = await attachB64(file.slice(at, at + ATTACH_PIECE)); } catch (e) {
+    try { data = await attachB64(file.slice(at, at + piece)); } catch (e) {
       throw new Error(_("{name} could not be read. A folder can't be attached, but a zip of it can.", { name: f.name }));
     }
-    const { status, body } = await attachPost(id ? { id, offset: at, data } : { name: f.name, size: file.size, data });
+    const { status, body } = await attachPost(id ? { id, offset: at, data } : { name: f.name, size: file.size, data }, home);
     if (body.id) id = body.id;
-    if (f.gone) { if (id) attachPost({ id, cancel: true }); return; }
+    if (f.gone) { if (id) attachPost({ id, cancel: true }, home); return; }
     if (status === 200 && body.ok) {
       at = body.got;
       tries = 0;
@@ -121,6 +135,7 @@ async function attachUpload(f, file, wait) {
     if (typeof body.got === "number" && ++tries < ATTACH_TRIES) { at = body.got; continue; }  // a piece's answer was lost
     const down = status === 0 || status === 502 || status === 503 || status === 504;
     if (down && ++tries < ATTACH_TRIES) { await wait(500 * 2 ** tries); continue; }
+    if (cloud && status === 404 && body.code === "not_found") throw new Error(_("The cloud has to be updated before it can take files"));
     throw new Error(body.error || (status === 404 ? _("Update ALICE on the computer to attach this kind of file")
       : _("{name} could not be sent to the computer", { name: f.name })));
   }
@@ -135,21 +150,28 @@ async function attachFiles(files, to, have) {
   const asFile = async (file) => {
     const name = String(file.name || "file");
     if (n >= ATTACH_FILES_MAX) return to.fail(_("at most {n} files can be attached to one message", { n: ATTACH_FILES_MAX }));
-    if (file.size > ATTACH_MAX) return to.fail(_("{name} is too large to attach (at most {mb} MB)", { name, mb: ATTACH_MAX / 1000000 }));
+    const home = attachHome(), most = home === "cloud" ? ATTACH_CLOUD_MAX : ATTACH_MAX;
+    if (file.size > most) return to.fail(_("{name} is too large to attach (at most {mb} MB)", { name, mb: most / 1000000 }));
     n++;
+    const f = { name, size: file.size, sent: 0, home };
+    f.go = () => {  // up to where the open chat's files go; again when that has changed (attachRehome)
+      Object.assign(f, { home: attachHome(), sent: 0, id: undefined });
+      delete f.text;
+      f.up = attachUpload(f, file, wait).then(() => { f.up = null; if (f.draw) f.draw(); }, (e) => {
+        f.up = null; f.failed = true; n--;
+        to.drop(f);
+        if (!f.gone) to.fail(e.message || String(e));
+      });
+      if (f.draw) f.draw();
+    };
     let text = null;
-    try { text = await attachReadText(file); } catch (e) { /* not readable: the upload says so */ }
-    if (text !== null) return to.add({ name, size: file.size, text });
-    const f = { name, size: file.size, sent: 0 };
-    f.up = attachUpload(f, file, wait).then(() => { f.up = null; if (f.draw) f.draw(); }, (e) => {
-      f.up = null; f.failed = true; n--;
-      to.drop(f);
-      if (!f.gone) to.fail(e.message || String(e));
-    });
+    try { text = home === "cloud" ? null : await attachReadText(file); } catch (e) { /* not readable: the upload says so */ }
+    if (text !== null) f.text = text; else f.go();
     to.add(f);
   };
+  const most = attachHome() === "cloud" ? ATTACH_CLOUD_IMAGES : ATTACH_IMAGES_MAX;
   for (const file of Array.from(files || [])) {
-    if (attachIsImage(file) && pics < ATTACH_IMAGES_MAX) { pics++; to.image(file, () => asFile(file)); } else await asFile(file);
+    if (attachIsImage(file) && pics < most) { pics++; to.image(file, () => asFile(file)); } else await asFile(file);
   }
 }
 // The files of a drop or a paste. A dropped folder has no bytes of its own: it is named instead of attached empty.
@@ -167,17 +189,28 @@ function attachDropped(data, fail) {
   }
   return data && data.items && data.items.length ? out : Array.from((data && data.files) || []);
 }
+// The composer's files belong to the chat they are sent in, not the one they were attached in: from the PC's to the
+// cloud's or back they go up again.
+function attachRehome(list) {
+  const home = attachHome();
+  for (const f of list) {
+    if (!f.go || f.home === home || f.failed) continue;
+    const old = f.id, was = f.home;
+    if (f.up) f.up.then(() => { if (f.home !== attachHome() && !f.failed) f.go(); }); else f.go();
+    if (old) attachPost({ id: old, cancel: true }, was);
+  }
+}
 const attachBusy = (list) => list.some((f) => f.up);
 // Waits for the uploads. False when one of them failed: what was to be sent is not all there.
 async function attachSettled(list) {
   const all = list.slice();
-  await Promise.all(all.map((f) => f.up));
+  while (all.some((f) => f.up)) await Promise.all(all.map((f) => f.up));  // one may go up again (attachRehome)
   return !all.some((f) => f.failed);
 }
 const attachPayload = (list) => list.map((f) => (f.text !== undefined ? { name: f.name, text: f.text } : { id: f.id, name: f.name }));
 function attachForget(f) {
   f.gone = true;
-  if (f.id) attachPost({ id: f.id, cancel: true });
+  if (f.id) attachPost({ id: f.id, cancel: true }, f.home);
 }
 
 /* ---- how one looks above the message box (.at-file, atelier.css) */

@@ -10,7 +10,7 @@
    - "cloud" (#1214 step 2, #1126): the UI bundled in the app talks to the ALICE account server's cloud chat, so it
      works with every PC off. The page asks its own origin (base = <app origin>/cloud) and the app sends each request on
      to <server>/v1/app/api/v1/<op>, signed with this phone's device keys (CloudWeb.java); the keys never reach the page.
-     Text chats only for now: hello, sessions, state, history, events, new, resume, send, stop.
+     Chats only for now: hello, sessions, state, history, events, new, resume, send, stop, upload.
 
    In the app the chat list, the open chat's messages and the last state are also kept on the phone (IndexedDB), so they
    stay readable while the PC (or the cloud) can't be reached. A message sent then waits in the phone's outbox (below)
@@ -22,7 +22,7 @@
   const CACHE_DB = "alice-backend", CACHE_STORE = "kv", OUTBOX_STORE = "outbox", CACHE_KEEP = 40;
   const CACHED = /^\/api\/(sessions$|state(\?|$)|history\?)/;
   // What the cloud chat answers (alice/account/cloud_app.py); anything else is not asked for at all.
-  const CLOUD_OPS = { GET: ["hello", "sessions", "state", "history", "events"], POST: ["new", "resume", "send", "stop", "session/delete"] };
+  const CLOUD_OPS = { GET: ["hello", "sessions", "state", "history", "events"], POST: ["new", "resume", "send", "stop", "upload", "session/delete"] };
   // The backend can't be reached: the app's own 502 (no network, server down), or a proxy's.
   const DOWN = (status) => status === 502 || status === 503 || status === 504;
 

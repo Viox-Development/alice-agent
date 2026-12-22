@@ -1266,7 +1266,8 @@ function addImageFile(file, other) {
 // Send pressed while a file is still going up: the message goes by itself once all are there, unless one failed or
 // another chat was opened meanwhile. Another press while it waits adds nothing.
 async function filesReady() {
-  if (!S.textFiles.length || !attachBusy(S.textFiles)) return true;
+  attachRehome(S.textFiles);
+  if (!attachBusy(S.textFiles)) return true;
   if (S.waitingFiles) return false;
   S.waitingFiles = true;
   const at = () => (S.status || {}).session, sid = at();

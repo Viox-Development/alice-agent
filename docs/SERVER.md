@@ -195,8 +195,15 @@ devices) lists its cloud chats in Sessions with a cloud icon, beside its own cha
 The window never talks to the server itself: it asks the PC's own app server (`/api/cloud/<op>`,
 `alice/app/cloud_chats.py`), which sends only this vocabulary on, signed with the PC's device keys like the phone's
 requests. A cloud chat opened on the PC runs on the server all the same, so it goes on with the PC off and the phone
-sees the same chat. The PC's folder, model, mode and commands don't apply to it, and files can't be sent to it yet
-(pictures can).
+sees the same chat. The PC's folder, model, mode and commands don't apply to it, and what is attached to it goes
+to the account's server, not to the PC.
+
+Files attached to a cloud chat (#1725, op `upload`) come in pieces of at most 700 KB into `accounts/<id>/attachments/`,
+where they only wait for their message: at most 100 MB each and 500 MB for the account, 3 days. The server's processes never
+open them. When the message runs, the core passes each one's bytes into the account's container, which writes it to
+`/ws/<chat>/attachments/` (it counts against the workspace's disk quota) and reads what is in it there (`alice/docread.py`,
+`workspace_worker.py put`); the waiting copy is deleted. The workspace image has to be as new as the server for this:
+`workspace-setup.sh` rebuilds it on an update.
 
 Try it from a PC (the account is a throwaway test account; its device files stay in `--home`):
 

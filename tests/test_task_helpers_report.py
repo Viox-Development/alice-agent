@@ -111,7 +111,8 @@ def world(workdir):
 
 def test_helpers_that_finish_after_the_first_answer_give_the_parent_one_report(world):
     w = world(helpers=4)
-    w.task = lambda text: "final report: 1 2 3 4" if "a4" in text.split("\n")[0] or "[Subagent a4" in text else "noted"
+    # (By what it found, not by its id: the four start side by side, and the fourth isn't always "a4", #1728)
+    w.task = lambda text: "final report: 1 2 3 4" if "finding 4" in text else "noted"
     sid = w.start()
     time.sleep(0.3)
     assert w.told == []  # its helpers still work: it isn't finished

@@ -20,11 +20,11 @@ from alice.account import client as cl
 from alice.account.cloud_app import SID_RX
 from alice.i18n import _
 
-# What the desktop may ask, and the fields each may carry (a subset of alice/account/cloud_app.py's vocabulary: no
-# files, which the cloud refuses anyway).
+# What the desktop may ask, and the fields each may carry (a subset of alice/account/cloud_app.py's vocabulary).
 GET_OPS: dict[str, set[str]] = {"sessions": set(), "state": {"sid"}, "history": {"sid", "brief"}, "events": {"sid"}}
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
-                                 "send": {"sid", "text", "client_message_id", "images"}, "session/delete": {"id"}}
+                                 "send": {"sid", "text", "client_message_id", "images", "files"},
+                                 "upload": {"id", "name", "size", "offset", "data", "cancel"}, "session/delete": {"id"}}
 STREAM_TIMEOUT = 90.0  # seconds without a byte before the stream counts as gone; the cloud sends ": ping" far sooner
 MAX_LINE = 4 * 1024 * 1024  # one event of the stream (a whole answer in a stream_end)
 
@@ -75,7 +75,7 @@ def request_body(op: str, data: dict[str, Any]) -> dict[str, Any]:
     allowed = POST_OPS.get(op)
     if allowed is None:
         raise CloudError(404, _("Not found."), "not_found")
-    for key in ("sid", "id"):
+    for key in () if op == "upload" else ("sid", "id"):  # an upload's id is a file's; the cloud checks it
         if key in data and data[key] not in ("", None) and not _sid_ok(data[key]):
             raise CloudError(400, _("That isn't a chat."), "bad_request")
     return {k: v for k, v in data.items() if k in allowed}
