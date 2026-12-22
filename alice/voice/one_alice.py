@@ -49,7 +49,8 @@ def recent(messages: Any, limit: int = 6, width: int = 200) -> str:
     rows = []
     for m in list(messages or [])[1:]:
         text = m.get("_display") or m.get("content")
-        if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not m.get("_nudge"):
+        if m.get("role") in ("user", "assistant") and isinstance(text, str) and text.strip() and not (
+                    m.get("_nudge") or m.get("_error")):
             rows.append(f"{'User' if m['role'] == 'user' else 'ALICE'}: {' '.join(text.split())[:width]}")
     return "\n".join(rows[-limit:])
 
