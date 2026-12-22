@@ -224,8 +224,11 @@ How the model sees the screen while it acts is `[agent] screen_context`. `"step"
 only when the model asks for one. `"change"` makes every click, key and typing step wait for the screen to settle
 (the same settle as `diff_perception`) and add a fresh screenshot to the step's result when the screen changed; when
 nothing changed the result says so and no image is sent. That saves the model the round trip of asking for a
-screenshot after each action. A live video feed of the screen needs a model that takes streaming video and is not
-offered yet.
+screenshot after each action.
+
+The chat models take no video, so a feed of the screen for as long as the work lasts is the live model's: with
+`[live] one_model` on, one Gemini Live session gets the screen up to once a second when something changed, and right
+after each step (`alice/voice/screen_feed.py`). See [ALICE Live](live.md) for what that sends and to whom.
 
 ## The router
 
