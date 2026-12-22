@@ -5,6 +5,7 @@ name: UI shots
 # ("sırada · gönderilecek") while the cloud can't be reached, and the same message sent once it is back.
 # Not a required check: it uploads the pictures as an artifact, and goes red when a page error kept pictures from
 # being taken (scripts/ui_shots.mjs exits with 1, #1173).
+# "compare" (by hand only) is another job: the real desktop app and its web version, page by page, side by side.
 on:
   pull_request:
     paths:
@@ -19,11 +20,14 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Only these pictures, with commas: "desktop", "phone", "layers", "live", "cloud" (empty: all)'
+        description: 'Only these pictures, with commas: "desktop", "phone", "layers", "live", "cloud" (empty: all). "compare": the desktop app beside its web version, and nothing else'
         default: ""
       lang:
         description: 'Interface language ("en", "tr")'
         default: "en"
+      pages:
+        description: 'With "compare": only the pages with one of these words in their id, with commas (scripts/ui_compare_pages.mjs)'
+        default: ""
 
 concurrency:
   group: ui-shots-${{ github.ref }}
@@ -34,6 +38,7 @@ permissions:
 
 jobs:
   shots:
+    if: inputs.only != 'compare'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -73,3 +78,43 @@ jobs:
           name: ui-shots
           path: ui-shots/
           retention-days: 7
+
+  # The desktop app on the left, its web version on the right, with how many pixels of each page differ. All of it comes
+  # back through the log: the table and the report as text, the pictures in pieces (scripts/ui_shots_join.py).
+  compare:
+    if: inputs.only == 'compare'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SHOTS_LANG: ${{ inputs.lang || 'tr' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      # Without the web version's own starter: two ordinary apps, so the pictures should come out alike.
+      - name: Start the app and its web version
+        run: |
+          start="scripts/web_app/run.py"
+          [ -f "$start" ] || start="scripts/ui_compare_demo.py --serve"
+          echo "$start"
+          python $start > start.json 2> server.log &
+          for i in $(seq 1 180); do grep -q '"desktop_url"' start.json && exit 0; sleep 1; done
+          tail -50 server.log
+          exit 1
+      - name: Take the pictures
+        env:
+          SHOTS_PAGES: ${{ inputs.pages }}
+        run: |
+          mkdir -p /tmp/shots-tool && cd /tmp/shots-tool && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
+          cp "$GITHUB_WORKSPACE"/scripts/ui_compare*.mjs /tmp/shots-tool/
+          node /tmp/shots-tool/ui_compare.mjs "$GITHUB_WORKSPACE/start.json" "$GITHUB_WORKSPACE/ui-compare"
+      - name: Side by side
+        if: always()
+        run: python scripts/ui_compare_sheets.py ui-compare
+      - name: Pictures in the log
+        if: always()
+        run: python scripts/ui_shots_log.py ui-compare/send

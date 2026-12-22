@@ -32,6 +32,12 @@ os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.
 from alice.app.server import AppServer, AppState  # noqa: E402
 from tests.conftest import FakeProvider, make_config  # noqa: E402
 
+# SHOTS_HOME: a home that is already filled (scripts/ui_compare_demo.py), with its Memory on. Set after conftest, which
+# points ALICE_HOME at an empty folder of the tests' own.
+if os.environ.get("SHOTS_HOME"):
+    os.environ["ALICE_HOME"] = os.environ["SHOTS_HOME"]
+    del os.environ["ALICE_KASA"]
+
 DATES = '''from datetime import date
 
 
