@@ -215,3 +215,37 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .film { display: flex; gap: 10px; padding: 14px 0 12px; flex: none; } .film li { display: grid; gap: 4px; width: 118px; font-size: 12px; } .film .mini { width: 118px; height: 78px; } .film .mini .leaf { width: 236px; transform: scale(.5); } .film [aria-current] .mini { outline: 2px solid var(--ink); outline-offset: 2px; }
 .open .write { width: 100%; max-width: none; }
 .phone .open { flex: 1; padding: 0 16px; } .phone .open > header { height: 52px; } .phone .big { padding-top: 20px; } .phone .big .leaf { width: 300px; font-size: 13px; padding: 22px 24px; height: 420px; } .phone .big .leaf b { font-size: 18px; } .phone .film { overflow: hidden; } .phone .film li { flex: 0 0 96px; width: 96px; } .phone .film .mini { width: 96px; height: 64px; } .phone .film .mini .leaf { transform: scale(.41); } .phone .open .words { flex-wrap: nowrap; overflow: hidden; margin: 0 -16px 10px 0; flex: none; }
+
+/* ------------------------------------------------------------ prism in the mood of today's Create */
+:root { --c-blue: #4c8dff; --c-orange: #ee8748; --c-aqua: #23b3a2; --c-yellow: #d9a62c; --c-violet: #9a7cff; --c-pink: #e2649f; --panel: #efeafd; }
+[data-mode=dark] { --panel: #241f33; }
+[data-c=blue] { --c: var(--c-blue); } [data-c=orange] { --c: var(--c-orange); } [data-c=aqua] { --c: var(--c-aqua); }
+[data-c=yellow] { --c: var(--c-yellow); } [data-c=violet] { --c: var(--c-violet); } [data-c=pink] { --c: var(--c-pink); }
+.pd { padding: 20px 44px 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.openg { background: var(--panel); border-radius: 22px; padding: 40px 40px 22px; display: grid; justify-items: center; flex: none; }
+.openg h1, .lit h1 { font: 400 32px/1.2 "Source Serif 4", serif; letter-spacing: -.01em; }
+.askb { display: flex; align-items: center; gap: 4px; width: min(660px, 100%); min-height: 60px; margin-top: 20px; padding: 8px 9px 8px 20px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--lift); }
+.askb p { color: var(--ink-3); font-size: 16px; } .askb .go { width: 40px; height: 40px; border-radius: 13px; }
+.six { display: grid; grid-template-columns: repeat(6, 1fr); width: 100%; margin-top: 28px; }
+.gl { display: grid; justify-items: center; gap: 2px; text-align: center; } .gl svg { width: 118px; height: 102px; overflow: visible; fill: var(--c); }
+.gl b { font-weight: 500; font-size: 14px; }
+.own { display: flex; align-items: center; gap: 2px; height: 40px; margin: 22px 0 8px; flex: none; } .own h2 { font-size: 15px; }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.cards .view { height: 176px; border-radius: 15px; overflow: hidden; background: color-mix(in srgb, var(--c) 13%, var(--sheet)); padding: 20px 24px 0; }
+.cards .leaf { --k: var(--c); height: 200px; border-radius: 7px 7px 0 0; font-size: 11.5px; } .cards .leaf b { font-size: 14px; }
+.cards footer { display: flex; align-items: center; padding: 9px 0 0 4px; } .cards footer .act { width: 30px; height: 30px; }
+/* a step further: no panel, the light falls out of the box */
+.pe { padding-top: 0; } .lit { display: grid; justify-items: center; padding-top: 40px; flex: none; }
+.say2 { display: block; padding: 18px 10px 9px 22px; width: min(720px, 100%); border-radius: 22px; position: relative; z-index: 1; }
+.say2 p { font: 400 23px/1.4 "Source Serif 4", serif; color: var(--ink); } .say2 u { text-decoration: none; color: color-mix(in srgb, var(--c) 72%, var(--ink)); border-bottom: 2px solid var(--c); } .say2 p span { color: var(--ink-3); }
+.sb { display: flex; align-items: center; gap: 2px; margin: 8px 0 0 -12px; }
+.rays { width: 100%; height: 96px; margin-top: -1px; display: block; } .pe .six { margin-top: -10px; }
+.pe .gl:not(.on) b { color: var(--ink-2); } .pe .gl.on b { font-weight: 600; }
+.cards.wide { grid-template-columns: 2.1fr 1fr 1fr 1fr; } .cards.wide li:nth-child(n + 5) { display: none; } .cards.wide li:first-child .leaf { font-size: 13.5px; padding: 18px 24px; } .cards.wide li:first-child .leaf b { font-size: 17px; } .cards.wide li:first-child .view { padding-inline: 56px; }
+.phone .pd { flex: 1; padding: 0 16px; } .phone .openg { padding: 20px 14px 12px; border-radius: 22px; } .phone .openg h1, .phone .lit h1 { font-size: 25px; }
+.phone .askb { min-height: 52px; margin-top: 14px; padding: 5px 6px 5px 15px; gap: 0; } .phone .askb .act { width: 38px; height: 38px; }
+.phone .openg .six { grid-template-columns: repeat(3, 1fr); margin-top: 12px; row-gap: 4px; } .phone .openg .gl svg { width: 84px; height: 73px; } .phone .gl b { font-size: 13px; }
+.phone .own { margin: 10px -8px 2px 0; } .phone .own .act { width: 40px; height: 40px; }
+.phone .cards { grid-template-columns: 1fr 1fr; gap: 12px; } .phone .cards .view { height: 122px; padding: 14px 16px 0; } .phone .cards .leaf { padding: 10px 11px; font-size: 9.5px; } .phone .cards .leaf b { font-size: 11.5px; } .phone .cards footer .act { width: 34px; }
+.phone .lit { padding-top: 8px; } .phone .say2 { display: block; padding: 14px 8px 6px 17px; } .phone .say2 p { font-size: 20px; } .phone .sb { margin: 4px 0 0 -10px; }
+.phone .rays { height: 54px; } .phone .pe .six { margin-top: -4px; } .phone .pe .gl svg { width: 62px; height: 54px; } .phone .pe .gl b { font-size: 11.5px; letter-spacing: -.01em; }

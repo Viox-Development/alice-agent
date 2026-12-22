@@ -10,7 +10,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 const snap = (page, name) => page.screenshot({ path: join(out, name + ".jpg"), type: "jpeg", quality: 88 });
 const DESK = { viewport: { width: 1440, height: 900 } }, PHONE = { viewport: { width: 390, height: 844 } };
 
-for (const mode of ["light", "dark"]) for (const v of ["main", "focus", "prism-a", "prism-b", "prism-c", "p-chat", "p-focus", "p-prism-a", "p-prism-b", "p-prism-c", "p-rooms"]) {
+for (const mode of ["light", "dark"]) for (const v of ["prism-d", "prism-e", "p-prism-d", "p-prism-e"]) {
   const ph = v.startsWith("p-");
   const ctx = await browser.newContext({ ...(ph ? PHONE : DESK), deviceScaleFactor: ph ? 2 : 1.5 });
   const page = await ctx.newPage();
