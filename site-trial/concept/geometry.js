@@ -45,8 +45,9 @@
   };
 
   // a word that lies straight on the floor, between a1 and a2 px below the pane, in the middle of the light of a pane (or a part of one) from x to x + w
-  G.sign = (g, R, { x, w, a1, a2, wide = 1, fill = .9, right = 1e9 }) => {
-    const [bx0, , bx1] = g.b, mid = 1 + (a1 + a2) / 2 / R.phi, k = Math.min((a2 - a1) / 710 * wide, w * mid * fill / (bx1 - bx0)), at = Math.min(R.x + (x + w / 2 - R.x) * mid, right - (bx1 - bx0) / 2 * k);
+  G.sign = (g, R, { x, w, a1, a2, wide = 1, fill = .9, left = -1e9, right = 1e9 }) => {
+    const [bx0, , bx1] = g.b, mid = 1 + (a1 + a2) / 2 / R.phi, k = Math.min((a2 - a1) / 710 * wide, Math.min(w * mid * fill, right - left) / (bx1 - bx0)), half = (bx1 - bx0) / 2 * k;
+    const at = Math.max(left + half, Math.min(R.x + (x + w / 2 - R.x) * mid, right - half));
     return G.map(G.parse(g.d), (u, v) => G.print(R, at + (u - (bx0 + bx1) / 2) * k, a2 - v / 710 * (a2 - a1)));
   };
   // a pane as it stands: round at the top, straight on the floor
