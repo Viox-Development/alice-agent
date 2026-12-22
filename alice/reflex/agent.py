@@ -482,8 +482,10 @@ class ScreenAgent:
             return self._interrupted(e, step, log, scr)
         return None
 
-    @staticmethod
-    def _interrupted(e: Exception, step: int, log: list[str], scr: Screen) -> ReflexResult:
+    @classmethod
+    def _interrupted(cls, e: Exception, step: int, log: list[str], scr: Screen) -> ReflexResult:
+        if global_kill_switch.aborted:
+            return cls._aborted_result(step, log, "the choice of a step")
         return ReflexResult("interrupted", max(0, step), str(e).removeprefix("mode_refusal: "), log, scr.title, scr.location)
 
     def run(self, goal: str, max_steps: int = 25, inputs: dict[str, str] | None = None,

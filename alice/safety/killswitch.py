@@ -169,6 +169,8 @@ class KillSwitch:
         self._lock = threading.Lock()
         self._callbacks: list[Callable[[], None]] = [on_abort] if on_abort is not None else []
         self._last_esc: float | None = None  # monotonic time of a single Esc still waiting for its partner
+        self._own_esc = 0  # Escapes ALICE is pressing right now
+        self._own_until = 0.0  # and until when the last one can still be seen by the poller
         self._abort = threading.Event()
         self._listener: Any = None
         self._active = False
@@ -211,6 +213,8 @@ class KillSwitch:
         t: monotonic seconds (tests pass their own clock; None = time.monotonic())."""
         now = time.monotonic() if t is None else float(t)
         with self._lock:
+            if self._own_esc or 0 < self._own_until - now <= self.OWN_TAIL:
+                return False  # her own key: GetAsyncKeyState can't tell it from the user's
             last = self._last_esc
             fire = last is not None and 0.0 <= now - last <= self.double_tap_window
             self._last_esc = None if fire else now
@@ -218,6 +222,24 @@ class KillSwitch:
             self.trigger_abort("double Esc")
             return True
         return False
+
+    OWN_TAIL = 0.05  # s after her own Esc that still see it: the poller looks every 10 ms
+
+    @contextmanager
+    def own_esc(self, keys: Any) -> Iterator[None]:
+        """Round ALICE's own key presses: two Escapes of hers within a second (closing two dialogs) stopped her own job
+        as if the user had pressed them."""
+        if not {"esc", "escape"} & {str(k).lower() for k in keys}:
+            yield
+            return
+        with self._lock:
+            self._own_esc += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._own_esc -= 1
+                self._own_until = time.monotonic() + self.OWN_TAIL
 
     def trigger_abort(self, reason: str = "") -> None:
         """Abort right now in this thread: set the flag, release the held inputs, run the abort callbacks."""

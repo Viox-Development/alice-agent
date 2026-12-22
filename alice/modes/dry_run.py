@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from alice.modes.policy import GUIDE_ALLOWED_VERBS, current_mode
+from alice.tools.base import ToolError
 
 PLAN_KEY = "preview_plan"
 # Tools that record their own steps at the input boundary (finer than one step per call); the agent records any
@@ -29,6 +30,12 @@ PLAN_KEY = "preview_plan"
 SELF_PREVIEWING = frozenset({"computer", "computer_task", "reflex", "ui_act", "browser"})
 ENV_DEFAULT = "ALICE_DRY_RUN"
 DRY_RUN = "dry_run"
+
+
+class PreviewOnly(ToolError):
+    """Something tried to send input in a dry run."""
+
+    kind = "mode_refusal"
 
 
 def active(ctx: Any) -> bool:
@@ -181,7 +188,13 @@ class RecordingObserver:
         self.pending_confirm = ""
 
     def __getattr__(self, name: str) -> Any:
+        if name in self._ACTS:
+            raise RuntimeError(f"preview mode: '{name}' would act and is not run")
         return getattr(self._inner, name)
+
+    # What an observer can do to the screen besides act(), click_at() and drag_at(). Passed on to the real one, a
+    # preview would really do it: drag_at was, and a "draw a rectangle" in Preview moved the user's mouse.
+    _ACTS = frozenset({"act_escalated", "click", "type", "scroll", "back", "press_enter"})
 
     def screen(self, *a: Any, **kw: Any) -> Any:
         return self._inner.screen(*a, **kw)
@@ -207,6 +220,9 @@ class RecordingObserver:
 
     def click_at(self, fx: float, fy: float, *a: Any, **kw: Any) -> None:
         self._executor.record("reflex", "click_at", target=f"{fx:.2f}, {fy:.2f} of the window")
+
+    def drag_at(self, fx: float, fy: float, tx: float, ty: float, *a: Any, **kw: Any) -> None:
+        self._executor.record("reflex", "drag", target=f"{fx:.2f}, {fy:.2f} -> {tx:.2f}, {ty:.2f} of the window")
 
 
 def preview_reflex(agent: Any, observer: RecordingObserver, plan: PreviewPlan, goal: str, parts: list[str],
