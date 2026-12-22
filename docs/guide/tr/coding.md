@@ -1,0 +1,81 @@
+# Kodlama
+
+[English](../coding.md) · Türkçe
+
+Mesaj kutusunun altından projenin klasörünü seç (ya da `alice` komutunu orada başlat) ve ne istediğini söyle. ALICE kodu
+okur, dosyaları düzenler, komutları ve testleri çalıştırır, her değişikliği renkli farkla gösterir.
+
+> "Giriş testi bozuk. Nedenini bul, düzelt."\
+> "Karanlık mod ekle, pull request aç."
+
+## Projeyi anlat
+
+`/init` projeyi inceler ve bir ajanın bilmesi gerekenleri `ALICE.md` dosyasına yazar: nasıl çalıştırılır, nasıl test
+edilir, neye dikkat edilir. O klasördeki her sohbette bunu okur. Zaten bir `CLAUDE.md` ya da `AGENTS.md` varsa onu da
+okur.
+
+## Önce plan
+
+`/plan` ya da mesaj kutusunun altındaki **Plan** yalnız okuyup araştırmasına izin verir, hiçbir şeyi değiştirmez. Bir plan
+yazar; beğenirsen modu değiştirip devam et dersin.
+
+Sonrasında ne kadar serbest çalışacağı [İzinler](permissions.md) sayfasında.
+
+## İnceleme
+
+| Komut | |
+|---|---|
+| `/review` | değişikliklerinde gerçek hata arar, bir şeyi değiştirmez |
+| `/review deep` | aynısı, birkaç inceleyiciyle |
+| `/security-review` | güvenlik açığı arar |
+| `/simplify` | değişen kodu sadeleştirir, dosyaları düzenler |
+| `/kurul` | [inceleme kurulu](council.md) tartışır, oylar |
+
+Hepsinin ardına bir pull request ya da dal yazabilirsin, `/review 123` gibi.
+
+## Git ve GitHub
+
+ALICE commit atar, dal açar, pull request açar, incelemeleri okur, bir kontrolün neden düştüğünü açıklar. Açtığı pull
+request'i izlemeye devam eder: düşen kontroller ve yazma izni olanların yorumları sohbete gelir.
+
+Varsa `gh` programındaki girişini, yoksa Ayarlar → Bağlantılar → Servisler sayfasına eklediğin `GITHUB_TOKEN` anahtarını
+kullanır. Klasör penceresindeki **GitHub** sekmesi depolarını listeler, tıklayınca klonlar.
+
+Sensiz yapmayacakları:
+
+* Pull request'i **birleştirmeden ya da kapatmadan** önce hep sorar; kontroller düşmüş ya da sürüyorsa birleştirmez.
+* **`main` dalına push** reddedilir, yeni dal açar. Sen istersen önce sorar. Force push da öyle.
+* **Anahtara benzeyen dosyalar** asla commit'e girmez.
+
+```toml
+[github]
+protected_branches = ["main", "master"]
+merge_method = "squash"     # merge | squash | rebase
+undercover = "off"          # on: commit ve yorumlarda ALICE geçmez; auto: yalnız herkese açık depolarda
+```
+
+## Daha büyük işler
+
+* **Yandan bir yardımcı.** ALICE işin bir parçasını alt ajana verebilir, ona deponun ayrı bir kopyasını açabilir.
+  [Kendininkini yap](customize.md#alt-ajanlar).
+* **Proje.** Bir lider ve incelemelerle birkaç ajan aynı anda çalışır: [Projeler](projects.md).
+* **İş akışı.** Yüzlerce dosyalık ya da çok denetim isteyen işlerde küçük bir betik yazıp çok sayıda ajan gönderir,
+  bulduklarını başkalarına denetletir. Mesajında *ultracode* de ya da Düşünme menüsünden aç. Çok token harcar; mesaja
+  yazdığın `+500k` tavan koyar.
+
+Saklamaya değer iş akışını projede `.alice/workflows/` klasörüne koyar; adını söyleyince yeniden çalıştırır.
+
+## Hataları teste çevir
+
+ALICE bir şeyi yanlış yapınca sakla, sonraki sürüm daha iyi mi gör:
+
+```bash
+alice eval --from-log 20     # sesle söylenen son 20 istek, taslak olarak
+alice eval --add "F-16 ile F-15 arasındaki fark ne"
+alice eval                   # hepsini çalıştır, ne düzelmiş ne bozulmuş gör
+```
+
+Cevabın altındaki **Beğenmedim** onu ekler. Örnekler `~/.alice/evals.toml` dosyasında; cevapta ne geçmeli, ne geçmemeli
+orada yazabilirsin. Test çalışması bilgisayarında hiçbir şeyi değiştirmez.
+
+Modelleri tam programlama işlerinde ölçmek için [evals](../../../evals/README.md) (İngilizce).

@@ -38,6 +38,45 @@ def test_every_relative_link_resolves(dc):
     assert not problems, "broken links in the docs:\n" + "\n".join(problems)
 
 
+def test_the_guide_is_the_same_in_both_languages(dc):
+    problems = dc.check_languages()
+    assert not problems, "docs/guide and docs/guide/tr have drifted apart:\n" + "\n".join(problems)
+
+
+def _guide(tmp_path, english: str, turkish: str | None):
+    (tmp_path / "tr").mkdir()
+    (tmp_path / "x.md").write_text(english, encoding="utf-8")
+    if turkish is not None:
+        (tmp_path / "tr" / "x.md").write_text(turkish, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_translated_page_may_say_it_in_its_own_words(dc, tmp_path):
+    guide = _guide(tmp_path, "# Notes\n\n## Search\n\nSet `[voice] engine`, then:\n\n```bash\n"
+                             "alice notes search jump --days 3   # the last three\n```\n",
+                   "# Notlar\n\n## Ara\n\n```bash\nalice notes search zıplama --days 3   # son üç gün\n```\n\n"
+                   "Önce `[voice] engine` ayarla.\n")
+    assert dc.check_languages(guide) == []
+
+
+@pytest.mark.parametrize("turkish, expected", [
+    (None, "docs/guide/x.md has no Turkish page"),
+    ("# A\n\n`alice doctor`, `[voice] engine`, `~/.alice/.env`\n", "headings don't match"),
+    ("# A\n\n## B\n\n`alice doctor`, `[voice] engine`\n", "lacks what docs/guide/x.md has: ~/.alice/.env"),
+    ("# A\n\n## B\n\n`alice doctor`, `[voice] mode`, `~/.alice/.env`\n", "docs/guide/x.md lacks what"),
+])
+def test_languages_that_drift_apart_are_reported(dc, tmp_path, turkish, expected):
+    guide = _guide(tmp_path, "# A\n\n## B\n\n`alice doctor`, `[voice] engine`, `~/.alice/.env`\n", turkish)
+    problems = dc.check_languages(guide)
+    assert any(expected in p for p in problems), problems
+
+
+def test_a_turkish_page_alone_is_reported(dc, tmp_path):
+    guide = _guide(tmp_path, "# A\n", "# A\n")
+    (guide / "tr" / "y.md").write_text("# Y\n", encoding="utf-8")
+    assert dc.check_languages(guide) == ["docs/guide/tr/y.md has no English page: add docs/guide/y.md"]
+
+
 def _feature(**kw):
     base = {"id": "x", "name": "X", "area": "Extras", "summary": "s", "code": ["alice/cli.py"], "docs": []}
     base.update(kw)

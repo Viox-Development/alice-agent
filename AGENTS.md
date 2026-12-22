@@ -6,7 +6,8 @@ can read [CONTRIBUTING.md](CONTRIBUTING.md); everything here applies to them too
 ## Pick a task
 
 - Issues labeled **good first issue** and **help wanted** are written to be picked up as they are: each names the
-  files, what to change and what "done" means. Start there.
+  files, what to change and what "done" means. If there are none, take another open issue, or fix something you can
+  show is broken.
 - **Claim the issue before you write any code.** Read its assignees and comments first: if it is assigned, or
   someone has commented that they're working on it, pick another issue. Otherwise comment that you're taking it (or
   which part) and wait to be assigned. A pull request for an issue someone else claimed is closed as a duplicate,
@@ -39,9 +40,11 @@ Coverage of one module: `python -m pytest tests/test_x.py --cov=alice.x --cov-re
 - **Model-facing text** (prompts, tool descriptions, tool results) is English and not translated.
 - **Config defaults** live in `DEFAULT_CONFIG_TOML` in `alice/config.py`, with a comment for each new setting.
 - **Docs follow the code.** A new or changed feature, config section, `alice` command or Settings page gets its
-  entry in [docs/features.toml](docs/features.toml) and its doc page updated; then run
-  `python scripts/docs_check.py --write`. `tests/test_docs.py` fails on a section or command that belongs to no
-  feature, a stale generated page or a broken link. See [CONTRIBUTING.md](CONTRIBUTING.md#documentation).
+  entry in [docs/features.toml](docs/features.toml) and its guide page updated, in English (`docs/guide/`) and in
+  Turkish (`docs/guide/tr/`, same file name, headings and commands). Then run `python scripts/docs_check.py --write`.
+  `tests/test_docs.py` fails on a section or command that belongs to no feature, a stale generated page, a broken link,
+  or two languages that don't match. How to write: [CONTRIBUTING.md](CONTRIBUTING.md#documentation). Internals go in
+  `docs/dev/`, not in the guide.
 - **Security-sensitive files** (see [CONTRIBUTING.md](CONTRIBUTING.md#security-sensitive-areas)) get a stricter
   review: keep changes small and add tests for the failure paths.
 - No secrets anywhere, not even in tests: use obviously fake values like `sk-test-0000`.
