@@ -65,6 +65,7 @@ def test_the_read_made_ahead_is_used_once(desk):
     meta.prepare_screen(ctx)
     obs = meta._prepared(ctx, None)
     assert obs is not None and desk.reads == 1 and meta._prepared(ctx, None) is None
+    time.sleep(0.05)  # Windows' clock moves in steps of 16 ms
     began = time.monotonic()
     obs.screen("click it")
     assert desk.reads == 1 and obs.warm and clock._saw < began  # she looked when it was read, not now
