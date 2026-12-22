@@ -20,6 +20,7 @@ What it can't do is in the service, not here: a picture a second is the most it 
 
 from __future__ import annotations
 
+import copy
 import base64
 import json
 import os
@@ -123,13 +124,27 @@ SEEN_REFLEX = {
 }
 
 
+# With a step that changes something: what it knows itself to be unfinished isn't "done" afterwards (alice/voice/deeds.py loose_ends)
+LEFT = {"type": "string", "description": "Only when this is not the last step: what of their request is still to be done after it, in a few words"}
+STEPS = deeds.ON_SCREEN
+
+
 def seen_specs(have: dict[str, Any], names: tuple[str, ...]) -> list[dict[str, Any]]:
     """The tools a live model gets."""
-    return [SEEN_REFLEX if n == "reflex" else have[n].spec() for n in names if n in have]
+    out = []
+    for n in names:
+        if n not in have:
+            continue
+        spec = copy.deepcopy(SEEN_REFLEX if n == "reflex" else have[n].spec())
+        if n in STEPS:
+            (spec.get("function") or spec)["parameters"]["properties"]["left"] = LEFT
+        out.append(spec)
+    return out
 
 
 def seen_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Its `reflex` call with what the tool itself asks for."""
+    """Its `reflex` call with what the tool itself asks for, and any call without what is only for the session (`LEFT`)."""
+    args = {k: v for k, v in args.items() if k != "left"} if name in STEPS else args
     return {"goal": "", "target": "desktop", **args} if name == "reflex" else args
 
 
@@ -512,8 +527,9 @@ class ScreenSession(LiveSession):
     def _not_meant(self, name: str, args: dict[str, Any], words: str) -> str:
         """Before a request's first step: why it is for something else than the user pointed at ("" = it is not)."""
         why = self.moment.not_meant(str(args.get("goal") or ""), words) if name == "reflex" else ""
-        if not why:
-            self.moment.drop()  # what comes after is about the screen the steps make
+        # What comes after is about the screen the steps make. Refused, it has looked at the picture of that moment: when it still
+        # means the same thing, that counts more than a reading of the screen that may have missed it, or no request could be done.
+        self.moment.drop()
         return why
 
     def _trouble(self, why: str) -> None:
