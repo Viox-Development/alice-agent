@@ -782,6 +782,28 @@ class Router:
                 return r
         return None
 
+    def newest(self, ref: str) -> str | None:
+        """A name without a version ("cliproxy:claude-opus") -> the newest of that family the provider offers now, so a
+        setting doesn't stay on the version that was new when it was written (#1657). A name with a version, or one the
+        provider has as it is, is returned as written. None: the provider has nothing of the family."""
+        provider, _sep, model = ref.partition(":")
+        fam, version, _variants = menu.family(model)
+        if version or not fam:
+            return ref
+        offered = self.current_models(provider)
+        if offered is None:  # not known yet (the proxy is still starting): the names in the config stand in
+            offered = set(getattr(self.providers_cfg.get(provider), "models", None) or ())
+            if not offered:
+                return ref
+        if model in offered:
+            return ref
+        same = [m for m in offered if menu.family(m)[0] == fam and menu.chat_model(m) and not menu.disguised(m)
+                and not self.is_hidden(f"{provider}:{m}") and not self.retired(f"{provider}:{m}")]
+        if not same:
+            return None
+        # Of one version, the plain name before its variants and dated copies.
+        return f"{provider}:" + max(same, key=lambda m: (menu.family(m)[1], -menu.family(m)[2], -len(m), m))
+
     def hidden(self) -> set[str]:
         """Models and providers hidden from the UI ([agent] hidden_models): not used in automatic chains."""
         return {str(x) for x in self.config.agent.get("hidden_models") or []}

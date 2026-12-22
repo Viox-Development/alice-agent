@@ -265,3 +265,60 @@ def test_a_stale_proxy_model_list_answers_at_once(monkeypatch, tmp_path):
     while (cliproxy._refreshing or cliproxy._models_cache["ids"] != ["kimi-k4"]) and time.monotonic() < end:
         time.sleep(0.01)
     assert cliproxy.live_models() == ["kimi-k4"] and len(calls) == 1
+
+
+# --- [routing]: a name without a version is the newest one (#1657) ---
+def _offers(monkeypatch, router, models):
+    monkeypatch.setattr(router, "current_models", lambda p: models.get(p))
+    return router
+
+
+def test_a_name_without_a_version_is_the_newest_the_account_offers(monkeypatch):
+    r = _offers(monkeypatch, _router(), {"cliproxy": {"claude-opus-5-5", "claude-opus-5-6", "claude-opus-5-6-20261201",
+                                                      "claude-sonnet-5-6"},
+                                         "chatgpt": {"gpt-5.6-terra", "gpt-6.1-terra", "gpt-6.1-luna"}})
+    assert r.newest("cliproxy:claude-opus") == "cliproxy:claude-opus-5-6"
+    assert r.newest("chatgpt:gpt-terra") == "chatgpt:gpt-6.1-terra"
+    assert r.newest("cliproxy:claude-opus-5-5") == "cliproxy:claude-opus-5-5"  # the user's own word
+    assert r.newest("cliproxy:claude-haiku") is None  # nothing to ask for
+
+
+def test_the_newest_model_is_not_one_the_user_hid(monkeypatch):
+    r = _offers(monkeypatch, _router(hidden_models=["cliproxy:claude-opus-5-6"]),
+                {"cliproxy": {"claude-opus-5-5", "claude-opus-5-6"}})
+    assert r.newest("cliproxy:claude-opus") == "cliproxy:claude-opus-5-5"
+
+
+def test_while_the_proxy_is_not_up_the_names_in_the_config_stand_in(monkeypatch):
+    r = _offers(monkeypatch, _router(), {})
+    r.providers_cfg["cliproxy"] = type("P", (), {"models": ["claude-opus-5-6", "claude-sonnet-5-6"]})()
+    assert r.newest("cliproxy:claude-opus") == "cliproxy:claude-opus-5-6"
+    assert r.newest("elsewhere:some-model") == "elsewhere:some-model"
+
+
+def test_a_model_whose_real_name_has_no_version_is_left_alone(monkeypatch):
+    r = _offers(monkeypatch, _router(), {"mistral": {"codestral-latest", "codestral-2"}})
+    assert r.newest("mistral:codestral-latest") == "mistral:codestral-latest"
+
+
+def test_the_strong_route_takes_the_newest_by_default(monkeypatch):
+    from alice.config import default_config_dict
+    from alice.providers import jev_route
+
+    r = _offers(monkeypatch, _router(), {"cliproxy": {"claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"},
+                                         "chatgpt": {"gpt-6.1-terra"}})
+    cfg = type("C", (), {"data": default_config_dict()})()
+    assert jev_route.tier_chain(r, cfg, "strong")[:2] == ["cliproxy:claude-opus-5-6", "chatgpt:gpt-6.1-terra"]
+    monkeypatch.setattr(jev_route, "route", lambda *a, **k: jev_route.Route("strong", "x"))
+    assert jev_route.voice_chain(r, cfg, "plan", ["gemini:flash"])[0] == ["cliproxy:claude-sonnet-5-6", "gemini:flash"]
+
+
+def test_a_config_file_with_the_old_defaults_gets_the_new_ones(tmp_path):
+    from alice.config import load_config
+
+    p = tmp_path / "config.toml"
+    p.write_text('[routing]\nstrong = ["cliproxy:claude-opus-5-5", "chatgpt:gpt-5.6-terra"]\n'
+                 'voice_strong = ["cliproxy:claude-opus-5-5"]\n', encoding="utf-8")
+    rc = load_config(p).data["routing"]
+    assert rc["strong"] == ["cliproxy:claude-opus", "chatgpt:gpt-terra"]
+    assert rc["voice_strong"] == ["cliproxy:claude-opus-5-5"]  # written by the user

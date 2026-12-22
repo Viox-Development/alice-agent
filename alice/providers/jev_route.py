@@ -205,7 +205,7 @@ def _dedupe(refs: list[str]) -> list[str]:
 def voice_chain(router, config, request: str, fast: list[str],
                 log: Callable[[str], None] = lambda s: None) -> tuple[list[str], Route]:
     """Model order for think in voice conversations. In voice, speed comes first: only the "strong" tier changes,
-    and there [routing] voice_strong (default Sonnet 5.5) goes ahead of the fast models. Everything else uses the
+    and there [routing] voice_strong (by default the newest Sonnet) goes ahead of the fast models. Everything else uses the
     `fast` order. If routing is off or Jev cannot be reached, `fast` is returned as is."""
     rc = config.data.get("routing", {}) or {}
     if not rc.get("enabled") or not rc.get("voice", True):
@@ -213,7 +213,7 @@ def voice_chain(router, config, request: str, fast: list[str],
     r = route(config, request, log=log)
     if r.tier != "strong":
         return fast, r
-    head = [str(x) for x in rc.get("voice_strong") or [] if not _hidden(router, str(x))]
+    head = [x for x in _newest(router, rc.get("voice_strong")) if not _hidden(router, x)]
     return _dedupe(head + fast) or fast, r
 
 
@@ -222,13 +222,27 @@ def tier_chain(router, config, tier: str) -> list[str]:
     rc = config.data.get("routing", {}) or {}
     brain = router.chain("brain")
     if tier == "strong":
-        head = [str(r) for r in rc.get("strong") or []]
+        head = _newest(router, rc.get("strong"))
     elif tier == "light":
-        head = [str(r) for r in rc.get("light") or []] or router.chain("fast")
+        head = _newest(router, rc.get("light")) or router.chain("fast")
     else:
         return brain
     # Models or groups hidden from the UI (e.g. "cliproxy:claude-*") are not used for routing either.
     return [r for r in _dedupe(head + brain) if not _hidden(router, r)]
+
+
+def _newest(router, refs: Any) -> list[str]:
+    """The names of a [routing] list, those without a version turned into the newest the provider offers."""
+    pick = getattr(router, "newest", None)
+    out = []
+    for ref in map(str, refs or []):
+        try:
+            ref = pick(ref) if callable(pick) else ref
+        except Exception:  # noqa: BLE001 - a list that can't be read: the name as written
+            pass
+        if ref:
+            out.append(ref)
+    return out
 
 
 def _hidden(router, ref: str) -> bool:
