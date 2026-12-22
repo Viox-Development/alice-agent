@@ -642,6 +642,20 @@ def is_hallucination(text: str) -> bool:
     return len(t) < 60 and any(h in t for h in HALLUCINATIONS)
 
 
+# The whole of what Whisper writes for a recording with nobody in it. Matched as a whole only: "altyazıyı aç" and "kanala
+# abone ol" are things people ask ALICE to do, so `is_hallucination` above is too broad for the app's own microphones.
+_MADE_UP = re.compile(
+    r"(alt ?yaz[ıi] (m ?k|çeviri.*|ekleyen.*)|m ?k|(izlediğin(iz)? için )(çok )?teşekkür(ler| ederi[mz])( .{0,30})?|"
+    r"(kanalıma|kanalımıza) abone ol(un|mayı unutma(yın)?)?|abone olmayı( ve .*)? unutmayın|bir sonraki videoda görüşmek üzere|"
+    r"(videoyu )?beğenmeyi( ve .*)? unutmayın|sesli betimleme.*|(subtitles|captions) by .*|thank(s| you)( so much)? for watching)")
+
+
+def nothing_said(text: str) -> bool:
+    """A transcript of a recording in which nobody spoke: empty, only punctuation, or a line Whisper knows by heart."""
+    t = " ".join(re.findall(r"\w+", text.replace("İ", "i").lower()))
+    return not t or _MADE_UP.fullmatch(t) is not None
+
+
 # Hint for Whisper so names are spelled correctly. "Alice" is deliberately NOT here: in noise Whisper returned the
 # hint garbled ("ALICE, DIGITI.", "ALICE, D'AMO.", "ALICE, DELİK." (Turkish for "hole")), and since it began with
 # ALICE the assistant kept waking itself up (voice.log, dozens of times on the night of Oct 24). strip_wake already

@@ -438,13 +438,15 @@ def test_dur_is_long_enough_for_the_service_when_the_filter_is_there():
 def test_her_hands_wait_before_the_words_are_sent(monkeypatch):
     holds = []
     sess = NS(in_turn=True, usable=True, asleep=False, lost="", killed=False, leaving=False, sound=bytearray(),
-              hold=holds.append, hear=lambda pcm: None, close=lambda: None)
-    g, says = gate(over=False, short_ok=True, verify=lambda pcm: False)
-    e = Ear(lambda: sess, lambda pcm: None, lambda why: None, g)
+              hold=holds.append, hear=lambda pcm, speech=True: None, close=lambda: None)
+    g, says = gate(over=False)
+    sess.connect = lambda: None
+    e = Ear(lambda: sess, lambda why: None, g)
     e.session = sess
     says.speech = True
-    e.feed(b"\x05\x00" * 720 * 5)  # 0.15 s at 24 kHz
+    e.feed(b"\x05\x00" * 480 * 5)  # 0.15 s
     assert wait_for(lambda: holds == [e.BEGAN])
-    e.feed(b"\x05\x00" * 720 * 40)  # not the user's voice after all
-    assert wait_for(lambda: 0 in holds)
+    says.speech = False
+    e.feed(b"\x05\x00" * 480 * 40)
+    assert wait_for(e._q.empty) and holds == [e.BEGAN]  # it runs out by itself when nothing more is said
     e.close()
