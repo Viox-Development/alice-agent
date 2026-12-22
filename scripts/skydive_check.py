@@ -335,7 +335,7 @@ def main(out: Path) -> int:
     # 6:29 a melody: the notes at their times
     win.scene("draw")
     notes = [at(100 + 90 * i, 200 + 60 * (i % 3)) for i in range(8)]
-    took = live.ask("bir melodi çal", once([{"do": "click", "points": notes, "every": 0.3}]))
+    live.ask("bir melodi çal", once([{"do": "click", "points": notes, "every": 0.3}]))
     taps = [r["t"] for r in win.got("down")]
     off = max((abs(t - taps[0] - 0.3 * i) for i, t in enumerate(taps)), default=9)
     check("6:29 melodi", len(taps) == 8 and off < 0.06, f"{len(taps)} notes, at most {off * 1000:.0f} ms off")
@@ -352,7 +352,7 @@ def main(out: Path) -> int:
             yield [("reflex", {"goal": words, "target": "desktop"})]
             yield "Oldu."
         win.rows.clear()
-        took = live.ask(words, same)
+        live.ask(words, same)
         check(f"9:06 {words}", [r["key"] for r in win.got("key")] == [key], f"{first('key'):.2f} s after the words")
 
     win.p.kill()
