@@ -516,7 +516,7 @@ def _start_voice(cfg, core):
 
 
 FEED_TEMPLATE = """# ALICE feeds: they tell you when something new happens in connected services.
-# Polled while the core runs (alice core run). Details: docs/CONNECT.md
+# Polled while the core runs (alice core run). Details: docs/guide/feeds.md
 
 [[feed]]
 name = "example"

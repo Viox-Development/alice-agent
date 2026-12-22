@@ -227,9 +227,9 @@ def screen_context(ctx: ToolContext) -> str:
     return mode if mode in SCREEN_CONTEXTS else "step"
 
 
-def settle_screen(monitor: int = 1, max_wait: float = SETTLE_MAX) -> tuple[float, bool | None]:
+def settle_screen(monitor: int = 1, max_wait: float = SETTLE_MAX, react: float = 0.3) -> tuple[float, bool | None]:
     """Wait until the monitor stops changing after an action (alice/reflex/diff_capture.py settle): returns as soon as
-    it settles, or right after a short reaction window when nothing moves. Returns (seconds waited, whether it
+    it settles, or right after a short reaction window (`react`) when nothing moves. Returns (seconds waited, whether it
     changed); (0, None) when the screen cannot be captured."""
     try:
         from PIL import Image
@@ -250,7 +250,7 @@ def settle_screen(monitor: int = 1, max_wait: float = SETTLE_MAX) -> tuple[float
                 raw = sct.grab(mon)
                 return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
-            out = settle(grab, max_wait=max_wait, every=0.05, react=0.3,
+            out = settle(grab, max_wait=max_wait, every=0.05, react=react,
                          sleep=lambda s: abortable_sleep(s, time.sleep, time.monotonic),
                          aborted=lambda: global_kill_switch.aborted)
         return float(out["elapsed"]), bool(out["changed"])

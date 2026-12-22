@@ -360,7 +360,8 @@ Feature: [Reflex (System One)](../FEATURES.md#reflex-system-one)
 instant_commands = true
 # Read only the part of the window that changed, and stop waiting as soon as the screen settles (#1358).
 diff_perception = true
-# Guide mode: ALICE shows what to do and never clicks or types itself (#1366).
+# When you ask how something is done, ALICE shows the steps on the screen instead of doing them (#1367). false: it tells
+# you in words, unless you choose the Guide mode yourself.
 guide_mode = true
 # Background actions that do not steal focus. Off until it passes its tests on this system.
 background_mode = false
@@ -368,8 +369,6 @@ background_mode = false
 drive_takeover_guard = true
 # Check after each action that it really changed something, and never report "done" without proof (#1362).
 verify_outcomes = true
-# Prepare the next steps while the model is still answering. Off until it passes its tests on this system.
-streaming_prep = false
 ```
 
 ## drive

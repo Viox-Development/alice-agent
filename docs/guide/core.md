@@ -1,89 +1,85 @@
 # Background core
 
-Written from the "Arka plan çekirdeği" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and checked
-against `alice/core/` and the `[core]` defaults in `alice/config.py`.
+English · [Türkçe](tr/core.md)
 
-Under ALICE runs a small service that keeps working when you are not typing. It watches the computer, tells you about
-problems that last, switches modes to fit what you are doing and runs scheduled jobs.
+The core is the part of ALICE that keeps running when no window is open. It watches the computer, tells you when
+something is wrong, does scheduled work and listens for "Hey Alice". You see it as a small icon next to the clock.
 
-```powershell
-pip install -e ".[core]"     # for the system tray icon (optional)
-alice core install           # start quietly in the tray when you log in (undo: alice core uninstall)
-alice core run --tray        # start now (or just: alice core run; --once: measure one round and exit)
-alice core status            # is it running, which mode, recent notifications
-alice core mode flight       # lock a mode by hand (normal, dev, flight, quiet); alice core mode auto returns to automatic
-alice core stats "pc.gpu.*" 1d
+Settings → System → **Core** shows whether it runs, and starts, stops and restarts it. Switch on **Start when I log in**
+so that it is always there. In a terminal: `alice core status`, `alice core run`, `alice core install`.
+
+## Be told when something happens
+
+Some warnings are there from the start: the processor or graphics card is too hot, memory stays full, a disk is nearly
+full, a program keeps growing.
+
+Add your own in plain words, in a chat or on Settings → Automations → **Rules and tasks**:
+
+> "Tell me if the GPU stays above 80 degrees for 5 minutes"\
+> "Warn me when drive D has less than 20 GB left"
+
+ALICE shows how she understood it before it is saved. In a terminal:
+
+```bash
+alice rules add "tell me if the CPU stays over 90% for ten minutes"
+alice rules            # list them; "alice rules off <id>" turns one off
 ```
 
-`alice core install` sets up a login item on Windows (Startup folder), macOS (LaunchAgent) and Linux (XDG autostart).
-In the app, Settings → System → Core shows whether it runs, starts, stops and restarts it, has **Start when I log in**
-for the same login item, and a **Focus** choice for the mode (automatic or one locked by hand).
+## Scheduled tasks
 
-## Data
+The same box takes work with a time:
 
-Every 15 seconds (`[core] interval`) the CPU, RAM, disks, the programs using the most resources, the foreground
-window and, on NVIDIA cards, GPU temperature and load are written to `~/.alice/core.db` and kept for 30 days
-(`retention_days`). On Windows, CPU temperature needs
-[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) running (psutil doesn't report
-temperatures on Windows). You can ask ALICE "how hot was the GPU while I was playing DCS yesterday?"; it looks at the
-flight-mode periods with the `metrics` tool.
+> "Every Sunday night zip D:\Unity into E:\Backup"\
+> "Every weekday at 9 tell me what changed in the repository"
+
+The result comes as a notification. A task that was missed because the computer was off runs once at the next start.
+Nobody is there to approve things, so a dangerous step is refused; `[core] task_permission_mode` changes that.
+
+```bash
+alice tasks                # the list, with the last results
+alice tasks run <id>       # now
+```
 
 ## Modes
 
-- **flight** while DCS or War Thunder is open: only flight-related and critical notifications get through, and ALICE
-  doesn't use the local GPU.
-- **dev** while Unity or an editor is open.
-- **quiet** at night (default `00:30-08:00`, `[core] quiet_hours`): warnings only, no speech; a reply you wait for
-  still shows.
+The core notices what you are doing and keeps quiet when it should.
 
-Muted notifications are not lost: `alice core status` or "what happened while I was in the game?" shows them, and when
-flight mode ends one notification lists what it muted (`muted_summary_modes`). The program lists and policies are in
-`[core.modes.flight]`, `[core.modes.dev]` and the `[core]` section of `config.toml`.
+| Mode | When | What it does |
+|---|---|---|
+| **flight** | DCS or War Thunder is open | only flight and critical messages; leaves the graphics card alone |
+| **dev** | an editor or Unity is open | |
+| **quiet** | 00:30 to 08:00 | only warnings, no speech |
 
-## Rules
+What was held back comes in one message afterwards. To lock a mode, use **Focus** on the Core page or
+`alice core mode quiet`; `alice core mode auto` goes back. The hours and the programs are in the `[core]` section of
+[the settings](../reference/config.md#core).
 
-Built-in rules: the GPU or CPU stays very hot for a few minutes, RAM stays full for a long time, a disk is about to fill
-up or has less than 10 GB free, a program keeps growing its memory, and (with a smartwatch) your heart rate stays high
-for a long time. They are kept in `~/.alice/rules.json`. Set up your own with a sentence:
+## When you come back
 
-```powershell
-alice rules add "tell me if the GPU goes over 80 degrees for 5 minutes and DCS isn't open"
-alice rules                  # list;  alice rules off gpu-hot  /  alice rules on gpu-hot  /  alice rules rm <id>
-```
+After more than 90 minutes away, ALICE greets you if there is something to say: what is left on today's calendar, and
+unread important mail. The first time in the morning she adds the weather and your schedule. You can answer without
+"Hey Alice". The switch and the times are on Settings → ALICE → Voice.
 
-Or just tell ALICE "warn me if the CPU stays over 90% for ten minutes". Decisions go from cheap to expensive: first
-the rule, then the fast decision model (Jev) when the situation is unclear, and ALICE itself only when it really needs
-research.
+## KAIROS: she looks around by herself
 
-## Scheduled jobs
+Off at first. When on, ALICE wakes up now and then, looks at your calendar, mail, GitHub and memory, and tells you only
+what is really useful. She only reads and changes nothing, and sends one message at most each time.
 
-```powershell
-alice tasks add "every Sunday night zip the projects under D:\Unity into E:\Backup"
-alice tasks                  # list and last results;  alice tasks run <id>  /  alice tasks rm <id>
-```
-
-ALICE turns the sentence into a schedule and shows it; it is set up if you confirm. Jobs are kept in
-`~/.alice/tasks.json`. A job missed while the computer was off is made up once at startup. Jobs run unattended, so
-steps that need approval (dangerous commands in auto mode, `[core] task_permission_mode`) are refused; the result
-arrives as a notification. `alice tasks run <id>` runs the job on the core's next round.
-
-## KAIROS: the background watch
-
-KAIROS (off by default, `[kairos] enabled`, or the switch on Settings → ALICE → KAIROS) lets ALICE wake up by itself
-while the core runs, look at your sources and tell you only what is really useful. A free check every 15 minutes
-(`check_minutes`, no model call) looks for new signals such as a new warning from the core or a change on a watched
-PR; a **sweep** (a model run) happens when the check found something, when the time the model picked last time comes
-(between `min_minutes` 20 and `max_minutes` 240), or when you press **Wake now**. A sweep only reads (the calendar,
-mail, GitHub, memory and the web, as `sources` allows) and changes nothing; it sends at most one notification, and
-the same thing isn't repeated for a day. It stops for the day at `daily_wakes` (16) sweeps or `daily_tokens` (400000)
-tokens, a single sweep at `wake_tokens` (60000), and it sleeps through `quiet_hours` (default `00:30-07:00`) and
-waits while flight mode mutes notifications. Its state is in `~/.alice/kairos.json`; the KAIROS page shows the last
-wake-ups.
+Switch it on at Settings → ALICE → **KAIROS**. There you also set how often she may wake in a day, how many tokens she
+may use, when she must stay quiet and where she may look. **Wake now** tries it.
 
 ## At night
 
-Once a night between 03:00 and 07:00 (`[night] enabled`), the core reads ALICE's own logs for repeated errors,
-callouts repeated too often, false wakes and its own broken tools, and looks for connections in your flight history
-when there is enough data. The report goes to `~/.alice/night/<date>.md` and is announced once at the first suitable
-moment after 08:00; ALICE changes nothing by itself, it offers the fixes and makes them only if you say yes.
-`alice night` runs it now. The memory vault is tidied at night too ([memory.md](memory.md)).
+Between 03:00 and 07:00 she reads her own logs and looks for errors that keep coming back, messages that came too often
+and tools that broke. In the morning she tells you what she found and offers to fix it; she changes nothing without your
+yes. The report is in `~/.alice/night/`.
+
+She also [tidies her memory](memory.md#the-nightly-tidy-up) then.
+
+## What it writes down
+
+Every 15 seconds the core saves processor, memory, disk and temperatures, and which programs use the most, for 30 days.
+So you can ask "how hot was the GPU while I was playing yesterday?" It stays on your computer.
+
+On Windows, the processor's temperature needs
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) to be running.

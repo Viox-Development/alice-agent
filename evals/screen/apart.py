@@ -133,12 +133,18 @@ def copy_with_colours(r: random.Random) -> Case:
 
 
 @job("slow", apart=True)
-def while_it_moves(r: random.Random) -> Case:
-    rows = r.sample(("Mart özeti", "Ders programı", "Uçuş bilgisi", "Kargo takibi", "Doğum günü", "Tamir randevusu", "Kitap listesi"), 6)
-    row = rows[0]
-    settle = [[rows[3], *rows[:3]], [rows[4], rows[3], *rows[:3]], [rows[5], rows[4], rows[3], *rows[:3]]]
-    return Case(f"{row} satırındaki Aç düğmesine bas", [("page", "moving", {"title": "Gelenler", "rows": rows[:3], "settle": settle})],
-                done=lambda s: s.state["opened"] == f"{row};", right=(f"open:{row}", f"row:{row}"), plan=lambda s: iter([[click(f"open:{row}")]]))
+def what_a_search_brings(r: random.Random) -> Case:
+    word = r.choice(("mercan", "kiremit", "safran", "yosun", "lacivert"))
+    names = [f"{word.capitalize()} {n}" for n in r.sample(("halı", "duvar boyası", "defter", "perde", "kazak", "vazo", "çanta"), 4)]
+    name = r.choice(names[:2])
+
+    def plan(s: Screen) -> Iterator[Any]:
+        yield [click("q"), write(word), keys("enter")]
+        while not s.visible(f"open:{names[3]}"):
+            yield [{"do": "wait", "seconds": 1}]
+        yield [click(f"open:{name}")]
+    return Case(f"Arama kutusunda {word} kelimesini arat, gelen sonuçlardan {name} olanı aç", [("page", "search", {"names": names, "wait": r.randrange(1200, 2600, 200)})],
+                done=lambda s: s.state["asked"] == word and s.state["opened"] == f"{name};", right=("q", "find", f"open:{name}"), plan=plan)
 
 
 @job("user", apart=True)

@@ -139,7 +139,7 @@ def _one_model(row: dict[str, Any]) -> bool:
 LIVE_STAGES = (("upload_ms", "", "last word to the upload"), ("stt_ms", "", "speech to text"),
                ("decided_ms", "", "live voice model's choice"), ("route_ms", "", "choosing the model"),
                ("token_at", "model_at", "model's first data"), ("see_act_ms", "", "each look to the click it led to"))
-LIVE_MOMENTS = (("input_at", "first click or key"), ("words_at", "first words"), ("end_at", "whole request"))
+LIVE_MOMENTS = (("tool_at", "first step"), ("input_at", "first click or key"), ("words_at", "first words"), ("end_at", "whole request"))
 
 
 def live_summary(days: float = 7) -> str:

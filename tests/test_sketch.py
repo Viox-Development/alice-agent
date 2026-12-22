@@ -363,6 +363,24 @@ def test_a_colour_the_app_did_not_take_is_chosen_again(app, monkeypatch):
     assert share(app, RED)[0] > 0.1 and share(app, GREEN)[0] > 0.1 and share(app, BLACK)[0] < 0.05
 
 
+def test_a_first_line_that_can_not_be_seen_is_tried_once_more(app, monkeypatch):
+    """Paint lost the click on black after a drawing that ended in white: white on white is nothing."""
+    monkeypatch.setattr(sketch, "HOVER_LONG", 0.06)
+    app.pg.colour, app.pg.hover = WHITE, 0.04
+    draw(app, '<circle cx="100" cy="50" r="35" stroke="black" fill="none"/>')
+    left, top, right, bottom = share(app, BLACK)[1]
+    assert right - left > 150 and abs((right - left) - (bottom - top)) < 6  # the whole ring
+
+
+def test_a_first_line_is_not_tried_for_ever(app, monkeypatch):
+    app.pg.colour, app.pg.hover = WHITE, 99
+    tried, step = [], sketch.Artist.step
+    monkeypatch.setattr(sketch.Artist, "step", lambda self, line: tried.append(line) or step(self, line))
+    with pytest.raises(ToolError, match="left nothing"):
+        draw(app, '<circle cx="100" cy="50" r="35" stroke="black" fill="none"/>')
+    assert len(tried) == 2
+
+
 # ------------------------------------------------------------- the user decides
 
 

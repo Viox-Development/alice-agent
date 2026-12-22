@@ -794,6 +794,9 @@ SX_DRAW.computer = async () => {
     // #1555: the bar sends what was said so far and gets ALICE ready; nothing is done before you finish
     sxLine(_("Start while I'm still talking"), unused || _("The bar shows what it heard as you talk and gets ALICE's tools ready; she acts once you finish. Each update is one more speech-to-text request"),
       unused ? null : sxOnOff(v, "live", "stream", _("Start while I'm still talking"))),
+    // #1360: also for "Hey Alice"; its switch wrote a setting that nothing read (#1753)
+    sxLine(_("Prepare ahead"), unused || _("While you talk, ALICE reads the buttons and fields of the window you are in, so work on the screen starts sooner. This stays on your computer, and she acts only once you finish"),
+      unused ? null : sxOnOff(v, "voice", "live_prepare", _("Prepare ahead"))),
     // #1554: hold one key in any app to talk; the bar opens if it is closed
     sxLine(_("Hold to talk"), _("Hold this key in any app: the bar opens and listens until you let go. Scroll Lock is also voice mode's key. From ALICE's next start"),
       sxOptions([["", _("Off")], ["<f9>", "F9"], ["<f10>", "F10"], ["<pause>", "Pause"], ["<scroll_lock>", "Scroll Lock"]],
@@ -904,9 +907,7 @@ SX_DRAW.computer = async () => {
     sxLine(_("Check every step"), _("After each action ALICE checks that something really changed, and never says done without proof"),
       sxOnOff(v, "computer_use", "verify_outcomes", _("Check every step"))),
     sxLine(_("Background actions"), _("ALICE works in a window without taking the mouse, keyboard or focus from you. Off until it has been tried on this computer"),
-      sxOnOff(v, "computer_use", "background_mode", _("Background actions"))),
-    sxLine(_("Prepare ahead"), _("ALICE prepares its next steps while the model is still answering. Off until it has been tried on this computer"),
-      sxOnOff(v, "computer_use", "streaming_prep", _("Prepare ahead"))));
+      sxOnOff(v, "computer_use", "background_mode", _("Background actions"))));
   return page;
 };
 

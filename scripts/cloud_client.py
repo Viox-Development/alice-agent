@@ -2,7 +2,7 @@
 """A small test device for the ALICE account server's cloud chats (#1050): sign up or in, then list, open and write to
 cloud chats and read their event stream, exactly as the phone does (signed requests to /v1/app/api/v1/<op>).
 
-  python scripts/cloud_client.py --server https://204-216-213-242.sslip.io --home ~/.alice-test/dev1 signup smoke-ab12cd
+  python scripts/cloud_client.py --server https://alice.example.com --home ~/.alice-test/dev1 signup smoke-ab12cd
   python scripts/cloud_client.py --server URL --home DIR signin               (a device that signed up before)
   python scripts/cloud_client.py --server URL --home DIR chat "merhaba"       (new chat, send, stream until the answer)
   python scripts/cloud_client.py --server URL --home DIR new | sessions | state [SID] | history [SID] | hello

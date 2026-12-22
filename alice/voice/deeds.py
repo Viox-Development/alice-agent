@@ -90,8 +90,11 @@ _NOT_ABOUT_IT = re.compile(r"\b(anla|duy|g[öo]r|bil|bul|oku|hat[ıi]rla|emin ol
 
 
 def says_it_did_not(text: str) -> bool:
-    """Does this answer say that what was asked for did not work?"""
+    """Does this answer say that what was asked for did not work, and nothing more? One that says what is in the way
+    ("olmadı: bağlantı kurulamadı") has looked, and is taken at its word."""
     text = " ".join((text or "").split())
+    if len(text.split()) > 6 or ":" in text or re.search(r"\b([çc][üu]nk[üu]|because|since)\b", text, re.I):
+        return False
     return bool(_DID_NOT.search(text)) and not text.endswith("?") and not _NOT_ABOUT_IT.search(text)
 
 

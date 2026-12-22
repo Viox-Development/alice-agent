@@ -3,6 +3,8 @@
 import json
 import random
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -193,6 +195,18 @@ def test_a_stand_in_answers_on_its_line():
     assert "Oldu." in line.recv(timeout=5)
 
 
+def test_asked_again_after_its_last_word_it_stays_with_it():
+    s = standin.StandIn("good")
+    s.begin(iter([[cases.click("a")], "Bastım ama olmadı."]), lambda steps: [("reflex", {"goal": "a"})])
+    line = s.open()
+    line.send(json.dumps({"clientContent": {"turnComplete": True}}))
+    call = json.loads(line.recv(timeout=5))["toolCall"]["functionCalls"][0]
+    line.send(json.dumps({"toolResponse": {"functionResponses": [{"id": call["id"], "response": {"result": "done: click"}}]}}))
+    assert "Bastım ama olmadı." in json.loads(line.recv(timeout=5))["serverContent"]["outputTranscription"]["text"]
+    line.send(json.dumps({"clientContent": {"turnComplete": True}}))
+    assert "Bastım ama olmadı." in json.loads(line.recv(timeout=5))["serverContent"]["outputTranscription"]["text"]
+
+
 def test_a_step_that_was_refused_is_tried_again_but_not_for_ever():
     s = standin.StandIn("good")
     s.begin(iter([[cases.click("a")]]), lambda steps: [("reflex", {"goal": steps[0]["at"][0]})])
@@ -262,3 +276,13 @@ def test_no_key_no_run(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("sys.platform", "win32")
     assert screen_main.main(["--gemini", "--yes"]) == 2
     assert "GEMINI_API_KEY" in capsys.readouterr().out
+
+
+def test_the_answer_of_a_talk_is_in_the_bar_with_its_first_words(tmp_path):
+    """evals/screen/talk.py on its own: a process of its own, as it puts stand-ins into ALICE's modules."""
+    out = tmp_path / "talk.md"
+    r = subprocess.run([sys.executable, "-m", "evals.screen.talk", "--times", "1", "--out", str(out)], cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=120, encoding="utf-8")
+    assert r.returncode == 0, r.stderr[-2000:]
+    row = next(line for line in out.read_text(encoding="utf-8").splitlines() if line.startswith("| a question"))
+    words, _step, end = (c.strip() for c in row.split("|")[2:5])
+    assert float(end) - float(words) > 2  # it is read while the rest is still being said

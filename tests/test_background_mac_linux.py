@@ -223,4 +223,4 @@ def test_matrix_is_complete_and_matches_the_docs():
     for row in capabilities.MATRIX.values():
         assert set(row) == set(capabilities.ACTIONS)
     assert capabilities.MATRIX["windows"]["shortcuts"] == capabilities.NO
-    assert capabilities.markdown() in (ROOT / "docs" / "guide" / "architecture.md").read_text(encoding="utf-8")
+    assert capabilities.markdown() in (ROOT / "docs" / "dev" / "computer-use.md").read_text(encoding="utf-8")

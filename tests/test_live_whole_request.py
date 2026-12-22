@@ -57,10 +57,10 @@ def run(app, monkeypatch, request, on):
     connect_bar(monkeypatch, line)
     chat = st.live_chat()
     ran = reflexes(chat, monkeypatch)
-    shown = []
-    delta = type(chat.ui).on_delta if hasattr(type(chat.ui), "on_delta") else None
-    if delta is not None:
-        monkeypatch.setattr(type(chat.ui), "on_delta", lambda self, t, *a, **k: shown.append(t) or delta(self, t, *a, **k))
+    shown = []  # beside the pointer, and in the bar
+    monkeypatch.setattr("alice.voice.one_model_bar.BarSession._pointer", lambda self, what, text="": shown.append(text))
+    publish = chat.ui.publish
+    monkeypatch.setattr(chat.ui, "publish", lambda ev, *a, **k: shown.append(str(ev.get("text") or "")) or publish(ev, *a, **k))
     got = talk(st)
     st.send(got["text"], sid=chat.sid, first=got["first"])
     idle(chat)
@@ -71,7 +71,7 @@ def test_done_after_half_of_it_goes_on_with_the_rest(app, monkeypatch):
     ran, said, _sent, shown = run(app, monkeypatch, "Mavi'yi seç ve formu gönder", {
         "says": ["Yaptım.", "Gönderildi."], "back": [calls("reflex", cid="c2", goal='"Gönder" düğmesine tıkla', at=[300, 300])]})
     assert ran == ['"Mavi" kutusuna tıkla', '"Gönder" düğmesine tıkla'] and said == ["Gönderildi."]
-    assert not any("Yaptım" in t for t in shown), "not for a moment either"
+    assert any("Gönderildi" in t for t in shown) and not any("Yaptım" in t for t in shown), "not for a moment either"
 
 
 def test_when_it_looked_and_all_is_there_its_word_counts(app, monkeypatch):
@@ -92,7 +92,8 @@ def test_a_no_on_top_of_steps_that_worked_is_looked_at_once_more(app, monkeypatc
 
 
 @pytest.mark.parametrize("text, yes", [("Yapamadım, olmadı.", True), ("Açamıyorum, düğme kapalı.", True), ("I couldn't save it.", True), ("It didn't work.", True),
-                                       ("Tam anlayamadım, hangisi?", False), ("Seni duyamadım.", False), ("Öyle bir düğme bulamadım.", False), ("Kaydettim.", False),
+                                       ("Tam anlayamadım, hangisi?", False), ("Seni duyamadım.", False), ("Öyle bir düğme bulamadım.", False), ("Kaydettim.", False), ("Bastım ama olmadı: yer kalmadı.", False),
+                                       ("Dosyayı kaydedemedim, çünkü diskte yer yok.", False),
                                        ("Seçtim, artık mavi.", False)])
 def test_what_says_that_it_did_not_work(text, yes):
     assert deeds.says_it_did_not(text) is yes
