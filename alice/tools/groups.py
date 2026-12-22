@@ -85,8 +85,8 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    "wake now)",
                    r"\bbuddy|bad[iı]\b|tamagotchi|evcil|minik arkadaş|kairos|nöbet|arka plan(da)? (bak|kolla)|"
                    r"kendi kendine uyan"),
-    "desktop": ({"computer", "computer_task", "look", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game",
-                 "guide", "draw"},
+    "desktop": ({"computer", "computer_task", "look", "hands", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows",
+                 "game", "guide", "draw"},
                 "opening/closing apps and windows, screenshots, mouse/keyboard, clicking in desktop apps, clipboard, "
                 "game session (rounds, notes), showing the user where to click (Guide mode)",
                 r"tıkla|ekran|pencere|fare|mouse|klavye|screenshot|buton|düğme|menü|click|screen|pano|kopyala|"
@@ -192,6 +192,7 @@ TOOL_HINTS: dict[str, str] = {
     "draw": r"çiz|işaretle|daire içine|ok (çiz|koy)|altını çiz|ekrana (yaz|not)|göster(ir misin)?|nerede\b|draw|circle|"
             r"point (to|at|out)|highlight|annotat|mark (it|the)",
     "computer_task": r"ekranda .*(yap|doldur|gir)|bilgisayarı kullan|oyun|kurulum yap",
+    "hands": r"sürükle|\bçiz|oyna|ritim|melodi|zaman çizgisi|kurgula|drag|draw|play (it|the game)|timeline",
     "look": r"yakından bak|yakınlaştır|küçük (yazı|simge|ikon)|closer look|zoom in",
     "clipboard": r"pano|kopyala|yapıştır|clipboard",
     "app": r"whatsapp|instagram|insta\b|tiktok|telegram|dm at|mesaj at|discord'?a yaz",
@@ -397,7 +398,7 @@ def catalog(tools: dict[str, Tool], preload: frozenset[str] = frozenset(),
     for g, names in by_group.items():
         desc = groups[g][1] if g in groups else ("files, the shell, memory and tasks; open one by its name"
                                                   if g == "core" else "")
-        shown = sorted(names) if g == "core" else sorted(names)[:9] + (["…"] if len(names) > 9 else [])
+        shown = sorted(names) if g == "core" else sorted(names)[:12] + (["…"] if len(names) > 12 else [])
         lines.append(f"- {g} ({', '.join(shown)}): {_clip(desc, 90)}" if desc else f"- {g} ({', '.join(shown)})")
     if not lines:
         return ""

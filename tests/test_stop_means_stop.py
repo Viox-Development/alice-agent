@@ -134,7 +134,7 @@ def test_alices_own_escapes_are_not_the_users(pg, monkeypatch):
     assert not switch.aborted
     assert not switch.notify_esc(100.0) and switch.notify_esc(100.1)  # a clock of its own, as other tests use
     switch.reset()
-    time.sleep(0.06)
+    time.sleep(killswitch.KillSwitch.OWN_TAIL + 0.1)  # Windows' clock moves in steps of 16 ms
     esc_twice()
     assert switch.aborted
 

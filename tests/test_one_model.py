@@ -1675,3 +1675,44 @@ def test_the_open_microphone_ends_a_plain_step_without_asking_the_model(app, mon
     assert chat.agent.messages[-1]["role"] == "assistant" and not chat.agent.messages[-1].get("tool_calls")
     assert ws.of("toolResponse")[0]["functionResponses"][0]["scheduling"] == "SILENT" and v.ear is not None
     v.end(tid)
+
+
+def test_hands_gets_the_pictures_it_watched_and_no_other_ones(app, monkeypatch):
+    from alice.tools.hands import WATCHED, Hands
+
+    st, provider = app
+    seen, close = picture(3), picture(9)
+
+    def on(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            both = calls("hands", cid="h1", steps=[{"do": "key", "keys": "up"}])
+            more = both["toolCall"]["functionCalls"]
+            more += calls("look", cid="l", box=[0, 0, 100, 100])["toolCall"]["functionCalls"]
+            more += calls("hands", cid="h2", steps=[{"do": "watch"}])["toolCall"]["functionCalls"]
+            more += calls("hands", cid="h3", steps=[{"do": "key", "keys": "left"}])["toolCall"]["functionCalls"]
+            w.say(heard("yukarı bas, sonra kareleri izle"), both)
+        elif "toolResponse" in m:
+            w.say(says("Tamam."))
+
+    def run(self, ctx, steps=None):
+        if steps[0]["do"] != "watch":
+            return ToolResult("done: key")
+        ctx.state["close_looks"].append(seen)
+        return ToolResult(f"done: watch\n3 {WATCHED}; the pictures are side by side")
+
+    def look(self, ctx, **_kw):
+        ctx.state["close_looks"].append(close)
+        return ToolResult("a closer look")
+
+    ws = connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    monkeypatch.setattr(Hands, "run", run)
+    monkeypatch.setattr(type(chat.agent.tools["look"]), "run", look)
+    got = talk(st)
+    st.send(got["text"], sid=chat.sid, first=got["first"])
+    idle(chat)
+    rows = {r["id"]: r for m in ws.of("toolResponse") for r in m["functionResponses"]}
+    assert "parts" not in rows["h1"]
+    assert rows["l"]["parts"][0]["inlineData"]["data"] == close
+    assert rows["h2"]["parts"][0]["inlineData"]["data"] == seen
+    assert rows["h3"]["parts"][0]["inlineData"]["data"] not in (seen, close)  # the screen as it is now
