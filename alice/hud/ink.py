@@ -18,7 +18,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from alice.hud import style
+from alice.hud import style, writing
 from alice.hud.model import Item, points_of, read_seconds
 
 Screen = tuple[float, float, float, float]  # left, top, width, height
@@ -211,16 +211,26 @@ def _note_lines(text: str, k: float, ek: float) -> tuple[tuple[tuple[str, str], 
     return tuple(rows), round(wide + 28 * ek), round((20 * len(rows) + 18) * ek)
 
 
-def _note(it: Item, k: float) -> Image.Image:
+def _note(it: Item, k: float) -> writing.Page:
     ek = k * style.LABEL_SIZES[style.label_style(it.data)[0]]
     bg = style.label_style(it.data)[1]
     rows, w, h = _note_lines(str(it.data["text"]), k, ek)
-    img = style._glass(w, h, round(min(18 * ek, h / 2)), False, 0.0, k, None, "light" if bg == "glass" else bg)
-    m, d, rgb = round(style.MARGIN * k), ImageDraw.Draw(img), style.tint_rgb(it.data.get("tint"))
-    ink, f, bold = style.INK.get(bg, style.LABEL), style.font(round(14 * ek), 500, False), style.font(round(14 * ek), 600, False)
-    y = m + 19 * ek
+    bare = style._glass(w, h, round(min(18 * ek, h / 2)), False, 0.0, k, None, "light" if bg == "glass" else bg)
+    m, rgb = round(style.MARGIN * k), style.tint_rgb(it.data.get("tint"))
+    f, bold = style.font(round(14 * ek), 500, False), style.font(round(14 * ek), 600, False)
+    x, in_, titled = m + 14 * ek, 20 * ek, len(rows) > 1 and not rows[0][0]
+    at = [(m + (19 + 20 * i) * ek, x, writing.stops(line, bold if titled and i == 0 else f, -0.01, in_ if mark else 0.0))
+          for i, (mark, line) in enumerate(rows)]
+    full, warm = bare.copy(), bare.copy()
+    _note_words(full, rows, x, m + 19 * ek, ek, k, f, bold, rgb, style.INK.get(bg, style.LABEL))
+    _note_words(warm, rows, x, m + 19 * ek, ek, k, f, bold, rgb, rgb)
+    return writing.Page(bare, full, warm, writing.rows(at, bare.height), k)
+
+
+def _note_words(img: Image.Image, rows: tuple[tuple[str, str], ...], x: float, y: float, ek: float, k: float, f: Any, bold: Any,
+                rgb: tuple[int, int, int], ink: tuple) -> None:
+    d = ImageDraw.Draw(img)
     for i, (mark, line) in enumerate(rows):
-        x = m + 14 * ek
         if mark == "-":
             r = 2.6 * ek
             _dot(img, x + 5 * ek, y, r, rgb)
@@ -231,7 +241,6 @@ def _note(it: Item, k: float) -> Image.Image:
         title = i == 0 and not mark and len(rows) > 1
         style.text(d, (x + (20 * ek if mark else 0), y), line, bold if title else f, (*ink, 255), "lm", -0.01)
         y += 20 * ek
-    return img
 
 
 def _dot(img: Image.Image, x: float, y: float, r: float, rgb: tuple[int, int, int], alpha: int = 255) -> None:
@@ -323,6 +332,13 @@ def place(key: str, it: Item, k: float, screens: list[Screen]) -> style.Sprite:
                         math.ceil(y1 - y0) + 2 * pad + 1)
 
 
+def page(it: Item, k: float) -> tuple[str, writing.Page]:
+    """What is written on a note, and its pictures for writing it."""
+    ek = k * style.LABEL_SIZES[style.label_style(it.data)[0]]
+    rows, _w, _h = _note_lines(str(it.data["text"]), k, ek)
+    return " ".join(("-" if mark else "") + line for mark, line in rows), _note(it, k)
+
+
 KINDS = ("line", "highlight", "pen", "note", "badge", "circle", "guide_arrow")
 
 
@@ -335,7 +351,7 @@ def draw(sp: style.Sprite, k: float, share: float = 1.0) -> Image.Image:
     """The mark, or the first `share` of it."""
     it, rgb = sp.item, ink_of(sp.item)
     if it.kind == "note":
-        return _note(it, k)
+        return _note(it, k).full
     if it.kind == "badge":
         return _badge(it, k)
     if it.kind == "highlight":
@@ -362,15 +378,20 @@ def pages(text: str, k: float) -> list[tuple[str, ...]]:
     return [tuple(lines[i:i + BUBBLE_LINES]) for i in range(0, len(lines), BUBBLE_LINES)]
 
 
-@lru_cache(maxsize=64)
-def _words(lines: tuple[str, ...], w: int, h: int, k: float, ink: tuple) -> Image.Image:
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d, f = ImageDraw.Draw(img), style.font(round(15 * k), 500, False)
-    y = 21 * k
-    for line in lines:
-        style.text(d, (15 * k, y), line, f, (*ink, 255), "lm", -0.012)
-        y += 21 * k
-    return img
+@lru_cache(maxsize=16)
+def _words(lines: tuple[str, ...], w: int, h: int, k: float, ink: tuple, rgb: tuple[int, int, int]) -> writing.Page:
+    f = style.font(round(15 * k), 500, False)
+
+    def with_ink(colour: tuple) -> Image.Image:
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d, y = ImageDraw.Draw(img), 21 * k
+        for line in lines:
+            style.text(d, (15 * k, y), line, f, (*colour, 255), "lm", -0.012)
+            y += 21 * k
+        return img
+
+    at = [(21 * k * (i + 1), 15 * k, writing.stops(line, f, -0.012)) for i, line in enumerate(lines)]
+    return writing.Page(Image.new("RGBA", (w, h), (*ink, 0)), with_ink(ink), with_ink(rgb), writing.rows(at, h), k)
 
 
 class Bubble:
@@ -392,6 +413,9 @@ class Bubble:
         self.w, self.h = style.Spring(44 * k, 420, 38), style.Spring(34 * k, 420, 38)
         self.last_t: float | None = None
         self.side = (1, 1)
+        self.hand = writing.Hand()
+        self.still = False  # no motion is wanted: her words are there at once, in a surface of their size
+        self._written: tuple[Any, int] | None = None
 
     @property
     def active(self) -> bool:
@@ -417,7 +441,7 @@ class Bubble:
         self.rgb = style.tint_rgb(it.data.get("tint"))
         fresh = not self.active
         if fresh or self.gone_at is not None:
-            self.shown_at = now
+            self.shown_at, self._written = now, None
         self.gone_at = None
         w, h = self._size(now)
         self.w.target, self.h.target = w, h
@@ -466,6 +490,8 @@ class Bubble:
             alpha *= 1 - style.ease_out(out)
         else:
             self.w.target, self.h.target = self._size(now)
+        if self.still:
+            self.w.settle(), self.h.settle()
         dt = 1 / 60 if self.last_t is None else now - self.last_t
         self.last_t = now
         moving = any([self.w.step(dt), self.h.step(dt)]) or alpha < 0.999 or self.state == "heard"
@@ -478,7 +504,12 @@ class Bubble:
         else:
             ink = style.INK.get(bg, style.LABEL)
             full = [round(v.target) for v in (self.w, self.h)]
-            words = _words(self.lines(now), max(1, full[0]), max(1, full[1]), k, ink)
+            lines = self.lines(now)
+            page = _words(lines, max(1, full[0]), max(1, full[1]), k, ink, self.rgb)
+            self.hand.write(" ".join(lines), now, again=(self.turn, self.page) != self._written, still=self.still)
+            self._written = (self.turn, self.page)
+            writes = self.hand.busy(now)
+            words, moving = page.at(self.hand.letters(now)) if writes else page.full, moving or writes
             img.alpha_composite(words.crop((0, 0, min(words.width, w), min(words.height, h))), (m, m))
         x, y = self.spot(tip, w, h, screens)
         return style._with_alpha(img, alpha), round(x) - m, round(y) - m, moving
@@ -487,9 +518,9 @@ class Bubble:
         """She hears you: bars that move like a voice. Then she thinks: three dots, one after the other."""
         k, cx, cy = self.k, m + w / 2, m + h / 2
         if now - self.heard_at < THINKING:
-            d = ImageDraw.Draw(img)
+            d, beat = ImageDraw.Draw(img), 0.0 if self.still else now
             for i in range(4):
-                a = (4 + 5 * abs(math.sin(now * 7 + i * 1.1))) * k
+                a = (4 + 5 * abs(math.sin(beat * 7 + i * 1.1))) * k
                 x = cx + (i - 1.5) * 6 * k
                 d.rounded_rectangle([x - 1.4 * k, cy - a, x + 1.4 * k, cy + a], 1.4 * k, fill=(*self.rgb, 255))
             return
