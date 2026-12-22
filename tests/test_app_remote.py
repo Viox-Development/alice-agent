@@ -51,9 +51,11 @@ def _quiet_extras(monkeypatch):
 
 def test_status_without_service_or_data(monkeypatch):
     _quiet_extras(monkeypatch)
+    before = time.time()
     out = remote.status()
+    after = time.time()
     assert out["core"] is False and out["mode"] == "" and out["voice"] == "" and out["forced"] == ""
-    assert out["host"] and abs(out["time"] - time.time()) < 5
+    assert out["host"] and before - 1 <= out["time"] <= after + 1  # the time of the call, however slow the runner is
     for name in ("cpu", "ram", "gpu", "gpu_temp", "cpu_temp", "vram"):
         assert out[name] is None
     assert out["events"] == [] and out["today"] == {"events": 0, "warnings": 0}
