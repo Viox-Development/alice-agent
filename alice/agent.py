@@ -1538,7 +1538,7 @@ class Agent:
         """The user's words, at the start of the turn or while it runs: do they want this to go on until they say stop?"""
         from alice.voice import deeds
 
-        if not self.keeps_on or not words:
+        if not self.keeps_on or not words or len(words) > 600:  # a pasted text that has "durmadan" in it asks for nothing
             return
         if deeds.until_stop(words):
             self.lasting = self._lasted = words
