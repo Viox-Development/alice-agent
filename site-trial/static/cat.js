@@ -105,7 +105,7 @@ function start(page) {
   const stations = $$(".st"); let life = {};
   const finish = (s) => { geo(s).forEach(bare); $$(".al-read", s).forEach((n) => { n.parentElement.textContent = n.textContent; }); s.classList.remove("on"); s.classList.add("done"); };
   const from = () => { const v = view(); if (her.y < v.y - 60 || her.y > v.y + v.h + 60) her.at(clamp(her.x, v.x + 40, v.x + v.w - 90), her.y < v.y ? v.y - 40 : v.y + v.h + 20); her.show(); };   // she comes in from the edge she left by
-  async function letters(n, token) { const b = her.box(n); await her.go(b.x + 4, b.y + b.h * .7, { slow: 1 }); if (token.off) return; n.style.opacity = 1; const done = write(n, n.textContent, { token, pace: .7 }); const x = b.x + Math.min(b.w, 420) + 14, tight = x > innerWidth - 70; await her.go(tight ? innerWidth - 70 : x, b.y + (tight ? b.h + 70 : b.h * .4), { slow: 1.6 }); return Promise.race([done, run(1600, () => {}, token)]); }   // then she steps aside, off the words
+  async function letters(n, token) { const b = her.box(n); await her.go(b.x + 4, b.y + b.h * .7, { slow: 1 }); if (token.off) return; n.style.opacity = 1; const done = write(n, n.textContent, { token, pace: .7 }); const x = b.x + Math.min(b.w, 560) + 14, tight = x > innerWidth - 70; await her.go(tight ? innerWidth - 70 : x, b.y + (tight ? b.h + 70 : b.h * .4), { slow: 1.6 }); return Promise.race([done, run(1600, () => {}, token)]); }   // then she steps aside, off the words
   async function play(s, token) {
     const parts = $$("svg[data-draw], [data-w], [data-click]", s).filter(seen); from();
     for (const n of parts) if (!n.matches("[data-w]") && n.matches("svg")) geo(n).forEach((g) => { g.style.visibility = "hidden"; }); else if (n.matches("[data-w]")) n.style.opacity = 0;
