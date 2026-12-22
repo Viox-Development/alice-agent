@@ -1827,23 +1827,41 @@ def test_the_open_microphone_asks_again_before_it_starts_a_turn():
     s.close()
 
 
-@pytest.mark.parametrize("how", ["typed", "spoken"])
-def test_the_check_by_hand_tells_a_model_that_sees_from_one_that_does_not(how, monkeypatch):
+@pytest.fixture
+def check(monkeypatch):
+    """scripts/live_screen_check.py; `check.windows` are the windows it has drawn."""
     spec = importlib.util.spec_from_file_location("live_screen_check", Path(__file__).resolve().parents[1] / "scripts" / "live_screen_check.py")
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)
     for mod, name in ((one_model, "enabled"), (one_model_bar, "enabled"), (live_models, "models")):
         monkeypatch.setattr(mod, name, getattr(mod, name))  # the script replaces them
-    windows = []
+    monkeypatch.setattr("alice.voice.live.FOLLOW_MAX", 0.5)  # s it listens for more when it is done
+    check.windows = windows = []
     monkeypatch.setattr(check, "Window", lambda real=check.Window: windows.append(real()) or windows[-1])
+    return check
 
+
+def a_model(check, sees=True, on_result=None, made=None):
+    """`connect` of a service whose model picks the right card and reads the new word, or neither."""
+    def on(m, w):
+        if asks(m) or "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard("üstteki karta tıkla"), calls("reflex", goal=f'"{check.windows[-1].cards[0 if sees else 1]}" kartına tıkla', target="desktop"))
+        elif "toolResponse" in m:
+            answer = on_result(m) if on_result else None
+            w.say(answer or says(f"Ekranda {check.windows[-1].word} yazıyor." if sees else "Tıkladım."))
+
+    def connect(*a, **k):
+        ws = Service(on)
+        if made is not None:
+            made.append(ws)
+        return ws
+    return connect
+
+
+@pytest.mark.parametrize("how", ["typed", "spoken"])
+def test_the_check_by_hand_tells_a_model_that_sees_from_one_that_does_not(how, check):
     def service(sees):
-        def on(m, w):
-            if asks(m) or "activityEnd" in m.get("realtimeInput", {}):
-                w.say(heard("üstteki karta tıkla"), calls("reflex", goal=f'"{windows[-1].cards[0 if sees else 1]}" kartına tıkla', target="desktop"))
-            elif "toolResponse" in m:
-                w.say(says(f"Ekranda {windows[-1].word} yazıyor." if sees else "Tıkladım."))
-        return lambda *a, **k: Service(on)
+        return a_model(check, sees)
 
     good = check.run("gemini-live-1", how, LOUD, connect=service(True))
     bad = check.run("gemini-live-1", how, LOUD, connect=service(False))
@@ -1853,6 +1871,72 @@ def test_the_check_by_hand_tells_a_model_that_sees_from_one_that_does_not(how, m
     talks = lambda *a, **k: Service(lambda m, w: (asks(m) and w.say(calls("reflex", goal="aşağı kaydır", target="desktop")),  # noqa: E731
                                                   "toolResponse" in m and how == "typed" and w.say(says("Kaydırdım."))))
     assert check.run("gemini-live-1", "quiet", connect=talks)["seen"] is (how != "typed")
+
+
+def test_the_check_by_hand_sends_a_typed_request_its_pictures_as_video_only(check):
+    made = []
+    got = check.run("gemini-live-1", "video", connect=a_model(check, made=made))
+    ws, = made
+    assert got["right"] and got["seen"] and got["parts"] == "as video" and got["sessions"] == 1
+    assert "inlineData" not in json.dumps(ws.of("clientContent")) and "parts" not in ws.of("toolResponse")[0]["functionResponses"][0]
+    kinds = ["video" if "video" in m.get("realtimeInput", {}) else next(iter(m)) for m in ws.sent]
+    assert kinds.index("video") < kinds.index("clientContent") and kinds[kinds.index("toolResponse") - 1] == "video"
+    until(lambda: ws.closed)  # not kept for a next conversation: a key has only a few sessions at a time
+    made.clear()
+    assert check.run("gemini-live-1", "typed", connect=a_model(check, made=made))["parts"] == "yes"  # that was for one run
+    assert "inlineData" in json.dumps(made[0].of("clientContent"))
+
+
+def test_the_check_by_hand_says_when_the_picture_in_the_result_is_refused(check):
+    def refuse(m):
+        return ConnectionError("received 1007 invalid argument") if "parts" in m["toolResponse"]["functionResponses"][0] else None
+
+    first, second = (check.run("gemini-live-1", "typed", connect=a_model(check, on_result=refuse)) for _ in range(2))
+    assert first["parts"] == "refused" and "1007" in first["error"]
+    assert second["parts"] == "as video" and second["seen"] and not second["error"]
+    # A run that broke off says nothing about what the model sees
+    assert "| typed | 1 (1 failed) | 1/1 | 1/1 | refused, as video |" in check.table([first, second])
+
+
+def by_hand(check, monkeypatch, capsys, *argv, run=None):
+    ran = []
+
+    def fake(model, how, pcm=b"", connect=None):
+        ran.append((model, how))
+        row = {"model": model, "how": how, "right": True, "seen": True, "parts": "yes", "first": 1.0, "said": "", "error": "", "sessions": 1}
+        return {**row, **(run(model, how, ran) if run else {})}
+
+    monkeypatch.setattr(check, "run", fake)
+    monkeypatch.setattr("sys.argv", ["live_screen_check.py", *argv])
+    code = check.main()
+    return code, ran, capsys.readouterr().out
+
+
+def test_the_check_by_hand_says_what_it_uses_and_waits_for_a_yes(check, monkeypatch, capsys):
+    monkeypatch.setattr(check, "spoken", lambda text: LOUD)
+    code, ran, out = by_hand(check, monkeypatch, capsys)
+    assert code == 2 and not ran and "8 sessions" in out and "gemini-live-1, gemini-4-live" in out and "--yes" in out
+    code, ran, out = by_hand(check, monkeypatch, capsys, "--yes")
+    assert code == 0 and len(ran) == 8 and "8 sessions used" in out and "| gemini-4-live | spoken | 1 | 1/1 |" in out
+
+
+def test_the_check_by_hand_goes_on_without_a_voice_and_stops_a_model_at_its_limit(check, monkeypatch, capsys):
+    def silent(text):
+        raise ImportError("edge_tts")
+
+    monkeypatch.setattr(check, "spoken", silent)
+    code, ran, out = by_hand(check, monkeypatch, capsys, "--yes", run=lambda model, how, ran: (
+        {"error": "RESOURCE_EXHAUSTED: quota", "right": False, "seen": False} if model == "gemini-live-1" else {}))
+    assert ran == [("gemini-live-1", "typed"), ("gemini-4-live", "typed"), ("gemini-4-live", "video"), ("gemini-4-live", "quiet")]
+    assert "Not spoken" in out and "| gemini-live-1 | typed | 0 (1 failed) | - |" in out and code == 1
+
+
+def test_the_check_by_hand_asks_once_more_after_a_refused_picture(check, monkeypatch, capsys):
+    one_model.ScreenSession.refused["m"] = {"parts"}
+    code, ran, out = by_hand(check, monkeypatch, capsys, "--yes", "--models", "m", "--how", "typed", run=lambda model, how, ran: (
+        {"error": "1007", "parts": "refused"} if len(ran) == 1 else {"parts": "as video"}))
+    assert len(ran) == 2 and "refused, as video" in out and "2 sessions used" in out and code == 0
+    assert "m refused a picture in a step's result." in out
 
 
 # ------------------------------------------------------------------------------------------------- done, without words (#1603)
