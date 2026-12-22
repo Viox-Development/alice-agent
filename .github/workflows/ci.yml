@@ -13,14 +13,33 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job waits for a free runner, and the account runs about 20 jobs at a time: with several PRs open, the waits were
+# two thirds of the time to a green PR. So a required check must not wait twice (a job with `needs:` joins the queue
+# only when the jobs before it end), and a job that isn't worth a runner should not be one.
 jobs:
-  lint:
+  # On main, a run starts 4 minutes after the merge: the next merge cancels the run anyway (concurrency above), and while
+  # PRs merge every few minutes the runs it cancelled had taken up to 14 runners from the PRs still waiting.
+  settle:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
+      - run: sleep 240
+
+  lint:
+    needs: settle
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    outputs:
+      platform: ${{ steps.platform.outputs.needed }}  # for the macOS jobs
+    steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - id: platform
+        uses: ./.github/actions/platform
       - run: pip install "ruff>=0.6"
       - name: Ruff (error rules)
         run: ruff check alice tests evals examples
@@ -29,6 +48,8 @@ jobs:
 
   # Type checking, one package at a time (#229): the packages listed under [tool.pyright] include in pyproject.toml.
   typecheck:
+    needs: settle
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -45,6 +66,8 @@ jobs:
   # Linux runs the whole suite in one job per Python version; the Python 3.13 job also measures coverage.
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
+    needs: settle
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     # The suite takes 3-5 minutes; a hung test would otherwise hold the job for the 6-hour limit.
     timeout-minutes: 25
@@ -75,59 +98,56 @@ jobs:
           name: coverage
           path: coverage.xml
 
-  # Does this run need the Windows and macOS parts? (#1468) Always on main, the nightly run, a manual run and a PR
-  # labelled full-ci (from its next push: the label alone starts no run, as the labelling bot would otherwise start
-  # a second one on every PR); on any other PR only when it changes something that can behave differently on those
-  # OSes (.github/scripts/platform_changes.py lists what counts).
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      platform: ${{ steps.decide.outputs.platform }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - id: decide
-        env:
-          EVENT: ${{ github.event_name }}
-          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [ "$EVENT" != pull_request ] || [ "$FULL" = true ]; then
-            platform=true
-          else
-            platform="$(python3 .github/scripts/platform_changes.py "$BASE" "$HEAD")"
-          fi
-          echo "platform=$platform" >> "$GITHUB_OUTPUT"
-          echo "Windows and macOS parts: $platform" >> "$GITHUB_STEP_SUMMARY"
-
   # Windows and macOS run the suite in parallel parts (#1468): one Windows job took 6 to 7.5 minutes and set the wait
   # time of every PR. tests/conftest.py splits the tests by ALICE_TEST_SHARD so the parts together run each test once.
-  # The two OSes are separate jobs so the Windows result below does not wait for the macOS runners.
+  #
+  # Branch protection requires "test (windows-latest, py3.12)". Part 1 carries that name: after its own tests it waits
+  # for the other parts and fails when one did not pass (.github/scripts/wait_for_jobs.py says why it is not a job of its
+  # own). It comes last in the matrix so the others are in the queue before it. Each part finds out by itself whether
+  # the PR needs Windows at all and ends right away when it doesn't.
   test-windows:
-    name: test (windows-latest, py3.12, part ${{ matrix.shard }})
-    needs: changes
-    if: needs.changes.outputs.platform == 'true'
+    name: test (windows-latest, py3.12${{ matrix.part }})
+    needs: settle
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read  # wait_for_jobs.py reads this run's jobs
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/3, 2/3, 3/3]
+        include:
+          - { shard: 2/3, part: ", part 2/3" }
+          - { shard: 3/3, part: ", part 3/3" }
+          - { shard: 1/3, part: "" }
     env:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: platform
+        uses: ./.github/actions/platform
       - uses: ./.github/actions/pytest
+        if: steps.platform.outputs.needed == 'true'
         with:
           python-version: "3.12"
           shard: ${{ matrix.shard }}
+      - name: The other parts passed too
+        if: matrix.part == ''
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/scripts/wait_for_jobs.py
+          "test (windows-latest, py3.12, part 2/3)" "test (windows-latest, py3.12, part 3/3)"
 
+  # macOS runners are the scarcest (5 at a time), so a PR that doesn't need them never asks for one: lint decides.
   test-macos:
     name: test (macos-latest, py3.12, part ${{ matrix.shard }})
-    needs: changes
-    if: needs.changes.outputs.platform == 'true'
+    needs: lint
+    if: ${{ !cancelled() && needs.lint.outputs.platform == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 25
     strategy:
@@ -143,32 +163,17 @@ jobs:
           python-version: "3.12"
           shard: ${{ matrix.shard }}
 
-  # One check per OS under the name the parts replaced, so branch protection keeps requiring
-  # "test (windows-latest, py3.12)" and macOS stays one check to wait for. It fails when any part did not pass, and
-  # passes without the parts when the PR doesn't need them (changes above).
-  test-windows-result:
-    name: test (windows-latest, py3.12)
-    needs: [changes, test-windows]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Every part passed, or the PR needs none
-        env:
-          RESULT: ${{ needs.test-windows.result }}
-          PLATFORM: ${{ needs.changes.outputs.platform }}
-        run: test "$RESULT" = success || { test "$PLATFORM" = false && test "$RESULT" = skipped; }
-
+  # macOS as one check to wait for; not required. Skipped with its parts when the PR doesn't need macOS.
   test-macos-result:
     name: test (macos-latest, py3.12)
-    needs: [changes, test-macos]
-    if: ${{ !cancelled() }}
+    needs: [lint, test-macos]
+    if: ${{ !cancelled() && needs.lint.outputs.platform == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Every part passed, or the PR needs none
+      - name: Every part passed
         env:
           RESULT: ${{ needs.test-macos.result }}
-          PLATFORM: ${{ needs.changes.outputs.platform }}
-        run: test "$RESULT" = success || { test "$PLATFORM" = false && test "$RESULT" = skipped; }
+        run: test "$RESULT" = success
 
   # Coverage badge (#228): on every push to main, the coverage rate from the Python 3.13 test job is written as a
   # shields.io endpoint file (coverage.json) to this repo's own `coverage-badge` branch, with the built-in token.
@@ -199,6 +204,8 @@ jobs:
 
   # The Linux install the README tells people to run, on a clean Ubuntu.
   linux-install:
+    needs: settle
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -261,6 +268,8 @@ jobs:
   # A fresh desktop Ubuntu/Mint: system Python without venv, no git. Every missing package must be named in ONE
   # copy-pasteable command (people ran the script three times and copied "Install it:" as a command).
   linux-install-bare:
+    needs: settle
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     container: ubuntu:24.04
     steps:

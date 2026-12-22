@@ -85,43 +85,111 @@ def _ci_jobs() -> dict[str, str]:
     return dict(zip(parts[1::2], parts[2::2]))
 
 
-def test_windows_and_macos_parts_report_under_the_required_check_names():
+def test_the_required_windows_check_is_a_part_that_waits_for_the_others():
+    """Branch protection requires "test (windows-latest, py3.12)"; it must stand for every part of the suite."""
+    job = _ci_jobs()["test-windows"]
+    parts = dict(re.findall(r'- \{ shard: (\d/\d), part: "(.*?)" \}', job))
+    n = len(parts)
+    assert set(parts) == {f"{k}/{n}" for k in range(1, n + 1)}  # together the whole suite
+    assert "name: test (windows-latest, py3.12${{ matrix.part }})\n" in job and "shard: ${{ matrix.shard }}" in job
+    names = [f"test (windows-latest, py3.12{part})" for part in parts.values()]
+    assert names.count("test (windows-latest, py3.12)") == 1 and len(set(names)) == n
+    waits = job.split("if: matrix.part == ''", 1)[1]
+    assert "wait_for_jobs.py" in waits and "actions: read" in job
+    assert set(re.findall(r'"(test \(.*?\))"', waits)) == set(names) - {"test (windows-latest, py3.12)"}
+
+
+def test_macos_parts_report_as_one_check():
     jobs = _ci_jobs()
-    for os_name, parts in (("windows", 3), ("macos", 2)):
-        shards = jobs[f"test-{os_name}"]
-        assert f"shard: [{', '.join(f'{k}/{parts}' for k in range(1, parts + 1))}]" in shards
-        assert "shard: ${{ matrix.shard }}" in shards
-        result = jobs[f"test-{os_name}-result"]
-        # branch protection requires this name; it must stand for all the parts, also when one of them failed
-        assert f"name: test ({os_name}-latest, py3.12)\n" in result
-        assert f"needs: [changes, test-{os_name}]\n" in result and "if: ${{ !cancelled() }}" in result
-        assert f"needs.test-{os_name}.result" in result and 'test "$RESULT" = success' in result
+    assert "shard: [1/2, 2/2]" in jobs["test-macos"] and "shard: ${{ matrix.shard }}" in jobs["test-macos"]
+    result = jobs["test-macos-result"]
+    assert "name: test (macos-latest, py3.12)\n" in result and "needs: [lint, test-macos]\n" in result
+    assert "!cancelled()" in result and 'test "$RESULT" = success' in result
+
+
+def test_required_checks_wait_for_a_runner_once():
+    """A job with `needs:` joins the queue only when the jobs before it end. On a PR, `settle` is skipped at once."""
+    jobs = _ci_jobs()
+    assert "if: github.event_name == 'push'\n" in jobs["settle"]
+    for name in ("lint", "test", "test-windows"):
+        assert re.findall(r"^    needs: (.*)$", jobs[name], re.M) == ["settle"]
+        assert "    if: ${{ !cancelled() }}\n" in jobs[name]  # a skipped `settle` must not skip them
     assert 'python: "3.11"' in jobs["test"] and 'python: "3.13", coverage: true' in jobs["test"]
 
 
 def test_windows_and_macos_parts_run_on_main_and_on_platform_changes():
     """#1468: a PR runs the Windows and macOS parts only when it needs them; main, the nightly and manual runs always."""
-    jobs = _ci_jobs()
-    decide = jobs["changes"]
+    decide = (ROOT / ".github" / "actions" / "platform" / "action.yml").read_text(encoding="utf-8")
     assert 'if [ "$EVENT" != pull_request ] || [ "$FULL" = true ]; then' in decide
-    assert "platform_changes.py" in decide and "fetch-depth: 0" in decide
-    for os_name in ("windows", "macos"):
-        assert "needs: changes\n    if: needs.changes.outputs.platform == 'true'" in jobs[f"test-{os_name}"]
-        result = jobs[f"test-{os_name}-result"]
-        assert f"needs: [changes, test-{os_name}]" in result
-        # skipped parts pass the required check only when the PR was found not to need them
-        assert 'test "$PLATFORM" = false && test "$RESULT" = skipped' in result
+    assert "platform_changes.py HEAD^1 HEAD" in decide
+    jobs = _ci_jobs()
+    for name in ("lint", "test-windows"):
+        assert "uses: ./.github/actions/platform" in jobs[name] and "fetch-depth: 2" in jobs[name]
+    # a Windows part that is not needed passes; one whose answer is missing fails in the step before
+    assert "if: steps.platform.outputs.needed == 'true'" in jobs["test-windows"]
+    assert "platform: ${{ steps.platform.outputs.needed }}" in jobs["lint"]
+    assert "needs.lint.outputs.platform == 'true'" in jobs["test-macos"]
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "schedule:\n    - cron:" in text
 
 
-def _platform():
+def _script(name: str):
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("platform_changes", ROOT / ".github" / "scripts" / "platform_changes.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / ".github" / "scripts" / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_wait_for_jobs_passes_only_when_every_part_passed(capsys):
+    w = _script("wait_for_jobs")
+
+    def run(*answers):
+        left, slept = list(answers), []
+
+        def read():
+            a = left.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+
+        ok = w.wait(["p2", "p3"], read=read, sleep=slept.append)
+        assert not left  # stopped at the last answer, not before it
+        return ok, len(slept)
+
+    assert run({"p2": "success", "p3": "success", "other": "failure"}) == (True, 0)
+    # still queued, not in the list yet, and an API error: all of them mean asking again
+    assert run({"p2": None}, OSError("502"), {"p2": "success", "p3": None}, {"p2": "success", "p3": "success"}) == (True, 3)
+    # one that failed ends the wait at once, also while another still runs
+    for bad in ("failure", "cancelled", "timed_out", "skipped"):
+        assert run({"p2": None, "p3": bad}) == (False, 0)
+    assert "::error::p3: skipped" in capsys.readouterr().out
+
+
+def test_wait_for_jobs_reads_the_latest_attempt(monkeypatch):
+    import io
+    import json
+
+    w = _script("wait_for_jobs")
+    for key, value in {"GITHUB_API_URL": "https://api.example", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7",
+                       "GITHUB_TOKEN": "t"}.items():
+        monkeypatch.setenv(key, value)
+    asked = []
+
+    def urlopen(req, timeout):
+        asked.append(req.full_url)
+        return io.BytesIO(json.dumps({"jobs": [
+            {"name": "p2", "status": "completed", "conclusion": "success"},
+            {"name": "p3", "status": "in_progress", "conclusion": None}]}).encode())
+
+    monkeypatch.setattr(w.urllib.request, "urlopen", urlopen)
+    assert w.jobs_of_run() == {"p2": "success", "p3": None}
+    assert asked == ["https://api.example/repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"]
+
+
+def _platform():
+    return _script("platform_changes")
 
 
 def test_platform_changes_decides_by_path_and_by_content():
