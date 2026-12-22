@@ -127,6 +127,7 @@ def test_the_recorded_sentence_reaches_gemini_as_it_was_said(app, monkeypatch, t
     said = recorded()
     pieces = through_the_page(tmp_path, said)
     ws, chat = gemini(WORDS["alisveris"], len(said) // 3200 * 3200, held), st.live_chat()
+    assert len(chat.agent.messages) == 1  # nothing but the instructions: no chat of an earlier test (#1721)
     got = st.live_voice_action("start", {"one": True, "open": not held, "mic": "Kulaklık", "rate": 16000})
     assert got["live"] and got.get("open", False) is not held
     for p in pieces:
@@ -140,8 +141,8 @@ def test_the_recorded_sentence_reaches_gemini_as_it_was_said(app, monkeypatch, t
                        time.sleep(0.02), len(sound_of(ws)) >= len(said))[2])
     until(lambda: chat.agent.messages[-1].get("content") == "Tamam.", 10)
     assert same(sound_of(ws)[:len(said)], said)
-    assert any(m.get("role") == "user" and WORDS["alisveris"] in str(m["content"]) for m in chat.agent.messages)
-    assert not [m for m in chat.agent.messages if m.get("content") == "Ana model bitirdi."]
+    asked, answer = chat.agent.messages[1:]  # one request, and one answer to it: the chat's own model said nothing
+    assert asked["role"] == "user" and WORDS["alisveris"] in str(asked["content"]) and answer["role"] == "assistant"
     if not held:
         st.live_voice_action("end", {"id": got["id"]})
         assert st.live_voice.ear is None
