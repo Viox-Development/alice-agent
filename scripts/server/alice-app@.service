@@ -1,0 +1,13 @@
+[Unit]
+Description=ALICE in the browser: one start, stop or removal
+Requires=alice-ws-egress.service
+After=alice-ws-egress.service
+
+[Service]
+ExecStart=/usr/local/sbin/alice-ws app-serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStopSec=5
+# The container that a start leaves behind lives in a scope of alice-ws's own; what podman keeps beside it stays too.
+KillMode=process

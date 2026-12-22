@@ -9,8 +9,8 @@ and Tasks work on this container's own disk. Nobody but the account server's gat
     file descriptor 3, the way systemd's socket activation does. So the container sees no host folder at all, and
     nothing in it can put a link where the gateway will connect.
   * Nothing starts before the helper has loaded this container's network filter: it then connects once and sends one
-    line of JSON, {"token": ...}, the key the gateway will use from there on. Only then is anything of the person's
-    own (config, plugins, tasks) read.
+    line of JSON (web_host.Given): the key the gateway will use from there on, and what the account server says about
+    the person. Only then is anything of the person's own (config, plugins, tasks) read.
 
 Everything in here belongs to the person: their commands run as the same user as ALICE and could read or replace what
 this process holds. What comes out of the socket is therefore the person's own data, never something to trust.
@@ -19,11 +19,9 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import socket
 import sys
 import threading
-from pathlib import Path
 from typing import Any
 
 FD = 3  # the first descriptor of socket activation
@@ -31,7 +29,7 @@ GO_WAIT = 60.0  # s: the helper loads the filter right after the start; without 
 
 
 def wait_for_go(listener: socket.socket, wait: float = GO_WAIT) -> dict[str, Any]:
-    """The helper's one line: {"token": "..."}. ValueError when it isn't one."""
+    """The helper's one line: {"token": "...", ...}. ValueError when it isn't one."""
     listener.settimeout(wait)
     conn, _addr = listener.accept()
     with conn:
@@ -74,37 +72,6 @@ def app_server(state: Any, listener: socket.socket) -> Any:
     return server
 
 
-def serve(listener: socket.socket, token: str) -> int:
-    from alice import hosts
-    from alice.app.server import AppState, start_mode
-    from alice.cli import default_workspace
-    from alice.config import load_config
-    from alice.core import service
-    from alice.decider import Decider
-    from alice.providers.router import Router
-
-    cfg = load_config()
-    if not service.acquire_lock():
-        print("the core of this account is already running", file=sys.stderr)
-        return 1
-    try:
-        router = Router(cfg, background=True)
-        # host "cloud": the core leaves out what needs a PC (monitors, games, voice, the self-update)
-        core = service.Core(cfg, decider=Decider.from_config(cfg, router), run_agent=service.make_agent_runner(cfg),
-                            host=hosts.CLOUD)
-        state = AppState(cfg, Path(default_workspace()).resolve(), start_mode(cfg))
-        state.token = token
-        server = app_server(state, listener).start()
-        signal.signal(signal.SIGTERM, lambda *_a: core.stop())
-        try:
-            core.run_forever()
-        finally:
-            server.stop()
-        return 0
-    finally:
-        service.release_lock()
-
-
 def main() -> int:
     try:
         listener = socket.socket(fileno=os.dup(FD))
@@ -113,7 +80,9 @@ def main() -> int:
         return 2
     os.set_inheritable(listener.fileno(), False)
     os.close(FD)
-    return serve(listener, wait_for_go(listener)["token"])
+    from alice.app import web_host
+
+    return web_host.run(web_host.Given.of(wait_for_go(listener)), lambda state: app_server(state, listener))
 
 
 if __name__ == "__main__":

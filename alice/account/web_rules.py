@@ -43,13 +43,13 @@ GET: dict[str, Rule] = {
     "/api/update": {"available": False},
     "/api/remote/": OWN_COMPUTER,  # the screen, the windows and the programs of a computer
     "/api/remote/status": "",  # what she is doing: hers to say
+    "/api/web/": SERVER,  # what the account server asks her (webapps.py)
 }
 POST: dict[str, Rule] = {
     "/api/account/action": "account",
     "/api/cloud/": "cloud",
     "/api/update/": SERVER,
     "/api/update/check": {"available": False},
-    "/api/system/action": SERVER,  # starts, stops and installs parts of ALICE on this machine
     "/api/remote/": OWN_COMPUTER,
     "/api/open": OWN_COMPUTER,  # opens a browser where ALICE runs; the page opens a link itself
     "/api/reveal": NO_PROGRAM,

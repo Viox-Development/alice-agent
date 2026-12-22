@@ -9,13 +9,14 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from alice import web_app, workspace
+from alice import web_app
 
 REPO = Path(__file__).resolve().parents[1]
 HELPER = REPO / "scripts" / "server" / "alice-ws"
@@ -28,7 +29,7 @@ FAKE_PODMAN = r"""#!/bin/bash
 st=$FAKE_STATE
 echo "$*" >>"$st/log"
 case $1 in
-  container) [[ -e $st/c-${@: -1} ]] && echo true || exit 125 ;;
+  container) [[ -e $st/c-${@: -1} ]] || exit 125; [[ $* == *Rootfs* ]] && echo "$FAKE_IMAGE" || echo true ;;
   ps) for f in "$st"/c-*; do [[ -e $f ]] && echo "${f##*/}"; done; exit 0 ;;
   run) [[ -e $st/broken ]] && exit 125
        while (($#)); do [[ $1 == --name ]] && { touch "$st/c-$2"; break; }; shift; done
@@ -60,24 +61,95 @@ def helper(tmp_path):
 
     write_conf()
 
+    env = {**os.environ, "ALICE_WS_TEST": "1", "ALICE_WS_CONF": str(conf), "FAKE_STATE": str(st), "FAKE_IMAGE": str(tmp_path / "image")}
+
     def run(*args):
-        env = {**os.environ, "ALICE_WS_TEST": "1", "ALICE_WS_CONF": str(conf), "FAKE_STATE": str(st)}
         return subprocess.run(["bash", str(HELPER), *args], env=env, capture_output=True, text=True, timeout=60)
 
-    run.tmp, run.state, run.conf, run.mem = tmp_path, st, write_conf, mem  # type: ignore[attr-defined]
+    run.tmp, run.state, run.conf, run.mem, run.env = tmp_path, st, write_conf, mem, env  # type: ignore[attr-defined]
     run.runs = lambda: [ln for ln in (st / "log").read_text().splitlines() if ln.startswith("run ")]  # type: ignore[attr-defined]
     return run
 
 
-def test_the_command_goes_through_the_root_helper_and_takes_only_an_account():
-    argv, env = web_app.web_app_command("acc1")
-    assert argv == ["/usr/bin/sudo", "-n", workspace.settings().workspace_helper, "app-start", "acc1"]
-    assert env == workspace.HELPER_ENV and web_app.web_app_stop_command("acc1")[0][-2:] == ["app-stop", "acc1"]
+def test_only_a_few_operations_and_only_for_an_account(monkeypatch, tmp_path):
+    monkeypatch.setattr(web_app, "CONTROL", tmp_path / "nobody")
+    with pytest.raises(web_app.HelperError):
+        web_app.ask("app-start", "acc1")
     for bad in ("../x", "a b", "local", "", "a;id", "A"):
         with pytest.raises(ValueError):
-            web_app.web_app_command(bad)
+            web_app.ask("app-start", bad)
         with pytest.raises(ValueError):
-            web_app.web_app_socket(bad)
+            web_app.place(bad)
+    with pytest.raises(ValueError):
+        web_app.ask("gc", "acc1")
+
+
+@pytest.fixture
+def control(helper, monkeypatch, tmp_path):
+    """alice-app.socket: each connection is one `alice-ws app-serve`. What podman played is in helper.state."""
+    path = Path(tempfile.mkdtemp(prefix="ws")) / "c.sock"
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(path))
+    listener.listen()
+
+    def serve():
+        while True:
+            try:
+                conn, _addr = listener.accept()
+            except OSError:
+                return
+            with conn:
+                subprocess.run(["bash", str(HELPER), "app-serve"], env=helper.env, stdin=conn, stdout=conn, timeout=60)
+
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(web_app, "CONTROL", path)
+    monkeypatch.setattr(web_app, "RUN_DIR", tmp_path / "run" / "app")
+    yield helper
+    listener.shutdown(socket.SHUT_RDWR)
+    listener.close()
+
+
+@linux_only
+def test_the_account_server_asks_over_the_socket(control):
+    assert web_app.ask("app-start", "a", {"lang": "tr", "name": "Ada $(id)", "limited": False, "token": "mine", "x": 1})[0] == 0
+    path, token = web_app.place("a")
+    assert path.is_socket() and json.loads((control.state / "go").read_text()) == {
+        "token": token, "lang": "tr", "name": "Ada $(id)", "limited": False}  # nobody else picks the key
+    (row,) = web_app.known()
+    assert row["account"] == "a" and row["running"] and row["current"] and not row["limited"]
+    assert web_app.ask("app-stop", "a")[0] == 0 and not web_app.known()[0]["running"]
+    control.conf(app_max_running=1)
+    assert web_app.ask("app-start", "a")[0] == 0 and web_app.known()[0]["limited"]
+    assert web_app.ask("app-start", "b")[0] == web_app.FULL
+    assert web_app.ask("app-remove", "a")[0] == 0 and web_app.known() == []
+    for line in (b"", b"{}\n", b'{"op": "gc", "account": ""}\n', b'{"op": "app-stop", "account": "../x"}\n', b'{"op": "exec", "account": "a"}\n'):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.connect(str(web_app.CONTROL))
+            sock.sendall(line)
+            sock.shutdown(socket.SHUT_WR)
+            assert not sock.recv(100).startswith(b"exit 0"), line
+
+
+@linux_only
+def test_the_gateway_s_side_of_a_container(control):
+    from alice.account import webapps
+
+    run = webapps.Contained()
+    given = {"lang": "en", "name": "", "limited": True}
+    path, token = run.start("a", given)
+    assert run.alive("a") and run.start("a", given) == (path, token)  # she runs already
+    assert run.start("a", {**given, "limited": False})[1] != token  # other rights: begun anew
+    assert len(control.runs()) == 2 and json.loads((control.state / "go").read_text())["limited"] is False
+    control.conf(app_max_running=1)
+    with pytest.raises(webapps.Full):
+        run.start("b", given)
+    run.stop("a")
+    assert not run.alive("a") and [r["account"] for r in run.found()] == ["a"]
+    run.remove("a")
+    assert run.found() == []
+    (control.state / "broken").touch()
+    with pytest.raises(webapps.Down):
+        run.start("a", given)
 
 
 @linux_only
@@ -95,7 +167,7 @@ def test_app_start_locks_the_container_down(helper):
     sock = helper.tmp / "run" / "app" / "acc1" / "app.sock"
     token = (sock.parent / "token").read_text()
     assert sock.is_socket() and sock.stat().st_mode & 0o777 == 0o600 and len(token) == 64
-    assert token not in line and json.loads((helper.state / "go").read_text()) == {"token": token}
+    assert token not in line and json.loads((helper.state / "go").read_text()) == {"token": token, "limited": True}  # nobody said otherwise
     assert helper("app-start", "acc1").returncode == 0 and len(helper.runs()) == 1  # already up: nothing to do
 
 
@@ -219,6 +291,7 @@ def test_nothing_starts_before_the_helpers_word(tmp_path):
 def test_the_app_server_answers_on_the_socket_it_was_given(tmp_path, monkeypatch):
     from http.server import BaseHTTPRequestHandler
 
+    from alice.account.webapps import connect
     from alice.app import inside, server
 
     class Echo(BaseHTTPRequestHandler):
@@ -235,15 +308,18 @@ def test_the_app_server_answers_on_the_socket_it_was_given(tmp_path, monkeypatch
     monkeypatch.setattr(server, "make_handler", lambda state: Echo)
     monkeypatch.setattr(web_app, "RUN_DIR", tmp_path)
     with pytest.raises(OSError):  # not running: the gateway starts it
-        web_app.web_app_connect("a")
+        web_app.place("a")
     (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "token").write_text("t" * 64 + "\n")
+    path, token = web_app.place("a")
+    assert token == "t" * 64
     listener = socket.socket(socket.AF_UNIX)
-    listener.bind(str(web_app.web_app_socket("a")))
+    listener.bind(str(path))
     listener.listen()
     app = inside.app_server(SimpleNamespace(shutdown=lambda: None), listener).start()
     try:
         c = http.client.HTTPConnection("localhost")
-        c.sock = web_app.web_app_connect("a")
+        c.sock = connect(path)
         c.request("GET", "/")
         assert c.getresponse().read() == b"127.0.0.1"
         c.close()

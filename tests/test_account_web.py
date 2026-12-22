@@ -5,6 +5,7 @@ and says which key it was asked with. The real one is started once."""
 from __future__ import annotations
 
 import base64
+import dataclasses
 import http.client
 import json
 import os
@@ -20,7 +21,7 @@ import pytest
 
 from alice import cloud, hosts
 from alice.account import api as ap
-from alice.account import crypto, serve, settings, web_rules, webapps
+from alice.account import crypto, plans, serve, settings, web_rules, webapps
 from alice.account import web as w
 from tests.test_account_client import device, fast_argon  # noqa: F401 (autouse fixture)
 from tests.test_account_link import HOST, Server, by_mail
@@ -52,7 +53,10 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.partition("?")[0]
         if p == "/api/hello": return self.say(b'{"lang": "tr"}')
-        if p == "/api/state": return self.say(json.dumps({"busy": os.path.exists(here + "/busy")}).encode())
+        if p == "/api/web/idle":
+            due = open(here + "/due").read() if os.path.exists(here + "/due") else "null"
+            return self.say(b'{"busy": %s, "commands": false, "due": %s}' % (b"true" if os.path.exists(here + "/busy") else b"false", due.encode()))
+        if p == "/api/exit": os._exit(1)
         if p == "/api/events":
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
             try:
@@ -71,21 +75,21 @@ os.chdir(os.path.dirname(sys.argv[1])); S(os.path.basename(sys.argv[1]), H).serv
 
 
 def her(account, root, path, token, lang):
-    _command, env = webapps.web_app_command(account, root, path, token, lang)
+    _command, env = webapps.process_command(account, root, path, token, lang)
     return [sys.executable, "-c", HER, str(path)], env
 
 
 class Site:
     """The account server with a web address, on a port of this machine."""
 
-    def __init__(self, tmp_path, launch=her, **conf):
+    def __init__(self, tmp_path, launch=her, runner=None, **conf):
         self.server = Server(tmp_path, web=settings.Web(ORIGIN, **conf))
         self.api, self.store, self.clock, self.root = self.server.api, self.server.store, self.server.clock, tmp_path
         self.api._on_signup = lambda account: cloud.add_account(account, tmp_path)
         self.api.app_root = tmp_path
         self.logs = []
         self.web = self.api.web = w.Web(self.api, self.server.settings.web, tmp_path, f"https://{HOST}", webapps.WebApps(
-            tmp_path, conf.get("running", 8), conf.get("idle", 900.0), launch=launch, log=self.logs.append))
+            tmp_path, conf.get("running", 8), conf.get("idle", 900.0), runner or webapps.Process(tmp_path, launch), log=self.logs.append))
         self.httpd = ap.make_server(self.api, "127.0.0.1", 0)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -180,6 +184,11 @@ def signed_up(server, tmp_path):
     return pc
 
 
+def proc(site, browser):
+    """The program that plays her part."""
+    return site.web.apps.runner.procs[browser.session.account]
+
+
 def until(true, seconds=10.0):
     ends = time.monotonic() + seconds
     while time.monotonic() < ends:
@@ -201,11 +210,8 @@ def test_without_an_address_nothing_is_there(tmp_path, monkeypatch):
     with open(tmp_path / "config.toml", "a", encoding="utf-8") as f:
         f.write(f'[server.web]\nhost = "{APP}"\n')
     api = serve.build(tmp_path)
-    assert api.web is None  # never a person's ALICE beside the server's own files
-    api.store.close()
-    monkeypatch.setattr(webapps, "CONTAINED", True)
-    api = serve.build(tmp_path)
-    assert api.web is not None and api.web.account == f"https://{HOST}" and api.web.cookie.startswith("__Host-")
+    assert isinstance(api.web.apps.runner, webapps.Contained)  # never a person's ALICE beside the server's own files
+    assert api.web.account == f"https://{HOST}" and api.web.cookie.startswith("__Host-")
     api.store.close()
     text = (tmp_path / "config.toml").read_text(encoding="utf-8")
     (tmp_path / "config.toml").write_text(text.replace(APP, HOST), encoding="utf-8")  # one name for both
@@ -419,7 +425,7 @@ def test_headers_have_the_shape_they_must_have():
 
 @unix
 def test_what_the_server_keeps_for_itself(site, ada):
-    for path in ("/api/update/apply", "/api/v1/update/apply", "/api/system/action", "/api/remote/action", "/api/cliproxy/login", "/api/open"):
+    for path in ("/api/update/apply", "/api/v1/update/apply", "/api/remote/action", "/api/cliproxy/login", "/api/open"):
         status, answer = ada.post(path)
         assert status == 403 and answer["ok"] is False and answer["code"] and answer["error"], path
     for path in ("/api/update/apply;x", "/api/%75pdate/apply", "/api/../api/update/apply", "/api/send/%2e%2e/update/apply",
@@ -427,6 +433,7 @@ def test_what_the_server_keeps_for_itself(site, ada):
         assert ada.post(path)[0] in (400, 404), path  # nothing that her parser could read as another path
     assert ada.post("/api/update/apply#x")[0] in (400, 403, 404)
     assert ada.post("/api/reveal")[1]["no_app"] is True
+    assert ada.get("/api/web/idle")[0] == 403 and ada.get("/api/v1/web/idle")[0] == 403
     assert json.loads(ada.get("/api/update")[2]) == {"ok": True, "available": False}
     assert json.loads(ada.get("/api/remote/screen")[2])["code"] == "needs_pc"
     # in the reader's language
@@ -540,25 +547,22 @@ def test_a_full_server_says_so_and_ends_nobody_who_is_there(tmp_path):
         ada, bo = Browser(site).sign_in(), Browser(site).sign_in("bo@example.com")
         tab = ada.open("GET", "/api/events")
         tab.readline()
-        app = site.web.apps._apps[ada.session.account]
+        app, hers = site.web.apps._apps[ada.session.account], proc(site, ada)
         app.last -= 10_000
         status, head, body = bo.get("/")
         assert status == 503 and b"taken right now" in body and b"atelier.css" in body and "sandbox" not in head["Content-Security-Policy"]
         status, _head, body = bo.get("/api/state")
         assert status == 503 and json.loads(body)["code"] == "full"
-        assert tab.readline() is not None and app.proc.poll() is None
+        assert tab.readline() is not None and hers.poll() is None
         tab.close()
         ada.sock.close()
         assert until(lambda: not app.uses)
         assert bo.get("/api/state")[0] == 503  # just closed: that may be a reload
         app.last -= 10_000
         (webapps.home(ada.session.account, tmp_path) / "busy").touch()
-        site.web.apps.look()
-        assert bo.get("/api/state")[0] == 503 and app.proc.poll() is None  # work goes on without a tab
+        assert bo.get("/api/state")[0] == 503 and hers.poll() is None  # work goes on without a tab
         (webapps.home(ada.session.account, tmp_path) / "busy").unlink()
-        app.works = False
-        assert bo.get("/api/state")[0] == 200
-        assert until(lambda: app.proc.poll() is not None)
+        assert bo.get("/api/state")[0] == 200 and hers.poll() is not None
     finally:
         site.close()
 
@@ -566,14 +570,144 @@ def test_a_full_server_says_so_and_ends_nobody_who_is_there(tmp_path):
 @unix
 def test_hers_ends_when_nobody_is_there_and_starts_again(site, ada):
     ada.get("/api/sessions")
-    app = site.web.apps._apps[ada.session.account]
+    app, hers = site.web.apps._apps[ada.session.account], proc(site, ada)
     assert until(lambda: not app.uses)  # the answer is here a moment before its request is over there
     site.web.apps.look()
-    assert app.proc.poll() is None
+    assert hers.poll() is None
     app.last -= 901
     site.web.apps.look()
-    assert app.proc.poll() is not None and not app.path.exists() and site.web.apps.running() == []
+    assert hers.poll() is not None and not app.path.exists() and site.web.apps.running() == []
     assert ada.get("/api/sessions")[0] == 200
+
+
+@unix
+def test_the_one_whose_person_is_gone_longest_makes_room(tmp_path):
+    site = Site(tmp_path, running=3)
+    try:
+        people = [Browser(site).sign_in(f"{n}@example.com") for n in ("a", "b", "c", "d")]
+        for b in people[:3]:
+            assert b.get("/api/state")[0] == 200
+        apps = [site.web.apps._apps[b.session.account] for b in people[:3]]
+        assert until(lambda: not any(a.uses for a in apps))
+        tab = people[0].open("GET", "/api/events")
+        tab.readline()
+        for app, gone in zip(apps, (9000, 500, 700), strict=True):
+            app.last -= gone
+        assert people[3].get("/api/state")[0] == 200
+        assert site.web.apps.running() == sorted(people[i].session.account for i in (0, 1, 3))  # c: a has a tab
+        tab.close()
+    finally:
+        site.close()
+
+
+@unix
+def test_one_that_ended_by_itself_is_started_again_for_the_next_request(site, ada):
+    assert ada.get("/api/state")[0] == 200
+    hers = proc(site, ada)
+    ada.get("/api/exit")
+    hers.wait(10)
+    assert ada.post("/api/send", {"text": "hi"})[0] == 200 and proc(site, ada).pid != hers.pid
+
+
+@unix
+def test_a_stopped_one_is_started_for_what_she_planned(site, ada):
+    account, apps, clock = ada.session.account, site.web.apps, site.clock
+    ada.get("/api/state")
+    due = webapps.home(account, site.root) / "due"
+
+    def left(said, for_=901):
+        """Nobody there for a while, and she says when she is needed next."""
+        due.write_text(json.dumps(said))
+        app = apps._apps[account]
+        assert until(lambda: app.ready.is_set() and not app.uses)
+        app.last -= for_
+        apps.look()
+        return apps.running() == []
+
+    assert not left(clock() + 300)  # soon: she waits for it
+    assert not left(clock() - 50) and apps.planned.ready() == [account]  # late: at once
+    assert left(clock() + 7200)
+    clock.now += 7100
+    apps.look()
+    assert apps.running() == []
+    clock.now += 200
+    apps.look()
+    assert until(lambda: apps.running() == [account])
+    assert left(clock() + 1000, 121)  # nobody came: two minutes are enough
+    clock.now += 60
+    apps.planned.note(account, clock())
+    apps.look()
+    assert apps.running() == []  # not again so soon after the last one
+    clock.now += 900
+    apps.most = 1
+    apps.look()
+    assert apps._apps == {}  # the last places are for people who come
+    apps.most = 8
+    apps.look()
+    assert until(lambda: apps.running() == [account])
+    assert ada.get("/api/state")[0] == 200 and not apps._apps[account].alone
+    for nonsense in ("soon", True, float("nan"), clock() + 1e9, None, [1]):
+        assert plans.bounded(nonsense, clock()) is None
+    assert left("never") and apps.planned.ready() == []
+
+
+@unix
+def test_she_is_told_her_person_s_name_and_rights(site, ada):
+    account = ada.session.account
+    assert site.web.given(account) == {"name": "", "limited": False}  # an account's own made-up name is no name
+    with site.store._tx() as db:
+        db.execute("UPDATE accounts SET name = 'ada' WHERE id = ?", (account,))
+    marker = hosts.limited_marker(account, site.root)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    ada.get("/api/state")
+    hers = proc(site, ada)
+    tab = ada.open("GET", "/api/events")
+    tab.readline()
+    marker.touch()  # the owner: alice server tools off
+    assert site.web.given(account) == {"name": "ada", "limited": True}
+    site.web.apps.look()
+    assert hers.poll() is not None  # at once, whoever is there
+    assert ada.get("/api/state")[0] == 200 and site.web.apps._apps[account].limited
+    site.web.conf = dataclasses.replace(site.web.conf, new_account_tools=True)  # containers: the owner lets them
+    assert not site.web.given(account)["limited"]
+
+
+@unix
+def test_what_is_left_of_an_account_that_is_gone_is_removed(tmp_path):
+    class Boxes(webapps.Process):
+        kept, works = {"acc_gone": False}, True
+
+        def start(self, account, given):
+            self.kept[account] = True
+            return super().start(account, given)
+
+        def remove(self, account):
+            if not self.works:
+                raise webapps.Down("the helper is away")
+            self.stop(account)
+            self.kept.pop(account, None)
+
+        def found(self):
+            return [{"account": a, "running": r} for a, r in self.kept.items()]
+
+    boxes = Boxes(tmp_path, her)
+    site = Site(tmp_path, runner=boxes)
+    try:
+        ada = Browser(site).sign_in()
+        account = ada.session.account
+        ada.get("/api/state")
+        assert set(boxes.kept) == {"acc_gone", account}
+        serve.tidy(site.api)
+        assert set(boxes.kept) == {account}
+        boxes.works = False
+        assert not site.api.empty_account(account, "x")  # not begun before everything of hers is gone
+        site.api.drop_account(account)
+        assert set(boxes.kept) == {account}
+        boxes.works = True
+        serve.tidy(site.api)
+        assert boxes.kept == {}
+    finally:
+        site.close()
 
 
 @unix
@@ -620,19 +754,19 @@ def test_the_account_going_away_takes_the_session_and_hers_with_it(site, ada):
     r = ada.open("GET", "/api/events")
     r.readline()
     account = ada.session.account
-    app = site.web.apps._apps[account]
+    hers = proc(site, ada)
     site.api.drop_account(account)
     r.read()
-    assert app.proc.poll() is not None and ada.get("/api/state")[0] == 401
+    assert hers.poll() is not None and ada.get("/api/state")[0] == 401
     # closed by another process (alice server remove): the marker alone is enough
     b = Browser(site).sign_in()
     assert b.get("/api/state")[0] == 200
     account = b.session.account
-    app = site.web.apps._apps[account]
+    hers = proc(site, b)
     cloud.mark_removed(account, site.root)
     assert b.get("/api/state")[0] == 401
     site.web.apps.look()
-    assert app.proc.poll() is not None
+    assert hers.poll() is not None
 
 
 @unix
@@ -679,14 +813,14 @@ def test_using_a_browser_puts_off_starting_over(site, tmp_path):
 def test_the_real_app_answers_on_its_socket_and_on_no_port(tmp_path):
     import psutil
 
-    site = Site(tmp_path, launch=webapps.web_app_command)
+    site = Site(tmp_path, launch=webapps.process_command)
     try:
         b = Browser(site).sign_in()
         status, _head, body = b.get("/api/state")
         assert status == 200 and json.loads(body)["place"] == "web", (webapps.home(b.session.account, tmp_path), site.logs)
         assert json.loads(b.get("/api/hello")[2])["place"] == "web"
         app = site.web.apps._apps[b.session.account]
-        assert [c for c in psutil.Process(app.proc.pid).net_connections("inet") if c.status == "LISTEN"] == []
+        assert [c for c in psutil.Process(proc(site, b).pid).net_connections("inet") if c.status == "LISTEN"] == []
         with webapps.connect(app.path) as sock:  # whoever reaches the socket still needs the key
             webapps.send_head(sock, "wrong", "GET", "/api/state", {})
             assert webapps.read_head(sock)[0] == 403

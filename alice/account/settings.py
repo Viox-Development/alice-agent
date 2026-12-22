@@ -46,6 +46,7 @@ class Web:
     origin: str  # https://<[server.web] host>; http only in development, on this machine
     running: int = 8  # people's ALICEs running at once
     idle: float = 900.0  # seconds one runs on after its last tab was closed
+    new_account_tools: bool = False  # may a new account's ALICE run programs, in the account's own container
 
     def __post_init__(self) -> None:
         url = urlsplit(self.origin)
@@ -139,7 +140,10 @@ def _web(t: dict[str, Any]) -> Web:
         raise ValueError("[server.web] host must be a name like app.example.com")
     if type(running) is not int or running < 1 or type(idle) not in (int, float) or not 0 < idle < 1e6:
         raise ValueError("[server.web] max_running and idle_minutes must be numbers above 0")
-    return Web(f"https://{host}", running, idle * 60)
+    tools = t.get("new_account_tools", False)
+    if type(tools) is not bool:
+        raise ValueError("[server.web] new_account_tools must be true or false")
+    return Web(f"https://{host}", running, idle * 60, tools)
 
 
 def load(root: Path) -> Settings:

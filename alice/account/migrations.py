@@ -201,12 +201,24 @@ def _strict(db: sqlite3.Connection) -> None:
 
 # Step 3: the browsers signed in to ALICE on the web (browsers.py). Not in devices: a browser has no keys, opens no
 # vault and must never pass for one of the devices that the signed device log lists.
+#   web_access  the accounts that a browser may sign in to although they have a computer or phone (second.py)
+#   web_codes   the hashes of their one-time backup codes
+#   web_plans   when an account's stopped ALICE has something to do again, and when she was last started for it (plans.py)
 _V3 = f"""
 CREATE TABLE browsers (
     id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE CHECK (length(hash) = 32), account {_OWNER}, name TEXT NOT NULL,
     own INTEGER NOT NULL CHECK (own IN (0, 1)), lang TEXT NOT NULL, born REAL NOT NULL, used REAL NOT NULL
 ) STRICT;
 CREATE INDEX browsers_account ON browsers(account);
+CREATE TABLE web_access (account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, since REAL NOT NULL) STRICT;
+CREATE TABLE web_codes (
+    hash BLOB PRIMARY KEY CHECK (length(hash) = 32), account {_OWNER}, made REAL NOT NULL
+) STRICT;
+CREATE INDEX web_codes_account ON web_codes(account);
+CREATE TABLE web_plans (
+    account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, due REAL, woken REAL NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX web_plans_due ON web_plans(due);
 """
 
 

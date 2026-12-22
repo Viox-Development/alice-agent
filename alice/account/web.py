@@ -36,6 +36,7 @@ from alice.account import store, webapps
 from alice.account import web_rules as rules
 from alice.account.browsers import OWN, Browser, Browsers, csrf, is_phone, name_of
 from alice.account.link import PAGE, TTL, WEB_BACK
+from alice.account.plans import Plans
 from alice.app.statics import _page, static_answer
 from alice.i18n import catalog, languages
 
@@ -121,6 +122,7 @@ class Web:
         """account: where the account page is, https://<public_host>."""
         self.api, self.conf, self.root, self.account = api, conf, root, account
         self.apps = apps or webapps.WebApps(root, conf.running, conf.idle)
+        self.apps.planned, self.apps.given, self.apps.known = Plans(api.store), self.given, api.store.exists
         self.browsers = Browsers(api.store)
         self._streams = _Streams()
         self._previews: dict[str, tuple[Browser, str]] = {}  # address part: (whose, her own key for her projects' sites)
@@ -142,10 +144,16 @@ class Web:
         for b in gone:
             self._streams.end(b)
 
-    def forget(self, account: str) -> None:
-        """The account goes away: its sessions, and its ALICE before anybody deletes her folder."""
+    def forget(self, account: str) -> bool:
+        """The account goes away: its sessions, and its ALICE with all she keeps. False: she isn't gone yet."""
         self.end(account)
-        self.apps.end(account)
+        return not webapps.home(account, self.root).exists() or self.apps.end(account)
+
+    def given(self, account: str) -> dict[str, Any]:
+        """What the account's ALICE is told when she starts (alice/app/web_host.py Given)."""
+        name = self.api.store.account_name(account) or ""
+        return {"name": "" if re.fullmatch("u-[0-9a-f]{16}", name) else name,  # one that nobody chose
+                "limited": hosts.is_limited(account, self.root) and not self.conf.new_account_tools}
 
     # A request ---------------------------------------------------------------------------------------------------
     def serve(self, h: Any, address: str) -> None:
@@ -480,8 +488,7 @@ class Web:
         if h.command == "POST":
             given["Content-Length"] = str(size)
         try:
-            with self.apps.use(browser.account, browser.lang) as app, webapps.connect(app.path) as her, \
-                    self._streams.hold(browser.id, her):
+            with self.apps.talk(browser.account, browser.lang) as (app, her), self._streams.hold(browser.id, her):
                 her.settimeout(60)
                 if not self._live(browser):
                     raise _Refuse(401, "signed_out", SIGNED_OUT)  # it ended while she started

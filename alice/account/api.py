@@ -577,8 +577,8 @@ class AccountAPI:
     def empty_account(self, account: str, device: str) -> bool:
         """The second half of starting over (store.begin_start_over): first everything the account keeps outside the
         database, then its rows. False while the first part is still going on; asked again, it goes on from there."""
-        if self.web is not None:
-            self.web.forget(account)
+        if self.web is not None and not self.web.forget(account):
+            return False
         gone = [d.id for d in self.store.devices(account) if d.id != device]
         if self._on_empty is not None and not self._on_empty(account):
             return False

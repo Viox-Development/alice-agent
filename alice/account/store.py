@@ -685,6 +685,9 @@ class AccountStore:
         row = self._row("SELECT name FROM accounts WHERE id = ?", (account,))
         return row[0] if row else None
 
+    def exists(self, account: str) -> bool:
+        return self._row("SELECT 1 FROM accounts WHERE id = ?", (account,)) is not None
+
     def account_count(self) -> int:
         return int(self._row("SELECT COUNT(*) FROM accounts")[0])
 

@@ -1,0 +1,17 @@
+# ALICE in the browser: where the account server asks for a person's ALICE to be started, stopped or removed.
+# Its own service runs with NoNewPrivileges, so it can't use sudo; and here it can ask for these few things and no more
+# (alice-ws app-serve).
+[Unit]
+Description=ALICE in the browser: starts and stops of the accounts' containers
+
+[Socket]
+ListenStream=/run/alice-ws/control.sock
+SocketUser=alice
+SocketGroup=alice
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

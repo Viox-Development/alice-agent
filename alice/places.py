@@ -11,6 +11,7 @@ Everybody asks here: the model's tool list, the core, the pages (GET /api/hello 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from alice import hosts
@@ -81,10 +82,14 @@ def core_runs(what: str, where: str) -> bool:
     return where in CORE[what]
 
 
+@lru_cache(1)
 def _has_browser() -> bool:
     from alice.app.builtin_browser import find_chromium
 
-    return find_chromium() is not None
+    try:
+        return find_chromium() is not None
+    except OSError:  # it looks by running programs, which may be forbidden here
+        return False
 
 
 def missing() -> dict[str, str]:

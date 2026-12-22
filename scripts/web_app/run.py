@@ -58,8 +58,8 @@ class Mail:
 
 
 def demo_command(account: str, root: Path, path: Path, token: str, lang: str) -> tuple[list[str], dict[str, str]]:
-    """webapps.web_app_command(), with the demo in place of an empty ALICE."""
-    _command, env = webapps.web_app_command(account, root, path, token, lang)
+    """webapps.process_command(), with the demo in place of an empty ALICE."""
+    _command, env = webapps.process_command(account, root, path, token, lang)
     env.update(SHOTS, SHOTS_SOCKET=str(path), SHOTS_HOME=env["ALICE_HOME"], SHOTS_WORK=str(WORK))
     if not Path(env["ALICE_HOME"], "config.toml").exists():
         ui_compare_demo.seed(Path(env["ALICE_HOME"]), WORK, LANG, NOW)
@@ -80,7 +80,7 @@ def account_server(port: int, launch: webapps.Launch) -> tuple[web.Web, Any]:
     server.settings = settings.Settings(max_accounts=0, mail=mail, web=own)
     server.links = link.Links(server, server.settings, mail=mailer.Mailer(mail, smtp=Mail(STATE / "code.txt")))
     server.app_root = root
-    server.web = site = web.Web(server, own, root, f"http://localhost:{port}", webapps.WebApps(root, launch=launch))
+    server.web = site = web.Web(server, own, root, f"http://localhost:{port}", webapps.WebApps(root, runner=webapps.Process(root, launch)))
     site.cloud = lambda browser, live: None  # no cloud cores here: the page shows none, as the demo's desktop
     site.apps.begin()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -102,7 +102,7 @@ def main() -> None:
     ap.add_argument("--real", action="store_true", help="the ALICE a server runs, without the demo and its model")
     options = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
-    site, httpd = account_server(options.port, webapps.web_app_command if options.real else demo_command)
+    site, httpd = account_server(options.port, webapps.process_command if options.real else demo_command)
     ui_compare_demo.seed(STATE / "desktop", WORK, LANG, NOW)
     desktop = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "ui_shots_server.py")], stdout=subprocess.PIPE,
                                text=True, env={**os.environ, **SHOTS, "SHOTS_HOME": str(STATE / "desktop"),

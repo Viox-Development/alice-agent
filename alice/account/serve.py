@@ -90,14 +90,16 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     account_api.links = link.Links(account_api, conf, account_api.passkeys.host if account_api.passkeys else "")
     account_api.app_root = root
     if conf.web is not None:
-        from alice.account import web, webapps  # only a server that has it loads it
+        from alice import web_app
+        from alice.account import web  # only a server that has it loads it
 
-        if not webapps.CONTAINED:
-            print("[server.web] is off: this version can't give each account a container for it yet", file=sys.stderr, flush=True)
-        elif not account_api.links.host or account_api.links.host == conf.web.host:
+        if not account_api.links.host or account_api.links.host == conf.web.host:
             print("[server.web] host needs a public_host beside it, and another name than that one", file=sys.stderr, flush=True)
         else:
             account_api.web = web.Web(account_api, conf.web, root, f"https://{account_api.links.host}")
+            if not web_app.CONTROL.exists():
+                print("[server.web]: nobody can start ALICE in a browser before the containers are set up (docs/SERVER.md)",
+                      file=sys.stderr, flush=True)
     return account_api
 
 
@@ -117,6 +119,7 @@ def tidy(account_api: api.AccountAPI) -> None:
     accounts.tidy()
     if account_api.web is not None:
         account_api.web.browsers.tidy()
+        account_api.web.apps.clear_up()
     for account in accounts.unused_accounts():
         # It may have chats. An account that is only used in a browser has no vaults and no device, but this folder.
         if root is None or not (any((hosts.account_home(account, root) / "sessions").glob("*"))

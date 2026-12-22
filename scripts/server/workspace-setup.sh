@@ -298,6 +298,15 @@ visudo -c >/dev/null 2>&1 || { visudo -c; exit 1; }
 for u in alice-ws-egress.service alice-ws-gc.service alice-ws-gc.timer; do
   sed "s#/usr/local/sbin/alice-ws#$helper#g" "$here/$u" >/etc/systemd/system/$u
 done
+# How the account server asks for people's ALICEs, only on a server that has them (alice-app.socket).
+app_units=(alice-app.socket alice-app@.service)
+for u in "${app_units[@]}"; do
+  if ((app_slots > 0)); then install -m 0644 "$here/$u" "/etc/systemd/system/$u"
+  elif [[ -e /etc/systemd/system/$u ]]; then
+    [[ $u != *.socket ]] || systemctl disable --now "$u" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/$u"
+  fi
+done
 systemctl daemon-reload
 systemctl enable alice-ws-egress.service alice-ws-gc.timer >/dev/null
 # Build with normal registry DNS before the first filter install. On updates the
@@ -375,5 +384,6 @@ if ((app_slots > 0)); then
 fi
 systemctl restart alice-ws-egress.service
 systemctl start alice-ws-gc.timer
+if ((app_slots > 0)); then systemctl enable --quiet alice-app.socket; systemctl restart alice-app.socket; fi
 nft list table inet alice_ws >/dev/null
 log "done: pool $(df -h --output=size "$root" | tail -1 | tr -d ' ') at $root, image $image, helper $helper"

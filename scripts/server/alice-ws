@@ -13,11 +13,14 @@
 #   alice-ws gc [IDLE_SECONDS [KEEP_SECONDS]]               stop idle containers, remove chat folders unused for keep
 #   alice-ws status [account]                               one JSON object per account (+ one for the pool)
 #   alice-ws egress                                         (root only) load the egress filter for the alice-ws user
-#   alice-ws app-start <account>                            start the account's whole ALICE for the browser (exit 75: full)
+#   alice-ws app-start <account> [-]                        start the account's whole ALICE for the browser (exit 75: full);
+#                                                           -: stdin holds what she is told, as JSON (alice/app/web_host.py)
 #   alice-ws app-stop <account>                             stop it
 #   alice-ws app-remove <account>                           stop it and delete its files
 #   alice-ws app-status [account]                           one JSON object per account that has one (+ one for all)
 #   alice-ws app-rules                                      print the network filter each of these containers gets
+#   alice-ws app-serve                                      one request of the account server on stdin, the answer on stdout
+#                                                           (alice-app.socket): app-start, app-stop, app-remove, app-status
 #
 # One rootless Podman container per ACCOUNT (alice-ws-<account>), run by the dedicated user alice-ws; a chat is the
 # folder /ws/<chat> inside it. Only the account folder is mounted. Limits come from the root-owned config
@@ -177,7 +180,9 @@ pm() {
   if [[ $TEST == 1 ]]; then
     "$podman" "$@"
   else
-    (cd / && exec runuser -u "$ws_user" -- env -i PATH="$PATH" HOME="$(getent passwd "$ws_user" | cut -d: -f6)" \
+    # The locks of an app's start don't go along: podman may leave a process behind, and it would keep them.
+    (cd / && for fd in "${app_lk:-}" "${g:-}"; do [[ -z $fd ]] || exec {fd}>&-; done
+      exec runuser -u "$ws_user" -- env -i PATH="$PATH" HOME="$(getent passwd "$ws_user" | cut -d: -f6)" \
       LANG=C.UTF-8 XDG_RUNTIME_DIR="/run/user/$ws_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$ws_uid/bus" \
       "$podman" "$@")
   fi
@@ -789,26 +794,58 @@ else:
     env = {**os.environ, **env}
 os.execve(command[0], command, {**env, "LISTEN_FDS": "1", "LISTEN_PID": str(os.getpid())})
 '
-# The first connection tells ALICE to begin (alice/app/inside.py): PATH TOKENFILE
+# The first connection tells ALICE to begin (alice/app/inside.py): PATH TOKENFILE LIMITEDFILE, stdin: JSON of what the
+# account server has to say. Only these few fields pass, and "limited" (no programs) is off only when it says so.
 APP_GO='
 import json, socket, sys
+try:
+    given = json.loads(sys.stdin.read(8192) or "{}")
+except ValueError:
+    given = {}
+given = given if isinstance(given, dict) else {}
+out = {k: given[k][:200] for k in ("lang", "name") if isinstance(given.get(k), str)}
+out["limited"] = given.get("limited") is not False
+open(sys.argv[3], "w").write("1" if out["limited"] else "0")
+out["token"] = open(sys.argv[2]).read().strip()
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(30)
 s.connect(sys.argv[1])
-s.sendall(json.dumps({"token": open(sys.argv[2]).read().strip()}).encode() + b"\n")
+s.sendall(json.dumps(out).encode() + b"\n")
 sys.exit(0 if s.recv(16).startswith(b"ok") else 1)
 '
+# One request (alice/web_app.py ask): prints OPERATION, ACCOUNT and the JSON for app-start, a line each.
+APP_ASK='
+import json, re, signal, sys
+signal.alarm(10)
+d = json.loads(sys.stdin.readline(16384))
+op, account = d["op"], d.get("account") or ""
+if op not in ("app-start", "app-stop", "app-remove", "app-status") or not re.fullmatch("[a-z0-9_-]{0,64}", account):
+    sys.exit("bad request")
+print(op, account, json.dumps(d.get("given") or {}), sep="\n")
+'
+cmd_app_serve() {
+  local request op acc given out rc=0
+  request=$(python3 -I -c "$APP_ASK") || die 'bad request'
+  { read -r op; read -r acc; read -r given; } <<<"$request"
+  if [[ $op == app-start ]]; then
+    out=$(bash "$0" "$op" "$acc" - <<<"$given") || rc=$?
+  elif [[ -n $acc ]]; then
+    out=$(bash "$0" "$op" "$acc" </dev/null) || rc=$?
+  else
+    out=$(bash "$0" "$op" </dev/null) || rc=$?
+  fi
+  printf 'exit %s\n%s' "$rc" "${out:+$out$'\n'}"
+}
 
 app_count() { pm ps -q --filter label=alice-app.account | wc -l; }
 
 cmd_app_start() {
-  local acc=$1 name slot dir rt lk g pid mem swap base s user=$ws_user
+  local acc=$1 name slot dir rt g pid mem swap base s user=$ws_user given='{}'
   local -a net=(--network=none) sec=() servers=()
   check_app
+  if [[ ${2:-} == - ]]; then given=$(timeout 10 head -c 8192); fi
   name=$(app_name "$acc") rt=$run_dir/app/$acc
   mkdir -p "$run_dir/app"
-  exec {lk}>"$run_dir/app-$acc.lock"
-  flock -x "$lk"
   if app_running "$acc"; then return 0; fi
   egress_loaded || die 'egress policy missing or changed'
   # One at a time past this point, so that two accounts can't both take the last place.
@@ -862,9 +899,9 @@ cmd_app_start() {
     app_rules | nsenter -t "$pid" -n nft -f -
     nsenter -t "$pid" -n nft list table inet alice_app >/dev/null
   fi
-  python3 -I -c "$APP_GO" "$rt/app.sock" "$rt/token" || die "ALICE did not start in the account's container"
+  python3 -I -c "$APP_GO" "$rt/app.sock" "$rt/token" "$rt/limited" <<<"$given" || die "ALICE did not start in the account's container"
+  [[ $TEST == 1 ]] || { chown "root:$server_user" "$rt/limited"; chmod 0640 "$rt/limited"; }
   trap - EXIT
-  exec {lk}>&-
 }
 
 cmd_app_stop() {
@@ -872,7 +909,7 @@ cmd_app_stop() {
   name=$(app_name "$1")
   pm stop -t 10 "$name" >/dev/null 2>&1 || true
   pm rm -f --ignore "$name" >/dev/null
-  rm -f -- "$run_dir/app/$1/app.sock" "$run_dir/app/$1/token"
+  rm -f -- "$run_dir/app/$1/app.sock" "$run_dir/app/$1/token" "$run_dir/app/$1/limited"
 }
 
 cmd_app_remove() {
@@ -896,26 +933,36 @@ cmd_app_remove() {
 }
 
 cmd_app_status() {
-  local dir acc r path mem
+  local dir acc r path mem now cur lim image
+  image=$(readlink -m "$app_rootfs")
   for dir in "$root"/app.*/; do
     acc=${dir%/} acc=${acc##*/app.}
     [[ $acc =~ ^[a-z0-9][a-z0-9_-]{0,63}$ && (-z ${1:-} || $acc == "$1") ]] || continue
-    r=false mem=0
+    r=false mem=0 cur=true lim=true
     if app_running "$acc"; then
       r=true
+      now=$(pm container inspect -f '{{.Rootfs}}' "$(app_name "$acc")" 2>/dev/null) || now=
+      [[ -z $now || $now == "$image" ]] || cur=false
+      [[ $(cat "$run_dir/app/$acc/limited" 2>/dev/null) != 0 ]] || lim=false
       path=$(pm container inspect -f '{{.State.CgroupPath}}' "$(app_name "$acc")" 2>/dev/null) || path=
       if [[ -n $path && -r /sys/fs/cgroup$path/memory.current ]]; then mem=$(<"/sys/fs/cgroup$path/memory.current"); fi
     fi
-    printf '{"account":"%s","running":%s,"memory":%s,"memory_limit":%s,"disk_used":%s,"disk_limit":%s}\n' \
-      "$acc" "$r" "$mem" "$(bytes "$app_memory")" "$(disk_used "app.$acc" || echo 0)" "$(bytes "$app_disk")"
+    printf '{"account":"%s","running":%s,"current":%s,"limited":%s,"memory":%s,"memory_limit":%s,"disk_used":%s,"disk_limit":%s}\n' \
+      "$acc" "$r" "$cur" "$lim" "$mem" "$(bytes "$app_memory")" "$(disk_used "app.$acc" || echo 0)" "$(bytes "$app_disk")"
   done
   printf '{"all":true,"running":%s,"max_running":%s,"slots":%s}\n' "$(app_count)" "$app_max_running" "$app_slots"
 }
 
 # ------------------------------------------------------------------------------------------------------ dispatch
+# One start, stop or removal of an account's app at a time: a start that finds it running must not lose it to a stop.
+app_lock() {
+  mkdir -p "$run_dir/app"
+  exec {app_lk}>"$run_dir/app-$1.lock"
+  flock -x "$app_lk"
+}
 cmd=${1:-}
 (($#)) && shift
-if [[ $cmd != egress && $cmd != app-rules ]]; then check_pool; fi
+if [[ $cmd != egress && $cmd != app-rules && $cmd != app-serve ]]; then check_pool; fi
 case $cmd in
   prepare) (($# == 1)) || die "usage: prepare <account>"; valid_account "$1"; prepare_account "$1" ;;
   exec) (($# >= 2)) || die "usage: exec <account> <chat> [--cwd REL] -- ARGV..."; cmd_exec "$@" ;;
@@ -929,10 +976,12 @@ case $cmd in
   gc) (($# <= 2)) || die "usage: gc [IDLE_SECONDS [KEEP_SECONDS]]"; cmd_gc "$@" ;;
   status) (($# <= 1)) || die "usage: status [account]"; cmd_status "$@" ;;
   egress) (($# == 0)) || die "usage: egress"; cmd_egress ;;
-  app-start) (($# == 1)) || die "usage: app-start <account>"; valid_account "$1"; cmd_app_start "$1" ;;
-  app-stop) (($# == 1)) || die "usage: app-stop <account>"; valid_account "$1"; cmd_app_stop "$1" ;;
-  app-remove) (($# == 1)) || die "usage: app-remove <account>"; valid_account "$1"; cmd_app_remove "$1" ;;
+  app-start) (($# == 1)) || [[ $# == 2 && $2 == - ]] || die "usage: app-start <account> [-]"
+    valid_account "$1"; app_lock "$1"; cmd_app_start "$@" ;;
+  app-stop) (($# == 1)) || die "usage: app-stop <account>"; valid_account "$1"; app_lock "$1"; cmd_app_stop "$1" ;;
+  app-remove) (($# == 1)) || die "usage: app-remove <account>"; valid_account "$1"; app_lock "$1"; cmd_app_remove "$1" ;;
+  app-serve) (($# == 0)) || die "usage: app-serve"; cmd_app_serve ;;
   app-status) (($# <= 1)) || die "usage: app-status [account]"; [[ $# == 0 ]] || valid_account "$1"; cmd_app_status "$@" ;;
   app-rules) (($# == 0)) || die "usage: app-rules"; app_rules ;;
-  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress|app-start|app-stop|app-remove|app-status|app-rules (see the header of $0)" ;;
+  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress|app-start|app-stop|app-remove|app-status|app-rules|app-serve (see the header of $0)" ;;
 esac

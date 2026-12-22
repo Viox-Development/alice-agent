@@ -80,7 +80,7 @@ def make_core(state: Any) -> Any:
     from alice.app import host
     from alice.core import service
 
-    core = service.Core(state.cfg, decider=state.decider, run_agent=service.make_agent_runner(state.cfg))
+    core = service.Core(state.cfg, decider=state.decider, run_agent=service.make_agent_runner(state.cfg, state.ctx.cwd))
     core.chat_delivery = lambda sid, text: host.deliver(state, sid, text)
     core.project_starter = state.create_project
     state.core = core

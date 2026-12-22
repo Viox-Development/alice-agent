@@ -1,57 +1,65 @@
 """ALICE in the browser, server side: each account's own container that runs the whole app (alice/app/inside.py).
 
-The gateway (alice/account) uses three things here:
-
-    argv, env = web_app_command(account)     run it and wait: exit 0 when the account's ALICE is up (at once if it was)
-    web_app_connect(account)                 a connected socket to it
-    web_app_token(account)                   the key its AppServer wants in X-Alice-Token; it never goes to the browser
-
-The server's user (alice) never starts a container itself. As with the cloud workspaces, a root helper does, for a fixed
-set of operations, and limits come only from its root-owned config. The files below web_app_run_dir belong to root; the
-container never sees them, so a link or another socket can't be put in their place from inside.
+The account server never starts a container itself, and can't: its service runs without the right to gain any (deploy's
+alice-api.service: NoNewPrivileges). It asks a root helper over a local socket instead. systemd listens there
+(alice-app.socket) and runs scripts/server/alice-ws app-serve for one request, for a fixed set of operations; every limit
+comes from the helper's root-owned config. The files below RUN_DIR belong to root; the container never sees them, so a
+link or another socket can't be put in their place from inside.
 """
 from __future__ import annotations
 
-import os
+import json
 import socket
 from pathlib import Path
+from typing import Any
 
 from alice import workspace
 
 RUN_DIR = Path("/run/alice-ws/app")
+CONTROL = Path("/run/alice-ws/control.sock")
 FULL = 75  # the helper's exit code when no more accounts fit just now (EX_TEMPFAIL): say so, nothing is broken
-START_WAIT = 60.0  # s, for the caller's timeout
+OPERATIONS = ("app-start", "app-stop", "app-remove", "app-status")
+WAIT = 120.0  # s: a start behind others that start, or the last files of a large folder
 
 
-def _command(operation: str, account: str) -> tuple[list[str], dict[str, str]]:
-    helper = workspace.settings().workspace_helper
-    return ["/usr/bin/sudo", "-n", helper, operation, workspace.check_account(account)], dict(workspace.HELPER_ENV)
+class HelperError(Exception):
+    """The helper isn't there, or didn't answer."""
 
 
-def web_app_command(account: str) -> tuple[list[str], dict[str, str]]:
-    """Start the account's ALICE. The command ends once it runs; it does not stay while ALICE runs."""
-    return _command("app-start", account)
-
-
-def web_app_stop_command(account: str) -> tuple[list[str], dict[str, str]]:
-    return _command("app-stop", account)
-
-
-def web_app_socket(account: str) -> Path:
-    return RUN_DIR / workspace.check_account(account) / "app.sock"
-
-
-def web_app_token(account: str) -> str:
-    return (web_app_socket(account).parent / "token").read_text(encoding="ascii").strip()
-
-
-def web_app_connect(account: str, timeout: float = 10.0) -> socket.socket:
-    """A connection to the account's ALICE. ConnectionRefusedError or FileNotFoundError: it isn't running, start it."""
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+def ask(operation: str, account: str = "", given: dict[str, Any] | None = None) -> tuple[int, str]:
+    """(exit code, what it printed). given: for app-start, what the person's ALICE is told (alice/app/web_host.py)."""
+    if operation not in OPERATIONS:
+        raise ValueError(f"no such operation: {operation}")
+    if account or operation != "app-status":
+        workspace.check_account(account)
+    line = json.dumps({"op": operation, "account": account, "given": given or {}}).encode() + b"\n"
+    data = b""
     try:
-        s.settimeout(timeout)
-        s.connect(os.fspath(web_app_socket(account)))
-    except BaseException:
-        s.close()
-        raise
-    return s
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(WAIT)
+            sock.connect(str(CONTROL))
+            sock.sendall(line)
+            while part := sock.recv(65536):
+                data += part
+        first, _sep, rest = data.decode("utf-8", "replace").partition("\n")
+        word, code = first.split()
+        if word != "exit":
+            raise ValueError
+        return int(code), rest
+    except (OSError, ValueError) as e:
+        raise HelperError(f"{operation}: {type(e).__name__}") from None
+
+
+def place(account: str) -> tuple[Path, str]:
+    """(the socket of the account's running ALICE, the key of every request to it). OSError when it isn't running."""
+    folder = RUN_DIR / workspace.check_account(account)
+    return folder / "app.sock", (folder / "token").read_text(encoding="ascii").strip()
+
+
+def known() -> list[dict[str, Any]]:
+    """Every account the helper keeps an app of: {"account", "running", "limited", "current" (it runs the image of
+    today), ...}."""
+    code, out = ask("app-status")
+    if code:
+        raise HelperError(f"app-status: exit {code}")
+    return [r for r in map(json.loads, out.splitlines()) if r.get("account")]
