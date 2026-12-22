@@ -31,6 +31,57 @@ socketserver.BaseServer.serve_forever = _serve_forever_quick_stop  # type: ignor
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 
+# A test that replaces time.sleep or time.monotonic replaces it for the whole process, and threads that an earlier test
+# left behind (daemons; some wait for minutes) got the fake too: their sleeps stood in the test's list, their looks at the
+# clock moved it on, and it failed now and then on a busy machine (#1682). Those threads keep the real functions.
+import threading  # noqa: E402
+import time  # noqa: E402
+
+_REAL_TIME = {n: getattr(time, n) for n in ("sleep", "monotonic", "time", "perf_counter")}
+_left_behind: set[threading.Thread] = set()
+_real_setattr = pytest.MonkeyPatch.setattr
+
+
+def _for_this_test_only(name: str, fake: Callable[..., Any]) -> Callable[..., Any]:
+    real = _REAL_TIME[name]
+
+    def call(*a: Any, **kw: Any) -> Any:
+        return (real if threading.current_thread() in _left_behind else fake)(*a, **kw)
+
+    call.fake = fake  # type: ignore[attr-defined]
+    return call
+
+
+def _setattr(self, target, name, *a, **kw):
+    _real_setattr(self, target, name, *a, **kw)
+    for n, real in _REAL_TIME.items():
+        now = getattr(time, n)
+        if now is not real and not hasattr(now, "fake") and callable(now):
+            setattr(time, n, _for_this_test_only(n, now))
+
+
+pytest.MonkeyPatch.setattr = _setattr  # type: ignore[method-assign]
+
+
+@pytest.fixture(autouse=True)
+def threads_left_behind():
+    """Which threads are not this test's own."""
+    _left_behind.clear()
+    _left_behind.update(t for t in threading.enumerate() if t is not threading.current_thread())
+    yield
+
+
+@pytest.fixture(autouse=True)
+def nothing_left_said():
+    """What one test has ALICE say beside the pointer is over with it: the next "stop" would take words off the screen
+    that nobody said (#1682)."""
+    from alice.hud.companion import ALICE
+
+    yield
+    with ALICE._wake:
+        ALICE._next, ALICE._words, ALICE._open, ALICE._said = None, False, False, ""
+
+
 # A hung test must fail with its name instead of holding the CI job until it is cancelled (#966: py3.13 sat at 98%
 # for 16 minutes, and faulthandler's dump stopped at 100 threads, before the test's own thread). After HANG_LIMIT
 # seconds the watchdog prints the test's id and the stack of the thread running it, then ends the worker: xdist then
