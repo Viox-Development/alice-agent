@@ -35,9 +35,17 @@ def _connect_calendar() -> str:
     return _("Connections → Services → Google (command: alice connect google_calendar)")
 
 
+def key_refused(key: str) -> bool:
+    """Does Google refuse this Gemini key? Asking for the list of models costs nothing. Raises httpx.HTTPError offline."""
+    import httpx
+
+    return httpx.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 1}, timeout=15,
+                     headers={"x-goog-api-key": key}).status_code in (400, 401, 403)
+
+
 def check_live(cfg, network: bool = True) -> Check:
-    """What the live voice needs here: a key Google takes, the websockets package, a microphone. Asking for the list of
-    models costs nothing. A refused key was "Cloud voice: ready" everywhere, as only its presence was looked at."""
+    """What the live voice needs here: a key Google takes, the websockets package, a microphone. A refused key was
+    "Cloud voice: ready" everywhere, as only its presence was looked at."""
     import importlib.util
 
     from alice.voice import live_models, one_model
@@ -63,11 +71,10 @@ def check_live(cfg, network: bool = True) -> Check:
         import httpx
 
         try:
-            code = httpx.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 1}, timeout=15,
-                             headers={"x-goog-api-key": key}).status_code
+            refused = key_refused(key)
         except httpx.HTTPError as e:
             return Check(name, "warn", _("Google can't be reached: {error}", error=str(e)[:120]))
-        if code in (400, 401, 403):
+        if refused:
             return Check(name, "fail", _("Google refuses the Gemini key"), _("paste a new one in Settings, Keys"))
     if live_models.unpaid(cfg):
         return Check(name, "warn", _("the Gemini balance or spend cap is used up"), "aistudio.google.com/billing")
