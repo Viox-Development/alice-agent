@@ -382,15 +382,10 @@ class Check:
 
     def moving(self, page: Page) -> None:
         """The menu while it opens and while it closes, picture by picture: does the bar stay, is anything there for a moment?"""
-        import ctypes
-
         from PIL import Image, ImageGrab
 
-        # a Windows server has its animations off, and what opens is then simply there
-        on = ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 2)  # type: ignore[attr-defined]
-        time.sleep(1)
         less = page.run("matchMedia('(prefers-reduced-motion: reduce)').matches")
-        self.say(f"     animations on: {bool(on)}, less motion asked for: {less}")
+        self.say(f"     less motion asked for: {less}")
         page.run(f"(() => {{ {self.RESET}; draw(); }})()")
         time.sleep(0.6)
         left, _top, right, bottom = self.rect(self.window())
@@ -477,6 +472,8 @@ class Check:
 
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # type: ignore[attr-defined]
         os.environ["ALICE_LANG"] = "tr"  # the longer words
+        # a Windows server has its animations off, and what opens is then simply there
+        ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 3)  # type: ignore[attr-defined]
         self.say(f"     screen {ctypes.windll.user32.GetSystemMetrics(0)}x{ctypes.windll.user32.GetSystemMetrics(1)}")  # type: ignore[attr-defined]
         self.looks("low")
         self.looks("high", ("light",), high=True)

@@ -216,21 +216,6 @@ button { font: inherit; }
 .lv-plan { display: flex; justify-content: flex-end; gap: var(--at-s-2); }
 .lv-plan .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
 
-/* a window that could not grow scrolls: the thumb stands in the edge's own space, so nothing moves sideways, keeps off the round
-   corners, and what goes on below fades out instead of being cut */
-.lv-top ::-webkit-scrollbar { width: var(--at-s-2); }
-.lv-top ::-webkit-scrollbar-track { margin-block: 20px var(--at-s-1); }
-[data-down=true] .lv-top ::-webkit-scrollbar-track { margin-block: var(--at-s-1) 20px; }
-.lv-top ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: var(--at-s-1); background: var(--at-text-2) padding-box; }
-@supports (scrollbar-gutter: stable) {
-  .lv-top > .lv-card, .lv-top > .lv-menu { scrollbar-gutter: stable; }
-  .lv-menu { padding-inline-end: 0; }
-  .lv-card { padding-inline-end: var(--at-s-2); }
-  .lv-card[data-plain=true] { padding-inline-end: calc(52px - var(--at-s-2)); }
-  #cardHide { right: var(--at-s-1); }
-}
-.lv-top[data-more=true] > * { mask-image: linear-gradient(black calc(100% - 28px), transparent); }
-
 /* ================================================================== the menu, in the card's place and as wide as the bar */
 .lv-menu { flex: 0 1 auto; min-height: 0; box-sizing: border-box; padding: var(--at-s-2); overflow-y: auto;
   display: flex; flex-direction: column; }
@@ -258,6 +243,22 @@ button { font: inherit; }
 .lv-opt-sw > .at-ic { --k: var(--at-tint-gray); }
 .lv-opt-k { width: 16px; height: 16px; flex: none; color: color-mix(in srgb, var(--k) 80%, var(--at-text)); visibility: hidden; }
 .lv-opt[aria-checked=true] .lv-opt-k { visibility: visible; }
+
+/* a window that could not grow scrolls: the thumb stands in the edge's own space, so nothing moves sideways, keeps off the round
+   corners, and what goes on below fades out instead of being cut */
+#top > * { scrollbar-width: auto; scrollbar-color: auto; }
+.lv-top ::-webkit-scrollbar { width: var(--at-s-2); }
+.lv-top ::-webkit-scrollbar-track { margin-block: 20px var(--at-s-1); }
+[data-down=true] .lv-top ::-webkit-scrollbar-track { margin-block: var(--at-s-1) 20px; }
+.lv-top ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: var(--at-s-1); background: var(--at-text-2) padding-box; }
+@supports (scrollbar-gutter: stable) {
+  .lv-top > .lv-card, .lv-top > .lv-menu { scrollbar-gutter: stable; }
+  .lv-menu { padding-inline-end: 0; }
+  .lv-card { padding-inline-end: var(--at-s-2); }
+  .lv-card[data-plain=true] { padding-inline-end: calc(52px - var(--at-s-2)); }
+  #cardHide { right: var(--at-s-1); }
+}
+.lv-top[data-more=true] > * { mask-image: linear-gradient(black calc(100% - 28px), transparent); }
 
 @media (prefers-reduced-motion: reduce) {
   #live .lv-status { animation: none !important; background: none; color: color-mix(in srgb, var(--k) 70%, var(--at-text)); }
