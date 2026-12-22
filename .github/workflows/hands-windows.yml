@@ -12,6 +12,10 @@ on:
       - "alice/tools/until.py"
       - "alice/tools/stale.py"
       - "alice/tools/typed.py"
+      - "alice/tools/sketch.py"
+      - "alice/tools/penplan.py"
+      - "alice/tools/lettering.py"
+      - "alice/tools/svg.py"
       - "alice/tools/named.py"
       - "alice/tools/computer.py"
       - "alice/reflex/play.py"
@@ -27,6 +31,7 @@ on:
       - "scripts/skydive_check.py"
       - "scripts/job_check.py"
       - "scripts/steady_check.py"
+      - "scripts/sketch_check.py"
       - ".github/workflows/hands-windows.yml"
   workflow_dispatch:
 
@@ -55,6 +60,8 @@ jobs:
             script: job_check
           - what: What is held, waited for, changed meanwhile and typed
             script: steady_check
+          - what: Whole pictures in Paint and on a page
+            script: sketch_check
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

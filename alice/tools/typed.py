@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 FOCUS = 0.5  # s for the field that was clicked to get the keyboard
+KEEPS = 0.15  # s after a click on a button, until the field that had the keyboard before is believed to have kept it
 LANDS = 0.4  # s for the last characters to be in the field
 LOOK = 0.02  # s between two looks
 BACK = 400  # characters read back at most
@@ -128,7 +129,8 @@ def ready(clicked: tuple[int, int] | None, look: Callable[[], Focus | None], the
           pause: Callable[[float], None]) -> tuple[Focus | None, str]:
     """(what has the keyboard, why the text must not go there). `clicked`: where the click right before it went. A field that is
     ready is seen at the first look; only another thing is given time to hand the keyboard over."""
-    end = time.monotonic() + FOCUS
+    began = time.monotonic()
+    end = began + FOCUS
     meant: Focus | None = None
     asked = False
     while True:
@@ -143,6 +145,9 @@ def ready(clicked: tuple[int, int] | None, look: Callable[[], Focus | None], the
                 meant, asked = there(clicked), True
             if meant is not None and meant.field and meant.rect != f.rect:
                 wrong = "another field than the one you clicked has the keyboard"
+            elif meant is not None and meant.kind in TAKES_NONE and time.monotonic() - began < KEEPS:
+                pause(LOOK)  # the button may take the keyboard yet; one in a toolbar leaves it where it is
+                continue
         if not wrong or time.monotonic() >= end:
             return f, wrong
         pause(LOOK)

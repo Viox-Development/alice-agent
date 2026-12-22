@@ -363,7 +363,7 @@ def test_keys_do_not_go_to_a_window_that_came_to_the_front_by_itself(look, monke
 
 def test_the_rest_of_the_call_is_not_sent_and_the_model_hears_why(keyed, monkeypatch):
     lands = ["", stale.LOOKS]
-    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y: lands.pop(0))
+    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True: lands.pop(0))
     with pytest.raises(why.Failed, match=r"where step 2 would land(.|\n)*1 of 3 steps") as e:
         keyed.do(*({"do": "click", "points": [[200 * n, 500]]} for n in (1, 2, 3)))
     assert e.value.why == why.CHANGED and sum(c[0] == "click" for c in keyed.pg.calls) == 1
@@ -371,13 +371,13 @@ def test_the_rest_of_the_call_is_not_sent_and_the_model_hears_why(keyed, monkeyp
 
 def test_a_melody_is_not_held_up(keyed, monkeypatch):
     looked = []
-    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y: looked.append(x) or "")
+    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True: looked.append(x) or "")
     keyed.do({"do": "click", "points": [[500, 100], [500, 200], [500, 300]], "every": 0.01})
     assert len(looked) == 1
 
 
 def test_a_bare_point_is_held_against_the_picture_and_a_name_that_is_found_is_not(keyed, monkeypatch):
-    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y: stale.LOOKS)
+    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True: stale.LOOKS)
     with pytest.raises(why.Failed, match="NOT RUN"):
         pointed.run(keyed.ctx, "siyah renk", at=[500, 500])
     assert not any(c[0] == "click" for c in keyed.pg.calls)
@@ -483,3 +483,34 @@ def test_the_feed_and_the_answer_tell_which_picture_it_was():
     assert len(asked) == 2
 
 
+
+
+def test_the_ring_round_the_field_that_had_the_keyboard_is_no_other_thing(look):
+    def with_field(ring):
+        img = app((300, 300, "Save"))
+        ImageDraw.Draw(img).rectangle((540, 284, 760, 316), fill=255, outline=20 if ring else 130, width=3 if ring else 1)
+        return img
+
+    look.img = with_field(True)
+    look.seen.picture(jpeg(look.img, 0.6))
+    look.seen.ask()
+    look.img = with_field(False)
+    assert look.check().landing(640, 300) == "" and look.check().landing(550, 300) == ""
+
+
+def test_a_click_on_a_toolbar_button_leaves_the_keyboard_in_the_field_and_another_button_takes_it():
+    doc, bold = field(rect=(0, 100, 900, 600)), typed.Focus(kind=50000, rect=(10, 10, 40, 40))
+    f, wrong = typed.ready((20, 20), lambda: doc, lambda at: bold, time.sleep)
+    assert f is doc and not wrong
+    looks = [doc, doc, bold]
+    assert "button" in typed.ready((20, 20), lambda: looks.pop(0) if len(looks) > 1 else looks[0], lambda at: bold, time.sleep)[1]
+
+
+def test_one_picture_serves_all_places_of_a_moment(look, monkeypatch):
+    from alice.reflex import close_up
+
+    n, real = [0], close_up.capture
+    monkeypatch.setattr(close_up, "capture", lambda r: n.__setitem__(0, n[0] + 1) or real(r))
+    check = look.check()
+    check.expect([(300, 300), (600, 300), (800, 500)])
+    assert [check.landing(*p) for p in check.windows] == ["", "", ""] and n[0] == 1

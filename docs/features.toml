@@ -64,8 +64,8 @@ docs = ["docs/guide/architecture.md"]
 id = "computer"
 name = "Computer control"
 area = "Core"
-summary = "Screenshots, mouse and keyboard, clipboard, app windows and UI Automation; draws, drags, plays and taps a beat at the points it sees, many steps in one call."
-code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
+summary = "Screenshots, mouse and keyboard, clipboard, app windows and UI Automation; drags, plays and taps a beat at the points it sees, many steps in one call; draws whole pictures and writes by hand in any app with a canvas."
+code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/sketch.py", "alice/tools/penplan.py", "alice/tools/lettering.py", "alice/tools/svg.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
 extra = "computer"
 docs = ["README.md#using-it"]
 
@@ -124,7 +124,7 @@ area = "Using ALICE"
 summary = "A test set built from real conversations that shows what is fixed and what broke."
 code = ["alice/evals.py", "evals/"]
 commands = ["eval"]
-docs = ["docs/guide/features.md", "evals/README.md"]
+docs = ["docs/guide/features.md", "evals/README.md", "evals/screen/README.md"]
 
 [[feature]]
 id = "github"

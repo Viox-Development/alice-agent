@@ -2495,7 +2495,7 @@ class Agent:
         return None
 
     # They ask for themselves, step by step (the first five), or send the computer no input (the rest).
-    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "ui_act", "browser", "ui_elements",
+    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "sketch", "ui_act", "browser", "ui_elements",
                              "run_plan", "clipboard", "app"})
 
     def _step_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
@@ -2544,7 +2544,7 @@ class Agent:
 
         if not outcome.IS_WIN:
             return None
-        if tool.name in ("hands", "reflex"):  # it has waited for the screen itself, and is called again and again in a game
+        if tool.name in ("hands", "reflex", "sketch"):  # it has waited for the screen itself, and is called again and again in a game
             return outcome.Watch(settled=True)
         return outcome.Watch(opening=tool.name in ("windows", "app") and args.get("action") in ("open", "launch"))
 

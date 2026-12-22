@@ -75,6 +75,8 @@ class Step:
     grip: float = GRIP  # s it holds on at the end of a drag
     hold: list[str] = field(default_factory=list)  # keys and buttons that stay down meanwhile (alice/tools/held.py)
     until: str = ""  # wait: what for (alice/tools/until.py)
+    press: float = GRIP  # s the button is down before it moves
+    corners: bool = False  # go from point to point and stay on each, nothing between them
     carry: Carry | None = None  # it moves a thing from one place to another: was it picked up? (alice/tools/carried.py)
     number: int = 0  # which step of the call
 
@@ -529,6 +531,15 @@ def _glide(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move
         _rest(ctx, start + seconds * min(1.0, n / count))
 
 
+def _visit(ctx: ToolContext, points: list[tuple[int, int]], seconds: float, move: Any) -> None:
+    """An app asks where the pointer is some 60 times a second and joins what it gets with straight lines: what counts for a
+    drawing is that it finds the pointer on every corner, not that it moves evenly."""
+    start = time.monotonic()
+    for n, (x, y) in enumerate(points[1:], 1):
+        move(x, y)
+        _rest(ctx, start + seconds * n / (len(points) - 1))
+
+
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
     from alice.safety.killswitch import lift, mouse_button_held
 
@@ -537,9 +548,12 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
     with mouse_button_held(step.button):  # an abort lifts the button by itself
         pg.mouseDown(button=step.button, _pause=False)
         try:
-            _rest(ctx, time.monotonic() + GRIP)
-            _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
-                   lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
+            _rest(ctx, time.monotonic() + step.press)
+            if step.corners:
+                _visit(ctx, step.points, seconds, lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
+            else:
+                _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
+                       lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
             if step.carry is not None:
                 carried = step.carry.hold(step.number, step.grip, lambda till: _rest(ctx, till))
             else:
@@ -796,6 +810,7 @@ class Call:
     planned: bool
     judge: bool = True
     clicked: tuple[int, int] | None = None  # where the last click went, for the text after it
+    drawing: bool = False  # the last step drew a line
     before: Any = None  # the screen before the step in front of a `wait`
     typed: str = ""  # what is known of the last text (alice/tools/typed.py)
     seen: list[tuple[float, Any]] = field(default_factory=list)
@@ -808,8 +823,9 @@ class Call:
             if self.check.keyboard():
                 raise why.Failed(stale.FRONT, why.WRONG_WINDOW)
         elif step.do in (*CLICKS, "drag") and (first or not step.every):  # a melody has no time to look, and lights up by itself
-            for p in dict.fromkeys((step.points[0], step.points[-1])):
-                if wrong := self.check.landing(*p):
+            line = step.do == "drag" and len(step.points) > 2  # of a drawing only the first is looked at: the others go on in it
+            for p in dict.fromkeys((step.points[0], step.points[0] if line else step.points[-1])):
+                if wrong := self.check.landing(*p, pixels=not (line and self.drawing)):
                     raise why.Failed(stale.told(wrong, n, len(self.plan)), why.WRONG_WINDOW if wrong == stale.WINDOW else why.CHANGED)
 
     def did(self, step: Step) -> None:
@@ -817,6 +833,7 @@ class Call:
             self.check.did(step.points if step.do in (*CLICKS, "drag") or step.hold else [])
         if step.do in (*CLICKS, "drag"):
             self.clicked = step.points[-1]
+            self.drawing = step.do == "drag" and len(step.points) > 2
         elif step.do == "key":  # tab, enter, ctrl+f: the keyboard may be somewhere else now
             self.clicked = None
 
@@ -825,9 +842,9 @@ class Hands(Tool):
     name = "hands"
     description = (
         "The mouse and the keyboard at the points you see, several steps in one call, sent right after each other.\n"
-        "- Use it for what has no name to click: draw, drag (cards, files, clips on a timeline, tiles), games, canvas, "
+        "- Use it for what has no name to click: drag (cards, files, clips on a timeline, tiles), games, canvas, "
         "maps and street view, sliders, a beat or a melody, many clicks or keys in a row.\n"
-        "- For one named button or link use reflex: it finds it by its name.\n"
+        "- For one named button or link use reflex: it finds it by its name. For a drawing use sketch.\n"
         "- Put every step you are already sure of into one call, in order. Stop where you must see the result first: the "
         "screen as it is then comes back with the answer.\n"
         "Points are [y, x], each 0-1000 of the newest screen picture, y first."
@@ -965,8 +982,9 @@ class Hands(Tool):
         if looked or planned:
             return call
         check = stale.Check(ctx, screen, before)
-        spots = [p for s in plan if s.do in (*CLICKS, "drag") for p in (s.points if s.do in CLICKS else (s.points[0], s.points[-1]))]
-        if check.base is None and before is None and len(spots) > 1:
+        lands = [s for s in plan if s.do in (*CLICKS, "drag")]
+        spots = [p for s in lands for p in (s.points if s.do in CLICKS else (s.points[0], s.points[-1]))]
+        if check.base is None and before is None and len(lands) > 1:
             check.start = picture(monitor)
         check.expect(spots)
         call.check = check
@@ -1103,11 +1121,12 @@ class Hands(Tool):
                 _off_limits(ctx, stroke)
                 clear = drive.clear_of_bar(stroke.points[0], stroke.points[-1]) if stroke.points and step.do != "move" else nullcontext()
                 turns.enter_context(clear)  # before the wait: looking for the bar takes a moment, and a melody has none to give
-                # Also before the first: Stop may have come while the user was asked
-                _rest(ctx, start + i * step.every if step.every else time.monotonic() + (GAP if i else 0.0))
-                aim.settle(pause)
+                gap = time.monotonic() + (GAP if i else 0.0)
                 if not (step.hold and not i):
-                    call.landing(stroke, n, not i)
+                    call.landing(stroke, n, not i)  # it takes about half of the gap
+                # Also before the first: Stop may have come while the user was asked
+                _rest(ctx, start + i * step.every if step.every else gap)
+                aim.settle(pause)
                 if step.do == "type":
                     note = self._type(ctx, stroke, call)
                     call.did(stroke)

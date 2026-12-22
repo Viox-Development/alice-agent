@@ -37,7 +37,7 @@ LOOK_NEAR = 0.35  # s at most for looking round a point
 NOT_DONE = "NOT DONE"  # alice/voice/deeds.py knows a step that failed by it
 
 POINT_AT_IT = (f"RESULT: {NOT_DONE}. You see the screen: call reflex again with at=[y, x], the middle of the thing in the newest "
-               "picture, one click for each call; to press keys give keys, to type give text; for drawing, dragging or a game use hands. Don't tell the user that it is done.")
+               "picture, one click for each call; to press keys give keys, to type give text; for dragging or a game use hands, for a drawing sketch. Don't tell the user that it is done.")
 WHICH = (f"RESULT: {NOT_DONE}: nothing was clicked, as several things have that name. You see which one they mean: call reflex again "
          "with at=[y, x] on it. Only if you can't tell either, ask them.")
 

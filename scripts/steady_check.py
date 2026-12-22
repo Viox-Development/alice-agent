@@ -42,7 +42,7 @@ const scenes = {
   F4: () => {                                                        // a page that moves
     add('button', 40, 80, 'Yenile', {onclick: () => {tell({ev: 'press', what: 'Yenile'}); setTimeout(() => {
       for (const e of s.children) if (e.textContent != 'Yenile') e.style.top = parseInt(e.style.top) + 60 + 'px'}, 60)}});
-    ['Kaydet', 'Sil', 'Gönderme', 'Paylaşma', 'Kapatma'].forEach((t, i) => add('button', 300, 80 + 60 * i, t))},
+    ['Kaydet', 'Tablo', 'Özet', 'Grafik', 'Yardım'].forEach((t, i) => add('button', 300, 80 + 60 * i, t))},
   F6: () => {                                                        // a video, a caret, a counter
     const v = add('canvas', 40, 80, '', {width: 320, height: 180}), g = v.getContext('2d'), me = run;
     v.onclick = () => tell({ev: 'press', what: 'video'});
@@ -214,7 +214,7 @@ def main(out: Path) -> int:
     # ------------------------------------------------------------------ 3. an old picture
     ctx = scene("F4")
     text, took = do(ctx, *({"do": "click", "points": [at(370, 98 + 60 * i)]} for i in range(5)))
-    check("old picture: a page at rest gets all five clicks", pressed() == ["Kaydet", "Sil", "Gönderme", "Paylaşma", "Kapatma"], f"{pressed(0)} in {took:.2f} s | {text[:120]}")
+    check("old picture: a page at rest gets all five clicks", pressed() == ["Kaydet", "Tablo", "Özet", "Grafik", "Yardım"], f"{pressed(0)} in {took:.2f} s | {text[:120]}")
     ctx = scene("F4")
     text, took = do(ctx, {"do": "click", "points": [at(110, 98)]}, {"do": "wait", "seconds": 0.4}, {"do": "click", "points": [at(370, 158)]}, {"do": "click", "points": [at(370, 218)]})
     check("old picture: the page moved after the first click", pressed() == ["Yenile"] and logged()["why"] == "screen_changed", f"{pressed(0)}, log: {logged().get('why')} | {text}")
@@ -300,13 +300,13 @@ def main(out: Path) -> int:
         return statistics.median(rows)
 
     print(f"      one click: {statistics.median(before):.0f} ms without the look, {statistics.median(after):.0f} ms with it; the look alone "
-          f"{cost(lambda: c.landing(*spot)):.1f} ms, the window there {cost(lambda: stale.window_under(*spot)):.2f} ms, the whole screen {cost(lambda: hands.picture(monitor), 8):.0f} ms", flush=True)
+          f"{cost(lambda: (setattr(c, '_shot', None), c.landing(*spot))):.1f} ms, the window there {cost(lambda: stale.window_under(*spot)):.2f} ms, the whole screen {cost(lambda: hands.picture(monitor), 8):.0f} ms", flush=True)
     ctx = scene("F7")
     _pyautogui().click(round((page.left + 170) * k), round((page.top + 96) * k))
     time.sleep(0.4)
     f = typed.focus()
     print(f"      what has the keyboard {cost(typed.focus):.1f} ms, reading the field {cost(lambda: typed.before_caret(f, 60)):.1f} ms", flush=True)
-    check("cost: the look is short", cost(lambda: c.landing(*spot)) < 60, "")
+    check("cost: the look is short", cost(lambda: (setattr(c, "_shot", None), c.landing(*spot))) < 60, "")
     shot("last")
     page.close()
     print("\nfailed: " + ", ".join(bad) if bad else "\nall of it holds on this desktop")

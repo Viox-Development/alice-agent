@@ -30,6 +30,8 @@ PATCH = 36  # px each way round the point
 LEAST = 11  # px each way in a picture that was made smaller
 PIXEL = 30  # 0-255: a pixel is another one; below it lies what JPEG does to a picture
 CARET = 3  # columns that changed: no more than a blinking caret
+FRAME, ACROSS, REST = 6, 0.4, 0.015  # rows or columns that changed over so much of their length are a frame: at most so many, and so little beside them
+FRESH = 0.12  # s: one picture of all places serves for so long
 # Measured with drawn buttons, links, icons and lists, text of 11 to 18 px, in pictures of 0.42 to 1 of the screen's size, as JPEG:
 ALIKE = 0.9  # the same thing has 0.94 to 1, another word on a button of the same size 0.45 to 0.88
 LIT = 0.7  # of the fine lines, for a thing that lit up under the pointer; another word has less in 97 of 100
@@ -123,10 +125,11 @@ def around(img: Any, screen: Region, x: int, y: int) -> Box:
     return cx - r, cy - r, cx + r, cy + r
 
 
-def now_there(screen: Region, img: Any, box: Box) -> Any:
+def now_there(screen: Region, img: Any, box: Box, capture: Any = None) -> Any:
     """The same part of the screen as it is now, made as small as in that picture. Exactly the same part: half a pixel beside it
     the letters of a word come out as other greys, and look like another word."""
-    from alice.reflex.close_up import capture
+    if capture is None:
+        from alice.reflex.close_up import capture
 
     kx, ky = screen.width / img.width, screen.height / img.height
     x0, y0, x1, y1 = box[0] * kx, box[1] * ky, box[2] * kx, box[3] * ky
@@ -159,6 +162,17 @@ def _columns(diff: Any) -> int:
     return sum(sum(v > PIXEL for v in raw[x::w]) > 2 for x in range(w))
 
 
+def _framed(diff: Any) -> bool:
+    """Has only a frame changed: the ring round the field that has, or had, the keyboard?"""
+    w, h = diff.size
+    raw = [v > PIXEL for v in diff.tobytes()]
+    rows = {y for y in range(h) if sum(raw[y * w:(y + 1) * w]) > ACROSS * w}
+    cols = {x for x in range(w) if sum(raw[x::w]) > ACROSS * h}
+    if not rows and not cols or len(rows) > FRAME or len(cols) > FRAME:
+        return False
+    return sum(raw[y * w + x] for y in range(h) if y not in rows for x in range(w) if x not in cols) <= REST * w * h
+
+
 def same(a: Any, b: Any, pointed_at: bool = False) -> bool:
     """Is it the same thing in both? `pointed_at`: the pointer is there now, so it may have lit up."""
     from PIL import ImageChops, ImageStat
@@ -166,7 +180,10 @@ def same(a: Any, b: Any, pointed_at: bool = False) -> bool:
     empty = [ImageStat.Stat(i).stddev[0] < PLAIN for i in (a, b)]
     if any(empty):
         return all(empty) or _columns(ImageChops.difference(a, b)) <= CARET
-    if likeness(a, b) >= ALIKE or _columns(ImageChops.difference(a, b)) <= CARET:
+    if likeness(a, b) >= ALIKE:
+        return True
+    diff = ImageChops.difference(a, b)
+    if _columns(diff) <= CARET or _framed(diff):
         return True
     return pointed_at and likeness(_fine(a), _fine(b)) >= LIT
 
@@ -190,6 +207,7 @@ class Check:
         self.own: list[Rect] = []
         self.windows: dict[tuple[int, int], int] = {}
         self.began = time.monotonic()
+        self._shot: tuple[float, Region, Any] | None = None
         self.keyed = False  # she has pressed or clicked something in this call: another window in front may be her doing
 
     def expect(self, points: Iterable[tuple[int, int]]) -> None:
@@ -222,17 +240,41 @@ class Check:
             return self.seen.opened(self.base), self.base[0]
         return self.start, self.began
 
-    def landing(self, x: int, y: int) -> str:
-        """"" = go. Else what is wrong with this place."""
+    def _capture(self, part: Region) -> Any:
+        """This part of the screen, out of one picture of all the places this call goes to: what takes the time is to wait for
+        the next frame of the screen, not its size."""
+        from alice.reflex.close_up import capture
+
+        def within(a: Region, b: Region) -> bool:
+            return b.left <= a.left and b.top <= a.top and a.left + a.width <= b.left + b.width and a.top + a.height <= b.top + b.height
+
+        if self._shot is None or time.monotonic() - self._shot[0] > FRESH or not within(part, self._shot[1]):
+            xs, ys = [p[0] for p in self.windows], [p[1] for p in self.windows]
+            s, r = self.screen, 2 * PATCH
+            whole = part
+            if len(self.windows) > 1:
+                left, top = max(s.left, min(xs) - r), max(s.top, min(ys) - r)
+                whole = Region(left, top, min(s.left + s.width, max(xs) + r) - left, min(s.top + s.height, max(ys) + r) - top)
+            whole = whole if within(part, whole) else part
+            self._shot = time.monotonic(), whole, capture(whole)
+        _at, whole, img = self._shot
+        k = img.width / whole.width
+        left, top = round((part.left - whole.left) * k), round((part.top - whole.top) * k)
+        return img.crop((left, top, left + round(part.width * k), top + round(part.height * k)))
+
+    def landing(self, x: int, y: int, pixels: bool = True) -> str:
+        """"" = go. Else what is wrong with this place. `pixels`: also when it is the same window."""
         was = self.windows.get((x, y), 0)
         if was and (now := window_under(x, y)) and now != was:
             return self._once(x, y, WINDOW)
+        if not pixels:
+            return ""
         try:
             img, at = self._picture()
             if img is None or _within(self._own(at), x, y):
                 return ""
             box = around(img, self.screen, x, y)
-            now_ = now_there(self.screen, img, box)
+            now_ = now_there(self.screen, img, box, self._capture)
             if same(img.crop(box), now_, self._pointer_near(x, y)) or self._moves(x, y, img, now_, at):
                 return ""
         except Exception:  # noqa: BLE001 - no picture of this place: the step is worth more than the check
