@@ -7,6 +7,8 @@ document.getElementById("projLink").href = "/?t=" + encodeURIComponent(TOKEN) + 
 const $ = (s) => document.querySelector(s);
 const q = $("#q"), out = $("#out"), statusEl = $("#status"), mic = $("#mic");
 let image = null;   // base64 PNG
+let files = [];     // other attached files (attach.js)
+let waiting = false;
 let cur = null;     // akan cevap: {el, text}
 let busy = false;
 let session = "";   // the chat in front: the event stream carries events of every chat (background ones, the phone)
@@ -47,11 +49,35 @@ function setImage(b64) {
   if (b64) $("#attach img").src = "data:image/png;base64," + b64;
 }
 
+function drawFiles() {
+  const box = $("#files");
+  box.replaceChildren(...files.map((f) => attachChip(f, () => dropFile(f))));
+  box.hidden = !files.length;
+}
+function dropFile(f) { files = files.filter((x) => x !== f); drawFiles(); }
+function addFiles(list) {
+  return attachFiles(list, {
+    image: (f, other) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const im = new Image();
+        im.onload = () => setImage(String(fr.result).split(",")[1]);
+        im.onerror = other;
+        im.src = fr.result;
+      };
+      fr.onerror = other;
+      fr.readAsDataURL(f);
+    },
+    add: (f) => { files.push(f); drawFiles(); }, drop: dropFile, fail: addErr,
+  }, { files: files.length, images: ATTACH_IMAGES_MAX - 1 });  // one picture has a place here; more go as files
+}
+
 const PAGE_COMMANDS = ["help", "new", "compact", "mode", "plan", "model", "think", "rewind", "usage", "cwd",
   "tools", "mcp", "memory"];
 async function send(text) {
   text = (text ?? q.value).trim();
-  if (!text && !image) return;
+  if (!text && !image && !files.length) return;
+  if (waiting) return;
   if (busy) { setStatus(_("the previous job is still running (Esc stops it)")); return; }
   // The ALICE window's own commands (/clear, /mode...) work there; sent from here they came back "unknown command".
   const cmd = (text.match(/^\/([\w-]+)/) || [])[1];
@@ -66,14 +92,24 @@ async function send(text) {
     addErr(_("/{name} works in the ALICE window", { name: cmd.toLowerCase() }));
     return;
   }
+  if (files.length && attachBusy(files)) {
+    waiting = true;
+    setStatus(_("Sending once the files are uploaded"));
+    const all = await attachSettled(files);
+    waiting = false;
+    setStatus("");
+    if (!all || attachBusy(files)) return;
+  }
   // The message goes to the chat in front; it may have changed on the desktop (not every change arrives as an event).
   const st = await api("/api/state");
   if (st && st.session) session = st.session;
-  const r = await api("/api/send", { text: text || _("What is in this screenshot? If there is an error, explain it and say how to fix it."),
-                                     images: image ? [image] : [] });
+  const sent = files;
+  const r = await api("/api/send", { text: text || (sent.length ? "" : _("What is in this screenshot? If there is an error, explain it and say how to fix it.")),
+                                     images: image ? [image] : [], files: sent.length ? attachPayload(sent) : [] });
   if (!r.ok) { addErr(r.error || _("could not send")); return; }
   q.value = "";
   setImage(null);
+  if (sent.length) { files = files.filter((f) => !sent.includes(f)); drawFiles(); }
   autosize();
 }
 
@@ -212,13 +248,13 @@ document.addEventListener("keyup", (e) => {
 });
 $("#dropImg").onclick = () => setImage(null);
 q.addEventListener("paste", (e) => {
-  const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
-  if (!item) return;
+  const list = attachDropped(e.clipboardData, addErr);
+  if (!list.length) return;
   e.preventDefault();
-  const fr = new FileReader();
-  fr.onload = () => setImage(String(fr.result).split(",")[1]);
-  fr.readAsDataURL(item.getAsFile());
+  addFiles(list);
 });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => { e.preventDefault(); addFiles(attachDropped(e.dataTransfer, addErr)); });
 
 /* ----------------------------------------------------------------- startup */
 (async function boot() {

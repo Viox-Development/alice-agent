@@ -237,6 +237,8 @@ public class MainActivity extends Activity {
                 fileCb = cb;
                 try {
                     Intent pick = p.createIntent();
+                    // createIntent leaves this out, so an input with "multiple" let the user pick only one file
+                    if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                     if (p.isCaptureEnabled() && p.getAcceptTypes().length > 0 && p.getAcceptTypes()[0].startsWith("audio")) {
                         pick = new Intent(android.provider.MediaStore.Audio.Media.RECORD_SOUND_ACTION);
                     }

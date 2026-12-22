@@ -240,6 +240,22 @@ textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: 
 .at-tile > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .at-tile > .at-i { width: 20px; height: 20px; }
 
+/* a file attached to a message, above the message box: its kind on a tinted tile, its name, its size or how far it is
+   uploaded, and a way to take it back (attach.js) */
+.at-file { position: relative; display: flex; align-items: center; gap: var(--at-s-2); box-sizing: border-box; width: 232px; max-width: 100%; height: 56px;
+  padding: 0 var(--at-s-1) 0 var(--at-s-2); border-radius: var(--at-r-md); background: var(--at-ghost); color: var(--at-text); overflow: hidden; }
+.at-file-k { flex: none; display: grid; place-items: center; min-width: 40px; height: 40px; padding: 0 var(--at-s-1); box-sizing: border-box; border-radius: var(--at-r-sm);
+  background: color-mix(in srgb, var(--k) 16%, var(--at-surface)); color: color-mix(in srgb, var(--k) 74%, var(--at-text)); font-size: 11px; font-weight: 600; }
+.at-file-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: start; }
+.at-file-t > b { font-size: var(--at-fs-small); font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-file-t > small { font-size: var(--at-fs-tiny); line-height: 1.3; color: var(--at-text-2); font-variant-numeric: tabular-nums; }
+.at-file-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--at-r-full);
+  background: transparent; color: var(--at-text-2); cursor: pointer; }
+.at-file-x:hover { background: var(--at-ghost-sel); color: var(--at-text); }
+.at-file-x > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.at-file-p { position: absolute; inset-inline-start: 0; bottom: 0; height: 3px; background: var(--k); opacity: 0; transition: width var(--at-base) linear, opacity var(--at-base) ease; }
+.at-file.is-up > .at-file-p { opacity: 1; }
+
 /* numbers side by side in one ghost strip */
 .at-stats { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; padding: 12px 0; border-radius: var(--at-r-lg); background: var(--at-ghost); }
 .at-stat { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: 0 6px; }
@@ -322,5 +338,5 @@ textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: 
   .is-leaving, .is-leaving > * { animation: none !important; }
   .at-reveal { opacity: 1; transform: none; transition: none; }
   .at-press:active, .at-btn:active, .at-tile:active { transform: none; }
-  .at-switch, .at-switch::after, .at-seg-th, .at-hero { transition: none !important; }
+  .at-switch, .at-switch::after, .at-seg-th, .at-hero, .at-file-p { transition: none !important; }
 }

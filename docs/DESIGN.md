@@ -77,6 +77,9 @@ Every class is prefixed `.at-`. Modifiers are `is-*` classes on the same element
 * `.at-field`: an input or textarea: a soft well that rings in the tint (or blue) when it has focus.
 * `.at-chip`: a small tinted label: a state, a kind, a count.
 * `.at-tiles`, `.at-tile`: quick actions as icons over short labels.
+* `.at-file`, `.at-file-k`, `.at-file-t`, `.at-file-x`, `.at-file-p`: a file attached to a message, above the message box:
+  its kind (PDF, ZIP) on a tinted tile, its name over its size, a button that takes it back, and a line along the bottom
+  that fills while it is uploaded (`is-up`).
 * `.at-stats`, `.at-stat`: a few numbers side by side in one strip.
 * `.at-i`: an icon (a 24-unit stroke SVG): 18px, round caps, the text colour.
 

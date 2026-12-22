@@ -25,6 +25,18 @@ body { background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); di
 #attach { position: relative; flex: none; }
 #attach img { height: 40px; max-width: 90px; border-radius: 6px; border: 1px solid var(--line); object-fit: cover; display: block; }
 #attach button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); font-size: 12px; line-height: 18px; padding: 0; cursor: pointer; }
+/* attached files: the chip of the app (attach.js, atelier.css .at-file), in this window's own colours */
+#files { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 0; }
+#files[hidden] { display: none; }
+.at-file { position: relative; display: flex; align-items: center; gap: 8px; max-width: 220px; height: 34px; padding: 0 4px 0 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; overflow: hidden; }
+.at-file-k { font-size: 10px; font-weight: 600; color: var(--muted); }
+.at-file-t { display: flex; gap: 6px; min-width: 0; align-items: baseline; }
+.at-file-t b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-file-t small { flex: none; color: var(--muted); }
+.at-file-x { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.at-file-x svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.at-file-p { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); opacity: 0; }
+.at-file.is-up .at-file-p { opacity: 1; }
 #out { flex: 1; overflow-y: auto; padding: 12px 16px; }
 #out .msg p:first-child { margin-top: 0; }
 #out .user { color: var(--muted); font-size: 13px; margin: 10px 0 4px; }

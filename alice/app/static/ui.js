@@ -1248,24 +1248,18 @@ function drawAttachments() {
     a.append(img, x);
     box.appendChild(a);
   });
-  S.textFiles.forEach((f, i) => {
-    const a = el("div", "att att-file");
-    a.title = f.name;
-    const x = el("button"); x.title = _("Remove"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
-    x.addEventListener("click", () => { S.textFiles.splice(i, 1); drawAttachments(); });
-    a.append(el("span", "att-name", f.name), x);
-    box.appendChild(a);
-  });
+  for (const f of S.textFiles) box.appendChild(attachChip(f, () => dropFile(f)));
   box.classList.toggle("has", S.attachments.length + S.textFiles.length > 0);
   updateSend();
 }
-// Picked, dropped or pasted files: images and text files both; anything else gets a message, not silence.
+function dropFile(f) { S.textFiles = S.textFiles.filter((x) => x !== f); drawAttachments(); }
+// Picked, dropped or pasted files, of any kind (attach.js).
 function addFiles(files) {
-  return attachFiles(files, addImageFile, (f) => { S.textFiles.push(f); drawAttachments(); }, (msg) => toast(msg),
-    S.textFiles.length);
+  return attachFiles(files, { image: addImageFile, add: (f) => { S.textFiles.push(f); drawAttachments(); }, drop: dropFile,
+    fail: (msg) => toast(msg) }, { files: S.textFiles.length, images: S.attachments.length });
 }
-function addImageFile(file) {
-  if (!attachIsImage(file)) return;
+// other: what to do when the browser can't show it after all.
+function addImageFile(file, other) {
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
@@ -1278,15 +1272,28 @@ function addImageFile(file) {
       S.attachments.push(c.toDataURL("image/png").split(",")[1]);
       drawAttachments();
     };
+    img.onerror = () => other && other();
     img.src = reader.result;
   };
+  reader.onerror = () => other && other();
   reader.readAsDataURL(file);
 }
 
+// Send pressed while a file is still going up: the message goes by itself once all are there, unless one failed or
+// another chat was opened meanwhile. Another press while it waits adds nothing.
+async function filesReady() {
+  if (!S.textFiles.length || !attachBusy(S.textFiles)) return true;
+  if (S.waitingFiles) return false;
+  S.waitingFiles = true;
+  const at = () => (S.status || {}).session, sid = at();
+  toast(_("Sending once the files are uploaded"));
+  try { return (await attachSettled(S.textFiles)) && !attachBusy(S.textFiles) && at() === sid; } finally { S.waitingFiles = false; }
+}
 async function submit(textArg) {
+  if (textArg === undefined && S.textFiles.length && !(await filesReady())) return;
   const text = (textArg ?? input.value).trim();
   const images = textArg === undefined ? S.attachments.slice() : [];
-  const files = textArg === undefined ? S.textFiles.slice() : [];
+  const files = textArg === undefined && S.textFiles.length ? attachPayload(S.textFiles) : [];
   if (!text && !images.length && !files.length) return;
   hidePopup();
   if (typeof isCloud === "function" && isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
@@ -1392,7 +1399,7 @@ input.addEventListener("keydown", (e) => {
 });
 input.addEventListener("paste", (e) => {
   // Copied text arrives as text; only copied files (an image, a file from the file manager) are attached.
-  const files = Array.from(e.clipboardData?.files || []);
+  const files = attachDropped(e.clipboardData, (msg) => toast(msg));
   if (files.length) { e.preventDefault(); addFiles(files); }
 });
 $("#attachBtn").addEventListener("click", () => $("#fileInput").click());
@@ -1403,7 +1410,7 @@ window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth -
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => {
   e.preventDefault(); dragDepth = 0; $("#dropzone").hidden = true;
-  addFiles(Array.from(e.dataTransfer?.files || []));
+  addFiles(attachDropped(e.dataTransfer, (msg) => toast(msg)));
 });
 
 $("#sendBtn").addEventListener("click", () => (S.busy && !input.value.trim() ? stop() : submit()));

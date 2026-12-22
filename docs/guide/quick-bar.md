@@ -12,6 +12,9 @@ Whatever program you are in:
   selected area is added to your question.
 - **Ctrl+Alt+C:** explains the error you copied to the clipboard.
 
+Paste a file into the box or drop it there to ask about it: any kind, as in the app
+([desktop-app.md](desktop-app.md#input-box)).
+
 It starts with the core (`[quick] enabled = true`); to run it on its own, use `alice quick`. The shortcuts are in the
 `[quick]` section (`hotkey`, `region_hotkey`, `clipboard_hotkey`), or Settings → ALICE → Shortcuts → Quick bar in
 the app (the core takes a new key when it starts again; the switch there turns the quick bar off). If it isn't used

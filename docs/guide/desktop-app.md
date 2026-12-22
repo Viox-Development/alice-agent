@@ -70,7 +70,15 @@ or the voiceprint can't be put back, so Settings asks first.
 - Enter sends, Shift+Enter starts a new line.
 - `/` opens the command list, `@` opens file and folder suggestions. With `@src/main.py` the file's content goes to
   the model together with the message.
-- Paste an image (Ctrl+V), drag and drop it, or add it with `+`.
+- Attach files with `+`, by dragging them in or by pasting them (Ctrl+V): nearly any kind, up to 20 with one message
+  and 512 MB each. ALICE sees pictures; reads what is inside PDF, Word, Excel, PowerPoint (also the old `.doc`, `.xls`
+  and `.ppt`), OpenDocument, RTF, EPUB, e-mail, notebooks and text in any encoding; and gets the list of files in an
+  archive. She gets the path of any other file (sound, video, a database, a program) and works on it with her tools.
+  A scanned PDF goes as pictures of its first pages. A folder has to be zipped first.
+- An attached file is copied to `~/.alice/attachments` and kept for 30 days (at most 5 GB in all, the oldest go first).
+  Attaching never runs, opens or unpacks it. Its content counts as coming from outside: in that turn ALICE asks before
+  she runs a command, sends something or writes outside the working folder, as after reading a web page
+  ([permissions.md](permissions.md)).
 - A message written while ALICE is working goes into the running job: ALICE reads it at its next step, without
   stopping, and answers at once with a short reply (`[agent] quick_replies`). A slash command or a file waits until
   the job is done. `/btw <question>` asks a side question that neither interrupts the job nor goes into the chat.

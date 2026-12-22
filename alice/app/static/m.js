@@ -1047,6 +1047,13 @@ async function send() {
   if (S.sending.has(claimed)) return;
   S.sending.add(claimed);
   try {
+    if (S.files.length && attachBusy(S.files)) {
+      if (S.waitingFiles) return;  // it goes by itself once the files are there, unless one failed or another chat was opened
+      const at = S.sid;
+      S.waitingFiles = true;
+      toast(_("Sending once the files are uploaded"));
+      try { if (!(await attachSettled(S.files)) || attachBusy(S.files) || S.sid !== at) return; } finally { S.waitingFiles = false; }
+    }
     // The chat this message was written in. The request, the outbox and its retries all go there, whatever chat is
     // opened while it goes out (#1285): S.sid is read once, here, before anything is awaited.
     let sid = S.sid;
@@ -1059,7 +1066,7 @@ async function send() {
       return;
     }
     if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
-    const images = S.images.slice(), files = S.files.slice();
+    const images = S.images.slice(), held = S.files.slice(), files = held.length ? attachPayload(held) : [];
     const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run send() alone)
     const cloud = AB.kind === "cloud";
     if (cloud && files.length) return toast(_("Files can't be sent to the cloud yet; pictures can"));
@@ -1092,7 +1099,7 @@ async function send() {
     // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
     if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
     S.images = S.images.filter((x) => !images.includes(x));
-    S.files = S.files.filter((x) => !files.includes(x));
+    S.files = S.files.filter((x) => !held.includes(x));
     drawAttachments();
     updateComposer();
   } finally {
@@ -1115,41 +1122,55 @@ function drawAttachments() {
     w.append(img, x);
     a.appendChild(w);
   });
-  S.files.forEach((f, i) => {
-    const w = el("span", "att-file");
-    w.title = f.name;
-    const x = el("button");
-    x.setAttribute("aria-label", _("Remove the file"));
-    x.appendChild(svg("x"));
-    x.addEventListener("click", () => { S.files.splice(i, 1); drawAttachments(); updateComposer(); });
-    w.append(el("b", "", f.name), x);
-    a.appendChild(w);
-  });
+  for (const f of S.files) a.appendChild(attachChip(f, () => dropFile(f)));
 }
-// The + button: a photo goes through the gallery picker, a text or code file through the file picker (no accept
-// filter: Android's picker hides files it can't match to a MIME type, so the page checks the kind itself).
+// The + button: a photo goes through the gallery picker, any other file through the file picker (no accept filter:
+// every kind can be attached).
 async function attachMenu() {
   const pick = await pickSheet(_("Attach"), "", [
     ["image", _("Photo or image")],
-    ["file", _("Text or code file"), _(".txt, .md, .json, .csv, .log, source code")],
+    ["file", _("File"), _("PDF, Word, Excel, zip, sound, video or any other file")],
   ]);
   if (pick === "image") $("#imgPick").click();
   else if (pick === "file") $("#filePick").click();
 }
-function addTextFile(f) { S.files.push(f); drawAttachments(); updateComposer(); }
+function dropFile(f) { S.files = S.files.filter((x) => x !== f); drawAttachments(); updateComposer(); }
+// Picked, dropped or pasted files, of any kind (attach.js). The cloud takes pictures only.
+function addFiles(files) {
+  const cloud = typeof AliceBackend !== "undefined" && AliceBackend.kind === "cloud";
+  const no = () => toast(_("Files can't be sent to the cloud yet; pictures can"));
+  const list = Array.from(files || []), kept = cloud ? list.filter(attachIsImage) : list;
+  if (kept.length < list.length) no();
+  return attachFiles(kept, { image: (f, other) => addImageBlob(f, cloud ? no : other),
+    add: (f) => { S.files.push(f); drawAttachments(); updateComposer(); const a = $("#att"); if (a) a.scrollLeft = a.scrollWidth; }, drop: dropFile, fail: (msg) => toast(msg) },
+    { files: S.files.length, images: S.images.length });
+}
+// A file copied in another app, or put in by the keyboard (a GIF, a screenshot); and a drop, on a tablet or a computer.
+document.addEventListener("paste", (e) => {
+  if (!e.target || e.target.id !== "q") return;
+  const files = attachDropped(e.clipboardData, (msg) => toast(msg));
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+document.addEventListener("dragover", (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) e.preventDefault(); });
+document.addEventListener("drop", (e) => {
+  if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+  e.preventDefault();  // without it the browser would leave the page and open the file
+  if (S.tab === "chat") addFiles(attachDropped(e.dataTransfer, (msg) => toast(msg)));
+});
 $("#filePick").addEventListener("change", (e) => {
   const fs = Array.from(e.target.files || []);
   e.target.value = "";
-  attachFiles(fs, (img) => addImageBlob(img), addTextFile, (msg) => toast(msg), S.files.length);
+  addFiles(fs);
 });
 $("#imgPick").addEventListener("change", (e) => {
   const f = e.target.files && e.target.files[0];
   e.target.value = "";
-  if (f) addImageBlob(f);
+  if (f) addFiles([f]);
 });
 const CLOUD_IMAGE = 700 * 1024;
-function addImageBlob(f) {
+function addImageBlob(f, other) {
   const img = new Image();
+  img.onerror = () => { URL.revokeObjectURL(img.src); if (other) other(); };
   img.onload = () => {
     // Large photos are scaled down: 1600 px is enough for the model, and the upload is faster. The cloud takes a
     // picture of at most CLOUD_IMAGE bytes (alice/account/cloud_app.py MAX_IMAGE): smaller and plainer until it fits.
