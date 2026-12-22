@@ -874,7 +874,9 @@ SX_DRAW.computer = async () => {
       sxOptions([["glass", _("Glass")], ["light", _("Light")], ["dark", _("Dark")]], v["hud.guide_label_background"] || "glass",
         (x) => sxSet("hud", "guide_label_background", x, _("Label background")), _("Label background"))),
     sxLine(_("Label beside the shape"), _("Guide also writes the label next to the circle, box or arrow. Off: only at the top of the screen"),
-      sxOnOff(v, "hud", "guide_label_near", _("Label beside the shape"))));
+      sxOnOff(v, "hud", "guide_label_near", _("Label beside the shape"))),
+    sxLine(_("Words beside ALICE's pointer"), _("What ALICE says in Live and Hey Alice is written next to her own pointer, for as long as it takes to read. Off: only in the bar"),
+      sxOnOff(v, "hud", "pointer_text", _("Words beside ALICE's pointer"))));
 
   const parts = sxSection(page, _("How it works"), _("Each part can be turned off on its own if it misbehaves; ALICE goes back to the older way at once."));
   parts.append(

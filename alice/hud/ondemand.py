@@ -9,6 +9,8 @@ run, `client.active` stayed False, so the `guide` tool answered "the HUD is off"
 - a HUD already listens on the port (the core's): this process sends to it too;
 - otherwise, unless `[hud] start_for_guide = false`, this process starts one (a child that exits with it)
   and stops it again after IDLE_STOP seconds with nothing drawn;
+- it is there for the drawings and ALICE's pointer only (`client.drawing`, not `client.active`): notifications and page
+  cards stay where they are without a HUD, and no click waits for its preview;
 - otherwise it says why nothing can be shown, in words the model reads, so it tells the steps in words instead.
 """
 
@@ -25,6 +27,7 @@ IDLE_STOP = 600.0  # seconds with nothing drawn before a HUD started here closes
 START_WAIT = 4.0  # seconds to wait for a HUD started here to listen, so the first drawing isn't lost
 WATCH_EVERY = 30.0
 
+SLOW = "the on-screen overlay (HUD) didn't start in time; tell the user the steps in words"  # it may still open
 OFF = ("the on-screen overlay (HUD) is off and Settings → Computer control → \"Show drawings on screen\" is off, so "
        "nothing can be drawn; tell the user the steps in words")
 
@@ -54,6 +57,7 @@ class OnDemandHud:
         self.sleep = sleep
         self.watch = watch
         self.sv: Any = None  # the HUD this process started, if any
+        self.up = False  # it was heard listening
         self.port = PORT
         self.last = 0.0
         self._lock = threading.Lock()
@@ -80,32 +84,43 @@ class OnDemandHud:
         with self._lock:
             self.last = self.clock()
             self.port = port
-            if self.sv is not None and self.sv.alive():
+            running = self.sv is not None and self.sv.alive()
+            if running and self.up:
                 return ""
-            if self.listen(port):  # the core's HUD (or one started earlier that outlived us)
-                client.configure(port, True)
+            if self.listen(port):  # the core's HUD, one started earlier that outlived us, or ours that took longer
+                self.up = running
+                client.for_drawing(port)
                 return ""
-            if not allowed:
-                return OFF
-            if self.sv is not None and getattr(self.sv, "unsupported", False):
-                return "the on-screen overlay (HUD) can't open on this desktop; tell the user the steps in words"
-            reason = self.unsupported()
-            if reason:
-                return f"the on-screen overlay (HUD) can't open here ({reason}); tell the user the steps in words"
-            if self.sv is not None:
-                self.sv.stop()
-            self.sv = self.make(port)
-            client.configure(port, True)
-            self._watch()
+            if not running:
+                why = self._start(port, allowed)
+                if why:
+                    return why
         # Outside the lock: a HUD takes a moment to bind its port, and a datagram sent before that is lost.
         deadline = self.clock() + START_WAIT
         while self.clock() < deadline:
             if self.listen(port):
+                self.up = True
                 return ""
             if getattr(self.sv, "unsupported", False):
                 return "the on-screen overlay (HUD) can't open on this desktop; tell the user the steps in words"
             self.sleep(0.1)
-        return "the on-screen overlay (HUD) didn't start in time; tell the user the steps in words"
+        return SLOW
+
+    def _start(self, port: int, allowed: bool) -> str:
+        """Start a HUD of our own; under the lock. "" when one is on its way."""
+        if not allowed:
+            return OFF
+        if self.sv is not None and getattr(self.sv, "unsupported", False):
+            return "the on-screen overlay (HUD) can't open on this desktop; tell the user the steps in words"
+        reason = self.unsupported()
+        if reason:
+            return f"the on-screen overlay (HUD) can't open here ({reason}); tell the user the steps in words"
+        if self.sv is not None:
+            self.sv.stop()
+        self.sv, self.up = self.make(port), False
+        client.for_drawing(port)
+        self._watch()
+        return ""
 
     def stop_if_idle(self) -> bool:
         """Close a HUD started here after IDLE_STOP seconds with nothing drawn; True if it was closed."""
@@ -113,7 +128,7 @@ class OnDemandHud:
             if self.sv is None or self.clock() - self.last < IDLE_STOP:
                 return False
             sv, self.sv = self.sv, None
-            client.configure(self.port, False)
+            client.for_drawing(self.port, False)
         sv.stop()
         return True
 
