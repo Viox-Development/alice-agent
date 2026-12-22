@@ -1,7 +1,7 @@
 // The site as people see it: every page whole in both themes and sizes, whether the tail runs through words, then the page while ALICE draws it.
 import { chromium, firefox, webkit } from "playwright-core";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-const [base, out] = process.argv.slice(2), log = [];
+const [base, out, part] = process.argv.slice(2), log = [];
 mkdirSync(out, { recursive: true });
 const axe = readFileSync("node_modules/axe-core/axe.min.js", "utf8"), browser = await chromium.launch({ channel: "chrome" });
 const WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
@@ -17,7 +17,7 @@ const cross = () => { const t = window.she?.tail; if (!t?.all) return []; const 
   for (let n; n = w.nextNode();) { if (!n.data.trim() || n.parentElement.closest(".sr, .slab, style, .al-layer") || !n.parentElement.checkVisibility()) continue; const r = document.createRange(); r.selectNodeContents(n); for (const b of r.getClientRects()) { if (b.width < 3) continue; const sh = b.height > 60 ? b.height * .2 : 2, k = t.w / 2 + t.edge; let c = 0; for (const [x, y] of t.pts) { const X = x + o.left, Y = y + o.top; if (X > b.left - k && X < b.right + k && Y > b.top + sh - k && Y < b.bottom - sh + k) c++; } if (c) hit.set(n.data.trim().slice(0, 40), Math.max(c, hit.get(n.data.trim().slice(0, 40)) || 0)); } }
   return [...hit].map(([a, b]) => `${a} (${b})`); };
 for (const [size, w, h] of [["desk", 1440, 900], ["wide", 1920, 960], ["low", 1366, 640], ["tab", 820, 1100], ["phone", 390, 800]]) for (const theme of ["light", "dark"]) for (const lang of ["tr", "en"]) {
-  if (!["desk", "phone"].includes(size) && theme === "dark") continue;
+  if (["desk", "phone"].includes(size) ? part !== `${size}-${theme}` : part !== "sizes" || theme === "dark") continue;
   const page = await open({ w, h, theme, lang, still: true });
   for (const [n, p] of PAGES) {
     if (n === "404" && lang === "tr") continue;
@@ -33,15 +33,25 @@ for (const [size, w, h] of [["desk", 1440, 900], ["wide", 1920, 960], ["low", 13
 }
 /* as it moves */
 const walk = async (p, step, ms, name) => { const H = await p.evaluate(() => document.documentElement.scrollHeight - innerHeight); let i = 0; for (let y = 0; y < H; y += step) { await p.mouse.wheel(0, step); await p.waitForTimeout(ms); if (name) await shot(p, `m-${name}-${i++}`); } };
-let p = await open({ w: 1536, h: 730 }); await go(p, ""); for (let i = 0; i < 4; i++) { await shot(p, `m-home-${i}`); await p.waitForTimeout(700); } await p.waitForTimeout(2600); await shot(p, "m-home-4"); await walk(p, 400, 900, "homewalk"); await p.waitForTimeout(900); await shot(p, "m-homeend");
-await p.click(".doors [data-next]"); for (let i = 0; i < 3; i++) { await p.waitForTimeout(130); await shot(p, `m-slide-${i}`); } await p.waitForTimeout(2600); await shot(p, "m-screen"); await walk(p, 420, 1100, "screenwalk");
-for (const [n, u] of [["jobs", "lumiere/jobs/"], ["app", "lumiere/app/"], ["control", "lumiere/control/"]]) { await go(p, u); await p.waitForTimeout(2500); await walk(p, 460, 1100, n); }
-await go(p, "download/"); await p.waitForTimeout(3800); await shot(p, "m-download");
-await go(p, "lumiere/jobs/"); await p.mouse.wheel(0, 9000); await p.waitForTimeout(700); await shot(p, "m-fast"); await p.mouse.wheel(0, -9000); await p.waitForTimeout(900); await shot(p, "m-fastup"); await p.mouse.wheel(0, 1500); await p.waitForTimeout(600); await p.reload(); await p.waitForTimeout(2600); await shot(p, "m-reload"); await p.setViewportSize({ width: 1000, height: 700 }); await p.waitForTimeout(900); await shot(p, "m-resize");
-await p.setViewportSize({ width: 1536, height: 730 }); await go(p, "lumiere/control/"); await p.waitForTimeout(3500); for (const j of ["cat", "house", "bike", "dark", "where"]) { await p.click(".open"); await p.click(`[data-job=${j}]`); await p.waitForTimeout(j === "bike" ? 2500 : 3300); await shot(p, `m-job-${j}`); if (await p.isVisible("[data-wipe]")) { await p.click("[data-wipe]"); await p.waitForTimeout(900); } }
-await p.keyboard.press("Escape"); await p.keyboard.press("Escape"); await p.waitForTimeout(500); await shot(p, "m-esc");
-p = await open({ w: 390, h: 760 }); await go(p, ""); await p.waitForTimeout(4600); await shot(p, "m-phone"); await p.click(".menu"); await p.waitForTimeout(200); await shot(p, "m-phonemenu"); await p.click(".menu"); await p.click(".open"); await p.waitForTimeout(200); await shot(p, "m-phonedock");
-for (const [k, b] of [["firefox", firefox], ["webkit", webkit]]) { const B = await b.launch(); for (const [n, w, h] of [["desk", 1440, 860], ["phone", 390, 760]]) { const q = await open({ w, h, b: B }); const L = log.length; await go(q, ""); await q.waitForTimeout(5200); await shot(q, `${k}-${n}-home`); await go(q, "lumiere/"); await q.waitForTimeout(2600); await shot(q, `${k}-${n}-screen`); await go(q, "download/"); await q.waitForTimeout(3600); await shot(q, `${k}-${n}-download`); for (let i = L; i < log.length; i++) log[i] = k + " " + log[i]; } await B.close(); }
-p = await open({ js: false }); await p.goto(base + "tr/"); await shot(p, "nojs-home"); await p.goto(base + "tr/download/"); await shot(p, "nojs-download");
-writeFileSync(`${out}/pages-log.txt`, [...new Set(log)].join("\n") + "\n"); console.log([...new Set(log)].join("\n") || "clean");
+let p;
+const wide = { w: 1536, h: 730 };
+if (part === "home") {
+  p = await open(wide); await go(p, ""); for (let i = 0; i < 4; i++) { await shot(p, `m-home-${i}`); await p.waitForTimeout(700); } await p.waitForTimeout(2600); await shot(p, "m-home-4"); await walk(p, 400, 900, "homewalk"); await p.waitForTimeout(900); await shot(p, "m-homeend");
+  await p.click(".doors [data-next]"); for (let i = 0; i < 3; i++) { await p.waitForTimeout(130); await shot(p, `m-slide-${i}`); } await p.waitForTimeout(2600); await shot(p, "m-screen"); await walk(p, 420, 1100, "screenwalk");
+  p = await open({ w: 390, h: 760 }); await go(p, ""); await p.waitForTimeout(4600); await shot(p, "m-phone"); await p.click(".menu"); await p.waitForTimeout(200); await shot(p, "m-phonemenu"); await p.click(".menu"); await p.click(".open"); await p.waitForTimeout(200); await shot(p, "m-phonedock");
+  p = await open({ js: false }); await p.goto(base + "tr/"); await shot(p, "nojs-home"); await p.goto(base + "tr/download/"); await shot(p, "nojs-download");
+}
+if (part === "walk") {
+  p = await open(wide);
+  for (const [n, u] of [["jobs", "lumiere/jobs/"], ["app", "lumiere/app/"], ["control", "lumiere/control/"]]) { await go(p, u); await p.waitForTimeout(2500); await walk(p, 460, 1100, n); }
+  await go(p, "download/"); await p.waitForTimeout(3800); await shot(p, "m-download");
+}
+if (part === "jobs") {
+  p = await open(wide);
+  await go(p, "lumiere/jobs/"); await p.mouse.wheel(0, 9000); await p.waitForTimeout(700); await shot(p, "m-fast"); await p.mouse.wheel(0, -9000); await p.waitForTimeout(900); await shot(p, "m-fastup"); await p.mouse.wheel(0, 1500); await p.waitForTimeout(600); await p.reload(); await p.waitForTimeout(2600); await shot(p, "m-reload"); await p.setViewportSize({ width: 1000, height: 700 }); await p.waitForTimeout(900); await shot(p, "m-resize");
+  await p.setViewportSize({ width: 1536, height: 730 }); await go(p, "lumiere/control/"); await p.waitForTimeout(3500); for (const j of ["cat", "house", "bike", "dark", "where"]) { await p.click(".open"); await p.click(`[data-job=${j}]`); await p.waitForTimeout(j === "bike" ? 2500 : 3300); await shot(p, `m-job-${j}`); if (await p.isVisible("[data-wipe]")) { await p.click("[data-wipe]"); await p.waitForTimeout(900); } }
+  await p.keyboard.press("Escape"); await p.keyboard.press("Escape"); await p.waitForTimeout(500); await shot(p, "m-esc");
+}
+if (part === "engines") for (const [k, b] of [["firefox", firefox], ["webkit", webkit]]) { const B = await b.launch(); for (const [n, w, h] of [["desk", 1440, 860], ["phone", 390, 760]]) { const q = await open({ w, h, b: B }); const L = log.length; await go(q, ""); await q.waitForTimeout(5200); await shot(q, `${k}-${n}-home`); await go(q, "lumiere/"); await q.waitForTimeout(2600); await shot(q, `${k}-${n}-screen`); await go(q, "download/"); await q.waitForTimeout(3600); await shot(q, `${k}-${n}-download`); for (let i = L; i < log.length; i++) log[i] = k + " " + log[i]; } await B.close(); }
+writeFileSync(`${out}/log-${part}.txt`, [...new Set(log)].join("\n") + "\n"); console.log([...new Set(log)].join("\n") || "clean");
 await browser.close();
