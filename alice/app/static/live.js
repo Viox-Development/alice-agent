@@ -674,7 +674,12 @@ const handlers = {
     else if (ev.talk === false) stopRec();
     if (ev.ear === false && ear) ear.stop();  // closed on the server: a long silence, Stop, or the setting
   },
-  live_said: (ev) => { live.reply = ev.text || ""; live.replyErr = false; draw(); },
+  live_said: (ev) => {
+    live.reply = ev.text || "";
+    live.replyErr = false;
+    if (!live.busy && live.phase === "thinking") live.phase = "done";  // answered without a turn
+    draw();
+  },
   user: () => {
     if (!live.busy) newTurn();
     if (ear) live.lastWordAt = voiceTimes.last || 0;
@@ -899,8 +904,8 @@ function openEar(voice, ctx, stream) {
   giveBack();  // what the user talks about is in their window, not in the bar
 }
 
-/* While ALICE works and the user talks to her she sends no input (#1582). Said again as long as it records, so a bar that
-   is closed in the middle holds nothing up; `words`: they have finished and the words are on their way. */
+/* The bar records: nobody else takes the words (#1640), and ALICE, if she works, sends no input (#1582). Said again as long
+   as it records, so a bar that is closed in the middle holds nothing up; `words`: they have finished and the words are on their way. */
 let holding = 0;
 function hold(on, words) {
   if (!on && !holding) return;
@@ -915,7 +920,7 @@ async function startRec(open) {
   wantRec = true;
   if (rec || opening || ear) return;
   opening = true;
-  if (live.busy) hold(true);
+  hold(true);
   live.partial = "";
   lastPartial = performance.now();
   api("/api/live/prewarm", {});  // Live's chat and speech-to-text get ready while the user talks (#1555)

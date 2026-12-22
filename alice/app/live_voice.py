@@ -69,6 +69,7 @@ class LiveVoice:
         # A connection of the one live model between two requests; the two ways of listening set it up differently
         self._lines = {way: Line(lambda: one_model.enabled(state.cfg), self._log) for way in (False, True)}
         self._ear_id = ""
+        self._floor_at = 0.0
         self._rest_until = self._one_rest = 0.0
         self._lock = threading.Lock()
 
@@ -136,8 +137,36 @@ class LiveVoice:
 
     def _stop_said(self) -> None:
         from alice import session as sess
+        from alice.voice import floor
 
+        floor.stop_all(floor.BAR)
         self.state.stop(sess.LIVE_SID)
+
+    def _stop_if_said(self, words: str, session: Any) -> bool:
+        """"Dur" to a bar that does nothing now: it is for ALICE's voice, or for work begun elsewhere. No model is asked."""
+        from alice.modes.interject import stop_words
+
+        if not stop_words(words):
+            return False
+        if session is not None:
+            session.leave()
+        self._stop_said()
+        self._publish({"type": "live_said", "text": _("Stopped")})
+        return True
+
+    def _mine(self) -> None:
+        """The bar's microphone sends: "Hey Alice" and a call leave the words to it (#1640)."""
+        from alice.voice import floor
+
+        if time.monotonic() - self._floor_at > 1:
+            self._floor_at = time.monotonic()
+            floor.take(floor.BAR)
+
+    def _listens_no_more(self) -> None:
+        from alice.voice import floor
+
+        self._floor_at = 0.0
+        floor.free(floor.BAR)
 
     def _heard(self, session: Any, step: Any) -> None:
         """The open microphone heard a request while no turn of its own runs: it goes the way of a typed one."""
@@ -148,6 +177,8 @@ class LiveVoice:
             got = session.first(step)
         except LiveError:  # an answer to nobody: a cough, the end of a stopped job
             session.leave()
+            return
+        if self._stop_if_said(got.words, session):
             return
         if self.state.live_chat().busy:  # a typed request is being worked on: the words join it
             session.leave()
@@ -184,6 +215,7 @@ class LiveVoice:
             with self._lock:
                 if self._ear_id == tid:
                     self.ear, self._ear_id = None, ""
+                    self._listens_no_more()
             self.state.bus.publish({"type": "live", "ear": False})
 
         ear = Ear(lambda: self._bar_session(open_mic=True), self._by_text, closed, voice_gate(self.state.cfg, self._log), self._log,
@@ -291,6 +323,7 @@ class LiveVoice:
         pcm = pcm[:len(pcm) - len(pcm) % 2]
         ear = self._ear(tid)
         if ear is not None:
+            self._mine()
             return {"ok": ear.feed(pcm)}
         talk = self._get(tid)
         if talk is None or talk.done.is_set():
@@ -320,6 +353,7 @@ class LiveVoice:
         talk.ended.set()
         talk.done.wait(getattr(talk.session, "DECIDE_WAIT", 4.0) + 1.0)
         talk.stop.set()
+        self._listens_no_more()
         got = talk.decision
         with self._lock:
             if self._talk is talk:
@@ -328,6 +362,8 @@ class LiveVoice:
             return {"ok": True, "live": True, "done": True}
         if got is None or not got.words.strip():
             return {"ok": False, "live": False}
+        if not self.state.live_chat().busy and self._stop_if_said(got.words, got.pilot):
+            return {"ok": True, "live": True, "done": True}
         first = self._keep(got)
         return {"ok": True, "live": True, "text": got.words.strip(), "first": first, **got.times}
 
@@ -369,6 +405,10 @@ class LiveVoice:
 
     def begin(self, chat: Any, text: str, key: str) -> None:
         """A message starts a turn: with its first step, and with the live model that goes on after it."""
+        from alice.voice import floor
+
+        began = time.monotonic()
+        floor.watch(floor.BAR, lambda: getattr(chat, "busy", False) or time.monotonic() - began < 2, lambda: self.state.stop(chat.sid))
         step = self.take_first(key, text) if key else None
         chat.agent.first = first_step(chat, text, step)
         with self._lock:
