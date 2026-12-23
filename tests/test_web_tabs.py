@@ -195,8 +195,9 @@ def test_the_day_cards_come_to_the_tab_that_shows_everything(tabs, state, monkey
     assert two.post("/api/feed/tick")["making"] == []
     q = state.bus.subscribe()
     assert one.post("/api/feed/tick")["making"] == ["tool"]
-    card = q.get(timeout=10)
-    assert card["type"] == "card" and card["sid"] == one.sid
+    while (card := q.get(timeout=10))["type"] != "card":  # what else the app says in between
+        pass
+    assert card["sid"] == one.sid
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")

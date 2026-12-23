@@ -7,7 +7,7 @@ const HTML = "http://www.w3.org/1999/xhtml", VOID = new Set(["br", "hr", "img", 
 const RAW = new Set(["script", "style"]);
 const dec = (s) => s.replace(/&(lt|gt|quot|#39|amp|nbsp);/g, (_m, n) => ({ lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&", nbsp: " " }[n]));
 const enc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const camel = (s) => s.replace(/-([a-z])/g, (_m, c) => c.toUpperCase()), kebab = (s) => s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+const kebab = (s) => s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
 
 class Target {
   constructor() { this.heard = {}; }

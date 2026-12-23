@@ -151,7 +151,7 @@ def get(h: Any, state: Any, op: str, q: dict[str, list[str]]) -> None:
             h.send_response(200)
             for k, v in {"Content-Type": kind, "Content-Length": str(size), "Cache-Control": "no-store",
                          "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", **extra}.items():
-                h.send_header(k, v)
+                h.send_header(k, v.replace("\r", "").replace("\n", ""))
             h.end_headers()
             while size > 0 and (part := body.read(min(size, 1 << 16))):
                 h.wfile.write(part)

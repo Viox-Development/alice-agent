@@ -10,7 +10,7 @@
 // on. out/: a picture of each part, and walk-<browser>.txt with the steps and with everything the pages complained about
 // (console, errors, refusals of the Content-Security-Policy, requests that failed), each under the step it came in.
 // It ends with exit code 1 when a step failed.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -151,8 +151,12 @@ class Driven extends Hand {
     return h;
   }
   async ask(method, path, body) {
-    const r = await fetch(`http://127.0.0.1:19515${path}`, { method, body: body && JSON.stringify(body), headers: { "Content-Type": "application/json" } });
-    const { value } = await r.json();
+    const said = await new Promise((ok, no) => {
+      const curl = execFile("curl", ["-sS", "-X", method, "-H", "Content-Type: application/json", ...(body ? ["--data-binary", "@-"] : []),
+        `http://127.0.0.1:19515${path}`], { maxBuffer: 1 << 28 }, (e, text) => (e ? no(e) : ok(text)));
+      curl.stdin.end(body ? JSON.stringify(body) : "");
+    });
+    const { value } = JSON.parse(said);
     if (value && value.error) throw new Error(`${value.error}: ${value.message || ""}`);
     return value;
   }
