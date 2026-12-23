@@ -420,7 +420,7 @@ def morning_text(r: dict[str, Any]) -> str:
     fs = r.get("findings") or []
     if fs:
         names = "; ".join(f["title"] for f in fs[:3])
-        parts.append(_("I found {n} things overnight: {names}. Shall I try to fix them?", n=len(fs), names=names))
+        parts.append(_("I found {n} things overnight: {names}. Shall I try to fix what I can?", n=len(fs), names=names))
     if r.get("insights"):
         parts.append(r["insights"][0])
     return " ".join(parts)

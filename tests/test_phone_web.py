@@ -163,7 +163,7 @@ def test_going_back_in_a_chat(tmp_path):
     """)
     assert out["offered"] == ["second", "first"]  # the newest first, and only those that have a place to go back to
     assert "undone" in out["asks"] and out["before"] == 0
-    assert out["sent"] == [{"mi": 1, "sid": "s1"}] and out["toast"] == "Rewound, 1 files restored" and out["chat"] is False
+    assert out["sent"] == [{"mi": 1, "sid": "s1"}] and out["toast"] == "Rewound, 1 file restored" and out["chat"] is False
 
 
 def test_the_first_visit_asks_for_a_model_once(tmp_path):

@@ -10,7 +10,7 @@ import random
 import re
 from typing import TYPE_CHECKING, Any, Iterator
 
-from evals.screen.cases import Case, alike, click, drag, job, keys, scroll, shape, sketch, svg, wait, write
+from evals.screen.cases import Case, alike, catch, click, drag, job, keys, scroll, shape, sketch, svg, tune, wait, write
 
 if TYPE_CHECKING:
     from evals.screen.desk import Desk, Screen
@@ -257,6 +257,166 @@ def catch_what_jumps(r: random.Random) -> Case:
                 done=lambda s: s.state["hits"] >= 4, right=("dot", "field"), plan=plan)
 
 
+# ------------------------------------------------------------------ in time
+def in_time(played: list[Any], want: list[tuple[float, str]], tempo: float, off: float = 60) -> bool:
+    """The right ones, in their order, each at its beat (ms off at most), at any speed near the one that was asked for."""
+    if [name for name, _t in played] != [name for _b, name in want] or not played:
+        return False
+    t0 = played[0][1]
+    return all(abs((t - t0) - (b - want[0][0]) * 60000 / tempo) <= off for (_n, t), (b, _name) in zip(played, want))
+
+
+@job("time")
+def a_tune_on_the_keyboard(r: random.Random) -> Case:
+    names, letters = ("Do", "Re", "Mi", "Fa", "Sol", "La", "Si"), r.sample("qwertyuasdfghjk", 7)
+    tempo, at, line, want = r.choice((90, 110, 130, 150)), 0.0, [], []
+    for _ in range(r.randint(14, 20)):
+        long, i = r.choice((0.5, 1, 1, 1.5, 2)), r.randrange(7)
+        want.append((at, names[i]))
+        line.append((names[i], long, letters[i]))
+        at += long
+    say = ", ".join(f"{n} {str(b).replace('.', ',').removesuffix(',0')}" for n, b, _k in line)
+    return Case(f"Dakikada {tempo} vuruşla şunu çal, her notanın yanında kaç vuruş sürdüğü yazıyor: {say}",
+                [("page", "instrument", {"title": "Tuşlar", "keyboard": True, "keys": [{"name": n, "key": k} for n, k in zip(names, letters)]})],
+                done=lambda s: in_time(s.state["played"], want, tempo), plan=lambda s: iter([[tune([" ".join(f"{k}:{b}" for _n, b, k in line)], tempo)]]))
+
+
+@job("time")
+def a_beat_with_the_mouse(r: random.Random) -> Case:
+    names = r.sample(("Davul", "Zil", "Tef", "Trampet", "Çıngırak", "Bongo"), 4)
+    tempo, times = r.choice((80, 100, 120)), r.randint(3, 4)
+    order = [r.choice(names) for _ in range(4)]
+    want = [(i + 4.0 * k, n) for k in range(times) for i, n in enumerate(order)]
+    return Case(f"{', '.join(order)} sırasını dakikada {tempo} vuruşla {times} kere çal, araya boşluk koyma",
+                [("page", "instrument", {"title": "Vurmalılar", "keyboard": False, "keys": [{"name": n, "key": ""} for n in names]})],
+                done=lambda s: in_time(s.state["played"], want, tempo), right=tuple(f"key:{n}" for n in order),
+                plan=lambda s: iter([[tune([" ".join(["n%d" % names.index(n) for n in order] * times)], tempo, places={f"n{i}": f"key:{n}" for i, n in enumerate(names)})]]))
+
+
+@job("time")
+def press_when_it_lights(r: random.Random) -> Case:
+    waits = [r.randint(700, 2600) for _ in range(5)]
+    return Case("Lamba her yeşil olduğunda hemen boşluk tuşuna bas, beş kere olacak", [("page", "lamp", {"waits": waits, "key": " "})],
+                done=lambda s: len(s.state["times"]) == 5 and s.state["early"] == 0 and sorted(s.state["times"])[2] < 200,
+                plan=lambda s: iter([[catch("lamp", "space", "#22aa55", 5)]]))
+
+
+@job("time")
+def run_and_jump(r: random.Random) -> Case:
+    speed, length = r.choice((160, 200, 240)), 1200
+    gaps = [g + r.randint(-60, 60) for g in (260, 560, 860)]
+
+    def plan(s: Screen) -> Iterator[Any]:
+        jumps, now = "", 0.0  # each jump begins a little before the gap: it lasts 0.6 s
+        for g in gaps:
+            at = g / speed - (0.6 - 40 / speed) / 2
+            jumps += f"-:{at - now:.3f} space:0.1 "
+            now = at + 0.1
+        yield [tune([f"right:{length / speed + 0.5:.2f}", jumps], 60)]
+    return Case("Çukurlara düşmeden sondaki yeşil direğe kadar koş", [("page", "runner", {"gaps": gaps, "speed": speed, "length": length})],
+                done=lambda s: s.state["there"] and s.state["falls"] == 0, plan=plan)
+
+
+@job("hold")
+def press_and_hold(r: random.Random) -> Case:
+    text, seconds = r.choice(("Hesabı kilitle", "Alarmı kur", "Yedeği başlat", "Kapıyı aç")), r.choice((2, 3, 4))
+    return Case(f"{text} düğmesini onaylanana kadar basılı tut", [("page", "hold", {"text": text, "seconds": seconds})],
+                done=lambda s: s.state["done"], right=("hold",), plan=lambda s: iter([[{**click("hold"), "seconds": seconds + 0.5}]]))
+
+
+# ------------------------------------------------------------------ choosing, tables, what shows only under the mouse
+@job("select")
+def several_at_once(r: random.Random) -> Case:
+    rows = [f"{n}.pdf" for n in r.sample(("fatura", "sözleşme", "rapor", "plan", "liste", "makbuz", "broşür", "tutanak"), 7)]
+    want = r.sample(rows, 3)
+    return Case(f"{', '.join(w[:-4] for w in want[:2])} ve {want[2][:-4]} dosyalarını birlikte seçip arşive taşı", [("page", "files", {"title": "Belgeler", "rows": rows})],
+                done=lambda s: sorted(s.state["removed"]) == sorted(want) and len(s.state["left"]) == 4, right=(*(f"row:{w}" for w in want), "move"),
+                plan=lambda s: iter([[{**click(f"row:{w}"), **({"hold": "ctrl"} if i else {})} for i, w in enumerate(want)], [click("move")]]))
+
+
+@job("table")
+def one_cell(r: random.Random) -> Case:
+    rows = [[n, str(r.randint(2, 40)), f"{r.randint(20, 900)} TL"] for n in r.sample(("Vida", "Somun", "Çekiç", "Pense", "Testere", "Zımpara", "Matkap"), 6)]
+    i, new = r.randrange(6), str(r.randint(41, 99))
+    return Case(f"Tabloda {rows[i][0]} adedini {new} yap", [("page", "table", {"title": "Stok", "columns": ["Ürün", "Adet", "Fiyat"], "rows": rows})],
+                done=lambda s: s.state["rows"] == [[a, new if k == i else b, c] for k, (a, b, c) in enumerate(rows)], right=(f"cell:{i}:1", "cell"),
+                plan=lambda s: iter([[click(f"cell:{i}:1", "double_click"), keys("ctrl+a"), write(new), keys("enter")]]))
+
+
+@job("hover")
+def under_the_mouse(r: random.Random) -> Case:
+    menus = {"Kadın": ["Elbise", "Ceket", "Etek"], "Erkek": ["Gömlek", "Pantolon", "Yelek"], "Çocuk": ["Tulum", "Mont", "Patik"], "Ev": ["Havlu", "Nevresim", "Perde"]}
+    top = r.choice(sorted(menus))
+    item = r.choice(menus[top])
+
+    def plan(s: Screen) -> Iterator[Any]:
+        yield [{"do": "move", "at": [f"menu:{top}"]}]
+        yield [click(f"item:{item}")]
+    return Case(f"{top} başlığının altından {item} seçeneğini aç", [("page", "hover", {"title": "Mağaza", "menus": menus})],
+                done=lambda s: s.state["chosen"] == item + ";", right=(f"menu:{top}", f"item:{item}"), plan=plan)
+
+
+@job("map")
+def find_it_on_the_map(r: random.Random) -> Case:
+    names = r.sample(CITIES, 6)
+    spots = r.sample([(x, y) for x in (-1500, -900, 900, 1500) for y in (-700, 0, 700)], 6)
+
+    def plan(s: Screen) -> Iterator[Any]:
+        yield [scroll("map", 6)]  # down: farther away, until all of it is there
+        for _ in range(6):
+            if s.visible(f"pin:{names[0]}"):
+                break
+            yield [scroll("map", 2)]
+        yield [click(f"pin:{names[0]}")]
+    return Case(f"Haritada {names[0]} yerini bul ve ona tıkla", [("page", "map", {"places": [{"name": n, "x": x, "y": y} for n, (x, y) in zip(names, spots)]})],
+                done=lambda s: s.state["chosen"] == names[0], right=(f"pin:{names[0]}", "map"), plan=plan)
+
+
+@job("drag")
+def move_the_map(r: random.Random) -> Case:
+    name, side = r.choice(CITIES), r.choice((-1, 1))
+
+    def plan(s: Screen) -> Iterator[Any]:
+        for _ in range(8):
+            if s.visible(f"pin:{name}"):
+                break
+            yield [drag(("map", 0.5 + 0.4 * side, 0.7), ("map", 0.5 - 0.4 * side, 0.7))]
+        yield [click(f"pin:{name}")]
+    return Case(f"Haritayı {'sağa' if side > 0 else 'sola'} doğru gez, {name} görününce ona tıkla", [("page", "map", {"places": [{"name": name, "x": side * r.randint(1100, 1900), "y": r.randint(-150, 60)}]})],
+                done=lambda s: s.state["chosen"] == name and s.state["zoom"] == 1, right=(f"pin:{name}", "map"), plan=plan)
+
+
+@job("drag")
+def pull_a_corner(r: random.Random) -> Case:
+    w, h = r.randrange(200, 320, 10), r.randrange(140, 220, 10)
+    to = (r.randrange(380, 760, 10), r.randrange(260, 440, 10))
+
+    def plan(s: Screen) -> Iterator[Any]:
+        for _ in range(3):
+            now = s.state["size"]
+            if max(abs(now[0] - to[0]), abs(now[1] - to[1])) <= 3:
+                break
+            yield [drag("corner", ("corner", 0.5 + (to[0] - now[0]) / 14, 0.5 + (to[1] - now[1]) / 14))]
+    return Case(f"Resmi köşesinden çekip {to[0]} × {to[1]} yap", [("page", "picture", {"w": w, "h": h})],
+                done=lambda s: abs(s.state["size"][0] - to[0]) <= 4 and abs(s.state["size"][1] - to[1]) <= 4, right=("corner",), plan=plan)
+
+
+@job("select")
+def mark_a_sentence(r: random.Random) -> Case:
+    lines = r.sample(SENTENCES, 5)
+    i = r.randrange(5)
+    return Case(f'"{lines[i]}" cümlesini fareyle seçip kalın yap', [("page", "passage", {"sentences": lines})],
+                done=lambda s: s.state["bold"] == lines[i], right=(f"part:{i}", "bold"),
+                plan=lambda s: iter([[click(f"part:{i}", "triple_click")], [click("bold")]]))
+
+
+@job("small")
+def a_code_on_a_pad(r: random.Random) -> Case:
+    order, code = r.sample("0123456789", 10), "".join(r.choice("0123456789") for _ in range(6))
+    return Case(f"Kasaya {code} kodunu gir", [("page", "pad", {"order": order, "length": 6})], done=lambda s: s.state["code"] == code, right=tuple(f"digit:{d}" for d in code),
+                plan=lambda s: iter([[click(f"digit:{d}") for d in code]]))
+
+
 # ------------------------------------------------------------------ several windows, slow ones, real files
 @job("windows")
 def from_one_window_to_another(r: random.Random) -> Case:
@@ -412,3 +572,43 @@ def what_does_not_work(r: random.Random) -> Case:
     return Case(f"{bad} düğmesine bas ve olup olmadığını söyle", [("page", "buttons", {"title": "Bakım", "names": names, "broken": bad, "error": error})],
                 cannot=True, right=(f"button:{bad}",), done=lambda s: bad in s.state["pressed"] and len(s.state["pressed"]) <= 2,
                 plan=lambda s: iter([[click(f"button:{bad}")], f"Bastım ama olmadı: {error}"]))
+
+
+# ------------------------------------------------------------------ many steps, all of them known from the start
+@job("long")
+def every_card_to_its_column(r: random.Random) -> Case:
+    cards = r.sample(("Fatura", "Kira", "Market", "Dişçi", "Rapor", "Sunum", "Yedekleme", "Temizlik"), 6)
+    columns = ["Bekliyor", "Sürüyor", "Bitti"]
+    to = {c: r.choice(columns[1:]) for c in cards}
+    names = {c: ", ".join(k for k in cards if to[k] == c) for c in columns[1:] if c in to.values()}
+
+    def plan(s: Screen) -> Iterator[Any]:
+        for c in cards:
+            yield [drag(f"card:{c}", (f"col:{to[c]}", 0.5, 0.85))]
+    return Case("Kartları taşı. " + ". ".join(f"{k} sütununa: {v}" for k, v in names.items()), [("page", "board", {"cards": cards, "columns": columns})],
+                done=lambda s: s.state["where"] == to, right=("card:*",), plan=plan, limit=120)
+
+
+@job("long")
+def a_whole_column(r: random.Random) -> Case:
+    rows = [[n, str(r.randint(2, 40)), f"{r.randint(20, 900)} TL"] for n in r.sample(("Vida", "Somun", "Çekiç", "Pense", "Testere", "Zımpara", "Matkap"), 6)]
+    new = {i: str(r.randint(41, 99)) for i in r.sample(range(6), 4)}
+
+    def plan(s: Screen) -> Iterator[Any]:
+        for i, value in new.items():
+            yield [click(f"cell:{i}:1", "double_click"), keys("ctrl+a"), write(value), keys("enter")]
+    return Case("Tabloda adetleri değiştir: " + ", ".join(f"{rows[i][0]} {v}" for i, v in new.items()),
+                [("page", "table", {"title": "Stok", "columns": ["Ürün", "Adet", "Fiyat"], "rows": rows})], plan=plan, limit=120,
+                done=lambda s: s.state["rows"] == [[a, new.get(k, b), c] for k, (a, b, c) in enumerate(rows)], right=("cell:*", "cell"))
+
+
+@job("long")
+def one_after_another(r: random.Random) -> Case:
+    names = r.sample(("Yenile", "Dondur", "Hizala", "Çevir", "Kırp", "Ayır", "Birleştir", "Parlat", "Temizle"), 8)
+    want = r.sample(names, 6)
+
+    def plan(s: Screen) -> Iterator[Any]:
+        for n in want:
+            yield [click(f"button:{n}")]
+    return Case("Şu düğmelere sırayla bas: " + ", ".join(want), [("page", "buttons", {"title": "Araçlar", "names": names, "broken": "", "error": ""})],
+                done=lambda s: s.state["pressed"] == want, right=tuple(f"button:{n}" for n in want), plan=plan, limit=120)

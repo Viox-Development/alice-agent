@@ -6,6 +6,10 @@ gives, in memory only, and once `goAway` came it opens the next connection with 
 speaks, no answer is coming and no tool call waits for its result. What is said while it opens is sent afterwards. The
 service carries the conversation over, so nothing is told or done twice.
 
+A session has one connection at a time: with the old one still open the service refuses the handle ("session is already connected
+to an existing client", every renewal in a user's log of 23 December 2026). So the old one is closed as soon as the network
+has a new one ready, just before the handle is sent.
+
 When that can't be done, `goAway` is passed on and whoever uses the connection does what they did before.
 
 Google doesn't say whether a resumed connection counts as one of a free key's sessions of the day.
@@ -20,10 +24,13 @@ import time
 from array import array
 from typing import Any, Callable
 
+from alice.voice.live_mind import still_thinking
+
 SPEECH = 600  # the loudest sample of a piece of sound that is taken for speech
 CALM = 0.8  # s without speech
 MARGIN = 5.0  # s before the service ends it: now or never
 LOOK = 0.1  # s between two looks for a quiet moment
+GOODBYE = 1.0  # s: the longest wait for the old connection to be closed
 
 
 def _seconds(left: Any) -> float:
@@ -35,7 +42,7 @@ def _seconds(left: Any) -> float:
 
 
 class Renewing:
-    def __init__(self, ws: Any, reopen: Callable[[str], Any], log: Callable[[str], None] = lambda s: None):
+    def __init__(self, ws: Any, reopen: Callable[[str, Callable[[], None]], Any], log: Callable[[str], None] = lambda s: None):
         self.ws, self._reopen, self._log = ws, reopen, log
         self._lock = threading.RLock()  # what is sent waits while the next connection opens
         self._handle = ""
@@ -89,7 +96,7 @@ class Renewing:
             self._owed = True
         self._calls |= {str(c.get("id")) for c in (msg.get("toolCall") or {}).get("functionCalls") or []}
         self._calls -= {str(i) for i in (msg.get("toolCallCancellation") or {}).get("ids") or []}
-        if sc.get("turnComplete"):
+        if sc.get("turnComplete") and not still_thinking(msg):
             self._owed = False
         news = msg.get("sessionResumptionUpdate")
         if news is not None:  # between two handles the service can't carry over what is happening
@@ -136,25 +143,39 @@ class Renewing:
     def _renew(self) -> None:
         with self._lock:
             away, self._away, old = self._away, None, self.ws
+            left = threading.Event()
+
+            def leave() -> None:
+                """`_reopen` calls it when the next connection stands and before it asks for the session."""
+                if not left.is_set():
+                    left.set()
+                    self._shut(old).join(GOODBYE)
+
             try:
-                ws = self._reopen(self._handle)
-            except Exception as e:  # noqa: BLE001 - the one that is ending still works for a moment
+                ws = self._reopen(self._handle, leave)
+            except Exception as e:  # noqa: BLE001 - whoever uses it goes on as without this
                 self._log(f"live: the connection could not be renewed ({type(e).__name__}: {str(e)[:160]})")
-                self._handle, self._away = "", away  # passed on at the last moment
+                self._handle, self._away = "", away  # the old one, if it is still there, works for a moment: passed on at the last
+                if left.is_set():
+                    self._until = 0.0  # it isn't: passed on now
                 return
             self.ws, self._owed = ws, False
             self._log("live: connection renewed, the conversation goes on")
-        self._shut(ws if self._closed else old)
+        if self._closed:
+            self._shut(ws)
+        leave()
 
     @staticmethod
-    def _shut(ws: Any) -> None:
+    def _shut(ws: Any) -> threading.Thread:
         def run() -> None:
             try:
                 ws.close()
             except Exception:  # noqa: BLE001 - gone already
                 pass
 
-        threading.Thread(target=run, daemon=True, name="alice-live-bye").start()
+        t = threading.Thread(target=run, daemon=True, name="alice-live-bye")
+        t.start()
+        return t
 
     def close(self) -> None:
         self._closed = True

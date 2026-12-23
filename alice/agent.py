@@ -2495,7 +2495,7 @@ class Agent:
         return None
 
     # They ask for themselves, step by step (the first five), or send the computer no input (the rest).
-    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "sketch", "ui_act", "browser", "ui_elements",
+    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "hands", "play", "sketch", "ui_act", "browser", "ui_elements",
                              "run_plan", "clipboard", "app"})
 
     def _step_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
@@ -2544,7 +2544,7 @@ class Agent:
 
         if not outcome.IS_WIN:
             return None
-        if tool.name in ("hands", "reflex", "sketch"):  # it has waited for the screen itself, and is called again and again in a game
+        if tool.name in ("hands", "play", "reflex", "sketch"):  # it has waited for the screen itself, and is called again and again in a game
             return outcome.Watch(settled=True)
         return outcome.Watch(opening=tool.name in ("windows", "app") and args.get("action") in ("open", "launch"))
 
@@ -2575,6 +2575,8 @@ class Agent:
         actionlog.log(tool.name, summary, outcome, args, detail)
 
     def _run_tool(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
+        from alice.tools import screens
+
         refused = self._mode_refusal(tool, args) or self._step_refusal(tool, args)
         if refused is not None:
             return refused
@@ -2586,8 +2588,10 @@ class Agent:
         except LockCycle as e:  # waiting would deadlock with another chat: let the model try another way or later
             return ToolResult(f"{e}; try again once that chat's turn is over", is_error=True)
         t0 = time.monotonic()
+        went: list[str] = []
         try:
-            res = tool.run(self.ctx, **args)
+            with screens.step(tool.name, args, went):
+                res = tool.run(self.ctx, **args)
         except ToolError as e:
             from alice.tools import why
 
@@ -2599,6 +2603,8 @@ class Agent:
         except Exception as e:  # noqa: BLE001 - a tool error must not crash the agent; return it to the model
             res = ToolResult(f"{type(e).__name__}: {e}", is_error=True)
         dur = time.monotonic() - t0
+        if went:  # she is on the other monitor now, and so are her pictures
+            res.text = "\n".join([t for t in (res.text, *went) if t])
         self._log_tool_call(tool.name, args, res, dur)
         self._note_seen(tool, args)
         return res
@@ -2627,7 +2633,7 @@ class Agent:
             from alice.tools import why
 
             state = self.ctx.state
-            on_screen = name in ("reflex", "hands", "ui_act", "windows", "draw", "sketch", "computer")
+            on_screen = name in ("reflex", "hands", "play", "ui_act", "windows", "draw", "sketch", "computer")
             summary_args = {}
             for k, v in why.loggable(args, state).items():
                 s = str(v)

@@ -11,7 +11,7 @@ import pytest
 from alice.modes import drive, own, policy
 from alice.modes.own import NotOwn
 from alice.modes.own import api as w
-from alice.modes.own.hand import ELEMENT, MESSAGE, MISSES, TOUCH, Hand
+from alice.modes.own.hand import ELEMENT, MESSAGE, MISSES, PRESS, TOUCH, Hand
 from alice.modes.own.pointer import OwnPointer
 from alice.tools.base import ToolError
 
@@ -179,6 +179,28 @@ def test_a_drag_holds_the_button_all_the_way(win, hand):
 def test_a_double_click_is_one(win, hand):
     hand.click(1050, 60, clicks=2)
     assert [m[1] for m in win.sent if m[1] in (0x0201, 0x0202, 0x0203)] == [0x0201, 0x0202, 0x0203, 0x0202]
+
+
+def test_a_double_click_where_the_users_pointer_lies_too(win, hand, monkeypatch):
+    """A browser counts no press that goes up in the same millisecond: down and up need a moment between them, and the user's
+    pointer is kept out for that long."""
+    win.pointer_at = (1060, 70)
+    covers, rests = [], []
+    monkeypatch.setattr(win, "shield", lambda root, *at: covers.append((root, len(win.sent))), raising=False)
+    sleep = hand.sleep
+    monkeypatch.setattr(hand, "sleep", lambda s: rests.append((win.sent[-1][1] if win.sent else 0, s)) or sleep(s))
+    hand.click(1050, 60, clicks=2)
+    assert covers[0][0] and covers[-1] == (0, len(win.sent)) and (0x0201, PRESS) in rests and (0x0203, PRESS) in rests
+    covers.clear()
+    hand.click(1050, 60)
+    assert not covers  # one click has no need of it
+
+
+def test_only_the_real_pointer_lies_over_a_thing(win, hand):
+    with pytest.raises(NotOwn):
+        hand.hovers(1050, 60)
+    hand.mouse_down(1050, 60)
+    hand.hovers(1055, 60)  # carrying is hers
 
 
 def test_keys_and_text_go_where_she_clicked_not_where_the_user_types(win, hand):
@@ -630,3 +652,16 @@ def test_turned_off_her_pointer_is_forgotten(monkeypatch):
     monkeypatch.setattr(own, "_last", NS(at=(5, 5), users_window=lambda: (0, 0, 9, 9)))
     assert own.place() == (5, 5)
     assert own.hand_for(NS(state={}, config=NS(data={"drive": {"own_pointer": False}}))) is None and own.place() is None and own.users_window() is None
+
+
+def test_nothing_goes_over_a_thing_first_when_the_mouse_is_her_own(monkeypatch):
+    """Lying over a thing takes the user's pointer, so an ordinary click of hers must not begin with it."""
+    from alice.tools import hands
+
+    ctx = NS(state={own.STATE_KEY: object()}, config=NS(data={"drive": {"own_pointer": True}}))
+    monkeypatch.setattr(policy, "current_mode", lambda c: "drive")
+    monkeypatch.setattr("alice.modes.step_confirm.active", lambda c: False)
+    monkeypatch.setattr(own.sys, "platform", "win32")
+    assert not hands.drives(ctx)
+    with own.real_only(ctx, "a step for the real one"):
+        assert hands.drives(ctx)

@@ -315,15 +315,8 @@ sure that is what the user asked for; the safety gate may ask them to confirm in
 """
 
 
-def build_live_prompt(cwd: Path, config: Any = None) -> str:
-    """ALICE Live's own system prompt (#1552): the bar's short requests don't need the main chat's rules for code,
-    projects, teams and git. The user's personality, instructions and their [live] instructions still come with it,
-    shortened, and the Environment block stays last, as in build_system_prompt."""
-    from alice.guard import PROMPT_RULE
-
-    from alice.providers.prompt_cache import DYNAMIC_HEADING
-
-    text = LIVE_PROMPT.format(untrusted_rule=PROMPT_RULE).rstrip()
+def own_words(config: Any = None) -> list[str]:
+    """What the user wrote for ALICE herself, shortened for Live: her personality, their instructions, how to use the computer."""
     extras = []
     body = personality_text()
     if body:
@@ -338,6 +331,19 @@ def build_live_prompt(cwd: Path, config: Any = None) -> str:
     if how:
         extras.append("# How the user wants you to use their computer (Settings > Computer control)\n"
                       "Follow this whenever you use the screen, mouse or keyboard.\n" + how[:1500])
+    return extras
+
+
+def build_live_prompt(cwd: Path, config: Any = None) -> str:
+    """ALICE Live's own system prompt (#1552): the bar's short requests don't need the main chat's rules for code,
+    projects, teams and git. The user's personality, instructions and their [live] instructions still come with it,
+    shortened, and the Environment block stays last, as in build_system_prompt."""
+    from alice.guard import PROMPT_RULE
+
+    from alice.providers.prompt_cache import DYNAMIC_HEADING
+
+    text = LIVE_PROMPT.format(untrusted_rule=PROMPT_RULE).rstrip()
+    extras = own_words(config)
     return text + ("\n\n" + "\n\n".join(extras) if extras else "") + "\n\n" + DYNAMIC_HEADING + "\n\n" + \
         environment(cwd, config)
 

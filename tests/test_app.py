@@ -663,7 +663,7 @@ def test_background_limit(app, monkeypatch):
     client.post("/api/send", json={"text": "2"})
     assert _wait(lambda: state.agent.busy)
     r = client.post("/api/new", json={})
-    assert r.status_code == 409 and "background chats" in r.json()["error"]
+    assert r.status_code == 409 and "background chat" in r.json()["error"]
     release.set()
     assert _wait(lambda: not state.running() and not state.agent.busy)
 

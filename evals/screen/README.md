@@ -45,7 +45,12 @@ The report says it at the top, because the two answer different questions.
 | Use it | after every change; GitHub does it on Windows for pull requests that touch these parts | before and after a change that should make her better |
 
 `--habit` picks how the stand-in behaves: `good`, `talker` (says it does it and calls nothing, says "done" half way), `beside`
-(points beside the thing first) or `doubter` (does it and says that it couldn't).
+(points beside the thing first), `doubter` (does it and says that it couldn't) or `ahead` (hands over in one call every step it can
+foresee; a look at the screen in a job's plan ends the stretch, so nobody says by hand which steps go together).
+
+A live model needs about two seconds for each answer, and the hands stand still meanwhile. The report counts these waits and the
+seconds the hands stood still between two inputs. `--thinks 1.8` lets the stand-in wait as long: `good` against `ahead` then shows
+what a whole stretch in one call saves. How far ahead the real model does think is not in it.
 
 A stand-in doesn't read what ALICE tells the model. Better sentences in her prompt or results change nothing in its numbers: only
 `--gemini` shows those.

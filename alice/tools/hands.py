@@ -18,10 +18,10 @@ import time
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from alice.reflex.close_up import Region
-from alice.tools import held, mouse, stale, typed, until, why
+from alice.tools import held, mouse, screens, stale, typed, until, why
 from alice.tools import pace as pacing
 from alice.tools.computer import AGAIN
 from alice.tools.base import COMPUTER, Tool, ToolContext, ToolError, ToolResult, obj
@@ -54,6 +54,8 @@ REACT_KEYS = 0.35  # s ...and that keys did: in a game many of them rightly chan
 CALM = 0.6  # s at most after that for the screen to come to rest
 REST = 0.3  # s without a change that are rest: a button lights up first, and what it opens comes a moment later...
 REST_PLAY = 0.1  # s ...but a game or a list answers an arrow at once: a move there took as long as two
+CLOSES_UP = 0.15  # s for the rest of a list to close up after she took something out of it
+SHOWS = 0.25  # s for a menu to open under the pointer
 HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
 CHANGED = "RESULT: the screen changed."
 ASKED_FOR = "The picture shows whether it is what they asked for."
@@ -65,6 +67,8 @@ CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "triple_click": ("l
 BUTTONS = ("left", "right", "middle", *mouse.SIDE)
 POINTED = (*CLICKS, "move", "drag", "scroll", "follow")
 DOES = (*POINTED, "press", "release", "key", "type", "wait", "watch")
+NAMED = 1.5  # s to look for the name of a thing whose point is known as well
+SEES = 6.0  # s for what a step was expected to bring
 FAR = 3000  # thousandths of the picture: the most one step moves the mouse by
 
 
@@ -91,6 +95,9 @@ class Step:
     corners: Pace | None = None  # go from point to point, nothing between them, and stay on each as long as this says
     carry: Carry | None = None  # it moves a thing from one place to another: was it picked up? (alice/tools/carried.py)
     number: int = 0  # which step of the call
+    on: str = ""  # what its target is called, looked for right before the step (alice/tools/by_name.py)
+    to: str = ""  # drag: ...and what it is dropped on
+    see: str = ""  # what has to be there after it, by its name; the steps after it are meant for that
 
     def describe(self) -> str:
         what = self.do.replace("_", " ")
@@ -104,7 +111,9 @@ class Step:
             what += f" by {self.by[0]} right, {self.by[1]} down"
         if self.sideways:
             what += " sideways"
-        if len(self.points) > 1:
+        if self.on:
+            what += f' "{self.on[:40]}"' + (f' to "{self.to[:40]}"' if self.to else "")
+        elif len(self.points) > 1:
             what += f" through {self.said} points" if self.do in ("drag", "move") else f" on {len(self.points)} points"
         return what + (f" x{self.times}" if self.times > 1 else "") + (f" holding {'+'.join(self.hold)}" if self.hold else "")
 
@@ -159,12 +168,15 @@ def read_step(raw: Any, n: int, screen: Region, pressed: list[str] | None = None
         step.by = round(right / 1000 * screen.width), round(down / 1000 * screen.height)
     step.here = raw.get("here") is True and do in CLICKS and not step.points
     step.sideways = raw.get("sideways") is True and do == "scroll"
-    if do in POINTED and not step.points and step.by is None and not step.here:
-        raise ToolError(f"step {n}: {do} needs points")
+    step.on, step.to, step.see = (" ".join(str(raw.get(k) or "").split())[:200] for k in ("on", "to", "see"))
+    if step.on and do not in (*POINTED, "type") or step.to and do != "drag":
+        raise ToolError(f"step {n}: {'to is for drag' if step.to else 'on is for ' + ', '.join((*POINTED, 'type'))}")
+    if do in POINTED and not step.points and step.by is None and not step.here and not step.on:
+        raise ToolError(f"step {n}: {do} needs points, or on: the name of the thing")
     step.said = len(step.points)
     if raw.get("curve") is True and do in ("drag", "move"):
         step.points = [_inside(screen, *p) for p in rounded(step.points)]
-    if do == "drag" and len(step.points) < 2:
+    if do == "drag" and len(step.points) + bool(step.on) + bool(step.to) < 2:
         raise ToolError(f"step {n}: drag needs two points or more: where it is picked up, the way, where it is let go")
     if do == "key":
         step.keys = str(raw.get("keys") or "").split()
@@ -268,6 +280,18 @@ def the_screen() -> tuple[Region, int]:
         mon = Screen._monitor(sct)
         number = next((n for n, m in enumerate(sct.monitors) if n and m == mon), 1)
     return Region(mon["left"], mon["top"], mon["width"], mon["height"]), number
+
+
+def pictured(ctx: ToolContext) -> tuple[Region, int]:
+    """The monitor of the picture that the running answer was made from, where that is known: with two of them she may have gone to
+    the other one since."""
+    seen = stale.seen_by(ctx) if screens.several() else None
+    base = seen.base() if seen is not None else None
+    if base is not None:
+        there = screens.monitors()
+        if (mon := screens.SCREENS.of(base[1], there)) is not None:
+            return Region(mon["left"], mon["top"], mon["width"], mon["height"]), there.index(mon)
+    return the_screen()
 
 
 # ------------------------------------------------------------------ what a point or the keyboard would touch
@@ -518,6 +542,8 @@ def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, w
     from alice.modes import own
 
     changed = _what_changed(monitor, earlier, before, most, where, rest)
+    if changed is not True and screens.elsewhere(monitor):  # what it opened came up on the other monitor
+        changed = True
     own.verdict(None if changed is None else bool(changed))
     return changed
 
@@ -566,16 +592,21 @@ def _what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, 
 
 
 def drives(ctx: ToolContext) -> bool:
-    """May the pointer go somewhere now, before the step itself, without asking?"""
-    from alice.modes import step_confirm
+    """May the pointer go somewhere now, before the step itself, without asking? Not where ALICE has one of her own: nothing lights up
+    under it, and to lie over a thing it would have to be the user's (alice/modes/own/hand.py `hovers`)."""
+    from alice.modes import own, step_confirm
     from alice.modes.policy import current_mode
 
-    return current_mode(ctx) == "drive" and not step_confirm.active(ctx)
+    return current_mode(ctx) == "drive" and not step_confirm.active(ctx) and own.hand_for(ctx) is None
 
 
 # ------------------------------------------------------------------ the input itself
 class _Stopped(Exception):
     pass
+
+
+class Slid(why.Failed):
+    """The thing slid away in the last moment. Nothing was sent."""
 
 
 class _TakenOver(Exception):
@@ -972,11 +1003,15 @@ class Call:
     drawing: bool = False  # the last step drew a line
     before: Any = None  # the screen before the step in front of a `wait`
     typed: str = ""  # what is known of the last text (alice/tools/typed.py)
+    last: Callable[[], bool] | None = None  # right before the first input: is all still where it was? (alice/tools/pointed.py)
+    dropped: float = 0.0  # when she dropped something
+    lent: bool = False  # the user's own pointer lies on something for her: the step before was a `move`
+    again: bool = False  # one round of many: each is about the place, whatever lies there by now
     seen: list[tuple[float, Any]] = field(default_factory=list)
 
     def landing(self, step: Step, n: int, first: bool) -> None:
         """Right before a step goes out: is there still what it was chosen for?"""
-        if self.check is None:
+        if self.check is None or step.on and step.points:  # by its name: it was found there a moment ago
             return
         if step.do in ("key", "type"):
             if (self.hand is None or not self.hand.types_elsewhere()) and self.check.keyboard():
@@ -987,12 +1022,26 @@ class Call:
                 if wrong := self.check.landing(*p, pixels=not (line and self.drawing), click=step.do in CLICKS):
                     raise why.Failed(stale.told(wrong, n, len(self.plan)), why.WRONG_WINDOW if wrong == stale.WINDOW else why.CHANGED)
 
+    def follow(self, stroke: Step) -> None:
+        """Her earlier steps may have made the next thing slide: the cards below a card she took close up. Not for a place that is
+        used more than once (a swipe, a button pressed three times): there it is the place that counts."""
+        if self.check is None or self.again or self.planned or stroke.every or stroke.times > 1 or stroke.here or stroke.on or stroke.do not in (*CLICKS, "drag") or len(stroke.points) > 2:
+            return
+        at = stroke.points[0]
+        if sum(s.do in (*CLICKS, "drag") and p == at for s in self.plan for p in (s.points if s.do in CLICKS else s.points[:1])) > 1:
+            return
+        time.sleep(max(0.0, self.dropped + CLOSES_UP - time.monotonic()))
+        if (now := self.check.followed(*at)) is not None:
+            self.check.expect([now])
+            stroke.points = [now, *stroke.points[1:]]
+
     def did(self, step: Step) -> None:
         if self.check is not None:
             self.check.did(step.points if step.do in (*CLICKS, "drag") or step.hold else [])
         if step.do in (*CLICKS, "drag"):
             self.clicked = step.points[-1]
             self.drawing = step.do == "drag" and len(step.points) > 2
+            self.dropped = time.monotonic() if step.do == "drag" and not self.drawing else 0.0
         elif step.do == "key":  # tab, enter, ctrl+f: the keyboard may be somewhere else now
             self.clicked = None
 
@@ -1004,8 +1053,10 @@ class Hands(Tool):
         "- Use it for what has no name to click: drag (cards, files, clips on a timeline, tiles), games, canvas, "
         "maps and street view, sliders, a beat or a melody, many clicks or keys in a row.\n"
         "- For one named button or link use reflex: it finds it by its name. For a drawing use sketch.\n"
-        "- Put every step you are already sure of into one call, in order. Stop where you must see the result first: the "
-        "screen as it is then comes back with the answer.\n"
+        "- Every call costs two seconds in which nothing happens: hand over the whole stretch you can foresee, a form, a way through menus, "
+        "a round of a game. What will only come up later has no point yet: give its name as `on`; it is waited for and found then. "
+        "Say with `see` what must be there after a step; if it isn't, the rest is not done and you get the picture.\n"
+        "- The same again and again: repeat. Work that has to go on without a pause: more.\n"
         "Points are [y, x], each 0-1000 of the newest screen picture, y first."
     )
     parameters = obj({
@@ -1019,6 +1070,10 @@ class Hands(Tool):
                        "the screen and get a picture of every change, for things that show only briefly."},
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
                            "description": "[[y, x], ...]"},
+                "on": {"type": "string", "description": "Instead of points: the name of the thing as it is written there, or will be: a button, a field, "
+                       "a menu entry, a file. For type: this field is clicked first. With one point too when several are called so."},
+                "to": {"type": "string", "description": "For drag with on: the name of what it is dropped on."},
+                "see": {"type": "string", "description": "A name or words that are on the screen once this step has worked. Only then the next step is done."},
                 "curve": {"type": "boolean", "description": "For drag: a smooth curve through the points instead of straight lines "
                                                             "with corners. For anything round; about 12 points for a closed shape."},
                 "keys": {"type": "string", "description": "For key: one key or combination, or several separated by spaces, "
@@ -1045,7 +1100,14 @@ class Hands(Tool):
                           "to the next, kept exactly (a beat, a melody)."},
             }, "required": ["do"]}},
         "expect": {"type": "string", "description": "What will be seen on the screen if it works, in a few words. Not needed in a game."},
-    }, ["steps"])
+        "repeat": {"type": "object", "description": "Do all the steps again and again, without a pause.", "properties": {
+            "times": {"type": "integer", "description": "How often in all. For 'until I say stop': 10000."},
+            "until": {"type": "string", "enum": ["there", "gone"], "description": "Or until the thing called `text` has come, or is gone."},
+            "text": {"type": "string", "description": "The name it goes by there"}}},
+        "more": {"type": "boolean", "description": "More steps follow in your next call: these go on while you write them."},
+        "instead": {"type": "boolean", "description": "Only while steps still go on: drop what is left of them and do these. Without it new ones "
+                                                      "come after them. No steps at all: let it go on and get the next picture."},
+    }, [])
     risk = COMPUTER
 
     def summary(self, args: dict[str, Any]) -> str:
@@ -1053,28 +1115,40 @@ class Hands(Tool):
         does = [str(s.get("do") or "?") for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
         return ", ".join(does[:6]) + (f" (+{len(does) - 6})" if len(does) > 6 else "")
 
-    def run(self, ctx: ToolContext, steps: Any = None, expect: str = "") -> ToolResult:
+    def run(self, ctx: ToolContext, steps: Any = None, expect: str = "", repeat: Any = None, more: Any = None, instead: Any = None) -> ToolResult:
         from alice.modes.policy import guard
+        from alice.tools import going_on, stretch
 
+        live = stretch.now(ctx)
+        if not steps and (it := live or stretch.ended(ctx)) is not None:
+            return it.answer()
+        if live is None and (it := stretch.ended(ctx)) is not None and it.error is not None:
+            return it.answer()  # it went wrong, and these steps were written without knowing it
+        if not steps and going_on.now(ctx) is not None:  # a tune that is being played
+            return going_on.wait(ctx, stretch.LOOK)
         if not isinstance(steps, list) or not steps:
             raise ToolError("steps is a list of steps, e.g. [{\"do\": \"click\", \"points\": [[500, 500]]}]")
         if len(steps) > MAX_STEPS:
             raise ToolError(f"at most {MAX_STEPS} steps in one call; send the first ones and look at the result")
         guard(ctx, self.name, "hands")
-        screen, monitor = the_screen()
+        screen, monitor = pictured(ctx)
         plan = read_plan(steps, screen)  # all are checked before the first is sent
+        again = stretch.read_repeat(repeat)
+        job = stretch.Job(steps, expect, again, (screen, monitor))
+        if live is not None or again.times > 1 or again.until or more is True or job.seconds() > stretch.LONG:
+            return stretch.go(self, ctx, live, job, more is True, instead is True)
         return self._run(ctx, plan, screen, monitor, expect=expect)
 
     def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True, expect: str = "",
-             looked: bool = False, clicked: tuple[int, int] | None = None) -> ToolResult:
+             looked: bool = False, clicked: tuple[int, int] | None = None, again: bool = False, last: Callable[[], bool] | None = None) -> ToolResult:
         from alice.modes import own
 
         reason = needs_the_real_mouse(plan)
         with own.real_only(ctx, reason) if reason else nullcontext():
-            return self._steps(ctx, plan, screen, monitor, judge, expect, looked, clicked)
+            return self._steps(ctx, plan, screen, monitor, judge, expect, looked, clicked, again, last)
 
     def _steps(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool, expect: str, looked: bool,
-               clicked: tuple[int, int] | None) -> ToolResult:
+               clicked: tuple[int, int] | None, again: bool, last: Callable[[], bool] | None) -> ToolResult:
         """`judge`: say whether the screen shows that it did something (alice/tools/pointed.py says it itself). `looked`: it has
         also made sure that the screen is still the one the point was chosen on. `clicked`: where the click right before this went."""
         from alice.modes import drive, dry_run, own
@@ -1085,11 +1159,12 @@ class Hands(Tool):
         ctx.state["last_outcome"] = None
         planned = dry_run.active(ctx)
         acts = [s for s in plan if s.do not in ("wait", "watch", "move", "follow") or s.hold]
-        moved, carry = [(n, s) for n, s in enumerate(plan, 1) if s.do == "drag" and len(s.points) == 2], Carry()
+        moved, carry = [(n, s) for n, s in enumerate(plan, 1) if s.do == "drag" and (len(s.points) == 2 or s.on)], Carry()
         for n, s in moved:
             s.carry, s.number = carry, n
         if moved:
             moved[0][1].grip = FIRST_GRIP
+        hovers = judge and not planned and not again
         judge = judge and bool(acts) and not planned
         earlier = picture(monitor) if judge and needs_gate("click") else None
         before = picture(monitor) if earlier is not None else None
@@ -1098,7 +1173,7 @@ class Hands(Tool):
             computer.unpark_mouse(screen.left + screen.width // 2, screen.top + screen.height // 2)
         started = time.monotonic()
         call = self._call(ctx, pg, plan, screen, monitor, planned, before, looked)
-        call.clicked, call.judge = clicked, judge
+        call.clicked, call.judge, call.again, call.last = clicked, judge, again, last
         notes: list[str] = []
         try:
             for n, step in enumerate(plan, 1):
@@ -1110,6 +1185,8 @@ class Hands(Tool):
                     return note
                 if note:
                     notes.append(note)
+            if (end := plan[-1]).do == "move" and end.points and not end.hold and hovers:
+                time.sleep(SHOWS)  # what opens under the pointer is to be in the picture that goes back
         finally:
             with drive.monitor.tag.ours():
                 call.grip.let_go()
@@ -1156,7 +1233,7 @@ class Hands(Tool):
         if looked or planned:
             return call
         check = stale.Check(ctx, screen, before)
-        lands = [s for s in plan if s.do in (*CLICKS, "drag")]
+        lands = [s for s in plan if s.do in (*CLICKS, "drag") and s.points and not s.on]
         spots = [p for s in lands for p in (s.points if s.do in CLICKS else (s.points[0], s.points[-1]))]
         if check.base is None and before is None and len(lands) > 1:
             check.start = picture(monitor)
@@ -1169,10 +1246,16 @@ class Hands(Tool):
         from alice.modes import drive
 
         plan = call.plan
+        named = bool(step.on) and not call.planned
         if n < len(plan) and plan[n].until in (until.CHANGE, until.STILL) and not call.planned:
             call.before = picture(call.monitor)
         try:
-            return self._one(ctx, step, call, n)
+            if named:
+                step = self._found(ctx, step, call, n)
+            note = self._one(ctx, step, call, n)
+            if step.see and not call.planned and isinstance(note, str):
+                self._see(ctx, step, call)
+            return note
         except pg.FailSafeException:
             raise why.Failed(self._far(n, plan, "the mouse is in a corner of the screen, the emergency stop: nothing more was sent"),
                              why.CORNER) from None
@@ -1192,6 +1275,42 @@ class Hands(Tool):
         except ToolError as e:
             e.args = (self._far(n, plan, str(e)),)  # the same kind of refusal, with how far it got
             raise
+
+    def _found(self, ctx: ToolContext, step: Step, call: Call, n: int) -> Step:
+        """The step with the place where the thing of that name is now. For text it is clicked first."""
+        from alice.tools import by_name
+
+        def where(name: str, near: tuple[int, int] | None, field: bool = False) -> tuple[int, int]:
+            """`near`: the point that came with the name. What is there already needs no long wait, and what goes by another name
+            for Windows is still at its point, if the screen there is what it was."""
+            try:
+                spot = by_name.find(name, call.screen, lambda s: _rest(ctx, time.monotonic() + s), call.hand, near, field,
+                                    limit=by_name.LIMIT if near is None else min(NAMED, by_name.LIMIT))
+            except by_name.NotThere as e:
+                if near is not None:
+                    call.landing(Step("click", [near]), n, True)
+                    return near
+                raise why.Failed(f"NOT RUN any further: {e}. Look at the newest picture and go on from there.", why.TOO_EARLY) from None
+            return _inside(call.screen, spot.x, spot.y)
+
+        if step.do == "type":
+            at = where(step.on, step.points[0] if step.points else None, True)
+            self._one(ctx, Step("click", [at], on=step.on, said=1), call, n)
+            return replace(step, points=[], on="")
+        first = [where(step.on, step.points[0] if step.points and step.do != "drag" else None)]
+        if step.do == "drag":
+            last = [where(step.to, None)] if step.to else step.points[-1:]
+            step.points, step.said = [*first, *last], 2
+        else:
+            step.points, step.said = first, 1
+        return step
+
+    def _see(self, ctx: ToolContext, step: Step, call: Call) -> None:
+        """What the model expected of this step has to be there, before the steps that were written for it are done."""
+        came = until.wait(until.THERE, step.see, call.screen, lambda: picture(call.monitor), None, SEES, lambda s: _rest(ctx, time.monotonic() + s))
+        if came is False:
+            raise why.Failed(f'NOT RUN any further: you expected "{step.see[:80]}" after this step, and it did not come. Look at the newest picture: '
+                             "did the step do something else?", why.TOO_EARLY)
 
     @staticmethod
     def _far(n: int, plan: list[Step], what: str) -> str:
@@ -1320,6 +1439,7 @@ class Hands(Tool):
         pause = pace.preview if pace == drive.SPEED_PROFILES["deliberate"] else 0.0
         start, note, hand = time.monotonic(), "", own.hand_for(ctx)
         for i, stroke in enumerate(step.strokes()):
+            call.follow(stroke)
             at = stroke.points[0] if stroke.points else None
             with views.Aim(*(at or (0, 0)), step.do, on=at is not None) as aim, ExitStack() as turns:
                 _gate(ctx, stroke)  # right before each: an earlier one may have put another button in that place
@@ -1349,7 +1469,12 @@ class Hands(Tool):
 
                         note = own.stroke(partial(followed, *stroke.points[0], stroke.colour))
                     else:
-                        own.stroke(partial(self._now, ctx, stroke))
+                        if call.last is not None and not i and not call.last():
+                            raise Slid(stale.told(stale.LOOKS, n, len(call.plan)), why.CHANGED)
+                        # What opened under the user's pointer is pressed with it too: it closes when another one comes by
+                        with own.real() if call.lent and step.do in CLICKS else nullcontext():
+                            own.stroke(partial(self._now, ctx, stroke))
+                        call.lent = step.do == "move" and bool(step.points) and hand is not None
                 call.did(stroke)
                 if ctx.cancelled():  # it was cut short (a held key), so it is not said to be done
                     raise _Stopped

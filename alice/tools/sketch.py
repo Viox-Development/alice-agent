@@ -23,7 +23,7 @@ from typing import Any, Callable
 from alice.reflex.close_up import Region
 from alice.tools import penplan
 from alice.tools.base import COMPUTER, Tool, ToolContext, ToolError, ToolResult, obj
-from alice.tools.hands import NOT_SEEN, Hands, Step, the_screen
+from alice.tools.hands import NOT_SEEN, Hands, Step, drives, pictured
 from alice.tools.pace import WINDOWS, next_frame, paces
 from alice.tools.penplan import Area, Line, Plan
 from alice.tools.svg import BadSvg, Colour, Drawing, read
@@ -239,7 +239,7 @@ class Sketch(Tool):
         b = _numbers(box)
         if len(b) != 4 or not all(0 <= v <= 1000 for v in b) or b[2] - b[0] < 10 or b[3] - b[1] < 10:
             raise ToolError("box is [top, left, bottom, right] of the free part of the canvas, each 0-1000 of the newest picture")
-        screen, monitor = the_screen()
+        screen, monitor = pictured(ctx)
         (x0, y0), (x1, y1) = screen.point(b[0], b[1]), screen.point(b[2], b[3])
         whole = Region(x0, y0, x1 - x0, y1 - y0)
         skipped = dry_run.intercept(ctx, self.name, "draw", target=f"a drawing of {len(drawing.shapes)} shapes",
@@ -284,8 +284,9 @@ class Artist:
 
     def press(self, at: tuple[int, int]) -> None:
         """A button or a colour of the app."""
-        self.send(Step("move", [at], said=1))
-        self.beat()
+        if drives(self.ctx):
+            self.send(Step("move", [at], said=1))
+            self.beat()
         self.send(Step("click", [at], said=1, seconds=max(GRIP, self.hover)))
         self.beat()
 
@@ -366,7 +367,7 @@ class Artist:
             try:
                 self.send(*(self.step(ln) for ln in some))
             except ToolError as e:  # "3 of 12 steps were done": they are on the canvas and can be taken back
-                done = re.search(r"\((\d+) of \d+ steps", str(e))
+                done = re.search(r"\((\d+) of \d+ steps?", str(e))
                 self.lines += int(done[1]) if done else 0
                 raise
             self.lines += len(some)

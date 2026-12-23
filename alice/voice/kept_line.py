@@ -104,12 +104,14 @@ class Line:
     def _answer(row: Row, calls: list[tuple[str, str]]) -> None:
         try:
             row.ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                {"id": i, "name": n, "response": {"result": DONE}, "scheduling": "SILENT"} for i, n in calls]}}))
+                {"id": i, "name": n, "response": {"result": DONE}, **({} if row.facts.get("how") else {"scheduling": "SILENT"})}
+                for i, n in calls]}}))
         except Exception:  # noqa: BLE001
             row.dead = True
 
     def _sit(self, row: Row) -> None:
         from alice.voice.live import decode
+        from alice.voice.live_mind import only_the_end
 
         pong: Any = None
         asked = looked = time.time()
@@ -117,6 +119,7 @@ class Line:
             while not row.out.is_set() and not row.dead:
                 try:
                     msg = decode(row.ws.recv(timeout=self.LOOK))
+                    msg = only_the_end(msg) if row.facts.get("how") else msg
                     row.seen = time.time()
                     if "goAway" in msg:
                         row.dead = True

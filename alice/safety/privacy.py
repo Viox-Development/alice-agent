@@ -51,6 +51,7 @@ class WindowInfo:
     rect: Rect | None
     foreground: bool = False
     handle: int = field(default=0, compare=False)  # Windows: the HWND
+    on_top: bool = field(default=False, compare=False)  # Windows: it stays before the others whichever is used
 
 
 def _names(value: Any) -> tuple[str, ...]:

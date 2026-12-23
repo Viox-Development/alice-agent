@@ -210,3 +210,69 @@ def test_steps_by_hand_stop_at_a_row_that_has_moved(lst):
     lst.show([NAMES[8], *NAMES[:6]])
     check._shot = None
     assert check.landing(x - 1000, y) == "" and check.landing(x - 1000, y, click=True) == stale.LOOKS
+
+
+# ------------------------------------------------------------------ the thing itself, after her own first step
+def column(names, k=1.0):
+    img = Image.new("L", (900, 700), 240)
+    d = ImageDraw.Draw(img)
+    for x in (30, 320, 610):
+        d.rectangle((x, 20, x + 260, 680), fill=228)
+    for i, name in enumerate(names):
+        d.rounded_rectangle((50, 60 + 66 * i, 270, 114 + 66 * i), 6, fill=255, outline=190)
+        d.text((66, 78 + 66 * i), name, fill=20, font=FONT)
+    return img if k == 1 else img.resize((round(900 * k), round(700 * k)))
+
+
+def slid(was, now, x, y, k=1.0):
+    r = round(36 * k)
+    x, y = round(x * k), round(y * k)
+    return moved.slid(was, now, (x - r, y - r, x + r, y + r), k)
+
+
+@pytest.mark.parametrize("k", [1, 0.667, 0.5])
+def test_the_cards_below_the_one_she_took_have_closed_up(k):
+    cards = ["Fatura", "Kira", "Market", "Dişçi", "Rapor"]
+    was, now = column(cards, k), column([c for c in cards if c != "Kira"], k)
+    for i in (2, 3, 4):
+        assert slid(was, now, 90, 87 + 66 * i, k) == pytest.approx((0, -66 * k), abs=1.5)
+    assert slid(was, column(cards[:2], k), 90, 87 + 66 * 3, k) is None, "it is gone"
+
+
+def test_one_of_many_is_not_guessed():
+    was = column(["Aç", "Aç", "Aç", "Aç"])
+    assert slid(was, column(["Aç", "Aç", "Aç"]), 90, 87 + 66 * 2) == moved.LOST
+
+
+@pytest.mark.parametrize("k", [1, 0.667, 0.5])
+def test_a_card_that_is_held_where_nothing_is_written(k, monkeypatch):
+    """She points at the middle of a card and its name stands at the left."""
+    from types import SimpleNamespace
+
+    from alice.reflex.close_up import Region
+    from alice.tools import stale
+
+    cards = ["Fatura", "Kira", "Market", "Dişçi", "Rapor", "Sunum"]
+    check = stale.Check(SimpleNamespace(state={}), Region(0, 0, 900, 700), column(cards, k))
+    left = [c for c in cards if c not in ("Fatura", "Market")]
+    monkeypatch.setattr(check, "_capture", lambda part: column(left).crop((part.left, part.top, part.left + part.width, part.top + part.height)))
+    check.did([(160, 87), (450, 400)])
+    check.did([(160, 87 + 66), (450, 400)])
+    for i, up in ((1, 1), (3, 2), (5, 2)):
+        assert check.followed(160, 87 + 66 * i) == pytest.approx((160, 87 + 66 * (i - up)), abs=3)
+
+
+def test_the_last_look_sees_a_row_that_slid_while_the_press_was_made_ready(monkeypatch):
+    from types import SimpleNamespace
+
+    from alice.reflex.close_up import Region
+    from alice.tools import stale
+
+    check, was = stale.Check(SimpleNamespace(state={}), Region(0, 0, 1000, 500)), rows(NAMES[:4])
+    now = [was]
+    monkeypatch.setattr("alice.reflex.close_up.capture", lambda part: now[0].crop((part.left, part.top, part.left + part.width, part.top + part.height)))
+    assert check.still(was, *row(2))
+    now[0] = rows(NAMES[:4], lit=2)
+    assert check.still(was, *row(2)), "it lit up"
+    now[0] = rows([NAMES[8], *NAMES[:4]])
+    assert not check.still(was, *row(2))

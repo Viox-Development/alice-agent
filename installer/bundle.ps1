@@ -24,7 +24,7 @@ $Out = (Resolve-Path $Out).Path
 if (-not $SkipSource) {
     # The committed source only (no local files, history, tests or build leftovers): what git archive gives.
     $zip = Join-Path ([IO.Path]::GetTempPath()) ("alice-src-" + [guid]::NewGuid() + ".zip")
-    git archive --format=zip -o $zip HEAD -- . ":!tests" ":!android" ":!evals" ":!relay" ":!.github" ":!.claude"
+    git archive --format=zip -o $zip HEAD -- . ":!tests" ":!android" ":!evals/tasks" ":!relay" ":!.github" ":!.claude"
     if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
     # Zip, not tar: Windows' bsdtar skips git's long-name tar entries, and a GNU tar from Git reads "C:\" as a host.
     Expand-Archive -LiteralPath $zip -DestinationPath $Out -Force

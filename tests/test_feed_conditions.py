@@ -166,7 +166,7 @@ def test_sessiz_saat_bitince_ozet_gelir(tmp_path, monkeypatch):
     assert sent == []
     clock.t = at(8, 1)
     m.collect()                                  # no new items, but the digest is due
-    assert len(sent) == 1 and sent[0].title == "d: 2 yeni"
+    assert len(sent) == 1 and sent[0].title == "d: 2 new"
     assert "ahmet — a" in sent[0].body and "ahmet — b" in sent[0].body
     assert m.state["d"]["held"] == []
 
@@ -193,7 +193,7 @@ def test_digest_tek_tek_degil_ozet_halinde(tmp_path, monkeypatch):
     assert sent == []                                    # 20 min passed, digest not sent yet
     clock.t = at(12, 45)
     m.collect()
-    assert len(sent) == 1 and sent[0].title == "d: 2 yeni"
+    assert len(sent) == 1 and sent[0].title == "d: 2 new"
 
 
 def test_bekleme_suresinde_gelenler_toplanir(tmp_path, monkeypatch):
@@ -206,7 +206,7 @@ def test_bekleme_suresinde_gelenler_toplanir(tmp_path, monkeypatch):
     assert [n.body for n in sent] == ["ilk"]            # the later ones fall within the cooldown
     clock.advance(10)
     m.collect()
-    assert sent[-1].title == "d: 2 yeni" and "ikinci" in sent[-1].body and "üçüncü" in sent[-1].body
+    assert sent[-1].title == "d: 2 new" and "ikinci" in sent[-1].body and "üçüncü" in sent[-1].body
 
 
 def test_change_modu_oyuna_girince_haber_verir(tmp_path, monkeypatch):

@@ -123,7 +123,7 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setattr(computer, "_pyautogui", lambda: pg)
     monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)
     monkeypatch.setattr(computer, "mouse_position", lambda: pg.at)
-    monkeypatch.setattr(sketch, "the_screen", lambda: (SCREEN, 1))
+    monkeypatch.setattr(sketch, "pictured", lambda ctx: (SCREEN, 1))
     monkeypatch.setattr(close_up, "capture", pg.screen)
     monkeypatch.setattr(hands, "under", lambda x, y: ("", ""))
     monkeypatch.setattr(hands.sys, "platform", "linux")

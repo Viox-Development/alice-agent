@@ -144,7 +144,7 @@ function dmWorkPage(w) {
         acts.push(other);
       }
       body.appendChild(dmwIn(dmwOpen(state, _("Task"), w.title, wvSummary(said.ask || w.summary || "", 200),
-        [w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""], acts,
+        [w.updated ? _("updated {ago}", { ago: luAgo(w.updated) }) : ""], acts,
         // the state, then why it waits or stopped, or what it did last and when (#1396)
         [dmwLabel(state), w.state === "done" ? "" : wvTaskLine(w, rel)].filter(Boolean).join(" · ")), 1));
       if (!items) { body.appendChild(el("span", "at-skel")); return; }
@@ -191,7 +191,7 @@ function dmSuggestPage(g) {
       dmwBtn(_("Not now"), "is-sm", "x", async () => { if (await dmWorkAct("dismiss", { id: g.id })) pop("bell"); }),
     ];
     body.appendChild(dmwIn(dmwOpen("suggested", _("Suggestion"), g.title, wvSummary(g.why || "", 200),
-      [g.ts ? _("added {ago}", { ago: rel(g.ts) }) : ""], acts), 0));
+      [g.ts ? _("added {ago}", { ago: luAgo(g.ts) }) : ""], acts), 0));
     if (g.prompt) body.appendChild(dmwIn(dmwSec(_("What ALICE would do"), dmwAnswer(g.prompt)), 1));
   });
 }
@@ -215,7 +215,7 @@ function dmTaskPage(x) {
       }),
     ];
     body.appendChild(dmwIn(dmwOpen(state, _("Scheduled task"), x.name, wvSummary(x.responsibility || x.description || "", 200),
-      [x.when || "", x.last_run ? _("updated {ago}", { ago: rel(x.last_run) }) : ""], acts), 0));
+      [x.when || "", x.last_run ? _("updated {ago}", { ago: luAgo(x.last_run) }) : ""], acts), 0));
     const res = x.last_error || x.last_result;
     if (res) {
       const a = dmwAnswer(res);
@@ -232,7 +232,7 @@ function dmTeamPage(pr) {
     const n = (pr.members || []).length;
     const acts = [dmwBtn(_("Open the team"), "is-sm", DMWORK_IC.team, () => { pop("bell"); show("proj"); openProject(pr); })];
     body.appendChild(dmwIn(dmwOpen(state, _("Team"), pr.title, wvSummary(pr.goal || "", 200),
-      [n ? wvTeamLine(pr.members) : "", pr.updated ? _("updated {ago}", { ago: rel(pr.updated) }) : ""], acts), 0));
+      [n ? wvTeamLine(pr.members) : "", pr.updated ? _("updated {ago}", { ago: luAgo(pr.updated) }) : ""], acts), 0));
     if (n) {
       const st = (s) => ({ done: "done", stopped: "error", failed: "error", running: "doing", review: "done" }[s] || "");
       body.appendChild(dmwIn(dmwSec(_("The team"), dmwTimeline(wvTeamSteps(pr.members, st), true, null)), 1));
@@ -303,7 +303,7 @@ function dmwChatPage() {
       const row = dmwChatRow();
       const name = wvChatTitle(row, DM.main);
       const { said, state } = dmwChatFacts(items);
-      const facts = [row && row.updated ? _("updated {ago}", { ago: rel(row.updated) }) : ""];
+      const facts = [row && row.updated ? _("updated {ago}", { ago: luAgo(row.updated) }) : ""];
       const line = wvChatLine(state, said.plan, S.pending ? S.pending.size : 0);
       body.replaceChildren(dmwIn(dmwOpen(state, name.kicker, name.title, "", facts,
         [dmwBtn(_("Open the chat"), "is-sm", "chat", () => { pop("pc"); show("chat"); })], line), 0));

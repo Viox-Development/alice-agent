@@ -58,6 +58,12 @@ class Talk:
     joins: Any = None  # the session at work that hears it: more words for a running job
     kept: list[bytes] = field(default_factory=list)  # the sound so far, for the model that takes over
     lock: threading.Lock = field(default_factory=threading.Lock)
+    mic: str = ""  # what it listens with
+    mixed: Any = None  # takes out what the computer plays, where that is in it too (alice/voice/mixed_in.py)
+
+
+# What is said of a microphone that also carries what the computer plays: "plain" and "room" are for the page alone
+MIXED = ("plain", "room", "mixed", "unsure")
 
 
 def _closed_text(why: str) -> str:
@@ -260,7 +266,7 @@ class LiveVoice:
         self._log(f"live bar: the request could not start: {error}")
         self._publish({"type": "info", "level": "err", "text": error or _("could not send")})
 
-    def _open_ear(self) -> dict[str, Any]:
+    def _open_ear(self, name: str = "") -> dict[str, Any]:
         from alice.voice import one_model
         from alice.voice.one_model_bar import FAILED, Ear, voice_gate
 
@@ -275,14 +281,17 @@ class LiveVoice:
             failed = one_model.why_text(self.state.cfg, why[len(FAILED):]) if why.startswith(FAILED) else ""
             self.state.bus.publish({"type": "live", "ear": False, "ear_id": tid, "closed": _closed_text(why), "why": failed})
 
-        def tell(state: str, text: str = "") -> None:
+        def tell(state: str, text: str = "", better: str = "") -> None:
+            if state in MIXED:
+                self.state.bus.publish({"type": "live", "ear_id": tid, "mic": state, "better": better})
+                return
             if state in ("waiting", "waited"):  # a line in the bar for a few seconds, over the words it is about
                 self._publish({"type": "info", "level": "live", "text": _("Still waiting for Gemini…") if state == "waiting" else ""})
                 return
             self.state.bus.publish({"type": "live", "ear_id": tid, "hears": state, "said": text})
 
         ear = Ear(lambda: self._bar_session(open_mic=True), closed, voice_gate(self.state.cfg, self._log), self._log,
-                  on=lambda: one_model.enabled(self.state.cfg), tell=tell)
+                  on=lambda: one_model.enabled(self.state.cfg), tell=tell, name=name)
         with self._lock:
             old, self.ear, self._ear_id = self.ear, ear, tid
         if old is not None:
@@ -326,13 +335,13 @@ class LiveVoice:
 
             global_kill_switch.reset()  # as a typed request does: the stop belonged to an earlier one, and blocks the pictures
         if page and open_mic:
-            return self._open_ear()
+            return self._open_ear(mic)
         pilot = getattr(chat.agent, "pilot", None) if chat.busy else None
         pilot = pilot if pilot is not None and pilot.usable else None
         if chat.busy and pilot is None and not one:  # what is said while ALICE works joins that work as text
             return {"ok": True, "live": False}
         talk = Talk(id=secrets.token_hex(8), session=pilot or (self._bar_session() if one else self._session()), one=one,
-                    joins=pilot)
+                    joins=pilot, mic=mic)
         if open_mic and not one and pilot is None and auto_stop(self.state.cfg) > 0:
             talk.pauses = True
             self._early(talk.session)
@@ -380,6 +389,8 @@ class LiveVoice:
                     return
         finally:
             talk.done.set()
+            if talk.mixed is not None:
+                talk.mixed.close()
 
     def _start_over(self, talk: Talk) -> None:
         """Another model hears it all from the beginning."""
@@ -399,18 +410,43 @@ class LiveVoice:
         with self._lock:
             return self.ear if self._ear_id and secrets.compare_digest(self._ear_id, str(tid)) else None
 
-    def mic(self, tid: str, pcm: bytes) -> dict[str, Any]:
+    def mic(self, tid: str, pcm: bytes, plain: bool = False) -> dict[str, Any]:
+        """`plain`: the sound is as the microphone gives it, without the browser's cleaning."""
         pcm = pcm[:len(pcm) - len(pcm) % 2]
         ear = self._ear(tid)
         if ear is not None:
             self._mine()
-            return {"ok": ear.feed(pcm, self._rate)}
+            return {"ok": ear.feed(pcm, self._rate, plain)}
         talk = self._get(tid)
         if talk is None or talk.done.is_set():
             return {"ok": False, "live": False}
         takes = 16000 if talk.one or talk.joins is not None else 24000
         if self._rate != takes:
             pcm = Audio(pcm, self._rate).resample(takes).pcm
+        if talk.mic and takes == 16000:
+            pcm = self._unmixed(talk, plain, pcm)
+            if not pcm:
+                return {"ok": True}
+        return self._put(talk, pcm)
+
+    def _unmixed(self, talk: Talk, plain: bool, pcm: bytes) -> bytes:
+        """A held key's sound without what the computer plays, as `Ear` does it for an open microphone."""
+        from alice.voice.mixed_in import MixedIn
+
+        before = b""
+        if talk.mixed is None or talk.mixed.plain != plain:
+            if talk.mixed is not None:
+                before = talk.mixed.clean(b"", last=True)
+                talk.mixed.close()
+
+            def tell(what: str) -> None:
+                better = talk.mixed.better() if what == "unsure" else ""
+                self.state.bus.publish({"type": "live", "ear_id": talk.id, "mic": what, "better": better})
+
+            talk.mixed = MixedIn(talk.mic, plain, tell, lambda line: self._log(f"live bar: microphone \"{talk.mic[:80]}\": {line}"))
+        return before + talk.mixed.clean(pcm)
+
+    def _put(self, talk: Talk, pcm: bytes) -> dict[str, Any]:
         try:
             with talk.lock:
                 talk.frames.put_nowait(pcm)
@@ -465,6 +501,9 @@ class LiveVoice:
         talk = self._get(tid)
         if talk is None:
             return {"ok": False, "live": False}
+        if talk.mixed is not None:
+            self._put(talk, talk.mixed.clean(b"", last=True))
+            talk.mixed.close()
         talk.ended.set()
         if not talk.done.wait(getattr(talk.session, "DECIDE_WAIT", 4.0) + 1.0):
             talk.late = True  # still connecting, or the service said nothing at all

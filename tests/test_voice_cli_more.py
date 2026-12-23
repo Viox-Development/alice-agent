@@ -74,7 +74,7 @@ def test_replay_filters_cases_saves_results_and_passes_without_strong_false_wake
     assert vcli._replay(_cfg(), ["--label", "uyanmaliydi", "--strong", "--runs", "3", "--threshold", "0.5"]) == 0
     assert seen == {"threshold": 0.5, "cases": ["a"], "runs": 3}
     text = out()
-    assert "replaying 1 recordings" in text
+    assert "replaying 1 recording" in text
     assert "report thr=0.42 [not markup]" in text
     results = list((corpus_home / "results").glob("*.json"))
     assert len(results) == 1

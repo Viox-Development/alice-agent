@@ -77,6 +77,16 @@ def wait(seconds: float) -> Step:
     return {"do": "wait", "seconds": seconds}
 
 
+def tune(parts: list[str], tempo: float, places: dict[str, Any] | None = None, named: dict[str, str] | None = None) -> Step:
+    """Music, or anything else with a beat, in one step. `places`: a name in the parts -> the id of the thing; `named`: -> its key."""
+    return {"do": "play", "parts": parts, "tempo": tempo, "places": places or {}, "keys": named or {}}
+
+
+def catch(what: Any, press: str, colour: str, most: int) -> Step:
+    """Press this the moment the place has that colour."""
+    return {"do": "catch", "at": [what], "press": press, "colour": colour, "most": most}
+
+
 def sketch(svg: str, box: tuple[Any, Any], colours: dict[str, str]) -> Step:
     """A whole drawing in one step. `box`: its first and last corner; `colours`: #rrggbb -> the id of the pen that has it."""
     return {"do": "sketch", "svg": svg, "at": list(box), "colours": colours}

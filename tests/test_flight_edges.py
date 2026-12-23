@@ -214,7 +214,7 @@ def test_unnumbered_waypoint_is_announced():
     """Bug: an unnumbered waypoint was keyed on None, the same as "nothing announced yet", so it was never called."""
     c, r = airborne()
     c.update(st(10, extra={"wp_x": 1852.0, "wp_z": 0.0}))
-    assert "1 miles to the waypoint." in r.texts()
+    assert "1 mile to the waypoint." in r.texts()
     c.update(st(40, extra={"wp_x": 1852.0, "wp_z": 0.0}))
     assert r.texts().count("to the waypoint") == 1  # the same point is not called again
     c.update(st(70, extra={"wp_x": 0.0, "wp_z": 1852.0}))

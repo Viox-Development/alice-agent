@@ -17,6 +17,8 @@ on:
       - "alice/tools/until.py"
       - "alice/tools/stale.py"
       - "alice/tools/typed.py"
+      - "alice/tools/play.py"
+      - "alice/tools/heard.py"
       - "alice/tools/computer.py"
       - "alice/reflex/**"
       - "alice/modes/**"
@@ -46,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        habit: [good, talker, beside, doubter]
+        habit: [good, ahead, talker, beside, doubter]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

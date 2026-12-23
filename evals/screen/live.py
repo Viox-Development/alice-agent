@@ -19,7 +19,7 @@ from evals.screen.desk import Desk, Screen
 from evals.screen.standin import Calls, StandIn
 
 # What works on the windows of a job. The other tools stay in the model's list, as in use, and answer that they are not there.
-WORKS = {"reflex", "hands", "ui_elements", "ui_act", "look", "draw", "sketch", "windows", "ask_user", "now"}
+WORKS = {"reflex", "hands", "play", "ui_elements", "ui_act", "look", "draw", "sketch", "windows", "ask_user", "now"}
 WINDOW_ACTIONS = {"list", "find", "focus"}
 
 
@@ -138,7 +138,7 @@ class Alice:
         global_kill_switch.reset()
         drive.new_turn()
         if self.model is not None:
-            self.model.begin(case.plan(screen), lambda steps: self.calls(steps, screen))
+            self.model.begin(case.plan, screen, lambda steps: self.calls(steps, screen, case.say), lambda step: self._known(step, screen, case.say))
         at = time.time()
         ok, why = self.app.send(case.say, sid=self.sid)
         if not ok:
@@ -169,6 +169,10 @@ class Alice:
         """The tool calls of the job, in order."""
         return [str(c["function"]["name"]) for m in self.chat.agent.messages if m.get("role") == "assistant" for c in m.get("tool_calls") or []]
 
+    def trips(self) -> int:
+        """How often the model was waited for between two steps: its answers with tool calls in them."""
+        return sum(m.get("role") == "assistant" and bool(m.get("tool_calls")) for m in self.chat.agent.messages)
+
     def results(self) -> list[str]:
         return [" ".join(str(m.get("content") or "").split())[:400] for m in self.chat.agent.messages if m.get("role") == "tool"]
 
@@ -176,7 +180,20 @@ class Alice:
         self._over = True
 
     # ------------------------------------------------------------------ a stand-in's steps as a live model calls them
-    def calls(self, steps: list[dict[str, Any]], screen: Screen) -> Calls:
+    @staticmethod
+    def _ids(step: dict[str, Any]) -> list[str]:
+        return [w if isinstance(w, str) else w[0] for w in step.get("at", [])]
+
+    @staticmethod
+    def _in_words(thing: str, say: str) -> str:
+        """The name of a thing that isn't there yet, when the request itself has it: nobody can foresee any other."""
+        name = thing.partition(":")[2]
+        return name if len(name) > 2 and name.lower() in say.lower() else ""
+
+    def _known(self, step: dict[str, Any], screen: Screen, say: str) -> bool:
+        return all(screen.visible(t) and not screen.covered(t) or self._in_words(t, say) for t in self._ids(step))
+
+    def calls(self, steps: list[dict[str, Any]], screen: Screen, say: str = "") -> Calls:
         from alice.tools import hands
 
         monitor, _n = hands.the_screen()
@@ -191,17 +208,38 @@ class Alice:
                 x, y = x + w // 2 + 9, y + min(h, 40) // 2 + 6
             return [round((y - monitor.top) / monitor.height * 1000, 1), round((x - monitor.left) / monitor.width * 1000, 1)]
         first = steps[0]
+        if first["do"] == "repeat":
+            (_name, args), = self.calls([*first["steps"], *([] if len(first["steps"]) > 1 else first["steps"])], screen, say)
+            return [("hands", {**args, "repeat": {"times": 10000}})]
         if first["do"] == "sketch":
             return [("sketch", {"svg": first["svg"], "box": [v for corner in first["at"] for v in point(corner)],
                                 "colours": [{"colour": c, "at": point(pen)} for c, pen in first["colours"].items()]})]
-        if len(steps) == 1 and first["do"] in ("click", "right_click"):
+        if first["do"] == "play":
+            row = {"parts": first["parts"], "tempo": first["tempo"]}
+            if first["places"]:
+                row["places"] = [f"{name} = {', '.join(map(str, point(thing)))}" for name, thing in first["places"].items()]
+            if first["keys"]:
+                row["keys"] = [f"{name} = {key}" for name, key in first["keys"].items()]
+            return [("play", row)]
+        if first["do"] == "catch":
+            return [("play", {"catch": [{"at": point(first["at"][0]), "press": first["press"], "colour": first["colour"]}], "most": first["most"], "seconds": 30})]
+        if len(steps) == 1 and first["do"] in ("click", "right_click") and "seconds" not in first:
             what = first["at"][0]
             name = screen.name(what if isinstance(what, str) else what[0])
             verb = "sağ tıkla" if first["do"] == "right_click" else "tıkla"
             return [("reflex", {"goal": f'"{name}" üzerine {verb}' if name else f"simgeye {verb}", "at": point(what, first.get("off", False))})]
         out = []
+        names = [r[6] for r in screen.rects.values()]
         for s in steps:
             row = {k: v for k, v in s.items() if k not in ("at", "off")}
+            if self.habit == "ahead" and "at" in s and s["do"] != "scroll":
+                on = [self._in_words(t, say) if t not in screen.rects else screen.name(t) if names.count(screen.name(t)) == 1 else "" for t in self._ids(s)]
+                if len(on) == 1 and isinstance(s["at"][0], str) and on[0]:
+                    row["on"] = on[0]
+                    if s["at"][0] in screen.rects:
+                        row["points"] = [point(s["at"][0])]
+                    out.append(row)
+                    continue
             if "at" in s:
                 row["points"] = [point(p, s.get("off", False)) for p in s["at"]]
             out.append(row)

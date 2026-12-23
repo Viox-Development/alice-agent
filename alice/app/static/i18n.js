@@ -15,6 +15,21 @@
   // (#1045). If it did not load, the app shows English rather than not starting.
   if (window.ALICE_CATALOG && typeof window.ALICE_CATALOG === "object") data.catalog = window.ALICE_CATALOG;
   const fill = (text, vars) => text.replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
+  // English says "3 errors" and "1 error"; the texts are written for many, and one is put right as the numbers go in
+  // (#1763). A translation is left as it is. The words are those of COUNTED in alice/i18n.py.
+  const COUNTED = ("accounts agents answers attempts calls cases changes characters chats checks commands comments commits days deaths "
+    + "degrees e-mails emails errors files findings folders hours images items jobs keys kilometres kilos knots "
+    + "landings lines members messages metres miles minutes models names notes notifications pages pictures pixels "
+    + "points problems projects queries questions recordings records requests results rules samples screenshots "
+    + "searches sentences sources starts steps tabs tasks things times tokens tools turns versions wake-ups wakes "
+    + "warnings words workflows").split(" ");
+  const ONE = { queries: "query", searches: "search", are: "is", were: "was", have: "has", need: "needs" };
+  const MANY = new RegExp("\\{(\\w+)\\} (?:((?:[A-Za-z-]+ ){0,2}?)(" + COUNTED.join("|") + ")\\b( (?:are|were|have|need)\\b)?|(agree|disagree|meet)\\b)", "g");
+  const one = (text, vars) => text.replace(MANY, (all, k, mid, noun, verb, does) => {
+    if (String(vars[k]) !== "1") return all;
+    if (does) return `{${k}} ${does}s`;
+    return `{${k}} ${mid}${ONE[noun] || noun.slice(0, -1)}` + (verb ? " " + ONE[verb.trim()] : "");
+  });
   window.ALICE_LANG = data.lang || "en";
   window.ALICE_LOCALE = data.locale || "en-US";  // dates, numbers, case-insensitive search
   // [[code, own name, has a voice], ...] from alice/locales (#453), for the language pickers in Settings and the setup
@@ -22,7 +37,7 @@
   window.ALICE_LANGUAGES = Array.isArray(data.languages) && data.languages.length ? data.languages : [["en", "English", true]];
   window._ = function (text, vars) {
     const out = (data.catalog && data.catalog[text]) || text;
-    return vars ? fill(out, vars) : out;
+    return vars ? fill(out === text ? one(text, vars) : out, vars) : out;
   };
   // A language without a voice in alice/locales/languages.toml speaks English; the pickers say so under the choice.
   window.voiceNote = function (code) {

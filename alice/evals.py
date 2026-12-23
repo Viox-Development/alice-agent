@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -278,6 +279,19 @@ def run_all(cases: list[Case], on_case=lambda i, o: None, stop=lambda: False, cf
     return outcomes
 
 
+def live_eval() -> int:
+    """`alice eval --live`: evals/mind, which lies beside the package and not in it."""
+    root = str(Path(__file__).resolve().parent.parent)
+    if not (Path(root) / "evals" / "mind").is_dir():
+        print(_("The list of requests isn't in this copy of ALICE. Run: alice update"))
+        return 1
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from evals.mind.__main__ import main
+
+    return main(["--gemini"])
+
+
 def eval_cmd(argv: list[str]) -> int:
     import argparse
 
@@ -290,7 +304,10 @@ def eval_cmd(argv: list[str]) -> int:
     ap.add_argument("--add", action="append", help=_("new case sentence (repeatable)"))
     ap.add_argument("--from-log", type=int, metavar="N", help=_("turn the last N sentences in voice.log into draft cases"))
     ap.add_argument("--feedback", action="store_true", help=_("show the answers you disliked recently"))
+    ap.add_argument("--live", action="store_true", help=_("how well ALICE Live understands hard requests, with your own Gemini key (asks before it starts)"))
     a = ap.parse_args(argv)
+    if a.live:
+        return live_eval()
     if a.feedback:
         rows = recent_feedback(30)
         if not rows:

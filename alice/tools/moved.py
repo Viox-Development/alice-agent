@@ -41,6 +41,55 @@ STRAIGHT = 0.3  # `apart` of a part and itself smeared along its lines: a border
 NEAR = 2  # px of the picture between two parts that have moved by the same
 
 
+ASIDE = 3  # px of the picture: a thing that slides up stays in its column
+FAR = 400  # px of the screen it may have slid
+FLAT = 4.0  # 0-255: the spread of the grey values of a piece with nothing on it
+FOUND, NEXT = 0.92, 0.88  # `likeness` of the thing itself, and of whatever is most like it
+
+
+def slid(was: Any, now: Any, box: Box, k: float) -> Shift | str | None:
+    """Where the thing in `box` of the older picture has slid, straight up or down or to the side, when it is there to be seen and there
+    is only one of it. For the later steps of one call: the first one took a card out of a column, and the others closed up.
+    `now`: the newest picture, as large as the older one. LOST: what is in the box doesn't tell it from others."""
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    x0, y0, x1, y1 = box
+    w, h, far = x1 - x0, y1 - y0, round(FAR * k)
+    thing = np.asarray(was.crop(box), dtype="float32")
+    thing = thing - thing.mean()
+    size = float((thing * thing).sum()) ** 0.5
+    if size < FLAT * (w * h) ** 0.5:
+        return LOST
+
+    def alike(img: Any) -> list[tuple[float, int, int]]:
+        """How like it every place in its column and in its row is."""
+        out = []
+        for upright in (True, False):
+            left, top = (x0 - ASIDE, y0 - far) if upright else (x0 - far, y0 - ASIDE)
+            right, low = (x1 + ASIDE, y1 + far) if upright else (x1 + far, y1 + ASIDE)
+            left, top, right, low = max(0, left), max(0, top), min(img.width, right), min(img.height, low)
+            strip = np.asarray(img.crop((left, top, right, low)), dtype="float32")
+            for i in range((strip.shape[1] - w if upright else strip.shape[0] - h) + 1):
+                lane = strip[:, i:i + w] if upright else strip[i:i + h, :]
+                rows = np.lib.stride_tricks.sliding_window_view(lane, (h, w)).reshape(-1, h * w)
+                flat = rows - rows.mean(axis=1, keepdims=True)
+                like = flat @ thing.reshape(-1) / (np.sqrt((flat * flat).sum(axis=1)) * size + 1e-3)
+                for j in np.flatnonzero(like > NEXT):
+                    out.append((float(like[j]), left + (i if upright else int(j)) - x0, top + (int(j) if upright else i) - y0))
+        return out
+
+    def beside(rows: list[tuple[float, int, int]], dx: int, dy: int) -> bool:
+        return any(abs(r[1] - dx) > w // 3 or abs(r[2] - dy) > h // 3 for r in rows)
+
+    if beside(alike(was), 0, 0):
+        return LOST  # one of many: what it looks like doesn't tell which
+    found = alike(now)
+    best = max(found, default=(0.0, 0, 0))
+    return (best[1], best[2]) if best[0] >= FOUND and not beside(found, best[1], best[2]) else None
+
+
 def _strength(part: Any) -> float:
     from PIL import Image, ImageChops, ImageStat
 

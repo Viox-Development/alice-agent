@@ -33,7 +33,7 @@ def test_turns_tool_call_and_image_note():
     md = chat_markdown("Line count", display_history(fake_messages()))
     assert md.startswith("# Line count\n")
     assert "## You\n\nHow many lines does notes.txt have?\n" in md
-    assert "*(1 image(s) left out)*" in md
+    assert "*(1 image left out)*" in md
     assert "## ALICE\n\nnotes.txt has **42** lines.\n" in md
     assert "<details><summary>Tool: bash" in md
     assert "```\n42 notes.txt\n```" in md and "</details>" in md

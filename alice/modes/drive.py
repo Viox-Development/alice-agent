@@ -48,6 +48,7 @@ DEFAULT_RESUME_AFTER = 2.5  # s the user leaves the mouse and keyboard alone bef
 ANSWER_PRESS = 0.6  # s: a press this shortly before the answer is the answer, whatever window it landed in
 MAX_PAUSE = 120.0  # s a takeover may last before ALICE gives the job back instead of waiting
 ON_TAKEOVER = ("pause", "stop")
+SWITCHES = frozenset({"alt", "alt_l", "cmd", "cmd_l", "cmd_r"})  # as pynput calls them; AltGr is a letter
 BAR_GOES = 0.5  # s ALICE Live's bar gets to go when it lies over the place of a click
 BAR_STAYS_AWAY = 0.15  # s until it is back: the click has to arrive at the window under it first
 
@@ -175,7 +176,9 @@ def _frame(tint: str | None, ttl: float = 6.0) -> None:
         if not client.pointing():
             return
         if tint:
-            views.live_frame(tint, ttl)
+            from alice.tools import screens
+
+            views.live_frame(tint, ttl, **({"on": there} if (there := screens.place()) else {}))
         else:
             views.live_frame_clear()
     except Exception:  # noqa: BLE001 - the frame is a picture: no HUD, no frame
@@ -317,6 +320,8 @@ class UserTakeoverMonitor:
         self.own_window: Callable[[tuple[float, float] | None], bool | None] = _alices_window
         self.driver = 0  # whose input it was last (`_job`)
         self.within: Callable[[], tuple[int, ...]] | None = None  # ALICE's own hand: the windows she works in; the user's hand counts there only
+        self.clicked_at, self.switching_at = -1e9, -1e9  # the user's last click, and Alt or Win: which window comes to the front is their doing
+        self.clicked: tuple[float, float] | None = None  # (alice/tools/screens.py)
         self._questions: tuple[Question, ...] = ()
         self._armed_until = 0.0
         self._lock = threading.Lock()
@@ -420,11 +425,15 @@ class UserTakeoverMonitor:
         return self._take("the mouse moved", moved=True)
 
     def click(self, injected: bool = False, at: tuple[float, float] | None = None, sure: bool = False) -> bool:
+        if at is not None and not self._hers(injected, sure):
+            self.clicked_at, self.clicked = self.clock(), at
         if self._pressed(at or self.anchor, injected):
             return False
         return self._press("a mouse button was pressed", injected, at or self.anchor, sure)
 
     def key(self, name: str = "", injected: bool = False, sure: bool = False) -> bool:
+        if name in SWITCHES and not self._hers(injected, sure):
+            self.switching_at = self.clock()
         if name and name in self.talk_keys:
             return False
         if self._pressed(None, injected):
@@ -585,8 +594,12 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None, own: Any = No
     m = mon or monitor
     if m.taken and not m.paused and global_kill_switch.aborted:  # the takeover itself set the abort: say which it was
         raise _taken(m)
-    hear_out(ctx, sending=True)
     state = getattr(ctx, "state", None)
+    if isinstance(state, dict) and state.get("going_on") is not None:
+        from alice.tools import going_on
+
+        going_on.let_it_end(ctx)
+    hear_out(ctx, sending=True)
     talk_over = state.get("talk_over") if isinstance(state, dict) else None
     if talk_over is not None:  # one live model hears the user while ALICE works (#1590): wait, or give this step up
         talk_over()
@@ -723,7 +736,15 @@ def turn_over(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     frame to show. Another job that uses the mouse keeps its watch: another chat's, or a screen task in the background."""
     from alice.computer_agent import screen_task_running
 
+    if isinstance(getattr(ctx, "state", None), dict) and ctx.state.get("going_on") is not None:
+        from alice.tools import going_on
+
+        going_on.stop(ctx)
     m = mon or monitor
+    if m.driver in (0, _job(ctx)) and not screen_task_running():
+        from alice.tools import screens
+
+        screens.SCREENS.over()
     if m.driver != _job(ctx) or m.tag.sending or screen_task_running():
         return
     m.driver = 0

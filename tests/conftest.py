@@ -56,6 +56,16 @@ def leave_behind(home: Path) -> None:
 
 alice.config.alice_home = _own_home
 
+# An open microphone listens to what the computer plays as well (alice/voice/mixed_in.py): not on the machine of the tests.
+from alice.voice import mixed_in, pc_sound  # noqa: E402
+
+
+def _no_outputs():
+    raise pc_sound.NoSound("a test")
+
+
+mixed_in.OUTPUTS._opener = _no_outputs
+
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 

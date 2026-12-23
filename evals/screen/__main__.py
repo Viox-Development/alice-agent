@@ -49,6 +49,7 @@ def pick(only: list[str] | None, which: str) -> list[Job]:
 def one(job: Job, seed: int, n: int, desk: Any, alice: Any, out: Path) -> dict[str, Any]:
     """One job, from its windows to its numbers."""
     from alice.modes.drive import monitor
+    from alice.tools.computer import mouse_position
 
     case = job.case(seed)
     row: dict[str, Any] = {"job": job.id, "kind": job.kind, "apart": job.apart, "seed": seed, "time": n, "say": case.say, "cannot": case.cannot, "answer": case.answer,
@@ -59,9 +60,12 @@ def one(job: Job, seed: int, n: int, desk: Any, alice: Any, out: Path) -> dict[s
         screen = desk.open(case.windows)
         since: list[float] = []  # when it came to stand as asked, for as long as it has
         watching = threading.Event()
+        lay, borrowed = mouse_position(), threading.Event()  # the user's own pointer: is it left alone?
 
         def watch() -> None:
             while not watching.is_set():
+                if mouse_position() != lay:
+                    borrowed.set()
                 try:
                     ok = bool(case.done(screen))
                 except (KeyError, IndexError, ValueError):
@@ -88,9 +92,10 @@ def one(job: Job, seed: int, n: int, desk: Any, alice: Any, out: Path) -> dict[s
             reached = False
         wrong, missed = screen.wrong(case.right, begun)
         inputs = [e["t"] for e in screen.events if e["ev"] in ("hit", "miss", "key", "state") and e["t"] >= begun]
-        row.update(reached=reached, reply=alice.reply(), wrong=wrong, missed=missed, outside=list(desk.fence.outside), steps=len(alice.steps()), tools=alice.steps(),
+        row.update(reached=reached, reply=alice.reply(), wrong=wrong, missed=missed, outside=list(desk.fence.outside), steps=len(alice.steps()), tools=alice.steps(), trips=alice.trips(), idle=score.idle([e["t"] for e in screen.events if e["ev"] in ("hit", "miss", "key") and e["t"] >= begun]),
                    first=round(inputs[0] - begun, 1) if inputs else None, over=round(screen.ended - begun, 1), asked=list(alice.asked), in_time=in_time,
                    result=round(max(0.0, since[0] - begun), 1) if reached and since and inputs and not case.cannot else None)
+        row["borrowed"] = borrowed.is_set() and case.during is None
         if not job.apart:
             row["results"] = alice.results()
         if alice.model is not None:
@@ -287,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gemini", action="store_true", help="the real model, with your GEMINI_API_KEY (Windows)")
     ap.add_argument("--yes", action="store_true", help="don't ask before it takes the mouse")
     ap.add_argument("--habit", choices=HABITS, default="good", help="how the stand-in behaves")
+    ap.add_argument("--thinks", type=float, help="how long the stand-in takes for each answer, s (Gemini Live: about 1.8)")
     ap.add_argument("--only", action="append", metavar="JOB_OR_KIND")
     ap.add_argument("--which", choices=("all", "open", "apart"), default="all")
     ap.add_argument("--seed", type=int, action="append", help="which words, names, places and shapes (default 1; can be given more than once)")
@@ -317,6 +323,10 @@ def main(argv: list[str] | None = None) -> int:
         old, new = map(score.read, args.compare)
         print(score.compare(old, new)[0])
         return 0
+    if args.thinks is not None:
+        from evals.screen import standin
+
+        standin.THINKS = args.thinks
     return go(args)
 
 

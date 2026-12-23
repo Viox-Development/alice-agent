@@ -1180,7 +1180,8 @@ def test_one_session_serves_one_press_of_the_key_after_another(app, monkeypatch)
         assert got["text"], got
         st.send(got["text"], sid=chat.sid, first=got["first"])
         until(lambda i=i: len(ran) == i + 1 and not chat.busy, 10)
-        until(lambda: st.live_voice._lines[False].waiting)
+        # ...and the end of the last answer is read: until then the connection isn't taken again
+        until(lambda: (row := st.live_voice._lines[False]._row) is not None and not row.owed)
     assert opened == [1] and not ws.closed
     n = len(ws.sent)
     ws.say(calls("reflex", cid="late", goal="y", target="desktop"))  # nobody is there: it is not done
@@ -1385,6 +1386,8 @@ def test_a_lasting_rule_is_kept_told_again_and_ends_with_dur(app, monkeypatch):
     ws.say(calls("reflex", "c2", goal='"Gönder" düğmesine tıkla', target="desktop"))  # a snap of the fingers has no words
     until(lambda: ran)
     assert time.monotonic() - t0 < 1  # and none are waited for
+    until(lambda: len(ws.of("toolResponse")) >= 2)
+    ws.say(says("Bastım."))  # the turn ends by her word
     idle(chat)
     v._stop_said()
     assert not v.rules.rows
@@ -1708,6 +1711,36 @@ def test_the_service_gets_every_sound_even_when_the_filter_here_hears_nobody(mon
     assert told[-1] == ("hearing", {"text": "ayarları"})
     e.close()
     assert "speech 0.0 s" in lines[-1] and "8 letters understood" in lines[-1] and "ayarları" not in "".join(lines)
+
+
+def test_a_slow_moment_does_not_close_the_microphone(monkeypatch):
+    """#1752: 4 s without sound on a busy computer, and the bar was given up while it was still there."""
+    a, lines = Sess(), []
+    e, why = ear([a], monkeypatch, log=lines.append, QUIET=0.3)
+    until(lambda: a is e.session)
+    e.feed(LOUD)
+    until(lambda: any("no sound has come from the bar" in x for x in lines))
+    assert not e.closed.is_set()
+    had = len(a.got)
+    for _ in range(4):
+        e.feed(LOUD)  # what was held up comes all at once
+    until(lambda: len(a.got) >= had + 3 * Ear.PIECE)
+    until(lambda: any("its sound is back" in x for x in lines))
+    assert not why and Ear.GONE >= 15
+    e.close()
+
+
+def test_when_alice_herself_stood_still_the_bar_is_not_blamed(monkeypatch):
+    """The computer slept, or everything stopped for a while: that time says nothing about the bar."""
+    clock, real = [0.0], time.monotonic
+    monkeypatch.setattr(one_model_bar.time, "monotonic", lambda: real() + clock[0])
+    a = Sess()
+    e, why = ear([a], monkeypatch, GONE=2.0, AWAY=1e6)
+    until(lambda: a is e.session, 5)
+    clock[0] = 300.0
+    time.sleep(0.8)
+    assert not e.closed.is_set() and not why
+    until(lambda: why == ["the bar is gone"], 8)  # a bar that really is gone still closes
 
 
 @pytest.mark.parametrize("words, end", [("", "unheard"), ("ayarları aç", "unanswered")])

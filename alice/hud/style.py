@@ -945,11 +945,17 @@ FRAME_SIDES = {0: "top", 90: "right", 180: "bottom", 270: "left"}
 def _frame_sprites(key: str, it: Item, sw: int, sh: int, k: float) -> list[Sprite]:
     """ALICE Live (#1538): while ALICE works on the screen, a soft light of her tint all round its edge. Four strips
     (a window each) that meet without overlapping: the top and bottom ones whole, the sides between them."""
-    d = max(8, round(FRAME_DEPTH * k))
+    d, x, y = max(8, round(FRAME_DEPTH * k)), 0, 0
+    if frame_on(it):  # the monitor she works on, with two of them
+        x, y, sw, sh = (round(float(it.data[n])) for n in "xywh")
     if sw <= 2 * d or sh <= 2 * d:
         return []
-    return [Sprite(key + ":top", it, 0, 0, sw, d, 0.0), Sprite(key + ":bottom", it, 0, sh - d, sw, d, 180.0),
-            Sprite(key + ":left", it, 0, d, d, sh - 2 * d, 270.0), Sprite(key + ":right", it, sw - d, d, d, sh - 2 * d, 90.0)]
+    return [Sprite(key + ":top", it, x, y, sw, d, 0.0), Sprite(key + ":bottom", it, x, y + sh - d, sw, d, 180.0),
+            Sprite(key + ":left", it, x, y + d, d, sh - 2 * d, 270.0), Sprite(key + ":right", it, x + sw - d, y + d, d, sh - 2 * d, 90.0)]
+
+
+def frame_on(it: Item) -> bool:
+    return all(isinstance(it.data.get(n), (int, float)) for n in "xywh")
 
 
 def frame_light(x: float, y: float, sw: float, sh: float, depth: float) -> float:
@@ -1058,7 +1064,8 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
         img = _tag(sp, k)[1].full
     elif sp.item.kind == "frame":
         side = FRAME_SIDES.get(round(sp.angle) % 360, "top")
-        mask = _frame_mask(img.width, img.height, side, max(8, round(FRAME_DEPTH * k)), round(k, 3), sh)
+        high = round(float(sp.item.data["h"])) if frame_on(sp.item) else sh
+        mask = _frame_mask(img.width, img.height, side, max(8, round(FRAME_DEPTH * k)), round(k, 3), high)
         light = Image.new("RGBA", img.size, (*tint_rgb(sp.item.data.get("tint")), 0))
         light.putalpha(mask)
         img.alpha_composite(light)

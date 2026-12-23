@@ -553,7 +553,7 @@ def chat_markdown(title: str, items: list[dict[str, Any]], result_chars: int = 1
             if it.get("text"):
                 out += [it["text"].strip(), ""]
             if it.get("n_images"):
-                out += [f"*{_('({n} image(s) left out)', n=it['n_images'])}*", ""]
+                out += [f"*{_('({n} images left out)', n=it['n_images'])}*", ""]
         elif kind == "assistant":
             out += ["## ALICE", "", (it.get("text") or "").strip(), ""]
         elif kind == "tool":
@@ -2905,6 +2905,7 @@ class AppState:
         ("live", "direct_voice"): (True, False),
         ("live", "one_model"): (True, False),
         ("live", "one_alice"): (True, False),
+        ("live", "one_model_thinking"): ("auto", "low", "medium", "high"),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("hud", "start_for_guide"): (True, False),
@@ -3276,7 +3277,7 @@ class AppState:
             return voice.note(d)
         if action == "mic":
             try:
-                return voice.mic(tid, base64.b64decode(str(d.get("pcm", "")), validate=True))
+                return voice.mic(tid, base64.b64decode(str(d.get("pcm", "")), validate=True), d.get("plain") is True)
             except ValueError:
                 return {"ok": False, "live": False}
         if action == "attach":

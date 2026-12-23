@@ -48,7 +48,7 @@ _ORDER = re.compile(
     r"(ar m[ıi]s[ıi]n|er misin|[ıi]r m[ıi]s[ıi]n|ur musun|[üu]r m[üu]s[üu]n|sana|sene|abilir misin|ebilir misin|[ıiuü]n|y[ıiuü]n)?\b", re.I)
 
 _FAILED = re.compile(r"^ERROR\b|NOT DONE|NOT CONFIRMED|NOT RUN|NOT TYPED|the goal was NOT done|nothing was (clicked|sent|done)|REFUSED|SKIPPED|mode_refusal|"
-                     r"approval needed|^not run\b|\(unverified\)|\(failed\)|did not finish|no new window appeared|safety gate")
+                     r"approval needed|^not run\b|\(unverified\)|\(failed\)|did not finish|no new window appeared|safety gate|GOING ON")
 
 NOTHING_DONE = ("[A note, not the user: you said \"{said}\", but you called no tool, so nothing happened on their computer. If they asked "
                 "for something to be done, do it now: answer with the tool call and no words. If they didn't, give your answer again.]")
@@ -61,6 +61,8 @@ LOOK_OVER = ("[A note, not the user: you said \"{said}\". They asked: \"{asked}\
 LOOK_AGAIN = ("[A note, not the user: you said \"{said}\", but your steps worked, as far as can be told; the last one: {result}\nThey asked: \"{asked}\". "
               "Look at the newest picture again. If what they asked for is there, it is done: say so in one short sentence and do nothing more. If "
               "only a part is missing, take the step for it now, a tool call and no words. If it really can't be done, say what is in the way.]")
+STILL_DOING = ("[A note, not the user: what you handed over is still being done on their computer, and it ends when your turn ends. Wait for it: "
+               "call hands without steps, and no words. Speak when it is over and the picture shows it.]")
 GO_ON = ("[A note, not the user: they said \"{words}\" and have not said stop, so this is not over. Take the next step now: a tool call, no "
          "words, several moves in it if you can. Never ask whether to go on. Only if it can't go on at all, say in one sentence why.]")
 
@@ -127,7 +129,13 @@ def failed(result: str) -> bool:
     return bool(_FAILED.search(result or ""))
 
 
-ON_SCREEN = ("reflex", "hands", "sketch", "ui_act")  # steps on what is on the screen; the other tools do a whole thing by themselves
+def failed_how(result: str) -> str:
+    """The words of ours in it that say so ("NOT CONFIRMED"), and nothing of what was on the screen."""
+    m = _FAILED.search(result or "")
+    return m.group(0) if m else ""
+
+
+ON_SCREEN = ("reflex", "hands", "play", "sketch", "ui_act")  # steps on what is on the screen; the other tools do a whole thing by themselves
 
 
 # Words of a request that name no part of it

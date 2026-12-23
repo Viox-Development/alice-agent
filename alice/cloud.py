@@ -653,7 +653,7 @@ def run_server(scan: float = SCAN) -> int:
     sup = Supervisor(root)
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, lambda *_a: sup.stop_event.set())
-    print(_("ALICE server running for {count} account(s). Ctrl+C to stop", count=len(hosts.accounts(root))), flush=True)
+    print(_("ALICE server running for {count} accounts. Ctrl+C to stop", count=len(hosts.accounts(root))), flush=True)
     try:
         sup.run_forever(scan)
     except KeyboardInterrupt:

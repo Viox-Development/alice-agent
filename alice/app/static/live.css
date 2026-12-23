@@ -93,6 +93,9 @@ button { font: inherit; }
 #mic[aria-pressed=true], #mic[aria-pressed=true]:hover { background: var(--at-red); color: var(--at-on-primary); }
 /* the microphone stays open (#1590): a steady ring, also while ALICE works */
 #mic[data-open=true] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--at-red) 45%, transparent); }
+/* it is on and yet hears nothing (#1752): hollow and orange, not the full red of one that listens */
+#mic[data-deaf=stopped], #mic[data-deaf=stopped]:hover, #mic[data-deaf=behind], #mic[data-deaf=behind]:hover {
+  background: transparent; color: var(--at-tint-orange); box-shadow: inset 0 0 0 2px var(--at-tint-orange); }
 .lv-stop { flex: none; margin-inline-end: 2px; }  /* as far from the round end as from the top */
 .lv-bar > .at-ib + .at-ib { margin-inline-start: calc(-1 * var(--at-s-1)); }  /* round buttons carry air of their own */
 .lv-shell .at-btn.is-sm { height: 32px; padding: 0 var(--at-s-3); }

@@ -90,6 +90,11 @@ is faster and you can talk to her while she works. You need a Gemini API key; a 
 What changes for you:
 
 - One press opens the microphone and it stays open until you press again, or after a minute without a word.
+- A microphone button filled with red is listening to you. Hollow and orange means that no sound comes in just now; the bar
+  says why, and it goes on by itself once there is sound.
+- Some inputs carry the computer's own sound as well as your voice: a streaming mixer's mix, "Stereo Mix", a virtual cable.
+  ALICE takes music, videos and the voices of a call out of it and hears only you (Windows and Linux). When she can't tell
+  them apart, the bar says so once and names a better microphone. "Hey Alice" does the same.
 - She follows a standing order: "from now on, press Send whenever I snap my fingers". It holds until you say stop.
 - **Your voice goes to Google while the microphone is on, and your screen does while she listens or works**, up to one
   picture a second. On a free key Google may use both to improve its products.
@@ -111,6 +116,7 @@ They are on Settings → ALICE → **Computer control**. The ones people ask for
 | **Start while I'm still talking** | she gets ready while you speak, and acts when you finish |
 | **Prepare ahead** | while you speak she reads the names on your window, so a click comes sooner; it stays on your computer |
 | **How ALICE should use your computer** | your own words, for example "never close my browser tabs" |
+| **Think before acting** | how long the one live model thinks first: better with long and vague requests, a little slower |
 | **Speed** | how long she shows a click before she makes it |
 | **Apps ALICE doesn't see** | their windows are black in every picture she takes |
 
@@ -124,7 +130,8 @@ The bar's menu has **What ALICE Live sends and keeps**, with the names of the se
   looks at it.
 - On your computer stay the text of the conversation until you press **New conversation**, a small log of her steps
   without pictures, and how long things took.
-- ALICE saves no sound and no pictures of your screen.
+- ALICE saves no sound and no pictures of your screen. While the microphone is open she also listens to what the computer
+  plays, to take it out of what the microphone hears. The last 8 seconds of it are in memory and go nowhere.
 
 ## On the phone
 

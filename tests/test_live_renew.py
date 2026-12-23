@@ -79,8 +79,12 @@ def line(monkeypatch):
     monkeypatch.setattr(renew, "LOOK", 0.02)
     old, new, asked, got = Service(), Service(), [], []
 
-    def reopen(h):
+    def reopen(h, leave):
         asked.append(h)
+        if isinstance(new.on, OSError):
+            raise new.on
+        leave()
+        assert old.closed, "the service has one connection for a session"
         if isinstance(new.on, Exception):
             raise new.on
         return new
@@ -137,7 +141,7 @@ def test_a_step_and_its_answer_come_first(line):
 def test_what_is_said_while_it_opens_is_sent_afterwards(line):
     started, go = threading.Event(), threading.Event()
     reopen = line.r._reopen
-    line.r._reopen = lambda h: (started.set(), go.wait(3), reopen(h))[2]
+    line.r._reopen = lambda h, leave: (started.set(), go.wait(3), reopen(h, leave))[2]
     line.old.say(handle(), bye())
     assert started.wait(3)
     t = threading.Thread(target=line.r.send, args=(sound(LOUD),))
@@ -154,6 +158,34 @@ def test_when_it_cannot_be_renewed_the_goodbye_is_passed_on(line):
     line.old.say(handle(), bye("1.5s"))
     until(lambda: line.got)
     assert "goAway" in line.got[0] and line.asked == ["h1"] and line.r.ws is line.old
+
+
+def test_refused_after_the_old_one_is_gone_it_is_told_at_once(line):
+    line.new.on = ValueError("no such session")
+    line.old.say(handle(), bye("50s"))
+    until(lambda: line.got, 1)
+    assert "goAway" in line.got[0] and line.old.closed and line.asked == ["h1"]
+
+
+def test_a_session_the_service_has_not_let_go_yet_is_asked_for_again(monkeypatch):
+    """A user's log of 23 December 2026: 1008, already connected to an existing client. Every renewal ended there."""
+    monkeypatch.setattr(LiveSession, "LET_GO", (0.01, 0.01, 0.01))
+    old, made = Service(), []
+
+    def connect(url, **k):
+        def on(m, s):
+            if "setup" in m and (not old.closed or len(made) < 3):
+                s.inbox = queue.Queue()
+                s.say(ConnectionError("received 1008 (policy violation) BidiGenerateContent session is already connected to an existing client"))
+        made.append(Service(on))
+        return made[-1]
+
+    r = Renewing(old, LiveSession._reopener(connect, "wss://x", {"model": "m"}))
+    old.say(handle("h7"), bye())
+    with pytest.raises(TimeoutError):
+        r.recv(timeout=1.5)
+    assert r.ws is made[2] and len(made) == 3 and made[2].sent[0]["setup"]["sessionResumption"] == {"handle": "h7"}
+    assert old.closed and made[0].closed and made[1].closed and not made[2].closed
 
 
 def test_without_a_handle_the_goodbye_is_passed_on_at_once(line):

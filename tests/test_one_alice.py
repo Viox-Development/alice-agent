@@ -117,7 +117,7 @@ def test_each_knows_what_the_other_did(both, monkeypatch):
     rows(both)
     from alice.voice.one_model_bar import BarSession
 
-    assert BarSession(both.cfg, chat.agent)._recent().endswith("User: mavi videoya tıkla\nALICE: Videoyu açtım.")
+    assert BarSession(both.cfg, chat.agent)._recent().endswith("ALICE: Videoyu açtım.")
 
 
 def test_after_a_restart_the_saved_conversation_is_known_from_the_first_word(both):

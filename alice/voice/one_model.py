@@ -33,9 +33,9 @@ from typing import Any, Callable
 from alice.hud.companion import ALICE, tint_of, wipe_words
 from alice.i18n import _
 from alice.modes.interject import stop_words
-from alice.tools import stale
+from alice.tools import screens, stale
 from alice.tools.base import ToolResult
-from alice.voice import deeds, live_models, live_usage, one_alice
+from alice.voice import deeds, live_mind, live_models, live_usage, one_alice
 from alice.voice.kept_line import Line, Row, shut
 from alice.voice.live import LiveError, LiveSession, LiveUI, screen_frame
 from alice.voice.moment import Moment
@@ -51,12 +51,12 @@ REPLAY_SECONDS = 20  # the most of an unanswered request that is said again to t
 # What it calls itself. Every tool in the list makes a session slower to open and to answer (69 of them cost 1 to 2 s in
 # ChatGPT's live voice), so the rest is the main model's: `think` for "Hey Alice", `hand_over` in the bar.
 TOOLS = ("reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "ask_user",
-         "ui_elements", "ui_act", "look", "hands", "sketch", "draw", "pc_sound")
+         "ui_elements", "ui_act", "look", "hands", "play", "sketch", "draw", "pc_sound")
 VOICE_TOOLS = (*TOOLS, "memory", "computer_task", "task_control")
 
 ONE_MODEL_PROMPT = """
 # You see the screen
-Pictures of the user's screen (the monitor with the window in front) reach you by themselves, about one a second, and one
+Pictures of the user's screen (with several, of the one the job is on) reach you by themselves, about one a second, and one
 comes with the result of each step you take. The newest one is what they see now. Don't take screenshots and don't ask what is on the
 screen: look.
 You hear, see and act yourself. Saying is not doing: "açıyorum", "tıkladım", "done" move nothing on their computer, only a
@@ -68,11 +68,12 @@ the thing's name as it is written there, between double quotes, with the kind of
 videoya tıkla" and you see which one they mean: goal = "\\"Impossible\\" videosuna tıkla", at = [412, 630]. An icon or a colour
 without words: say what it is, goal = "siyah renk kutusuna tıkla". To press a key: reflex with keys, to type: text; no `at`
 unless a field must be clicked first. If you can't tell which one they mean, ask; don't guess.
-"That one", "the second video" mean the screen as it was when they began to speak: you get a still picture of that moment.
-If the screen has changed since, name the thing from that picture; reflex finds it where it is now.
+If the screen has changed since they began to speak, name the thing from the still picture of that moment; reflex finds it
+where it is now. What they can see is already open: never search for it again, and never open a new one.
 A job of several steps: call every step you are already sure of together, in order, in one answer; when the next step depends
-on what the screen will show, look at the newest picture first. Go on until it is done. Don't stop after the first step
-and don't hand a job you can see to computer_task.
+on what the screen will show, look at the newest picture first. A result may say what they asked and which steps are behind
+you: hold it against the picture, go on with the first part that is missing, and never do a step again that worked. Go on until
+all of it is there; the first step is not the job.
 If small text or an icon in the pictures is not clear and the answer or the choice depends on it, call look with a tight box
 round it; don't guess. The same before a click on something tiny in a crowd that you can't read: then at, with picture =
 "close_up", is a point in what you got. Don't look at what you can already read.
@@ -85,12 +86,19 @@ stroke by stroke with hands. Think before you write it: from which side does one
 that thing and no other, how long and how wide is each against the whole, where do they join? Give each part its real outline,
 with the bends it has, not a circle or a box where it isn't one, the large parts first and then the few details that say what it is.
 If the canvas or the pen isn't ready, make it ready first. Then look at the picture that comes back, and put right what is off.
-What has no name to click is for hands, at the points you see: drag cards, files,
-clips or sliders, turn a map or a street view, tap a beat, play a game, press many keys. Put all the steps you are sure of
-into one call; one call per card or per key is far too slow. Leave `seconds` out for clicks and keys. When they say "devam et",
+Each answer of yours takes two seconds, and nothing moves on their screen meanwhile. So for more than one step it is hands, and
+you hand over a whole stretch: a form with all its fields, a way through menus, every file of a folder, a move and the one after
+it, in one call, up to the point where you must see something that you can't foresee. What has a name gets on, also when it is not
+there yet (the entry of a menu that has yet to open): it is waited for. What has none (cards, sliders, a map, a game) gets points.
+Where a step may go wrong, see says what must be there after it; if it isn't, the rest is not done and you look. The same thing
+again and again is repeat, with until when something ends it. For more than you can write at once: more = true, and the next steps
+while these are being done. GOING ON in a result: it isn't finished. Leave `seconds` out for clicks and keys. When they say "devam et",
 "ben dur diyene kadar" or "play on", every answer is the next call, with a few steps in it, until THEY say stop: a sentence
 from you ends nothing, a lost game is started again. "Daha hızlı": more steps in each call. Something that shows only for a moment: one call that starts it and then does
 watch, so you get its pictures. Something that moves: follow.
+Whatever has a beat is play: a tune on a piano, a drum pattern, a rhythm game, a key at the very moment something shows. You know
+the music: write the real tune with its real lengths, both hands if they want it full, the whole piece in one call. Then read what
+was heard. If the keys gave other notes than you thought, put them right and play it again.
 Where the next step needs something that has yet to come, put a wait with until between them (there, gone, still), not
 seconds. A key or button that stays down while you do something else is hold on that step.
 You have a pointer of your own on their screen, and what you say appears beside it. When they ask where, how, which or what
@@ -139,6 +147,13 @@ def seen_specs(have: dict[str, Any], names: tuple[str, ...]) -> list[dict[str, A
         if n not in have:
             continue
         spec = copy.deepcopy(SEEN_REFLEX if n == "reflex" else have[n].spec())
+        if not live_mind.usable(spec):
+            continue
+        spec = live_mind.side_tool(spec)
+        if n == "look" and not screens.several():
+            params = (spec.get("function") or spec).get("parameters") or {}
+            if params.get("properties", {}).pop("screen", None):
+                params["required"] = ["box"]
         if n in STEPS:
             (spec.get("function") or spec)["parameters"]["properties"]["left"] = LEFT
         out.append(spec)
@@ -200,7 +215,12 @@ def enabled(cfg: Any) -> bool:
 
 
 def setting(cfg: Any, key: str) -> bool:
-    """A switch of [live] as it is now. The app and the voice assistant may be two processes, so config.toml is read
+    """A switch of [live] as it is now."""
+    return _yes(value(cfg, key, False))
+
+
+def value(cfg: Any, key: str, default: Any = None) -> Any:
+    """What [live] says as it is now. The app and the voice assistant may be two processes, so config.toml is read
     again whenever it changes; without the key there, the loaded configuration counts."""
     from alice.config import alice_home
 
@@ -223,10 +243,8 @@ def setting(cfg: Any, key: str) -> bool:
                 except (OSError, ValueError, TypeError):  # being written, or broken: ask again next time
                     stamp = object()
             _disk.update(path=path, stamp=stamp, live=live)
-        value = _disk["live"].get(key)
-    if value is None:
-        value = ((getattr(cfg, "data", None) or {}).get("live", {}) or {}).get(key, False)
-    return _yes(value)
+        now = _disk["live"].get(key)
+    return ((getattr(cfg, "data", None) or {}).get("live", {}) or {}).get(key, default) if now is None else now
 
 
 def has_key(cfg: Any) -> bool:
@@ -281,6 +299,8 @@ class Wire:
         self.calls: dict[str, str] = {}  # tool calls without a result yet
         self.change: Callable[[str], str] = lambda data: data
         self.meter, self.model = live_usage.Meter(), ""
+        self.thinks = False  # it thinks between its steps (live_mind.think_before)
+        self.window: live_mind.Window | None = None  # what the service still remembers
 
     def send(self, data: str) -> None:
         if data.startswith('{"realtimeInput": {"audio"'):
@@ -289,6 +309,8 @@ class Wire:
             for row in json.loads(data)["toolResponse"]["functionResponses"]:
                 self.calls.pop(str(row.get("id")), None)
             data = self.change(data)
+            if self.thinks:
+                data = live_mind.plain_results(data)
             rows = json.loads(data).get("toolResponse", {}).get("functionResponses", [{}])
             self.owed = bool(self.calls) or any(r.get("scheduling") != "SILENT" for r in rows)
             self.asked()
@@ -303,6 +325,8 @@ class Wire:
 
     def _note(self, msg: dict[str, Any]) -> None:
         self.meter.add(msg.get("usageMetadata") or {}, self.model)
+        if self.window is not None and msg.get("usageMetadata"):
+            self.window.answered(msg["usageMetadata"])
         for fc in (msg.get("toolCall") or {}).get("functionCalls") or []:
             self.calls[str(fc.get("id"))] = str(fc.get("name") or "")
             self.owed = True
@@ -343,6 +367,9 @@ class Wire:
                 try:
                     raw = self.ws.recv(timeout=0.1 if end is None else max(0.0, min(0.1, end - time.monotonic())))
                     msg = decode(raw)
+                    if self.thinks:
+                        msg = live_mind.only_the_end(msg)
+                        raw = json.dumps(msg)
                     self._note(msg)
                     self._on_message(msg)
                     if "goAway" not in msg:  # LiveSession would end the conversation in the middle of a sentence
@@ -388,8 +415,11 @@ class ScreenSession(LiveSession):
         self.redirect = False  # the user asked for something else than the step that is running
         self._hold_until = 0.0
         self._used: set[str] = set()  # EXTRAS sent on this connection
+        self.how = ""  # how long the model of this connection thinks ("" = its quickest way, live_mind.level)
         self.still: Callable[[], str | None] = lambda: screen_frame(STILL_WIDTH)
         self.moment = Moment(self._reader(), self.log)
+        self.window: live_mind.Window | None = None  # what the service still remembers of this session
+        self._window: live_mind.Window | None = None  # ...of one that is used again
         self._voice_at = self._looked = -1e9  # the last speech, the last still picture
 
     def _reader(self) -> Callable[[], Any] | None:
@@ -425,6 +455,7 @@ class ScreenSession(LiveSession):
         state = getattr(getattr(self.agent, "ctx", None), "state", None)
         if isinstance(state, dict):
             state["talk_over"] = self._talk_over
+            state["talk_stop"] = lambda: self.redirect  # for what goes on by itself for a while (alice/tools/play.py)
             state["close_looks"] = []  # `look` leaves its picture here, for `_show`
             state["seen_screen"] = self.seen
 
@@ -440,6 +471,7 @@ class ScreenSession(LiveSession):
         state = getattr(getattr(self.agent, "ctx", None), "state", None)
         if isinstance(state, dict) and state.get("talk_over") == self._talk_over:
             state.pop("talk_over", None)
+            state.pop("talk_stop", None)
             state.pop("close_looks", None)
             state.pop("seen_screen", None)
 
@@ -469,9 +501,9 @@ class ScreenSession(LiveSession):
         return True
 
     # -------------------------------------------------------------- the pictures it gets besides the stream
-    # What a model may refuse, the least usual first: a picture inside a tool's result, a still picture before the user's
+    # What a model may refuse, the least usual first: a level of thinking, a picture inside a tool's result, a still picture before the user's
     # words, fine pictures in the stream. Without them it sees a little less or a little later, nothing else changes.
-    EXTRAS = ("parts", "still", "fine")
+    EXTRAS = ("thinks", "parts", "still", "fine")
     refused: dict[str, set[str]] = {}
 
     def _may(self, extra: str) -> bool:
@@ -510,15 +542,39 @@ class ScreenSession(LiveSession):
     def _look(self, ws: Any) -> bool:
         """The screen as the user begins to speak, as a still picture: what "that one" is about."""
         self._looked = time.monotonic()
+        screens.asked(getattr(self.agent, "ctx", None))
         self.moment.begin()
         jpeg = self.feed.shot(self.still) if self.feed is not None and self._may("still") else None
-        if jpeg:
+        again = self._again_told()
+        if where := screens.about():
+            again = f" {where}{again}"
+        if jpeg or again:
+            note = f"[{'The screen now, as the user begins to speak. ' if jpeg else ''}It is {live_mind.clock()}.{again}]"
             ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
-                {"text": "[The screen now, as the user begins to speak]"}, self._part(jpeg)]}], "turnComplete": False}}))
+                {"text": note}, *([self._part(jpeg)] if jpeg else [])]}], "turnComplete": False}}, ensure_ascii=False))
+            if self.window is not None:
+                self.window.sent(len(note) / 4 + (self.window.PICTURE if jpeg else 0))
+        if jpeg:
             self._used.add("still")
             self.seen.picture(jpeg)
             self.seen.ask()
         return bool(jpeg)
+
+    def _again_told(self) -> str:
+        """What was asked, done and said before, when the service has dropped it from the session ("" = it still has it)."""
+        window = self.window
+        if window is None or not window.slid:
+            return ""
+        window.told()
+        before = self._before()
+        self.log("live one model: the oldest part of the session is forgotten there; told again in short" if before else
+                 "live one model: the oldest part of the session is forgotten there")
+        return ("\nA note, not the user: you no longer see the beginning of this session. This is what was asked, done and said:\n" + before
+                if before else "")
+
+    def _before(self) -> str:
+        """The conversation up to now, in a few lines."""
+        return ""
 
     def _speaking(self) -> None:
         """Speech is about to be sent. With a new sentence the model sees the screen of that moment first."""
@@ -585,17 +641,26 @@ class ScreenSession(LiveSession):
             pass
 
     # Tokens beyond the instructions and tools. At the first number the service forgets the oldest part of the session down
-    # to the second. Every answer reads, and with a paid key pays for, all that is left, so a short memory is faster and
-    # cheaper: this is about nine still pictures, or half a minute of a screen that never rests.
-    TRIGGER, TARGET = 10_000, 3_000
+    # to the second. Every answer reads, and with a paid key pays for, all that is left. With 10,000 and 3,000 a session forgot
+    # after nine still pictures, half a minute of a busy screen, what the user had just said; the instructions have become shorter
+    # by about what this is longer, so an answer reads no more than before.
+    TRIGGER, TARGET = 16_000, 7_000
 
     def _shape(self, setup: dict[str, Any]) -> dict[str, Any]:
         # Without it a session that gets pictures ends after two minutes.
+        model = setup["model"].split("/", 1)[-1]
         fixed = len(json.dumps([setup["systemInstruction"], setup["tools"]], ensure_ascii=False)) // 4
         setup["contextWindowCompression"] = {"triggerTokens": fixed + self.TRIGGER, "slidingWindow": {"targetTokens": fixed + self.TARGET}}
-        if "fine" not in self.refused.get(setup["model"].split("/", 1)[-1], ()):
+        if "fine" not in self.refused.get(model, ()):
             setup["generationConfig"]["mediaResolution"] = "MEDIA_RESOLUTION_HIGH"
-        return setup
+        how = self._level(model)
+        return live_mind.think_before(setup, how) if how else setup
+
+    def _level(self, model: str) -> str:
+        """How long this model is to think now."""
+        if "thinks" in self.refused.get(model, ()):
+            return ""
+        return live_mind.level(str(value(self.cfg, "one_model_thinking", "auto") or ""), model)
 
     def _order(self) -> list[str]:
         return self.models  # chosen below, one at a time
@@ -613,8 +678,12 @@ class ScreenSession(LiveSession):
         failed: list[tuple[str, str]] = []
         for model in live_models.models(self.cfg):
             self.models = [model]
-            coarse = "fine" in self.refused.get(model, ())
-            for last in ((True,) if coarse else (False, True)):
+            how = self._level(model)
+            # First with everything; then without what a model may not know, one thing after the other
+            drop = [""] + ["thinks"] * bool(how) + ["fine"] * ("fine" not in self.refused.get(model, ()))
+            for i, extra in enumerate(drop):
+                if extra:
+                    self._refuse(model, extra)
                 try:
                     ws = super()._open()
                 except LiveError as e:
@@ -622,11 +691,10 @@ class ScreenSession(LiveSession):
                         raise  # not about the model
                     why.append(str(e)[:300])
                     self.log(f"live one model: {str(e)[:300]}")
-                    if e.limited or last or live_models.passing(str(e)):
+                    if e.limited or i == len(drop) - 1 or live_models.passing(str(e)):
                         break  # a hiccup isn't about the pictures: the next model answers now, not after a second wait
-                    self._refuse(model, "fine")
                     continue
-                self.model = MARK + model
+                self.model, self.how = MARK + model, self._level(model)
                 live_models.paid(self.cfg)
                 for name, reason in failed:
                     if LiveError(reason).limited:
@@ -635,8 +703,7 @@ class ScreenSession(LiveSession):
                         live_models.rest(name, self.HICCUP if live_models.passing(reason) else live_models.REST)
                 return ws
             failed.append((model, why[-1]))
-            if not coarse:
-                self.refused.get(model, set()).discard("fine")  # it was not the pictures
+            self.refused.get(model, set()).difference_update(drop)  # it was none of these
         raise LiveError("; ".join(why) or "no live model")
 
     def _why_not(self) -> str:
@@ -661,13 +728,19 @@ class ScreenSession(LiveSession):
 
         wire = Wire(ws, on_message, on_lost, on_sound)
         wire.asked = self.seen.ask
-        wire.model = self.model.removeprefix(MARK)
-        feed = ScreenFeed(lambda jpeg: ws.send(json.dumps({"realtimeInput": {"video": {
-            "data": jpeg, "mimeType": "image/jpeg"}}})), lambda: self.grab(), self._why_not, self.log, seen=self.seen.picture)
+        wire.model, wire.thinks = self.model.removeprefix(MARK), bool(self.how)
+        # What a connection of the last use has forgotten stays forgotten
+        window = wire.window = self.window = self._window or live_mind.Window(self.TRIGGER - self.TARGET)
+        self._window = None
+        def picture(jpeg: str) -> None:
+            ws.send(json.dumps({"realtimeInput": {"video": {"data": jpeg, "mimeType": "image/jpeg"}}}))
+            window.sent(window.FRAME)
+
+        feed = ScreenFeed(picture, lambda: self.grab(), self._why_not, self.log, seen=self.seen.picture)
         self.wire, self.feed, wire.on_close = wire, feed, feed.stop
         announce_frames(PROVIDER)
         ALICE.warm(self.cfg)
-        self._used = set()
+        self._used = {"thinks"} if self.how else set()
         feed.start(now=not self._look(ws))
         return wire
 
@@ -731,9 +804,16 @@ class OneModelSession(ScreenSession):
         self._told_on = -1e9  # when it was last told to go on
 
     def _setup(self, model: str, extras: bool = False) -> dict[str, Any]:
+        from alice.i18n import speech_language_name
+        from alice.voice.live import monitor_layout
+
         out = super()._setup(model, extras)
-        self._shape(out["setup"])["systemInstruction"]["parts"][0]["text"] += (
-            "\n" + ONE_MODEL_PROMPT + (one_alice.PROMPT if self.joined else ""))
+        voice = live_mind.VOICE.format(language=speech_language_name(self.cfg.data.get("voice", {}).get("language", "auto")),
+                                       names=", ".join(self.names()), monitors=monitor_layout())
+        # Not today's instructions with these behind them: the two said the opposite of each other about the screen (live_mind.py)
+        out["setup"]["systemInstruction"]["parts"][0]["text"] = live_mind.instructions(
+            self.cfg, [ONE_MODEL_PROMPT, voice, *([one_alice.PROMPT] if self.joined else [])], think=False, before=self.history_text())
+        self._shape(out["setup"])
         for d in (d for t in out["setup"]["tools"] for d in t["functionDeclarations"]):
             if d["name"] in TOOLS:  # left to itself the service talks on without the result, and "clicked it" came before the click
                 d.setdefault("behavior", "BLOCKING")
@@ -748,6 +828,9 @@ class OneModelSession(ScreenSession):
         wire.change, wire.keep = self._result, self._park
         return wire
 
+    def _before(self) -> str:
+        return self.history_text()
+
     # -------------------------------------------------------------- one ALICE with the bar (alice/voice/one_alice.py)
     @property
     def joined(self) -> bool:
@@ -756,7 +839,7 @@ class OneModelSession(ScreenSession):
     def history_text(self, limit: int = 8) -> str:
         if self.shared is None or not self.joined:
             return super().history_text(limit)
-        return one_alice.recent(self.shared.chat().agent.messages, one_alice.RECENT, 300)
+        return live_mind.story(self.shared.chat().agent.messages, one_alice.RECENT)
 
     def _ui(self) -> LiveUI:
         return one_alice.SharedUI(self.agent.ui, self._show_words) if self.chat is not None else super()._ui()
@@ -825,7 +908,7 @@ class OneModelSession(ScreenSession):
         return True
 
     def _store(self, ws: Any) -> None:
-        self.line.put(ws, self.model, voice=self.current_voice(), said=self._last_said(), joined=self.joined)
+        self.line.put(ws, self.model, voice=self.current_voice(), said=self._last_said(), joined=self.joined, how=self.how, window=self.window)
 
     def _last_said(self) -> float:
         if self.shared is not None and self.joined:
@@ -834,13 +917,14 @@ class OneModelSession(ScreenSession):
 
     def _fits(self, row: Row) -> bool:
         return (row.facts["voice"] == self.current_voice() and row.facts["joined"] == self.joined
-                and row.model == MARK + live_models.models(self.cfg)[0])
+                and row.model == MARK + live_models.models(self.cfg)[0]
+                and row.facts.get("how", "") == self._level(row.model.removeprefix(MARK)))
 
     def _unpark(self) -> Any:
         row = self.line.take(self._fits)
         if row is None:
             return None
-        self.model = row.model
+        self.model, self.how, self._window = row.model, row.facts.get("how", ""), row.facts.get("window")
         if time.time() - row.at > 30 or self._last_said() != row.facts["said"]:
             try:
                 row.ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
@@ -857,7 +941,7 @@ class OneModelSession(ScreenSession):
 
         from alice.now import voice_line
 
-        text = f"[A note, not the user: it is {datetime.now():%d.%m.%Y %H:%M} now."
+        text = f"[A note, not the user: it is {live_mind.clock(datetime.now())} now."
         state = voice_line()
         if state:
             text += f" Status: {state}."

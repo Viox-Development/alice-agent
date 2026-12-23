@@ -73,6 +73,7 @@ When ALICE gets something wrong, keep it and see whether a later version does be
 alice eval --from-log 20     # the last 20 spoken requests as drafts
 alice eval --add "what is the difference between the F-16 and the F-15"
 alice eval                   # run them all, and see what got better or worse
+alice eval --live            # hard requests to ALICE Live with your own Gemini key; asks before it starts
 ```
 
 **Didn't like it** under an answer adds that one. The cases are in `~/.alice/evals.toml`, where you can write what an

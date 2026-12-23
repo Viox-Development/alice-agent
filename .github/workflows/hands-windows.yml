@@ -8,6 +8,8 @@ on:
     paths:
       - "alice/tools/hands.py"
       - "alice/tools/pointed.py"
+      - "alice/tools/play.py"
+      - "alice/tools/heard.py"
       - "alice/tools/held.py"
       - "alice/tools/until.py"
       - "alice/tools/stale.py"
@@ -33,6 +35,7 @@ on:
       - "scripts/job_check.py"
       - "scripts/steady_check.py"
       - "scripts/sketch_check.py"
+      - "scripts/play_check.py"
       - ".github/workflows/hands-windows.yml"
   workflow_dispatch:
 
@@ -63,6 +66,8 @@ jobs:
             script: steady_check
           - what: Whole pictures in Paint and on a page
             script: sketch_check
+          - what: A piano, two hands, a rhythm game and a reaction test, in time
+            script: play_check
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

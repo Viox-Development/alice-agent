@@ -25,7 +25,7 @@ def test_add_writes_a_case_and_reports_the_path(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(evals, "add_cases", fake_add)
     assert evals.eval_cmd(["--add", "what time is it"]) == 0
     assert called == {"sayings": ["what time is it"], "note": ""}
-    assert "cases added" in capsys.readouterr().out
+    assert "case added" in capsys.readouterr().out
 
 
 def test_from_log_uses_the_log_sayings_and_note(monkeypatch, capsys, tmp_path):

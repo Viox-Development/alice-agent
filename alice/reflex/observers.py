@@ -156,7 +156,8 @@ def _top_windows() -> list[Any]:
     def each(h: int, _lparam: int) -> bool:
         if not u32.IsWindowVisible(h) or u32.IsIconic(h):
             return True
-        if u32.GetWindowLongW(h, -20) & (0x20 | 0x80 | 0x08000000):  # WS_EX_TRANSPARENT, _TOOLWINDOW, _NOACTIVATE
+        style = u32.GetWindowLongW(h, -20)
+        if style & (0x20 | 0x80 | 0x08000000):  # WS_EX_TRANSPARENT, _TOOLWINDOW, _NOACTIVATE
             return True
         cloaked = wintypes.DWORD()
         dwm.DwmGetWindowAttribute(wintypes.HWND(h), 14, ctypes.byref(cloaked), 4)  # DWMWA_CLOAKED
@@ -165,7 +166,7 @@ def _top_windows() -> list[Any]:
             return True
         buf = ctypes.create_unicode_buffer(256)
         u32.GetWindowTextW(h, buf, 256)
-        out.append(WindowInfo(buf.value, "", (r.left, r.top, r.right, r.bottom), h == fg, int(h)))
+        out.append(WindowInfo(buf.value, "", (r.left, r.top, r.right, r.bottom), h == fg, int(h), bool(style & 0x8)))  # WS_EX_TOPMOST
         return True
 
     u32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
@@ -189,8 +190,14 @@ def front_title() -> str:
 
 
 def user_monitor(monitors: list[dict[str, int]]) -> dict[str, int]:
-    """Of mss' monitors, the one with the window the user is working in. The ALICE Live bar is always on the main one, so
-    with it in front the model was shown that monitor while the user meant the other."""
+    """Of mss' monitors, the one ALICE is to look at: where her job is (alice/tools/screens.py), else the one with the window
+    the user is working in. The ALICE Live bar is always on the main one, so with it in front the model was shown that monitor
+    while the user meant the other."""
+    if len(monitors) > 2:
+        from alice.tools import screens
+
+        if (place := screens.SCREENS.now(monitors)) is not None:
+            return place
     rect = None
     try:
         if _bar_in_front():
@@ -212,9 +219,12 @@ def user_monitor(monitors: list[dict[str, int]]) -> dict[str, int]:
     return monitors[1]
 
 
-def user_windows(windows: list[Any] | None = None) -> list[Any]:
+def user_windows(windows: list[Any] | None = None, job: bool = True) -> list[Any]:
     """The windows the user can see, front to back, without ALICE's own: a video on the second monitor is "on the
-    screen" too, though another window has the focus. Empty where the system gives no ordered list."""
+    screen" too, though another window has the focus. Empty where the system gives no ordered list.
+
+    The first one is taken for the window behind the bar. A small player or a widget that stays on top of everything always came
+    first, wherever the user was working, so those come last. `job`: and the one ALICE works in now comes first."""
     if windows is None:
         if sys.platform not in ("win32", "darwin"):
             return []
@@ -238,7 +248,10 @@ def user_windows(windows: list[Any] | None = None) -> list[Any]:
         above.append(w.rect)
         if title != "ALICE" and right - left >= 200 and bottom - top >= 150 and free >= SEEN_MIN * len(points):
             out.append(w)
-    return out
+    from alice.tools import screens
+
+    hers = screens.SCREENS.window() if job else 0
+    return sorted(out, key=lambda w: (not (hers and w.handle == hers), getattr(w, "on_top", False)))
 
 
 def look_elsewhere(ctx: ToolContext, spec: Any, goal: str, skip: str = "", windows: list[Any] | None = None,

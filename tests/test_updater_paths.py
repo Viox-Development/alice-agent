@@ -385,6 +385,62 @@ def test_ci_state(monkeypatch, status, runs, want):
     assert updater.ci_state("abc") == want
 
 
+REQUIRED = ["lint", "test (ubuntu-latest, py3.13)", "test (windows-latest, py3.12)", "cla"]
+MAC, PART = "test (macos-latest, py3.12)", "test (macos-latest, py3.12, part 1/2)"
+PASSED = {"lint": "success", "test (ubuntu-latest, py3.13)": "success", "test (windows-latest, py3.12)": "success"}
+
+
+@pytest.mark.parametrize(
+    ("system", "checks", "want"),
+    [
+        # No Mac was free (#1773): the part is cancelled or waits, the check over the parts fails or is not there yet
+        ("win32", {**PASSED, PART: "cancelled", MAC: "failure"}, "green"),
+        ("darwin", {**PASSED, PART: "cancelled", MAC: "failure"}, "green"),
+        ("win32", {**PASSED, PART: None}, "green"),
+        # A Mac was there and tests failed on it: that is about a Mac only
+        ("win32", {**PASSED, PART: "failure", MAC: "failure"}, "green"),
+        ("darwin", {**PASSED, PART: "failure", MAC: "failure"}, "red"),
+        # What main requires holds the update back everywhere, whatever the rest says
+        *[(system, {**PASSED, name: how, PART: None}, "red") for system in ("win32", "linux", "darwin")
+          for name in PASSED for how in ("failure", "timed_out", "cancelled")],
+        ("win32", {**PASSED, "test (windows-latest, py3.12)": None}, "pending"),
+        ("win32", {**PASSED, "lint": "failure", "test (windows-latest, py3.12)": None}, "red"),
+        # Right after the commit its tests aren't in the list yet
+        ("win32", {"settle": None, "CodeQL": "success"}, "pending"),
+        # A commit that has none of them is judged by all it has
+        ("win32", {"build": "failure"}, "red"),
+        ("win32", {"build": "success", MAC: "failure"}, "green"),
+    ],
+)
+def test_ci_goes_by_what_main_requires(monkeypatch, system, checks, want):
+    runs = [{"name": n, "status": "completed" if how else "queued", "conclusion": how} for n, how in checks.items()]
+
+    def api(path, timeout=8.0):
+        if path.endswith("/branches/main"):
+            return {"protection": {"enabled": True, "required_status_checks": {"contexts": REQUIRED}}}
+        return {"statuses": []} if path.endswith("/status") else {"check_runs": runs}
+
+    monkeypatch.setattr(updater, "_api", api)
+    monkeypatch.setattr(updater.sys, "platform", system)
+    assert updater.ci_state("abc") == want
+
+
+def test_ci_without_the_list_of_required_checks_still_stops_at_a_failure(monkeypatch):
+    checks = {**PASSED, PART: "cancelled", MAC: "failure"}
+
+    def api(path, timeout=8.0):
+        if "/branches/" in path:
+            return None
+        return {"statuses": []} if path.endswith("/status") else {
+            "check_runs": [{"name": n, "status": "completed", "conclusion": how} for n, how in checks.items()]}
+
+    monkeypatch.setattr(updater, "_api", api)
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    assert updater.ci_state("abc") == "green"
+    checks["test (windows-latest, py3.12)"] = "failure"
+    assert updater.ci_state("abc") == "red"
+
+
 def test_ci_state_without_sha_is_unknown(monkeypatch):
     monkeypatch.setattr(updater, "_api", lambda *a, **k: pytest.fail("sha yokken istek atılmamalı"))
     assert updater.ci_state("") == "unknown"

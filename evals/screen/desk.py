@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = [HERE / "pages" / f for f in ("kit.js", "scenes.js", "apart.js")]
+SCRIPTS = [HERE / "pages" / f for f in ("kit.js", "scenes.js", "time.js", "apart.js")]
 ROOT = HERE.parents[1]
 WORDS = "ALICE'in ekran testi sürüyor.\nDurdurmak için iki kez Esc'ye bas."
 
@@ -36,6 +36,7 @@ class Screen:
         self._rects: dict[int, dict[str, Any]] = {}
         self._were: deque[tuple[float, dict[int, dict[str, Any]]]] = deque(maxlen=400)  # (when, how the things stood from then on)
         self.origin: dict[int, tuple[float, float, float]] = {}  # window -> left, top, scale
+        self.pids: dict[int, int] = {}  # window -> its process
         self.changed = threading.Condition()
 
     @property
@@ -66,6 +67,19 @@ class Screen:
 
     def visible(self, name: str) -> bool:
         return name in self.rects and bool(self.rects[name][5])
+
+    def covered(self, name: str) -> bool:
+        """Does another program's window lie over it? (A page knows by itself what lies over its things, a program doesn't.)"""
+        pid = self.pids.get(self.rects[name][0]) if name in self.rects else None
+        if pid is None or sys.platform != "win32":
+            return False
+        from ctypes import byref, windll, wintypes
+
+        there = wintypes.DWORD()
+        windll.user32.WindowFromPoint.argtypes = [wintypes.POINT]
+        windll.user32.WindowFromPoint.restype = wintypes.HWND
+        windll.user32.GetWindowThreadProcessId(wintypes.HWND(windll.user32.WindowFromPoint(wintypes.POINT(*self.place(name)))), byref(there))
+        return there.value != pid
 
     def name(self, thing: str) -> str:
         return str(self.rects[thing][6])
@@ -106,6 +120,7 @@ class Program:
             for line in self.p.stdout or ():
                 row = json.loads(line)
                 if row["ev"] == "up":
+                    screen.pids[win] = int(row.get("pid") or self.p.pid)
                     self.up.set()
                 screen.take(win, row)
         threading.Thread(target=read, daemon=True).start()
