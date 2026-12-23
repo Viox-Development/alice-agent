@@ -1486,6 +1486,25 @@ def test_a_press_while_alice_works_turns_the_microphone_off_and_the_job_goes_on(
     until(ear.closed.is_set, 10)
 
 
+def test_a_press_just_as_the_last_sound_comes_does_not_wait_for_the_job(monkeypatch):
+    a = Sess()
+    e, why = ear([a], monkeypatch, LATE=0.1, REPLY=0.3)
+    until(lambda: e.session is a)
+    a.in_turn = True  # a job runs
+    was, pressed = e._pass_on, []
+
+    def pass_on(pcm, speech):
+        was(pcm, speech)
+        if speech and not pressed:
+            pressed.append(e.finish())
+
+    e._pass_on = pass_on
+    e.feed(LOUD)
+    assert e.over.wait(2) and pressed == [True] and not e.missed and not e.closed.is_set()
+    a.in_turn = False
+    until(e.closed.is_set)
+
+
 def test_a_press_after_silence_ends_at_once_and_one_without_an_answer_says_so(monkeypatch):
     a = Sess()
     e, why = ear([a], monkeypatch, LATE=0.1, REPLY=0.3)

@@ -202,7 +202,10 @@ MONITORS = [{}, {"left": 0, "top": 0, "width": 1920, "height": 1080}, {"left": -
 
 def test_with_the_bar_in_front_the_users_monitor_is_the_one_behind_it(monkeypatch):
     from alice.reflex import observers
+    from alice.tools import screens
 
+    # where no job has a place (tests/test_screens.py has the rest); on Windows it looked at the real desktop
+    monkeypatch.setattr(screens, "SCREENS", NS(now=lambda monitors: None))
     monkeypatch.setattr(observers, "_bar_in_front", lambda: True)
     monkeypatch.setattr(observers, "user_windows", lambda: [NS(rect=(-1800, 50, -200, 900), title="Chrome")])
     assert observers.user_monitor(MONITORS) is MONITORS[2]

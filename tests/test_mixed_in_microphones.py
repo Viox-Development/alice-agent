@@ -112,8 +112,8 @@ def test_a_held_keys_last_word_is_not_kept_back(monkeypatch):
         assert v.mic("t", bytes([i, 1]) * 1024, True) == {"ok": True}
     Mixed.made[0].tell("unsure")
     assert events == [{"type": "live", "ear_id": "t", "mic": "unsure", "better": "Headset"}]
-    monkeypatch.setattr(v, "_listens_no_more", lambda: (_ for _ in ()).throw(StopIteration), raising=False)
-    with pytest.raises(StopIteration):  # the rest of it is not what this is about
+    monkeypatch.setattr(v, "_listens_no_more", lambda: 1 / 0, raising=False)
+    with pytest.raises(ZeroDivisionError):  # the rest of it is not what this is about
         v.end("t")
     sound = b""
     while not talk.frames.empty():

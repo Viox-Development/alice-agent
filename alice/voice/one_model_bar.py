@@ -1736,8 +1736,9 @@ class Ear:
             self.log("live bar: speech was heard and " + ("no answer came" if got else "no words were understood"))
             self.missed = "unanswered" if got else "unheard"
             self._say(self.missed)
-            if self._ending.is_set():
-                self.over.set()
+        # Also where a job runs and takes the words: whoever pressed just as the last sound came waited for the end of that job
+        if self._ending.is_set() and not self._due:
+            self.over.set()
         if s is None:
             if self._opening and now - self._without > self.CONNECT:
                 why = self._reason or "the service did not answer at the setup"
