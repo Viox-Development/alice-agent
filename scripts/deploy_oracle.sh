@@ -1053,7 +1053,14 @@ answers() {  # PATH [text that its headers must have]
   problems+=("https://$HOST$1 doesn't answer as it should: journalctl -u caddy -u alice-api")
 }
 answers /v1/server
-if [ -n "$WEB" ]; then answers /lumiere/signin; fi
+if [ -n "$WEB" ]; then
+  answers /lumiere/signin
+  # The page alone says little: start an ALICE as a person's is started, and see that she answers.
+  tried=0
+  /usr/local/sbin/alice-ws app-check || tried=$?
+  if [ "$tried" = 75 ]; then echo "WARNING: every place is taken, so no ALICE was started to try it: sudo alice-ws app-check later"
+  elif [ "$tried" != 0 ]; then problems+=("no ALICE starts in the browser version: sudo alice-ws app-check says why"); fi
+fi
 if [ -n "$SITE_AT" ]; then answers / "script-src https://$HOST/static/;"; fi
 # A backup of the new version's data, opened and checked like a restore would (the first one encrypted with age, too).
 /usr/local/sbin/alice-backup || echo "WARNING: the backup after the update reports a problem: sudo alice-backup"

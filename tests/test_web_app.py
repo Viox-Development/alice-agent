@@ -34,12 +34,16 @@ case $1 in
              case $* in *Rootfs*) echo "$FAKE_IMAGE" ;; *OCIRuntime*) cat "$st/runtime" 2>/dev/null || echo runc ;; *CgroupPath*) echo "/libpod-${@: -1}.scope/container" ;; *) echo true ;; esac ;;
   ps) [[ $* != *label=alice-ws* ]] || exit 0
       for f in "$st"/c-*; do [[ -e $f ]] && echo "${f##*/c-alice-app-}"; done; exit 0 ;;
-  run) [[ -e $st/broken ]] && exit 125
+  run) [[ -e $st/broken ]] && { echo "Error: no such runtime" >&2; exit 125; }
        while (($#)); do [[ $1 == --name ]] && { touch "$st/c-$2"; break; }; shift; done
        [[ -e $st/silent ]] && exit 0
        python3 -I -c 'import json, socket, sys
-s = socket.socket(fileno=3); c, _ = s.accept(); open(sys.argv[1], "wb").write(c.recv(4096)); c.sendall(b"ok\n")' \
-         "$st/go" >/dev/null 2>&1 & ;;
+s = socket.socket(fileno=3); c, _ = s.accept(); go = c.recv(4096); open(sys.argv[1], "wb").write(go); c.sendall(b"ok\n"); c.close()
+if len(sys.argv) > 2:  # and then she answers, but only who has the key
+    s.settimeout(20); c, _ = s.accept(); asked = c.recv(4096).decode()
+    good = asked.startswith("GET /api/hello ") and "X-Alice-Token: " + json.loads(go)["token"] in asked
+    c.sendall(b"HTTP/1.0 %s\r\n\r\n{}" % (b"200 OK" if good else b"403 No"))' \
+         "$st/go" $([[ ! -e $st/hello ]] || echo hello) >/dev/null 2>&1 & ;;
   stop|rm) rm -f "$st/c-${@: -1}" ;;
 esac
 """
@@ -222,10 +226,42 @@ def test_app_start_says_full_and_starts_nothing(helper):
 
 
 @linux_only
+def test_the_check_at_the_end_of_a_deploy_starts_one_for_nobody(helper):
+    helper.conf(app_check_wait=2, app_max_running=1)
+    (helper.state / "hello").touch()
+    r = helper("app-check")
+    assert (r.returncode, r.stdout) == (0, "an ALICE starts and answers\n"), r.stderr
+    left = [helper.state / "c-alice-app-setup-check", helper.tmp / "ws" / "app.setup-check", helper.tmp / "run" / "app" / "setup-check"]
+    assert "--name alice-app-setup-check " in helper.runs()[0] and not any(p.exists() for p in left)
+
+    (helper.state / "hello").unlink()  # she starts, and then nothing
+    r = helper("app-check")
+    assert r.returncode == 2 and "does not answer: " in r.stderr and not any(p.exists() for p in left)
+
+    (helper.state / "broken").touch()
+    r = helper("app-check")
+    assert r.returncode == 2 and "Error: no such runtime" in r.stderr and not any(p.exists() for p in left)
+    (helper.state / "broken").unlink()
+
+    assert helper("app-start", "a").returncode == 0  # the last place is a person's: it stays theirs
+    assert helper("app-check").returncode == web_app.FULL and (helper.state / "c-alice-app-a").exists()
+    helper.env["SUDO_USER"] = "alice"
+    assert helper("app-check").returncode == 2
+
+
+@linux_only
+def test_nothing_of_the_image_is_copied_into_the_folders_in_memory(helper):
+    """The image's files belong to no user id of the container, so copying one fails and nothing starts."""
+    assert helper("app-start", "a").returncode == 0
+    mounts = [a for a in helper.runs()[0].split() if a.startswith(("/tmp:", "/dev/shm:"))]
+    assert len(mounts) == 2 and all(m.endswith(",notmpcopyup") for m in mounts)
+
+
+@linux_only
 def test_a_start_that_fails_leaves_nothing_running(helper):
     (helper.state / "broken").touch()
     r = helper("app-start", "a")
-    assert r.returncode == 2 and "did not start" in r.stderr
+    assert r.returncode == 2 and "alice-ws: the container did not start: Error: no such runtime" in r.stderr  # podman's own words, in one line
     (helper.state / "broken").unlink()
     (helper.state / "silent").touch()  # the container is there, but nobody has the socket
     r = helper("app-start", "a")

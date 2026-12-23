@@ -423,7 +423,8 @@ and `uv` is there. What they keep is in `/srv/alice-ws/app.<id>`; it goes with t
 
 `alice-api` starts none of them itself. It asks at `/run/alice-ws/control.sock`, where `alice-app.socket` runs the root helper
 for a start, a stop or a removal and nothing else. `sudo alice-ws app-status` lists them, `journalctl -u 'alice-app@*'`
-says why one didn't start.
+says why one didn't start. `sudo alice-ws app-check` starts one for nobody, sees that she answers and removes her again;
+a deploy ends with it.
 
 **Tasks while nobody is there.** Before an ALICE is stopped she says when she has something to do again, only the time.
 The server starts her then, if a quarter of the places stay free, at most every quarter of an hour, and stops her when it
