@@ -115,7 +115,8 @@ def test_every_setting_is_in_the_default_config_or_read_with_a_default():
 
     data = default_config_dict()
     missing = [f"{s}.{k}" for s, k in AppState.ASSISTANT_SETTINGS if k not in (data.get(s) or {})]
-    assert missing == ["thinking.vision"]  # vision falls back to thinking.default (providers/thinking.py level_for)
+    # without [ui] name ALICE greets the computer's user (status), or the account's on the web
+    assert missing == ["ui.name", "thinking.vision"]  # vision falls back to thinking.default (providers/thinking.py level_for)
 
 
 @pytest.mark.parametrize(("section", "key", "good", "bad"), [

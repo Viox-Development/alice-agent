@@ -115,7 +115,7 @@ TELLS = HER.replace('''for i in range(1000):''', '''for i in range(1000):
 def telling(account, root, path, token, lang):
     import sys
 
-    return [sys.executable, "-c", TELLS, str(path)], webapps.web_app_command(account, root, path, token, lang)[1]
+    return [sys.executable, "-c", TELLS, str(path)], webapps.process_command(account, root, path, token, lang)[1]
 
 
 @pytest.fixture
@@ -280,7 +280,7 @@ def service():
 
 @unix
 def test_connecting_a_service_and_her_files_with_the_real_app(tmp_path, service):
-    site = Site(tmp_path, launch=webapps.web_app_command)
+    site = Site(tmp_path, launch=webapps.process_command)
     try:
         ada = Browser(site).sign_in()
         account = ada.session.account
