@@ -3952,6 +3952,7 @@
  "command": "komut",
  "command e.g. ruff format \"$ALICE_TOOL_PATH\"": "komut ör. ruff format \"$ALICE_TOOL_PATH\"",
  "command port (default: [hud] port or {port})": "komut portu (varsayılan [hud] port ya da {port})",
+ "commands run in a container of your own; in a turn that read outside content they ask for approval": "komutlar sana ait bir kapsayıcıda çalışır; dışarıdan içerik okunan bir turda onay istenir",
  "common": "yaygın",
  "computer": "bilgisayar",
  "computer locked": "bilgisayar kilitlendi",

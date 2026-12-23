@@ -115,6 +115,17 @@ def test_the_core_runs_what_needs_no_computer(web, tmp_path, monkeypatch):
     c.store.close()
 
 
+def test_health_finds_no_fault_in_what_only_a_computer_has(web, monkeypatch):
+    from alice import doctor
+
+    cfg = Config(default_config_dict())
+    found = {c.name: c.status for c in doctor.run_all(cfg, network=False)}
+    assert not {"Computer use", "Screen reading (OCR)", "Welcome back", "Live voice", "Update health"} & set(found)
+    assert found["Command sandbox"] == "ok"
+    monkeypatch.delenv("ALICE_PLACE")
+    assert len(doctor.run_all(cfg, network=False)) == len(found) + 5
+
+
 # ------------------------------------------------------------------------------------------------- the pages' data
 def test_the_pages_are_told_what_is_missing(web, state):
     for said in (server.hello(), state.status()):
