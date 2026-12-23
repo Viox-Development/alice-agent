@@ -430,3 +430,13 @@ console.log(JSON.stringify([early, drawn]));
 """.replace("SOURCE", json.dumps(source[source.index("function paneDraw()"):source.index("function paneOpen(")]))
     out = subprocess.run([NODE, "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0 and json.loads(out.stdout) == [0, 2], out.stderr
+
+
+def test_a_setup_in_another_language_isn_t_asked_twice(server):
+    """The page was sent in the browser's language and loads again at the end of the setup, in the person's own."""
+    out = page(server, """
+      const choose = async (words) => { p.$$("#wizard button").find((b) => p.text(b) === words).click(); await p.settle(200); };
+      for (const words of ["Get started", "Skip for now", "Start using ALICE"]) await choose(words);
+      out.went = p.went; out.kept = p.win.localStorage.getItem("alice.wizard");
+    """, before='answers["/api/features"] = () => ({ ok: true, features: [], keys: [], wizard: { pending: true, lang: "tr" }, has_model: false });')
+    assert out["went"] == ["reload"] and out["kept"] == "1"

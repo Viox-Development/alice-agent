@@ -456,8 +456,8 @@ function wzDone() {
     wzBtn(wt("finish"), async () => {
       await api("/api/features/action", { action: "done" });
       // The page was built in the old language; reload so the rest of the app uses the one chosen here.
+      closeWizard();  // first: it notes that the setup was gone through, or the loaded page would open it again
       if (WZ.lang !== window.ALICE_LANG) { location.reload(); return; }
-      closeWizard();
       const inp = $("#input");
       if (inp) inp.focus();
     }, true),
