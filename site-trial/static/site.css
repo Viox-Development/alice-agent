@@ -91,7 +91,7 @@ header a { color: var(--text); text-decoration: none; font-weight: 550; font-siz
 .hero { min-height: max(100svh, 620px); padding: 60px var(--m) var(--bar); display: flex; flex-direction: column; }
 h1 { margin: 0; font-weight: 600; } .hero h1 { width: min(100%, max(141svh, 900px)); } .hero h1 { container-type: inline-size; } .caps { display: block; position: relative; height: 34px; font-size: clamp(16px, 1.95cqw, 30px); line-height: 1.1; } .caps > i { position: absolute; bottom: 5px; white-space: nowrap; }
 .letters { width: 100%; height: auto; }
-.hero .say { width: min(46vw, 780px); margin: auto 0; padding: 14px 0; }
+.hero .say { width: min(52vw, 880px); margin: auto 0; padding: 14px 0; } .hero .lead { max-width: 100%; } @media (min-width: 900px) and (max-height: 720px) { .hero .say { padding: 4px 0; } .hero .small { display: none; } }
 .get { display: flex; align-items: center; gap: 44px; margin: clamp(14px, 3svh, 34px) 0 clamp(20px, 3svh, 30px); position: relative; }
 .btn { position: relative; flex: none; display: grid; place-items: center; width: 188px; height: 66px; border-radius: 16px; background: var(--primary); color: var(--on-primary); font: 650 25px/1 var(--sans); text-decoration: none; transition: transform .15s var(--ease); } .btn:active { transform: scale(.97); }
 .get .hand { max-width: 24em; }
