@@ -5411,7 +5411,11 @@ def make_handler(state: AppState):
                     return self._json({"ok": False, "error": _("Memory is off")}, 409)
                 try:
                     if u.path == "/api/kasa/tree":
-                        return self._json({"ok": True, "vault": str(kasa.vault_dir()), "notes": kasa.tree()})
+                        from alice.sync import memory as mem
+
+                        asked = mem.ask(alice_home() / "sync")
+                        return self._json({"ok": True, "vault": str(kasa.vault_dir()), "notes": kasa.tree(),
+                                           "asked": {"id": asked["id"], "n": len(asked["notes"])} if asked else None})
                     if u.path == "/api/kasa/note":
                         return self._json({"ok": True, **kasa.read_note(arg)})
                     if u.path == "/api/kasa/search":
@@ -6235,6 +6239,14 @@ def make_handler(state: AppState):
                     if r.get("ok") and p.endswith("/undo"):  # a run tells the page itself when it ends
                         state.bus.publish({"type": "kasa"})
                     return self._json(r, 200 if r.get("ok") else 400)
+                if p == "/api/kasa/asked":  # very many notes are about to be deleted at once: may they?
+                    from alice.sync import memory as mem
+                    from alice.sync import pc as pcsync
+
+                    if type(d.get("keep")) is not bool or not mem.answer(alice_home() / "sync", str(d.get("id") or ""), d["keep"]):
+                        return self._json({"ok": False, "error": _("Something changed meanwhile. Look again.")}, 409)
+                    pcsync.hurry()
+                    return self._json({"ok": True})
                 if p in ("/api/kasa/rename", "/api/kasa/delete"):
                     from alice import kasa
 

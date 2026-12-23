@@ -82,8 +82,32 @@ async function kasaLoad() {
   if (!r || !r.ok) { KASA.error = (r && r.error) || _("Memory is off"); KASA.notes = []; KASA.loaded = true; return; }
   KASA.error = "";
   KASA.notes = r.notes || [];
+  KASA.asked = r.asked || null;
   KASA.loaded = true;
   KASA.graphData = null;
+}
+
+/* Very many notes were about to be deleted at once, on every device (alice/sync/memory.py): nothing is until they say so. */
+function kasaAsked(q) {
+  const n = q.n, box = el("div", "kasa-asked");
+  box.setAttribute("role", "alert");
+  const t = el("div", "kasa-asked-t");
+  t.append(el("b", "", _("Should {n} notes be deleted?", { n })),
+    el("p", "", _("They disappeared all at once on one of your devices. I haven't deleted them anywhere else.")));
+  const say = async (keep) => {
+    if (!keep && !(await confirmDialog(_("Delete {n} notes?", { n }), _("They go from all your devices and stay in each one's trash for 30 days."), _("Delete")))) return;
+    const r = await api("/api/kasa/asked", { id: q.id, keep });
+    if (!r || !r.ok) { toast((r && r.error) || _("Could not save")); return; }
+    box.remove();
+    toast(keep ? _("I'm keeping them. A device that lost them gets them back in a minute.") : _("They will be gone in a minute."));
+  };
+  const yes = el("button", "sx-btn is-p", _("Keep them")), no = el("button", "sx-btn", _("Delete them"));
+  yes.addEventListener("click", () => say(true));
+  no.addEventListener("click", () => say(false));
+  const b = el("div", "kasa-asked-a");
+  b.append(yes, no);
+  box.append(t, b);
+  return box;
 }
 
 async function kasaFetch(path, fresh) {
@@ -602,6 +626,7 @@ function kasaDrawMain() {
   for (const c of KASA.charts || []) { try { c.destroy(); } catch { /* already gone */ } }
   KASA.charts = [];
   main.replaceChildren();
+  if (KASA.asked) main.append(kasaAsked(KASA.asked));
   const tabs = el("div", "kasa-tabs"); tabs.id = "kasaTabs";
   main.append(tabs);
   kasaDrawTabs();

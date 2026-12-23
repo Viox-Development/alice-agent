@@ -460,7 +460,9 @@ class Core:
         if self._account_sync is None:
             from alice.sync.pc import PcSync
 
-            self._account_sync = PcSync()
+            self._account_sync = PcSync(asks=lambda n: self.notifier.send(Notification(
+                _("Should {n} notes be deleted?", n=n), _("They disappeared all at once on one of your devices. I haven't deleted "
+                                                          "them anywhere else. Answer on the Memory page."), "warn", "memory")))
         self._account_sync.maybe_start()
 
     def _maybe_memory(self) -> None:

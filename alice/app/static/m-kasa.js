@@ -28,6 +28,7 @@ async function mkLoad(fresh) {
   if (MK.notes && !fresh) return MK.notes;
   const r = await api("/api/kasa/tree");
   MK.notes = r && r.ok ? r.notes : [];
+  MK.asked = (r && r.asked) || null;
   MK.error = r && r.ok === false ? r.error || _("Memory is off") : "";
   MK.names = {};
   for (const n of MK.notes) {
@@ -99,12 +100,37 @@ function mkRow(path, sub) {
   return r;
 }
 
+/* Very many notes were about to be deleted at once (alice/sync/memory.py; the desktop's kasaAsked). */
+function mkAsked(q) {
+  const n = q.n, box = el("div", "mk-asked");
+  box.setAttribute("role", "alert");
+  box.append(el("b", "", _("Should {n} notes be deleted?", { n })),
+    el("p", "", _("They disappeared all at once on one of your devices. I haven't deleted them anywhere else.")));
+  const say = async (keep) => {
+    if (!keep && !(await confirmDialog(_("Delete {n} notes?", { n }), _("They go from all your devices and stay in each one's trash for 30 days."), _("Delete")))) return;
+    const r = await api("/api/kasa/asked", { id: q.id, keep });
+    if (!r || !r.ok) { toast((r && r.error) || _("Could not save")); return; }
+    MK.asked = null;
+    box.remove();
+    toast(keep ? _("I'm keeping them. A device that lost them gets them back in a minute.") : _("They will be gone in a minute."));
+  };
+  const acts = el("div", "mk-asked-a");
+  for (const [text, keep] of [[_("Keep them"), true], [_("Delete them"), false]]) {
+    const b = el("button", keep ? "dm-btn dm-btn-p" : "dm-btn", text);
+    b.addEventListener("click", () => say(keep));
+    acts.append(b);
+  }
+  box.append(acts);
+  return box;
+}
+
 function mkDrawList() {
   const body = $("#mkList");
   if (!body) return;
   body.replaceChildren();
   if (MK.error) { body.appendChild(el("p", "dm-none", MK.error)); return; }
   if (!MK.notes) { body.appendChild(el("p", "dm-none", "…")); return; }
+  if (MK.asked) body.appendChild(mkAsked(MK.asked));
   if (MK.hits) {
     body.appendChild(el("h3", "dm-sub", MK.hits.length === 1 ? _("1 result") : _("{n} results", { n: MK.hits.length })));
     if (!MK.hits.length) body.appendChild(el("p", "dm-none", _("Nothing found")));

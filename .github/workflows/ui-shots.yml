@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Only these pictures, with commas: "desktop", "phone", "layers", "live", "cloud" (empty: all). "compare": the desktop app beside its web version, and nothing else. "walk": the web version in real browsers, and nothing else'
+        description: 'Only these pictures, with commas: "desktop", "phone", "layers", "live", "cloud", "memory" (empty: all). "compare": the desktop app beside its web version, and nothing else. "walk": the web version in real browsers, and nothing else'
         default: ""
       lang:
         description: 'Interface language ("en", "tr")'

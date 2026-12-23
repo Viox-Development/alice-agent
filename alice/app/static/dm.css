@@ -472,6 +472,9 @@ body.dm .mk-search svg { width: 18px; height: 18px; stroke: var(--at-text-2); fi
 body.dm .mk-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--at-text); font: inherit; font-size: 16px; outline: none; }
 body.dm .mk-list { padding: 0 12px 40px; }
 body.dm .mk-list .dm-sub { padding: 0 4px; }
+body.dm .mk-asked { margin: 4px 4px 14px; padding: 12px 14px; border: 1px solid var(--at-line); border-radius: 14px; font-size: 15px; line-height: 1.45; }
+body.dm .mk-asked p { margin: 4px 0 12px; color: var(--at-text-2); }
+body.dm .mk-asked-a { display: flex; gap: 8px; }
 body.dm .mk-row { border-radius: 10px; padding: 8px 6px; }
 body.dm .mk-row:active { background: var(--at-ghost); }
 body.dm .mk-row .dm-srow-t small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

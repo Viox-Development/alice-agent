@@ -38,6 +38,24 @@ tekrarlar, kopuk bağlantılar, eskimiş görevler. En çok sekiz not değiştir
 Her not önceden kopyalanır. Hafıza sayfasındaki **Hafıza bakımı** ne yaptığını gösterir, **Bu çalışmayı geri al** eski
 haline döndürür. **Şimdi toparla** elle başlatır.
 
+Yalnız o gece kendi yazdığını geri alır, hiçbir notu silmez.
+
+## Notlar kaybolursa
+
+Bir cihazdan çok sayıda not birden kaybolursa öbür cihazlar kendilerininkini saklar ve ALICE Hafıza sayfasında sana sorar:
+**Kalsın** dersen her yere geri gelirler, **Sil** dersen giderler. Bir cihazın başka bir cihaz için sildiği notlar
+`~/.alice/sync/memory-trash/` içinde 30 gün durur.
+
+Notları bir kopyadan geri koymak için (`~/.alice/backups/kasa-care/` içinden biri, `memory-trash` içinden bir gün ya da
+kendi kopyan):
+
+```bash
+alice memory restore KLASÖR           # ne yapacağını söyler
+alice memory restore KLASÖR --apply   # yapar
+```
+
+Hiçbir şeyin üstüne yazmaz: sende başka bir hali olan not kalır, kopyadaki onun yanına konur.
+
 ## Projelerin
 
 ALICE bilgisayarındaki kod projelerini de bilir, "Unity projemi aç" demen yeter. Onları bilinen yerlerde kendisi bulur.
