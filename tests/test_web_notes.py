@@ -49,25 +49,40 @@ def note(folder, rel, text, at=None):
         os.utime(path, (at, at))
 
 
-def test_a_new_memory_s_empty_notes_never_stand_against_a_real_one(tmp_path):
+def test_a_new_memory_s_empty_notes_never_stand_against_a_real_one(tmp_path, monkeypatch):
     empty = "nothing yet"
-    starting = frozenset({hashlib.sha256(empty.encode()).hexdigest()})
-    vault, there, here = Dict(), tmp_path / "pc", tmp_path / "web"
-    note(there, RULES, "call her Ada", at=time.time() - 9000)
-    pc = mem.MemorySync(there, tmp_path / "s1", "pc:aaaaaaaaaaaa")
-    web = mem.MemorySync(here, tmp_path / "s2", "web", starting=starting)
-    note(here, RULES, empty)  # written later than hers: it isn't newer for that
-    note(here, "empty.md", empty)
-    for _ in range(3):
-        pc.run(vault)
-        web.run(vault)
-    assert (here / RULES).read_text() == (there / RULES).read_text() == "call her Ada"
-    assert not list(tmp_path.rglob("*.conflict-*")) and not (there / "empty.md").exists() and (here / "empty.md").exists()
-    note(here, RULES, "call her Countess")
-    for _ in range(2):
-        web.run(vault)
-        pc.run(vault)
-    assert (there / RULES).read_text() == "call her Countess"
+    monkeypatch.setattr(mem, "STARTING", frozenset({hashlib.sha256(empty.encode()).hexdigest()}))
+    vault, folders = Dict(), {s: tmp_path / s[:3] for s in ("pc:aaaaaaaaaaaa", "cloud", "web", "pc:bbbbbbbbbbbb")}
+    folders["pc:bbbbbbbbbbbb"] = tmp_path / "second"
+    sides = {s: mem.MemorySync(f, tmp_path / f"state-{f.name}", s) for s, f in folders.items()}
+    first, web = folders["pc:aaaaaaaaaaaa"], folders["web"]
+    note(first, RULES, "call her Ada", at=time.time() - 9000)
+    for side in ("web", "pc:bbbbbbbbbbbb"):  # newer folders than hers: they don't count more for that
+        note(folders[side], RULES, empty)
+    note(web, "empty.md", empty)
+
+    def turns(n=3):
+        for _ in range(n):
+            for s in sides.values():
+                s.run(vault)
+
+    turns()
+    assert {(f / RULES).read_text() for f in folders.values()} == {"call her Ada"}
+    assert not list(tmp_path.rglob("*.conflict-*")) and (web / "empty.md").exists() and not (first / "empty.md").exists()
+    note(web, RULES, "call her Countess")
+    turns()
+    assert {(f / RULES).read_text() for f in folders.values()} == {"call her Countess"}
+    (first / RULES).unlink()
+    turns()
+    assert not any((f / RULES).exists() for f in folders.values())
+
+
+def test_the_starting_notes_are_the_engine_s(tmp_path, monkeypatch):
+    monkeypatch.delenv("ALICE_KASA", raising=False)
+    monkeypatch.setenv("ALICE_HOME", str(tmp_path))
+    assert kasa.ensure()
+    found, _large = mem.MemorySync(kasa.vault_dir(), tmp_path / "sync", "cloud").scan()
+    assert found and {e[0] for e in found.values()} <= mem.STARTING  # a new engine makes others: add them, and keep the old ones
 
 
 @pytest.fixture
@@ -76,7 +91,6 @@ def mine(tmp_path, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(tmp_path))
     monkeypatch.setattr(kasa, "enabled", lambda cfg=None: True)
     monkeypatch.setattr(kasa, "ensure", lambda: kasa.vault_dir().mkdir(parents=True, exist_ok=True) or True)
-    monkeypatch.setattr(kasa, "starting_notes", frozenset)
     return hers.WebNotes(None)
 
 

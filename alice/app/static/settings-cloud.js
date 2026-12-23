@@ -473,7 +473,7 @@ function sxCloudState(page, d, cloud, up, used) {
     s.appendChild(sxActions(sxBtn(_("Choose again"), () => sxGive())));
   } else {
     line("warn", _("It has no model yet"), _("To answer you, ALICE in the cloud needs one of the AI accounts or keys you use here. You choose which."),
-      sxBtn(_("Choose"), () => sxGive(), "p"));
+      sxBtn(_("Choose"), () => sxAsk("again"), "p"));
   }
 }
 /* What a key is called by people who never saw a .env file. */
@@ -485,14 +485,14 @@ const sxLoginName = (x) => _("Your {name} account", { name: SX_AI[x.provider] ||
 const sxLoginWho = (x) => { const n = x.name.replace(/\.json$/, ""), at = n.indexOf(x.provider + "-"); return at === 0 ? n.slice(x.provider.length + 1) : n; };
 /* The one question of a computer that is in an account: should everything it can give work in the cloud too? It says what
    would go, and nothing goes before the yes. when: "new" or "added" straight after the computer joined, where a computer
-   with nothing to give gets the list instead; else the app's start or this page, for one that joined before there was a
+   with nothing to give gets the list instead; "again": they press for it; else the app's start or this page, for one that joined before there was a
    question. ALICE on the PC remembers the answer (alice/app/account_panel.py, _offer): it is asked once for an account. */
 async function sxAsk(when) {
   if (ALICE_WEB || (!when && (SX_ACCOUNT.joining || SX_ACCOUNT.asked))) return;
-  const r = await acctRead("offer"), first = when === "new";
+  const again = when === "again", r = await acctRead("offer", { again }), first = when === "new";
   // another window is open, or a sign-in began meanwhile: this can wait for the next time
   if (!$("#overlay").hidden || (!when && (SX_ACCOUNT.joining || SX_ACCOUNT.asked))) return;
-  if (when && (r.ok ? r.show === "list" : first)) { await sxGive(first); return; }
+  if (again ? r.show !== "all" : when && (r.ok ? r.show === "list" : first)) { await sxGive(first); return; }
   if (!r.ok || r.show !== "all") return;
   SX_ACCOUNT.asked = true;
   showDialog((d) => {
@@ -625,6 +625,7 @@ function sxCloudUses(page, up, r) {
       if (forget) acctForgot(a);
     }, _("What ALICE remembers about you"))));
   if (up.all_keys) s.appendChild(sxNote(_("A key you add on this PC later goes there by itself. You can switch it off here.")));
+  else s.appendChild(sxLine(_("All of it"), _("Every API key of this PC, also the ones you add later, and your notes."), sxBtn(_("Turn on"), () => sxAsk("again"))));
   s.appendChild(sxNote(_("Your chats on this PC never go up. Plugins, hooks and MCP servers don't either: they run programs.")));
   s.appendChild(sxActions(sxBtn(_("Choose again"), () => sxGive(), "q"), sxBtn(_("Stop sending from this PC"), async () => {
     if (!(await confirmDialog(_("Stop sending this PC's data?"), _("Nothing more goes up from this PC. What is already in the account stays there; to take it back, use Choose again and leave everything unticked. This PC keeps all its data."), _("Stop")))) return;

@@ -617,6 +617,7 @@ def test_the_question_says_what_would_go_and_nothing_goes_before_the_yes(pc_with
     r = w.p.action("offer", {})
     assert r == {"ok": True, "show": "all", "keys": ["GEMINI_API_KEY", "GROQ_API_KEY"], "memory": True, "notes": 2, "logins": 2}
     assert w.p.action("offer", {})["show"] == "all"  # looking is no answer
+    assert w.p.action("offer", {"again": True})["show"] == "all"
     assert w.run()["logins"] == "waiting" and not w.cloud()
     assert w.p.action("offer_seen", {})["ok"]  # "Not now"
     assert w.p.action("offer", {}) == {"ok": True, "show": ""}

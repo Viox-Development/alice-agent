@@ -113,6 +113,18 @@ _BAD_CHARS = set('<>:"|?*\\')
 _SIDE = re.compile(r"cloud|web|pc:[0-9a-f]{12}")  # alice.hosts: the server, ALICE in the browser, or a PC
 _SHA = re.compile(r"[0-9a-f]{64}")
 
+# What is in the notes a new memory begins with (the engine makes them; tests/test_web_notes.py asks it). Nobody wrote
+# them, so they never stand against a note of another side, however new the folder they are in.
+STARTING = frozenset({
+    "68732bf9766f6fe0e8ebe6223bb00e235f10cb060980f494fbf675767426364f",  # Kisi.md
+    "410e5ce54c37b906fb3427f99cd1213ed861f56c6687a339ab47fd7043fa8303",  # Core.md
+    "5dbe8ba65a7a7d7a7842e295b8a76621ae714ca7cd0f9707025ff40573162731",  # Journal.md
+    "d7d4f5722a0e86bf2c1fe9e8916624fc43195e1bd6d7b2aa4c50c6b95025681c",  # Kurallar-Detay.md
+    "aeb2313506525b68297b25c2bcbc6ab8b05d4522922de73facf145be40a46a74",  # Kurallar.md
+    "578ab92cb7f7b4e050b834b7c7f6b85efbf1ec447f01a7d11f8a939d8e0ddd2d",  # Last-Session.md
+    "e2cc8ad943a457eaee6ff93706926cf744bcac4dbcc5f6304cf30d9ccabe3c9e",  # Threads.md
+})
+
 Entry = tuple[str, int, float]  # (sha256, size, mtime)
 _CONFLICT = re.compile(r"\.conflict-[\w-]+-\d{8}-\d{6}(-\d+)?")
 
@@ -388,9 +400,7 @@ class MemorySync:
 
     def __init__(self, folder: Path, home: Path, side: str, clock: Callable[[], float] = time.time,
                  max_pass_upload: int = MAX_PASS_UPLOAD, max_pass_download: int = MAX_PASS_DOWNLOAD,
-                 private: bool = False, starting: frozenset[str] = frozenset()):
-        """starting: the contents (sha256) of the notes a new memory begins with. Nobody wrote them, so they never stand
-        against a note of another side, and this side doesn't send them."""
+                 private: bool = False):
         if not safe_side(side):
             raise ValueError(f"invalid memory sync side: {side!r}")
         self.folder, self.home, self.side, self.clock = Path(folder), Path(home), side, clock
@@ -398,8 +408,7 @@ class MemorySync:
         self.private = private  # the server's copy: folders 0700, files 0600 (POSIX)
         self.state_path = self.home / "memory.json"
         self.state = self._load()
-        self.starting = starting
-        self._begun: dict[str, Entry] = {}  # the files here that are still such a starting note
+        self._begun: dict[str, Entry] = {}  # in the browser: the files that are still STARTING ones; they aren't sent
         self._held: set[str] = set()  # files this side has but can't send now (too large, unreadable)
         self._download_left = max_pass_download
 
@@ -596,7 +605,7 @@ class MemorySync:
                 self.state["hist"][rel] = _joined(self._hist(rel), their_hist.get(rel, []))
                 self._set_base(new_base, rel, t)
                 continue
-            if t[0] in self.starting:  # nothing yet over there
+            if t[0] in STARTING and (rel in self._begun or km is not None and km not in STARTING):  # nothing yet there
                 self._set_base(new_base, rel, t)
                 continue
             if m is None:
@@ -604,7 +613,7 @@ class MemorySync:
                     continue
                 take.append((rel, t, "take"))  # new there, or changed there after this side deleted it
                 continue
-            if km in their_hist.get(rel, []):
+            if km in their_hist.get(rel, []) or km in STARTING and kt not in STARTING:
                 take.append((rel, t, "take"))
             elif kt in self._hist(rel) or kt == kb:
                 self._set_base(new_base, rel, t)  # this side's version replaced theirs
@@ -764,7 +773,7 @@ class MemorySync:
                 os.chmod(self.folder, 0o700)
         mine, too_large = self.scan()
         report.too_large = too_large
-        self._begun = {rel: e for rel, e in mine.items() if e[0] in self.starting}
+        self._begun = {rel: e for rel, e in mine.items() if e[0] in STARTING} if self.side == "web" else {}
         mine = {rel: e for rel, e in mine.items() if rel not in self._begun}
         listing = io.list()
         own_name = MANIFEST + self.side

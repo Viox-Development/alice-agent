@@ -86,7 +86,7 @@ class WebNotes:
         from alice import kasa
         from alice.config import alice_home
 
-        return mem.MemorySync(kasa.vault_dir(), alice_home() / "sync", SIDE, starting=kasa.starting_notes())
+        return mem.MemorySync(kasa.vault_dir(), alice_home() / "sync", SIDE)
 
     @staticmethod
     def _rev(files: dict[str, mem.Entry]) -> str:

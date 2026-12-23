@@ -395,10 +395,10 @@ class AccountPanel:
         pcsync.hurry()
         return {"state": "on"}
 
-    def _offer(self) -> dict[str, Any]:
+    def _offer(self, again: bool = False) -> dict[str, Any]:
         """What the one question ("Should it all work in the cloud too?") would say, read on this PC alone. show: "all"
         while it is still to be asked, "list" when there is no key and no note to ask about and nothing was chosen yet,
-        else ""."""
+        else "". again: they ask for it themselves, whatever they answered before."""
         from alice import hosts
         from alice.app import cliproxy
         from alice.config import alice_home, read_env
@@ -407,7 +407,8 @@ class AccountPanel:
         from alice.sync import pc as pcsync
 
         c, home = self.client(), alice_home() / "sync"
-        if c is None or c.state != "approved" or not hosts.is_pc(hosts.this_host()) or migration.asked(home, c.account):
+        if c is None or c.state != "approved" or not hosts.is_pc(hosts.this_host()) \
+                or not again and migration.asked(home, c.account):
             return {"show": ""}
         keys = sorted(n for n in read_env() if lg.env_name_ok(n))
         memory = pcsync.memory_sync()
@@ -415,7 +416,7 @@ class AccountPanel:
         state = migration.state(home, c.account)
         if not keys and not notes:
             return {"show": "list" if state == "ask" else ""}
-        if state == "on" and (memory is None or migration.choices(home, c.account)["memory"]) \
+        if not again and state == "on" and (memory is None or migration.choices(home, c.account)["memory"]) \
                 and set(keys) <= set(lg.marked(lg.read_prefs(home), keys, migration.all_keys(home, c.account))):
             return {"show": ""}  # everything was given already
         return {"show": "all", "keys": keys, "memory": memory is not None, "notes": notes,
@@ -446,7 +447,7 @@ class AccountPanel:
         if action.startswith("invite"):
             return self._add_phone(action)
         if action == "offer":
-            return self._offer()
+            return self._offer(d.get("again") is True)
         if action == "offer_seen":  # answered with "Not now" or "Let me choose": not asked again for this account
             from alice.config import alice_home
             from alice.sync import migration
