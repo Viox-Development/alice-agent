@@ -10,9 +10,20 @@
 #   alice-ws release <account> <chat>                       the chat was deleted: the next gc removes its folder
 #   alice-ws stop <account>                                 stop and remove the account's container
 #   alice-ws remove <account>                               delete the account's workspace (container, files, state)
-#   alice-ws gc [IDLE_SECONDS [KEEP_SECONDS]]               stop idle containers, remove chat folders unused for keep
+#   alice-ws gc [IDLE_SECONDS [KEEP_SECONDS]]               stop idle containers, remove chat folders unused for keep,
+#                                                           look at how much CPU everyone has used today
 #   alice-ws status [account]                               one JSON object per account (+ one for the pool)
 #   alice-ws egress                                         (root only) load the egress filter for the alice-ws user
+#   alice-ws app-start <account> [-]                        start the account's whole ALICE for the browser (exit 75: full);
+#                                                           -: stdin holds what she is told, as JSON (alice/app/web_host.py)
+#   alice-ws app-stop <account>                             stop it
+#   alice-ws app-remove <account>                           stop it and delete its files
+#   alice-ws app-restore <account>                          (not for the server user) its files become those of the tar on
+#                                                           stdin (alice-backup restore-web)
+#   alice-ws app-status [account]                           one JSON object per account that has one (+ one for all)
+#   alice-ws app-rules                                      print the network filter each of these containers gets
+#   alice-ws app-serve                                      one request of the account server on stdin, the answer on stdout
+#                                                           (alice-app.socket): app-start, app-stop, app-remove, app-status
 #
 # One rootless Podman container per ACCOUNT (alice-ws-<account>), run by the dedicated user alice-ws; a chat is the
 # folder /ws/<chat> inside it. Only the account folder is mounted. Limits come from the root-owned config
@@ -28,6 +39,18 @@
 # Cleanup (owner's policy, #1277): an account's container stops after idle seconds without a command, which frees its
 # memory; a chat's folder stays until the chat is deleted (release) or for keep seconds after its last use, so a reply
 # hours later still finds its files. The account's disk quota bounds what the kept folders can use.
+#
+# CPU (cpu_day): an account may use so many seconds of a core a day, in its workspace and its app together. Past that its
+# containers go on with cpu_slow of a core each until the next day; nothing is ended. gc looks every 5 minutes; who was slowed
+# down is in the journal (journalctl -t alice-ws), and what each used is in app-status.
+#
+# ALICE in the browser (app-*, alice/web_app.py): one more container per account, alice-app-<account>, that runs the
+# whole app (alice/app/inside.py) on a home folder of its own ($root/app.<account>, own quota). Unlike the workspace
+# containers, which all run as the user alice-ws, every account has user ids of its own on the host ($root/.state/
+# app-slots), so even outside its container one account's process can't open another's files. Its root file system is
+# one unpacked, read-only folder that all of them share: no copy per account, and program pages are in memory once. The
+# socket is made here and handed over as a descriptor; no host folder is shared with a container. Each container gets
+# its own network filter and rate limits in its own network namespace, on top of the filter for the alice-ws user.
 #
 # Test mode (CI, never as root): ALICE_WS_TEST=1 with ALICE_WS_CONF=<file> uses that config, runs podman/xfs
 # commands from the config without switching users, and lets ALICE_WS_NOW fix the clock.
@@ -76,8 +99,30 @@ server_user=alice
 slice=workspaces.slice  # in alice-ws's user manager (a '-' in a slice name would nest it)
 run_dir=/run/alice-ws
 podman=/usr/bin/podman
+runtime=  # "runsc": every container runs in gVisor, once the owner has installed it (docs/SERVER.md)
+runsc=/usr/bin/runsc
 mem_file=
+cgroup_fs=/sys/fs/cgroup
 quota=xfs
+cpu_day=14400  # seconds of one core; 0: no limit
+cpu_slow=0.1
+# ALICE in the browser. app_ids_*: where the accounts' user ids begin on the host and in alice-ws's own user namespace;
+# app_slots: how many accounts fit in the range (0: this part is off).
+app_rootfs=/var/lib/alice-app-image/current
+app_memory=1g
+app_swap=0
+app_cpus=1
+app_pids=256
+app_disk=2g
+app_max_running=20
+app_tmp=256m
+app_ids_host=0
+app_ids_inner=0
+app_slots=0
+app_tcp_ports=22,80,443,993,8443,9418
+app_rate_kbytes=4096
+app_connections=256
+app_seccomp=/etc/alice-ws/app-seccomp.json
 
 declare -A PATTERN=(
   [root]='^/[A-Za-z0-9._/-]+$' [image]='^[A-Za-z0-9._/:@-]+$' [memory]='^[0-9]+[kmg]?$' [cpus]='^[0-9]+(\.[0-9]+)?$'
@@ -86,7 +131,14 @@ declare -A PATTERN=(
   [max_running]='^[0-9]+$' [dns]='^[0-9A-Fa-f.:,]*$' [tmp_size]='^[0-9]+[kmg]?$' [shm_size]='^[0-9]+[kmg]?$'
   [ws_user]='^[a-z_][a-z0-9_-]*$' [server_user]='^[a-z_][a-z0-9_-]*$'
   [slice]='^[A-Za-z0-9_-]+\.slice$' [run_dir]='^/[A-Za-z0-9._/-]+$'
+  [app_rootfs]='^/[A-Za-z0-9._/-]+$' [app_memory]='^[0-9]+[kmg]?$' [app_swap]='^[0-9]+[kmg]?$'
+  [app_cpus]='^[0-9]+(\.[0-9]+)?$' [app_pids]='^[0-9]+$' [app_disk]='^[0-9]+[kmgt]?$' [app_max_running]='^[0-9]+$'
+  [app_tmp]='^[0-9]+[kmg]?$' [app_ids_host]='^[0-9]+$' [app_ids_inner]='^[0-9]+$' [app_slots]='^[0-9]+$'
+  [app_tcp_ports]='^[0-9]+(,[0-9]+)*$' [app_rate_kbytes]='^[1-9][0-9]*$' [app_connections]='^[1-9][0-9]*$'
+  [app_seccomp]='^/[A-Za-z0-9._/-]+$'
   [podman]='^/[A-Za-z0-9._/-]+$' [mem_file]='^(/[A-Za-z0-9._/@-]+)?$' [quota]='^(xfs|none)$'
+  [runtime]='^(runsc)?$' [runsc]='^/[A-Za-z0-9._/-]+$'
+  [cpu_day]='^[0-9]+$' [cpu_slow]='^(0\.[0-9]*[1-9]|1)$' [cgroup_fs]='^/[A-Za-z0-9._/-]+$'
 )
 
 [[ -f $CONF && ! -L $CONF ]] || die "missing configuration"
@@ -142,7 +194,9 @@ pm() {
   if [[ $TEST == 1 ]]; then
     "$podman" "$@"
   else
-    (cd / && exec runuser -u "$ws_user" -- env -i PATH="$PATH" HOME="$(getent passwd "$ws_user" | cut -d: -f6)" \
+    # The locks of an app's start don't go along: podman may leave a process behind, and it would keep them.
+    (cd / && for fd in "${app_lk:-}" "${g:-}"; do [[ -z $fd ]] || exec {fd}>&-; done
+      exec runuser -u "$ws_user" -- env -i PATH="$PATH" HOME="$(getent passwd "$ws_user" | cut -d: -f6)" \
       LANG=C.UTF-8 XDG_RUNTIME_DIR="/run/user/$ws_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$ws_uid/bus" \
       "$podman" "$@")
   fi
@@ -152,6 +206,7 @@ as_ws() {  # run a plain command as the workspace user (folders it must own)
 }
 
 ctr() { echo "alice-ws-$1"; }
+app_name() { echo "alice-app-$1"; }
 running() { [[ $(pm container inspect -f '{{.State.Running}}' "$(ctr "$1")" 2>/dev/null) == true ]]; }
 
 # ------------------------------------------------------------------------------------------------------ folders
@@ -160,7 +215,7 @@ check_pool() {
   [[ $TEST == 0 ]] || return 0
   local dev backing mem_b disk_b
   # The config is written by root (workspace-setup.sh), but from values the server user can edit: keep them sane.
-  [[ $quota == xfs && $ws_uid != 0 && $ws_user == alice-ws && -z $mem_file ]] || die 'invalid isolation settings'
+  [[ $quota == xfs && $ws_uid != 0 && $ws_user == alice-ws && -z $mem_file && $cgroup_fs == /sys/fs/cgroup ]] || die 'invalid isolation settings'
   mem_b=$(bytes "$memory") disk_b=$(bytes "$disk")
   [[ $root != / && $cpus =~ ^(0\.[1-9][0-9]*|1(\.[0-9]+)?|2(\.0+)?)$ ]] || die 'invalid workspace limits'
   (( mem_b >= 256*1024**2 && mem_b <= 8*1024**3 && disk_b >= 256*1024**2 && disk_b <= 64*1024**3 )) || die 'invalid workspace limits'
@@ -213,7 +268,7 @@ project_id() {  # a stable XFS project id per account, kept in $state/projects
 
 set_quota() {
   [[ $quota == xfs && $TEST == 0 ]] || return 0
-  local acc=$1 dir=$root/$1 id hard
+  local acc=$1 dir=$root/$1 size=${2:-$disk} id hard
   id=$(project_id "$acc")
   [[ $id =~ ^[1-9][0-9]+$ ]] || die 'bad project id'
   # Never recursively walk an existing tenant tree as root. Only initialize an empty directory.
@@ -221,10 +276,10 @@ set_quota() {
     [[ -z $(find "$dir" -mindepth 1 -maxdepth 1 -print -quit) ]] || die 'unexpected workspace contents'
     xfs_quota -x -c "project -s -p $dir $id" "$root" >/dev/null
   fi
-  xfs_quota -x -c "limit -p bhard=$disk ihard=200000 $id" "$root"
+  xfs_quota -x -c "limit -p bhard=$size ihard=200000 $id" "$root"
   # xfs_quota may exit successfully after a command error. Read back both the hard limit and PROJINHERIT.
   hard=$(xfs_quota -x -c 'report -p -n -N -b' "$root" | awk -v key="#$id" '$1 == key {print $4}')
-  [[ $hard == "$(( $(bytes "$disk") / 1024 ))" ]] || die 'workspace quota not installed'
+  [[ $hard == "$(( $(bytes "$size") / 1024 ))" ]] || die 'workspace quota not installed'
   python3 -I - "$dir" "$id" <<'PY'
 import fcntl, os, struct, sys
 fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -372,10 +427,72 @@ effective() {
   echo "$m"
 }
 
-verify_limits() {
+# How much CPU an account has used today: a file for each of its containers in $state/.cpu, "day, microseconds of that day,
+# cgroup, what the cgroup had counted when it was last looked at".
+ctr_scope() {  # the cgroup folder of a running container
+  local path
+  path=$(pm container inspect -f '{{.State.CgroupPath}}' "$1" 2>/dev/null) || return 1
+  path=$cgroup_fs${path%%.scope*}.scope
+  [[ $TEST == 1 || ($path == "$cg/"libpod-*.scope && $path != *..*) ]] && [[ -r $path/cpu.stat ]] && echo "$path"
+}
+today() { date -d "@$(now)" +%F; }
+cpu_count() {  # container name: add what it used since the last look. Before a container goes, too.
+  local f=$state/.cpu/$1 scope usec lk d='' used=0 was='' last=0 day
+  scope=$(ctr_scope "$1") || return 0
+  day=$(today)
+  mkdir -p "$state/.cpu"
+  exec {lk}>"$state/.cpu/.lock"
+  flock -x "$lk"
+  usec=$(awk '$1 == "usage_usec" {print $2}' "$scope/cpu.stat" 2>/dev/null) || usec=
+  if [[ $usec =~ ^[0-9]+$ ]]; then
+    if [[ -r $f ]]; then read -r d used was last <"$f"; fi
+    [[ $d == "$day" ]] || used=0
+    [[ $was == "$scope" ]] || last=0
+    echo "$day $((used + (usec > last ? usec - last : 0))) $scope $usec" >"$f.new"
+    mv -f -- "$f.new" "$f"
+  fi
+  exec {lk}>&-
+}
+cpu_used() {  # account: seconds of a core today
+  local f d used sum=0 day
+  day=$(today)
+  for f in "$state/.cpu/$(ctr "$1")" "$state/.cpu/$(app_name "$1")"; do
+    [[ -r $f ]] || continue
+    read -r d used _ <"$f"
+    [[ $d != "$day" ]] || sum=$((sum + used))
+  done
+  echo "$((sum / 1000000))"
+}
+cpu_over() { ((cpu_day > 0 && $(cpu_used "$1") >= cpu_day)); }
+cpu_limit() {  # account, container name, cores: its share of now
+  local scope quota period want say
+  scope=$(ctr_scope "$2") && read -r quota period <"$scope/cpu.max" || return 0
+  want=$(awk -v c="$3" -v p="$period" 'BEGIN {printf "%d", c * p}')
+  if cpu_over "$1"; then want=$(awk -v c="$cpu_slow" -v p="$period" 'BEGIN {printf "%d", c * p}'); fi
+  [[ $quota != "$want" ]] || return 0
+  echo "$want $period" 2>/dev/null >"$scope/cpu.max" || return 0  # it ended just now
+  if cpu_over "$1"; then
+    say="$2 has $cpu_slow of a core until tomorrow: the account used $(($(cpu_used "$1") / 60)) minutes of CPU today"
+    if [[ $TEST == 1 ]]; then echo "$say" >&2; else logger -t alice-ws -- "$say"; fi
+  fi
+}
+cpu_tick() {  # every running container
+  local label acc name cores
+  for label in alice-ws.account alice-app.account; do
+    while IFS= read -r acc; do
+      [[ $acc =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || continue
+      if [[ $label == alice-ws.* ]]; then name=$(ctr "$acc") cores=$cpus; else name=$(app_name "$acc") cores=$app_cpus; fi
+      cpu_count "$name"
+      cpu_limit "$acc" "$name" "$cores"
+    done < <(pm ps --filter "label=$label" --format "{{index .Labels \"$label\"}}" </dev/null)
+  done
+  [[ ! -d $state/.cpu ]] || find "$state/.cpu" -name 'alice-*' -mtime +2 -delete
+}
+
+verify_limits() {  # container name, memory, swap (bytes), cpus, pids
   [[ $TEST == 0 ]] || return 0
-  local pid path leaf scope want period
-  pid=$(pm container inspect -f '{{.State.Pid}}' "$(ctr "$1")")
+  local memory=$2 swap=$3 cpus=$4 pids=$5 pid path leaf scope want slow period have
+  pid=$(pm container inspect -f '{{.State.Pid}}' "$1")
   [[ $pid =~ ^[1-9][0-9]*$ ]] || die 'container not running'
   path=$(awk -F: '$1=="0" {print $3}' "/proc/$pid/cgroup")
   [[ /sys/fs/cgroup$path == "$cg/"libpod-*.scope* && $path != *..* ]] || die 'wrong cgroup'
@@ -383,10 +500,26 @@ verify_limits() {
   scope=/sys/fs/cgroup${path%%.scope*}.scope
   read -r _ period <"$scope/cpu.max"
   want=$(awk -v c="$cpus" -v p="$period" 'BEGIN {printf "%d", c * p}')
-  [[ $(effective cpu.max "$leaf" "$scope") == "$want" && $(<"$scope/cpu.weight") == 100 &&
+  slow=$(awk -v c="$cpu_slow" -v p="$period" 'BEGIN {printf "%d", c * p}')  # an account that used up its day
+  have=$(effective cpu.max "$leaf" "$scope")
+  [[ ($have == "$want" || $have == "$slow") && $(<"$scope/cpu.weight") == 100 &&
      $(effective memory.max "$leaf" "$scope") == "$(bytes "$memory")" &&
-     $(effective memory.swap.max "$leaf" "$scope") == 0 &&
+     $(effective memory.swap.max "$leaf" "$scope") == "$swap" &&
      $(effective pids.max "$leaf" "$scope") == "$pids" ]] || die 'container limits not enforced'
+}
+
+# gVisor. Asked for and not there, or not what a container really runs in: nothing starts, rather than without it.
+# network=host: gVisor's own network stack writes packets straight to the container's device, past the filter in there
+# (app_rules). This way it uses the sockets of the container's network, so the filters and limits hold.
+engine=()
+use_runtime() {
+  [[ -n $runtime ]] || return 0
+  [[ -f $runsc && -x $runsc && ($TEST == 1 || $(stat -Lc '%u:%A' "$runsc") == 0:-????-??-?) ]] ||
+    die "runtime is runsc, but there is no $runsc of root's (docs/SERVER.md, gVisor)"
+  engine=(--runtime "$runsc" --runtime-flag network=host)
+}
+verify_runtime() {
+  [[ -z $runtime || $(pm container inspect -f '{{.OCIRuntime}}' "$1") == *runsc ]] || die 'the container does not run in gVisor'
 }
 
 start_container() {
@@ -398,6 +531,7 @@ start_container() {
   flock -x "$lk"
   if ! running "$acc"; then
     egress_loaded || die "the egress filter is not loaded (systemctl restart alice-ws-egress)"
+    use_runtime
     pm rm -f "$name" >/dev/null 2>&1 || true
     local -a net=(--network=none)
     if [[ -n $public_ips || $TEST == 1 ]]; then
@@ -408,7 +542,7 @@ start_container() {
     # --read-only also makes podman's own /dev/shm read-only, which breaks POSIX shared memory (Python
     # multiprocessing locks and pools, pytest-xdist, Chromium, PostgreSQL): /dev/shm gets its own small tmpfs,
     # charged to the container's --memory like /tmp.
-    pm run -d --pull=never --http-proxy=false --name "$name" --hostname workspace --label "alice-ws.account=$acc" \
+    pm "${engine[@]}" run -d --pull=never --http-proxy=false --name "$name" --hostname workspace --label "alice-ws.account=$acc" \
       --init --userns=keep-id:uid=1000,gid=1000 --user 1000:1000 \
       --memory "$memory" --memory-swap "$memory" --cpus "$cpus" --pids-limit "$pids" --cgroup-parent "$slice" \
       --read-only --read-only-tmpfs=false \
@@ -419,13 +553,16 @@ start_container() {
       --volume "$root/$acc:/ws:rw,nosuid,nodev" \
       --env HOME=/ws/.home --env LANG=C.UTF-8 --workdir /ws --log-driver=none --stop-timeout=5 \
       "$image" sleep infinity >/dev/null
+    cpu_limit "$acc" "$name" "$cpus"
   fi
+  verify_runtime "$name"
   exec {lk}>&-
 }
 
 cmd_stop() {
   local name
   name=$(ctr "$1")
+  cpu_count "$name"
   pm stop -t 5 "$name" >/dev/null 2>&1 || true
   pm rm -f --ignore "$name" >/dev/null
   rm -f -- "$run_dir/dirty-$1"
@@ -487,7 +624,7 @@ cmd_exec() {
   ensure_chat "$acc" "$chat"
   stamp "$acc" "$chat"
   (exec {ACTIVE_FD}>&-; start_container "$acc") </dev/null
-  verify_limits "$acc"
+  verify_limits "$(ctr "$acc")" "$memory" 0 "$cpus" "$pids"
   egress_loaded || die 'egress policy not enforced'
   EXEC_ACC=$acc
   EXEC_TAG=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
@@ -571,7 +708,7 @@ cmd_gc() {
     fi
     exec {lk}>&-
   done
-  return 0
+  cpu_tick
 }
 
 # -------------------------------------------------------------------------------------------------------- status
@@ -631,6 +768,8 @@ cmd_status() {
 # on that uid covers every container, with no exception: containers use public resolvers (--dns) and can't reach the
 # host's loopback (allow_host_loopback=false), and the image is built by root podman (workspace-setup.sh), so
 # alice-ws itself never needs the host's resolver.
+# A packet has no owner any more once the program has closed its socket: neither skuid rule matches it. What is still to be
+# sent then belongs to a connection that was let through when it began, whoever's it was, so it goes on (ct state).
 cmd_egress() {
   [[ -z ${SUDO_USER:-} ]] || die "egress is root-only"
   local rules own=""
@@ -639,14 +778,19 @@ cmd_egress() {
   rules="table inet alice_ws
 delete table inet alice_ws
 table inet alice_ws {
-  chain output {
-    type filter hook output priority filter; policy accept;
-    meta skuid != $ws_uid accept
+  chain limits {
     fib daddr type local reject
     meta nfproto ipv6 reject
     ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject with icmpx type admin-prohibited
     ip daddr { 192.0.2.0/24, 192.88.99.0/24, 198.51.100.0/24, 203.0.113.0/24 } reject
 ${own}  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid != $ws_uid accept
+    meta skuid $ws_uid goto limits
+    ct state established,related accept
+    goto limits
+  }
 }"
   if [[ $TEST == 1 ]]; then printf '%s\n' "$rules"; return 0; fi
   mkdir -p "$run_dir"
@@ -654,10 +798,298 @@ ${own}  }
   nft -s -n list table inet alice_ws | sha256sum >"$run_dir/egress.sha"
 }
 
+# ------------------------------------------------------------------------------------------ ALICE in the browser
+# See the header. The gateway of the account server asks for app-start and then talks to $run_dir/app/<account>/app.sock.
+APP_IDS=2048  # user ids per account: root, the image's system users and the person (1000)
+app_running() { [[ $(pm container inspect -f '{{.State.Running}}' "$(app_name "$1")" 2>/dev/null) == true ]]; }
+
+check_app() {
+  ((app_slots > 0)) || die 'ALICE in the browser is not set up on this server'
+  [[ $TEST == 0 ]] || return 0
+  local mem_b disk_b real
+  mem_b=$(bytes "$app_memory") disk_b=$(bytes "$app_disk")
+  ((mem_b >= 256 * 1024 ** 2 && mem_b <= 4 * 1024 ** 3 && disk_b >= 256 * 1024 ** 2 && disk_b <= 64 * 1024 ** 3 &&
+    app_pids >= 64 && app_pids <= 1024 && app_max_running > 0 && app_ids_host >= 100000 && app_ids_inner > 0)) ||
+    die 'invalid app limits'
+  [[ $app_cpus =~ ^(0\.[1-9][0-9]*|1(\.[0-9]+)?|2(\.0+)?)$ && -f $app_seccomp ]] || die 'invalid app limits'
+  real=$(readlink -e "$app_rootfs") || die 'no app image'
+  [[ $(stat -c '%u:%A' "$real") == 0:d????-??-? ]] || die 'unsafe app image'
+}
+
+app_slot() {  # the account's number, for good: a number is never given to a second account
+  local acc=$1 file=$state/app-slots n sl
+  mkdir -p "$state"
+  exec {sl}>"$state/app-slots.lock"
+  flock -x "$sl"
+  touch "$file"
+  n=$(awk -F: -v a="$acc" '$1 == a {print $2}' "$file")
+  if [[ -z $n ]]; then
+    n=$(($(awk -F: 'BEGIN {m = -1} $2 > m {m = $2} END {print m}' "$file") + 1))
+    ((n < app_slots)) || die 'no user ids left for another account'
+    echo "$acc:$n" >>"$file"
+  fi
+  exec {sl}>&-
+  echo "$n"
+}
+
+app_prepare() {  # the account's home: made once, then never walked as root
+  local acc=$1 dir=$root/app.$1 uid=$((app_ids_host + $2 * APP_IDS + 1000))
+  [[ ! -L $dir ]] || die "$dir is a symlink"
+  [[ -d $dir ]] || mkdir -m 0700 "$dir"
+  set_quota "app.$acc" "$app_disk"
+  [[ $TEST == 1 ]] || { chmod 0700 "$dir"; chown "$uid:$uid" "$dir"; }
+}
+
+# The filter inside the container's own network namespace. The person has no capability there, so they can't change it.
+# The filter for the alice-ws user (egress) stays the outer wall; this one adds what differs per account: which ports,
+# how much, how many connections at once and how many new ones a second (scans, spam, floods).
+app_rules() {
+  echo "table inet alice_app {
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oif lo accept
+    meta nfproto ipv6 reject
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } counter reject with icmpx type admin-prohibited
+    ct state established,related limit rate over $app_rate_kbytes kbytes/second burst $((app_rate_kbytes * 2)) kbytes counter drop
+    ct state established,related accept
+    ct state new ct count over $app_connections counter reject
+    tcp dport 22 limit rate over 6/minute burst 6 packets counter reject
+    ct state new limit rate over 20/second burst 100 packets counter drop
+    tcp dport { ${app_tcp_ports//,/, } } counter accept
+    udp dport { 53, 443 } counter accept
+    counter reject with icmpx type admin-prohibited
+  }
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif lo accept
+    limit rate over $((app_rate_kbytes * 4)) kbytes/second burst $((app_rate_kbytes * 8)) kbytes counter drop
+    ct state established,related accept
+  }
+}"
+}
+
+# Make the listening socket, become the user that runs podman, and run a command that inherits the socket as
+# descriptor 3 (systemd's LISTEN_FDS): PATH OWNER USER NAME=VALUE... -- COMMAND...   (USER "": stay who we are)
+APP_LISTEN='
+import os, pwd, socket, sys
+path, owner, user = sys.argv[1:4]
+cut = sys.argv.index("--")
+env, command = dict(a.split("=", 1) for a in sys.argv[4:cut]), sys.argv[cut + 1:]
+if os.path.lexists(path):
+    os.unlink(path)
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+os.umask(0o177)
+s.bind(path)
+os.umask(0o022)
+if user:
+    o, u = pwd.getpwnam(owner), pwd.getpwnam(user)
+    os.chown(path, o.pw_uid, o.pw_gid)
+s.listen(64)
+if s.fileno() != 3:
+    os.dup2(s.fileno(), 3)
+os.set_inheritable(3, True)
+os.closerange(4, 1024)
+if user:
+    os.initgroups(user, u.pw_gid)
+    os.setgid(u.pw_gid)
+    os.setuid(u.pw_uid)
+else:
+    env = {**os.environ, **env}
+os.execve(command[0], command, {**env, "LISTEN_FDS": "1", "LISTEN_PID": str(os.getpid())})
+'
+# The first connection tells ALICE to begin (alice/app/inside.py): PATH TOKENFILE LIMITEDFILE, stdin: JSON of what the
+# account server has to say. Only these few fields pass, and "limited" (no programs) is off only when it says so.
+APP_GO='
+import json, socket, sys
+try:
+    given = json.loads(sys.stdin.read(8192) or "{}")
+except ValueError:
+    given = {}
+given = given if isinstance(given, dict) else {}
+out = {k: given[k][:200] for k in ("lang", "name") if isinstance(given.get(k), str)}
+out["limited"] = given.get("limited") is not False
+open(sys.argv[3], "w").write("1" if out["limited"] else "0")
+out["token"] = open(sys.argv[2]).read().strip()
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(30)
+s.connect(sys.argv[1])
+s.sendall(json.dumps(out).encode() + b"\n")
+sys.exit(0 if s.recv(16).startswith(b"ok") else 1)
+'
+# One request (alice/web_app.py ask): prints OPERATION, ACCOUNT and the JSON for app-start, a line each.
+APP_ASK='
+import json, re, signal, sys
+signal.alarm(10)
+d = json.loads(sys.stdin.readline(16384))
+op, account = d["op"], d.get("account") or ""
+if op not in ("app-start", "app-stop", "app-remove", "app-status") or not re.fullmatch("[a-z0-9_-]{0,64}", account):
+    sys.exit("bad request")
+print(op, account, json.dumps(d.get("given") or {}), sep="\n")
+'
+cmd_app_serve() {
+  local request op acc given out rc=0
+  request=$(python3 -I -c "$APP_ASK") || die 'bad request'
+  { read -r op; read -r acc; read -r given; } <<<"$request"
+  if [[ $op == app-start ]]; then
+    out=$(bash "$0" "$op" "$acc" - <<<"$given") || rc=$?
+  elif [[ -n $acc ]]; then
+    out=$(bash "$0" "$op" "$acc" </dev/null) || rc=$?
+  else
+    out=$(bash "$0" "$op" </dev/null) || rc=$?
+  fi
+  printf 'exit %s\n%s' "$rc" "${out:+$out$'\n'}"
+}
+
+app_count() { pm ps -q --filter label=alice-app.account | wc -l; }
+
+cmd_app_start() {
+  local acc=$1 name slot dir rt g pid mem swap base s user=$ws_user given='{}'
+  local -a net=(--network=none) sec=() servers=()
+  check_app
+  if [[ ${2:-} == - ]]; then given=$(timeout 10 head -c 8192); fi
+  name=$(app_name "$acc") rt=$run_dir/app/$acc
+  mkdir -p "$run_dir/app"
+  if app_running "$acc"; then return 0; fi
+  egress_loaded || die 'egress policy missing or changed'
+  use_runtime
+  # One at a time past this point, so that two accounts can't both take the last place.
+  exec {g}>"$run_dir/app-admit.lock"
+  flock -x "$g"
+  mem=$(pool_mem)
+  if (($(app_count) >= app_max_running)); then echo "alice-ws: full: $app_max_running accounts running" >&2; exit 75; fi
+  if ((mem > $(bytes "$pool_memory"))); then echo "alice-ws: full: $((mem / 1048576)) MB in use" >&2; exit 75; fi
+  slot=$(app_slot "$acc")
+  app_prepare "$acc" "$slot"
+  dir=$root/app.$acc base=$((app_ids_inner + slot * APP_IDS))
+  swap=$(($(bytes "$app_memory") + $(bytes "$app_swap")))
+  pm rm -f --ignore "$name" >/dev/null
+  mkdir -p -m 0750 "$rt"
+  (umask 0137; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$rt/token")
+  if [[ $TEST == 1 ]]; then user=; else chown -R "root:$server_user" "$rt"; fi
+  if [[ -n $public_ips || $TEST == 1 ]]; then
+    net=(--network=slirp4netns:allow_host_loopback=false,enable_ipv6=false --no-hosts)
+    IFS=, read -r -a servers <<<"$dns"
+    for s in "${servers[@]}"; do [[ -z $s ]] || net+=(--dns "$s"); done
+  fi
+  [[ ! -f $app_seccomp ]] || sec=(--security-opt "seccomp=$app_seccomp")
+  python3 -I -c "$APP_LISTEN" "$rt/app.sock" "$server_user" "$user" PATH="$PATH" LANG=C.UTF-8 \
+    HOME="$(getent passwd "$ws_user" | cut -d: -f6)" XDG_RUNTIME_DIR="/run/user/$ws_uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$ws_uid/bus" -- \
+    "$podman" "${engine[@]}" run -d --http-proxy=false --name "$name" --hostname alice --label "alice-app.account=$acc" --init \
+    --uidmap "0:$base:$APP_IDS" --gidmap "0:$base:$APP_IDS" --user 1000:1000 \
+    --memory "$app_memory" --memory-swap "$swap" --cpus "$app_cpus" --pids-limit "$app_pids" --cgroup-parent "$slice" \
+    --ulimit nofile=4096:4096 --ulimit core=0:0 \
+    --read-only --read-only-tmpfs=false --tmpfs "/tmp:rw,size=$app_tmp,nosuid,nodev,mode=1777" \
+    --tmpfs "/dev/shm:rw,size=$shm_size,nosuid,nodev,noexec,mode=1777" \
+    --cap-drop=ALL --security-opt=no-new-privileges "${sec[@]}" "${net[@]}" \
+    --volume "$dir:/home/me:rw,nosuid,nodev" --workdir /home/me \
+    --env HOME=/home/me --env ALICE_HOME=/home/me/.alice --env LANG=C.UTF-8 --env PYTHONUNBUFFERED=1 \
+    --env PATH=/home/me/.local/bin:/usr/local/bin:/usr/bin:/bin \
+    --env PIP_USER=1 --env PIP_BREAK_SYSTEM_PACKAGES=1 --env npm_config_prefix=/home/me/.local \
+    --log-driver=none --stop-timeout=10 \
+    --rootfs "$(readlink -m "$app_rootfs")" /opt/worker/bin/python -I -m alice.app.inside >/dev/null </dev/null || {
+      pm rm -f --ignore "$name" >/dev/null; die 'the container did not start'; }
+  exec {g}>&-
+  # Nothing of the person's own runs before the limits and the filter are in place: ALICE waits for APP_GO.
+  trap "cmd_app_stop $acc" EXIT
+  verify_runtime "$name"
+  if [[ $TEST == 0 ]]; then
+    verify_limits "$name" "$app_memory" "$(bytes "$app_swap")" "$app_cpus" "$app_pids"
+    pid=$(pm container inspect -f '{{.State.Pid}}' "$name")
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || die 'the container ended at once'
+    [[ $(stat -Lc %i "/proc/$pid/ns/net") != "$(stat -Lc %i /proc/self/ns/net)" ]] || die 'wrong network'
+    # The ids the kernel really gave it, not the ones we asked for: a home belongs to exactly these.
+    [[ $(awk '$1 == 0 {print $2, $3}' "/proc/$pid/uid_map") == "$((app_ids_host + slot * APP_IDS)) $APP_IDS" ]] ||
+      die 'wrong user ids'
+    app_rules | nsenter -t "$pid" -n nft -f -
+    nsenter -t "$pid" -n nft list table inet alice_app >/dev/null
+  fi
+  cpu_limit "$acc" "$name" "$app_cpus"
+  python3 -I -c "$APP_GO" "$rt/app.sock" "$rt/token" "$rt/limited" <<<"$given" || die "ALICE did not start in the account's container"
+  [[ $TEST == 1 ]] || { chown "root:$server_user" "$rt/limited"; chmod 0640 "$rt/limited"; }
+  trap - EXIT
+}
+
+cmd_app_stop() {
+  local name
+  name=$(app_name "$1")
+  cpu_count "$name"
+  pm stop -t 10 "$name" >/dev/null 2>&1 || true
+  pm rm -f --ignore "$name" >/dev/null
+  rm -f -- "$run_dir/app/$1/app.sock" "$run_dir/app/$1/token" "$run_dir/app/$1/limited"
+}
+
+# Run a command as the account's own user, so that a link inside its home is never followed to something of another's.
+as_app() {
+  local uid=$((app_ids_host + $(app_slot "$1") * APP_IDS + 1000))
+  shift
+  if [[ $TEST == 1 ]]; then "$@"; else setpriv "--reuid=$uid" "--regid=$uid" --clear-groups --no-new-privs -- "$@"; fi
+}
+app_empty() {
+  local dir=$root/app.$1
+  as_app "$1" chmod -R u+rwX -- "$dir" 2>/dev/null || true
+  as_app "$1" find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} + || die "could not empty $dir"
+}
+
+cmd_app_restore() {
+  [[ ${SUDO_USER:-} != "$server_user" ]] || die 'not for the server'
+  check_app
+  cmd_app_stop "$1"
+  app_prepare "$1" "$(app_slot "$1")"
+  app_empty "$1"
+  as_app "$1" tar -C "$root/app.$1" --no-same-owner --same-permissions -xf - || die 'not all of it is back'
+  as_app "$1" chmod 0700 "$root/app.$1"
+  echo "restored the app of $1"
+}
+
+cmd_app_remove() {
+  local acc=$1 dir=$root/app.$1 id
+  cmd_app_stop "$acc"
+  if [[ -d $dir && ! -L $dir ]]; then
+    app_empty "$acc"
+    rmdir -- "$dir"
+  fi
+  rm -rf -- "${run_dir:?}/app/$acc"
+  if [[ $quota == xfs && $TEST == 0 ]]; then
+    id=$(awk -F: -v a="app.$acc" '$1 == a {print $2}' "$state/projects" 2>/dev/null) || true
+    [[ -z $id ]] || xfs_quota -x -c "limit -p bhard=0 ihard=0 $id" "$root" >/dev/null
+  fi
+  echo "removed the app of $acc"
+}
+
+cmd_app_status() {
+  local dir acc r path mem now cur lim image slow
+  image=$(readlink -m "$app_rootfs")
+  for dir in "$root"/app.*/; do
+    acc=${dir%/} acc=${acc##*/app.}
+    [[ $acc =~ ^[a-z0-9][a-z0-9_-]{0,63}$ && (-z ${1:-} || $acc == "$1") ]] || continue
+    r=false mem=0 cur=true lim=true slow=false
+    if cpu_over "$acc"; then slow=true; fi
+    if app_running "$acc"; then
+      r=true
+      now=$(pm container inspect -f '{{.Rootfs}}' "$(app_name "$acc")" 2>/dev/null) || now=
+      [[ -z $now || $now == "$image" ]] || cur=false
+      [[ $(cat "$run_dir/app/$acc/limited" 2>/dev/null) != 0 ]] || lim=false
+      path=$(pm container inspect -f '{{.State.CgroupPath}}' "$(app_name "$acc")" 2>/dev/null) || path=
+      if [[ -n $path && -r /sys/fs/cgroup$path/memory.current ]]; then mem=$(<"/sys/fs/cgroup$path/memory.current"); fi
+    fi
+    printf '{"account":"%s","running":%s,"current":%s,"limited":%s,"memory":%s,"memory_limit":%s,"disk_used":%s,"disk_limit":%s,"cpu_today":%s,"cpu_day":%s,"slowed":%s}\n' \
+      "$acc" "$r" "$cur" "$lim" "$mem" "$(bytes "$app_memory")" "$(disk_used "app.$acc" || echo 0)" "$(bytes "$app_disk")" \
+      "$(cpu_used "$acc")" "$cpu_day" "$slow"
+  done
+  printf '{"all":true,"running":%s,"max_running":%s,"slots":%s}\n' "$(app_count)" "$app_max_running" "$app_slots"
+}
+
 # ------------------------------------------------------------------------------------------------------ dispatch
+# One start, stop or removal of an account's app at a time: a start that finds it running must not lose it to a stop.
+app_lock() {
+  mkdir -p "$run_dir/app"
+  exec {app_lk}>"$run_dir/app-$1.lock"
+  flock -x "$app_lk"
+}
 cmd=${1:-}
 (($#)) && shift
-if [[ $cmd != egress ]]; then check_pool; fi
+if [[ $cmd != egress && $cmd != app-rules && $cmd != app-serve ]]; then check_pool; fi
 case $cmd in
   prepare) (($# == 1)) || die "usage: prepare <account>"; valid_account "$1"; prepare_account "$1" ;;
   exec) (($# >= 2)) || die "usage: exec <account> <chat> [--cwd REL] -- ARGV..."; cmd_exec "$@" ;;
@@ -671,5 +1103,13 @@ case $cmd in
   gc) (($# <= 2)) || die "usage: gc [IDLE_SECONDS [KEEP_SECONDS]]"; cmd_gc "$@" ;;
   status) (($# <= 1)) || die "usage: status [account]"; cmd_status "$@" ;;
   egress) (($# == 0)) || die "usage: egress"; cmd_egress ;;
-  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress (see the header of $0)" ;;
+  app-start) (($# == 1)) || [[ $# == 2 && $2 == - ]] || die "usage: app-start <account> [-]"
+    valid_account "$1"; app_lock "$1"; cmd_app_start "$@" ;;
+  app-stop) (($# == 1)) || die "usage: app-stop <account>"; valid_account "$1"; app_lock "$1"; cmd_app_stop "$1" ;;
+  app-remove) (($# == 1)) || die "usage: app-remove <account>"; valid_account "$1"; app_lock "$1"; cmd_app_remove "$1" ;;
+  app-restore) (($# == 1)) || die "usage: app-restore <account>"; valid_account "$1"; app_lock "$1"; cmd_app_restore "$1" ;;
+  app-serve) (($# == 0)) || die "usage: app-serve"; cmd_app_serve ;;
+  app-status) (($# <= 1)) || die "usage: app-status [account]"; [[ $# == 0 ]] || valid_account "$1"; cmd_app_status "$@" ;;
+  app-rules) (($# == 0)) || die "usage: app-rules"; app_rules ;;
+  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress|app-start|app-stop|app-remove|app-restore|app-status|app-rules|app-serve (see the header of $0)" ;;
 esac

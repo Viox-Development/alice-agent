@@ -413,10 +413,12 @@ function ldBrowserPage() {
     const r = await api("/api/browser/input", { type: "start" });
     if (!r || !r.ok) { toast((r && r.error) || _("could not open")); start.disabled = false; start.textContent = _("Start the browser"); }
   });
+  const none = webMissing("browser");
   idle.append(el("p", "at-display ld-bb-say"),
     el("p", "ld-prose", _("When ALICE works on the web you watch it here as it happens, and you can take over at any moment by clicking and typing. Sites you sign in to stay signed in.")),
     start);
   start.classList.add("ld-bb-start");
+  if (none) { start.replaceWith(needsPc(none)); pcOff(bar); }
   view.append(img, idle);
   const pos = (e) => {
     const f = BB.frame, r = img.getBoundingClientRect();
@@ -456,7 +458,8 @@ function ldBbIdle(page) {
   const open = !!(t && t.ok && !t.idle && (t.tabs || []).length);
   const say = page.querySelector(".ld-bb-say"), start = page.querySelector(".ld-bb-start");
   if (say) say.textContent = open ? _("Connecting to the browser…") : _("The browser is closed.");
-  if (start) start.hidden = open;
+  if (start) start.hidden = open || !!(t && t.none);
+  if (t && t.none && start && !page.querySelector(".needs-pc")) start.after(needsPc("browser") || "");
 }
 
 /* ---------------------------------------------------------- Pull requests */

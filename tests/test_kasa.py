@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -33,6 +34,19 @@ def vault(installed, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(installed))
     monkeypatch.setenv("ALICE_KASA", "1")
     return kasa.vault_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs a right there")
+def test_a_note_opens_when_the_home_is_reached_through_a_link(installed, tmp_path, monkeypatch):
+    """/tmp on macOS is one, and so may be the folder a server keeps its accounts in."""
+    (tmp_path / "home").symlink_to(installed, target_is_directory=True)
+    monkeypatch.setenv("ALICE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ALICE_KASA", "1")
+    assert kasa.save_note("wiki/linked home.md", "# Here\n", None)
+    note = kasa.read_note("wiki/linked home.md")
+    assert note["path"] == "wiki/linked home.md" and "Here" in note["content"]
+    with pytest.raises(ValueError):
+        kasa.note_path("../outside.md")
 
 
 def test_the_bundled_engine_is_the_release_with_its_license():
@@ -165,6 +179,8 @@ def test_a_chat_without_an_app_chat_id_still_gets_the_hooks(vault, tmp_path):
     agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
     assert kasa.attach(agent, "ses")
     assert kasa.session_of(ctx.state)  # attach gave the chat a session of its own
+    code, out = kasa.cli(["sync"])  # as above: the prompt hook doesn't wait long for its own sync
+    assert code == 0, out
     agent.run_turn("Kahveyi şekersiz içtiğimi hatırla")
     assert "850-Companion/Core.md" in seen[0]
     assert (vault / "knowledge" / "sesli-not.md").is_file()

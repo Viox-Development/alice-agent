@@ -430,6 +430,9 @@ class AccountPanel:
             return {"info": info, **({"recovery_code": code} if code else {})}
         if action == "remove_way":
             return {"ways": self._need().remove_way(text("kind"), text("id"))}
+        if action == "web_access":
+            self._need().web_access(d.get("on") is True)
+            return {}
         if action == "delete_account":
             self._need().delete_account()
             self._client = None

@@ -19,21 +19,27 @@ import os
 import re
 import queue
 import secrets
+import socket
+import socketserver
 import subprocess
 import sys
 import threading
 import time
 import traceback
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from alice import __version__
+from alice import __version__, hosts, places
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
+from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answer
+from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _, pick
@@ -51,24 +57,6 @@ from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools import sessions as sessions_tool
 from alice.tools.base import DesktopLock, ToolError, ToolResult
 
-STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "lumiere.css": "text/css", "parts.css": "text/css", "parts.js": "text/javascript", "prism.css": "text/css", "prism.js": "text/javascript", "pane.js": "text/javascript", "mode.js": "text/javascript", "lumiere.js": "text/javascript",
-                "marked.min.js": "text/javascript",
-                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css", "linked.css": "text/css",
-                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-cloud.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
-                "attach.js": "text/javascript", "backend.js": "text/javascript",
-                "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
-                "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
-                "icons.js": "text/javascript",
-                "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
-                "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
-# media-src: "Listen" sample in Settings → ALICE → Voice is played from a data: URL. Missing; default-src 'none' caused
-# the browser was silently blocking audio.
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-       "media-src 'self' data: blob:; "
-       "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-       "frame-src 'self' blob:; worker-src 'self' blob:")
 # The phone app's own interface (#1214) is bundled into the APK and runs from APP_ORIGIN (Android's
 # WebViewAssetLoader), so it reaches this core across origins, through the versioned API: /api/v1/<x> is /api/<x>.
 # The hello (/api/v1/hello) says which API versions this core speaks and the oldest app it works with; the app compares
@@ -98,25 +86,9 @@ def hello() -> dict[str, Any]:
 
     lang = ui_language()
     return {"ok": True, "app": "alice", "api_version": API_VERSION, "api_versions": list(API_VERSIONS),
-            "min_app_version": MIN_APP_VERSION, "core_version": __version__, "lang": lang, "locale": locale(lang),
+            "min_app_version": MIN_APP_VERSION, "core_version": __version__, **places.view(), "lang": lang,
+            "locale": locale(lang),
             "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]}
-
-
-# frame-src blob: In file preview, a PDF opens in an iframe from a blob: URL; 'self' does not cover blob:, so the PDF
-# preview stayed blank. Only the page itself can generate blob: URLs.
-# worker-src blob: G2Plot (Memory charts) starts its label-layout worker from a blob: URL; without it the
-# browser blocked the worker on load.
-
-
-# Static files the server may compress: text formats only (fonts, PNG and WebP are already compressed).
-_COMPRESSIBLE = ("text/", "image/svg+xml", "application/json", "application/manifest+json")
-# Smaller bodies fit in one packet anyway; compressing them costs time and saves nothing.
-_GZIP_MIN = 1400
-# name -> (mtime_ns, size, etag, raw, gzipped or None). Every page load asked for ~1.6 MB of scripts and styles
-# with no-store, so the browser and the phone WebView downloaded all of it again each time. Now each file is read
-# and compressed once per change on disk, and a reload with the same ETag gets an empty 304.
-_STATIC_CACHE: dict[str, tuple[int, int, str, bytes, bytes | None]] = {}
-_STATIC_LOCK = threading.Lock()
 
 
 # The permission mode new chats in the app start with (#1207), set in Settings. Each chat keeps its own mode in its
@@ -158,94 +130,6 @@ def short_description(text: str, limit: int = 220) -> str:
     if end >= limit // 3:
         return head[: end + 1]
     return head[: head.rfind(" ")].rstrip(",;:(") + "…" if " " in head else head + "…"
-
-
-def _static_entry(name: str, ctype: str) -> tuple[str, bytes, bytes | None]:
-    """ETag, bytes and gzipped bytes (None if not worth it) of static/<name>; re-read only when the file changes,
-    so an edit to a static file still shows on the next load. Only names of STATIC_FILES are served: the path is
-    built from the list's own entry, never from the requested text."""
-    known = next((k for k in STATIC_FILES if k == name), None)
-    if known is None:
-        raise KeyError(name)
-    name = known
-    f = STATIC / known
-    st = f.stat()
-    with _STATIC_LOCK:
-        hit = _STATIC_CACHE.get(name)
-    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-        return hit[2], hit[3], hit[4]
-    raw = f.read_bytes()
-    etag = '"' + hashlib.blake2b(raw, digest_size=12).hexdigest() + '"'
-    packed = None
-    if ctype.startswith(_COMPRESSIBLE) and len(raw) >= _GZIP_MIN:
-        packed = gzip.compress(raw, 6, mtime=0)
-        if len(packed) >= len(raw):
-            packed = None
-    with _STATIC_LOCK:
-        _STATIC_CACHE[name] = (st.st_mtime_ns, st.st_size, etag, raw, packed)
-    return etag, raw, packed
-
-
-def _accepts_gzip(header: str | None) -> bool:
-    """True if Accept-Encoding allows gzip; "gzip;q=0" is a refusal."""
-    for part in (header or "").split(","):
-        token, *params = [p.strip() for p in part.split(";")]
-        if token.lower() not in ("gzip", "*"):
-            continue
-        for param in params:
-            key, _sep, value = param.partition("=")
-            if key.strip().lower() == "q":
-                try:
-                    return float(value) > 0
-                except ValueError:
-                    return False
-        return True
-    return False
-
-
-# lang -> (the catalog dict it was built from, ETag, script bytes, gzipped bytes or None)
-_CATALOG_CACHE: dict[str, tuple[dict[str, str], str, bytes, bytes | None]] = {}
-
-
-def _catalog_script(lang: str) -> tuple[str, bytes, bytes | None]:
-    """static/i18n/<lang>.js: the language's translations as a script that sets window.ALICE_CATALOG for i18n.js.
-
-    The catalog used to be written into every page (#1045): ~300 KB of the Turkish pages, downloaded again on each
-    load because pages are no-store. As its own file the browser keeps it; the page asks for it by its ETag, so a
-    changed catalog (an update) is a new address. Built once per catalog: i18n.catalog() keeps its dict, so the
-    same dict means the same script."""
-    from alice.i18n import catalog
-
-    cat = catalog(lang)
-    with _STATIC_LOCK:
-        hit = _CATALOG_CACHE.get(lang)
-    if hit is not None and hit[0] is cat:
-        return hit[1], hit[2], hit[3]
-    raw = ("window.ALICE_CATALOG = " + json.dumps(cat, ensure_ascii=False).replace("</", "<\\/") + ";\n").encode("utf-8")
-    etag = '"' + hashlib.blake2b(raw, digest_size=12).hexdigest() + '"'
-    packed = gzip.compress(raw, 6, mtime=0) if len(raw) >= _GZIP_MIN else None
-    if packed is not None and len(packed) >= len(raw):
-        packed = None
-    with _STATIC_LOCK:
-        _CATALOG_CACHE[lang] = (cat, etag, raw, packed)
-    return etag, raw, packed
-
-
-def _page(name: str, token: str) -> str:
-    """An app page with its token, language and translations filled in (static/i18n.js reads the JSON block, and
-    the catalog from the script tag that follows it, see _catalog_script)."""
-    from alice.i18n import DEFAULT, languages, locale
-
-    lang = ui_language()
-    data = json.dumps({"lang": lang, "locale": locale(lang), "catalog": {},
-                       "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]},
-                      ensure_ascii=False).replace("</", "<\\/")
-    if lang != DEFAULT:
-        # Right after the JSON block, so it runs before i18n.js (the next script in every page) reads it.
-        version = _catalog_script(lang)[0].strip('"')
-        data += f'</script>\n<script src="/static/i18n/{lang}.js?v={version}">'
-    page = (STATIC / name).read_text(encoding="utf-8")
-    return page.replace("{{TOKEN}}", token).replace("{{LANG}}", lang).replace("{{I18N}}", data)
 
 
 # The previewed site runs in a sandboxed frame (separate origin): it cannot touch ALICE's page or API.
@@ -1025,6 +909,7 @@ class Chat:
         self.agent.on_receipt = lambda mid, st: self.ui.publish({"type": "receipt", "mid": mid, "state": st})
         self.agent.on_compact = lambda old: sess.archive(self.sid, old)  # keep summarized messages on screen
         self.queued = False
+        self.holds = 0  # requests that work with this chat right now (AppState.at)
         # Task results and system notes that arrived while a turn worked (#1219): each starts its own turn after this
         # one ends. Steered into the running turn they read as "the user wrote this while you were working" and the
         # chat showed them as the user's pending message.
@@ -1061,7 +946,10 @@ class Chat:
             extra = {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                      "permission_mode": kept_mode(self.agent.permissions),
                      "subagents": subagents.export(self.ctx), "workflows": workflow.export(self.ctx),
-                     "pending_model": self.pending_model}
+                     "pending_model": self.pending_model,
+                     # what the page shows of it while it isn't open (AppState.status)
+                     "shown": {"ctx_tokens": self.agent.context_tokens(), "stats": self.agent.stats_view(),
+                               "checkpoints": sorted(self.agent.checkpoints), "started": self.started}}
             sess.save(self.sid, self.agent.messages, self.ctx.cwd, extra)
             cps = self.agent.checkpoints
             sig = (len(cps), sum(len(v) for v in cps.values()))
@@ -1601,6 +1489,10 @@ class AppState:
         # A finished reply or task notifies you when no ALICE page is in front (#1018); pages report via /api/focus.
         self.presence = Presence()
         self.reply_notify = ReplyNotifier(cfg.data, self.bus.publish, self.presence)
+        if hosts.place() == hosts.WEB:
+            from alice.app.web_notify import WebNotify
+
+            self.web_notify = WebNotify(self.bus, self.presence).start()
         self.router = Router(cfg, provider_factory=provider_factory,
                              on_event=lambda s: self.bus.publish({"type": "route", "text": str(s), "level": level_of(s)}))
         # Models picked by hand persist across restarts: previously they reverted to Automatic on every update. The
@@ -1637,6 +1529,8 @@ class AppState:
         self._mode_override = mode if mode in MODES and mode != start_mode(cfg) else ""
         self.chat = Chat(self, cwd, mode)
         self.token = secrets.token_urlsafe(24)
+        self.account_name = ""  # on the web: what the account calls the person (alice/app/web_host.py)
+        self.core: Any = None  # and the core that runs beside this
         # Preview URL key is separate: even if site code inspects it, it can only read project files.
         self.preview_token = secrets.token_urlsafe(18)
         self.allowed_hosts = {"127.0.0.1", "localhost"}  # LAN address is added in phone server
@@ -1654,6 +1548,7 @@ class AppState:
                                on_done=self._resume_done)
         self._update_waits = (10.0, 60.0)  # initial check, subsequent rounds (s)
         self._stt = None
+        self._stt_keys = 0
         # MCP servers (npx launched ones can be slow) should not block the UI. Servers belong to the app, not chat:
         # a closing chat should not terminate them; their tools should pass to subsequent chats as well.
         self.run_in_worker(self._attach_mcp)
@@ -1888,8 +1783,9 @@ class AppState:
         router.role_overrides = {role: list(refs) for role, refs in self.router.role_overrides.items()}
         router.task_fallback = True  # and when that one can't answer, another does: nobody can pick one in the bar
 
-    def chat_for(self, sid: str) -> "Chat | None":
-        """Live chat for sid; otherwise opens background chat from disk (or creates new). Returns None if no room."""
+    def chat_for(self, sid: str, room: bool = True) -> "Chat | None":
+        """Live chat for sid; otherwise opens background chat from disk (or creates new). Returns None if no room for
+        one more that works (room=False: it is only looked at or set)."""
         if not self._SID_RX.fullmatch(sid or ""):
             return None
         if sid == sess.LIVE_SID:
@@ -1898,18 +1794,46 @@ class AppState:
             live = self.find_chat(sid)
             if live is not None:
                 return live
-            if len(self.running()) >= self.MAX_BACKGROUND:
+            if room and len(self.running()) >= self.MAX_BACKGROUND:
                 return None
             loaded = sess.load(sid)
             # A saved chat opens in its own directory: even if the user switched to another project, PR watch tasks
             # are executed in that chat's repository.
             cwd = (sess.saved_cwd(sid) if loaded else None) or self.ctx.cwd
+            if not loaded:  # deleted in one tab and written to in another: it is a new chat now, and it is kept
+                self.deleted_sids.discard(sid)
             # Its own mode and model come back from its file; a new one starts with the defaults, not with whatever the
             # computer's front chat has (#1207, #1213).
             chat = Chat(self, cwd, self.new_mode(), sid=sid, messages=loaded[1] if loaded else [])
             self._relink_task(chat)
             self.background[sid] = chat
             return chat
+
+    @contextmanager
+    def at(self, sid: str = "", keep: bool = False) -> Iterator[Chat]:
+        """The chat a page's request is about: the one that page shows (sid), or the front chat without one. Several tabs
+        and devices show different chats at once; what is pressed in one must never reach the chat of another. A chat
+        that isn't open is opened from its file and closed again after. keep: the request changed something that a new
+        chat without a message can't have saved, so it stays open and its first message finds it.
+        BadRequest: that can't be a chat."""
+        if not sid:
+            yield self.chat
+            return
+        if not self._SID_RX.fullmatch(sid):
+            raise BadRequest(400, _("no such chat"))
+        with self._chats_lock:
+            opened = self.find_chat(sid) is None
+            chat = self.chat_for(sid, room=False)
+            if chat is None:
+                raise BadRequest(400, _("no such chat"))
+            chat.holds += 1
+        try:
+            yield chat
+        finally:
+            with self._chats_lock:
+                chat.holds -= 1
+            if opened and not (keep and not (sess.sessions_dir() / f"{sid}.json").exists()):
+                self._drop_if_idle(chat)
 
     def _relink_task(self, chat: Chat) -> None:
         """A task chat reopened from its file still reports to the chat that started it: after a "message" to a finished
@@ -2014,8 +1938,16 @@ class AppState:
         self.bus.publish({"type": "cleared", "sid": sid})  # every page showing this chat empties it
         return {"ok": True, "sid": sid}
 
-    def new_session(self) -> str | None:
-        """New chat. Returns error text if any."""
+    def new_session(self, sid: str = "") -> str | None:
+        """New chat, in the folder of the chat the page shows (sid; the front one without). Returns error text if any."""
+        shown = self.find_chat(sid) if sid else self.chat
+        cwd = shown.ctx.cwd if shown is not None else sess.saved_cwd(sid)
+        err = self._new_session()
+        if not err and cwd is not None and cwd != self.ctx.cwd and cwd.is_dir():
+            self.set_cwd(cwd, self.chat)
+        return err
+
+    def _new_session(self) -> str | None:
         with self._chats_lock:
             err = self._make_room()
             if err:
@@ -2297,6 +2229,7 @@ class AppState:
         out = {
             "main": work.main_sid(),
             "version": __version__,
+            **places.view(),
             "mode": a.permissions.mode,
             "ctx_tokens": a.context_tokens(),
             "ctx_limit": a.compact_at,
@@ -2313,7 +2246,7 @@ class AppState:
             "pending": [{**p, "sid": ui.sid} for ui in self.all_uis() for p in list(ui.pending.values())],
             **self._choices(self.chat.router),
             "stats": self.agent.stats_view(),
-            "user": _user_name(),
+            "user": self.user_name(),
             "checkpoints": sorted(self.agent.checkpoints),
             "team": self.team_snapshot(),
             "update": self.update.as_dict() if self._update_shown() else None,
@@ -2338,10 +2271,52 @@ class AppState:
             return out
         # A chat that isn't open (the phone's, between messages): its saved choices, without opening it.
         router, mode = self._saved_choices(sid)
-        cwd = sess.saved_cwd(sid)
-        out.update(self._choices(router), mode=mode, busy=False, session=sid, ctx_tokens=0, checkpoints=[],
+        cwd, seen = sess.saved_cwd(sid), sess.load_extra(sid).get("shown")
+        seen = seen if isinstance(seen, dict) else {}  # a chat saved before this was kept
+        out.update(self._choices(router), mode=mode, busy=False, session=sid, pending_model="",
+                   ctx_tokens=seen.get("ctx_tokens", 0), checkpoints=seen.get("checkpoints", []),
+                   stats=seen.get("stats", {}), started=seen.get("started", time.time()),
                    **({"cwd": str(cwd), "branch": git_branch(cwd)} if cwd is not None else {}))
         return out
+
+    def user_name(self) -> str:
+        """Whom ALICE greets: [ui] name, else the computer's user. On the web there is no such user: what they told ALICE,
+        else their account's name, else nobody by name."""
+        name = " ".join(str((self.cfg.data.get("ui") or {}).get("name") or "").split())[:60]
+        if name or hosts.place() != hosts.WEB:
+            return name or _user_name()
+        return _profile_name() or self.account_name
+
+    def here(self, d: dict[str, Any]) -> dict[str, Any]:
+        """What a page on the web says of the browser it is in, when it opens: the time zone, which the server doesn't
+        know (alice/clock.py). The page used last counts, so it follows a journey."""
+        from alice import clock
+        from alice.config import set_config_value
+
+        zone = clock.check(d.get("time_zone"))
+        if hosts.place() != hosts.WEB or not zone:
+            return {"ok": False, "error": _("unknown setting: {name}", name="time_zone")}
+        ui = self.cfg.data.setdefault("ui", {})
+        if ui.get("time_zone") != zone:
+            ui["time_zone"] = zone
+            set_config_value("ui", "time_zone", zone)
+            clock.apply(zone)
+        return {"ok": True, "time_zone": zone}
+
+    def idle_view(self) -> dict[str, Any]:
+        """For the account server alone, which stops this ALICE while nobody is there (alice/account/webapps.py): does
+        anything work, does a command run on, and when is there something to do again?"""
+        from alice.app.host import working
+        from alice.core.due import next_due
+
+        core = self.core
+        alone = core is not None and (core.running_tasks or core.standing.running or any(
+            t is not None and t.is_alive() for t in (core.kairos._thread, core._memory_thread, core._prwatch_thread,
+                                                     getattr(core, "_care_thread", None))))
+        with self._chats_lock:
+            chats = self._open_chats()
+        return {"busy": bool(alone) or working(self) or any(c.busy for c in chats),
+                "commands": any(shell.pending(c.ctx) for c in chats), "due": next_due(self.cfg)}
 
     def _saved_choices(self, sid: str, depth: int = 0) -> tuple[ChatRouter, str]:
         """The model, effort and mode a chat that isn't open has: from its file, else the defaults (a new chat)."""
@@ -2376,14 +2351,14 @@ class AppState:
             **self._thinking_options(router),
         }
 
-    def _skill_where(self, folder: Path | None, kind: str) -> str:
+    def _skill_where(self, folder: Path | None, kind: str, cwd: Path | None = None) -> str:
         """user: ~/.alice/<kind>; project: <project>/.alice/<kind>; other: the memory vault or a .claude folder, which
         a save from Settings leaves alone (it writes a copy that wins)."""
         if folder is None:
             return "other"
         if folder == alice_home() / kind:
             return "user"
-        return "project" if folder == Path(self.ctx.cwd) / ".alice" / kind else "other"
+        return "project" if folder == Path(cwd or self.ctx.cwd) / ".alice" / kind else "other"
 
     def tools_switch(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Turn one tool, or every tool of one MCP server (name "mcp__<server>__*"), on or off (#1158). The list is
@@ -2404,25 +2379,27 @@ class AppState:
         set_config_value("agent", "tools_off", new)
         return {"ok": True}, 200
 
-    def subagents_view(self) -> dict[str, Any]:
-        """Agents panel: foreground chat's subagents and custom subagent definitions."""
+    def subagents_view(self, chat: Chat | None = None) -> dict[str, Any]:
+        """Agents panel: the chat's subagents (the front one's without it) and custom subagent definitions."""
         from alice import subagents
         from alice.skills import load_agents
 
+        ctx = (chat or self.chat).ctx
         home = str(alice_home() / "agents")
         defs = [{"name": a.name, "description": a.description, "prompt": a.prompt, "tools": a.tools, "model": a.model,
                  "max_steps": a.max_steps, "path": str(a.path or ""),
                  "where": "user" if a.path is not None and str(a.path).startswith(home) else "project"}
-                for a in load_agents(self.ctx.cwd).values()]
-        return {"subs": subagents.snapshots(self.ctx), "defs": defs, "cwd": str(self.ctx.cwd)}
+                for a in load_agents(ctx.cwd).values()]
+        return {"subs": subagents.snapshots(ctx), "defs": defs, "cwd": str(ctx.cwd)}
 
-    def subagents_action(self, path: str, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    def subagents_action(self, path: str, d: dict[str, Any], chat: Chat | None = None) -> tuple[dict[str, Any], int]:
         from alice import skills, subagents
         from alice.tools.base import ToolError
 
+        ctx = (chat or self.chat).ctx
         try:
             if path == "/api/subagents/stop":
-                sub = subagents.registry(self.ctx).get(str(d.get("id", "")))
+                sub = subagents.registry(ctx).get(str(d.get("id", "")))
                 if sub is None:
                     return {"ok": False, "error": _("no such subagent")}, 404
                 return {"ok": subagents.stop(sub)}, 200
@@ -2430,30 +2407,30 @@ class AppState:
                 text = str(d.get("text", "")).strip()
                 if not text:
                     return {"ok": False, "error": _("message is empty")}, 400
-                sub = subagents.resume(self.ctx, str(d.get("id", "")), text, background=True)
+                sub = subagents.resume(ctx, str(d.get("id", "")), text, background=True)
                 return {"ok": True, "note": _("{id} is continuing; its result comes to the chat when it finishes",
                                               id=sub.id)}, 200
             if path == "/api/agents/save":
                 a = skills.save_agent(str(d.get("name", "")), str(d.get("description", "")), str(d.get("prompt", "")),
                                       [str(t) for t in d.get("tools") or []], str(d.get("model", "")),
-                                      int(d.get("max_steps") or 40), str(d.get("where") or "user"), self.ctx.cwd)
+                                      int(d.get("max_steps") or 40), str(d.get("where") or "user"), ctx.cwd)
                 return {"ok": True, "note": _("{name} saved", name=a.name)}, 200
             if path == "/api/skills/read":
-                sk = skills.load_skills(self.ctx.cwd, include_off=True).get(str(d.get("name", "")).strip().lower())
+                sk = skills.load_skills(ctx.cwd, include_off=True).get(str(d.get("name", "")).strip().lower())
                 if sk is None:
                     return {"ok": False, "error": _("no such skill: {name}", name=d.get("name", ""))}, 404
                 return {"ok": True, "name": sk.name, "description": sk.description, "body": sk.body(),
-                        "files": sk.files(), "where": self._skill_where(sk.path.parent.parent, "skills")}, 200
+                        "files": sk.files(), "where": self._skill_where(sk.path.parent.parent, "skills", ctx.cwd)}, 200
             if path == "/api/skills/save":
                 sk = skills.save_skill(str(d.get("name", "")), str(d.get("description", "")), str(d.get("body", "")),
-                                       str(d.get("where") or "user"), self.ctx.cwd)
+                                       str(d.get("where") or "user"), ctx.cwd)
                 return {"ok": True, "note": _("{name} saved", name=sk.name)}, 200
             if path == "/api/skills/switch":
                 kind = {"skill": "skills", "agent": "agents"}.get(str(d.get("kind", "")), "")
-                skills.set_off(kind, str(d.get("name", "")), not bool(d.get("on")), self.ctx.cwd)
+                skills.set_off(kind, str(d.get("name", "")), not bool(d.get("on")), ctx.cwd)
                 return {"ok": True}, 200
             if path == "/api/agents/delete":
-                skills.delete_agent(str(d.get("name", "")), self.ctx.cwd)
+                skills.delete_agent(str(d.get("name", "")), ctx.cwd)
                 return {"ok": True, "note": _("deleted")}, 200
         except (ToolError, ValueError, TypeError, OSError) as e:  # TypeError: e.g. a list as max_steps
             return {"ok": False, "error": str(e)[:300]}, 400
@@ -2643,7 +2620,7 @@ class AppState:
             return {"ok": False, "error": str(e)[:300]}, 400
         return {"ok": False, "error": _("unknown action")}, 404
 
-    def pr_panel(self, force: bool = False) -> dict[str, Any]:
+    def pr_panel(self, force: bool = False, chat: Chat | None = None) -> dict[str, Any]:
         """PR panel: watched PRs (with live status) and unwatched open PR of the current branch (to start watching)."""
         from alice import prwatch
         from alice.tools.base import ToolError
@@ -2668,7 +2645,8 @@ class AppState:
             out["watching"].append(row)
         if api is not None:
             try:
-                repo, branch = origin_repo(self.ctx.cwd), current_branch(self.ctx.cwd)
+                cwd = (chat or self.chat).ctx.cwd
+                repo, branch = origin_repo(cwd), current_branch(cwd)
                 if repo and branch:
                     owner = repo.split("/")[0]
                     prs = api.get(f"/repos/{repo}/pulls", head=f"{owner}:{branch}", state="open")
@@ -2777,9 +2755,12 @@ class AppState:
         """Start OAuth flow in the background: opens consent page in browser, reports completion as an event."""
         import os
 
-        from alice.connect import oauth
+        from alice.connect import oauth, openrouter
         from alice.connect.manifest import discover
 
+        if name == openrouter.NAME:
+            threading.Thread(target=self._openrouter_key, daemon=True, name="alice-oauth-openrouter").start()
+            return {"ok": True, "note": _("opening the permission page for {label} in the browser", label=openrouter.LABEL)}
         m = discover(self.cfg)[0].get(name)
         if m is None:
             return {"ok": False, "error": _("no such connection: {name}", name=name)}
@@ -2802,6 +2783,23 @@ class AppState:
 
         threading.Thread(target=run, daemon=True, name=f"alice-oauth-{name}").start()
         return {"ok": True, "note": _("opening the permission page for {label} in the browser", label=m.label)}
+
+    def _openrouter_key(self) -> None:
+        """Sign in with OpenRouter in this computer's browser; the key goes where a pasted one goes."""
+        import webbrowser
+
+        from alice.connect import oauth, openrouter
+
+        def say(text: str) -> None:
+            self.bus.publish({"type": "info", "text": f"{openrouter.LABEL}: {text}"})
+
+        try:
+            code, _redirect, verifier = oauth.ask_browser(openrouter.permission_url, 0, 240.0, webbrowser.open, lambda _s: None, "localhost")
+            kept = self.add_key(openrouter.KEY, openrouter.key_for(code, verifier))
+        except oauth.OAuthError as e:
+            return say(str(e))
+        say(_("connection complete") if kept.get("ok") else str(kept.get("error")))
+        self.bus.publish({"type": "connect", "name": openrouter.NAME, "ready": bool(kept.get("ok"))})
 
     def connect_logout(self, name: str) -> dict[str, Any]:
         from alice.connect import store
@@ -2829,6 +2827,7 @@ class AppState:
         ("core", "task_permission_mode"): ("ask", "auto", "yolo"),
         ("agent", "default_permission_mode"): ("ask", "auto", "yolo"),  # new chats (#1207); plan is never a default
         ("core", "quiet_hours"): "hours",
+        ("ui", "name"): "text",  # whom ALICE greets; "" is the computer's user, or on the web the account's name
         ("core", "desktop_notifications"): (True, False),
         ("notify", "replies"): (True, False),
         ("notify", "tasks"): (True, False),
@@ -3780,7 +3779,8 @@ class AppState:
             raise ToolError(_("the goal is empty"))
         if len(specs) > 8:
             raise ToolError(_("at most 8 agents"))
-        cwd = self.ctx.resolve(str(d["cwd"])) if d.get("cwd") else self.ctx.cwd
+        with self.at(str(d.get("sid") or "")) as shown:  # the folder of the chat that page shows
+            cwd = shown.ctx.resolve(str(d["cwd"])) if d.get("cwd") else shown.ctx.cwd
         if not cwd.is_dir():
             raise ToolError(_("folder not found: {path}", path=cwd))
         lead_model = str(d.get("lead_model") or "auto").strip()
@@ -4026,7 +4026,7 @@ class AppState:
         """Close background chat opened by chat_for if it stalled without starting a turn (unknown command, /btw).
         Background chats only closed on turn finish: if turn never started, thread and agent stayed forever."""
         with self._chats_lock:
-            if (chat is self.chat or chat is self.live or chat.busy or self.background.get(chat.sid) is not chat
+            if (chat is self.chat or chat is self.live or chat.busy or chat.holds or self.background.get(chat.sid) is not chat
                     or shell.pending(chat.ctx) or chat.working):
                 return
             self.background.pop(chat.sid, None)
@@ -4083,26 +4083,27 @@ class AppState:
 
     _feed_busy = False
 
-    def feed_tick(self) -> list[str]:
+    def feed_tick(self, sid: str = "") -> list[str]:
         """ALICE's own chat, the day's cards (the morning brief and "Tool of the day"): the app asks when it shows the main
         chat; whatever is due today is made in the background and arrives as a "card" event. Not while the chat in
         front is working: the card would land in the middle of a turn."""
         from alice import work
 
-        due = work.due_cards()
-        if not due or AppState._feed_busy or self.chat.busy or self.chat.working:
-            return []
-        if self.chat.sid != work.main_sid():  # the day cards belong to Everything, not a session, channel or task
+        due, main = work.due_cards(), work.main_sid()
+        if not due or AppState._feed_busy or (sid or self.chat.sid) != main:
+            return []  # the day cards belong to Everything, not a session, channel or task
+        chat = self.find_chat(main)
+        if chat is not None and (chat.busy or chat.working):
             return []
         AppState._feed_busy = True
-        chat = self.chat
+        after = len(chat.agent.messages) if chat is not None else len((sess.load(main) or ("", []))[1]) + 1
 
         def run() -> None:
             try:
                 for kind in due:
                     data = self._brief_card() if kind == "brief" else self._tool_card()
-                    card = work.add_card(chat.sid, len(chat.agent.messages), kind, data)
-                    self.bus.publish({"type": "card", "card": card, "sid": chat.sid})
+                    card = work.add_card(main, len(chat.agent.messages) if chat is not None else after, kind, data)
+                    self.bus.publish({"type": "card", "card": card, "sid": main})
             except Exception:  # noqa: BLE001 - no card today is better than a broken app
                 log_error()
             finally:
@@ -4115,10 +4116,10 @@ class AppState:
         from alice import work
 
         i, t = work.next_tool()
-        return {"index": i, "total": len(work.TOOLS_OF_DAY), "key": t["key"], "icon": t["icon"],
+        return {"index": i, "total": len(work.day_tools()), "key": t["key"], "icon": t["icon"],
                 "line": _(t["line"]), "title": _(t["title"]), "body": _(t["body"]),
                 "go": t.get("go", ""), "send": _(t["send"]) if t.get("send") else "",
-                "past": [x["icon"] for x in work.TOOLS_OF_DAY[:i]]}
+                "past": [x["icon"] for x in work.day_tools()[:i]]}
 
     def _brief_facts(self) -> dict[str, Any]:
         """What is waiting today: tasks to review, running ones, suggestions, scheduled jobs, approvals."""
@@ -4170,7 +4171,7 @@ class AppState:
         """The morning brief: a greeting, one or two warm sentences about the day, the things waiting as a short list."""
         from alice import work
 
-        name = _profile_name() or _user_name()
+        name = _profile_name() or self.user_name()
         facts = self._brief_facts()
         lead, items, foot = "", [], ""
         if any(facts.values()):
@@ -4823,11 +4824,12 @@ class AppState:
 
     def transcribe(self, data: bytes, filename: str) -> str:
         """Transcribe UI microphone recording to text (Whisper)."""
-        if self._stt is None:
-            from alice.voice.stt import make_stt
+        from alice.voice.stt import make_stt, nothing_said
 
-            self._stt = make_stt(self.cfg)
-        from alice.voice.stt import nothing_said
+        # In a browser the keys come after the start: a new one counts at once.
+        keys = hash(tuple(sorted(os.environ.items()))) if hosts.place() == hosts.WEB else 0
+        if self._stt is None or keys != self._stt_keys:
+            self._stt, self._stt_keys = make_stt(self.cfg), keys
 
         text = self._stt.transcribe_file(data, filename)
         return "" if nothing_said(text) else text  # "Altyazı M.K." is what Whisper writes when nobody spoke
@@ -4851,7 +4853,7 @@ class AppState:
         from alice.app.folders import remember_dir
 
         remember_dir(path)
-        self.bus.publish({"type": "status", **self.status()})
+        self.publish_status(chat.sid)
 
     def github_repos(self, query: str = "") -> list[dict[str, Any]]:
         from alice.tools.github import GitHubAPI, clone_root, github_token
@@ -4863,18 +4865,19 @@ class AppState:
             r["local"] = str(local) if (local / ".git").exists() else ""
         return rows
 
-    def open_github(self, repo: str, branch: str = "") -> str:
+    def open_github(self, repo: str, branch: str = "", chat: Chat | None = None) -> str:
         """Clone repository (update if exists) and set as working directory."""
         from alice.tools.github import clone_or_update
 
         path, note = clone_or_update(self.cfg, repo, branch)
-        self.set_cwd(path)
+        self.set_cwd(path, chat)
         return note
 
-    def rewind(self, mi: int) -> dict[str, Any]:
-        text, restored = self.agent.rewind(mi)
+    def rewind(self, mi: int, chat: Chat | None = None) -> dict[str, Any]:
+        chat = chat or self.chat
+        text, restored = chat.agent.rewind(mi)
         try:  # statistics, subagents, and rewind checkpoints as well (saving without extra wiped them)
-            self.chat.save()
+            chat.save()
         except OSError:
             pass  # saved again on the next turn
         return {"text": text, "restored": restored}
@@ -5107,43 +5110,16 @@ def make_handler(state: AppState):
                 extra["Content-Encoding"] = "gzip"
             return self._send(200, body, "text/html; charset=utf-8", extra)
 
-        def _static(self, name: str, ctype: str) -> None:
-            """A file of static/: "no-cache" lets the browser keep it but ask each time, so a changed file is never
-            served stale; an unchanged one costs a 304 with no body. Gzipped when the client takes it."""
-            etag, raw, packed = _static_entry(name, ctype)
-            cache = "no-cache"
-            if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+        def _static(self, name: str, q: dict[str, list[str]]) -> None:
+            """/static/<name> (statics.py static_answer)."""
+            code, body, headers = static_answer(name, (q.get("v") or [""])[0], self.headers)
+            if code == 304:
                 self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", cache)
+                for k, v in headers.items():
+                    self.send_header(k, v)
                 self.end_headers()
                 return None
-            if packed is not None and _accepts_gzip(self.headers.get("Accept-Encoding")):
-                return self._send(200, packed, ctype, {"ETag": etag, "Content-Encoding": "gzip",
-                                                       "Vary": "Accept-Encoding"}, cache=cache)
-            return self._send(200, raw, ctype, {"ETag": etag, "Vary": "Accept-Encoding"}, cache=cache)
-
-        def _catalog(self, file: str, q: dict[str, list[str]]) -> None:
-            """/static/i18n/<lang>.js (#1045). Asked for with ?v=<its ETag> the address names one exact catalog, so
-            the browser keeps it a year without asking again; any other request revalidates like a static file."""
-            from alice.i18n import DEFAULT, languages
-
-            lang = file.removesuffix(".js")
-            if not file.endswith(".js") or lang == DEFAULT or lang not in languages():
-                return self._send(404, b"not found", "text/plain")
-            etag, raw, packed = _catalog_script(lang)
-            ctype = "text/javascript; charset=utf-8"
-            cache = "max-age=31536000, immutable" if q.get("v") == [etag.strip('"')] else "no-cache"
-            if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
-                self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", cache)
-                self.end_headers()
-                return None
-            if packed is not None and _accepts_gzip(self.headers.get("Accept-Encoding")):
-                return self._send(200, packed, ctype, {"ETag": etag, "Content-Encoding": "gzip",
-                                                       "Vary": "Accept-Encoding"}, cache=cache)
-            return self._send(200, raw, ctype, {"ETag": etag, "Vary": "Accept-Encoding"}, cache=cache)
+            return self._send(code, body, headers.pop("Content-Type"), headers, cache=headers.pop("Cache-Control", "no-store"))
 
         def _fail(self) -> None:
             """Unexpected error: details logged to app.log, client receives a short message instead of traceback."""
@@ -5185,6 +5161,8 @@ def make_handler(state: AppState):
                 self._get()
             except (BrokenPipeError, ConnectionResetError):
                 pass  # the client closed the connection
+            except BadRequest as e:
+                self._json({"ok": False, "error": str(e)}, e.code)
             except Exception:  # noqa: BLE001 - connection should not drop without a response
                 self._fail()
 
@@ -5245,21 +5223,19 @@ def make_handler(state: AppState):
             if u.path.startswith("/preview/"):
                 return self._preview(u.path)
             if u.path.startswith("/static/"):
-                name = u.path[len("/static/"):]
-                if name.startswith("i18n/"):
-                    return self._catalog(name[5:], q)
-                if name not in STATIC_FILES:
-                    return self._send(404, b"not found", "text/plain")
-                return self._static(name, STATIC_FILES[name])
+                return self._static(u.path[len("/static/"):], q)
             if u.path == "/api/file_get" and "k" in q and not self._token_ok(q):
                 # a signed short-lived link (/api/file_link) instead of the key: the phone's browser or viewer
                 return self._file_get(q, signed=True)
             if not self._token_ok(q):
                 return self._deny()
+            sid = (q.get("sid") or [""])[0]  # the chat that the page shows; none: the front chat (AppState.at)
             if u.path == "/api/events":
                 return self._events()
             if u.path == "/api/hello":  # the versioned API's handshake (#1214)
                 return self._json(hello())
+            if u.path == "/api/web/idle":
+                return self._json(state.idle_view())
             if u.path == "/api/quick/pending":
                 pending, state.quick_pending = state.quick_pending, None
                 return self._json(pending or {})
@@ -5418,7 +5394,8 @@ def make_handler(state: AppState):
                 SENT_FILES.update(r["path"] for r in rows)
                 return self._json(rows)
             if u.path == "/api/changes":
-                return self._json(session_changes(state.agent.checkpoints, state.ctx.cwd))
+                with state.at(sid) as chat:
+                    return self._json(session_changes(chat.agent.checkpoints, chat.ctx.cwd))
             if u.path == "/api/projects":
                 return self._json(state.projects())
             if u.path == "/api/project/templates":
@@ -5429,7 +5406,8 @@ def make_handler(state: AppState):
                 from alice.team import guess_check
 
                 raw = (q.get("cwd") or [""])[0]
-                path = state.ctx.resolve(raw) if raw else state.ctx.cwd
+                with state.at(sid) as chat:
+                    path = chat.ctx.resolve(raw) if raw else chat.ctx.cwd
                 return self._json({"check": guess_check(path) if path.is_dir() else ""})
             if u.path == "/api/project/diff":
                 from alice.tools.base import ToolError
@@ -5450,22 +5428,27 @@ def make_handler(state: AppState):
                 # Session breakdown (Usage Breakdown dialog) + today's request count per model (Settings > Usage).
                 # and this week's, model by model and day by day (#1158)
                 usage = state.router.usage
-                return self._json({**state.agent.usage_breakdown(), "today": usage.today(), "week": usage.period(7),
+                with state.at(sid) as chat:
+                    mine = chat.agent.usage_breakdown()
+                return self._json({**mine, "today": usage.today(), "week": usage.period(7),
                                    "days": usage.days(7)})
             if u.path == "/api/prs":
-                return self._json(state.pr_panel(force=(q.get("force") or [""])[0] == "1"))
+                with state.at(sid) as chat:
+                    return self._json(state.pr_panel(force=(q.get("force") or [""])[0] == "1", chat=chat))
             if u.path == "/api/procs":
                 return self._json(state.procs_view((q.get("sid") or [""])[0]))
             if u.path == "/api/subagents":
-                return self._json(state.subagents_view())
+                with state.at(sid) as chat:
+                    return self._json(state.subagents_view(chat))
             if u.path == "/api/workflows":
                 return self._json(state.workflows_view((q.get("sid") or [""])[0]))
             if u.path in ("/api/browser/frame", "/api/browser/tabs"):
-                from alice.app.builtin_browser import BrowserError
+                from alice.app.builtin_browser import BrowserError, find_chromium
 
                 bb = state.builtin_browser()
                 if not bb.running():
-                    return self._json({"ok": False, "idle": True, "error": _("the built-in browser is off")})
+                    none = hosts.place() == hosts.WEB and not find_chromium()  # the page says why (place.js)
+                    return self._json({"ok": False, "idle": True, "none": none, "error": _("the built-in browser is off")})
                 try:
                     if u.path == "/api/browser/tabs":
                         return self._json({"ok": True, "tabs": [{k: t[k] for k in ("id", "title", "url")}
@@ -5496,11 +5479,13 @@ def make_handler(state: AppState):
             if u.path == "/api/files":
                 from alice.mentions import complete_paths
 
-                return self._json(complete_paths(state.ctx.cwd, (q.get("q") or [""])[0]))
+                with state.at(sid) as chat:
+                    return self._json(complete_paths(chat.ctx.cwd, (q.get("q") or [""])[0]))
             if u.path == "/api/commands":
                 from alice.commands import catalog
 
-                return self._json(catalog(state.ctx.cwd))
+                with state.at(sid) as chat:
+                    return self._json(catalog(chat.ctx.cwd))
             if u.path == "/api/dirs":  # directory picker: subdirectories, quick locations, recent paths
                 from alice.app import folders
                 from alice.tools.github import clone_root
@@ -5517,6 +5502,10 @@ def make_handler(state: AppState):
                     return self._json({"ok": True, "repos": state.github_repos((q.get("q") or [""])[0])})
                 except ToolError as e:
                     return self._json({"ok": False, "error": str(e)})
+            if u.path.startswith("/api/own/") and hosts.place() == hosts.WEB:
+                from alice.app import own_files
+
+                return own_files.get(self, state, u.path[9:], q)
             if u.path == "/api/connect":
                 return self._json(state.connections())
             if u.path == "/api/assistant":
@@ -5603,7 +5592,17 @@ def make_handler(state: AppState):
             return self._send(404, b"not found", "text/plain")
 
         def _events(self) -> None:
+            asked = parse_qs(urlparse(self.path).query)
+            if asked.get("push") and hosts.place() == hosts.WEB:  # the account server (alice/account/push.py)
+                with state.web_notify.listen() as q:
+                    return self._stream(q, "")
             q = state.bus.subscribe()
+            try:
+                self._stream(q, (asked.get("sid") or [""])[0])
+            finally:
+                state.bus.unsubscribe(q)
+
+        def _stream(self, q: queue.Queue, sid: str) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
@@ -5612,7 +5611,7 @@ def make_handler(state: AppState):
                 self.send_header(k, v)
             self.end_headers()
             try:
-                self.wfile.write(f"data: {json.dumps({'type': 'status', **state.status()})}\n\n".encode())
+                self.wfile.write(f"data: {json.dumps({'type': 'status', **state.status(sid)})}\n\n".encode())
                 self.wfile.flush()
                 while True:
                     try:
@@ -5623,8 +5622,6 @@ def make_handler(state: AppState):
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass  # the client closed the event stream
-            finally:
-                state.bus.unsubscribe(q)
 
         def _cloud_get(self, op: str, query: dict[str, str]) -> None:
             """GET /api/cloud/<op>: a cloud chat call sent on with this PC's account (alice/app/cloud_chats.py); the
@@ -5657,6 +5654,37 @@ def make_handler(state: AppState):
             finally:
                 stream.close()
 
+        def _change_chat(self, p: str, d: dict[str, Any], chat: Chat, sid: str) -> None:
+            """What changes an idle chat as a whole: its folder, its length, its files. sid: as the page asked."""
+            if p in ("/api/cwd", "/api/github/open"):
+                note = {}
+                if p == "/api/cwd":
+                    path = chat.ctx.resolve(str(d.get("path", "")))
+                    if not path.is_dir():
+                        return self._json({"ok": False, "error": _("folder not found: {path}", path=path)}, 400)
+                    state.set_cwd(path, chat)
+                else:
+                    try:
+                        note = {"note": state.open_github(str(d.get("repo", "")), str(d.get("branch", "")), chat)}
+                    except ToolError as e:
+                        return self._json({"ok": False, "error": str(e)}, 400)
+                if chat is not state.chat and len(chat.agent.messages) > 1:
+                    chat.save()  # the next message may come after it was closed
+                return self._json({"ok": True, **note, **state.status(sid)})
+            if p == "/api/compact":
+                ok = chat.agent.compact()
+                if ok:
+                    chat.save()  # prevent archived messages in session file from appearing twice
+                return self._json({"ok": ok, **state.status(sid)})
+            if p == "/api/rewind":
+                try:
+                    out = state.rewind(int_field(d, "mi", -1), chat)
+                except ValueError as e:  # invalid message index: client error
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                return self._json({"ok": True, **out, "history": state.history_for(sid), **state.status(sid)})
+            ok = revert_change(chat.agent.checkpoints, str(d.get("path", "")))
+            return self._json({"ok": ok, "changes": session_changes(chat.agent.checkpoints, chat.ctx.cwd)}, 200 if ok else 404)
+
         # -------------------------------------------------------------- POST
         def do_POST(self) -> None:  # noqa: N802
             self._v1()
@@ -5669,9 +5697,15 @@ def make_handler(state: AppState):
                 self._drain_waiting()  # the body is unread or half read: an answer before it would be reset (#1518)
                 return self._json({"ok": False, "error": str(e)}, e.code)
             p = u.path
+            sid = str(d.get("sid") or "")  # the chat that the page shows; none: the front chat (AppState.at)
             try:
+                if p.endswith("/action") and (no := places.refusal(p.split("/")[-2], str(d.get("action", "")))):
+                    return self._json(no, 403)
+                if p == "/api/here":
+                    r = state.here(d)
+                    return self._json(r, 200 if r["ok"] else 400)
                 if p == "/api/feed/tick":
-                    return self._json({"ok": True, "making": state.feed_tick()})
+                    return self._json({"ok": True, "making": state.feed_tick(sid)})
                 if p == "/api/feed/answer":
                     from alice import work
 
@@ -5704,7 +5738,8 @@ def make_handler(state: AppState):
                         if row is None:
                             return self._json({"ok": False, "error": _("no such suggestion")}, 404)
                         if act == "accept":
-                            new, err = SessionsAPI(state, state.chat).start(row["prompt"], row["title"], False)
+                            with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
+                                new, err = SessionsAPI(state, chat).start(row["prompt"], row["title"], False)
                             if err:
                                 work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""))
                                 return self._json({"ok": False, "error": err}, 409)
@@ -5716,7 +5751,8 @@ def make_handler(state: AppState):
                         if not text:
                             return self._json({"ok": False, "error": _("empty message")}, 400)
                         title = str(d.get("title") or "").strip() or text.splitlines()[0][:80]
-                        new, err = SessionsAPI(state, state.chat).start(text, title, False)
+                        with state.at(sid, keep=True) as chat:
+                            new, err = SessionsAPI(state, chat).start(text, title, False)
                         if err:
                             return self._json({"ok": False, "error": err}, 409)
                         state.bus.publish({"type": "work"})
@@ -5743,7 +5779,6 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": _("empty message")}, 400)
                     if not text and images:
                         text = _("Look at this image.")
-                    sid = str(d.get("sid") or "")
                     # The phone app marks its requests (m.js); the relay passes the header through.
                     client = "phone" if (self.headers.get("X-Alice-Client") or "").strip().lower() == "phone" else ""
                     mid = d.get("client_message_id")
@@ -5800,11 +5835,12 @@ def make_handler(state: AppState):
                 if p == "/api/transcribe":
                     import base64
 
-                    from alice.voice.stt import STTError
+                    from alice.voice.stt import NoKey, STTError
 
                     try:
                         data = base64.b64decode(str(d.get("audio", "")))
-                        ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        # the name's end tells the services what it is: Chrome and Firefox record webm or ogg, Safari mp4
+                        ext = next((e for e in ("ogg", "mp4", "wav") if e in str(d.get("mime", ""))), "webm")
                         if d.get("source") == "live":
                             from alice.app import live
 
@@ -5817,8 +5853,19 @@ def make_handler(state: AppState):
                         if d.get("source") != "live" or not text.strip():  # the bar's request logs these itself (#1584)
                             state.log_voice_timing(str(d.get("source") or "app"), d.get("tail_ms"), took, len(data), text)
                         return self._json({"ok": True, "text": text, "stt_ms": took})
+                    except NoKey:
+                        return self._json({"ok": False, "code": "no_key", "error": _("To write down what you say, ALICE needs a Groq, Gemini or ElevenLabs key. Add one in Settings, under Model keys and accounts.")})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
+                if p.startswith("/api/own/") and hosts.place() == hosts.WEB:
+                    from alice.app import own_files
+
+                    return own_files.post(self, state, p[9:], d)
+                if p == "/api/connect/web" and hosts.place() == hosts.WEB:  # from the account server, never from a page
+                    from alice.connect import web as connect_web
+
+                    return self._json(connect_web.begin(state.cfg, d) if d.get("do") == "begin"
+                                      else connect_web.finish(d, state.bus.publish, state.add_key))
                 if p == "/api/connect/auth":
                     r = state.connect_auth(str(d.get("name", "")))
                     return self._json(r, 200 if r.get("ok") else 400)
@@ -6104,7 +6151,6 @@ def make_handler(state: AppState):
                     mode = d.get("mode")
                     if mode not in MODES:
                         return self._json({"ok": False}, 400)
-                    sid = str(d.get("sid") or "")  # the chat the page shows; none: the computer's front chat
                     state.set_mode(mode, sid)
                     state.publish_status(sid)
                     return self._json({"ok": True, **state.status(sid)})
@@ -6113,13 +6159,15 @@ def make_handler(state: AppState):
                     r = state.clear_session(str(d.get("sid") or ""))
                     if not r["ok"]:
                         return self._json(r, 409)
-                    return self._json({**r, **state.status()})
+                    return self._json({**r, **state.status(sid)})
                 if p == "/api/new":
                     if d.get("detached"):  # phone: new chat should not change the PC screen
                         new = sess.new_session_id()  # it starts with the default model and mode (#1207, #1213)
                         return self._json({"ok": True, **state.status(new), "sid": new})
-                    err = state.new_session()
-                    return self._json({"ok": not err, "error": err, **state.status()}, 409 if err else 200)
+                    with state._chats_lock:  # another tab may open a chat right after
+                        err = state.new_session(sid)
+                        shown = sid if err else state.sid
+                    return self._json({"ok": not err, "error": err, **state.status(shown)}, 409 if err else 200)
                 if p in ("/api/kasa/care/undo", "/api/kasa/care/run"):
                     from alice import kasa, kasa_care
 
@@ -6175,11 +6223,11 @@ def make_handler(state: AppState):
                     # Everything: make this chat the main one (the app's own choice when the old one is gone)
                     from alice import work
 
-                    sid = str(d.get("id") or "").strip()
-                    if not sid:
+                    main = str(d.get("id") or "").strip()
+                    if not main:
                         return self._json({"ok": False, "error": _("a chat ID is required")}, 400)
-                    work.set_main(sid)
-                    return self._json({"ok": True, **state.status()})
+                    work.set_main(main)
+                    return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/resume":
                     sid = str(d.get("id") or "").strip()
                     if not sid:  # empty ID opened the latest chat (sess.load("")): not the requested chat
@@ -6188,45 +6236,22 @@ def make_handler(state: AppState):
                         hist = state.history_for(sid)
                         found = bool(hist) or state.find_chat(sid) is not None
                         return self._json({"ok": found, "sid": sid, "history": hist,
-                                           "error": None if found else _("chat not found"), **state.status()})
+                                           "error": None if found else _("chat not found"), **state.status(sid)})
                     ok = state.resume(sid)
                     return self._json({"ok": ok, "error": None if ok else _("could not open the chat (too much work in the "
                                        "background, or the chat was not found)"),
-                                       "history": state.history_for(),
-                                       **state.status()})
+                                       "history": state.history_for(sid if ok else ""),
+                                       **state.status(sid if ok else "")})
                 if p == "/api/dirs/mkdir":
                     from alice.app import folders
 
                     out = folders.make_dir(str(d.get("parent", "")), str(d.get("name", "")))
                     return self._json(out, 200 if out["ok"] else 400)
-                if state.chat.busy and p in ("/api/cwd", "/api/compact", "/api/rewind", "/api/changes/revert",
-                                             "/api/github/open"):
-                    return self._json({"ok": False, "error": _("stop the current job first")}, 409)
-                if p == "/api/cwd":
-                    path = state.ctx.resolve(str(d.get("path", "")))
-                    if not path.is_dir():
-                        return self._json({"ok": False, "error": _("folder not found: {path}", path=path)}, 400)
-                    state.set_cwd(path)
-                    return self._json({"ok": True, **state.status()})
-                if p == "/api/github/open":
-                    from alice.tools.base import ToolError
-
-                    try:
-                        note = state.open_github(str(d.get("repo", "")), str(d.get("branch", "")))
-                    except ToolError as e:
-                        return self._json({"ok": False, "error": str(e)}, 400)
-                    return self._json({"ok": True, "note": note, **state.status()})
-                if p == "/api/rewind":
-                    try:
-                        out = state.rewind(int_field(d, "mi", -1))
-                    except ValueError as e:  # invalid message index: client error
-                        return self._json({"ok": False, "error": str(e)}, 400)
-                    return self._json({"ok": True, **out, "history": state.history_for(),
-                                       **state.status()})
-                if p == "/api/changes/revert":
-                    ok = revert_change(state.agent.checkpoints, str(d.get("path", "")))
-                    return self._json({"ok": ok, "changes": session_changes(state.agent.checkpoints, state.ctx.cwd)},
-                                      200 if ok else 404)
+                if p in ("/api/cwd", "/api/compact", "/api/rewind", "/api/changes/revert", "/api/github/open"):
+                    with state.at(sid, keep=True) as chat:
+                        if chat.busy:
+                            return self._json({"ok": False, "error": _("stop the current job first")}, 409)
+                        return self._change_chat(p, d, chat, sid)
                 if p.startswith("/api/workflows/"):
                     return self._json(*state.workflows_action(p, d))
                 if p == "/api/tools/switch":
@@ -6237,7 +6262,8 @@ def make_handler(state: AppState):
                     except ValueError as e:
                         return self._json({"ok": False, "error": str(e)}, 400)
                 if p.startswith(("/api/subagents/", "/api/agents/", "/api/skills/")):
-                    return self._json(*state.subagents_action(p, d))
+                    with state.at(sid, keep=True) as chat:
+                        return self._json(*state.subagents_action(p, d, chat))
                 if p.startswith("/api/prs/"):
                     # PR panel: watch / unwatch, behavior flags, rerun failed CI.
                     from alice import prwatch
@@ -6252,11 +6278,12 @@ def make_handler(state: AppState):
                             try:
                                 from alice.tools.github import origin_repo, repo_root
 
-                                if origin_repo(state.ctx.cwd) == repo:
-                                    local = str(repo_root(state.ctx.cwd))
+                                with state.at(sid) as chat:
+                                    if origin_repo(chat.ctx.cwd) == repo:
+                                        local = str(repo_root(chat.ctx.cwd))
                             except ToolError:
                                 pass  # not a git repository: no local path
-                            note = prwatch.watch(repo, number, local, session=state.sid)
+                            note = prwatch.watch(repo, number, local, session=sid or state.sid)
                         elif p == "/api/prs/unwatch":
                             note = prwatch.unwatch(repo, number)
                         elif p == "/api/prs/flag":
@@ -6315,35 +6342,38 @@ def make_handler(state: AppState):
                     from alice.tools.github import github_token, list_branches, switch_branch
 
                     try:
+                        with state.at(sid) as chat:
+                            cwd, busy = chat.ctx.cwd, chat.busy
                         if p == "/api/git/branches":
                             return self._json({"ok": True, "branches": list_branches(
-                                state.ctx.cwd, fetch=True, token=github_token(state.cfg))[:60]})
-                        if state.chat.busy or state.running():
+                                cwd, fetch=True, token=github_token(state.cfg))[:60]})
+                        if busy or state.chat.busy or state.running():
                             # Background chats might read/write the same repo: don't switch branch under them.
                             return self._json({"ok": False, "error": _("the branch can't be switched while ALICE is working; "
                                                  "let jobs finish, background ones included, or stop them")}, 409)
-                        note = switch_branch(state.ctx.cwd, str(d.get("branch", "")), bool(d.get("create")),
+                        note = switch_branch(cwd, str(d.get("branch", "")), bool(d.get("create")),
                                              github_token(state.cfg))
                     except ToolError as e:
                         return self._json({"ok": False, "error": str(e)}, 400)
-                    state.bus.publish({"type": "status", **state.status()})
-                    return self._json({"ok": True, "note": note, **state.status()})
+                    state.publish_status(sid)
+                    return self._json({"ok": True, "note": note, **state.status(sid)})
                 if p == "/api/session/delete":
-                    sid = str(d.get("id", ""))
-                    live = state.find_chat(sid)
+                    gone = str(d.get("id", ""))
+                    live = state.find_chat(gone)
                     # Running chat (background or foreground: deletable from phone) would re-save itself on finish.
                     if live is not None and live.busy:
                         return self._json({"ok": False, "error": _("this chat is running in the background; let it finish first")}, 409)
-                    return self._json(state.delete_session(sid))
+                    return self._json(state.delete_session(gone))
                 if p == "/api/channel":
                     # scenes: a chat with a name, a purpose and a colour. No id: a new chat becomes the channel
                     # (and the foreground chat); "remove": the channel turns back into a plain chat.
-                    sid = str(d.get("id") or "")
+                    shown, sid = sid, str(d.get("id") or "")
                     if not sid:
-                        err = state.new_session()
+                        with state._chats_lock:
+                            err = state.new_session(shown)
+                            sid = state.sid
                         if err:
                             return self._json({"ok": False, "error": err}, 409)
-                        sid = state.chat.sid
                     elif sid != state.chat.sid and not any(f.stem == sid for f in sess.sessions_dir().glob("*.json")):
                         return self._json({"ok": False, "error": _("no such chat")}, 404)
                     if d.get("remove"):
@@ -6359,7 +6389,7 @@ def make_handler(state: AppState):
                         if c.sid == sid:
                             c.apply_channel()
                             c.save()  # a new channel is listed before its first message
-                    return self._json({"ok": True, "id": sid, **row, **state.status()})
+                    return self._json({"ok": True, "id": sid, **row, **state.status(shown if d.get("id") else sid)})
                 if p in ("/api/session/rename", "/api/session/pin"):
                     sid = str(d.get("id", ""))
                     root = os.path.normpath(sess.sessions_dir())
@@ -6372,13 +6402,7 @@ def make_handler(state: AppState):
                     else:
                         row = sess.set_meta(sid, pinned=bool(d.get("pinned")))
                     return self._json({"ok": True, **row})
-                if p == "/api/compact":
-                    ok = state.agent.compact()
-                    if ok:
-                        state.chat.save()  # prevent archived messages in session file from appearing twice
-                    return self._json({"ok": ok, **state.status()})
                 if p == "/api/ultracode":
-                    sid = str(d.get("sid") or "")
                     state.set_ultracode(bool(d.get("on")), sid)
                     state.publish_status(sid)
                     return self._json({"ok": True, **state.status(sid)})
@@ -6386,7 +6410,6 @@ def make_handler(state: AppState):
                     from alice.providers import thinking
 
                     level = str(d.get("level", ""))
-                    sid = str(d.get("sid") or "")
                     if level == "ultracode":  # an interface that was loaded before it became a switch
                         state.set_ultracode(True, sid)
                         state.publish_status(sid)
@@ -6418,12 +6441,10 @@ def make_handler(state: AppState):
                     return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/thinking/detect":
                     # "Detect again" (#1227): forget what was detected, seen or rejected, and look at the model again.
-                    sid = str(d.get("sid") or "")
                     state.detect_thinking_again(sid)
                     state.publish_status(sid)
                     return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/thinking/style":
-                    sid = str(d.get("sid") or "")
                     err = state.set_thinking_style(str(d.get("style") or ""), sid)
                     if err:
                         return self._json({"ok": False, "error": err}, 400)
@@ -6431,7 +6452,6 @@ def make_handler(state: AppState):
                     return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/model/settings":
                     # "Set by hand" (#1227): thinking style, context window, tools, vision of the chat's model
-                    sid = str(d.get("sid") or "")
                     changes = d.get("settings")
                     if not isinstance(changes, dict):
                         return self._json({"ok": False, "error": _("no settings")}, 400)
@@ -6457,10 +6477,9 @@ def make_handler(state: AppState):
                     if not name or name.partition(":")[0] not in state.router.providers_cfg:
                         return self._json({"ok": False, "error": _("unknown model or provider")}, 400)
                     set_config_value("agent", "hidden_models", state.router.set_hidden(name, hide))
-                    return self._json({"ok": True, **state.status()})
+                    return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/model":
                     role, ref = str(d.get("role", "")), str(d.get("ref", ""))
-                    sid = str(d.get("sid") or "")
                     if ref != "reset":
                         parse_ref(ref)
                     # Settings → ALICE → Models → Default model: new chats only (#1213)
@@ -6522,11 +6541,28 @@ class QuietHTTPServer(LocalThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+class UnixHTTPServer(QuietHTTPServer):
+    """The app on a Unix socket instead of a port, for the web (alice/account/web.py): only who may open the socket's
+    folder reaches it, and nothing listens on the network."""
+
+    address_family = getattr(socket, "AF_UNIX", socket.AF_INET)  # Python on Windows has none; nothing runs this there
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", 0
+
+    def get_request(self) -> tuple[Any, Any]:
+        return super().get_request()[0], ("unix", 0)  # a Unix client has no address, and the handler asks for one
+
+
 class AppServer:
-    def __init__(self, state: AppState, port: int = 0, host: str = "127.0.0.1", owns_state: bool = True):
+    def __init__(self, state: AppState, port: int = 0, host: str = "127.0.0.1", owns_state: bool = True,
+                 path: str = ""):
+        """path: a Unix socket to listen on instead of host and port."""
         self.state = state
         self.owns_state = owns_state  # in core, quick bar/phone share state: shutdown is owner's responsibility
-        self.httpd = QuietHTTPServer((host, port), make_handler(state))
+        self.httpd = UnixHTTPServer(path, make_handler(state)) if path else \
+            QuietHTTPServer((host, port), make_handler(state))
         self.httpd.daemon_threads = True
         self._thread = threading.Thread(target=self.httpd.serve_forever, daemon=True, name="alice-http")
 

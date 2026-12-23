@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from alice import hosts
 from alice.core.modes import Policy
 from alice.core.store import Store
 
@@ -86,6 +87,8 @@ def desktop_notify(n: Notification) -> bool:
 
 # Notifier of the core running in this process (app runs inside core): notify tool sends from here.
 ACTIVE: "Notifier | None" = None
+# Where the person uses this ALICE in a browser (hosts.place()): how it is told (alice/app/web_notify.py sets it).
+WEB: "Callable[[Notification], object] | None" = None
 
 
 class Notifier:
@@ -97,11 +100,17 @@ class Notifier:
         self._muted: dict[str, float] = {}
         if desktop:
             self.channels.append(self._desktop)
+        if hosts.place() == hosts.WEB:
+            self.channels.append(self._web)
         global ACTIVE
         ACTIVE = self
 
     TOAST_REPEAT = 600.0  # sec: the same notification toast is not shown again within this period
     MUTED_REPEAT = 1800.0  # sec: the same muted notification is not recorded again within this period
+
+    def _web(self, n: Notification, pol: Policy) -> None:
+        if WEB is not None:
+            WEB(n)
 
     def _desktop(self, n: Notification, pol: Policy) -> None:
         """Windows notification toast. Flight announcements are spoken, toasts spammed during games: do not show.

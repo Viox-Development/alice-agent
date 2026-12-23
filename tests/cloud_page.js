@@ -17,7 +17,7 @@ class Node_ {
   }
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return [this.text, ...this.children.map((c) => c.textContent)].filter(Boolean).join(" "); }
-  append(...n) { for (const c of n) { if (c.parent) c.remove(); c.parent = this; this.children.push(c); } }
+  append(...n) { for (let c of n) { if (typeof c === "string") { const t = new Node_("#text"); t.text = c; c = t; } if (c.parent) c.remove(); c.parent = this; this.children.push(c); } }
   appendChild(c) { this.append(c); return c; }
   remove() { if (this.parent) { this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; } }
   replaceWith(n) { const p = this.parent, i = p.children.indexOf(this); this.parent = null; n.parent = p; p.children[i] = n; }
@@ -64,7 +64,7 @@ const answers = {}, calls = [], toasts = [], saved = [], kept = {};
 URL.createObjectURL = (blob) => blob;
 URL.revokeObjectURL = () => {};
 const ctx = {
-  console, URL, Date, Math, JSON, Promise, Set, Map, Object, encodeURIComponent, ALICE_LOCALE: "en-US",
+  console, URL, ALICE_WEB: false, Date, Math, JSON, Promise, Set, Map, Object, encodeURIComponent, ALICE_LOCALE: "en-US",
   document: { createElement: (t) => new Node_(t), body },
   el(tag, cls, text) { const e = new Node_(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; },
   _: (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? String(v[k]) : m)),
@@ -94,6 +94,7 @@ const ui = read("ui.js"), kit = read("settings.js");
 const part = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b));
 const run = (code, name) => vm.runInContext(code.replace(/^(const|let) /gm, "var "), ctx, { filename: name });
 run(part(ui, "let onDialogClose", '$("#overlay").addEventListener') + ui.slice(ui.indexOf("function dialogClose("), ui.indexOf("\n}\n", ui.indexOf("function dialogClose(")) + 3), "ui.js");
+run(read("place.js"), "place.js");
 run(kit.slice(0, kit.indexOf("function sxNav(")), "settings.js");
 run(read("settings-cloud.js"), "settings-cloud.js");
 const flush = async () => { for (let i = 0; i < 60; i++) await null; };

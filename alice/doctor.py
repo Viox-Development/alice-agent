@@ -216,12 +216,14 @@ def check_gmail(cfg, network: bool = True) -> Check:
 
 def check_sandbox(cfg) -> Check:
     name = _("Command sandbox")
-    from alice import sandbox
+    from alice import hosts, sandbox
 
     ctx = type("C", (), {"config": cfg})()
     m = sandbox.mode(ctx)
     if m == "off":
         return Check(name, "off", _("off ([agent] sandbox = off)"))
+    if hosts.place() == hosts.WEB and m == "auto":
+        return Check(name, "ok", _("commands run in a container of your own; in a turn that read outside content they ask for approval"))
     backend, problem = sandbox.backend()
     if problem:
         return Check(name, "warn", _("{mode} mode but it can't be set up: {problem}", mode=m, problem=problem)
@@ -308,21 +310,25 @@ def check_computer_use(cfg, router=None) -> Check:
 
 
 def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
-    return [
-        _safe(_("Google search"), lambda: check_grounding(cfg, network)),
-        _safe(_("Memory"), lambda: check_memory(cfg)),
-        _safe(_("Projects"), lambda: check_projects(cfg)),
-        _safe(_("Google Calendar"), lambda: check_calendar(cfg, network)),
-        _safe("Gmail", lambda: check_gmail(cfg, network)),
-        _safe(_("Command sandbox"), lambda: check_sandbox(cfg)),
-        _safe(_("Welcome back"), lambda: check_greeting(cfg)),
-        _safe(_("Rules, hooks, skills"), lambda: check_rules(cfg, cwd)),
-        _safe(_("Screen reading (OCR)"), lambda: check_ocr(cfg)),
-        _safe(_("Computer use"), lambda: check_computer_use(cfg)),
-        _safe(_("Update health"), lambda: check_update_health(cfg)),
-        _safe(_("Live voice"), lambda: check_live(cfg, network)),
-        _safe(_("Keys"), check_keys),
+    from alice import hosts
+
+    pc = hosts.place() != hosts.WEB  # on the web what only a computer has is no fault
+    rows = [
+        (True, _("Google search"), lambda: check_grounding(cfg, network)),
+        (True, _("Memory"), lambda: check_memory(cfg)),
+        (True, _("Projects"), lambda: check_projects(cfg)),
+        (True, _("Google Calendar"), lambda: check_calendar(cfg, network)),
+        (True, "Gmail", lambda: check_gmail(cfg, network)),
+        (True, _("Command sandbox"), lambda: check_sandbox(cfg)),
+        (pc, _("Welcome back"), lambda: check_greeting(cfg)),
+        (True, _("Rules, hooks, skills"), lambda: check_rules(cfg, cwd)),
+        (pc, _("Screen reading (OCR)"), lambda: check_ocr(cfg)),
+        (pc, _("Computer use"), lambda: check_computer_use(cfg)),
+        (pc, _("Update health"), lambda: check_update_health(cfg)),
+        (pc, _("Live voice"), lambda: check_live(cfg, network)),
+        (True, _("Keys"), check_keys),
     ]
+    return [_safe(name, check) for here, name, check in rows if here]
 
 
 PROBE_TIMEOUT = 30.0  # sec: in "Try all", a provider waits at most this long (normally 180 sec)

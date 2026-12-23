@@ -65,7 +65,7 @@ function drawCloudButton() {
   const b = luIconBtn("cloud", _("New cloud chat"), newCloudChat);
   b.id = "newCloudChat";
   b.classList.add("is-sm");
-  b.title = _("New cloud chat: runs on your ALICE account, even with this PC off");
+  b.title = ALICE_WEB ? _("New cloud chat: your phone and your computer show it too") : _("New cloud chat: runs on your ALICE account, even with this PC off");
   plus.before(b);
 }
 // Under Prism in the rail: Cloud, the way in, with where it stands beside it. It opens Settings → Cloud and phone.
@@ -83,7 +83,7 @@ function drawCloudRow() {
     li.appendChild(b);
     rail.appendChild(li);
   }
-  b.querySelector(".lu-cloud-state").textContent = CLOUD.state === "approved" ? "" : CLOUD.state === "pending" ? _("waiting") : _("sign in");
+  b.querySelector(".lu-cloud-state").textContent = ALICE_WEB || CLOUD.state === "approved" ? "" : CLOUD.state === "pending" ? _("waiting") : _("sign in");
 }
 // Over the composer while a cloud chat is open: where this chat runs, and what it still needs.
 function drawCloudLine() {
@@ -96,8 +96,9 @@ function drawCloudLine() {
     $("#composer").before(l);
   }
   l.classList.toggle("is-warn", !CLOUD.model);
-  l.replaceChildren(atIc("cloud"), el("span", "", CLOUD.model ? _("Cloud chat: it goes on while your PC is off.") : _("ALICE in the cloud has no model yet, so it can't answer.")));
-  if (!CLOUD.model) {
+  l.replaceChildren(atIc("cloud"), el("span", "", CLOUD.model ? (ALICE_WEB ? _("Cloud chat: your phone and your computer show it too.") : _("Cloud chat: it goes on while your PC is off."))
+    : ALICE_WEB ? _("Cloud chats have no model yet: ALICE on your computer gives them one. New chat starts one here.") : _("ALICE in the cloud has no model yet, so it can't answer.")));
+  if (!CLOUD.model && !ALICE_WEB) {
     const b = el("button", "at-btn is-sm", _("Choose one"));
     b.type = "button";
     b.addEventListener("click", () => showSettings("account"));
@@ -160,7 +161,7 @@ function leaveCloud() {
 /* ------------------------------------------------------------------ the chat */
 function cloudEvents() {
   const sid = CLOUD.sid;
-  const es = new EventSource("/api/cloud/events?sid=" + encodeURIComponent(sid) + "&t=" + encodeURIComponent(TOKEN));
+  const es = new EventSource(aliceKeyed("/api/cloud/events?sid=" + encodeURIComponent(sid), TOKEN));
   CLOUD.es = es;
   let opened = false;
   es.onopen = () => {
@@ -170,6 +171,7 @@ function cloudEvents() {
   };
   es.onerror = () => {
     if (CLOUD.es !== es || es.readyState !== EventSource.CLOSED) return;  // the browser tries again by itself
+    if (ALICE_WEB) api("/api/hello");  // signed out meanwhile: this leads to the sign-in page
     // Closed for good (the PC signed out, the cloud is down): try again while the chat is open.
     CLOUD.es = null;
     CLOUD.retry = setTimeout(() => { if (CLOUD.sid === sid && !CLOUD.es) cloudEvents(); }, 5000);
@@ -231,7 +233,7 @@ async function fitCloudImage(b64) {
 }
 // Sends what the composer holds to the open cloud chat. true: sent (the composer is emptied); false: it said why.
 async function cloudSubmit(text, images, files) {
-  if (text.startsWith("/")) { toast(_("Commands work in this PC's chats, not in a cloud chat")); return false; }
+  if (text.startsWith("/")) { toast(ALICE_WEB ? _("Commands work in the other chats, not in a cloud chat") : _("Commands work in this PC's chats, not in a cloud chat")); return false; }
   if (images.length > CLOUD_IMAGES) { toast(_("At most {n} pictures in one cloud message", { n: CLOUD_IMAGES })); return false; }
   const pictures = [];
   for (const b64 of images) {

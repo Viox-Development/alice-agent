@@ -6,12 +6,12 @@ log file, then follows the log with short calls, so a slow step (apt, pip, the c
 session hanging. The server must be reachable as an ssh alias with passwordless sudo.
 
   scripts/deploy_oracle.ps1 [-Server alice-oracle] [-Ref main] [-PublicHost alice.example.com] [-Email you@x]
-                             [-MaxAccounts 50]
+                             [-MaxAccounts 50] [-WebHost app.example.com]
 
 Where Windows doesn't run scripts yet: powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 ...
 
 -PublicHost is needed only the first time or to change the name; the server keeps it. -MaxAccounts sets how many
-accounts the server takes; without it the setting stays as it is.
+accounts the server takes; without it the setting stays as it is. -WebHost turns ALICE in the browser on, at that name.
 #>
 param(
     [string]$Server = "alice-oracle",
@@ -19,6 +19,7 @@ param(
     [string]$PublicHost = "",
     [string]$Email = "",
     [int]$MaxAccounts = 0,
+    [string]$WebHost = "",
     [int]$TimeoutMinutes = 45
 )
 $ErrorActionPreference = "Stop"
@@ -41,6 +42,7 @@ $opts = "--ref '$Ref'"
 if ($PublicHost) { $opts += " --host '$PublicHost'" }
 if ($Email) { $opts += " --email '$Email'" }
 if ($MaxAccounts -gt 0) { $opts += " --max-accounts $MaxAccounts" }
+if ($WebHost) { $opts += " --web-host '$WebHost'" }
 Remote "sudo install -m 0700 -o root -g root alice-deploy.sh /root/alice-deploy.sh && rm -f alice-deploy.sh && sudo systemd-run --unit=$unit --collect --property=StandardInput=null --property=StandardOutput=append:$log --property=StandardError=append:$log --property=RuntimeMaxSec=$($TimeoutMinutes*60) --property=TimeoutStopSec=300 bash /root/alice-deploy.sh $opts" | Out-Null
 Write-Host "deploy started on ${Server}: unit $unit, log $log"
 

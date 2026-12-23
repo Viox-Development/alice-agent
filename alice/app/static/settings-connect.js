@@ -12,7 +12,8 @@ const SX_OTHER_KEYS = { "GITHUB_TOKEN": () => _("The git and GitHub tools: cloni
 SX_DRAW.connect = async () => {
   const [d0, a0, k0, s0] = await Promise.all([api("/api/connect"), api("/api/assistant"), api("/api/keys"), api("/api/setup")]);
   const d = d0 || {}, assistant = a0 || {}, keys = (k0 && k0.keys) || [], setup = s0 || {};
-  const page = sxPage(_("Services"), _("Connects services to ALICE. Keys stay in ~/.alice/.env; a service of your own is added at the bottom of this page."));
+  const page = sxPage(_("Services"), ALICE_WEB ? _("Connects services to ALICE. Keys are kept with your ALICE on the server; a service of your own is added at the bottom of this page.")
+    : _("Connects services to ALICE. Keys stay in ~/.alice/.env; a service of your own is added at the bottom of this page."));
   for (const e of d.errors || []) page.appendChild(sxNote(e, "warn"));
   // a key in parts (an id and a secret) is one entry; the service names its first part
   const partsOf = (env) => keys.filter((x) => x.key === env || x.part_of === env);
@@ -25,10 +26,14 @@ SX_DRAW.connect = async () => {
     const meta = el("div");
     meta.appendChild(sxText("div", "sx-item-m", (c.ready ? _("ready") : c.env ? _("no key") : short) + (c.description ? " · " + c.description : "")));
     if (more.length) meta.appendChild(sxText("div", "sx-item-m is-help", more.join(" — ")));
+    if (ALICE_WEB && c.kind === "oauth2" && !c.ready && !SX_GOOGLE.has(c.name)) {
+      meta.append(sxText("div", "sx-item-m is-help", _("In the service's own settings for your app, add this as the redirect address:")), connectAddress());
+    }
     const acts = [];
     if (c.kind === "oauth2") {
       acts.push(sxBtn(c.ready ? _("Sign out") : _("Connect"), async () => {
-        const r = c.ready ? await api("/api/connect/logout", { name: c.name }) : await api("/api/connect/auth", { name: c.name });
+        const r = c.ready ? await api("/api/connect/logout", { name: c.name })
+          : ALICE_WEB ? await connectService({ name: c.name }) : await api("/api/connect/auth", { name: c.name });
         toast((r && (r.note || r.error)) || (c.ready ? _("Signed out") : _("Check the browser")));
         sxRedraw();
       }, c.ready ? "q" : ""));
@@ -76,6 +81,7 @@ function sxNewService(page) {
     const r = await api("/api/connect/new", { name: n });
     if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
     name.value = "";
+    if (ownOpened(r)) return sxRedraw();
     toast(r.opened === false ? _("Written to {path}; open it in an editor", { path: r.path })
       : r.created ? _("{path} created and opened", { path: r.path }) : _("{path} was already there; opened it", { path: r.path }));
     sxRedraw();
@@ -92,8 +98,11 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
     (g.steps || []).forEach((st, i) => {
       const li = el("li");
       const w = el("div", "sx-steps-w");
-      w.append(sxText("b", "", st.title), sxText("span", "", st.how));
-      li.append(w, sxBtn(_("Open"), () => sxSetup("google_open", { step: i }), "q"));
+      const last = ALICE_WEB && i === g.steps.length - 1;
+      w.append(sxText("b", "", st.title), sxText("span", "", !last ? st.how
+        : _("Application type: Web application, name: ALICE. Under Authorized redirect URIs add the address below, then Create. Copy the Client ID and the Client secret from the window that opens.")));
+      if (last) w.appendChild(connectAddress());
+      li.append(w, sxBtn(_("Open"), () => (ALICE_WEB ? openAddress(st.url) : sxSetup("google_open", { step: i })), "q"));
       ol.appendChild(li);
     });
     gs.appendChild(ol);
@@ -121,7 +130,8 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
   gs.appendChild(sxLine(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"),
     sxEntry(f, sxBtn(_("Add"), async () => {
       if (!f.value.trim()) return;
-      const x = await api("/api/assistant/action", { action: "gmail_connect", account: f.value.trim() });
+      const x = ALICE_WEB ? await connectService({ name: "gmail", account: f.value.trim() })
+        : await api("/api/assistant/action", { action: "gmail_connect", account: f.value.trim() });
       toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start"));
       f.value = "";
     })), { stack: true }));
@@ -132,13 +142,16 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
    ChatGPT), all on one page (#1154, item 35 of #1158). Service keys are on Services. */
 SX_DRAW.apikeys = async () => {
   const d = (await api("/api/keys")) || {};
-  const page = sxPage(_("Model keys and accounts"), _("Paste the key and save: it's used right away, no restart needed. They all stay on this computer in ")
-    + (d.path || "~/.alice/.env") + _(". At least two model keys (e.g. Gemini + Groq) keep ALICE going when one hits its quota."));
+  const page = sxPage(_("Model keys and accounts"), (ALICE_WEB
+    ? _("Paste the key and save: it's used right away. Your keys are kept with your ALICE on the server, which uses them for you, so the server can read them. At least two model keys (e.g. Gemini + Groq) keep ALICE going when one hits its quota.")
+    : _("Paste the key and save: it's used right away, no restart needed. They all stay on this computer in ") + (d.path || "~/.alice/.env")
+      + _(". At least two model keys (e.g. Gemini + Groq) keep ALICE going when one hits its quota.")));
   const byKey = Object.fromEntries((d.keys || []).map((x) => [x.key, x]));
   const isModel = (x) => !!(x.provider || (byKey[x.part_of] || {}).provider);
   // a key in parts (an id and a secret) is one entry
   const groups = new Map();
-  for (const k of (d.keys || []).filter(isModel)) {
+  // the subscription proxy's own key goes with the subscriptions, which a browser can't use (sxAccounts)
+  for (const k of (d.keys || []).filter((x) => isModel(x) && !(ALICE_WEB && x.provider === "cliproxy"))) {
     const id = k.part_of || k.key;
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(k);
@@ -192,10 +205,13 @@ function sxKey(parts, o) {
   const form = el("div", "sx-sub");
   form.hidden = true;
   const acts = (o.acts || []).slice();
+  const signs = k.key === "OPENROUTER_API_KEY" && !all;  // no key to copy; getting one by hand stays under Add
+  let byHand = null;
+  if (signs) acts.push(sxBtn(_("Sign in with OpenRouter"), () => openrouterSignIn(), "p"));
   if (k.url) {
-    const get = sxBtn(_("Get a key"), () => api("/api/open", { url: k.url }), "q");
+    const get = sxBtn(_("Get a key"), () => openAddress(k.url), "q");
     get.title = k.url;
-    acts.push(get);
+    if (signs) byHand = get; else acts.push(get);
   }
   if (k.custom) acts.push(sxBtn(_("Remove"), async () => {
     if (!(await confirmDialog(_("Remove {name}?", { name: k.label }), _("Its address and key leave ALICE; to use it again, add it again."), _("Remove")))) return;
@@ -207,7 +223,7 @@ function sxKey(parts, o) {
     form.hidden = !form.hidden;
     edit.setAttribute("aria-expanded", form.hidden ? "false" : "true");
     if (!form.hidden) setTimeout(() => (form.querySelector("input") || form).focus(), 0);
-  }, all || k.keyless ? "" : "p");
+  }, all || k.keyless || signs ? "" : "p");
   edit.setAttribute("aria-expanded", "false");
   acts.push(edit);
   const item = sxItem(o.title || title, o.sub || sub, acts, { dot: o.dot || (all ? (tried && tried.state !== "works" ? "warn" : "ok") : some ? "warn" : k.keyless ? "ok" : "off") });
@@ -227,7 +243,7 @@ function sxKey(parts, o) {
     row.appendChild(f);
     // a key isn't kept anywhere once deleted, so it asks first (#1151)
     if (p.source === "file") row.appendChild(sxBtn(_("Delete"), async () => {
-      if (!(await confirmDialog(_("Delete the key?"), _("{name} is deleted from this computer; to use it again, paste it again.", { name: label(p) }), _("Delete")))) return;
+      if (!(await confirmDialog(_("Delete the key?"), sxKeyGone(label(p)), _("Delete")))) return;
       const r = await api("/api/keys/set", { key: p.key, value: "" });
       if (!r || !r.ok) { toast((r && r.error) || _("could not save")); return; }
       toast(_("{name} deleted", { name: label(p) }));
@@ -252,9 +268,11 @@ function sxKey(parts, o) {
       : _("{name} saved, but it couldn't be tried: {error}", { name: k.label, error: check.error || "" }));
     sxRedraw();
   }, "p");
-  form.appendChild(sxActions(save, sxBtn(_("Cancel"), () => { form.hidden = true; }, "q")));
+  form.appendChild(sxActions(save, sxBtn(_("Cancel"), () => { form.hidden = true; }, "q"), byHand));
   return wrap;
 }
+const sxKeyGone = (name) => (ALICE_WEB ? _("{name} is deleted from the server; to use it again, paste it again.", { name })
+  : _("{name} is deleted from this computer; to use it again, paste it again.", { name }));
 /* A provider's keys of other accounts, each with its state (ready, waiting, off), and a field to add another. */
 function sxPool(k) {
   const box = el("div", "sx-pool");
@@ -271,7 +289,7 @@ function sxPool(k) {
       const ex = x.index > 1 ? extra[x.index - 2] : null;
       const it = sxItem(x.preview, st + (x.uses ? " · " + _("{n} requests", { n: x.uses }) : ""), [
         ex && ex.source === "file" && sxBtn(_("Delete"), async () => {
-          if (!(await confirmDialog(_("Delete the key?"), _("{name} is deleted from this computer; to use it again, paste it again.", { name: x.preview }), _("Delete")))) return;
+          if (!(await confirmDialog(_("Delete the key?"), sxKeyGone(x.preview), _("Delete")))) return;
           const res = await api("/api/keys/set", { key: ex.key, value: "" });
           toast(res && res.ok ? _("key deleted") : (res && res.error) || _("could not delete"));
           sxRedraw();
@@ -292,13 +310,21 @@ function sxPool(k) {
   })), sxText("p", "sx-hint", _("Keys of other accounts at the same provider: when one hits its limit or daily quota, ALICE goes on with another without waiting.")));
   return box;
 }
+// Is this an address of the person's own computer or home network?
+function sxAtHome(address) {
+  let host;
+  try { host = new URL(/^https?:\/\//i.test(address) ? address : "http://" + address).hostname; } catch { return false; }
+  return !host.includes(".") || /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host) || /\.(local|lan|home|internal)$/i.test(host);
+}
 /* Your own server or another OpenAI-compatible service (LM Studio, vLLM, LiteLLM, a proxy), added by its address. */
 function sxServer() {
   const wrap = el("div", "sx-key");
   const form = el("div", "sx-sub sx-form");
   form.hidden = true;
   const open = sxBtn(_("Add"), () => { form.hidden = !form.hidden; if (!form.hidden) setTimeout(() => name.focus(), 0); });
-  wrap.append(sxItem(_("Add an OpenAI-compatible server"), _("LM Studio, vLLM, LiteLLM, your own proxy or another cloud"), [open], { dot: "off" }), form);
+  wrap.append(sxItem(_("Add an OpenAI-compatible server"), ALICE_WEB ? _("Another cloud, or a server or proxy of yours that is on the internet")
+    : _("LM Studio, vLLM, LiteLLM, your own proxy or another cloud"), [open], { dot: "off" }), form);
+  if (ALICE_WEB) form.appendChild(needsPc("model"));
   const field = (label, ph, type) => {
     const f = sxField(ph, "", { type, label, mono: true });
     const row = el("label", "sx-form-r");
@@ -307,13 +333,15 @@ function sxServer() {
     return f;
   };
   const name = field(_("Name"), _("e.g. lmstudio"));
-  const url = field(_("Address"), "http://localhost:1234/v1");
+  const url = field(_("Address"), ALICE_WEB ? "https://…/v1" : "http://localhost:1234/v1");
   const key = field(_("Key"), _("leave empty if none"), "password");
   const models = field(_("Models"), _("read from the server when empty (comma-separated)"));
   // empty: known models use their own window (1M on GLM 5.x, Gemini), unknown ones 32K (#1226)
   const ctx = field(_("Context window"), _("tokens; automatic when empty (e.g. 128000)"));
   let force = false;
   const save = sxBtn(_("Try and add"), async () => {
+    // an address of the person's own computer or home network means another machine on the server
+    if (ALICE_WEB && sxAtHome(url.value.trim())) { toast(NEEDS_PC.model); return; }
     const r = await api("/api/providers/add", { name: name.value.trim(), base_url: url.value.trim(), key: key.value.trim(), models: models.value.trim(), max_input_tokens: ctx.value.trim(), force });
     if (r && r.ok) { toast(_("{name} added", { name: r.name }) + (r.models && r.models.length ? _(" · {n} models", { n: r.models.length }) : "")); sxRedraw(); return; }
     if (r && r.can_force) { force = true; save.textContent = _("Add anyway"); }
@@ -334,6 +362,14 @@ function cpUntil(ts) {
 function cliproxySection(pane) {
   const box = el("section", "sx-sec sx-cp");
   pane.appendChild(box);
+  if (ALICE_WEB) {  // which ones there are; signing in to them happens on the computer
+    box.appendChild(sxText("h2", "sx-sec-t", _("Subscriptions")));
+    api("/api/cliproxy").then((d) => {
+      for (const p of (d && d.providers) || []) box.appendChild(sxItem(p.name, _("no connected accounts"), [sxBtn(_("Sign in"))], { dot: "off" }));
+      pcOnly(box, "subscription");
+    });
+    return box;
+  }
   const refresh = () => api("/api/cliproxy").then((d) => draw(d || {}));
   const draw = (d) => {
     box.replaceChildren();
@@ -387,7 +423,7 @@ function sxService(key, name, accs, refresh) {
     const r = await api("/api/cliproxy/login", { provider: key });
     if (!r || !r.ok) { go.hidden = false; flow.replaceChildren(sxNote((r && r.error) || _("could not start the sign-in"), "bad")); return; }
     const msg = sxNote(_("The {name} sign-in page opened in the browser. Sign in with the account you want to add; when you finish it shows up here by itself.", { name }));
-    const again = sxBtn(_("Open the page again"), () => api("/api/open", { url: r.url }), "q");
+    const again = sxBtn(_("Open the page again"), () => openAddress(r.url), "q");
     again.title = r.url;
     flow.replaceChildren(msg, sxActions(again, sxBtn(_("Cancel"), () => {
       if (stop) stop();
@@ -395,7 +431,7 @@ function sxService(key, name, accs, refresh) {
       flow.hidden = true;
       go.hidden = false;
     }, "q")));
-    api("/api/open", { url: r.url });  // the system browser: the inner window may not open the sign-in page
+    openAddress(r.url);  // the system browser: the inner window may not open the sign-in page
     let n = 0;
     if (stop) stop();
     stop = sxPoll(flow, async () => {
@@ -452,6 +488,10 @@ function sxService(key, name, accs, refresh) {
 
 /* Each subscription's quota windows as this page shows them, read only, for Usage (#1158), with a way back here. */
 async function sxQuotas(page) {
+  if (ALICE_WEB) {  // keys have no quota to show; a subscription's is measured where it is signed in
+    pcOnly(sxSection(page, _("Quotas"), _("How much of each subscription's limit is used.")), "subscription");
+    return;
+  }
   const [cp0, setup] = await Promise.all([api("/api/cliproxy"), api("/api/setup")]);
   const cp = cp0 || {};
   const cg = (setup && setup.chatgpt) || {};
@@ -545,6 +585,7 @@ function chatgptSection(pane) {
     }
     if ((cg.accounts || []).length > 1) box.appendChild(sxNote(_("The account is chosen by hand; it doesn't change by itself at the limit. Switching accounts to get past the limit is against OpenAI's rules and accounts can be closed."), "warn"));
     if (cg.state === "done" && cg.lines && cg.lines.length) box.appendChild(sxText("p", "sx-hint", cg.lines.slice(-1)[0]));
+    pcOnly(box, "subscription");
     return cg.state === "running" || cg.models_state === "loading";
   };
   let busy = false;
@@ -563,7 +604,8 @@ function chatgptSection(pane) {
 /* ALICE in the cloud with this PC's account (settings-cloud.js), then the phone on the same Wi-Fi: the phone bridge, its
    QR code and key. Both are how ALICE is reached away from this PC, so they are one page (#1154, item 36 of #1158). */
 SX_DRAW.account = async () => {
-  const page = sxPage(_("Cloud and phone"), _("ALICE on a server that goes on while this PC is off, and ALICE on your phone."));
+  const page = sxPage(_("Cloud and phone"), ALICE_WEB ? _("Your account, where you are signed in, and ALICE on your phone.")
+    : _("ALICE on a server that goes on while this PC is off, and ALICE on your phone."));
   // the account asks its server for devices and codes: not while the search index is built off screen, and never from the phone
   if (SX.indexing) sxSection(page, _("ALICE in the cloud"));
   else if (!SX_PHONE) { await sxAccountIn(page); }  // settings-cloud.js, on the computer only; a slow server doesn't hold up the rest
@@ -583,7 +625,8 @@ async function sxPhoneBridge(box) {
   const ps = sxSection(box, _("Phone on the same Wi-Fi"));
   ps.appendChild(sxLine(_("ALICE on your phone"), _("Chat, voice typing, projects, computer control and approval notifications with the Android app. Works on the same Wi-Fi while the core runs."),
     sxSwitch(!!ph.enabled, (on) => sxSetup("phone_enable", { on }).then(sxDone(on ? _("phone bridge starting") : _("phone bridge turned off"))).then((ok) => { again(); return ok; }))));
-  if (!ph.enabled) return;
+  pcOnly(ps, "wifi");
+  if (!ph.enabled || ALICE_WEB) return;
   const q0 = el("div", "sx-phone");
   // As an image: the app's icon rule (svg { fill: none; stroke }) would repaint an inline SVG.
   if (ph.qr) { const q = el("img", "sx-qr"); q.alt = _("QR code"); q.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ph.qr); q0.appendChild(q); }

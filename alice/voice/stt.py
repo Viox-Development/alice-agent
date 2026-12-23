@@ -16,6 +16,7 @@ from typing import Any, Callable, Protocol
 
 import httpx
 
+from alice import hosts
 from alice.i18n import spoken
 from alice.config import Config
 from alice.voice.audio import Audio
@@ -27,6 +28,10 @@ class STTError(Exception):
         # Seconds the service asked to wait (a 429): the router keeps the engine off that long, not just the default
         # five minutes, so a daily limit isn't asked again every few minutes (#1550).
         self.retry_after = retry_after
+
+
+class NoKey(STTError):
+    """Nothing here can write speech down until a key is added (place "web", where no model runs on the machine)."""
 
 
 class STT(Protocol):
@@ -225,6 +230,45 @@ class GroqWhisper:
         except httpx.HTTPError as e:
             raise STTError(f"groq connection error: {e}") from e
         return str(_answer(r, "groq").get("text") or "").strip()
+
+
+class GeminiEars:
+    """A recording of the app's microphone written down by a Gemini model (GEMINI_API_KEY): the engine for somebody who
+    has no other key. Only for ALICE on the web; on a computer the local model does it without a key."""
+
+    URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    MOST = 14_000_000  # bytes: a request with the recording in it may have 20 MB
+    MIMES = {"webm": "audio/webm", "ogg": "audio/ogg", "mp4": "audio/m4a", "wav": "audio/wav"}
+
+    def __init__(self, api_key: str, model: str = "gemini-flash-lite-latest", language: str = "tr",
+                 client: httpx.Client | None = None, hints: Callable[[], list[str]] = lambda: []):
+        self.api_key, self.model, self.language, self.hints = api_key, model, language, hints
+        self.name = f"gemini:{model}"
+        self.client = client or httpx.Client(timeout=60)
+
+    def transcribe(self, audio: Audio) -> str:
+        return self.transcribe_file(audio.resample(16000).to_wav(), "speech.wav")
+
+    def transcribe_file(self, data: bytes, filename: str) -> str:
+        import base64
+
+        if len(data) > self.MOST:
+            raise STTError("gemini: the recording is too long")
+        ask = (f"Write down what is said in this recording, word for word, in the language it is said in (usually {self.language}). "
+               "Answer with those words alone, without quotes or comments; if nobody speaks, answer with an empty line.")
+        names = _unique([*NAMES, *self.hints()])
+        ask += f" Names that may come up: {', '.join(names)}."
+        mime = self.MIMES.get(filename.rpartition(".")[2], "audio/webm")
+        try:
+            r = self.client.post(self.URL.format(model=self.model), headers={"x-goog-api-key": self.api_key}, json={
+                "contents": [{"role": "user", "parts": [
+                    {"text": ask}, {"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode()}}]}],
+                "generationConfig": {"temperature": 0}})
+        except httpx.HTTPError as e:
+            raise STTError(f"gemini connection error: {type(e).__name__}") from e
+        found = (_answer(r, "gemini").get("candidates") or [{}])[0]
+        parts = ((found if isinstance(found, dict) else {}).get("content") or {}).get("parts") or []
+        return " ".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
 
 
 class LocalWhisper:
@@ -592,6 +636,8 @@ class STTRouter:
     def _try(self, fn, metered: bool = True) -> str:
         errors = []
         now = time.monotonic()
+        if not self.engines:
+            raise NoKey("no speech recognition engine")
         for i, e in enumerate(self.engines):
             if self.down.get(e.name, 0) > now or (getattr(e, "metered", False) and not metered):
                 continue
@@ -761,6 +807,13 @@ def make_stt(cfg: Config) -> STTRouter:
     if second is not None and v.get("stt_eleven_fallback", True) and engines and isinstance(engines[0], GroqWhisper):
         at = next((i for i, e in enumerate(engines) if not isinstance(e, GroqWhisper)), len(engines))
         engines.insert(at, second)
+    if hosts.place() == hosts.WEB:  # no model runs in a person's container; every recording is a press of the button
+        engines = [e for e in engines if not isinstance(e, LocalWhisper)]
+        gemini = os.environ.get(str(cfg.data.get("providers", {}).get("gemini", {}).get("api_key_env", "GEMINI_API_KEY")), "")
+        if gemini:
+            engines.append(GeminiEars(gemini, language=lang, hints=hints))
+        if second is not None and second not in engines:
+            engines.append(second)
     router = STTRouter(engines)
     router.second_ear = second
     gate_model = v.get("wake_local", "base")

@@ -69,6 +69,7 @@ def _run(tmp_path: Path, code: str, main: str) -> list:
 
 # ------------------------------------------------------------------------------------------------ the phone (/m)
 _PHONE = r"""
+const ALICE_WEB = false;
 const S = { busy: BUSY, images: [], files: [], sid: "old", status: { ultracode: false } };
 const ta = { value: TEXT, blur: rec("blur"), focus: () => {} };
 global.$ = (sel) => (sel === "#q" ? ta : null);

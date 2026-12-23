@@ -114,6 +114,7 @@ function kasaResolve(target) {
 
 /* ================================================================== page */
 function showKasa(path) {
+  if (S.proj) closeProject();  // an open project would stay on the page above it
   markSection("kasa");
   const page = $("#pageView");
   page.replaceChildren();
@@ -159,7 +160,7 @@ function kasaDrawSide() {
     b.addEventListener("click", fn);
     head.append(b);
   };
-  act("newNote", _("New note") + " (Ctrl+N)", () => kasaNewNote(), "kasaNewBtn");
+  act("newNote", _("New note") + ` (${kasaKey("Ctrl+N")})`, () => kasaNewNote(), "kasaNewBtn");
   act("fold", _("Collapse all"), () => {
     const all = new Set();
     for (const n of KASA.notes) { const parts = n.path.split("/"); for (let i = 1; i < parts.length; i++) all.add(parts.slice(0, i).join("/")); }
@@ -239,7 +240,7 @@ function kasaDrawTree() {
   list.replaceChildren();
   const cnt = $("#kasaCount");
   if (cnt) cnt.textContent = KASA.loaded && !KASA.error ? (KASA.notes.length === 1 ? _("1 note") : _("{n} notes", { n: KASA.notes.length })) : "";
-  if (KASA.error) { list.append(el("p", "kasa-empty", KASA.error)); return; }
+  if (KASA.error) { list.append(webMissing("memory") ? needsPc(webMissing("memory")) : el("p", "kasa-empty", KASA.error)); return; }
   if (!KASA.loaded) { list.append(el("p", "kasa-empty", _("Loading…"))); return; }
   const cur = kasaTab() && kasaTab().path;
   if (KASA.hits) {
@@ -550,7 +551,7 @@ function kasaDrawTabs() {
       el("span", "kasa-tab-name", t.kind === "graph" ? _("Graph view") : t.kind === "quicknotes" ? _("Quick notes") : kasaLabel(t.title)));
     if (t.dirty) b.append(el("span", "kasa-dirty", "●"));
     const x = el("button", "kasa-tab-x");
-    x.title = _("Close") + " (Ctrl+W)";
+    x.title = _("Close") + ` (${kasaKey("Ctrl+W")})`;
     x.setAttribute("aria-label", _("Close"));
     x.append(kic("close"));
     x.addEventListener("click", (e) => { e.stopPropagation(); kasaCloseTab(i); });
@@ -608,7 +609,7 @@ function kasaDrawMain() {
   if (!tab) {
     const empty = el("div", "kasa-blank");
     empty.append(el("h3", "", _("No note is open")));
-    const opts = [[_("Create a new note"), "Ctrl+N", () => kasaNewNote()], [_("Go to a note"), "Ctrl+O", () => kasaSwitcher()],
+    const opts = [[_("Create a new note"), kasaKey("Ctrl+N"), () => kasaNewNote()], [_("Go to a note"), "Ctrl+O", () => kasaSwitcher()],
       [_("Open graph view"), "Ctrl+G", () => kasaOpenGraph()], [_("Commands"), "Ctrl+P", () => kasaPalette()]];
     for (const [label, key, fn] of opts) {
       const b = el("button", "kasa-blank-link");
@@ -1273,7 +1274,7 @@ function kasaSwitcher(opts) {
 function kasaCommands() {
   const tab = kasaTab();
   const c = [
-    [_("New note"), "Ctrl+N", () => kasaNewNote()],
+    [_("New note"), kasaKey("Ctrl+N"), () => kasaNewNote()],
     [_("Go to a note"), "Ctrl+O", () => kasaSwitcher()],
     [_("Open graph view"), "Ctrl+G", () => kasaOpenGraph()],
     [_("Search memory"), "Ctrl+Shift+F", () => { KASA.leftOpen = true; kasaPage().classList.remove("no-left"); const q = $("#kasaQuery"); if (q) q.focus(); }],
@@ -1291,7 +1292,7 @@ function kasaCommands() {
     [_("Copy link to this note"), "", () => { copyText("[[" + kasaStem(tab.path) + "]]"); toast(_("Link copied")); }],
     [_("Rename this note"), "", () => { const t = $("#kasaTitle"); if (t) { t.focus(); document.getSelection().selectAllChildren(t); } }],
     [_("Delete this note"), "", () => kasaDelete(tab.path)],
-    [_("Close this tab"), "Ctrl+W", () => kasaCloseTab(KASA.active)],
+    [_("Close this tab"), kasaKey("Ctrl+W"), () => kasaCloseTab(KASA.active)],
     ...Object.keys(KASA_CHART_TEMPLATES).map((t) => [_("Insert chart: {type}", { type: t }), "", () => kasaInsertChart(t)]));
   return c;
 }
@@ -2056,19 +2057,28 @@ function kasaGraphView(box, data, opts) {
 }
 
 /* ================================================================== keys + wiring */
+/* A browser keeps Ctrl+N, Ctrl+W and Ctrl+Tab for itself: no page gets them. On the web the same things are on Alt+N,
+   Alt+W and Alt+T (Settings > Shortcuts lists them). e.code: with Alt the key's character is another one on a Mac. */
+const kasaKey = (k) => (ALICE_WEB && { "Ctrl+N": "Alt+N", "Ctrl+W": "Alt+W" }[k] || k).replace("Alt+", IS_MAC ? "⌥" : "Alt+");
+const kasaNextTab = (back) => { kasaFlush(kasaTab()); KASA.active = (KASA.active + (back ? KASA.tabs.length - 1 : 1)) % KASA.tabs.length; kasaShowTab(); };
 document.addEventListener("keydown", (e) => {
   if (typeof app === "undefined" || app.dataset.sec !== "kasa") return;
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
-  if (mod && k === "o") { e.preventDefault(); kasaSwitcher(); }
+  if (ALICE_WEB && e.altKey && !mod && /^Key[NWT]$/.test(e.code) && !(IS_MAC && inField)) {  // on a Mac Option types letters
+    e.preventDefault();
+    if (e.code === "KeyN") kasaNewNote();
+    else if (KASA.tabs.length && e.code === "KeyW") kasaCloseTab(KASA.active);
+    else if (KASA.tabs.length > 1 && e.code === "KeyT") kasaNextTab(e.shiftKey);
+  } else if (mod && k === "o") { e.preventDefault(); kasaSwitcher(); }
   else if (mod && k === "p") { e.preventDefault(); kasaPalette(); }
   else if (mod && k === "n") { e.preventDefault(); kasaNewNote(); }
   else if (mod && k === "e") { e.preventDefault(); kasaToggleMode(); }
   else if (mod && k === "g") { e.preventDefault(); kasaOpenGraph(kasaTab() && kasaTab().path); }
   else if (mod && k === "w") { if (KASA.tabs.length) { e.preventDefault(); kasaCloseTab(KASA.active); } }
   else if (mod && e.shiftKey && k === "f") { e.preventDefault(); KASA.leftOpen = true; kasaPage().classList.remove("no-left"); const q = $("#kasaQuery"); if (q) q.focus(); }
-  else if (mod && e.key === "Tab" && KASA.tabs.length > 1) { e.preventDefault(); kasaFlush(kasaTab()); KASA.active = (KASA.active + (e.shiftKey ? KASA.tabs.length - 1 : 1)) % KASA.tabs.length; kasaShowTab(); }
+  else if (mod && e.key === "Tab" && KASA.tabs.length > 1) { e.preventDefault(); kasaNextTab(e.shiftKey); }
   else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !inField) { e.preventDefault(); if (e.key === "ArrowLeft") kasaHistory("back", "fwd"); else kasaHistory("fwd", "back"); }
 });
 

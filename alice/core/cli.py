@@ -218,26 +218,13 @@ def _start_windows(host):
 
 def _start_app(cfg, core):
     """App stays open inside the core: `alice app` only connects the window to it (alice/app/host.py)."""
-    from alice.app.host import AppHost
+    from alice.app.host import AppHost, deliver
 
     # Set up immediately because quick bar and phone share this state (previously quick bar set up its own copy here,
     # without waiting; startup time is the same).
     host = AppHost(cfg, restart=core.restart).start(background=False)
     core.busy_hook = lambda: host.busy  # do not restart for updates while a chat is in progress
-
-    def deliver(sid: str, text: str) -> str:
-        """Deliver PR tracking output as a message to the chat that wrote code. Empty: delivered; else why it failed.
-        If the chat is currently busy with another task it is not interrupted ("meşgul"): watcher retries next tick."""
-        st = host.state
-        if st is None:
-            return _("the app isn't ready")
-        chat = st.find_chat(sid)
-        if chat is not None and chat.busy:
-            return "meşgul"
-        ok, err = st.send(text, sid=sid, background=True)  # ALICE's own job, not the user's message (#1219)
-        return "" if ok else (err or _("could not send"))
-
-    core.chat_delivery = deliver
+    core.chat_delivery = lambda sid, text: deliver(host.state, sid, text)
     core.project_starter = lambda d: host.state.create_project(d) if host.state is not None else None
     return host
 

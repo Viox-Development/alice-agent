@@ -71,7 +71,9 @@ def enabled(config: Any = None) -> bool:
     on = True
     if isinstance(mem, dict):
         on = bool(mem.get("enabled", True))
-    return on and supported()
+    from alice import places
+
+    return on and supported() and not places.is_limited()  # the vault's own engine is a program
 
 
 def upstream_version() -> str:
@@ -485,7 +487,7 @@ def note_path(rel: str) -> Path:
     path = (vault / rel).resolve()
     if not path.is_relative_to(vault) or path == vault or not _visible(path.relative_to(vault)):
         raise ValueError("not a vault note")
-    return path
+    return vault_dir() / path.relative_to(vault)  # as _notes() names it, also when the home is reached through a link
 
 
 def _notes() -> list[Path]:
@@ -613,7 +615,7 @@ def save_note(rel: str, content: str, expected_sha256: str | None) -> dict[str, 
     path = note_path(rel)
     if path.suffix.lower() != ".md":
         raise ValueError("only Markdown notes")
-    me = path.relative_to(vault_dir().resolve()).as_posix()
+    me = _rel(path)
     if expected_sha256 is None:
         if path.exists():
             raise ValueError("a note with this name already exists")

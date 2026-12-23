@@ -9,3 +9,9 @@ body { margin: 0; min-height: 100vh; display: grid; place-items: center; color: 
 main { padding: 0 20px 12vh; text-align: center; }
 img { border-radius: var(--at-r-full); box-shadow: 0 0 72px 12px color-mix(in srgb, var(--at-tint-yellow) 45%, transparent); }
 main > .at-display { margin: var(--at-s-6) 0 var(--at-s-2); }
+/* the way in on the web (alice/account/web.py): one button and one choice */
+form { display: grid; justify-items: center; gap: var(--at-s-4); margin-top: var(--at-s-6); }
+form .at-btn, p > .at-btn { min-height: 44px; padding: 0 22px; font-size: var(--at-fs-row); text-decoration: none; }
+form label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
+form label { text-align: left; cursor: pointer; }
+form label input { flex: none; margin: 0; }

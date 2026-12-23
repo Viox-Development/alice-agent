@@ -53,7 +53,7 @@ PASSWORD_STOP = 100  # wrong passwords in a row, from anywhere, before the passw
 STOPPED_TRIES = 3  # tries a day that one network still gets after that, so the stop isn't for ever
 STOPPED_TRIES_ALL = 20  # ... and all networks together
 SIGNINS_KEPT = 90 * 24 * 3600
-STRONG = ("password", "passkey", "email", "google", "sign-up", "recovery")  # counts as having just proven who you are
+STRONG = ("password", "passkey", "email", "google", "sign-up", "recovery", "backup-code")  # counts as having just proven who you are
 NO_PASSWORD = "none"  # accounts.password of an account made with e-mail, Google or a passkey: no password matches it
 IDENTITIES = ("email", "google")
 MAX_IDENTITIES = 8
@@ -300,6 +300,7 @@ class AccountStore:
         self._clock = clock
         self._lock = threading.RLock()  # one connection for every server thread: reads take it too
         self._subject_key = _derive(secret, b"identity-subject")
+        self.derive: Callable[[bytes], bytes] = lambda label: _derive(secret, label)  # 32 bytes for another use (push.py)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not path.exists():
             path.touch(mode=0o600)
@@ -364,12 +365,12 @@ class AccountStore:
         return "acc_" + secrets.token_hex(12)
 
     def create(
-        self, device: crypto.PublicKeys, device_name: str, kind: str, address: str, *, name: str = "",
+        self, device: crypto.PublicKeys | None, device_name: str, kind: str, address: str, *, name: str = "",
         account: str = "", password: Password | None = None, identities: Iterable[Identity] = (),
         passkey: Passkey | None = None, most: int = 0, per_hour: int = 0, per_day: int = 0, invite: bytes = b"",
-    ) -> tuple[str, Tokens]:
-        """Make an account with its first device, which is approved at once, and the way its owner proved who they
-        are: a password with an authenticator, an identity or a passkey. Everything in one transaction. most: the
+    ) -> tuple[str, Tokens | None]:
+        """Make an account with its first device, which is approved at once (None: made in a browser, which is no device;
+        browsers.py signs it in), and the way its owner proved who they are: a password with an authenticator, an identity or a passkey. Everything in one transaction. most: the
         server's limit on accounts; per_hour: on new ones from this address; per_day: on all new ones (0: none). They
         are counted here, so that sign-ins prepared earlier can't all be finished at once. invite: the server owner's
         invitation it is made with, spent here."""
@@ -389,7 +390,8 @@ class AccountStore:
                 raise AccountError("That invitation was already used, or it ran out.")
             if db.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
                 raise NameTaken()
-            known = db.execute("SELECT state FROM devices WHERE id = ?", (device.device_id,)).fetchone()
+            who = device.device_id if device is not None else "web"
+            known = db.execute("SELECT state FROM devices WHERE id = ?", (who,)).fetchone()
             if known is not None:
                 raise AccountError(_KEYS_USED_UP if known[0] == "revoked" else KNOWN_DEVICE)
             totp = crypto.encrypt(self._totp_key, password.totp_secret, "totp", aad=account.encode()) if password else b""
@@ -401,10 +403,12 @@ class AccountStore:
             for identity in identities:
                 self._add_identity(db, account, identity, now)
             if passkey is not None:
-                self._add_passkey(db, account, device.device_id, passkey, now)
-            self._insert_device(db, account, device, device_name, kind, "approved", None, now)
-            tokens = self._issue(db, account, device.device_id, secrets.token_hex(16), now)
-            self._log(db, now, account, device.device_id, "sign-up", True, address)
+                self._add_passkey(db, account, who, passkey, now)
+            tokens = None
+            if device is not None:
+                self._insert_device(db, account, device, device_name, kind, "approved", None, now)
+                tokens = self._issue(db, account, who, secrets.token_hex(16), now)
+            self._log(db, now, account, who, "sign-up", True, address)
         return account, tokens
 
     def create_account(
@@ -465,7 +469,7 @@ class AccountStore:
         """Another way to sign in, for an approved device whose user has just proven who they are."""
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             for identity in identities:
                 if self._add_identity(db, account, identity, now):
                     self._log(db, now, account, device, identity.kind + "-added", True, address)
@@ -478,7 +482,7 @@ class AccountStore:
         has just proven who they are. name: what the account is signed in to with from now on."""
         name, now = check_name(name), self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             other = db.execute("SELECT id FROM accounts WHERE name = ?", (name,)).fetchone()
             if other is not None and other[0] != account:
                 raise NameTaken()
@@ -490,21 +494,19 @@ class AccountStore:
     def remove_passkey(self, account: str, device: str, key: str, address: str) -> None:
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             if not db.execute("DELETE FROM passkeys WHERE account = ? AND id = ?", (account, key)).rowcount:
                 raise AccountError("No such passkey.")
-            if self._count_ways(db, account) < 1:
-                raise AccountError("Add another way to sign in first: this is the only one.")
+            self._keeps_a_way(db, account, device)
             self._log(db, now, account, device, "passkey-remove", True, address)
 
     def remove_password(self, account: str, device: str, address: str) -> None:
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             db.execute("UPDATE accounts SET name = ?, password = ?, totp = x'', totp_last = -1 WHERE id = ?",
                        ("u-" + secrets.token_hex(8), NO_PASSWORD, account))
-            if self._count_ways(db, account) < 1:
-                raise AccountError("Add another way to sign in first: this is the only one.")
+            self._keeps_a_way(db, account, device)
             self._log(db, now, account, device, "password-removed", True, address)
 
     def usage(self, account: str) -> dict[str, int]:
@@ -569,7 +571,7 @@ class AccountStore:
     def remove_identity(self, account: str, device: str, kind: str, subject: bytes, address: str) -> None:
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             if not db.execute("DELETE FROM identities WHERE account = ? AND kind = ? AND subject = ?",
                               (account, kind, subject)).rowcount:
                 raise AccountError("That isn't a way to sign in to this account.")
@@ -577,35 +579,45 @@ class AccountStore:
                                                   (account,)).fetchone():
                 # The account belongs to its address. Without one, the same mailbox could open a second account.
                 raise AccountError("Add another mail address first: the account needs one.")
-            if self._count_ways(db, account) < 1:
-                raise AccountError("Add another way to sign in first: this is the only one.")
+            self._keeps_a_way(db, account, device)
             self._log(db, now, account, device, kind + "-removed", True, address)
 
     def admit(self, account: str, method: str, device: crypto.PublicKeys, device_name: str, kind: str, address: str,
               via: Identity | str | bytes | None = None, new: Iterable[Identity] = (),
-              same_device: bool = False) -> tuple[str, Device, Tokens]:
+              same_device: bool = False, first: bool = False) -> tuple[str, Device, Tokens]:
         """Sign a device in after something else proved who its user is (a mailed code, Google, a passkey on the
         sign-in page). A device the account doesn't know is pending, as after a password. same_device: only a device
         the account already has (proving it once more for something important). via: what the proof was (an identity, a
         passkey's id, what use_step() gave); it must still open this account now, since its owner may have removed it after
-        the proof. new: identities proven together with it, which the account gets."""
+        the proof. new: identities proven together with it, which the account gets. first: the first device of an account
+        that a browser made is approved at once, as the one that makes an account is."""
         now = self._clock()
         try:
             with self._tx() as db:
                 if same_device and self.device(account, device.device_id) is None:
                     raise SignInError("That is another account than the one this device is signed in to.")
-                if not self._opens(db, account, via):
-                    raise SignInError("That way to sign in was removed or changed meanwhile.")
-                for identity in new:
-                    if self._add_identity(db, account, identity, now):
-                        self._log(db, now, account, device.device_id, identity.kind + "-added", True, address)
-                if isinstance(via, Identity):
-                    db.execute("UPDATE identities SET last_used = ? WHERE kind = ? AND subject = ?",
-                               (now, via.kind, via.subject))
-                db.execute("UPDATE accounts SET failures = 0 WHERE id = ?", (account,))
-                return self._admit(db, account, device, device_name, kind, address, now, method)
+                self.accept_proof(db, account, device.device_id, address, via, new)
+                out = self._admit(db, account, device, device_name, kind, address, now, method)
+                if first and not db.execute("SELECT 1 FROM devices WHERE account = ? AND state != 'pending'", (account,)).fetchone():
+                    db.execute("UPDATE devices SET state = 'approved' WHERE id = ?", (device.device_id,))
+                    out = account, self._device(device.device_id), out[2]
+                return out
         except _ForeignDevice:
             raise SignInError(_KEYS_USED_UP) from None
+
+    def accept_proof(self, db, account: str, who: str, address: str, via: Identity | str | bytes | None,
+                     new: Iterable[Identity] = ()) -> None:
+        """Inside the transaction that signs `who` in (a device, or a browser of browsers.py): what was proven still opens
+        this account, and what was proven with it is added."""
+        now = self._clock()
+        if not self._opens(db, account, via):
+            raise SignInError("That way to sign in was removed or changed meanwhile.")
+        for identity in new:
+            if self._add_identity(db, account, identity, now):
+                self._log(db, now, account, who, identity.kind + "-added", True, address)
+        if isinstance(via, Identity):
+            db.execute("UPDATE identities SET last_used = ? WHERE kind = ? AND subject = ?", (now, via.kind, via.subject))
+        db.execute("UPDATE accounts SET failures = 0 WHERE id = ?", (account,))
 
     @staticmethod
     def _opens(db, account: str, via: Identity | str | bytes | None) -> bool:
@@ -676,6 +688,9 @@ class AccountStore:
         row = self._row("SELECT name FROM accounts WHERE id = ?", (account,))
         return row[0] if row else None
 
+    def exists(self, account: str) -> bool:
+        return self._row("SELECT 1 FROM accounts WHERE id = ?", (account,)) is not None
+
     def account_count(self) -> int:
         return int(self._row("SELECT COUNT(*) FROM accounts")[0])
 
@@ -709,12 +724,14 @@ class AccountStore:
 
     def _reset_ends(self, db, account: str, device: str) -> tuple[float, float, float] | None:
         """(when the device may start over, when it asked, when it began to), or None when it didn't ask. The wait counts
-        from the last time any approved device was used: a device in use says its owner has it, so nothing was lost."""
+        from the last time any approved device or browser of the account was used, also one signed out since: one in use says
+        its owner has it, so nothing was lost."""
         row = db.execute("SELECT at, started FROM resets WHERE account = ? AND device = ?", (account, device)).fetchone()
         if row is None:
             return None
-        seen = db.execute("SELECT MAX(last_seen) FROM devices WHERE account = ? AND state = 'approved'",
-                          (account,)).fetchone()[0]
+        seen = db.execute("SELECT MAX(at) FROM (SELECT last_seen AS at FROM devices WHERE account = ? AND state = 'approved'"
+                          " UNION ALL SELECT used FROM browsers WHERE account = ? UNION ALL SELECT used FROM web_access WHERE account = ?)",
+                          (account, account, account)).fetchone()[0]
         return max(row[0], seen or 0.0) + RESET_WAIT, row[0], row[1]
 
     def ask_reset(self, account: str, device: str) -> float:
@@ -777,6 +794,7 @@ class AccountStore:
                 raise AccountError("Another device is starting this account over right now.")
             db.execute("UPDATE resets SET started = ? WHERE account = ? AND device = ?", (now, account, device))
             db.execute("DELETE FROM tokens WHERE account = ? AND device != ?", (account, device))
+            db.execute("DELETE FROM browsers WHERE account = ?", (account,))
 
     def resets_begun(self) -> list[tuple[str, str, float]]:
         """(account, device, when) of every start over between begin_start_over() and start_over()."""
@@ -1162,6 +1180,23 @@ class AccountStore:
     # Vaults (#1054 step 3) --------------------------------------------------------------------------------------
     # The server only stores what devices send: wrapped keys and items it can't open (the devices vault) or opens with
     # its own key (the cloud vault). It checks who may write what and that everything is on the current generation.
+
+    def _may_change_ways(self, db, account: str, who: str) -> None:
+        """An approved device of the account, or one of its browsers (browsers.py) that is signed in; whoever calls has seen
+        that its user has just proven who they are."""
+        if not who.startswith("web:"):
+            self._approved(account, who)
+        elif db.execute("SELECT 1 FROM browsers WHERE id = ? AND account = ?", (who, account)).fetchone() is None:
+            raise AccountError("Sign in again.")
+
+    def _keeps_a_way(self, db, account: str, who: str) -> None:
+        """After one was removed. A browser is let in with a second step (second.py), so it also leaves one of those."""
+        if self._count_ways(db, account) < 1:
+            raise AccountError("Add another way to sign in first: this is the only one.")
+        if who.startswith("web:") and not db.execute(
+                "SELECT (SELECT COUNT(*) FROM passkeys WHERE account = a.id) + (a.password != ?) FROM accounts a WHERE a.id = ?",
+                (NO_PASSWORD, account)).fetchone()[0]:
+            raise AccountError("Add another fingerprint or a password first: without one you can't sign in to a browser.")
 
     def _approved(self, account: str, device: str) -> Device:
         d = self.device(account, device)

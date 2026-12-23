@@ -140,7 +140,7 @@ function drawMoreTop() {
 
   body.appendChild(el("h1", "mx-title", _("More")));
   const who = el("p", "mx-who" + (S.online ? "" : " is-off"));
-  const where = [r.host || _("Computer"), S.online ? (NATIVE && NATIVE.network ? NATIVE.network() : _("connected")) : _("not connected")];
+  const where = [ALICE_WEB ? webWho() || "ALICE" : r.host || _("Computer"), S.online ? (NATIVE && NATIVE.network ? NATIVE.network() : _("connected")) : _("not connected")];
   if (S.online && rtt != null) where.push(rtt + " ms");
   who.textContent = where.join(" · ");
   body.appendChild(who);
@@ -154,13 +154,14 @@ function drawMoreTop() {
     toast(on ? _("Notifications muted") : _("Do not disturb off"));
     refreshPc();
   });
-  const voiceOn = !!(S.sys && S.sys.voice && S.sys.voice.enabled);
-  mxToggle(now, "“Hey Alice”", _("The computer listens for its name."), voiceOn, async (on) => {
+  const voiceOn = !ALICE_WEB && !!(S.sys && S.sys.voice && S.sys.voice.enabled);
+  const hey = mxToggle(now, "“Hey Alice”", _("The computer listens for its name."), voiceOn, async (on) => {
     const res = await api("/api/system/action", { action: "voice", on });
     if (!res || res.ok === false) { toast((res && res.error) || _("failed")); return false; }
     toast(on ? _("Voice assistant starting") : _("Voice assistant off"));
     if (S.sys && S.sys.voice) S.sys.voice.enabled = on;
-  }, !S.sys);
+  }, !S.sys || ALICE_WEB);
+  if (ALICE_WEB) hey.querySelector(".mx-line-w").appendChild(needsPc("hey"));
 
   const alice = mxSec(body, "ALICE");
   const au = S.auto || {};
@@ -181,6 +182,7 @@ function drawMoreTop() {
   mxGo(phone, _("Model"), shortModel(S.status.model), modelSheet);
   mxGo(phone, _("Appearance"), { system: _("System"), light: _("Light"), dark: _("Dark") }[theme()] || _("System"), themeSheet);
   if (dmNativeHas("account")) mxGo(phone, _("Account and cloud"), AliceBackend.kind === "cloud" ? _("Cloud") : "", () => NATIVE.account());
+  else if (ALICE_WEB) mxGo(phone, _("Account and cloud"), webWho(), openWebAccount);
   mxGo(phone, _("Connection"), AliceBackend.host(), () => (NATIVE && NATIVE.reconfigure ? NATIVE.reconfigure() : toast(_("Address: {host}", { host: AliceBackend.host() }))));
   appRow(phone);
 
@@ -189,7 +191,6 @@ function drawMoreTop() {
 /* The phone app and its update (#1214). The app updates itself from GitHub Releases (the latest published release,
    never a draft), with the PC off too: it looks on start and once a day, and a tap here shows what it found. The screens
    are inside the app, so updating the app updates them; ALICE on the computer updates on its own. */
-const APP_DOWNLOAD = "https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE.apk";
 function appUpdate() {
   try { return NATIVE && NATIVE.updateState ? JSON.parse(NATIVE.updateState()) : null; } catch (e) { return null; }
 }
@@ -206,6 +207,12 @@ function appRow(parent) {
     mxGo(parent, _("App"), waiting && u.latest ? `v${u.current} → v${u.latest}` : "v" + u.current, appUpdateSheet,
       { warn: waiting || u.state === "failed",
         help: u.state === "failed" ? _("The last update failed. Tap to see why.") : waiting ? _("An update is ready. Tap to install it.") : _("Tap to check for updates.") });
+  } else if (ALICE_WEB) {
+    // the app's own row, off: what it would do, and the way to it
+    const r = el("div", "mx-line"), w = el("div", "mx-line-w");
+    w.append(el("div", "mx-line-t", _("App")), needsApp("update"), el("p", "needs-pc", NEEDS_APP.ring));
+    r.appendChild(w);
+    parent.appendChild(r);
   } else if (/Android/i.test(navigator.userAgent)) {
     mxGo(parent, _("Install the Android app"), "GitHub", () => {
       location.href = APP_DOWNLOAD;
@@ -333,7 +340,7 @@ function openAutomations() {
       body.replaceChildren();
       body.appendChild(el("p", "mx-lead", _("Tell ALICE what to watch for, or what to do at a time. It works out which one you mean.")));
       if (!d.core_running) {
-        const go = btn("mx-btn", _("Start the core"), async () => { await api("/api/system/action", { action: "start" }); toast(_("Starting")); setTimeout(draw, 3000); });
+        const go = ALICE_WEB ? null : btn("mx-btn", _("Start the core"), async () => { await api("/api/system/action", { action: "start" }); toast(_("Starting")); setTimeout(draw, 3000); });
         mxNote(body, _("The core isn't running. Rules and tasks run while the core runs."), go);
       }
       const inp = mxEntry(body, _("What should I tell you about? Or: every morning at 9…"), async (text) => {

@@ -51,6 +51,9 @@ limiti aşmak için hesap değiştirmez, OpenAI'ın kuralları buna izin vermiyo
 Sağlayıcının yanındaki **Anahtar al** düğmesine bas, sayfasından anahtarı kopyala, **Ekle** ile yapıştır. ALICE
 kaydetmeden önce dener, bunun ücreti yok. Yeniden başlatmadan hemen çalışır, bir daha yalnız son dört karakteri görünür.
 
+OpenRouter'da kopyalamaya gerek yok: **OpenRouter ile giriş yap** düğmesine bas, sayfalarında izin ver, ALICE'in senin
+adına bir anahtarı olur. Onu [anahtar sayfalarında](https://openrouter.ai/keys) görür, sınırlar ya da silersin.
+
 Gemini ile başla, bir iki tane daha ekle ki o bitince gidecek yeri olsun.
 
 | Sağlayıcı | Değişken | Neye iyi |

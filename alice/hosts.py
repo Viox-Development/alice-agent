@@ -28,6 +28,7 @@ from typing import Any
 from alice.config import alice_home
 
 CLOUD = "cloud"
+WEB = "web"
 LOCAL_ACCOUNT = "local"
 
 _PC = re.compile(r"pc:[0-9a-f]{12}")
@@ -78,6 +79,13 @@ def this_host() -> str:
         host = _read(path) or _create(path)
         _cache[key] = host
         return host
+
+
+def place() -> str:
+    """Where the person sits: "web" when they use this ALICE in a browser, through the account server
+    (alice/account/web.py says so with ALICE_PLACE), "pc" when they have her on their own computer. The pages show what
+    needs a computer of theirs by it; it grants nothing."""
+    return WEB if os.environ.get("ALICE_PLACE", "").strip() == WEB else "pc"
 
 
 def account_id() -> str:

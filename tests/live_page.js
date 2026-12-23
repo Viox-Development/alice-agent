@@ -67,7 +67,7 @@ const ctx = {
   requestAnimationFrame: (f) => later(f, 5), cancelAnimationFrame: (id) => { timers = timers.filter((x) => x.id !== id); },
   EventSource: class { constructor() { ctx.events = this; } close() {} },
   _: (s, a) => s.replace(/\{(\w+)\}/g, (m, k) => (a && k in a ? a[k] : m)), i18nApply() {},
-  marked: { parse: (t) => t }, DOMPurify: { sanitize: (t) => t }, getComputedStyle: () => ({ borderTopLeftRadius: "0" }),
+  mdHtml: (t) => t, getComputedStyle: () => ({ borderTopLeftRadius: "0" }),
   navigator: { mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); } } },
   fetch: async (p, o) => {
     if (down) throw new TypeError("Failed to fetch");

@@ -90,7 +90,7 @@ def test_eval_open_creates_the_file_then_opens_it(monkeypatch):
     monkeypatch.setattr(automations, "open_file", opened.append)
     path = evals.evals_path()
     assert not path.exists()
-    assert j().logs_action("eval_open", {}) == {"ok": True}
+    assert j().logs_action("eval_open", {}) == {"ok": True, "path": str(path)}
     assert path.read_text(encoding="utf-8").startswith("# ALICE") and opened == [path]
     path.write_text("[[case]]\nsay = \"saat kaç\"\n", encoding="utf-8")
     assert j().logs_action("eval_open", {})["ok"] and "saat kaç" in path.read_text(encoding="utf-8")

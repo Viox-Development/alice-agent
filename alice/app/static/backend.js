@@ -11,6 +11,9 @@
      works with every PC off. The page asks its own origin (base = <app origin>/cloud) and the app sends each request on
      to <server>/v1/app/api/v1/<op>, signed with this phone's device keys (CloudWeb.java); the keys never reach the page.
      Chats only for now: hello, sessions, state, history, events, new, resume, send, stop, upload.
+   - "web": the page came from the account server (place "web", mode.js). Same origin; a cookie says who asks. Nothing that
+     was read is written into the browser. A message that couldn't go out waits in the outbox: in IndexedDB when the person
+     said that the browser is their own, otherwise only while the page is open (mode.js aliceForget ends both).
 
    In the app the chat list, the open chat's messages and the last state are also kept on the phone (IndexedDB), so they
    stay readable while the PC (or the cloud) can't be reached. A message sent then waits in the phone's outbox (below)
@@ -237,7 +240,10 @@
       r.onupgradeneeded = () => {
         for (const name of [CACHE_STORE, OUTBOX_STORE]) if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name);
       };
-      r.onsuccess = () => ok(r.result);
+      r.onsuccess = () => {
+        r.result.onversionchange = () => { r.result.close(); dbp = null; };  // it is being deleted (mode.js aliceForget)
+        ok(r.result);
+      };
       r.onerror = () => no(r.error);
     });
     dbp.catch(() => { dbp = null; });
@@ -301,13 +307,44 @@
         const h = new Headers(o.headers || {});
         if (!h.has("X-Alice-Token")) h.set("X-Alice-Token", token);
         o.headers = h;
-        return fetch(path, o);
+        const answer = fetch(path, o);
+        if (typeof aliceSignedOut === "function") answer.then((r) => aliceSignedOut(r.status, r), () => { /* the caller's */ });
+        return answer;
       },
-      // the HttpOnly cookie set when the page opened carries the key (alice/app/phone.py)
+      // the HttpOnly cookie set when the page opened carries the key (alice/app/phone.py), or says who asks (alice/account/web.py)
       events: () => new EventSource("/api/events"),
       hello: async () => null,
       onChange() { /* one address */ },
     };
+  }
+
+  /* ----------------------------------------------------------- a browser, through the account server */
+  function web() {
+    const be = served(), ask = be.fetch, kept = new Map();
+    return Object.assign(be, {
+      kind: "web", account: ALICE_WHO.account,
+      trouble: "",  // the server's own words on why ALICE doesn't answer
+      // The chats that were read stay readable while the page is open, also when ALICE or the way to her is gone.
+      async fetch(path, init) {
+        const keep = String((init && init.method) || "GET").toUpperCase() === "GET" && CACHED.test(path);
+        let r = null, err = null;
+        try { r = await ask(path, init); } catch (e) { err = e; }
+        const down = !r || DOWN(r.status);
+        be.trouble = !down || !r ? "" : String((await r.clone().json().catch(() => null) || {}).error || "");
+        if (down && keep && kept.has(path)) {
+          return new Response(kept.get(path), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": "1" } });
+        }
+        if (!r) throw err;
+        if (keep && r.ok) {
+          r.clone().text().then((t) => {
+            kept.delete(path);
+            kept.set(path, t);
+            if (kept.size > 12) kept.delete(kept.keys().next().value);
+          }).catch(() => {});
+        }
+        return r;
+      },
+    });
   }
 
   /* ----------------------------------------------------------- the PC's core, from the app */
@@ -458,21 +495,23 @@
   }
 
   const cfg = window.ALICE_BACKEND;
-  const B = cfg && cfg.kind === "pc" ? pc(cfg) : cfg && cfg.kind === "cloud" ? cloud(cfg) : served();
+  const B = cfg && cfg.kind === "pc" ? pc(cfg) : cfg && cfg.kind === "cloud" ? cloud(cfg)
+    : typeof ALICE_WEB !== "undefined" && ALICE_WEB ? web() : served();
   B.compat = compat;
   B.cmpVersion = cmpVersion;
   B.API = APP_API;
   B.newId = () => uuid4();
-  // The phone's open chat is kept per backend: a PC's chat id means nothing to the cloud.
-  B.sidKey = B.kind === "cloud" ? "alice.sid.cloud-" + B.account : "alice.sid";
+  // The phone's open chat is kept per backend: a PC's chat id means nothing to the cloud, nor one account's to another.
+  B.sidKey = B.kind === "cloud" || B.kind === "web" ? `alice.sid.${B.kind}-${B.account}` : "alice.sid";
   B.outbox = null;
   window.AliceBackend = B;
 
-  if (!B.bundled) return;
-  const app = String(cfg.app_version || "");
+  const onWeb = B.kind === "web";
+  if (!B.bundled && !onWeb) return;
+  const app = String((cfg && cfg.app_version) || "");
 
   /* The outbox (makeOutbox), kept in IndexedDB per backend, so a PC's queued message never goes to the cloud. */
-  const boxKey = B.kind === "cloud" ? "cloud-" + B.account : owner(B.token);
+  const boxKey = B.kind === "pc" ? owner(B.token) : B.kind + "-" + B.account;
   async function deliver(it) {
     const post = (path, body) => B.fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Alice-Client": "phone" },
       body: JSON.stringify(body) });
@@ -493,7 +532,7 @@
      (#1293). An app the hello tells to update keeps its queue on the phone; every way a delivery starts (the hello,
      online, the page in front, the event stream, the retry timer, a new send) passes here. fit: null until a hello
      answered, then whether it fits. */
-  let fit = null;
+  let fit = onWeb ? true : null;  // on the web the server sends the page and the core together
   async function compatible() {
     if (fit === null) {
       const h = await B.hello();
@@ -502,7 +541,7 @@
     return fit === true;
   }
   B.outbox = makeOutbox({
-    store: {
+    store: onWeb && !ALICE_WHO.own ? { load: () => [], save: () => {} } : {
       load: () => store("readonly", (s) => s.get(boxKey), OUTBOX_STORE),
       save: (items) => store("readwrite", (s) => (items.length ? s.put(items, boxKey) : s.delete(boxKey)), OUTBOX_STORE),
     },
@@ -512,6 +551,12 @@
   window.addEventListener("online", kick);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
   B.outbox.list().then((l) => { if (l.length) log("outbox:", l.length, "waiting"); });
+
+  if (onWeb) {
+    // On someone else's computer a waiting message is only on this page: closing it asks first.
+    if (!ALICE_WHO.own) window.addEventListener("beforeunload", (e) => { if (B.outbox.pending && !aliceLeaving) e.preventDefault(); });
+    return;
+  }
 
   /* The language and the update check come from the hello. The language is remembered for the next start (the bundle's
      boot script picks the catalog before the page's scripts run) and a change reloads the page once. */

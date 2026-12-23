@@ -17,6 +17,7 @@ AUTO = (STATIC / "settings-auto.js").read_text(encoding="utf-8")
 SYSTEM = (STATIC / "settings-system.js").read_text(encoding="utf-8")
 CONNECT = (STATIC / "settings-connect.js").read_text(encoding="utf-8")
 NODE = shutil.which("node")
+ON_PC = "const ALICE_WEB = false;"  # apart from STUBS: test_web_reach.py takes those for a page in a browser
 pytestmark = pytest.mark.skipif(NODE is None, reason="needs node")
 
 STUBS = r"""
@@ -77,7 +78,8 @@ const call = async (action, body) => { calls.push([action, body]); return REPLIE
 """
     body = ("(async () => { const box = sxUnderstood(call); const [editing, entry, hint, out] = box.children;"
             " const [field, go] = entry.children;" + script + "})();")
-    return node(STUBS + replies + fn(AUTO, "function sxUnderstood(call) {") + body)
+    needs = AUTO[AUTO.index("const sxRuleNeeds") :].splitlines()[0]
+    return node(ON_PC + STUBS + replies + needs + fn(AUTO, "function sxUnderstood(call) {") + body)
 
 
 def test_the_one_box_shows_what_it_understood_and_saves_it():
@@ -148,7 +150,7 @@ def usage(script: str) -> dict:
     start = SYSTEM.index('let SX_USAGE_SPAN = "today";')
     end = SYSTEM.index("/* ================================================================== Activity")
     body = "(async () => {" + script + "})();"
-    return node(STUBS + USAGE + fn(CONNECT, "async function sxQuotas(page) {") + SYSTEM[start:end] + body)
+    return node(ON_PC + STUBS + USAGE + fn(CONNECT, "async function sxQuotas(page) {") + SYSTEM[start:end] + body)
 
 
 def test_usage_shows_today_and_the_quotas_with_a_way_to_the_accounts():

@@ -2,6 +2,8 @@
    Memory page (kasa.js) and the logs on System > Activity since #1154. */
 
 /* ================================================================== Rules and tasks */
+// What of the person's a rule reads that isn't there on the web (place.js' reason), or "".
+const sxRuleNeeds = (condition) => (!ALICE_WEB ? "" : /^\s*pc\./.test(condition) ? "metrics" : /^\s*watch\./.test(condition) ? "watch" : "");
 /* A rule ("tell me if the GPU goes over 85") or a scheduled task ("every morning at 9 ...") is written as a plain sentence
    in one box, as on the phone: ALICE works out which kind it is, shows what it understood and saves it once you
    approve (#1158). A row's Edit puts its sentence back in the box; saving then replaces that row, in its place. */
@@ -32,8 +34,10 @@ function sxUnderstood(call) {
     if (target && target.kind !== r.kind) card.appendChild(sxNote(isTask ? _("This now reads as a task, so it moves from the rules to the tasks.") : _("This now reads as a rule, so it moves from the tasks to the rules.")));
     const dl = el("dl", "sx-dl");
     for (const [k, val] of lines) if (val) dl.append(sxText("dt", "", k), sxText("dd", "", val));
+    const needs = isTask ? "" : sxRuleNeeds(v.condition);  // understood, but nothing here could ever tell it
+    if (needs) card.appendChild(needsPc(needs));
     card.append(dl, sxActions(
-      sxBtn(_("Save"), async () => {
+      !needs && sxBtn(_("Save"), async () => {
         const body = isTask ? { task: r.task } : { rule: r.rule };
         if (target) body.replace = target;
         const x = await call(isTask ? "task_add" : "rule_add", body);
@@ -43,7 +47,8 @@ function sxUnderstood(call) {
       sxBtn(_("Cancel"), () => out.replaceChildren(), "q")));
     out.appendChild(card);
   }, "p");
-  box.append(editing, sxEntry(field, go), sxText("p", "sx-hint", _("Example: ") + _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"summarize the Discord messages every morning at 9\"")), out);
+  box.append(editing, sxEntry(field, go), sxText("p", "sx-hint", _("Example: ") + (ALICE_WEB ? _("\"summarize the Discord messages every morning at 9\"")
+    : _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"summarize the Discord messages every morning at 9\""))), out);
   // Edit on a row: its sentence goes back in the box, and Save replaces it
   box.edit = (kind, item) => {
     target = { kind, id: item.id };
@@ -75,20 +80,25 @@ SX_DRAW.auto = async () => {
     return true;
   };
   if (!d.core_running) {
-    page.appendChild(sxLine(_("The core isn't running"), _("Rules, tasks and feeds run while the core is running."),
-      sxBtn(_("Go to the core"), () => showSettings("system")), { state: "warn" }));
+    page.appendChild(sxLine(_("The core isn't running"), ALICE_WEB ? _("Notifications and scheduled tasks aren't running right now. It starts by itself.") : _("Rules, tasks and feeds run while the core is running."),
+      ALICE_WEB ? null : sxBtn(_("Go to the core"), () => showSettings("system")), { state: "warn" }));
   }
 
   const one = sxUnderstood(call);
   sxSection(page, _("Add")).appendChild(one);
   const rules = sxSection(page, _("Rules ({n})", { n: d.rules.length }));
+  // on the web the rules about the computer's own figures, or the watch's, stay in the list, off
+  const pcRules = {};
   for (const r of d.rules) {
-    rules.appendChild(sxItem(r.text, r.condition + " · " + r.message + (r.agent ? _(" · ALICE looks into it") : "") + (r.enabled ? "" : _(" · off")), [
+    const why = sxRuleNeeds(r.condition);
+    if (why && !pcRules[why]) pcRules[why] = el("div");
+    (why ? pcRules[why] : rules).appendChild(sxItem(r.text, r.condition + " · " + r.message + (r.agent ? _(" · ALICE looks into it") : "") + (r.enabled ? "" : _(" · off")), [
       sxBtn(_("Edit"), () => one.edit("rule", r), "q"),
       sxSwitch(r.enabled, (on) => call("rule_enable", { id: r.id, on }).then(after()), r.enabled ? _("Turn the rule off") : _("Turn the rule on")),
       sxBtn(_("Delete"), () => call("rule_rm", { id: r.id }).then((x) => { if (after()(x)) sxGone(_("rule deleted"), "/api/automations/action", x.undo); }), "d"),
     ], { off: !r.enabled }));
   }
+  for (const [why, box] of Object.entries(pcRules)) rules.appendChild(pcOnly(box, why));
 
   const tasks = sxSection(page, _("Scheduled tasks ({n})", { n: d.tasks.length }));
   const out = el("div", "sx-report");
@@ -99,14 +109,17 @@ SX_DRAW.auto = async () => {
       b.textContent = label;
       if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
       out.replaceChildren(sxCode(r.text));
-      if (r.path) out.appendChild(sxActions(sxBtn(_("Open the page"), () => api("/api/notes/action", { action: "report_show", open: true }))));
+      if (r.path) out.appendChild(sxActions(sxBtn(_("Open the page"), () => {
+        const ask = () => api("/api/notes/action", { action: "report_show", open: true });
+        return ALICE_WEB ? ownPage(ask) : ask();
+      })));
     }, "q");
     return b;
   };
   tasks.append(
     sxSchedule(_("Morning summary"), _("Every morning: the weather, your schedule and Google Calendar (when connected), what happened overnight and notes left from yesterday."), reportInfo.brief, "08:00", true, "brief", show(_("Show now"), "brief_show")),
     sxLine(_("Weather for"), _("The city for the weather; empty: the morning summary leaves the weather out"), sxWords(v, "brief", "city", _("Weather for"), _("City"))),
-    sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), reportInfo.report, "20:00", false, "report", show(_("Show now"), "report_show")),
+    pcLine(sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), reportInfo.report, "20:00", false, "report", show(_("Show now"), "report_show")), "metrics"),
     out);
   for (const t of d.tasks.filter((x) => !SX_REPORT_IDS.has(x.id))) {
     const meta = el("div", "sx-item-m");
@@ -132,6 +145,7 @@ SX_DRAW.auto = async () => {
     + _("The definitions are in {path}.", { path: d.feeds_path }),
     sxBtn(d.feeds_file ? _("Open the file") : _("Create a sample file"), () => call("feed_open").then((r) => {
       if (!r || !r.ok) { toast((r && r.error) || _("could not open")); return; }
+      if (ownOpened(r)) return sxRedraw();
       toast(r.created ? _("sample file created and opened; the core reads it when you save") : _("file opened"));
       sxRedraw();
     }))));
@@ -204,6 +218,8 @@ SX_DRAW.notify = async () => {
   const page = sxPage(_("Notifications"), _("What ALICE tells you about on its own. Rules and KAIROS decide what is worth telling; this is where it reaches you."));
   const mail = sxSection(page, _("Email"));
   mail.appendChild(sxLine(_("Email notifications"), _("Tell me when an important new email arrives"), sxOnOff(v, "gmail", "notify", _("Email notifications"))));
+  // On the web these two stay where they are, off, with the reason (place.js).
+  const onPc = (reason, line) => { if (!ALICE_WEB) return line; const box = el("div"); box.appendChild(line); return pcOnly(box, reason); };
   // config.toml [notify] and [core] (#1158)
   const work = sxSection(page, _("Replies and tasks"), _("When ALICE finishes something while you are not looking."));
   work.append(
@@ -211,11 +227,12 @@ SX_DRAW.notify = async () => {
     sxLine(_("A task is done"), _("A background task finished or needs you"), sxOnOff(v, "notify", "tasks", _("A task is done"))),
     sxLine(_("Only after"), _("Seconds; a quicker reply notifies nothing, you were most likely still there"),
       sxOwn(v, "notify", "reply_min_seconds", _("Only after"), [["0", _("Always")], ["10", "10"], ["30", "30"], ["60", "60"]], 10, 1, 600), { stack: true }),
-    sxLine(_("To the phone"), _("Minutes without keyboard or mouse on the computer before it goes to the phone instead; it also goes there when you last used ALICE on the phone"),
-      sxOwn(v, "notify", "phone_away_minutes", _("To the phone"), [["0", _("Never")], ["5", "5"], ["15", "15"], ["30", "30"]], 5, 1, 240), { stack: true }));
+    onPc("setting", sxLine(_("To the phone"), _("Minutes without keyboard or mouse on the computer before it goes to the phone instead; it also goes there when you last used ALICE on the phone"),
+      sxOwn(v, "notify", "phone_away_minutes", _("To the phone"), [["0", _("Never")], ["5", "5"], ["15", "15"], ["30", "30"]], 5, 1, 240), { stack: true })));
+  if (ALICE_WEB) await webPushSection(page);
   const pc = sxSection(page, _("On this computer"));
-  pc.append(
-    sxLine(_("Desktop notifications"), _("The system's own notification; a game or a flight mutes it"), sxOnOff(v, "core", "desktop_notifications", _("Desktop notifications"))),
+  pc.append(onPc("desktop", sxLine(_("Desktop notifications"), _("The system's own notification; a game or a flight mutes it"), sxOnOff(v, "core", "desktop_notifications", _("Desktop notifications")))));
+  (ALICE_WEB ? work : pc).append(
     sxLine(_("Quiet hours"), _("Only warnings and above, and nothing spoken, like 00:30-08:00; empty for none"), sxHours(v, "core", "quiet_hours", _("Quiet hours"))));
   return page;
 };

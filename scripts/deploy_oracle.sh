@@ -6,7 +6,7 @@
 # with a log.
 #
 #   sudo bash deploy_oracle.sh [--ref main] [--host alice.example.com] [--email you@example.com]
-#                              [--max-accounts 50]
+#                              [--max-accounts 50] [--web-host app.example.com]
 #
 # How an update goes, so that a failure never takes the running server with it:
 #   1. a backup that opens, before anything on the machine changes
@@ -41,6 +41,9 @@
 # The public host name is a setting ([server] public_host in /var/lib/alice/config.toml); give --host once and it is
 # kept. Change it (a real domain later) by running this again with the new --host. --max-accounts writes [server]
 # max_accounts, how many accounts the server takes; without it the setting stays as it is.
+#
+# --web-host turns ALICE in the browser on, at a name of its own ([server.web] host, kept like the other; docs/SERVER.md).
+# Without it, and without that setting, nothing of it is set up: no app image, no alice-app.socket, no second site.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -49,6 +52,7 @@ REF="main"
 HOST=""
 EMAIL=""
 MAX_ACCOUNTS=""
+WEB=""
 CODE=/opt/alice
 RELEASES=/opt/alice-releases
 SWITCH=$RELEASES/.switch  # there while a switch is under way: what is needed to go back
@@ -67,6 +71,7 @@ while [ $# -gt 0 ]; do
     --host) HOST="${2:-}" ;;
     --email) EMAIL="${2:-}" ;;
     --max-accounts) MAX_ACCOUNTS="${2:-}" ;;
+    --web-host) WEB="${2:-}" ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
@@ -74,6 +79,8 @@ while [ $# -gt 0 ]; do
 done
 [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || { echo "bad --ref" >&2; exit 2; }
 [[ "$HOST" =~ ^([A-Za-z0-9][A-Za-z0-9.-]{0,252})?$ ]] || { echo "bad --host" >&2; exit 2; }
+[[ "$WEB" =~ ^([a-z0-9][a-z0-9.-]{0,252})?$ ]] || { echo "bad --web-host" >&2; exit 2; }
+[ -z "$WEB" ] || [ "$WEB" != "$HOST" ] || { echo "--web-host needs a name of its own" >&2; exit 2; }
 [[ "$MAX_ACCOUNTS" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "bad --max-accounts" >&2; exit 2; }
 [[ "$EMAIL" =~ ^([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)?$ ]] || { echo "bad --email" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 2; }
@@ -84,17 +91,17 @@ fi
 # A new name has to lead here before anything changes: without that there is no certificate, and Let's Encrypt stops
 # answering after a few failed tries. A machine behind another address (NAT) can't tell, so only a name that leads to
 # another place than the present one is refused.
-if [ -n "$HOST" ]; then
+for name in $HOST ${WEB:-}; do
   now=$(sed -n 's/^[[:space:]]*public_host[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$CFG" 2>/dev/null | head -n 1) || true
-  to=$(getent ahostsv4 "$HOST" | awk 'NR == 1 {print $1}') || true
+  to=$(getent ahostsv4 "$name" | awk 'NR == 1 {print $1}') || true
   if [ -z "$to" ]; then
-    echo "$HOST leads nowhere yet: add its A record, wait a few minutes and run this again. Nothing was changed." >&2; exit 1
+    echo "$name leads nowhere yet: add its A record, wait a few minutes and run this again. Nothing was changed." >&2; exit 1
   fi
   from=$(if [ -n "$now" ]; then getent ahostsv4 "$now" | awk 'NR == 1 {print $1}'; fi) || true
   if [ -n "$from" ] && [ "$from" != "$to" ]; then
-    echo "$HOST leads to $to, but this server is $from: correct its A record and run this again. Nothing was changed." >&2; exit 1
+    echo "$name leads to $to, but this server is $from: correct its A record and run this again. Nothing was changed." >&2; exit 1
   fi
-fi
+done
 
 step() { echo "== $(date '+%F %T') $*"; }
 apt_install() { apt-get install -y -qq -o=Dpkg::Use-Pty=0 "$@"; }
@@ -302,7 +309,7 @@ READY=$RELEASES/.ready
 rm -rf -- "${READY:?}"
 install -d -m 0700 "$READY" "$READY/alice.slice.d" "$READY/alice-api.service.d" "$READY/alice-server.service.d"
 # [server] public_host: kept from the last run unless --host is given.
-HOST="$(NOW="$CFG" OUT="$READY/config.toml" WANT="$HOST" MOST="$MAX_ACCOUNTS" "$NEW/venv/bin/python" - <<'PY'
+HOST="$(NOW="$CFG" OUT="$READY/config.toml" WANT="$HOST" MOST="$MAX_ACCOUNTS" WEB="$WEB" "$NEW/venv/bin/python" - <<'PY'
 import json, os, re, tomllib
 from pathlib import Path
 p, new = Path(os.environ["NOW"]), os.environ["WANT"]
@@ -316,11 +323,11 @@ if not host:
     raise SystemExit("no public host yet: run with --host <name>")
 
 
-def put(text, key, line):
-    """key = ... in the [server] table, and only there: another table may have a key of the same name."""
-    found = re.search(r"(?m)^\[server\][ \t]*(?:#.*)?$", text)
+def put(text, key, line, name="server"):
+    """key = ... in one table, and only there: another table may have a key of the same name."""
+    found = re.search(rf"(?m)^\[{re.escape(name)}\][ \t]*(?:#.*)?$", text)
     if not found:
-        return text.rstrip() + ("\n\n" if text.strip() else "") + "[server]\n" + line + "\n"
+        return text.rstrip() + ("\n\n" if text.strip() else "") + f"[{name}]\n" + line + "\n"
     head, rest = text[:found.end()], text[found.end():]
     end = re.search(r"(?m)^[ \t]*\[", rest)
     table, tail = (rest[:end.start()], rest[end.start():]) if end else (rest, "")
@@ -336,7 +343,11 @@ if new and new != old:
         changed = put(changed, "former_hosts", f"former_hosts = {json.dumps(former)}")
 if os.environ["MOST"]:
     changed = put(changed, "max_accounts", f"max_accounts = {int(os.environ['MOST'])}")
-tomllib.loads(changed)  # never leave a file that doesn't read
+if web := os.environ.get("WEB"):
+    changed = put(changed, "host", f'host = "{web}"', "server.web")
+    if not tomllib.loads(changed)["server"].get("workspace_app_slots"):  # settable once: each account has ids of its own
+        changed = put(changed, "workspace_app_slots", "workspace_app_slots = 1000")
+tomllib.loads(changed)  # never leave a broken file
 Path(os.environ["OUT"]).write_text(changed, encoding="utf-8")
 print(host)
 PY
@@ -347,7 +358,12 @@ chown root:alice "$READY/config.toml"; chmod 0640 "$READY/config.toml"
 FORMER=$("$NEW/venv/bin/python" -I -c 'import sys, tomllib
 print(*tomllib.load(open(sys.argv[1], "rb"))["server"].get("former_hosts", []))' "$READY/config.toml")
 [[ "$FORMER" =~ ^[A-Za-z0-9.\ -]*$ ]] || { echo "[server] former_hosts: host names only" >&2; exit 1; }
-echo "public host: $HOST${FORMER:+ (also answers at: $FORMER)}"
+WEB=$("$NEW/venv/bin/python" -I -c 'import sys, tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["server"].get("web", {}).get("host", ""))' "$READY/config.toml")
+[[ "$WEB" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || { echo "[server.web] host: a host name only" >&2; exit 1; }
+SLOTS=$("$NEW/venv/bin/python" -I -c 'import sys, tomllib
+print(int(tomllib.load(open(sys.argv[1], "rb"))["server"].get("workspace_app_slots", 0)))' "$READY/config.toml")
+echo "public host: $HOST${WEB:+, ALICE in the browser: $WEB}${FORMER:+ (also answers at: $FORMER)}"
 
 cat > "$READY/alice.env" <<EOF
 ALICE_HOME=$HOME_DIR
@@ -361,6 +377,9 @@ chmod 0640 "$READY/alice.env"; chown root:alice "$READY/alice.env"
 
 install -m 0644 "$NEW/scripts/server/alice.slice" "$READY/alice.slice"
 
+# ALICE in the browser: the server asks for people's containers at /run/alice-ws/control.sock (alice-app.socket), so nothing
+# below is loosened for it. Each request of a page takes two sockets, its own and the one to the person's ALICE.
+WEB_LIMIT=${WEB:+LimitNOFILE=8192}
 cat > "$READY"/alice-api.service <<EOF
 [Unit]
 Description=ALICE account server (sign-in, devices, vaults, gateway, cloud chats)
@@ -409,6 +428,7 @@ LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
+$WEB_LIMIT
 
 [Install]
 WantedBy=multi-user.target
@@ -452,6 +472,7 @@ EOF
 # setting (a provider address, a connection URL) can make the server reach them, whatever a name resolves to later.
 # Loopback stays open: each account's own CLIProxyAPI and the account API listen there. Port 25 is closed for every
 # user but root, the workspaces' containers included: nothing here is a mail server (codes go out over 465 or 587).
+# ct state: what is left to send after a program closed its socket has no owner; its connection was let through before.
 apt_install nftables >/dev/null
 ALICE_UID=$(id -u alice)
 cat > "$READY"/alice-egress <<EOF
@@ -461,14 +482,19 @@ nft -f - <<'NFT'
 table inet alice_srv
 delete table inet alice_srv
 table inet alice_srv {
-  chain output {
-    type filter hook output priority filter; policy accept;
-    meta skuid != 0 meta oifname != "lo" tcp dport 25 counter reject with tcp reset
-    meta skuid != $ALICE_UID accept
+  chain limits {
     ip daddr 127.0.0.0/8 accept
     ip6 daddr ::1 accept
     ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15 } counter reject with icmpx type admin-prohibited
     ip6 daddr { fc00::/7, fe80::/10 } counter reject with icmpx type admin-prohibited
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid != 0 meta oifname != "lo" tcp dport 25 counter reject with tcp reset
+    meta skuid != $ALICE_UID accept
+    meta skuid $ALICE_UID goto limits
+    ct state established,related accept
+    goto limits
   }
 }
 NFT
@@ -490,7 +516,10 @@ ExecStart=/usr/local/sbin/alice-egress
 WantedBy=multi-user.target
 EOF
 step "cloud workspaces"
+# It reads the settings in use, which change only at the switch: what is new for it goes along.
+if [ -n "$WEB" ]; then export ALICE_WS_APP_SLOTS=$SLOTS; fi
 bash "$NEW/scripts/server/workspace-setup.sh"
+unset ALICE_WS_APP_SLOTS
 
 # Memory. What the workspaces may take (user-<uid>.slice, set by workspace-setup.sh) and 1 GB for the system stay free of
 # the server's own services. Inside them the account cores leave 1 GB to the account API, so a crowd of cores can't push it
@@ -596,6 +625,9 @@ if [ ! -e "$ETC/backup.conf" ]; then
 # rclone_remote=NAME:PATH          an rclone remote, e.g. OCI Object Storage, S3 or SFTP on another machine
 # rclone_config=/etc/alice/rclone.conf
 # keep_days=14
+# What people keep in ALICE in the browser: the most of one account, and of all their backups here, in MB.
+# web_account_mb=2048
+# web_total_mb=20480
 rclone_remote=
 EOF
 fi
@@ -608,7 +640,7 @@ Description=ALICE server data backup (encrypted)
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
-ExecStart=/usr/local/sbin/alice-backup
+ExecStart=/usr/local/sbin/alice-backup nightly
 EOF
 cat > "$UNITS"/alice-backup.timer <<'EOF'
 [Unit]
@@ -660,6 +692,40 @@ caddy version
 # configuration takes a restart (a second), not a reload. Bodies: the account API takes at most 4 MiB.
 # read_body is for a whole upload: 4 MB in three minutes is 23 KB a second, a poor phone line. Answers that go on for
 # hours (the event streams) have no limit.
+quiet_log() {
+  cat <<'EOF'
+	log {
+		output stderr
+		format filter {
+			wrap console
+			fields {
+				request>uri regexp [?].* ""
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+EOF
+}
+# ALICE in the browser: up to 32 MB in one request (alice/account/web.py MAX_BODY). The server behind it sets the headers
+# of each page itself. Only the app's own files are compressed: the rest are streams, or answers with secrets in them.
+web_site() {
+  cat <<EOF
+
+$WEB {
+	request_body {
+		max_size 33MB
+	}
+	@files path /static/*
+	encode @files zstd gzip
+	reverse_proxy 127.0.0.1:$API_PORT {
+		flush_interval -1
+	}
+	header -Server
+$(quiet_log)
+}
+EOF
+}
 {
   echo "{"
   if [ -n "$EMAIL" ]; then echo "	email $EMAIL"; fi
@@ -687,19 +753,10 @@ $(printf '%s' "$HOST"; for h in $FORMER; do printf ', %s' "$h"; done) {
 		Referrer-Policy no-referrer
 		-Server
 	}
-	log {
-		output stderr
-		format filter {
-			wrap console
-			fields {
-				request>uri regexp [?].* ""
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+$(quiet_log)
 }
 EOF
+  if [ -n "$WEB" ]; then web_site; fi
 } > /etc/caddy/Caddyfile.new
 if ! out=$(caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile 2>&1); then
   echo "$out" >&2; echo "HTTPS keeps its old settings" >&2; exit 1
@@ -799,6 +856,10 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 curl -fsS -m 10 "https://$HOST/v1/server" >/dev/null 2>&1 || echo "https://$HOST not answering yet (certificate still being issued?): journalctl -u caddy"
+if [ -n "$WEB" ]; then
+  curl -fsS -m 10 --retry 20 --retry-delay 3 --retry-all-errors "https://$WEB/signin" >/dev/null 2>&1 && echo "https://$WEB: ok" ||
+    echo "https://$WEB not answering yet: journalctl -u caddy -u alice-api"
+fi
 # A backup of the new version's data, opened and checked like a restore would (the first one encrypted with age, too).
 /usr/local/sbin/alice-backup || echo "WARNING: the backup after the update reports a problem: sudo alice-backup"
 if [ ! -e "$ETC/kit-shown" ]; then

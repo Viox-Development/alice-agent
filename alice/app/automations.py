@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from alice import hosts
 from alice.core.rules import Rule, RuleSet, fmt_duration, parse_rule
 from alice.core.schedule import Cron, ScheduledTask, TaskStore, parse_task
 from alice.i18n import _
@@ -67,6 +68,8 @@ def task_view(t: ScheduledTask) -> dict[str, Any]:
 
 
 def open_file(path: Path) -> None:
+    if hosts.place() == hosts.WEB:
+        return  # nobody sits here: the page shows the file itself (alice/app/own_files.py)
     if sys.platform == "win32":
         os.startfile(str(path))  # type: ignore[attr-defined]
     else:

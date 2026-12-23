@@ -78,52 +78,22 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", timeout: float = 240.0,
-              open_browser: Callable[[str], Any] = webbrowser.open,
-              emit: Callable[[str], None] | None = None) -> dict[str, Any]:
-    """Obtain authorization in browser, store and return token. Raises OAuthError on failure."""
-    import httpx
-
-    say = emit or (lambda _s: None)
-    try:
-        # Each connection in a separate thread: if the browser opens an idle pre-connection first, a single-thread
-        # server hangs on it, leaving Google's redirect unanswered and freezing the consent page after "Devam Et".
-        srv = LocalThreadingHTTPServer(("127.0.0.1", auth.redirect_port), _Catcher)
-        srv.daemon_threads = True
-    except OSError as e:
-        raise OAuthError(_("could not open the redirect address (port {port}): {error}. Close the program using that port and try again.", port=auth.redirect_port, error=e)) from e
-    port = srv.server_address[1]
-    redirect = f"http://127.0.0.1:{port}/callback"
-    state = secrets.token_urlsafe(16)
-    _Catcher.want_state = state
-    _Catcher.result = {}
-    _Catcher.done = threading.Event()
-    verifier, challenge = _pkce()
+def permission_url(auth: Auth, client_id: str, redirect: str, state: str, challenge: str) -> str:
+    """The service's page where the user allows it; it sends them back to `redirect` with a code."""
     params = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect, "state": state,
               **auth.extra_authorize}
     if auth.scopes:
         params["scope"] = " ".join(auth.scopes)
     if auth.pkce:
         params.update(code_challenge=challenge, code_challenge_method="S256")
-    url = auth.authorize_url + ("&" if "?" in auth.authorize_url else "?") + urllib.parse.urlencode(params)
+    return auth.authorize_url + ("&" if "?" in auth.authorize_url else "?") + urllib.parse.urlencode(params)
 
-    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
-    t.start()
-    say(_("redirect address: {url}  (must be registered in the service's app settings)", url=redirect))
-    say(_("opening the permission page in the browser: {url}", url=auth.authorize_url))
-    try:
-        open_browser(url)
-        _Catcher.done.wait(timeout)
-    finally:
-        srv.shutdown()
-        srv.server_close()
-    if not _Catcher.result:
-        raise OAuthError(_("time ran out waiting for permission ({s} s). You can open the address by hand: {url}", s=int(timeout), url=url))
-    if "error" in _Catcher.result:
-        raise OAuthError(_("authorization failed: {error}", error=_Catcher.result["error"]))
 
-    data = {"grant_type": "authorization_code", "code": _Catcher.result["code"], "redirect_uri": redirect,
-            "client_id": client_id}
+def exchange(auth: Auth, name: str, client_id: str, client_secret: str, code: str, redirect: str, verifier: str) -> dict[str, Any]:
+    """Trade the code for a token and keep it. Raises OAuthError."""
+    import httpx
+
+    data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client_id}
     if auth.pkce:
         data["code_verifier"] = verifier
     if client_secret:
@@ -134,7 +104,54 @@ def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", ti
         raise OAuthError(_("could not get the token: {error}", error=e)) from e
     if r.status_code >= 400:
         raise OAuthError(_("could not get the token (HTTP {code}): {text}", code=r.status_code, text=r.text[:200]))
-    tok = _save(name, _json(r))
+    return _save(name, _json(r))
+
+
+def ask_browser(page: Callable[[str, str, str], str], port: int, timeout: float, open_browser: Callable[[str], Any],
+                say: Callable[[str], None], host: str = "127.0.0.1") -> tuple[str, str, str]:
+    """Open page(redirect, state, challenge) in the browser and wait on a port of this computer until it comes back:
+    (code, redirect, verifier). port: 0 for any free one. host: how the service wants this computer written."""
+    try:
+        # Each connection in a separate thread: if the browser opens an idle pre-connection first, a single-thread
+        # server hangs on it, leaving Google's redirect unanswered and freezing the consent page after "Devam Et".
+        srv = LocalThreadingHTTPServer(("127.0.0.1", port), _Catcher)
+        srv.daemon_threads = True
+    except OSError as e:
+        raise OAuthError(_("could not open the redirect address (port {port}): {error}. Close the program using that port and try again.", port=port, error=e)) from e
+    redirect = f"http://{host}:{srv.server_address[1]}/callback"
+    state = secrets.token_urlsafe(16)
+    _Catcher.want_state = state
+    _Catcher.result = {}
+    _Catcher.done = threading.Event()
+    verifier, challenge = _pkce()
+    url = page(redirect, state, challenge)
+
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
+    t.start()
+    say(_("redirect address: {url}  (must be registered in the service's app settings)", url=redirect))
+    say(_("opening the permission page in the browser: {url}", url=url.partition("?")[0]))
+    try:
+        open_browser(url)
+        _Catcher.done.wait(timeout)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    if not _Catcher.result:
+        raise OAuthError(_("time ran out waiting for permission ({s} s). You can open the address by hand: {url}", s=int(timeout), url=url))
+    if "error" in _Catcher.result:
+        raise OAuthError(_("authorization failed: {error}", error=_Catcher.result["error"]))
+    return _Catcher.result["code"], redirect, verifier
+
+
+def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", timeout: float = 240.0,
+              open_browser: Callable[[str], Any] = webbrowser.open,
+              emit: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """Obtain authorization in browser, store and return token. Raises OAuthError on failure."""
+    say = emit or (lambda _s: None)
+    code, redirect, verifier = ask_browser(
+        lambda redirect, state, challenge: permission_url(auth, client_id, redirect, state, challenge),
+        auth.redirect_port, timeout, open_browser, say)
+    tok = exchange(auth, name, client_id, client_secret, code, redirect, verifier)
     say(_("connection done"))
     return tok
 

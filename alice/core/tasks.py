@@ -816,9 +816,12 @@ TEMPLATES: list[dict[str, Any]] = [
 
 def template_list() -> list[dict[str, Any]]:
     """The templates with their name and duty in the interface language."""
+    from alice import places
     from alice.i18n import _
 
-    return [dict(t, name=_(t["name"]), responsibility=_(t["responsibility"]), trigger=dict(t["trigger"])) for t in TEMPLATES]
+    needs = {"metric": "pc_metrics", "event": "games"}  # what this list's templates of these kinds wait for
+    return [dict(t, name=_(t["name"]), responsibility=_(t["responsibility"]), trigger=dict(t["trigger"]),
+                 **places.needs(needs.get(t["trigger"]["type"], ""))) for t in TEMPLATES]
 
 
 def template(name: str) -> dict[str, Any] | None:

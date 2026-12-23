@@ -605,6 +605,7 @@ Object.assign(ctx, {
 const shown = [];
 ctx.showSettings = async (tab) => { shown.push(tab); };
 delete ctx.newCloudChat; delete ctx.refreshCloudSessions;
+run("function aliceKeyed(path, key) { return path + '&t=' + key; }", "mode.js");
 run(read("cloud.js"), "cloud.js");
 await flush();
 """

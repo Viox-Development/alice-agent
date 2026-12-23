@@ -15,6 +15,8 @@ const ATTACH_TEXT_EXT = new Set([
   "groovy", "gradle", "swift", "m", "mm", "dart", "sh", "bash", "zsh", "fish", "ps1", "psm1", "bat", "cmd", "sql",
   "graphql", "proto", "dockerfile", "makefile", "cmake", "diff", "patch", "srt", "vtt", "lst", "nfo", "gitignore",
 ]);
+// On the web (mode.js, which the quick bar's window does without) the files go to ALICE on the server.
+const ATTACH_WEB = typeof ALICE_WEB !== "undefined" && ALICE_WEB;
 // Extensionless files known by name (Makefile, Dockerfile, LICENSE...).
 const ATTACH_TEXT_NAMES = new Set(["makefile", "dockerfile", "license", "readme", "changelog", "procfile", "gemfile"]);
 const ATTACH_TEXT_MIME = /^(text\/|application\/(json|ld\+json|xml|x-yaml|yaml|toml|x-sh|x-python|javascript|x-javascript|sql|x-ndjson))/;
@@ -107,6 +109,7 @@ async function attachPost(body, home) {
   try {
     const opts = { method: "POST", headers, body: JSON.stringify(body) };
     r = await (phone ? AliceBackend.fetch(path, opts) : fetch(path, opts));
+    if (ATTACH_WEB && !phone) aliceSignedOut(r.status);
   } catch (e) { return { status: 0, body: {} }; }
   let j = {};
   try { j = await r.json(); } catch (e) { /* an answer that isn't ALICE's own */ }
@@ -136,7 +139,7 @@ async function attachUpload(f, file, wait) {
     const down = status === 0 || status === 502 || status === 503 || status === 504;
     if (down && ++tries < ATTACH_TRIES) { await wait(500 * 2 ** tries); continue; }
     if (cloud && status === 404 && body.code === "not_found") throw new Error(_("The cloud has to be updated before it can take files"));
-    throw new Error(body.error || (status === 404 ? _("Update ALICE on the computer to attach this kind of file")
+    throw new Error(body.error || (ATTACH_WEB ? _("{name} could not be sent to ALICE", { name: f.name }) : status === 404 ? _("Update ALICE on the computer to attach this kind of file")
       : _("{name} could not be sent to the computer", { name: f.name })));
   }
 }

@@ -59,6 +59,7 @@ async function hideModel(name, hidden, label) {
 }
 // The computer shows a new version in its own banner; the phone says what it found.
 async function checkUpdate() {
+  if (ALICE_WEB) return toast(_("Whoever runs this server keeps ALICE up to date."));
   toast(_("Checking for updates…"));
   const u = await api("/api/update/check", {});
   if (!u) return toast(_("Could not check"));
@@ -70,7 +71,7 @@ async function checkUpdate() {
 function openSettings() {
   push("more", _("Settings"), (body, entry) => {
     mxPage(entry);
-    body.appendChild(el("p", "mx-lead", _("The same settings as on the computer. A change here is a change there.")));
+    body.appendChild(el("p", "mx-lead", ALICE_WEB ? _("A change here counts in every browser you sign in to.") : _("The same settings as on the computer. A change here is a change there.")));
     for (const [group, pages] of SX_PAGES) {
       const sec = mxSec(body, group);
       for (const [tab, label] of pages) mxGo(sec, label, "", () => sxPhoneOpen(tab));
@@ -81,6 +82,7 @@ function openSettings() {
    hidden (m-settings.css); its sentence stays. sxRedraw draws it again where it is. */
 function sxPhoneOpen(tab) {
   if (tab === "memory" || tab === "notes") return openNotes();  // their place on the phone is More → Notes
+  if (ALICE_WEB && tab === "account") return openWebAccount();  // the computer's page is about its own cloud and phone bridge
   if (!SX_DRAW[tab]) tab = "general";
   const label = SETTINGS_TABS.find(([k]) => k === tab)[1];
   return push("more", label, (body, entry) => {

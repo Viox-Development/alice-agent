@@ -187,7 +187,7 @@ class Journal:
                 open_file(p)
             except OSError as e:
                 return {"ok": False, "error": _("could not open it: {error} ({path})", error=e, path=p)}
-            return {"ok": True}
+            return {"ok": True, "path": str(p)}
         return {"ok": False, "error": _("unknown action: {action}", action=action)}
 
     def _run_evals(self, cases: list[Any]) -> None:

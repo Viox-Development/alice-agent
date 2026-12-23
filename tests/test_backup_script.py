@@ -288,3 +288,117 @@ def test_what_a_cut_off_run_left_goes_and_nothing_stays_behind(box):
     (box.backups / ".work-old" / "data.tar").write_bytes(b"x")
     assert box().returncode == 0
     assert [p.name for p in box.backups.iterdir()] == ["alice-2026-12-19.tar.zst.age"]
+
+
+# ---------------------------------------------------------------------------------- ALICE in the browser: people's homes
+@pytest.fixture
+def web(box):
+    """Two people's homes, and the root helper in its test mode as what puts one back."""
+    root, tmp = box.tmp / "ws", box.tmp
+    for name, value in {"root": root, "run_dir": tmp / "run", "podman": "/bin/true", "quota": "none", "app_slots": 3,
+                        "app_seccomp": tmp / "none"}.items():
+        with open(tmp / "ws.conf", "a", encoding="utf-8") as f:
+            f.write(f"{name}={value}\n")
+    helper = tmp / "helper"
+    helper.write_text(f'#!/bin/bash\nALICE_WS_TEST=1 ALICE_WS_CONF={tmp / "ws.conf"} exec bash '
+                      f'{REPO / "scripts" / "server" / "alice-ws"} "$@"\n', encoding="utf-8")
+    helper.chmod(0o755)
+
+    def run(*args, **extra):
+        return box(*args, ALICE_BACKUP_WEB=str(root), ALICE_BACKUP_HELPER=str(helper), **extra)
+
+    for acc in ("ada", "bo-b"):
+        (root / f"app.{acc}" / ".alice").mkdir(parents=True)
+        (root / f"app.{acc}" / "report.txt").write_text(acc, encoding="utf-8")
+    run.root, run.box = root, box  # type: ignore[attr-defined]
+    return run
+
+
+not_root = pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="alice-ws's test mode isn't for root")
+
+
+@not_root
+def test_a_persons_home_comes_back_as_it_was(web):
+    home = web.root / "app.ada"
+    con = live_db(home / ".alice" / "core.db", 300)
+    (home / "notes").mkdir()
+    (home / "notes" / "a b\n.txt").write_text("ğüş", encoding="utf-8")
+    (home / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    (home / "run.sh").chmod(0o750)
+    (home / "link").symlink_to("report.txt")
+    for left_out in (".cache/x", "app/node_modules/y", ".alice/cache/z"):
+        (home / left_out).parent.mkdir(parents=True)
+        (home / left_out).write_text("again", encoding="utf-8")
+    r = web("web")
+    con.close()
+    assert r.returncode == 0 and "2 backed up" in r.stdout, r.stderr
+    file = web.box.backups / "web-ada-2026-12-19.tar.zst.age"
+    assert file.stat().st_mode & 0o077 == 0 and b"SQLite" not in file.read_bytes()[4:20]
+    assert "1 databases ok" in web("verify", str(file)).stdout
+
+    (home / "report.txt").write_text("spoiled", encoding="utf-8")
+    (home / "new").write_text("made after the backup", encoding="utf-8")
+    (web.root / "app.bo-b" / "report.txt").write_text("not touched", encoding="utf-8")
+    r = web("restore-web", str(file))
+    assert r.returncode == 0 and "restored the app of ada" in r.stdout, r.stderr
+    assert (home / "report.txt").read_text() == "ada" and (home / "notes" / "a b\n.txt").read_text(encoding="utf-8") == "ğüş"
+    assert (home / "run.sh").stat().st_mode & 0o777 == 0o750 and os.readlink(home / "link") == "report.txt"
+    assert home.stat().st_mode & 0o777 == 0o700
+    con = sqlite3.connect(home / ".alice" / "core.db")
+    assert con.execute("SELECT count(*) FROM t").fetchone() == (300,)
+    con.close()
+    names = {p.name for p in home.rglob("*")}
+    assert not names & {"new", "x", "y", "z", "core.db-wal"}
+    assert (web.root / "app.bo-b" / "report.txt").read_text() == "not touched"
+
+
+@not_root
+def test_a_backup_that_doesnt_open_changes_nothing(web):
+    assert web("web").returncode == 0
+    file = web.box.backups / "web-bo-b-2026-12-19.tar.zst.age"
+    file.write_bytes(os.urandom(200))
+    r = web("restore-web", str(file))
+    assert r.returncode == 2 and "nothing was changed" in r.stderr
+    assert (web.root / "app.bo-b" / "report.txt").read_text() == "bo-b"
+    assert web("restore-web", str(web.box.backups / "alice-2026-12-19.tar.zst.age")).returncode == 2
+
+
+def test_a_home_over_the_limit_keeps_what_alice_knows(web):
+    (web.box.etc / "backup.conf").write_text("web_account_mb=2\n", encoding="utf-8")
+    home = web.root / "app.ada"
+    live_db(home / ".alice" / "core.db", 10).close()
+    with open(home / "film.bin", "wb") as f:
+        f.truncate(3 * 1024 ** 4)  # says 3 TB, takes nothing
+    r = web("web")
+    assert r.returncode == 3 and "ada has more than 2 MB" in r.stderr and "2 backed up" in r.stdout
+    out = web.box.tmp / "out"
+    assert web("unpack", str(web.box.backups / "web-ada-2026-12-19.tar.zst.age"), str(out)).returncode == 0
+    assert (out / ".alice" / "core.db").exists() and not (out / "film.bin").exists()
+    with open(home / ".alice" / "huge.db", "wb") as f:
+        f.write(b"SQLite format 3\0")
+        f.truncate(3 * 1024 ** 4)
+    r = web("web")
+    assert r.returncode == 3 and "no backup of ada" in r.stderr and "1 backed up" in r.stdout
+
+
+def test_all_homes_together_take_a_limited_space(web):
+    (web.box.etc / "backup.conf").write_text("web_total_mb=1\n", encoding="utf-8")
+    for n, name in enumerate(("web-ada-2026-12-17", "web-bo-b-2026-12-17", "web-ada-2026-12-18", "web-gone-2026-12-18")):
+        p = web.box.backups / f"{name}.tar.zst.age"
+        p.write_bytes(b"x" * 500_000)
+        t = p.stat().st_mtime - 86400 + n
+        os.utime(p, (t, t))
+    r = web("web")
+    assert r.returncode == 0, r.stderr
+    left = {p.name.removesuffix(".tar.zst.age") for p in web.box.backups.iterdir()}
+    # the two oldest went; "gone" is that account's newest
+    assert left == {"web-ada-2026-12-18", "web-gone-2026-12-18", "web-ada-2026-12-19", "web-bo-b-2026-12-19"}
+
+
+def test_the_nightly_run_does_both_and_says_when_one_failed(web):
+    assert web("nightly").returncode == 0
+    assert {p.name for p in web.box.backups.iterdir()} == {
+        "alice-2026-12-19.tar.zst.age", "web-ada-2026-12-19.tar.zst.age", "web-bo-b-2026-12-19.tar.zst.age"}
+    (web.box.etc / "backup.conf").write_text("rclone_remote=oci:b\n", encoding="utf-8")
+    r = web("nightly", RCLONE_FAIL="1")
+    assert r.returncode == 2 and len(list(web.box.backups.glob("web-ada-*"))) == 2  # the first failure doesn't keep the second away

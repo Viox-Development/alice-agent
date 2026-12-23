@@ -686,10 +686,22 @@ def server_cmd(argv: list[str]) -> int:
     if sub == "account" and len(argv) >= 2:
         return run_account(argv[1], once="--once" in argv[2:])
     if sub == "list":
+        from alice import web_app
+
         root = alice_home()
+        try:
+            web = {r["account"]: r for r in web_app.known()}
+        except (web_app.HelperError, ValueError):
+            web = {}  # nobody uses ALICE in the browser here
         for account in hosts.accounts(root):
             size = folder_size(hosts.account_home(account, root)) / 1e6
-            print(f"{account}  {size:.0f} MB  " + (_("chat only") if hosts.is_limited(account, root) else _("may run commands")))
+            row = f"{account}  {size:.0f} MB  " + (_("chat only") if hosts.is_limited(account, root) else _("may run commands"))
+            if r := web.get(account):
+                row += "  " + _("in the browser: {disk} MB, memory {memory} MB, CPU today {minutes} min",
+                                disk=round(r["disk_used"] / 1e6), memory=round(r["memory"] / 1e6), minutes=r.get("cpu_today", 0) // 60)
+                if r.get("slowed"):
+                    row += " " + _("(slowed down until tomorrow)")
+            print(row)
         return 0
     if sub == "tools" and len(argv) == 3 and argv[2] in ("on", "off"):
         try:

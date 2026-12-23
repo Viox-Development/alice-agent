@@ -50,7 +50,8 @@ function drawTasks() {
   const head = el("div", "page-head");
   const t = el("div");
   t.append(el("h1", "", _("Tasks")),
-    el("p", "", _("Give ALICE a lasting duty: it carries it out on your computer while you're away and asks you when a decision is needed (on the desktop and the phone).")));
+    el("p", "", ALICE_WEB ? _("Give ALICE a lasting duty: she carries it out while you're away, also with this page closed, and asks you when a decision is needed.")
+      : _("Give ALICE a lasting duty: it carries it out on your computer while you're away and asks you when a decision is needed (on the desktop and the phone).")));
   const nb = el("button", "btn primary");
   nb.append(svg(IC.plus), document.createTextNode(_("New task")));
   nb.addEventListener("click", () => taskDialog(null));
@@ -163,6 +164,17 @@ function templateCard(tp) {
   return b;
 }
 
+/* What a task needs of the person's own computer that isn't there on the web (place.js' reason), or "": its figures, its
+   games. TASK_PC_GROUPS: the tool groups that only work there (alice/tools/groups.py). */
+const TASK_PC_GROUPS = { desktop: "screen", timeline: "screen", blender: "screen", home: "screen", flight: "game" };
+function taskNeeds(t) {
+  if (!ALICE_WEB) return "";
+  const tg = t.trigger || {};
+  return t.needs || (tg.type === "metric" ? "metrics" : tg.type === "event" && tg.kind === "flight" ? "game" : "");
+}
+
+function taskOff(b, reason) { b.disabled = true; b.title = NEEDS_PC[reason]; b.classList.add("is-pc-only"); }
+
 /* New task / edit. If a plain sentence is typed, the fast model fills the form; the user looks it over and saves. */
 function taskDialog(x) {
   const editing = !!(x && x.id);
@@ -192,11 +204,13 @@ function taskDialog(x) {
       d.appendChild(quick);
       const tl = el("div", "task-tpls small");
       for (const tp of (TASKS && TASKS.templates) || []) {
-        const b = el("button", "chip", tp.name);
+        const b = el("button", "chip", tp.name), needs = taskNeeds(tp);
+        if (needs) taskOff(b, needs);
         b.addEventListener("click", () => { Object.assign(v, JSON.parse(JSON.stringify(tp))); draw(); });
         tl.appendChild(b);
       }
       d.appendChild(tl);
+      if (tl.querySelector(".is-pc-only")) d.appendChild(el("small", "enroll-note", _("The greyed ones work on your own computer.")));
     }
     const form = el("div", "task-form");
     d.appendChild(form);
@@ -231,6 +245,7 @@ function taskDialog(x) {
       const drawTrig = () => {
         tf.replaceChildren();
         const tg = v.trigger;
+        save.disabled = !!taskNeeds(v);  // it would wait for something that never comes
         const inp = (key, ph, label, hint, num) => {
           const i = txt(tg[key] != null ? String(tg[key]) : "", ph);
           i.addEventListener("input", () => { tg[key] = num ? (i.value === "" ? undefined : Number(i.value)) : i.value; });
@@ -247,8 +262,8 @@ function taskDialog(x) {
           inp("duration", "0", _("Duration (s)"), _("the condition must last this long; 0 = at once"), true);
         }
         if (tg.type === "event") {
-          inp("kind", "flight", _("Event type"), _("e.g. flight (flight debrief), task, info"));
-          inp("match", _("Flight debrief"), _("Match"), _("pattern to look for in the title/content (regex)"));
+          inp("kind", ALICE_WEB ? "task" : "flight", _("Event type"), ALICE_WEB ? _("e.g. task, info") : _("e.g. flight (flight debrief), task, info"));
+          inp("match", ALICE_WEB ? "" : _("Flight debrief"), _("Match"), _("pattern to look for in the title/content (regex)"));
         }
         if (tg.type === "github") {
           inp("repo", _("owner/repo"), _("Repository"));
@@ -259,10 +274,11 @@ function taskDialog(x) {
           inp("every_minutes", "10", _("Check every how many minutes"), "", true);
         }
         if (tg.type === "folder") {
-          inp("path", "C:\\Users\\…\\Downloads", _("Folder"));
+          inp("path", ALICE_WEB ? S.status.cwd || "~" : "C:\\Users\\…\\Downloads", _("Folder"));
           inp("pattern", "*", _("File pattern"), _("e.g. *.pdf"));
         }
         if (tg.type === "manual") tf.appendChild(el("small", "enroll-note", _("Runs only with \"Run now\".")));
+        if (tg.type === "metric") pcOnly(tf, "metrics");
       };
       drawTrig();
       // Permission, tools, model and the report fold under "Settings" (closed by default, as in the project dialog):
@@ -286,10 +302,12 @@ function taskDialog(x) {
       for (const g of (TASKS && TASKS.groups) || []) {
         const on = (v.tools || []).includes(g);
         const c = el("button", "chip" + (on ? " on" : ""), g);
+        if (ALICE_WEB && TASK_PC_GROUPS[g]) taskOff(c, TASK_PC_GROUPS[g]);
         c.addEventListener("click", () => { v.tools = on ? v.tools.filter((x2) => x2 !== g) : (v.tools || []).concat([g]); draw(); });
         tools.appendChild(c);
       }
-      opts.appendChild(field(_("Tools"), tools, _("The basic tools (reading files, web, memory) are always there; add the ones it needs.")));
+      opts.appendChild(field(_("Tools"), tools, _("The basic tools (reading files, web, memory) are always there; add the ones it needs.")
+        + (ALICE_WEB ? " " + _("The greyed ones work on your own computer.") : "")));
       const role = sel(Object.entries(TASK_ROLE), v.role || "brain");
       role.addEventListener("change", () => { v.role = role.value; });
       opts.appendChild(field("Model", role));

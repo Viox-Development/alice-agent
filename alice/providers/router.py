@@ -335,7 +335,9 @@ class AllProvidersFailed(Exception):
         head = (_("The model you chose couldn't answer; I didn't switch because you picked it by hand. "
                   "Pick another model from the model menu, or choose Auto:") if pinned
                 else _("No model for the '{role}' role could answer:", role=role))
-        super().__init__(head + "\n  " + "\n  ".join(errors))
+        if not errors and not pinned:  # nothing to ask: no key yet
+            head = _("No model is available. Enter an API key in Connections → Model keys and accounts (e.g. Gemini, free); no restart is needed.")
+        super().__init__("\n  ".join([head, *errors]))
         self.errors = errors
         self.pinned = pinned
 

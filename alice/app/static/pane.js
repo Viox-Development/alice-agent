@@ -5,10 +5,15 @@
 
 const PANE = { tab: "all", closed: {} };
 
+// The answer to loadTasks() can be here before lumiere.js, which draws the pane, has run: then once all scripts have.
+function paneDraw() {
+  if (typeof drawPane === "function") drawPane();
+  else document.addEventListener("DOMContentLoaded", () => drawPane(), { once: true });
+}
 function paneOpen(open) {
   app.classList.toggle("tasks-open", open);
   try { localStorage.setItem("alice.pane", open ? "1" : "0"); } catch { /* yok */ }
-  if (open) { if (TASKS) drawPane(); else loadTasks().then(() => drawPane()); }
+  if (open) { if (TASKS) paneDraw(); else loadTasks().then(paneDraw); }
 }
 function paneRows() {
   const d = TASKS || {};
@@ -81,6 +86,10 @@ function accountMenu() {
     m.appendChild(el("div", "menu-sep"));
     menuItem(m, IC.keyboard, _("Shortcuts"), "", () => showSettings("keys"));
     menuItem(m, IC.search, _("Command palette"), "Ctrl K", () => { const p = $("#paletteBtn"); if (p) p.click(); });
+    if (ALICE_WEB) {
+      m.appendChild(el("div", "menu-sep"));
+      menuItem(m, AT_ICONS["log-out"], _("Sign out"), _("Of this browser"), webSignOut);
+    }
   }, "left", false);
 }
 
@@ -109,7 +118,12 @@ function railResize() {
 
 $("#accountBtn").addEventListener("click", accountMenu);
 // ALICE Live (#1538): the bar that lets ALICE use the computer, in its own window on top of everything
-$("#liveBtn").addEventListener("click", () => api("/api/live/open", {}));
+if (!ALICE_WEB) $("#liveBtn").addEventListener("click", () => api("/api/live/open", {}));
+else {  // what it needs, in place of the bar; its key works on a computer only
+  $("#liveBtn").addEventListener("click", () => openMenu($("#liveBtn"), (m) => m.appendChild(needsPc("screen")), "left", false));
+  for (const name of ["title", "aria-label"]) $("#liveBtn").setAttribute(name, _("ALICE Live: let ALICE use the computer"));
+  $("#liveBtn").setAttribute("aria-haspopup", "true");
+}
 $("#tasksBtn").addEventListener("click", () => paneOpen(!app.classList.contains("tasks-open")));
 railResize();
 // Open by default on a wide window; the choice is remembered.
@@ -120,6 +134,6 @@ railResize();
 })();
 // Keep the pane in step with the Tasks page's data.
 const _drawTasks = drawTasks;
-drawTasks = function () { _drawTasks(); drawPane(); };  // eslint-disable-line no-func-assign
+drawTasks = function () { _drawTasks(); paneDraw(); };  // eslint-disable-line no-func-assign
 const _taskBadge = taskBadge;
-taskBadge = function () { _taskBadge(); drawPane(); };  // eslint-disable-line no-func-assign
+taskBadge = function () { _taskBadge(); paneDraw(); };  // eslint-disable-line no-func-assign

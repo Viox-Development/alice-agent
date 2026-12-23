@@ -933,7 +933,7 @@ def test_work_on_the_chat_waits_while_it_is_busy(app, monkeypatch):
 def test_open_github_error_is_400(app, monkeypatch):
     _, client = app
 
-    def fail(self, repo, branch=""):
+    def fail(self, repo, branch="", chat=None):
         raise ToolError("no such repo")
 
     monkeypatch.setattr(AppState, "open_github", fail)

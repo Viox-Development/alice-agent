@@ -55,7 +55,19 @@ const WZ_T = {
   accountTitle: _("Also with this computer off (optional)"),
   accountText: _("With an account, ALICE in the cloud answers while this computer is off, and on your phone. Your chats and keys stay here until you choose what goes up."),
   account: _("Continue with your account"),
+  openrouter: _("Sign in with OpenRouter"),
+  openrouterText: _("Nothing to copy: allow it on OpenRouter's page and ALICE gets a key of yours. Some models there are free."),
 };
+
+/* In a browser (place.js) ALICE is there already: the setup is the language and a model. It opens by itself while there is
+   no model, until it was gone through once; what is installed on a computer isn't part of it. */
+if (ALICE_WEB) Object.assign(WZ_T, {
+  welcomeText: _("Your own AI agent, in the browser. One step and it's ready: a model to think with."),
+  modelText: _("Sign in with OpenRouter, or paste an API key of your own. One is enough, and Gemini, Groq and OpenRouter have free ones. It is kept with your ALICE on the server, so the server can read it."),
+  doneText: _("Ask her anything below. Try: \"Plan my week and make it a document\" or \"Summarize today's technology news\"."),
+});
+const WZ_AFTER_MODEL = ALICE_WEB ? 4 : 2;
+const WZ_SEEN = "alice.wizard";  // a browser that closed the setup without a model isn't asked again
 
 const WZ = { step: 0, lang: "en", data: null, picked: null, autostart: true, timer: 0, mode: "wizard" };
 const wt = (k) => WZ_T[k] ?? k;
@@ -72,7 +84,10 @@ async function wzLoad() {
 /* Open on start when the installer marked the install as fresh. */
 async function maybeWizard() {
   const d = await wzLoad();
-  if (d && d.wizard && d.wizard.pending) openWizard();
+  if (d && d.wizard && d.wizard.pending) return openWizard();
+  if (!ALICE_WEB || !d || d.has_model !== false) return;
+  try { if (localStorage.getItem(WZ_SEEN)) return; } catch { /* storage is off: it asks each time */ }
+  openWizard();
 }
 
 function openWizard(step, mode) {
@@ -92,6 +107,7 @@ function closeWizard() {
   clearInterval(WZ.timer);
   const box = $("#wizard");
   if (box) box.hidden = true;
+  if (ALICE_WEB) { try { localStorage.setItem(WZ_SEEN, "1"); } catch { /* storage is off */ } }
   if (typeof drawOnboarding === "function") drawOnboarding();
 }
 
@@ -104,7 +120,7 @@ function wzShell(title, text, body, actions, steps) {
   top.appendChild(logo);
   if (steps) {
     const dots = el("div", "wz-dots");
-    for (let i = 1; i <= 3; i++) dots.appendChild(el("i", i <= steps ? "on" : ""));
+    for (let i = 1; i <= (ALICE_WEB ? 2 : 3); i++) dots.appendChild(el("i", i <= steps ? "on" : ""));
     top.appendChild(dots);
   }
   card.append(top, el("h1", "", title));
@@ -157,7 +173,7 @@ function wzModel() {
   const d = WZ.data || {};
   const body = el("div", "wz-list");
   // Subscriptions first (#459): the same card as Settings → Model keys and accounts, so installing the proxy and signing in work the same.
-  if (typeof cliproxySection === "function") {
+  if (!ALICE_WEB && typeof cliproxySection === "function") {
     const subs = el("div", "wz-key first wz-subs");
     const sh = el("div", "wz-key-head");
     const sn = el("div");
@@ -171,6 +187,13 @@ function wzModel() {
     body.appendChild(el("div", "wz-sec", wt("keysTitle")));
   }
   const keys = d.keys || [];
+  if (keys.some((k) => k.key === "OPENROUTER_API_KEY" && !k.set)) {
+    const or = el("div", "wz-key first"), head = el("div", "wz-key-head"), words = el("div");
+    words.append(el("b", "", "OpenRouter"), el("small", "", wt("openrouterText")));
+    head.append(words, wzBtn(wt("openrouter"), () => openrouterSignIn(async () => { await wzLoad(); if (WZ.step === 1) wzDraw(); }), ALICE_WEB));
+    or.appendChild(head);
+    body.appendChild(or);
+  }
   keys.forEach((k, i) => {
     const row = el("div", "wz-key");
     const head = el("div", "wz-key-head");
@@ -179,7 +202,7 @@ function wzModel() {
     if (k.set) head.appendChild(el("span", "wz-ok", "✓ " + wt("works")));
     else if (k.url) {
       const a = el("button", "btn ghost", wt("getKey"));
-      a.addEventListener("click", () => api("/api/open", { url: k.url }));
+      a.addEventListener("click", () => openAddress(k.url));
       head.appendChild(a);
     }
     row.appendChild(head);
@@ -210,10 +233,17 @@ function wzModel() {
     }, 1500);
   }));
   cg.appendChild(cgHead);
-  body.appendChild(cg);
-  const skip = wzBtn(wt("skip"), () => { WZ.step = 2; wzDraw(); });
+  if (!ALICE_WEB) body.appendChild(cg);
+  else {
+    const more = el("div", "wz-key"), row = el("div", "wz-key-head"), words = el("div");
+    words.append(el("b", "", _("Another provider")), el("small", "", _("Claude, OpenAI-compatible servers and the others are in Settings.")));
+    row.append(words, wzBtn(_("Open Model keys and accounts"), () => { closeWizard(); showSettings("apikeys"); }));
+    more.appendChild(row);
+    body.appendChild(more);
+  }
+  const skip = wzBtn(wt("skip"), () => { WZ.step = WZ_AFTER_MODEL; wzDraw(); });
   skip.hidden = !!d.has_model;
-  const next = wzBtn(wt("next"), () => { WZ.step = 2; wzDraw(); }, true, !d.has_model);
+  const next = wzBtn(wt("next"), () => { WZ.step = WZ_AFTER_MODEL; wzDraw(); }, true, !d.has_model);
   wzShell(wt("modelTitle"), wt("modelText"), body, [
     wzBtn(wt("back"), () => { WZ.step = 0; wzDraw(); }),
     el("span", "grow"),
@@ -406,9 +436,9 @@ function wzDone() {
   const d = WZ.data || {};
   const voice = (d.features || []).some((f) => f.id === "voice" && f.installed);
   const body = el("div");
-  if (voice) body.appendChild(el("p", "wz-lead", wt("doneVoice")));
+  if (voice && !ALICE_WEB) body.appendChild(el("p", "wz-lead", wt("doneVoice")));
   // The cloud is a choice here (#1050 step 13); ALICE stays a local install until the person picks it.
-  if (WZ.mode !== "settings" && typeof acctContinue === "function") {
+  if (!ALICE_WEB && WZ.mode !== "settings" && typeof acctContinue === "function") {
     const acc = el("div", "wz-key wz-account");
     acc.append(el("b", "", wt("accountTitle")), el("p", "", wt("accountText")),
       wzBtn(wt("account"), async () => {
@@ -419,13 +449,15 @@ function wzDone() {
       }));
     body.appendChild(acc);
   }
-  wzShell(wt("doneTitle"), wt("doneText"), body, [
+  const without = ALICE_WEB && !d.has_model;  // skipped: she is there, and can't answer yet
+  wzShell(without ? _("Almost there") : wt("doneTitle"), without ? _("Without a model ALICE can't answer yet. Add a key any time in Settings, Model keys and accounts.") : wt("doneText"), body, [
+    without && wzBtn(wt("back"), () => { WZ.step = 1; wzDraw(); }),
     el("span", "grow"),
     wzBtn(wt("finish"), async () => {
       await api("/api/features/action", { action: "done" });
       // The page was built in the old language; reload so the rest of the app uses the one chosen here.
+      closeWizard();  // first: it notes that the setup was gone through, or the loaded page would open it again
       if (WZ.lang !== window.ALICE_LANG) { location.reload(); return; }
-      closeWizard();
       const inp = $("#input");
       if (inp) inp.focus();
     }, true),

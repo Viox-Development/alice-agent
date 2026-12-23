@@ -126,6 +126,36 @@
       <button class="at-btn is-p ap-wide" id="new-passkey" type="button" data-i18n>With fingerprint, face or screen lock</button>
       <button class="at-btn ap-wide" id="new-password" type="button" data-i18n>With a name and a password</button>
     </div>
+    <div class="ap-links"><button class="ap-link" id="later" type="button" hidden data-i18n>Not now</button></div>
+  </section>
+
+  <section id="v-second" hidden>
+    <div class="ap-more">
+      <button class="at-btn is-p ap-wide" id="second-passkey" type="button" data-i18n>Fingerprint, face or screen lock</button>
+      <button class="at-btn ap-wide" id="second-password" data-to="password" type="button" data-i18n>Name and password</button>
+    </div>
+    <div class="ap-links">
+      <button class="ap-link" id="second-backup" data-to="backup" type="button" data-i18n>I have a backup code</button>
+      <button class="ap-link" id="second-none" type="button" hidden data-i18n>I have none of these</button>
+      <button class="ap-link" data-to="ways" type="button" data-i18n>Use another address</button>
+    </div>
+  </section>
+
+  <section id="v-backup" hidden>
+    <form id="spare">
+      <label class="ap-label" for="spare-code" data-i18n>Backup code</label>
+      <input class="at-field ap-digits" id="spare-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required>
+      <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
+    </form>
+    <div class="ap-links"><button class="ap-link" data-to="second" type="button" data-i18n>Back</button></div>
+  </section>
+
+  <section id="v-codes" hidden>
+    <ul class="ap-codes at-mono" id="codes"></ul>
+    <div class="ap-more">
+      <button class="at-btn is-p ap-wide" id="kept" type="button" data-i18n>I have saved them</button>
+      <button class="at-btn ap-wide" id="codes-save" type="button" data-i18n>Save as a file</button>
+    </div>
   </section>
 
   <section id="v-newpass" hidden>

@@ -6,7 +6,7 @@ one on a small Linux machine. If you only want to use an account, see [Phone](gu
 - [Set it up](#set-it-up) · [Update](#update) · [Where things are](#where-things-are)
 - [Accounts](#accounts) · [Limits](#limits) · [What the server can read](#what-the-server-can-read)
 - [Cloud chats for the phone](#cloud-chats-for-the-phone) · [Cloud workspaces](#cloud-workspaces) ·
-  [Subscription models](#subscription-models)
+  [Subscription models](#subscription-models) · [ALICE in the browser](#alice-in-the-browser)
 - [Sync](#sync) · [Passkeys](#passkeys) · [Secrets](#secrets-and-changing-them) · [Backups](#backups)
 
 How accounts are protected, and what is still open, is in [ACCOUNT-SECURITY.md](ACCOUNT-SECURITY.md).
@@ -152,7 +152,7 @@ A new account's cloud chats can talk, search the web and read attached files, bu
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server tools <id> on
 ```
 
-To list accounts, or delete one for good:
+To list accounts, with what each uses, or delete one for good:
 
 ```bash
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server list
@@ -274,6 +274,8 @@ this rule.
 | `workspace_pool_memory`, `workspace_max_running`, `workspace_pool_disk` | `9g`, `4`, `100g` | for all together |
 | `workspace_idle` | `1800` | seconds until a quiet container stops |
 | `workspace_keep` | `259200` | seconds a folder is kept after its last use, one hour to 30 days |
+| `workspace_cpu_day`, `workspace_cpu_slow` | `14400`, `0.1` | see [below](#who-uses-how-much-cpu) |
+| `workspace_runtime` | none | `"runsc"` for [gVisor](#gvisor) |
 | `workspace_root`, `workspace_image`, `workspace_dns` | | where, which image, which name servers |
 
 They are in `[server]` too. After a change, run the deploy again.
@@ -281,6 +283,49 @@ They are in `[server]` too. After a change, run the deploy again.
 How it is locked down: the ALICE user never starts a container. The root helper `/usr/local/sbin/alice-ws` does, for a
 fixed set of operations. The container runs without root as `alice-ws`, on a read-only file system, and accounts can't
 raise their own limits.
+
+### Who uses how much CPU
+
+All containers share the processor evenly, and each has at most `workspace_cpus` (or one core, in the browser). On top of
+that an account may use `workspace_cpu_day` seconds of a core a day, four hours unless you change it, in its workspace and
+in the browser together. After that its containers go on with `workspace_cpu_slow` of a core until midnight, the server's
+time. Nothing is ended, and nothing is lost. `0` takes the limit away. The helper looks every five minutes.
+
+```bash
+sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server list   # who uses what, today's CPU in it
+journalctl -t alice-ws                                                              # who was slowed down, and when
+```
+
+### gVisor
+
+[gVisor](https://gvisor.dev) puts a kernel of its own between a container and the machine's: programs in the container talk
+to that one, so a hole in Linux is much harder to reach from inside. It costs speed where a program opens many files or
+starts many others, and memory for each container. ALICE can use it for every account's containers. It is off, and the
+deploy doesn't install it.
+
+**Nobody has run ALICE with it yet.** What follows comes from gVisor's documentation and from what the helper needs; try it
+on a server without people on it first. One part is an open question: ALICE in the browser gets the socket it listens on
+handed over as an open descriptor, and gVisor's documentation describes that only for its own command line, not through
+Podman. If it doesn't arrive, that ALICE doesn't start.
+
+Install it from [gVisor's own packages](https://gvisor.dev/docs/user_guide/install/), whose page also says how to add their
+signing key; they are there for arm64 and amd64. This puts it at `/usr/bin/runsc`. Then, in `config.toml`:
+
+```toml
+[server]
+workspace_runtime = "runsc"
+```
+
+and run the deploy again. It stops if `runsc` isn't there. The helper looks again at every start, and starts nothing when
+`runsc` is missing or a container turns out to run without it. Containers that are running already keep what they started
+with: `sudo alice-ws stop <id>` and `sudo alice-ws app-stop <id>` end them.
+
+gVisor's network stack would write its packets straight to the container's device, past the filter that sits in there. So
+the helper starts it with [`network=host`](https://gvisor.dev/docs/user_guide/networking/): it uses the sockets of the
+container's own network, never the machine's, and the filters and limits hold. gVisor calls that the less isolated way.
+
+To see that it is in use: `dmesg` in a cloud chat's workspace shows gVisor's start messages in place of the machine's.
+To go back, take the line out and run the deploy again.
 
 ## Subscription models
 
@@ -292,6 +337,74 @@ with that subscription. It listens on 127.0.0.1 only and ends when the last sign
 | Program | `<ALICE_SERVER_ROOT>/bin/cliproxy-<version>/`, downloaded once and checked |
 | Its files | `accounts/<id>/cliproxy/`: `config.yaml`, `keys.txt`, `auths/`, `cliproxy.log` |
 | Settings | `[cliproxy]` `version`, `auto_install`, `auto_start` |
+
+## ALICE in the browser
+
+A second name at which people use the whole app in a browser, with nothing installed. It is off until you give it a name.
+Add an A record for that name, then:
+
+```powershell
+scripts\deploy_oracle.ps1 -WebHost app.example.com
+```
+
+That writes `[server.web] host` and `workspace_app_slots`, makes the app image, and adds the name to Caddy. To turn it off,
+take `[server.web]` out of `config.toml` and run the deploy again.
+
+```toml
+[server.web]
+host = "app.example.com"   # a name of its own, beside public_host
+max_running = 8            # people's ALICEs at once
+idle_minutes = 15          # how long one runs on after its last tab was closed
+new_account_tools = false  # may accounts that you haven't allowed commands run them here
+```
+
+| | |
+|---|---|
+| The page | the app's own files, sent by `alice-api` (`alice/account/web.py`) |
+| What it asks | goes on to that person's ALICE over a Unix socket; a few things the server answers itself or refuses (`alice/account/web_rules.py`) |
+| Sign-in | on the account page, which comes back only to this name. An e-mail code or Google is only the first step: a passkey, the password with its authenticator, or a backup code comes after it |
+| A new account | gets a passkey (or a password with an authenticator) and ten backup codes before it is made |
+| Its first computer or phone | takes both steps too and is let in at once; the app then makes the recovery code |
+| An account with a computer or phone | is closed to browsers until its owner opens it in ALICE: Settings, Cloud and phone, ALICE in a browser |
+| A session | half an hour unused and eight hours in all; on a computer the person says is their own, 7 and 30 days. It is listed with the account's devices and can be ended there |
+| A full server | the ALICE whose person has been gone longest makes room. Nobody with an open tab, and no ALICE at work, is stopped for somebody else; when there is none to stop, whoever comes is told that the server is full |
+| Notifications | for a browser on somebody's own computer or phone, once they switch them on (`alice/account/push.py`). This server encrypts each one for that browser and sends it to the browser's push service, so it needs to reach `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`. On an iPhone the page has to be on the Home Screen. An ALICE that isn't running sends none until she is started, by her person or for a task of hers; what she says before this server listens waits a minute for it |
+| Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<host>/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`). OpenRouter needs no app: signing in there gives the person's ALICE a model key of theirs |
+| Another way to sign in, or one less | in a browser that signed in in the last ten minutes, on the account page, which brings it back to that session alone. One passkey or password stays, and one mail address |
+| A restart | stops the person's ALICE and starts her again, from Cloud and phone. While she works it takes a second yes |
+| The microphone | the browser's. Writing down what it hears needs the person's Groq, Gemini or ElevenLabs key; a live call needs a Gemini key, and without one it goes sentence by sentence |
+
+**Commands.** An account runs no programs until you allow it, here as in its cloud chats (`alice server tools <id> on`).
+Its ALICE then really can't start one, and what needs programs (commands, git, Prism's local servers, Memory) says so. In
+the browser each account has a container of its own, so you may decide differently there: `new_account_tools = true` under
+`[server.web]` lets every account run commands in its container. Taking the right away stops a running ALICE at once.
+
+**Each person's container** runs the whole app: files, commands, memory, tasks. It has a read-only system, no
+capabilities, a short list of system calls and no folder of the host. It reaches web, git and IMAP ports on the internet,
+never a private network, the metadata service or a mail server, and has a limit on speed and connections. The user ids on
+the host differ from account to account. Programs are installed into the person's own folder (`pip install`,
+`npm install -g`); `apt` and `sudo` don't work in it. `python3` there can make Word, Excel, PowerPoint and PDF files
+(python-docx, openpyxl, python-pptx, reportlab, pypdf), with fonts that have Turkish letters (DejaVu, Liberation, Carlito),
+and `uv` is there. What they keep is in `/srv/alice-ws/app.<id>`; it goes with the account, and into the
+[nightly backup](#what-people-keep-in-the-browser).
+
+| `[server]` setting | Default | |
+|---|---|---|
+| `workspace_app_slots` | `0` | how many accounts can ever have one. Set it once: each gets 2048 user ids of its own from this range |
+| `workspace_app_memory`, `workspace_app_disk` | `1g`, `2g` | for one account |
+| `workspace_app_max_running` | `20` | at once, as `max_running` above; the smaller one counts |
+
+`alice-api` starts none of them itself. It asks at `/run/alice-ws/control.sock`, where `alice-app.socket` runs the root helper
+for a start, a stop or a removal and nothing else. `sudo alice-ws app-status` lists them, `journalctl -u 'alice-app@*'`
+says why one didn't start.
+
+**Tasks while nobody is there.** Before an ALICE is stopped she says when she has something to do again, only the time.
+The server starts her then, if a quarter of the places stay free, at most every quarter of an hour, and stops her when it
+is done. Feeds, watched pull requests and mail are looked at once an hour that way.
+
+To see it on your own machine, with a demo behind it: `python scripts/web_app/run.py`; `scripts/web_app/drive.py` then goes
+through it as a browser would. With a proxy of your own, pass the name through unchanged, without buffering, and take
+requests up to 32 MB there.
 
 ## Sync
 
@@ -378,6 +491,33 @@ Google secret are in neither: put them back by hand, or make new ones.
   reported (exit 3, and the unit fails), but the backup is kept. `sudo alice-backup verify [FILE]` runs the same check on
   the newest backup (or FILE).
 
+### What people keep in the browser
+
+The nightly run then makes a file for each account's home in ALICE in the browser (`/srv/alice-ws/app.<id>`):
+`web-<id>-YYYY-MM-DD.tar.zst.age` in the same folder, encrypted to the same key, checked in the same way, kept for the
+same 7 days and copied off the box with the others. Databases are copied with SQLite's online backup while ALICE runs.
+Caches, `node_modules` and files that their owner closed to themselves stay out. `sudo alice-backup web` makes them now; an
+update of the server doesn't.
+
+What is in a home can be anything, so root neither reads nor unpacks it: that is done by the account's own user id, or by
+one that owns nothing, without a network.
+
+| `/etc/alice/backup.conf` | Default | |
+|---|---|---|
+| `web_account_mb` | `2048` | the most of one account, before compression. Of one with more, only what ALICE keeps (`.alice`: chats, memory, settings) is saved, and the run ends with exit 3 and says whose it was |
+| `web_total_mb` | `20480` | the most all these files take here. The oldest go first, never an account's newest |
+
+A run also needs three times `web_account_mb` and 1 GB free on the disk for its work; with less it stops and says so.
+
+To put one account's home back, in place of what is there now:
+
+```bash
+sudo alice-backup restore-web /var/backups/alice/web-<id>-2026-12-17.tar.zst.age
+```
+
+It unpacks and checks the file first, and only then stops that person's ALICE and changes anything. On a new machine,
+restore the server's own data first ([Restore](#restore)), then run this for each account's newest file.
+
 Backups from before age (`.tar.zst.enc`, `/etc/alice/backup.key`) are deleted after the same 7 days.
 
 ### Off-box copy
@@ -434,5 +574,6 @@ list (its protection against a server that is rolled back): such an account has 
 run `alice server remove <id>` for each. Backups older than 7 days are gone, so a deleted account is out of all of them a
 week later (`keep_days` where you keep copies elsewhere).
 
-Once the server works again, delete `/var/lib/alice.before-restore-*`. The cloud workspaces (`/srv/alice-ws`) are not
-in the backups: chat folders are temporary by design.
+Once the server works again, delete `/var/lib/alice.before-restore-*`. The cloud workspaces (`/srv/alice-ws/<id>`) are not
+in the backups: chat folders are temporary by design. What people keep in the browser is,
+[in files of its own](#what-people-keep-in-the-browser).

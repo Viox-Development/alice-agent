@@ -5,23 +5,34 @@ keeps running until it is stopped. Nothing here reaches a real account or model.
 
 SHOTS_DEMO=1 gives the README pictures something to show (#230): a small project with a failing test in the working
 folder, and a scripted model that, when asked, runs the test, reads the code, fixes it and runs the test again. The
-tools really run (the test really fails and then passes); only the model's words are scripted."""
+tools really run (the test really fails and then passes); only the model's words are scripted. Asked for a page ("page",
+"sayfa") it writes one and shows it, and a hello ("hello", "selam") it only answers. SHOTS_STREAM=1: its words come piece by piece, as a real model's do.
+
+SHOTS_HOME: a home that is already filled (scripts/ui_compare_demo.py), in place of a new empty one; Memory is on there. SHOTS_SOCKET: listen on this Unix
+socket instead of a port, with the key in ALICE_WEB_TOKEN, as one person's ALICE on the web does (scripts/web_app/run.py).
+There the interface's language is the home's own setting, which the person can change; elsewhere SHOTS_LANG fixes it."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import signal
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-shots-")
-os.environ["ALICE_KASA"] = "0"
-os.environ.setdefault("ALICE_LANG", os.environ.get("SHOTS_LANG", "en"))
+HOME = {"ALICE_HOME": os.environ.get("SHOTS_HOME") or tempfile.mkdtemp(prefix="alice-shots-"),
+        "ALICE_KASA": os.environ.get("SHOTS_KASA") or ("1" if os.environ.get("SHOTS_HOME") else "0")}
+os.environ.update(HOME)
+LANG = os.environ.get("ALICE_LANG") or os.environ.get("SHOTS_LANG", "en")  # of the model's words, too
+if not os.environ.get("SHOTS_SOCKET"):
+    os.environ["ALICE_LANG"] = LANG
 # The pictures show a made-up user, not whoever takes them (the app greets and labels the account by the login name)
 if os.environ.get("SHOTS_DEMO") == "1":
     for var in ("LOGNAME", "USER", "LNAME", "USERNAME"):
@@ -31,6 +42,9 @@ os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.
 
 from alice.app.server import AppServer, AppState  # noqa: E402
 from tests.conftest import FakeProvider, make_config  # noqa: E402
+
+os.environ.update(HOME)  # the tests' own setting, which came with that import, isn't meant for this
+Path(HOME["ALICE_HOME"]).mkdir(parents=True, exist_ok=True)
 
 DATES = '''from datetime import date
 
@@ -65,6 +79,10 @@ WORDS = {
                 "count both ends.\n\n| | Before | After |\n|---|---|---|\n| Same day | 0 | 1 |\n| Jan 1 to Jan 7 "
                 "| 6 | 7 |\n\nThe change is one line in `dates.py`:\n\n```python\nreturn (end - start).days + 1\n```\n\n"
                 "Both tests pass now.",
+        "make": "I'll write it as one file that opens anywhere.",
+        "file": "hello.html", "head": "Hello!", "line": "A small page, made by ALICE.",
+        "made": "Here it is. It's one file, so you can open it anywhere or send it to someone.",
+        "talk": "Hello! I'm here. Tell me what you need, and I'll get to it.",
     },
     "tr": {
         "title": "Kırılan tarih testini düzelt",
@@ -76,6 +94,10 @@ WORDS = {
                 "ucu da sayıyor.\n\n| | Önce | Sonra |\n|---|---|---|\n| Aynı gün | 0 | 1 |\n| 1 Ocak – 7 Ocak "
                 "| 6 | 7 |\n\nDeğişiklik `dates.py` içinde tek satır:\n\n```python\nreturn (end - start).days + 1\n```"
                 "\n\nİki test de geçiyor.",
+        "make": "Her yerde açılan tek bir dosya olarak yazıyorum.",
+        "file": "merhaba.html", "head": "Merhaba!", "line": "ALICE'in yaptığı küçük bir sayfa.",
+        "made": "Hazır. Tek dosya, istediğin yerde açabilir ya da birine gönderebilirsin.",
+        "talk": "Selam! Buradayım. Neye ihtiyacın olduğunu söyle, hemen başlayayım.",
     },
 }
 
@@ -96,15 +118,32 @@ def demo_model(lang: str):
         _call(w["again"], "run_command", {"command": test}, 4),
         {"content": w["done"]},
     ]
+    page = (f'<!doctype html><meta charset="utf-8"><title>{w["head"]}</title><style>body{{margin:0;min-height:100vh;display:grid;'
+            f'place-content:center;font:20px sans-serif;color:#222;background:#fff3ea}}</style><h1>{w["head"]}</h1><p>{w["line"]}</p>\n')
+    pages = [_call(w["make"], "write_file", {"path": w["file"], "content": page}, 5), _call("", "send_file", {"paths": [w["file"]]}, 6),
+             {"content": w["made"]}]
 
     def script(model: str, messages: list[dict[str, Any]], tools: Any = None, **kw: Any) -> Any:
         if not tools:  # a title or another side request: a short line
             return w["title"]
         last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=0)
         done = sum(1 for m in messages[last_user:] if m.get("role") == "assistant")
-        return steps[min(done, len(steps) - 1)]
+        asked = str(messages[last_user].get("content") or "").lower() if messages else ""
+        now = pages if re.search(r"\bpage\b|sayfa", asked) else [{"content": w["talk"]}] if re.search(r"\bhello\b|selam", asked) else steps
+        return now[min(done, len(now) - 1)]
 
     return script
+
+
+class Slow(FakeProvider):
+    """SHOTS_STREAM: the reply's words come one after another."""
+
+    def chat_stream(self, model: str, messages: Any, on_delta: Any, tools: Any = None, **kw: Any) -> Any:
+        result = self.chat(model, messages, tools, **kw)
+        for word in re.findall(r"\s*\S+\s*", str(result.message.get("content") or "")):
+            on_delta(word)
+            time.sleep(0.03)
+        return result
 
 
 def _png(w: int, h: int) -> bytes:
@@ -355,8 +394,8 @@ def main() -> None:
         work.mkdir(parents=True, exist_ok=True)
         (work / "dates.py").write_text(DATES, encoding="utf-8")
         (work / "test_dates.py").write_text(TEST, encoding="utf-8")
-        script = demo_model(os.environ["ALICE_LANG"])
-        factory = lambda pc: FakeProvider("a", script)  # noqa: E731
+        script = demo_model(LANG)
+        factory = lambda pc: (Slow if os.environ.get("SHOTS_STREAM") else FakeProvider)("a", script)  # noqa: E731
         mode = "yolo"  # the demo's commands run without a question in the pictures
     else:
         factory = lambda pc: FakeProvider("a", [])  # noqa: E731
@@ -365,6 +404,19 @@ def main() -> None:
     state = AppState(cfg, work, mode, provider_factory=factory)
     # /account/linked?link=shots is the browser's way back from a sign-in that worked; any other link ran out
     state.account.linked = lambda link, code: link == "shots"
+    if os.environ.get("SHOTS_SOCKET"):
+        from alice import i18n
+        from alice.app import web_host
+
+        cfg.data.setdefault("ui", {})["language"] = i18n.language()  # the home's own, which this made-up config doesn't know
+
+        state.token, state.account_name = os.environ.pop(web_host.TOKEN), os.environ.get("SHOTS_NAME", "Ada")
+        srv = web_host.listen_at(state, Path(os.environ["SHOTS_SOCKET"])).start()
+        signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
+        try:
+            threading.Event().wait()
+        finally:
+            srv.stop()
     bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
     # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs), and

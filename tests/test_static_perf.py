@@ -9,7 +9,7 @@ import os
 import httpx
 import pytest
 
-from alice.app import server
+from alice.app import server, statics
 from alice.app.server import AppServer, AppState, _accepts_gzip
 from tests.conftest import FakeProvider, make_config
 
@@ -75,8 +75,8 @@ def test_a_changed_file_gets_a_new_etag_and_new_bytes(base, tmp_path, monkeypatc
     static.mkdir()
     f = static / "app.js"
     f.write_text("let a = 1;\n" * 400, encoding="utf-8")
-    monkeypatch.setattr(server, "STATIC", static)
-    monkeypatch.setattr(server, "_STATIC_CACHE", {})
+    monkeypatch.setattr(statics, "STATIC", static)
+    monkeypatch.setattr(statics, "_STATIC_CACHE", {})
     old, body = _raw_get(base, "/static/app.js")
     assert body == f.read_bytes()
     f.write_text("let b = 2;\n" * 400, encoding="utf-8")

@@ -45,6 +45,7 @@ function applyPrefs() {
 applyPrefs();
 
 async function api(path, body) {
+  [path, body] = forChat(path, body);  // on the web: which chat this tab shows (place.js)
   const opts = { headers: { "X-Alice-Token": TOKEN } };
   if (body !== undefined) {
     opts.method = "POST";
@@ -53,8 +54,11 @@ async function api(path, body) {
   }
   try {
     const r = await fetch(path, opts);
+    aliceSignedOut(r.status, r);
     return await r.json();
   } catch (e) {
+    // in a browser the way to ALICE is the internet: no way through, or an answer that isn't hers
+    if (ALICE_WEB) return { ok: false, code: "unreachable", error: _("ALICE can't be reached right now. Check your connection and try again.") };
     return { ok: false, error: String(e) };
   }
 }
@@ -128,12 +132,8 @@ const IC = {
 
 marked.setOptions({ gfm: true, breaks: false });
 function renderMd(text) {
-  const html = DOMPurify.sanitize(marked.parse(text || ""), {
-    FORBID_TAGS: ["style", "form", "input", "button", "iframe", "object", "embed", "img"],
-    FORBID_ATTR: ["style"],
-  });
   const tpl = document.createElement("template");
-  tpl.innerHTML = html;
+  tpl.innerHTML = mdHtml(text);  // md.js
   // Wrap code blocks in a box with a header and a copy button.
   for (const pre of tpl.content.querySelectorAll("pre")) {
     const code = pre.querySelector("code");
@@ -788,9 +788,26 @@ async function openFile(f) {
   return openInApp(f);
 }
 async function openInApp(f) {
+  if (ALICE_WEB) return WEB_SHOWS.test(f.name) ? openInTab(f) : downloadFile(f);
   const r = await api("/api/reveal", { path: f.path });
   if (r && !r.ok) toast(r.error || _("could not open"));
 }
+/* On the web no program of the computer can open a file and there is no folder to show it in: it opens in a tab of its
+   own when a browser can show it, and "Show in folder" is "Download". Both ask /api/file_get, which only gives what ALICE
+   sent; the tab has no origin (alice/account/web_rules.py shown), so a page she made can't reach this one. */
+const WEB_SHOWS = /\.(png|jpe?g|gif|webp|svg|bmp|html?|txt|log|json|mp3|wav|ogg|flac|mp4|webm)$/i;
+const fileAddress = (f) => "/api/file_get?path=" + encodeURIComponent(f.path);
+function openInTab(f) { window.open(fileAddress(f) + "&inline=1", "_blank", "noopener"); }
+function downloadFile(f) {
+  const a = el("a");
+  a.href = fileAddress(f);
+  a.download = f.name || "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+const FOLDER_WORD = ALICE_WEB ? _("Download") : _("Show in folder");
+function showInFolder(f) { return ALICE_WEB ? downloadFile(f) : api("/api/reveal", { path: f.path, folder: true }); }
 function fileKind(name) {
   for (const [rx, label, color] of FILE_KIND) if (rx.test(name)) return [label, color];
   return [_("file"), "var(--faint)"];
@@ -810,13 +827,13 @@ async function previewFile(f) {
     const kind = typeof luFileKind === "function" ? luFileKind(r.name)[0] : fileKind(r.name)[0];
     title.append(el("b", "", r.name), el("small", "", kind + (r.size ? " · " + fmtSize(r.size) : "")));
     const acts = el("span", "pv-acts");
-    if (r.app) {
-      const inApp = el("button", "btn ghost pv-app", _("Open in app"));
-      inApp.title = _("Opens with the program this computer uses for this file type");
+    if (ALICE_WEB ? WEB_SHOWS.test(r.name) : r.app) {
+      const inApp = el("button", "btn ghost pv-app", ALICE_WEB ? _("Open") : _("Open in app"));
+      inApp.title = ALICE_WEB ? _("Opens in a new tab") : _("Opens with the program this computer uses for this file type");
       inApp.addEventListener("click", () => { closeDialog(); openInApp(f); });
       acts.appendChild(inApp);
     }
-    acts.append(iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true })),
+    acts.append(iconAct(ALICE_WEB ? AT_ICONS.download : IC.folder, FOLDER_WORD, () => showInFolder(f)),
                 iconAct(IC.x, _("Close"), closeDialog));
     head.append(ext, title, acts);
     const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); closeDialog(); } };
@@ -1147,6 +1164,7 @@ async function applyUpdate() {
   $("#upText").textContent = r.note + _(" — ALICE is restarting, a new window opens shortly.");
 }
 async function checkUpdate() {
+  if (ALICE_WEB) return toast(_("ALICE is kept up to date on the server"));
   toast(_("Checking for updates…"));
   const u = await api("/api/update/check", {});
   if (!u) return toast(_("Could not check"));
@@ -1157,6 +1175,7 @@ async function checkUpdate() {
 function applyStatus(s) {
   Object.assign(S.status, s);
   const st = S.status;
+  if (s.session && !(typeof isCloud === "function" && isCloud())) showsChat(s.session);
   // Session time counts from the chat's first opening (it isn't reset when the page reloads or the app reopens).
   if (s.started) S.started = s.started * 1000;
   if ("team" in s) renderTeam(s.team);
@@ -1168,6 +1187,7 @@ function applyStatus(s) {
   if (st.version) $("#ver").textContent = "ALICE " + st.version;
   if ("update" in s) renderUpdate(s.update);
   if (st.user) { $("#userName").textContent = st.user; $("#avatar").textContent = st.user[0].toUpperCase(); }
+  else if (ALICE_WEB) $("#userName").textContent = _("Your account");  // nobody has told ALICE a name yet
   if (st.mode) {
     const [label, , icon] = MODES[st.mode] || [st.mode, "", IC.shield];
     $("#modeLabel").textContent = label;
@@ -1228,8 +1248,11 @@ function applyStatus(s) {
 }
 async function refreshStatus() {
   if (typeof isCloud === "function" && isCloud()) return refreshCloudStatus();  // the open chat is a cloud chat (cloud.js)
+  const asked = S.status.session;
   const s = await api("/api/state");
+  if (ALICE_WEB && asked !== S.status.session) return s;  // another chat was opened meanwhile
   if (s && s.version && !(typeof isCloud === "function" && isCloud())) applyStatus(s);
+  return s;
 }
 $("#upApply").addEventListener("click", applyUpdate);
 $("#upLater").addEventListener("click", () => {
