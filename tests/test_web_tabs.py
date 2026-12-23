@@ -163,6 +163,9 @@ def test_a_tab_whose_chat_isnt_open_leaves_nothing_open(tabs, state):
     one, _two = tabs
     for path in ("/api/changes", "/api/usage", "/api/subagents", "/api/commands", "/api/files", "/api/procs", "/api/workflows"):
         assert "error" not in str(one.get(path))[:20], path
+    end = time.monotonic() + 10
+    while state.background and time.monotonic() < end:  # the answer is out before the chat is closed
+        time.sleep(0.02)
     assert state.background == {}
     assert one.http.get("/api/changes", params={"sid": "../x"}).status_code == 400
 
