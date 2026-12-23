@@ -75,7 +75,10 @@ function start(page) {
       const g = svg("g"), black = svg("path", { class: "b", "stroke-width": tail.w + 2 * tail.edge }), body = svg("path", { class: "o", "stroke-width": tail.w });
       g.append(black, body); const stripes = [];
       for (; bands[band] < tail.len[b]; band++) if (own.length ? bands[band] > 0 : bands[band] > tail.len[a] + tail.w && bands[band] < tail.len[b] - tail.w * 1.2) {
-        const at = bands[band], i = tail.len.findIndex((v) => v >= at), e = Math.max(i + 1, tail.len.findIndex((v) => v >= at + tail.w * .62)), k = svg("path", { class: "b", d: path(i, e), "stroke-width": tail.w }), s = svg("path", { class: "s", d: path(i, e), "stroke-width": tail.w });
+        const spot = (at) => { const i = tail.len.findIndex((v) => v >= at); return [i, Math.max(i + 1, tail.len.findIndex((v) => v >= at + tail.w * .62))]; }, bend = ([i, e]) => { const g = (n) => { const u = Math.max(0, Math.min(pts.length - 2, n)); return Math.atan2(pts[u + 1][1] - pts[u][1], pts[u + 1][0] - pts[u][0]); }, d = Math.abs(g(i - 2) - g(e + 1)); return Math.min(d, 2 * Math.PI - d); };
+        // a stripe never sits in a tight bend, where its edges would fold over each other
+        const near = own.length ? [0] : [0, .6, -.6, 1.2, -1.2, 1.8, -1.8].filter((o) => bands[band] + o * tail.w > tail.len[a] + tail.w && bands[band] + o * tail.w < tail.len[b] - tail.w * 1.2), best = near.find((o) => bend(spot(bands[band] + o * tail.w)) < .3) ?? near.reduce((x, o) => bend(spot(bands[band] + o * tail.w)) < bend(spot(bands[band] + x * tail.w)) ? o : x, 0);
+        const at = bands[band] + best * tail.w, [i, e] = spot(at), k = svg("path", { class: "b", d: path(i, e), "stroke-width": tail.w }), s = svg("path", { class: "s", d: path(i, e), "stroke-width": tail.w });
         const [x1, y1] = pts[i], [x2, y2] = pts[e], q = tail.edge * .9 / Math.max(1, Math.hypot(x2 - x1, y2 - y1)); k.setAttribute("d", `M${x1 - (x2 - x1) * q} ${y1 - (y2 - y1) * q}L` + path(i, e).slice(1) + `L${x2 + (x2 - x1) * q} ${y2 + (y2 - y1) * q}`);
         const w = svg("g"); w.append(k, s); w.style.display = "none"; g.append(w); stripes.push([tail.len[e] + 6, w]);
       }
@@ -219,7 +222,7 @@ function start(page) {
   let size = "", soon = 0; const shape = new ResizeObserver(() => { const s = main.offsetWidth + " " + main.offsetHeight; if (s === size) return; size = s; clearTimeout(soon); soon = setTimeout(() => { lay(); if (calm) grow(tail.all); wake(); }, begun ? 120 : 0); }); shape.observe(main);
   (document.fonts?.ready || Promise.resolve()).then(() => { if (dead) return; size = main.offsetWidth + " " + main.offsetHeight; lay(); if (calm) { stations.forEach(finish); grow(tail.all); begun = true; } live(); });
   const t0 = matchMedia("(prefers-color-scheme: dark)").matches, now = root.dataset.theme || (t0 ? "dark" : "light"); if (!noir) $("[data-job=dark]").textContent = now === "dark" ? T.light : T.dark;
-  window.she = { her, tail, stations, stop, get stopped() { return stopped; } };
+  window.she = { her, tail, stations, stop, again: (n) => { n.classList.remove("done"); if (calm) finish(n); wake(); }, get stopped() { return stopped; } };
 
   return () => {
     dead = true; life.off = true; end.abort(); wake(); shape.disconnect(); eyesOn.forEach((w) => w.disconnect()); clearTimeout(soon); film?.pause(); root.classList.remove("pick"); page.classList.remove("busy");

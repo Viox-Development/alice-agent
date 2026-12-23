@@ -33,6 +33,19 @@
     catch { getSelection().selectAllChildren(b.parentNode.querySelector("code")); }
   });
 
+  // How far you are on this page of Lumiere stands under its name in the menu that stays.
+  let asked = 0;
+  addEventListener("scroll", () => { asked ||= requestAnimationFrame(() => { asked = 0; const b = document.querySelector(".page:not([hidden]) > .bar"); if (b) b.style.setProperty("--p", Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)).toFixed(3)); }); }, { passive: true });
+
+  // Only in the draft: which of the three drawings for Lemma shows, on every page at once.
+  const idea = (n, go) => {
+    root.dataset.idea = n; for (const b of document.querySelectorAll("[data-idea]")) if (b !== root) b.setAttribute("aria-pressed", b.dataset.idea === n);
+    if (!go) return; const at = document.querySelector(".page:not([hidden]) :is(.f-noir.wing, .proof, .part.line)"); if (!at) return;
+    const r = at.getBoundingClientRect(); if (r.top < -40 || r.bottom > innerHeight + 40) at.scrollIntoView({ block: r.height > innerHeight ? "start" : "center" });
+    window.she?.again(at);
+  };
+  if (document.querySelector(".try")) { idea("1"); document.addEventListener("click", (ev) => { const b = ev.target.closest(".try button"); if (b) idea(b.dataset.idea, true); }); }
+
   // The private preview holds all pages in one: the address after # says which one shows.
   if (views.length) {
     let end = null;

@@ -5,7 +5,9 @@ hf_author = "hayatexe"                    # every public model of this Hugging F
 first_notes = "0.8.0"                     # releases from this one on get a page here; older ones link to GitHub
 
 web_app = ""                              # address of ALICE in the browser. Empty: no page mentions it.
-about_approved = false                    # the same for text/about.*.md
+maker = "Hayat"                            # who makes ALICE Labs, as the about and privacy pages say it
+contact = ""                               # a mail address for those two pages; nothing stands there while it is empty
+about_approved = false                    # the about page (its words are in build.py)
 privacy_approved = false                  # true only after the text in text/privacy.*.md is approved and complete
 
 # What ALICE Labs makes. Each block is a door on the home page, in this order, and a name in the header. A new product is a new block:
@@ -24,5 +26,6 @@ tr = "Bilgisayarını senin yerine kullanan yapay zekâ ajanı. Windows, Linux, 
 # its page comes from its card, and this block goes.
 [[planned]]
 id = "lemma"
+idea = 1                                   # its drawing: 1 proof, 2 steps, 3 arcs
 name = "ALICE Lemma"
 short = "Lemma"
