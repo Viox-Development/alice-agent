@@ -6,6 +6,8 @@ name: UI shots
 # Not a required check: it uploads the pictures as an artifact, and goes red when a page error kept pictures from
 # being taken (scripts/ui_shots.mjs exits with 1, #1173).
 # "compare" (by hand only) is another job: the real desktop app and its web version, page by page, side by side.
+# "walk" (by hand only): the web version in Chrome, Firefox, WebKit and Safari, as a person goes through it, from making an
+# account to signing out (scripts/web_app/walk.mjs).
 on:
   pull_request:
     paths:
@@ -20,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Only these pictures, with commas: "desktop", "phone", "layers", "live", "cloud" (empty: all). "compare": the desktop app beside its web version, and nothing else'
+        description: 'Only these pictures, with commas: "desktop", "phone", "layers", "live", "cloud" (empty: all). "compare": the desktop app beside its web version, and nothing else. "walk": the web version in real browsers, and nothing else'
         default: ""
       lang:
         description: 'Interface language ("en", "tr")'
@@ -38,7 +40,7 @@ permissions:
 
 jobs:
   shots:
-    if: inputs.only != 'compare'
+    if: inputs.only != 'compare' && inputs.only != 'walk'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -118,3 +120,81 @@ jobs:
       - name: Pictures in the log
         if: always()
         run: python scripts/ui_shots_log.py ui-compare/send
+
+  # The web version as a person meets it: the way in, an account with a passkey, a chat, every part, and out again. At
+  # https and with the two names a server has, because a browser gives neither the cookies nor a passkey for less.
+  walk:
+    if: inputs.only == 'walk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SHOTS_LANG: tr
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - name: The other browsers
+        run: |
+          npm i --no-save --no-package-lock --no-audit --no-fund playwright@1.66
+          npx playwright install --with-deps firefox webkit
+          sudo apt-get install -y libnss3-tools
+      - name: Start the web version
+        run: |
+          echo '127.0.0.1 app.alice.test account.alice.test' | sudo tee -a /etc/hosts
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+          python scripts/web_app/run.py --https > start.json 2> server.log &
+          for i in $(seq 1 180); do grep -q '"desktop_url"' start.json && break; sleep 1; done
+          mkdir -p "$HOME/.pki/nssdb"
+          certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password
+          certutil -d "sql:$HOME/.pki/nssdb" -A -t "C,," -n alice-demo -i "$(python -c 'import json; print(json.load(open("start.json"))["ca"])')"
+      - name: Chrome
+        if: always()
+        run: node scripts/web_app/walk.mjs start.json walk chrome
+      - name: Firefox
+        if: always()
+        run: node scripts/web_app/walk.mjs start.json walk firefox
+      - name: WebKit
+        if: always()
+        run: node scripts/web_app/walk.mjs start.json walk webkit
+      - name: The server's log
+        if: always()
+        run: cat server.log
+      - name: Pictures in the log
+        if: always()
+        run: python scripts/ui_shots_log.py walk
+
+  walk-safari:
+    if: inputs.only == 'walk'
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      SHOTS_LANG: tr
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - name: Start the web version
+        run: |
+          python scripts/web_app/run.py > start.json 2> server.log &
+          for i in $(seq 1 180); do grep -q '"desktop_url"' start.json && exit 0; sleep 1; done
+          tail -50 server.log
+          exit 1
+      - name: Safari
+        run: |
+          sudo safaridriver --enable
+          node scripts/web_app/walk.mjs start.json walk safari
+      - name: The server's log
+        if: always()
+        run: cat server.log
+      - name: Pictures in the log
+        if: always()
+        run: python scripts/ui_shots_log.py walk
