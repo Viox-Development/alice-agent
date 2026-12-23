@@ -55,13 +55,15 @@ const WZ_T = {
   accountTitle: _("Also with this computer off (optional)"),
   accountText: _("With an account, ALICE in the cloud answers while this computer is off, and on your phone. Your chats and keys stay here until you choose what goes up."),
   account: _("Continue with your account"),
+  openrouter: _("Sign in with OpenRouter"),
+  openrouterText: _("Nothing to copy: allow it on OpenRouter's page and ALICE gets a key of yours. Some models there are free."),
 };
 
 /* In a browser (place.js) ALICE is there already: the setup is the language and a model. It opens by itself while there is
    no model, until it was gone through once; what is installed on a computer isn't part of it. */
 if (ALICE_WEB) Object.assign(WZ_T, {
   welcomeText: _("Your own AI agent, in the browser. One step and it's ready: a model to think with."),
-  modelText: _("Paste an API key of your own. One is enough, and Gemini, Groq and OpenRouter have free ones. It is kept with your ALICE on the server, so the server can read it."),
+  modelText: _("Sign in with OpenRouter, or paste an API key of your own. One is enough, and Gemini, Groq and OpenRouter have free ones. It is kept with your ALICE on the server, so the server can read it."),
   doneText: _("Ask her anything below. Try: \"Plan my week and make it a document\" or \"Summarize today's technology news\"."),
 });
 const WZ_AFTER_MODEL = ALICE_WEB ? 4 : 2;
@@ -185,6 +187,13 @@ function wzModel() {
     body.appendChild(el("div", "wz-sec", wt("keysTitle")));
   }
   const keys = d.keys || [];
+  if (keys.some((k) => k.key === "OPENROUTER_API_KEY" && !k.set)) {
+    const or = el("div", "wz-key first"), head = el("div", "wz-key-head"), words = el("div");
+    words.append(el("b", "", "OpenRouter"), el("small", "", wt("openrouterText")));
+    head.append(words, wzBtn(wt("openrouter"), () => openrouterSignIn(async () => { await wzLoad(); if (WZ.step === 1) wzDraw(); }), ALICE_WEB));
+    or.appendChild(head);
+    body.appendChild(or);
+  }
   keys.forEach((k, i) => {
     const row = el("div", "wz-key");
     const head = el("div", "wz-key-head");

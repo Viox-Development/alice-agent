@@ -76,25 +76,34 @@ function openWebAccount() {
       const info = about.info || {}, ways = info.ways || {};
       body.appendChild(el("p", "mx-lead", webWho() ? _("You are signed in as {who}.", { who: webWho() }) : _("You are signed in.")));
 
+      if (info.reset) mxNote(body, _("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.", { date: webDay(info.reset.at) }));
+
       const devs = mxSec(body, _("Browsers and devices"), list.ok ? "" : list.error || _("didn't work"));
       for (const d of list.devices || []) webDevice(devs, d, draw);
 
-      const how = mxSec(body, _("How you sign in"));
-      for (const i of ways.identities || []) webItem(how, i.kind === "google" ? "Google" : _("Code by e-mail"), i.hint);
-      for (const k of ways.passkeys || []) webItem(how, _("Fingerprint, face or screen lock"), _("added {date}", { date: webDay(k.created) }));
-      if (ways.password) webItem(how, _("Name and password"), ways.name);
+      const how = mxSec(body, _("How you sign in"), webWaysNote());
+      const way = (kind, id, title, meta) => webItem(how, title, meta, btn("", _("Remove"), async () => {
+        if (!(await confirmSheet(_("Remove {name}?", { name: title }), _("You can't sign in with it any more. Your devices stay as they are."), _("Remove"), true))) return;
+        const r = await webAccount("remove_way", { kind, id });
+        if (r.ok) draw(); else toast(r.error || _("didn't work"));
+      }));
+      for (const i of ways.identities || []) way(i.kind, i.id, i.kind === "google" ? "Google" : _("Code by e-mail"), i.hint);
+      for (const k of ways.passkeys || []) way("passkey", k.id, _("Fingerprint, face or screen lock"), _("added {date}", { date: webDay(k.created) }));
+      if (ways.password) way("password", "", _("Name and password"), ways.name);
+      mxGo(how, _("Add another way to sign in"), "", async () => { const r = await webAddWay(draw); if (!r.ok) toast(r.error); });
 
       // with the account's keys only: there, off, and where it is done
       const keys = mxSec(body, _("On your own devices"));
       keys.appendChild(needsApp("keys"));
-      for (const name of [_("Add a device"), _("Add another way to sign in"), _("Recovery code"), _("Account fingerprint"), _("Your computers from here"), _("Delete the account")]) {
+      for (const name of [_("Add a device"), _("Recovery code"), _("Lost every device and the code?"), _("Account fingerprint"), _("Your computers from here"), _("Delete the account")]) {
         mxGo(keys, name, "", () => {}).disabled = true;
       }
 
       const end = mxSec(body, _("This account"));
       if (info.limited) webItem(end, _("Commands in the cloud"), _("Off for this account: cloud chats can talk, search the web and read the files you attach, but run no commands. Whoever runs the server can turn it on."));
       if (info.notice) mxGo(end, _("What this server keeps, and who can read it"), "", () => openSheet((c) => { const t = el("p", "sub", info.notice); t.style.whiteSpace = "pre-wrap"; c.append(el("h3", "", _("What this server keeps, and who can read it")), t); }));
-      if (info.usage) webItem(end, _("Space used"), _("{size} of {most}", { size: webSize(info.usage.bytes), most: webSize(info.usage.most_bytes) }));
+      if (info.usage) webItem(end, _("Space used"), webSpace(info, webSize));
+      mxGo(end, _("Restart ALICE"), "", webRestart);
       mxGo(end, _("Sign out"), "", () => webSignOut());
       mxGo(end, _("Sign out of every browser"), "", () => webSignOut(true));
     };
@@ -103,4 +112,17 @@ function openWebAccount() {
     draw();
   }, _("More"));
 }
-if (ALICE_WEB) webAbout();
+/* The first visit on a phone: without a model ALICE can't answer, so the ways to one are asked for once in this browser, as
+   the wide page's setup does (wizard.js). */
+async function webFirstVisit() {
+  const seen = "alice.wizard", d = await api("/api/features");
+  if (!d || d.has_model !== false) return;
+  try { if (localStorage.getItem(seen)) return; localStorage.setItem(seen, "1"); } catch (e) { /* storage is off: it asks each time */ }
+  const pick = await pickSheet(_("Connect a model"), _("ALICE needs one to think with. One is enough, and it is kept with your ALICE on the server, so the server can read it."), [
+    ["openrouter", _("Sign in with OpenRouter"), _("Nothing to copy, and some models are free")],
+    ["key", _("Paste an API key"), _("Gemini, Groq and others have free ones")],
+    ["", _("Skip for now"), ""]]);
+  if (pick === "openrouter") openrouterSignIn(() => api(stateUrl()).then(applyStatus));
+  else if (pick === "key") { show("more"); popAll("more"); sxPhoneOpen("apikeys"); }
+}
+if (ALICE_WEB) { webAbout(); window.addEventListener("load", webFirstVisit); }

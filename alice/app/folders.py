@@ -53,13 +53,17 @@ def _first_dir(*names: str) -> Path | None:
 
 
 def places(clone_root: Path | None = None) -> list[dict[str, str]]:
-    """Quick places: home, desktop, documents, downloads, GitHub, and (on Windows) drives if present."""
+    """Quick places: home, desktop, documents, downloads, GitHub, and (on Windows) drives if present. On the web her
+    machine has no desktop and nothing of the person's outside their home, so those two aren't offered there."""
+    from alice import hosts
+
+    web = hosts.place() == hosts.WEB
     out: list[dict[str, str]] = [{"label": _("Home"), "path": str(Path.home()), "icon": "home"}]
     for label, icon, names in ((_("Desktop"), "screen", ("Desktop", "Masaüstü")),
                                (_("Documents"), "file", ("Documents", "Belgeler")),
                                (_("Downloads"), "down", ("Downloads", "İndirilenler"))):
         p = _first_dir(*names)
-        if p:
+        if p and not (web and icon == "screen"):
             out.append({"label": label, "path": str(p), "icon": icon})
     if clone_root and clone_root.is_dir():
         out.append({"label": "GitHub", "path": str(clone_root), "icon": "branch"})
@@ -68,7 +72,7 @@ def places(clone_root: Path | None = None) -> list[dict[str, str]]:
             root = Path(f"{letter}:\\")
             if root.exists():
                 out.append({"label": f"{letter}:", "path": str(root), "icon": "disk"})
-    else:
+    elif not web:
         out.append({"label": _("Root"), "path": "/", "icon": "disk"})
     return out
 

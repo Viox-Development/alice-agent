@@ -469,7 +469,7 @@ class AccountStore:
         """Another way to sign in, for an approved device whose user has just proven who they are."""
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             for identity in identities:
                 if self._add_identity(db, account, identity, now):
                     self._log(db, now, account, device, identity.kind + "-added", True, address)
@@ -482,7 +482,7 @@ class AccountStore:
         has just proven who they are. name: what the account is signed in to with from now on."""
         name, now = check_name(name), self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             other = db.execute("SELECT id FROM accounts WHERE name = ?", (name,)).fetchone()
             if other is not None and other[0] != account:
                 raise NameTaken()
@@ -494,21 +494,19 @@ class AccountStore:
     def remove_passkey(self, account: str, device: str, key: str, address: str) -> None:
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             if not db.execute("DELETE FROM passkeys WHERE account = ? AND id = ?", (account, key)).rowcount:
                 raise AccountError("No such passkey.")
-            if self._count_ways(db, account) < 1:
-                raise AccountError("Add another way to sign in first: this is the only one.")
+            self._keeps_a_way(db, account, device)
             self._log(db, now, account, device, "passkey-remove", True, address)
 
     def remove_password(self, account: str, device: str, address: str) -> None:
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             db.execute("UPDATE accounts SET name = ?, password = ?, totp = x'', totp_last = -1 WHERE id = ?",
                        ("u-" + secrets.token_hex(8), NO_PASSWORD, account))
-            if self._count_ways(db, account) < 1:
-                raise AccountError("Add another way to sign in first: this is the only one.")
+            self._keeps_a_way(db, account, device)
             self._log(db, now, account, device, "password-removed", True, address)
 
     def usage(self, account: str) -> dict[str, int]:
@@ -573,7 +571,7 @@ class AccountStore:
     def remove_identity(self, account: str, device: str, kind: str, subject: bytes, address: str) -> None:
         now = self._clock()
         with self._tx() as db:
-            self._approved(account, device)
+            self._may_change_ways(db, account, device)
             if not db.execute("DELETE FROM identities WHERE account = ? AND kind = ? AND subject = ?",
                               (account, kind, subject)).rowcount:
                 raise AccountError("That isn't a way to sign in to this account.")
@@ -581,8 +579,7 @@ class AccountStore:
                                                   (account,)).fetchone():
                 # The account belongs to its address. Without one, the same mailbox could open a second account.
                 raise AccountError("Add another mail address first: the account needs one.")
-            if self._count_ways(db, account) < 1:
-                raise AccountError("Add another way to sign in first: this is the only one.")
+            self._keeps_a_way(db, account, device)
             self._log(db, now, account, device, kind + "-removed", True, address)
 
     def admit(self, account: str, method: str, device: crypto.PublicKeys, device_name: str, kind: str, address: str,
@@ -1182,6 +1179,23 @@ class AccountStore:
     # Vaults (#1054 step 3) --------------------------------------------------------------------------------------
     # The server only stores what devices send: wrapped keys and items it can't open (the devices vault) or opens with
     # its own key (the cloud vault). It checks who may write what and that everything is on the current generation.
+
+    def _may_change_ways(self, db, account: str, who: str) -> None:
+        """An approved device of the account, or one of its browsers (browsers.py) that is signed in; whoever calls has seen
+        that its user has just proven who they are."""
+        if not who.startswith("web:"):
+            self._approved(account, who)
+        elif db.execute("SELECT 1 FROM browsers WHERE id = ? AND account = ?", (who, account)).fetchone() is None:
+            raise AccountError("Sign in again.")
+
+    def _keeps_a_way(self, db, account: str, who: str) -> None:
+        """After one was removed. A browser is let in with a second step (second.py), so it also leaves one of those."""
+        if self._count_ways(db, account) < 1:
+            raise AccountError("Add another way to sign in first: this is the only one.")
+        if who.startswith("web:") and not db.execute(
+                "SELECT (SELECT COUNT(*) FROM passkeys WHERE account = a.id) + (a.password != ?) FROM accounts a WHERE a.id = ?",
+                (NO_PASSWORD, account)).fetchone()[0]:
+            raise AccountError("Add another fingerprint or a password first: without one you can't sign in to a browser.")
 
     def _approved(self, account: str, device: str) -> Device:
         d = self.device(account, device)

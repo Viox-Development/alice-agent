@@ -885,7 +885,7 @@ async function drawOnboarding() {
   const hasModel = ALICE_WEB ? all.has_model : !!(all && (all.providers || []).some((p) => p.enabled && !p.hidden && (p.models || []).length));
   const core = !!(sys && sys.core && sys.core.running);
   const steps = [
-    [hasModel, IC.key, _("Connect a model"), ALICE_WEB ? _("Paste an API key of yours: Gemini and OpenRouter have free ones.") : _("Paste a free API key (Gemini recommended) or sign in with your ChatGPT account."),
+    [hasModel, IC.key, _("Connect a model"), ALICE_WEB ? _("Sign in with OpenRouter, or paste an API key of yours: Gemini and OpenRouter have free ones.") : _("Paste a free API key (Gemini recommended) or sign in with your ChatGPT account."),
       _("Add a key"), () => showSettings("apikeys")],
   ];
   if (!ALICE_WEB) steps.push([core, IC.term, _("Start the core"), _("Runs in the background for notifications, scheduled tasks and \"Hey Alice\"."),

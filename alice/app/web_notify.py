@@ -10,13 +10,17 @@ from __future__ import annotations
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from alice.app.reply_notify import Presence, preview
 from alice.i18n import _
 
 REPEAT = 600.0  # s: the same words are not sent again within this
+KEEP = 60.0  # s: what nobody was there to pass on waits this long. An ALICE that was started for a planned task can be done
+# with it before the account server listens (push.py looks every two seconds)
 
 
 def push(title: str, body: str = "", tag: str = "alice", go: str = "", now: bool = False) -> dict[str, Any]:
@@ -59,6 +63,8 @@ class WebNotify:
         self.bus, self.presence, self.clock = bus, presence, clock
         self._said: dict[tuple[str, str], float] = {}
         self._lock = threading.Lock()
+        self._listeners = 0  # of the account server's
+        self._kept: deque[tuple[float, dict[str, Any]]] = deque(maxlen=20)
 
     def start(self) -> WebNotify:
         from alice.core import notify
@@ -85,6 +91,25 @@ class WebNotify:
                 return False
             self._said = {k: at for k, at in self._said.items() if now - at < REPEAT}
             self._said[same] = now
-        what["tag"] = what["tag"] or f"news-{int(time.time())}"
-        self.bus.publish(what)
+            what["tag"] = what["tag"] or f"news-{int(time.time())}"
+            if not self._listeners:
+                self._kept.append((now, what))
+            self.bus.publish(what)
         return True
+
+    @contextmanager
+    def listen(self) -> Iterator[queue.Queue]:
+        """The events for the account server, which passes notifications on: first what was said while it wasn't there."""
+        with self._lock:
+            events, now = self.bus.subscribe(), self.clock()
+            for at, what in self._kept:
+                if now - at < KEEP:
+                    events.put_nowait(what)
+            self._kept.clear()
+            self._listeners += 1
+        try:
+            yield events
+        finally:
+            with self._lock:
+                self._listeners -= 1
+            self.bus.unsubscribe(events)

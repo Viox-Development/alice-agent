@@ -86,19 +86,48 @@ const connectBack = () => location.origin + "/connect/return";
 /* Connect (Google, Spotify, ...) in a browser: the service's page opens in a tab, and comes back to the account server
    (alice/account/connect_return.py). Called from the press itself: a tab that opens later is blocked. As an app on a
    Home Screen there are no tabs, and one that opened wouldn't know who is signed in: the service opens in place. */
-async function connectService(what) {
+function connectService(what, again) { return openTrip(() => api("/api/connect/auth", what), again); }
+/* ask: the request whose answer has the page to open. again: what to draw when the person is back. */
+async function openTrip(ask, again) {
   const alone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
   const tab = alone ? null : window.open("", "_blank");
   if (tab) tab.opener = null;
-  const r = await api("/api/connect/auth", what);
-  if (!r || !r.ok || !/^https:\/\//.test(r.url || "")) {
+  const r = await ask();
+  if (!r || !r.ok || !/^https?:\/\//.test(r.url || "")) {
     if (tab) tab.close();
     return { ok: false, error: (r && r.error) || _("didn't work") };
   }
   if (tab) tab.location.replace(r.url); else location.assign(r.url);
-  window.addEventListener("focus", () => sxRedraw(), { once: true });  // back from there: is it connected now?
+  window.addEventListener("focus", () => (again || sxRedraw)(), { once: true });  // back from there: is it connected now?
   return { ok: true, note: _("Allow it on the page that opened, then come back here.") };
 }
+/* A model key without copying one: OpenRouter asks its person, and ALICE gets a key of theirs (alice/connect/openrouter.py).
+   On a computer ALICE opens the default browser and waits there herself. */
+async function openrouterSignIn(again) {
+  const r = ALICE_WEB ? await connectService({ name: "openrouter" }, again) : await api("/api/connect/auth", { name: "openrouter" });
+  if (!ALICE_WEB && r && r.ok) window.addEventListener("focus", () => (again || sxRedraw)(), { once: true });
+  toast((r && (r.note || r.error)) || _("didn't work"));
+}
+/* Stops the person's ALICE on the server and starts her again (alice/account/web.py). What it would break off is said first. */
+async function webRestart() {
+  if (!(await confirmDialog(_("Restart ALICE?"), _("She is back in a few seconds. Chats, files and memory stay as they are."), _("Restart")))) return;
+  const go = (more) => api("/api/account/action", { action: "restart", ...more });
+  let r = await go();
+  if (r && r.code === "working") {
+    if (!(await confirmDialog(_("Restart anyway?"), r.error, _("Restart anyway")))) return;
+    r = await go({ sure: true });
+  }
+  toast(r && r.ok ? _("ALICE is starting again") : (r && r.error) || _("didn't work"));
+}
+// What the account takes up: the person's ALICE on the server, and what their phone and computers keep in the account.
+function webSpace(info, size) {
+  const part = (u, all, some) => u && (u.most_bytes ? all(size(u.bytes), size(u.most_bytes)) : some(size(u.bytes)));
+  return [part(info.space, (n, most) => _("Your ALICE here: {size} of {most}", { size: n, most }), (n) => _("Your ALICE here: {size}", { size: n })),
+    part(info.usage, (n, most) => _("From your phone and computers: {size} of {most}", { size: n, most }), () => "")].filter(Boolean).join(" · ");
+}
+// Another way to sign in: on the account's own page, which brings it back here. The server wants a sign-in from just now.
+const webAddWay = (again) => openTrip(() => api("/api/account/action", { action: "add_way" }), again);
+const webWaysNote = () => _("To add or remove one, you have to have signed in here in the last ten minutes. If you haven't, sign out and sign in again first.");
 // The address a service has to know before it sends anybody back, ready to copy.
 function connectAddress() {
   const f = sxField("", connectBack(), { mono: true, label: _("Return address") });

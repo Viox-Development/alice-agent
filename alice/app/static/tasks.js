@@ -50,7 +50,8 @@ function drawTasks() {
   const head = el("div", "page-head");
   const t = el("div");
   t.append(el("h1", "", _("Tasks")),
-    el("p", "", _("Give ALICE a lasting duty: it carries it out on your computer while you're away and asks you when a decision is needed (on the desktop and the phone).")));
+    el("p", "", ALICE_WEB ? _("Give ALICE a lasting duty: she carries it out while you're away, also with this page closed, and asks you when a decision is needed.")
+      : _("Give ALICE a lasting duty: it carries it out on your computer while you're away and asks you when a decision is needed (on the desktop and the phone).")));
   const nb = el("button", "btn primary");
   nb.append(svg(IC.plus), document.createTextNode(_("New task")));
   nb.addEventListener("click", () => taskDialog(null));

@@ -48,6 +48,7 @@ ASK = 300.0  # how often one with an open tab says when she is needed again (for
 MOST_AT_ONCE = 64  # requests to one ALICE; each tab holds one for its events and sends a dozen when it opens
 CONNECT = 10.0
 MAX_HEAD = 64 * 1024
+SPACE = 60.0  # what an ALICE takes up on the disk is looked at again after this
 UNIX = hasattr(socket, "AF_UNIX")
 
 Launch = Callable[[str, Path, Path, str, str], tuple[list[str], dict[str, str]]]
@@ -63,6 +64,15 @@ class Busy(Exception):
 
 class Down(Exception):
     """This ALICE didn't start, or doesn't answer."""
+
+
+class Working(Exception):
+    """Restarting this ALICE would break something off. why: "busy" (a turn, a task), "commands" (a program of hers still
+    runs) or "silent" (she doesn't say)."""
+
+    def __init__(self, why: str):
+        super().__init__(why)
+        self.why = why
 
 
 def home(account: str, root: Path) -> Path:
@@ -89,6 +99,10 @@ class Runner(Protocol):
 
     def close(self) -> None:
         """The account server ends."""
+        ...
+
+    def space(self, account: str) -> tuple[int, int]:
+        """(bytes she has used on the disk, how many she may use or 0). Raises Down."""
         ...
 
     def found(self) -> list[dict[str, Any]]:
@@ -125,6 +139,12 @@ class Contained:
 
     def close(self) -> None:
         pass  # they go on, and WebApps.adopt() finds them again
+
+    def space(self, account: str) -> tuple[int, int]:
+        try:
+            return web_app.space(account)
+        except (web_app.HelperError, ValueError, KeyError, TypeError) as e:
+            raise Down(str(e)) from None
 
     def found(self) -> list[dict[str, Any]]:
         try:
@@ -217,6 +237,16 @@ class Process:
         self.closed = True
         for account in list(self.procs):
             self.stop(account)
+
+    def space(self, account: str) -> tuple[int, int]:
+        used = 0
+        for folder, _dirs, files in os.walk(home(account, self.root)):
+            for name in files:
+                try:
+                    used += os.lstat(os.path.join(folder, name)).st_size
+                except OSError:
+                    continue  # gone meanwhile
+        return used, 0
 
     def found(self) -> list[dict[str, Any]]:
         return []
@@ -331,6 +361,7 @@ class WebApps:
         self._apps: dict[str, App] = {}
         self._failed: dict[str, float] = {}
         self._ending: dict[str, threading.Event] = {}  # being stopped now
+        self._space: dict[str, tuple[float, tuple[int, int]]] = {}
         self._lock = threading.Lock()
         self._room = threading.Lock()  # one at a time looks for a place
         self._over = threading.Event()
@@ -400,6 +431,39 @@ class WebApps:
             return str(app.ask("/api/hello", 3.0).get("lang") or "")
         except (OSError, ValueError, AttributeError):
             return ""
+
+    def space(self, account: str) -> tuple[int, int] | None:
+        """(bytes the account's ALICE has used on the disk, how many she may use or 0), or None when nobody can say."""
+        at, said = self._space.get(account, (-SPACE, (0, 0)))
+        if self.clock() - at < SPACE:
+            return said
+        try:
+            said = self.runner.space(account)
+        except Down as e:
+            self.log(f"[web] {account}: its space isn't known: {e}")
+            return None
+        self._space = {a: v for a, v in self._space.items() if self.clock() - v[0] < SPACE} | {account: (self.clock(), said)}
+        return said
+
+    def restart(self, account: str, lang: str = "", sure: bool = False) -> None:
+        """Her person wants her stopped and started again, open tabs or not. Raises Working, unless they are sure, when
+        that would break something off, and Full or Down as wake() does."""
+        with self._lock:
+            app = self._apps.get(account)
+        if app is not None and app.up:
+            if not sure:
+                try:
+                    said = app.ask("/api/web/idle", 5.0)
+                    why = "busy" if said.get("busy") else "commands" if said.get("commands") else ""
+                except (OSError, ValueError, AttributeError):
+                    why = "silent"
+                if why:
+                    raise Working(why)
+            if self._away(app):
+                self.log(f"[web] {account}: stopped to start again, its person asked")
+        with self._lock:
+            self._failed.pop(account, None)
+        self.wake(account, lang)
 
     def running(self) -> list[str]:
         with self._lock:

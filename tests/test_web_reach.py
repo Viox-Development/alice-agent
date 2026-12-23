@@ -5,6 +5,7 @@ way back from a service (alice/account/connect_return.py, alice/connect/web.py),
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.server
 import io
 import json
@@ -13,6 +14,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import urllib.parse
 import zipfile
@@ -185,6 +187,59 @@ def test_who_gets_notifications(told):
     assert bob.post("/api/push", {"action": "off"})[1]["on"] == ""
 
 
+@unix
+def test_a_planned_task_that_ends_while_nobody_is_there_reaches_the_browser(tmp_path):
+    """The real app: asleep, started for the task, done with it before anybody listens to her."""
+    from alice.core.schedule import ScheduledTask, TaskStore
+
+    site = Site(tmp_path, launch=webapps.process_command)
+    sent = []
+    site.web.push.send = lambda url, body, headers: sent.append(body) or 201
+    try:
+        ada, r = Browser(site).sign_in(), Receiver()
+        account, apps = ada.session.account, site.web.apps
+        assert ada.get("/api/state")[0] == 200
+        assert ada.post("/api/push", {"action": "on", "subscription": r.json()})[0] == 200
+        home = webapps.home(account, site.root) / ".alice"
+        apps._away(apps._apps[account])
+        assert apps.running() == []
+        config = (home / "config.toml").read_text(encoding="utf-8")
+        (home / "config.toml").write_text(re.sub(r'(?m)^quiet_hours = .*', 'quiet_hours = ""', config), encoding="utf-8")
+        task = ScheduledTask(cron="0 7 * * *", prompt="Read the news", description="The news", pending=True, account=account)
+        TaskStore(home / "tasks.json").add(task)
+        rows = json.loads((home / "tasks.json").read_text(encoding="utf-8"))
+        (home / "tasks.json").write_text(json.dumps([{**row, "host": ""} for row in rows]), encoding="utf-8")
+        apps.planned.note(account, site.clock())
+        apps.look()  # nobody comes: the plan starts her
+        assert until(lambda: account in apps._apps and apps._apps[account].up, 30) and apps._apps[account].alone
+        done = lambda: json.loads((home / "tasks.json").read_text(encoding="utf-8"))[0]["last_result"] not in ("", "(running)")  # noqa: E731
+        assert until(done, 60)
+        assert sent == []
+        site.web.push.look()
+        assert until(lambda: sent, 10)
+        assert r.read(sent[0])["title"] == "Task: The news"
+    finally:
+        site.web.push.stop()
+        site.close()
+
+
+def test_what_nobody_heard_waits_a_moment_for_the_account_server():
+    from alice.app.server import EventBus
+
+    now, bus = [1000.0], EventBus()
+    tells = web_notify.WebNotify(bus, Presence(lambda: now[0]), lambda: now[0])
+    tells.tell(web_notify.push("old"))
+    now[0] += web_notify.KEEP
+    tells.tell(web_notify.push("new"))
+    with tells.listen() as events:
+        assert events.get_nowait()["title"] == "new"  # what is older was for then
+        tells.tell(web_notify.push("live"))
+        assert events.get_nowait()["title"] == "live" and events.empty()
+    with tells.listen() as events:
+        assert events.empty()  # once
+    assert bus._subs == []
+
+
 def test_she_can_t_flood():
     sent = []
     watch = push._Watch.__new__(push._Watch)
@@ -349,6 +404,110 @@ path = "/now"
         assert json.loads(ada.get("/api/browser/tabs")[2]).get("none") in (True, False)
     finally:
         site.close()
+
+
+@pytest.fixture
+def openrouter():
+    """OpenRouter's side of it (openrouter.ai/docs/guides/overview/auth/oauth): a code and its secret for a key."""
+    asked, answer = [], {"status": 200, "body": {"key": "sk-or-v1-test-0000", "user_id": "u"}}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            body = json.dumps(answer["body"]).encode()
+            self.send_response(answer["status"])
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield NS(asked=asked, answer=answer, url=f"http://127.0.0.1:{httpd.server_address[1]}/keys")
+    httpd.shutdown()
+
+
+def s256(verifier):
+    return b64(hashlib.sha256(verifier.encode()).digest())
+
+
+@unix
+def test_signing_in_with_openrouter_with_the_real_app(tmp_path, openrouter):
+    def launch(account, root, path, token, lang):
+        code = (f"import alice.connect.openrouter as o; o.EXCHANGE = {openrouter.url!r}\n"
+                "from alice.app.server import AppState; AppState._try_key = lambda *a: None\n"  # OpenRouter's model list
+                f"from alice.app.web_host import main; raise SystemExit(main(['--socket', {str(path)!r}]))")
+        return [sys.executable, "-c", code], webapps.process_command(account, root, path, token, lang)[1]
+
+    site = Site(tmp_path, launch=launch)
+    try:
+        ada = Browser(site).sign_in()
+        env = webapps.home(ada.session.account, site.root) / ".alice" / ".env"
+
+        def begin():
+            status, answer = ada.post("/api/connect/auth", {"name": "openrouter"})
+            assert status == 200 and answer["ok"], answer
+            there = urllib.parse.urlsplit(answer["url"])
+            assert (there.scheme, there.netloc, there.path) == ("https", "openrouter.ai", "/auth")
+            return dict(urllib.parse.parse_qsl(there.query))
+
+        asked = begin()
+        assert asked["callback_url"] == ORIGIN + "/connect/return" and asked["code_challenge_method"] == "S256"
+        back = f"/connect/return?code=c0de&state={asked['state']}"
+        assert Browser(site).sign_in("bob@example.com").get(back)[0] == 400 and openrouter.asked == []
+        status, _head, body = ada.get(back)
+        assert status == 200 and b"OpenRouter is connected" in body and b"sk-or" not in body, body
+        (sent,) = openrouter.asked
+        assert sent["code"] == "c0de" and sent["code_challenge_method"] == "S256" and s256(sent["code_verifier"]) == asked["code_challenge"]
+        assert "OPENROUTER_API_KEY=sk-or-v1-test-0000" in env.read_text(encoding="utf-8")  # where a pasted one goes
+        keys = {k["key"]: k for k in json.loads(ada.get("/api/keys")[2])["keys"]}
+        assert keys["OPENROUTER_API_KEY"]["set"] and json.loads(ada.get("/api/features")[2])["has_model"]
+        assert ada.get(back)[0] == 400  # once
+        # said no there: OpenRouter then sends neither a code nor the state
+        assert "You didn&#x27;t allow it." in ada.get("/connect/return?error=access_denied")[2].decode()
+        # the code didn't work: OpenRouter's reason, and nothing changes
+        openrouter.answer.update(status=403, body={"error": {"code": 403, "message": "Invalid code or code_verifier"}})
+        assert b"Invalid code or code_verifier" in ada.get(f"/connect/return?code=x&state={begin()['state']}")[2]
+        openrouter.answer.update(status=200, body={"key": "sk-other\nEVIL=1"})
+        assert b"the answer has no key" in ada.get(f"/connect/return?code=x&state={begin()['state']}")[2]
+        assert "EVIL" not in env.read_text(encoding="utf-8")
+    finally:
+        site.close()
+
+
+def test_signing_in_with_openrouter_on_a_computer(workdir, monkeypatch, openrouter):
+    import urllib.request
+
+    from alice.app.server import AppState
+    from alice.connect import openrouter as signs
+    from tests.conftest import FakeProvider, make_config
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(signs, "EXCHANGE", openrouter.url)
+    monkeypatch.setattr(AppState, "_try_key", lambda *a: None)
+    opened = []
+
+    def browser(url):
+        opened.append(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)))
+        port = urllib.parse.urlsplit(opened[0]["callback_url"]).port
+        assert opened[0]["callback_url"] == f"http://localhost:{port}/callback"  # as their guide writes it
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/callback?code=c0de&state={opened[0]['state']}", timeout=10).read()
+    monkeypatch.setattr("webbrowser.open", browser)
+    state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]}, providers={"a": {"base_url": "x", "api_key_env": ""}, "openrouter": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY"}}), workdir, "auto",
+                     provider_factory=lambda pc: FakeProvider(pc.name, lambda *a, **k: "ok"))
+    try:
+        events = state.bus.subscribe()
+        assert state.connect_auth("openrouter")["ok"]
+        said = []
+        while not said or said[-1].get("type") != "connect":
+            said.append(events.get(timeout=20))
+        assert said[-1] == {"type": "connect", "name": "openrouter", "ready": True}, said
+        assert s256(openrouter.asked[0]["code_verifier"]) == opened[0]["code_challenge"]
+        assert os.environ["OPENROUTER_API_KEY"] == "sk-or-v1-test-0000" and "sk-or" not in json.dumps(said)
+    finally:
+        os.environ.pop("OPENROUTER_API_KEY", None)
+        state.shutdown()
 
 
 # ------------------------------------------------------------------------------------------------------------ her files
