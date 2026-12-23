@@ -14,6 +14,7 @@ A stopped ALICE is started again for what she has planned (plans.py), when there
 from __future__ import annotations
 
 import functools
+import hashlib
 import http.client
 import io
 import json
@@ -51,6 +52,9 @@ CONNECT = 10.0
 MAX_HEAD = 64 * 1024
 ASKED = 10.0  # seconds for the whole of a short answer to this server's own question, however slowly it comes
 SAID = 64 * 1024  # ... and its bytes
+KEYS = "/api/web/keys"  # where she takes the API keys that her person's computers marked for her
+TELL = 20.0  # seconds she has for that, at her start too
+TELL_AGAIN = 60.0  # ... and until one who didn't take them is told again
 SPACE = 60.0  # what an ALICE takes up on the disk is looked at again after this
 UNIX = hasattr(socket, "AF_UNIX")
 
@@ -361,6 +365,8 @@ class App:
     works: bool = False  # she was busy at the last look: a turn, a task, a chat in the background
     alone: bool = False  # started for a plan, and nobody has come since
     asked: float = 0.0
+    told: str = field(default="", repr=False)  # which keys she has (a hash)
+    told_at: float = -TELL_AGAIN
 
     @property
     def up(self) -> bool:
@@ -382,6 +388,7 @@ class WebApps:
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self.planned, self.known = planned, known or (lambda _account: True)
         self.given = given or (lambda _account: {"name": "", "limited": True})
+        self.marked: Callable[[str], dict[str, Any]] | None = None  # what goes to KEYS
         self._apps: dict[str, App] = {}
         self._failed: dict[str, float] = {}
         self._ending: dict[str, threading.Event] = {}  # being stopped now
@@ -594,6 +601,7 @@ class WebApps:
                     if not self._make_room():
                         raise
             self.log(f"[web] {app.account}: started")
+            self._say(functools.partial(self._tell, app))  # before her person's first request
         except Exception as e:  # noqa: BLE001 - whoever waits for it is told
             app.failed = Full if isinstance(e, Full) else Down
             with self._lock:
@@ -689,6 +697,7 @@ class WebApps:
             self._away(app)
             self.log(f"[web] {app.account}: stopped, it may run no programs any more")
             return
+        self._tell(app)
         if app.uses:
             if self.clock() - app.asked >= ASK:
                 self._works(app)
@@ -697,6 +706,24 @@ class WebApps:
         old = not app.current or limited != app.limited
         if self._stop(app, AWAY if old else min(self.idle, NOBODY) if app.alone else self.idle):
             self.log(f"[web] {app.account}: nobody there, stopped")
+
+    def _tell(self, app: App) -> None:
+        """The API keys that her person marked for her, when they aren't the ones she has."""
+        if self.marked is None or self.clock() - app.told_at < TELL_AGAIN:
+            return
+        said = self.marked(app.account)
+        mark = hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
+        if mark == app.told:
+            return
+        try:
+            taken = ask(app.path, app.token, KEYS, TELL, said).get("ok") is True
+        except (OSError, ValueError, AttributeError):
+            taken = False
+        if taken:
+            app.told = mark
+        else:
+            app.told_at = self.clock()
+            self.log(f"[web] {app.account}: she didn't take her person's keys")
 
     def _works(self, app: App) -> bool:
         """Is she needed although nobody is there? What she says is bounded: she could say yes for ever."""

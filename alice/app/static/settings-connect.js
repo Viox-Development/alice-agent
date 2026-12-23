@@ -167,6 +167,7 @@ SX_DRAW.apikeys = async () => {
       _("When a provider has more than one key"))));
   for (const parts of list) s.appendChild(sxKey(parts));
   s.appendChild(sxServer());
+  if (d.pc_hint) s.appendChild(sxNote(d.pc_hint));
   sxAccounts(page);
   return page;
 };
@@ -187,7 +188,7 @@ function sxKey(parts, o) {
   const m = /^(.*?)\s*\((.*)\)\s*$/.exec(k.label);
   const title = m ? m[1] : k.label, note = m ? m[2] : "";
   const pooled = !many && k.provider && k.set;
-  let sub = all ? (many ? _("connected") : (k.preview || _("connected")) + (k.source === "env" ? _(" · environment variable") : ""))
+  let sub = all ? (many ? _("connected") : (k.preview || _("connected")) + (k.source === "env" ? _(" · environment variable") : k.source === "pc" ? _(" · from your computer") : ""))
     : some ? _("missing: {fields}", { fields: parts.filter((p) => !p.set).map((p) => p.field).join(", ") }) : (k.help || note || _("no key"));
   if (pooled && (k.pool || []).length > 1) sub = _("{n} keys · {ready} ready", { n: k.pool.length, ready: k.pool.filter((x) => x.state === "ready").length });
   // a server added without a key (#1231): it works as it is; a key can still be added later

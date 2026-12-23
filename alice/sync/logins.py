@@ -630,6 +630,16 @@ def write_env(path: Path, changes: dict[str, str]) -> None:
     mem._write_atomic(path, ("\n".join(out) + "\n").encode("utf-8"), private=True)
 
 
+def marked_keys(home: Path) -> dict[str, str]:
+    """On the server: the API keys that the account's computers marked for the cloud, from the account's folder. Another
+    key in its .env, one that the server's owner put there, isn't one of them."""
+    from alice.config import read_env
+
+    names = _load(home / "sync" / "logins.json").get("env")
+    have = read_env(home / ".env") if isinstance(names, dict) and names else {}
+    return {n: have[n] for n in sorted(names or {}) if n in have and env_name_ok(n)}
+
+
 # ------------------------------------------------------------------- for Settings → Connections → Cloud and phone
 def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: dict[str, str]) -> dict[str, Any]:
     """Each provider login and where it lives ("cloud", "devices", or "local": on this PC, not synced yet), and the

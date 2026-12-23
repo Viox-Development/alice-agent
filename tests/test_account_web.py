@@ -1290,6 +1290,50 @@ def test_the_real_app_answers_on_its_socket_and_on_no_port(tmp_path):
 
 
 @unix
+def test_the_computer_s_marked_keys_work_in_the_real_app_and_nowhere_else(tmp_path):
+    from alice.sync import items, server
+    from alice.sync import logins as lg
+
+    site = Site(tmp_path, launch=webapps.process_command)
+    secret, there = "secret-key-of-ada-1234", tmp_path / "ada-s-computer"
+
+    def marks(on):
+        """She sets the mark on her computer; it, the server and her ALICE take their turns."""
+        lg.set_env(there / "sync", "GEMINI_API_KEY", on)
+        lg.LoginSync(there / "auths", there / "sync", "pc:aaaaaaaaaaaa", env=lambda: {"GEMINI_API_KEY": secret, "GROQ_API_KEY": "unmarked-key-5678"}
+                     ).run({v: items.ClientIO(pc, v) for v in lg.VAULTS}, scope=pc.account)
+        server.run_account(site.store, tmp_path, site.server.keys, pc.account)
+        site.web.apps.look()
+
+    def key():
+        rows = json.loads(ada.get("/lumiere/api/keys")[2])
+        row = next(r for r in rows["keys"] if r["key"] == "GEMINI_API_KEY")
+        return row["source"], row["preview"], rows["pc_hint"]
+
+    try:
+        bob = Browser(site).sign_in("bob@example.com")
+        assert "sign in" in json.loads(bob.get("/lumiere/api/keys")[2])["pc_hint"]  # no computer in his account
+        pc = signed_up(site, tmp_path)
+        ada = Browser(site).sign_in()
+        account = ada.session.account
+        assert key()[0] == "" and "turn them on" in key()[2]
+        (hosts.account_home(account, tmp_path) / ".env").write_text("GROQ_API_KEY=the-owner-s\n")
+        marks(True)
+        assert key() == ("pc", "••••1234", "")
+        page = ada.get("/lumiere/api/keys")[2].decode()
+        assert not any(k in page + "".join(site.logs) for k in (secret, "the-owner-s", "unmarked-key-5678")) and "5678" not in page
+        assert json.loads(ada.get("/lumiere/api/features")[2])["has_model"]
+        assert not any(secret.encode() in p.read_bytes() for p in webapps.home(account, tmp_path).rglob("*") if p.is_file() and not p.is_symlink())
+        assert next(r for r in json.loads(bob.get("/lumiere/api/keys")[2])["keys"] if r["key"] == "GEMINI_API_KEY")["source"] == ""
+        assert ada.post("/lumiere/api/web/keys", {"state": "on", "keys": {"GEMINI_API_KEY": "x"}})[0] == 403  # only this server says it
+        assert site.web.apps.restart(account, sure=True) is None and key()[0] == "pc"  # with her first answer
+        marks(False)
+        assert key()[0] == "" and "turn them on" in key()[2]
+    finally:
+        site.close()
+
+
+@unix
 def test_an_invitation_opens_an_account_in_the_browser_without_a_mail_address(tmp_path):
     """What the owner of a server without mail or Google hands out (alice server invite)."""
     made = Site(tmp_path)

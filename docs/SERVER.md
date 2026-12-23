@@ -399,6 +399,7 @@ site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is w
 | Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<public_host>/lumiere/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`). OpenRouter needs no app: signing in there gives the person's ALICE a model key of theirs |
 | Another way to sign in, or one less | in a browser that signed in in the last ten minutes, on the account page, which brings it back to that session alone. One passkey or password stays, and one mail address |
 | A restart | stops the person's ALICE and starts her again, from Cloud and phone. While she works it takes a second yes |
+| API keys | typed here, or marked on the account's computer (Settings, Cloud and phone, What ALICE in the cloud may use). Marked ones arrive within a minute, stay in her memory only and go when the mark does; one typed here comes first |
 | The microphone | the browser's. Writing down what it hears needs the person's Groq, Gemini or ElevenLabs key; a live call needs a Gemini key, and without one it goes sentence by sentence |
 
 **Commands.** An account runs no programs until you allow it, here as in its cloud chats (`alice server tools <id> on`).

@@ -191,6 +191,20 @@ def test_hostile_login_items_never_touch_the_disk_outside_the_folder(tmp_path):
     assert not (tmp_path / "pc1" / "escape.json").exists() and not (tmp_path / "escape.json").exists()
 
 
+def test_only_the_marked_keys_are_for_alice_in_the_browser(tmp_path):
+    w = World(tmp_path)
+    w.env["pc1"] = {"GEMINI_API_KEY": "g-123", "OPENAI_API_KEY": "o-456"}
+    w.srv_home.mkdir(parents=True)
+    (w.srv_home / ".env").write_text("GROQ_API_KEY=the-owner-s\n", encoding="utf-8")
+    assert lg.marked_keys(w.srv_home) == {}
+    lg.set_env(w.pc1.home, "GEMINI_API_KEY", True)
+    w.run(w.pc1, w.server)
+    assert lg.marked_keys(w.srv_home) == {"GEMINI_API_KEY": "g-123"}
+    lg.set_env(w.pc1.home, "GEMINI_API_KEY", False)
+    w.run(w.pc1, w.server)
+    assert lg.marked_keys(w.srv_home) == {}
+
+
 def test_marked_env_keys_reach_the_servers_env_and_nothing_else_does(tmp_path):
     w = World(tmp_path)
     w.env["pc1"] = {"GEMINI_API_KEY": "g-123", "OPENAI_API_KEY": "o-456", "PATH": "/evil"}

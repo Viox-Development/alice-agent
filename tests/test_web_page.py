@@ -492,6 +492,18 @@ def test_the_page_in_turkish(server):
     assert "Sign out" not in out["text"] and "Your devices" not in out["text"]
 
 
+def test_the_computer_s_keys_are_named_and_the_way_to_them_is_said(server):
+    out = page(server, """
+      const row = (source) => ({ key: "GEMINI_API_KEY", part_of: "GEMINI_API_KEY", label: "Gemini", field: "Key", provider: "gemini", set: !!source, source, preview: "••••1234", extra: [], pool: [] });
+      answers["/api/keys"] = () => ({ keys: [row("")], pc_hint: "Turn them on there." });
+      await p.settings("apikeys", 100); out.before = p.text("#setRows");
+      answers["/api/keys"] = () => ({ keys: [row("pc")], pc_hint: "" });
+      await p.settings("apikeys", 100); out.after = p.text("#setRows"); out.buttons = p.$$("#setRows button").map((b) => p.text(b));
+    """)
+    assert "Turn them on there." in out["before"] and "Turn them on there." not in out["after"]
+    assert "••••1234 · from your computer" in out["after"] and "Delete" not in out["buttons"]  # its mark is on the computer
+
+
 def test_memory_takes_the_place_of_an_open_project(server):
     out = page(server, """
       p.get("S").proj = { id: "20261201-120000-demo" }; p.$("#projectView").hidden = false;

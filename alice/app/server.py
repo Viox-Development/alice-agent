@@ -38,6 +38,7 @@ from alice import __version__, hosts, places
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
+from alice.app.pc_keys import PcKeys
 from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answer
 from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
@@ -1503,6 +1504,7 @@ class AppState:
             if pin.partition(":")[0] in self.router.providers_cfg and pin.partition(":")[2]:
                 self.router.role_overrides[role] = [pin]
         self.decider = Decider.from_config(cfg, self.router)
+        self.pc_keys = PcKeys(self._keys_changed)  # on the web: the keys of the person's own computer
         from alice.prompts import prune_scratch
 
         threading.Thread(target=prune_scratch, daemon=True, name="alice-scratch").start()  # model's old throwaway files
@@ -3335,7 +3337,7 @@ class AppState:
             key = e["key"]
             val = in_file.get(key) or ""
             env_val = os.environ.get(key, "").strip()
-            source = "file" if val else ("env" if env_val else "")
+            source = "file" if val else "pc" if self.pc_keys.uses(key) else ("env" if env_val else "")
             row = {**e, "set": bool(source), "source": source, "preview": mask_secret(val or env_val),
                    "provider": providers.get(key, "")}
             if key in overridden:  # said where the page shows the key's end, and in the row's hint
@@ -3352,10 +3354,11 @@ class AppState:
                 if key in keyless and not row["set"]:
                     row["keyless"] = True  # it works without a key; one can still be added later
                 row["extra"] = [{"key": k, "preview": mask_secret(os.environ.get(k, "")),
-                                 "source": "file" if k in in_file else "env"} for k in self._extra_keys(key)]
+                                 "source": "file" if k in in_file else "pc" if self.pc_keys.uses(k) else "env"}
+                                for k in self._extra_keys(key)]
                 row["pool"] = pools.get(row["provider"], [])
             rows.append(row)
-        return {"path": str(env_path()), "keys": rows,
+        return {"path": str(env_path()), "keys": rows, "pc_hint": self.pc_keys.hint(),
                 "strategy": str(self.cfg.agent.get("key_strategy") or "round-robin")}
 
     @staticmethod
@@ -3426,6 +3429,7 @@ class AppState:
             set_env_value(key, value)
         except (ValueError, OSError) as e:
             return {"ok": False, "error": str(e)}
+        self.pc_keys.again()  # deleted here: the computer's counts again
         server = self._keyless_servers().get(key)
         if server and value.strip():
             # a server added without a key now has one: it reads it from here on (#1231)
@@ -3447,6 +3451,17 @@ class AppState:
             self.router.read_lists([n for n, pc in self.router.providers_cfg.items()
                                     if pc.api_key_env == owner[0] or key in pc.base_url])
         return {"ok": True, "check": check} if check else {"ok": True}
+
+    def _keys_changed(self, names: set[str]) -> None:
+        """Keys that came from the person's computer, or went (pc_keys.py): no client goes on with an old one."""
+        mine = [n for n, pc in self.router.providers_cfg.items() if any(
+            k in pc.base_url or pc.api_key_env and re.fullmatch(re.escape(pc.api_key_env) + r"(_\d+)?", k) for k in names)]
+        for k in names:
+            self._key_checks.pop(k, None)
+        for router in (self.router, getattr(self.core, "_router", None)):
+            for n in mine if router is not None else ():
+                router.reload_providers(n)
+        self.router.read_lists(mine)
 
     def _try_key(self, provider: str, value: str) -> dict[str, str] | None:
         """A short request with this key alone: the provider's model list, which costs nothing and sends no message.
@@ -5861,6 +5876,8 @@ def make_handler(state: AppState):
                     from alice.app import own_files
 
                     return own_files.post(self, state, p[9:], d)
+                if p == "/api/web/keys" and hosts.place() == hosts.WEB:  # so does this
+                    return self._json({"ok": state.pc_keys.take(d)})
                 if p == "/api/connect/web" and hosts.place() == hosts.WEB:  # from the account server, never from a page
                     from alice.connect import web as connect_web
 

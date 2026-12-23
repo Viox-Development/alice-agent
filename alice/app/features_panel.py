@@ -66,7 +66,7 @@ class FeaturesPanel:
         lang = self.lang()
         return {"wizard": {"pending": w.get("wizard") == "pending", "lang": lang},
                 "features": features.catalog(lang, self.cfg), "install": self.installer.view(), "has_model": self.has_model(),
-                "keys": self._keys(), "key_test": self.key_test.view(), "windows": os.name == "nt"}
+                "keys": self._keys(), "pc_hint": self.state.pc_keys.hint(), "key_test": self.key_test.view(), "windows": os.name == "nt"}
 
     # ------------------------------------------------------------------ actions
     def action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
