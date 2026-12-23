@@ -114,6 +114,7 @@ function kasaResolve(target) {
 
 /* ================================================================== page */
 function showKasa(path) {
+  if (S.proj) closeProject();  // an open project would stay on the page above it
   markSection("kasa");
   const page = $("#pageView");
   page.replaceChildren();

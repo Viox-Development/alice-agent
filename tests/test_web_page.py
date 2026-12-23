@@ -404,3 +404,12 @@ def test_the_page_in_turkish(server):
     out = page(server, 'await p.settings("computer", 200); out.why = p.text("#setRows .needs-pc"); await p.settings("account", 200); out.text = p.text("#setRows");', lang="tr")
     assert out["why"].endswith("Bilgisayarın için ALICE'i indir") or "ALICE" in out["why"] and "needs ALICE" not in out["why"]
     assert "Sign out" not in out["text"] and "Your devices" not in out["text"]
+
+
+def test_memory_takes_the_place_of_an_open_project(server):
+    out = page(server, """
+      p.get("S").proj = { id: "20261201-120000-demo" }; p.$("#projectView").hidden = false;
+      p.get("goSection")("kasa"); await p.settle(200);
+      out.after = [!!p.get("S").proj, p.$("#projectView").hidden, !!p.$("#kasaPage")];
+    """)
+    assert out["after"] == [False, True, True]
