@@ -96,7 +96,8 @@ class WebNotes:
         sync = self._sync()
         files, _large = sync.scan()
         sync._save()  # the hashes it worked out
-        return {"rev": self._rev(files)}
+        said = "+" if (sync.home / mem.ANSWER).exists() else ""  # an answer of hers is something to do too
+        return {"rev": said + self._rev(files)}
 
     def _merge(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice.config import alice_home
@@ -147,7 +148,7 @@ class WebNotes:
         for folder in (kasa.vault_dir(), kasa.state_dir(), home / "memory-trash", copies):
             shutil.rmtree(folder, ignore_errors=True)
         kasa_care.log_path().unlink(missing_ok=True)
-        for name in ("memory.json", "memory-dry-run.txt", "web-sent.json"):
+        for name in ("memory.json", "memory-dry-run.txt", "web-sent.json", mem.ANSWER):
             (home / name).unlink(missing_ok=True)
         left = [p for p in (kasa.vault_dir(), kasa.state_dir(), copies) if p.exists()]
         if left:

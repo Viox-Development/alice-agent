@@ -231,8 +231,9 @@ id = "memory"
 name = "Memory vault"
 area = "Always on"
 summary = "Plain Markdown notes in ~/.alice/kasa, run by the bundled beyin engine, with the Memory page in the app."
-code = ["alice/kasa.py", "alice/kasa_care.py", "alice/beyin/", "alice/projects.py"]
+code = ["alice/kasa.py", "alice/kasa_care.py", "alice/kasa_restore.py", "alice/beyin/", "alice/projects.py"]
 config = ["memory"]
+commands = ["memory"]
 docs = ["docs/guide/memory.md"]
 
 [[feature]]

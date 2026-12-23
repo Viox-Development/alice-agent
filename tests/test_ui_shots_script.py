@@ -14,8 +14,8 @@ def test_both_pages_are_opened_past_the_csp():
     contexts = re.findall(r"browser\.newContext\(\{.*?\}\)", SCRIPT, re.S)
     # the desktop, the phone, the phone on the cloud (#1214 step 2), the desktop with the cloud's chats (#1050 step 11),
     # Settings → Cloud and phone in each state of the account, the account server's sign-in page, ALICE Live's bar
-    # (#1538), what opens over Settings
-    assert len(contexts) == 8
+    # (#1538), what opens over Settings, the question on the Memory page
+    assert len(contexts) == 9
     assert all("bypassCSP: true" in c for c in contexts)
 
 

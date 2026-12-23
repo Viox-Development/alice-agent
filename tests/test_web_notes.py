@@ -173,6 +173,22 @@ def test_one_memory_on_the_computer_in_the_cloud_and_in_the_browser(tmp_path, mo
         assert not found(his, "sugar") and not found(his, "Countess")
         assert shared.run(account) is False  # nothing new on either side
         assert ada.post("/lumiere/api/web/notes", {"do": "look"})[0] == 403  # only this server asks that
+        # her folder is lost: no other side loses a note, and her page asks
+        for i in range(30):
+            note(there / "kasa", f"people/{i}.md", f"person {i}")
+        turn()
+        assert len(list((folder / "people").glob("*.md"))) == 31
+        for p in (folder / "people").glob("*.md"):
+            p.unlink()
+        turn()
+        assert len(list((there / "kasa/people").glob("*.md"))) == 31
+        asked = json.loads(ada.get("/lumiere/api/kasa/tree")[2])["asked"]
+        assert asked["n"] == 31
+        assert ada.post("/lumiere/api/kasa/asked", {"id": "else", "keep": True})[0] == 409
+        assert ada.post("/lumiere/api/kasa/asked", {"id": asked["id"], "keep": True})[0] == 200
+        turn()
+        assert len(list((folder / "people").glob("*.md"))) == 31
+        assert json.loads(ada.get("/lumiere/api/kasa/tree")[2])["asked"] is None
         assert not any(w in "".join(site.logs) for w in ("tea", "sugar", "kedi", "Countess"))
         # the notes in the cloud are deleted: hers too, also when she wasn't running then
         items.write_json(items.ClientIO(pc, "cloud"), migration.FORGET, {"v": 1, "at": time.time()})

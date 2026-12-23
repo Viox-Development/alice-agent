@@ -31,6 +31,7 @@
   alice server run|list|add  headless server: one cloud core per account (no PC needed)
   alice hud [--demo]         on-screen HUD: arrows, cards and frames over games, the desktop and the browser
   alice vision region|show|record|test   War Thunder missile warnings read from the RWR on screen
+  alice memory restore DIR   put notes from a copy back into ALICE's memory (--apply; without it, only says what)
   alice night                run the night loop now: what ALICE found in its own logs, and dream mode
   alice timeline [status|search|wipe]  the encrypted timeline of text seen on screen
   alice relay [deploy|status|off]      relay server for reaching the computer from outside the home
@@ -1208,7 +1209,7 @@ def package_version() -> str:
 SUBCOMMANDS = ("init", "doctor", "models", "reflex", "app", "shortcut", "core", "rules", "tasks", "voice", "quick",
                "dcs", "watch", "phone", "notes", "brief", "report", "plugins", "update", "connect", "feeds",
                "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay", "config", "completion",
-               "server")
+               "server", "memory")
 
 # Subcommands without own argparse: shows this text instead of running `alice <command> --help`
 # (e.g. prevent `alice phone --help` from opening bridge and waiting, `alice notes --help` listing notes).
@@ -1220,7 +1221,7 @@ _SUB_DOCS: dict[str, tuple[str, str | None]] = {
     "dcs": ("alice.sims.dcs", "dcs_cmd"), "relay": ("alice.app.relay", "relay_cmd"), "vision": ("alice.sims.vision", None),
     "night": ("alice.night", None), "timeline": ("alice.timeline", None), "plugins": ("alice.plugins", "plugins_cmd"), "quick": ("", None),
     "config": ("alice.config_cli", None), "completion": ("alice.completion", None), "server": ("alice.cloud", None),
-    "hud": ("alice.hud", None),
+    "hud": ("alice.hud", None), "memory": ("alice.kasa_restore", "memory_cmd"),
 }
 
 _HELP_ARGS = ("-h", "--help", "help")
@@ -1481,6 +1482,10 @@ def _dispatch(argv: list[str]) -> int:
         from alice.sims.vision import vision_cmd
 
         return vision_cmd(argv[1:])
+    if cmd == "memory":
+        from alice.kasa_restore import memory_cmd
+
+        return memory_cmd(argv[1:])
     if cmd == "night":
         from alice.night import night_cmd
 

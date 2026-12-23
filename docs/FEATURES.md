@@ -272,8 +272,9 @@ Plain Markdown notes in ~/.alice/kasa, run by the bundled beyin engine, with the
 | | |
 |---|---|
 | Docs | [guide/memory.md](guide/memory.md) |
-| Code | [`alice/kasa.py`](../alice/kasa.py), [`alice/kasa_care.py`](../alice/kasa_care.py), [`alice/beyin/`](../alice/beyin/), [`alice/projects.py`](../alice/projects.py) |
+| Code | [`alice/kasa.py`](../alice/kasa.py), [`alice/kasa_care.py`](../alice/kasa_care.py), [`alice/kasa_restore.py`](../alice/kasa_restore.py), [`alice/beyin/`](../alice/beyin/), [`alice/projects.py`](../alice/projects.py) |
 | Config | [`[memory]`](reference/config.md#memory) |
+| Commands | `alice memory` |
 
 ### Welcome back
 

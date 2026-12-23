@@ -17,8 +17,9 @@ its own manifest, so two sides syncing at the same time never overwrite each oth
        - the same content on both: nothing to do;
        - their version replaced this side's (this side's is in their hist): take theirs;
        - this side's replaced theirs (theirs is in this side's hist): keep this side's;
-       - the path is gone there, and was there with this side's content when this side last merged that manifest
-         (the base, kept in ALICE_HOME/sync/memory.json): delete it here too;
+       - that side says that it deleted the file ("gone": {path: [sha256, when]}), and what is here is that version
+         and no newer: delete it here too. A path that is only missing there was not deleted: a side that begins
+         again with an empty or half-filled folder lists few files, and that must never cost another side its notes;
        - otherwise both changed it: CONFLICT. The newer version (mtime) stays at the path, the other one is written
          next to it as "<name>.conflict-<side>-<YYYYMMDD-HHMMSS><ext>" and listed in the state file and the log; the
          kept version's hist names the other one, so the other side takes the result instead of a second conflict. A
@@ -38,6 +39,12 @@ another PC's manifest, signed with the device key of one of the account's PCs as
 the server's, not a phone's, and not one the server only says a PC wrote (MemorySync.run, #1279). A PC signs its own
 manifest (sign_manifest); a manifest older than one already taken from that side is not trusted either. A file larger than MAX_FILE is skipped and listed; the whole memory is capped at
 MAX_TOTAL.
+
+A mistake of one side must not empty the others, so many deletions at once wait for a person (many()): the ones another
+side asks for, and the ones this side is about to tell the others about because the files are gone from its folder. They
+are kept in the state ("stopped"), every side goes on having the notes, and the Memory page asks (ask(), answer()).
+Files that only moved, and what a person has said yes to ("sure" in the manifest), don't count. The server has nobody to
+ask: it lets another side's deletions through after STOP_DAYS, into the trash, and fetches back what its own folder lost.
 
 The first push of a side happens only after a dry run: the first pass merges nothing, uploads nothing and writes the
 list of what it would send to the log and to ALICE_HOME/sync/memory-dry-run.txt; the next pass syncs.
@@ -88,6 +95,11 @@ MAX_LISTS = 100_000  # lists and objects in one manifest (one for each file, its
 MAX_COMMAS = 1_000_000  # and the values in them
 GARBAGE_AGE = 86400.0
 TRASH_DAYS = 30
+GONE_DAYS = 365  # how long a manifest says what its side deleted: only that deletes a file on a side that comes back late
+MAX_GONE = 5000
+STOP = 20  # more deletions than this at once, or in an hour, wait for a person; so do STOP_FEW that are over half of all
+STOP_FEW = 5
+STOP_DAYS = 7  # on the server, where nobody can be asked
 HIST = 16
 
 # Compared in lower case: on Windows and macOS ".CLAUDE/x" is the same folder as ".claude/x".
@@ -132,6 +144,7 @@ STARTING = frozenset({
     "77a1769f9e2fb4adc2dad5ec801af302474f8c76cf329a7773a132c0edde5d82",  # Threads.md
 })
 
+ANSWER = "memory-answer.json"
 Entry = tuple[str, int, float]  # (sha256, size, mtime)
 _CONFLICT = re.compile(r"\.conflict-[\w-]+-\d{8}-\d{6}(-\d+)?")
 
@@ -220,6 +233,7 @@ class Report:
     too_large: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)  # other sides' files that would pass MAX_TOTAL / MAX_FILES
     held: list[str] = field(default_factory=list)  # instruction notes changed by a side whose manifest no PC signed
+    stopped: list[str] = field(default_factory=list)  # deletions that wait for a person
     wrote_manifest: bool = False
 
     def changed(self) -> bool:
@@ -227,7 +241,7 @@ class Report:
 
     def as_dict(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in ("side", "dry_run", "uploaded", "uploaded_bytes", "pending", "taken",
-                                              "deleted", "conflicts", "too_large", "refused", "held",
+                                              "deleted", "conflicts", "too_large", "refused", "held", "stopped",
                                               "wrote_manifest")}
 
 
@@ -327,6 +341,39 @@ def parse_gone(value: Any) -> dict[str, tuple[str, float]]:
             and _SHA.fullmatch(v[0]) and type(v[1]) in (int, float) and math.isfinite(v[1])}
 
 
+def parse_sure(value: Any) -> set[str]:
+    """The paths among a manifest's gone that a person said may go."""
+    raw = value.get("sure") if isinstance(value, dict) else None
+    if not isinstance(raw, list) or len(raw) > MAX_FILES:
+        return set()
+    return {rel for r in raw if (rel := safe_rel(r)) is not None}
+
+
+def many(n: int, total: int) -> bool:
+    """Too many deletions to be let through unasked, of so many notes."""
+    return n > STOP or (n >= STOP_FEW and 2 * n > total)
+
+
+def ask(home: Path) -> dict[str, Any] | None:
+    """The deletions that wait for a person on this side: {"id", "notes": [path]}; None when there are none."""
+    try:
+        state = json.loads((Path(home) / "memory.json").read_text(encoding="utf-8"))
+        stopped = state.get("stopped") or {}
+        paths = set(stopped.get("out") or {}).union(*(stopped.get("in") or {}).values())
+        return {"id": str(stopped.get("id") or ""), "notes": sorted(paths)} if paths else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def answer(home: Path, which: str, keep: bool) -> bool:
+    """What the person said to ask(): the next pass does it. False when that isn't what is being asked any more."""
+    asked = ask(home)
+    if asked is None or asked["id"] != which:
+        return False
+    _write_atomic(Path(home) / ANSWER, json.dumps({"id": which, "keep": bool(keep)}).encode())
+    return True
+
+
 def _joined(*hists: list[str]) -> list[str]:
     out: list[str] = []
     for h in hists:
@@ -417,6 +464,7 @@ class MemorySync:
         self.state = self._load()
         self._begun: dict[str, Entry] = {}  # in the browser: the files that are still STARTING ones; they aren't sent
         self._held: set[str] = set()  # files this side has but can't send now (too large, unreadable)
+        self._missing: dict[str, Entry] = {}  # files gone from the folder that no other side is told about yet
         self._download_left = max_pass_download
 
     # ------------------------------------------------------------------------------------------------- state
@@ -462,9 +510,19 @@ class MemorySync:
         too_large: list[str] = []
         self._held = set()
         total = 0
+        own = self.state.get("own") or {}
         if not self.folder.is_dir():
+            self._held |= set(own)  # a folder that isn't there (a drive, a move) says nothing about its files
             return seen, too_large
-        for dirpath, dirnames, filenames in os.walk(self.folder):
+
+        def unread(e: OSError) -> None:
+            try:
+                rel = Path(str(e.filename)).relative_to(self.folder).as_posix()
+            except ValueError:
+                rel = "."
+            self._held.update(own if rel == "." else (r for r in own if r.startswith(rel + "/")))
+
+        for dirpath, dirnames, filenames in os.walk(self.folder, onerror=unread):
             base = Path(dirpath)
             rel_dir = base.relative_to(self.folder).as_posix()
             rel_dir = "" if rel_dir == "." else rel_dir + "/"
@@ -477,7 +535,10 @@ class MemorySync:
                     continue
                 try:
                     st = path.stat()
+                except FileNotFoundError:
+                    continue
                 except OSError:
+                    self._held.add(rel)
                     continue
                 if st.st_size > MAX_FILE or len(seen) >= MAX_FILES or total + st.st_size > MAX_TOTAL \
                         or rel.lower() in lowered:
@@ -580,11 +641,20 @@ class MemorySync:
     # ------------------------------------------------------------------------------------------------- merge
     def _merge(self, io: items.VaultIO, side: str, theirs: dict[str, Entry], their_hist: dict[str, list[str]],
                mine: dict[str, Entry], sizes: dict[str, int], report: Report,
-               their_gone: dict[str, tuple[str, float]] | None = None, trusted: bool = True) -> None:
+               their_gone: dict[str, tuple[str, float]] | None = None, trusted: bool = True,
+               sure: set[str] | None = None) -> None:
         """trusted: the manifest may change instruction notes (written by one of the user's PCs, see run)."""
         base = self._base(side)
         new_base = dict(base)
         gone = {k: v for k, v in (their_gone or {}).items() if k not in theirs}
+        own_gone = self.state.get("own_gone") or {}
+        deleted = {rel: m for rel, g in gone.items() if (m := mine.get(rel)) is not None and m[0] == g[0]
+                   and (m[2] <= g[1] or (b := base.get(rel)) is not None and b[0] == m[0] and m[2] <= b[2])
+                   and (trusted or not instructions(rel))}
+        for rel in (sure or set()) & set(gone):  # said on that side, so it needs no asking here or further on
+            self._agree(rel, gone[rel][0])
+        stop = self._stop_in(side, deleted, {t[0] for t in theirs.values()}, len(mine))
+        report.stopped += [rel for rel in stop if rel not in report.stopped]
         take: list[tuple[str, Entry, str]] = []  # (path, their entry, how: "take" | "conflict")
         for rel in sorted(set(base) | set(theirs) | (set(gone) & set(mine))):
             b, t, m = base.get(rel), theirs.get(rel), mine.get(rel)
@@ -594,11 +664,10 @@ class MemorySync:
                 # same version, it is merged as usual.
                 report.held.append(rel)
                 continue
-            if t is None:  # gone there, after this side last saw it there, or deleted there in a version this side
-                #            has unchanged since (the file here is no newer than the delete)
-                g = gone.get(rel)
-                deleted = m is not None and (km == kb or (g is not None and km == g[0] and m[2] <= g[1]))
-                if deleted and self._unchanged(rel, m):
+            if t is None:  # not there: deleted when that side says so, in a version this side has unchanged since
+                if rel in stop:
+                    continue  # the base stays too: it is looked at again when the person has answered
+                if m is not None and rel in deleted and self._unchanged(rel, m):
                     try:
                         self._trash(rel)
                     except (OSError, RuntimeError) as e:
@@ -608,7 +677,9 @@ class MemorySync:
                     report.deleted.append(rel)
                 self._set_base(new_base, rel, None)
                 continue
-            if kt == km:
+            if m is not None and kt == km:
+                if t[2] > m[2]:  # put back or saved again there: an older deletion isn't about it here either
+                    mine[rel] = self._touch(rel, m, t[2])
                 self.state["hist"][rel] = _joined(self._hist(rel), their_hist.get(rel, []))
                 self._set_base(new_base, rel, t)
                 continue
@@ -616,7 +687,12 @@ class MemorySync:
                 self._set_base(new_base, rel, t)
                 continue
             if m is None:
-                if kt == kb and rel not in self._begun:  # deleted here, unchanged there: stays deleted
+                g = own_gone.get(rel)
+                g = g if isinstance(g, list) and len(g) == 2 and g[0] == kt else None
+                again = b is not None and g is not None and t[2] > b[2] and t[2] > g[1]  # put back there since
+                late = g is not None and t[2] <= g[1]  # that side got it from another one, after it was deleted here
+                if rel not in self._begun and (late or kt == kb and not again):  # deleted here, unchanged there: stays deleted
+                    self._set_base(new_base, rel, t)
                     continue
                 take.append((rel, t, "take"))  # new there, or changed there after this side deleted it
                 continue
@@ -685,6 +761,120 @@ class MemorySync:
                 continue
             self._set_base(new_base, rel, t)
 
+    def _touch(self, rel: str, m: Entry, mtime: float) -> Entry:
+        """The same file with a newer time, which is when it was last meant to be there."""
+        mtime = min(mtime, self.clock() + 86400)  # another side's clock may be off, or lie
+        path = self.folder / rel
+        if mtime <= m[2] or not self._unchanged(rel, m):
+            return m
+        try:
+            os.utime(self._inside(rel), (mtime, mtime))
+            st = path.stat()
+        except (OSError, RuntimeError):
+            return m
+        self.state["hashes"][rel] = [st.st_mtime_ns, st.st_size, m[0]]
+        return (m[0], st.st_size, round(st.st_mtime, 3))
+
+    # ----------------------------------------------------------------------------------------- many deletions at once
+    def _stopped(self) -> dict[str, Any]:
+        s = self.state.get("stopped")
+        return s if isinstance(s, dict) else {}
+
+    def _agree(self, rel: str, sha: str) -> None:
+        self.state.setdefault("agreed", {})[rel] = [sha, self.clock()]
+
+    def _agreed(self, rel: str, sha: str) -> bool:
+        a = (self.state.get("agreed") or {}).get(rel)
+        return isinstance(a, list) and a[0] == sha
+
+    def _too_many(self, way: str, n: int, total: int) -> bool:
+        """n more deletions on top of the ones of the last hour; counts them when they may pass."""
+        now, lately = self.clock(), self.state.setdefault("lately", {})
+        lately[way] = [x for x in lately.get(way) or [] if 0 <= now - x[0] < 3600]
+        before = sum(x[1] for x in lately[way])
+        if n and many(n + before, total + before):
+            return True
+        if n:
+            lately[way].append([now, n])
+        return False
+
+    def _stop_in(self, side: str, deleted: dict[str, Entry], still: set[str], total: int) -> set[str]:
+        """Which of a side's deletions wait. still: the contents that side has, under whatever name."""
+        real = {rel: m for rel, m in deleted.items() if m[0] not in still and not self._agreed(rel, m[0])}
+        stopped = self._stopped()
+        was = (stopped.get("in") or {}).get(side) or {}
+        since = (stopped.get("since") or {}).get(side)
+        if self.private and was and self.clock() - float(since or 0) > STOP_DAYS * 86400:
+            was, new = {}, {}  # nobody on another device has said keep them; what comes on top now goes with them only
+            real = {rel: m for rel, m in real.items() if rel in ((stopped.get("in") or {}).get(side) or {})}
+        else:
+            new = {rel: m for rel, m in real.items() if rel not in was}
+            if new and not self._too_many("in " + side, len(new), total):
+                new = {}
+        self._waits.setdefault("in", {})[side] = out = {rel: m for rel, m in real.items() if rel in was or rel in new}
+        return set(out)
+
+    def _stop_out(self, mine: dict[str, Entry]) -> dict[str, Entry]:
+        """Files that were in the folder at the last pass and aren't now, when they are too many to tell the others."""
+        own, have = self._own() or {}, {e[0] for e in mine.values()}
+        lost = {rel: e for rel, e in own.items() if rel not in mine and rel not in self._held and rel not in self._begun
+                and not skipped(rel) and e[0] not in have and not self._agreed(rel, e[0])}
+        was = self._stopped().get("out") or {}
+        new = {rel: e for rel, e in lost.items() if rel not in was}
+        if self.private and new and 2 * len(new) <= len(own):
+            new = {}  # a cloud chat was asked to; the person's own devices ask them when there are many
+        elif new and not self._too_many("out", len(new), len(own)):
+            new = {}
+        return {rel: e for rel, e in lost.items() if rel in was or rel in new}
+
+    def _answered(self, mine: dict[str, Entry]) -> None:
+        """Do what the person said about the deletions that waited."""
+        path = self.home / ANSWER
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        path.unlink(missing_ok=True)
+        stopped = self._stopped()
+        if not isinstance(said, dict) or not stopped or said.get("id") != stopped.get("id"):
+            return
+        out = {k: e for k, v in (stopped.get("out") or {}).items() if (e := _entry(v)) is not None}
+        there = {k: e for x in (stopped.get("in") or {}).values() for k, v in x.items() if (e := _entry(v)) is not None}
+        if said.get("keep") is True:
+            self.state["fetch"] = {**(self.state.get("fetch") or {}), **{k: list(e) for k, e in out.items()}}
+            for rel in there:
+                if rel in mine:  # newer than every deletion that was asked for
+                    mine[rel] = self._touch(rel, mine[rel], self.clock())
+                for base in (self.state.get("bases") or {}).values():
+                    base.pop(rel, None)
+        else:
+            for rel, e in {**out, **there}.items():
+                self._agree(rel, e[0])
+        self.state["stopped"] = None
+
+    def _fetch(self, io: items.VaultIO, mine: dict[str, Entry], sizes: dict[str, int], report: Report) -> None:
+        """Bring files that this folder lost back from the vault, as many as fit in one pass."""
+        want = {k: e for k, v in (self.state.get("fetch") or {}).items() if (e := _entry(v)) is not None and k not in mine}
+        left = dict(want)
+        for rel, e in sorted(want.items()):
+            if e[1] > self._download_left:
+                break
+            data = items.read_many(io, [BLOB + e[0]], sizes, limit=MAX_FILE).get(BLOB + e[0])
+            if data is None or _sha(data) != e[0]:
+                if BLOB + e[0] not in sizes and not any(n.startswith(BLOB + e[0]) for n in sizes):
+                    del left[rel]  # the vault has it no more
+                continue
+            self._download_left -= e[1]
+            try:
+                if not os.path.lexists(self.folder / rel):
+                    mine[rel] = self._put_local(rel, data, self.clock(), self._hist(rel))
+                    report.taken.append(rel)
+                del left[rel]
+            except (OSError, RuntimeError, ValueError) as err:
+                log.warning("memory sync: can't write %s: %s", self._name(rel), self._why(err))
+        self.state["fetch"] = {k: list(e) for k, e in left.items()}
+        report.pending += len(left)
+
     @staticmethod
     def _set_base(base: dict[str, Entry], rel: str, e: Entry | None) -> None:
         if e is None:
@@ -728,7 +918,7 @@ class MemorySync:
         own = self._own() or {}
         have = {n[len(BLOB):] for n in listing if n.startswith(BLOB) and not items.is_part(n)}
         files: dict[str, Entry] = {rel: e for rel, e in own.items()
-                                   if (rel in self._held or skipped(rel)) and rel not in mine}
+                                   if (rel in self._held or rel in self._missing or skipped(rel)) and rel not in mine}
         budget = self.max_pass_upload
         for rel, e in sorted(mine.items()):
             if e[0] not in have and budget > 0:
@@ -748,6 +938,9 @@ class MemorySync:
                 report.pending += 1
                 if rel in own:
                     files[rel] = own[rel]
+        for rel, v in (self.state.get("fetch") or {}).items():  # on its way back here: not gone
+            if rel not in files and (e := _entry(v)) is not None and e[0] in have:
+                files[rel] = e
         return files
 
     # ---------------------------------------------------------------------------------------------------- run
@@ -789,6 +982,7 @@ class MemorySync:
         if not self.state.get("dry_run"):
             self._dry_run(mine, too_large, listing)
             report.dry_run = True
+            self.state["moved"] = self.clock()
             self._save()
             return report
         today = time.strftime("%Y%m%d", time.localtime(self.clock()))
@@ -796,6 +990,32 @@ class MemorySync:
             self.prune_trash()
             self.state["pruned"] = today
         self._download_left = self.max_pass_download
+        told = self.state.get("own_gone") or {}  # what this side's list in the vault says
+        self._waits: dict[str, Any] = {}
+        now = self.clock()
+        self.state["agreed"] = {k: v for k, v in (self.state.get("agreed") or {}).items()
+                                if isinstance(v, list) and now - v[1] < TRASH_DAYS * 86400}
+        if self.state.get("own") is None and own_name in listing:
+            # This side begins again, but its last list is still in the vault: what is in it may be nowhere else yet.
+            for _name, value in each_manifest(io, [own_name], listing, self.private):
+                last = parse_manifest(value) or {}
+                if value and value.get("side") == self.side and (pcs is None or signer is not None
+                                                                 and signed_by_pc(own_name, scope, value, pcs) == signer.device_id):
+                    self.state["fetch"] = {k: list(e) for k, e in last.items() if k not in mine}
+                    self.state["own_gone"] = {k: list(g) for k, g in parse_gone(value).items() if k not in last}
+        self._answered(mine)
+        self._missing = self._stop_out(mine)
+        if self._missing and self.private:
+            self.state["fetch"] = {**(self.state.get("fetch") or {}), **{k: list(e) for k, e in self._missing.items()}}
+        if self.state.get("fetch"):
+            self._fetch(io, mine, listing, report)
+            self._missing = {k: e for k, e in self._missing.items() if k not in mine}
+        # What was deleted here since the last pass, before the others' lists are read: a side that got the note late, and
+        # lists it only now, must not bring it back.
+        self.state["own_gone"] = {**(self.state.get("own_gone") or {}), **{
+            rel: [e[0], now] for rel, e in (self._own() or {}).items()
+            if rel not in mine and rel not in self._missing and rel not in self._held and rel not in self._begun
+            and not skipped(rel) and rel not in (self.state.get("fetch") or {})}}
         # Any device of the account can write any item of the cloud vault, so every manifest is read as hostile:
         # only well-formed side names, at most MAX_SIDES of them, each at most MAX_MANIFEST once opened.
         names = sorted(n for n in listing if n.startswith(MANIFEST) and not items.is_part(n) and n != own_name
@@ -812,17 +1032,23 @@ class MemorySync:
             if self.private and entries > SERVER_ENTRIES:
                 break
             trusted = pcs is None or self._trusted(name, side, scope, value, pcs)
-            self._merge(io, side, theirs, parse_hist(value), mine, listing, report, parse_gone(value), trusted)
+            self._merge(io, side, theirs, parse_hist(value), mine, listing, report, parse_gone(value), trusted,
+                        parse_sure(value))
+        self._wait(report, mine)
         files = self._upload(io, mine, listing, report)
         own_hist = self.state.get("own_hist") or {}
         hist = {rel: own_hist.get(rel, []) if e != mine.get(rel) else self._hist(rel) for rel, e in files.items()}
         hist = {k: v for k, v in hist.items() if v}
         gone = self._gone(files)
+        sure = sorted(rel for rel, v in gone.items() if self._agreed(rel, v[0]))
         signed = signer is not None
-        if files != self._own() or hist != own_hist or gone != self.state.get("own_gone", {}) \
+        if files != self._own() or hist != own_hist or gone != told \
+                or sure != self.state.get("own_sure", []) \
                 or own_name not in listing or signed != bool(self.state.get("own_signed")):
             value: dict[str, Any] = {"v": VERSION, "side": self.side, "updated": self.clock(),
                                      "files": {k: list(v) for k, v in files.items()}, "hist": hist, "gone": gone}
+            if sure:
+                value["sure"] = sure
             if signer is not None:
                 value = sign_manifest(signer, own_name, scope, value)
             items.write_json(io, own_name, value, listing)
@@ -830,18 +1056,42 @@ class MemorySync:
             self.state["own"] = {k: list(v) for k, v in files.items()}
             self.state["own_hist"] = hist
             self.state["own_gone"] = gone
+            self.state["own_sure"] = sure
             report.wrote_manifest = True
         held = sorted(set(report.held))
         if held and held != self.state.get("held"):  # once per change, not every minute
             log.warning("memory sync (%s): %d instruction notes changed by a side that isn't one of your PCs were "
                         "not applied: %s", self.side, len(held), ", ".join(self._name(h) for h in held[:20]))
         self.state["held"] = held
+        self.state["pending"] = report.pending
+        if report.taken or report.deleted:
+            self.state["moved"] = self.clock()  # the night care waits until nothing comes in (kasa_care.settled)
         self._save()
         if report.changed():
             log.info("memory sync (%s): %d taken, %d deleted, %d conflicts, %d blobs up (%d bytes), %d pending",
                      self.side, len(report.taken), len(report.deleted), len(report.conflicts), report.uploaded,
                      report.uploaded_bytes, report.pending)
         return report
+
+    def _wait(self, report: Report, mine: dict[str, Entry]) -> None:
+        """Keep what waits for a person, under one id for as long as it is the same or less."""
+        out = {k: list(e) for k, e in self._missing.items() if k not in mine} if not self.private else {}
+        there = {side: {k: list(e) for k, e in x.items()} for side, x in self._waits.get("in", {}).items() if x}
+        report.stopped = sorted({*out, *(k for x in there.values() for k in x)})
+        if not report.stopped:
+            self.state["stopped"] = None
+            return
+        was = self._stopped()
+        known = set(was.get("out") or {}).union(*(was.get("in") or {}).values())
+        before, since = was.get("since") or {}, {}
+        for side, x in there.items():
+            same = set(x) <= set((was.get("in") or {}).get(side) or {})
+            since[side] = before[side] if same and side in before else self.clock()
+        new = not set(report.stopped) <= known
+        self.state["stopped"] = {"id": secrets.token_hex(8) if new else was["id"], "since": since, "out": out, "in": there}
+        if new:
+            log.warning("memory sync (%s): %d notes are about to be deleted at once; nothing is deleted until you say so "
+                        "on the Memory page", self.side, len(report.stopped))
 
     def _trusted(self, name: str, side: str, scope: str | None, value: dict[str, Any],
                  pcs: Mapping[str, Any]) -> bool:
@@ -859,17 +1109,16 @@ class MemorySync:
         return True
 
     def _gone(self, files: dict[str, Entry]) -> dict[str, list[Any]]:
-        """{path: [sha256, when]} of the files this side's manifest named before and no longer does, for TRASH_DAYS:
-        a side that hasn't seen this side's manifest with the file yet (so has no base for it) still deletes the
-        same version, instead of the delete getting lost."""
+        """{path: [sha256, when]} of the files this side's manifest named before and no longer does, for GONE_DAYS.
+        Only this deletes a file on another side (see _merge)."""
         now = self.clock()
         old = self.state.get("own_gone") or {}
         out = {k: v for k, v in old.items() if k not in files and isinstance(v, list) and len(v) == 2
-               and isinstance(v[1], (int, float)) and now - v[1] < TRASH_DAYS * 86400}
+               and isinstance(v[1], (int, float)) and now - v[1] < GONE_DAYS * 86400}
         for rel, e in (self._own() or {}).items():
             if rel not in files:
                 out[rel] = [e[0], now]
-        return out
+        return dict(sorted(out.items(), key=lambda x: -x[1][1])[:MAX_GONE])
 
     def _dry_run(self, mine: dict[str, Entry], too_large: list[str], listing: dict[str, int]) -> None:
         have = {n[len(BLOB):] for n in listing if n.startswith(BLOB)}

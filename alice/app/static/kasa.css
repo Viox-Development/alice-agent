@@ -246,6 +246,12 @@
 .kasa-care-q { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 13px; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--k-yellow) 12%, transparent); }
 .kasa-care .kasa-mini { align-self: flex-start; }
 
+/* ---------- the question about very many deleted notes */
+.kasa-asked { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; margin: 12px; padding: 12px 14px; border: 1px solid var(--k-line); border-radius: 10px; background: color-mix(in srgb, var(--k-yellow) 10%, transparent); font-size: 14px; line-height: 1.5; }
+.kasa-asked-t { flex: 1 1 260px; }
+.kasa-asked p { margin: 2px 0 0; color: var(--k-muted); }
+.kasa-asked-a { display: flex; gap: 8px; }
+
 /* ---------- graph */
 .kasa-graph { flex: 1; position: relative; min-height: 0; background: var(--at-surface); }
 .kasa-graph-canvas { position: absolute; inset: 0; }
