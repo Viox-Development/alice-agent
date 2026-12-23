@@ -269,6 +269,7 @@ class Check:
         self.began = time.monotonic()
         self._shot: tuple[float, Region, Any] | None = None
         self.looked: tuple[Region, Any] | None = None  # what `went` has just compared: this part of the screen, grey
+        self.slides = False  # something she was about to press has slid in this call
         self.keyed = False  # she has pressed or clicked something in this call: another window in front may be her doing
 
     def expect(self, points: Iterable[tuple[int, int]]) -> None:
@@ -355,6 +356,7 @@ class Check:
             to = moved.shift(img, view, round((x - s.left) * k), round((y - s.top) * k), k, skip, self._busy(at), *_window(self.windows.get((x, y), 0), s, k))
         except Exception:  # noqa: BLE001 - no picture of this place: the step is worth more than the check
             return None
+        self.slides |= to is not None
         if isinstance(to, str):
             return self._once(x, y, LOOKS) or None
         if to is None:
@@ -534,6 +536,7 @@ class Look:
             to = moved.shift(self.img, moved.View(now), x, y, k, finger, None, *_window(self.window, self.part, k))
         except Exception:  # noqa: BLE001 - no picture: it goes
             return None
+        self.check.slides |= isinstance(to, tuple) or to is not None and not pressed
         if isinstance(to, str):
             return None if pressed else LOOKS
         return (round(to[0] / k), round(to[1] / k)) if to is not None else None

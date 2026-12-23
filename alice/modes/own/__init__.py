@@ -130,16 +130,18 @@ def real_only(ctx: Any, why: str) -> Iterator[None]:
 
 @contextmanager
 def while_it_stands(look: Any) -> Iterator[None]:
-    """A click of her own mouse in this block is let go beside the thing (`LetGo`) when that slides away while the button is down."""
+    """A click of her own mouse in this block is let go beside the thing (`LetGo`) when that slides away while the button is down.
+    With the user's pointer over the same window that needs a sheet between the two, and a menu or a button that shows only under the
+    pointer would go away with it. So there it is done only for a thing that has just been seen to slide."""
     hand = _hand.get()
     if hand is None or look is None:
         yield
         return
-    hand.stands = look.stands
+    hand.stands, hand.slides = look.stands, look.check.slides
     try:
         yield
     finally:
-        hand.stands = None
+        hand.stands, hand.slides = None, False
 
 
 @contextmanager

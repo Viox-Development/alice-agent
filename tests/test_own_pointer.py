@@ -204,7 +204,7 @@ def test_a_click_is_let_go_beside_what_slid_away_under_it(win, hand, monkeypatch
     ups = []
     monkeypatch.setattr(win, "post", lambda h, msg, wp, lp: msg != 0x0202 or ups.append(lp) is None)
     for there in (True, False):
-        hand.stands = lambda there=there: win.state and there  # it is asked while the button is down
+        hand.stands, hand.slides = (lambda there=there: win.state and there), True  # it is asked while the button is down
         with nullcontext() if there else pytest.raises(LetGo):
             hand.click(1050, 60)
         assert win.shields[-1] == 0 and not win.state and not win.shared
@@ -536,16 +536,19 @@ def test_the_sheet_goes_away_also_when_the_window_has_gone_meanwhile(win, hand, 
     n, post = iter(range(9)), win.post
     monkeypatch.setattr(win, "post", lambda *a: next(n) < last and post(*a))
     win.pointer_at = (1500, 500)
-    hand.stands = lambda: True
+    hand.stands, hand.slides = lambda: True, True
     with pytest.raises(ToolError):
         getattr(hand, press)(1010, 10)
     assert win.shields[0] == CHROME and win.shields[-1] == 0 and hand._down is None and not win.state and not win.shared
 
 
-def test_a_click_in_a_window_that_keeps_itself_on_top_is_covered_again_after_the_press(win, hand, monkeypatch):
+def test_the_users_pointer_is_kept_out_of_a_click_only_where_something_has_just_slid(win, hand, monkeypatch):
     monkeypatch.setattr(win, "stays_on_top", lambda _h: True)
     win.pointer_at = (1500, 500)
     hand.stands = lambda: True
+    hand.click(1010, 10)
+    assert not win.shields, "a menu that the user's pointer holds open would close"
+    hand.slides = True
     hand.click(1010, 10)
     assert win.shields == [CHROME, CHROME, 0]
 

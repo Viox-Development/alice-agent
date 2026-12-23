@@ -79,6 +79,7 @@ class Hand:
         self._proven: set[tuple[str, str]] = set()
         self._sent: list[tuple[str, str]] = []  # since the last verdict
         self.stands: Callable[[], bool] | None = None  # while the button of a click is down: is what it went down on still there?
+        self.slides = False  # it has just been seen to slide
         self._corner = True  # a pointer that already rests in a corner is no emergency stop
         self._shown = 0.0
         self._lifted = -1.0  # when her finger went up
@@ -554,9 +555,9 @@ class Hand:
             # Two such clicks are none too: a browser counts no press that went up in the same millisecond. And Tk asks the system
             # whether a button is down whenever it hears of a pointer, so when it hears of the user's just then, the press is
             # taken for one at that place, on the empty part of the window. So the user's pointer is kept out for a moment, as it
-            # is while a line is drawn (mouse_down).
+            # is while a line is drawn (mouse_down). Not for every click: what shows only under that pointer would go away.
             stands = self.stands if clicks == 1 and button == "left" else None
-            covered = users and (clicks > 1 or stands is not None or any(self.api.cls(h).startswith(TK) for h in (hwnd, root)))
+            covered = users and (clicks > 1 or stands is not None and self.slides or any(self.api.cls(h).startswith(TK) for h in (hwnd, root)))
             pinned = covered and self.api.stays_on_top(root)  # it raises itself over the shield as it is pressed
             if pinned and clicks > 1:
                 self._sent.pop()
