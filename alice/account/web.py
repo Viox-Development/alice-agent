@@ -209,7 +209,7 @@ class Web:
         """What the account's ALICE is told when she starts (alice/app/web_host.py Given)."""
         name = self.api.store.account_name(account) or ""
         return {"name": "" if re.fullmatch("u-[0-9a-f]{16}", name) else name,  # one that nobody chose
-                "limited": hosts.is_limited(account, self.root) and not self.conf.new_account_tools}
+                "limited": hosts.is_refused(account, self.root) if self.conf.new_account_tools else hosts.is_limited(account, self.root)}
 
     def marked(self, account: str) -> dict[str, Any]:
         """The API keys that the account's computers marked for ALICE in the cloud, for its ALICE in the browser

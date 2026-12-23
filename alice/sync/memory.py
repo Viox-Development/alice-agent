@@ -8,7 +8,8 @@ The kasa is a plain folder (not a git repository), so the sync is a content-addr
                        "hist": {path: [sha256, ...]}}; hist: earlier versions the current one replaced (newest last,
                        at most HIST), so another side can tell "they built on my version" from "we both changed it"
 
-A side is one copy of the memory: a PC ("pc:<id>", hosts.this_host()) or the server ("cloud"). Each side writes only
+A side is one copy of the memory: a PC ("pc:<id>", hosts.this_host()), the server ("cloud") or the account's ALICE in the
+browser ("web": she has no key of the vault, the server carries it to and fro, alice/account/web_notes.py). Each side writes only
 its own manifest, so two sides syncing at the same time never overwrite each other's work. In every pass a side:
 
   1. scans its folder (hashes cached by mtime and size);
@@ -109,8 +110,27 @@ KEEP_UNDER_AGENTS = {"skills-local"}  # the user's own skill notes; .agents/skil
 INSTRUCTION_NAMES = {"core.md", "soul.md"}
 _RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$|clock\$)(\..*)?", re.I)
 _BAD_CHARS = set('<>:"|?*\\')
-_SIDE = re.compile(r"cloud|pc:[0-9a-f]{12}")  # alice.hosts: the server, or a PC
+_SIDE = re.compile(r"cloud|web|pc:[0-9a-f]{12}")  # alice.hosts: the server, ALICE in the browser, or a PC
 _SHA = re.compile(r"[0-9a-f]{64}")
+
+# What is in the notes a new memory begins with (the engine makes them; tests/test_web_notes.py asks it). Nobody wrote
+# them, so they never stand against a note of another side, however new the folder they are in.
+STARTING = frozenset({
+    "68732bf9766f6fe0e8ebe6223bb00e235f10cb060980f494fbf675767426364f",  # Kisi.md
+    "410e5ce54c37b906fb3427f99cd1213ed861f56c6687a339ab47fd7043fa8303",  # Core.md
+    "5dbe8ba65a7a7d7a7842e295b8a76621ae714ca7cd0f9707025ff40573162731",  # Journal.md
+    "d7d4f5722a0e86bf2c1fe9e8916624fc43195e1bd6d7b2aa4c50c6b95025681c",  # Kurallar-Detay.md
+    "aeb2313506525b68297b25c2bcbc6ab8b05d4522922de73facf145be40a46a74",  # Kurallar.md
+    "578ab92cb7f7b4e050b834b7c7f6b85efbf1ec447f01a7d11f8a939d8e0ddd2d",  # Last-Session.md
+    "e2cc8ad943a457eaee6ff93706926cf744bcac4dbcc5f6304cf30d9ccabe3c9e",  # Threads.md
+    # the same ones as Windows writes them, with its line ends
+    "7f9e2c8e74d08ec6306d75b33500de1cc83eb30f18d2bd6a214b4380481de1cb",  # Core.md
+    "4ce73123ecd833a334a18a9fe31ae1fda4b9f5087ff956e65e99bb707fdd1514",  # Journal.md
+    "002644cad88490d7d098c74f15f62484e290612f592216c57c12f8a862515ffd",  # Kurallar-Detay.md
+    "df7d17450ab015e7ac9765e7405defb2c5a01862aa933ee96999cf6e0cea406e",  # Kurallar.md
+    "faaff82829d48541b723901438f3438d34e43f040c779e8c97e3d85731fd8e8c",  # Last-Session.md
+    "77a1769f9e2fb4adc2dad5ec801af302474f8c76cf329a7773a132c0edde5d82",  # Threads.md
+})
 
 Entry = tuple[str, int, float]  # (sha256, size, mtime)
 _CONFLICT = re.compile(r"\.conflict-[\w-]+-\d{8}-\d{6}(-\d+)?")
@@ -395,6 +415,7 @@ class MemorySync:
         self.private = private  # the server's copy: folders 0700, files 0600 (POSIX)
         self.state_path = self.home / "memory.json"
         self.state = self._load()
+        self._begun: dict[str, Entry] = {}  # in the browser: the files that are still STARTING ones; they aren't sent
         self._held: set[str] = set()  # files this side has but can't send now (too large, unreadable)
         self._download_left = max_pass_download
 
@@ -488,6 +509,7 @@ class MemorySync:
     def _unchanged(self, rel: str, m: Entry | None) -> bool:
         """The file is still what the scan saw (beyin may have written it since)."""
         path = self.folder / rel
+        m = m or self._begun.get(rel)
         if m is None:
             return not path.exists()
         try:
@@ -590,12 +612,15 @@ class MemorySync:
                 self.state["hist"][rel] = _joined(self._hist(rel), their_hist.get(rel, []))
                 self._set_base(new_base, rel, t)
                 continue
+            if t[0] in STARTING and (rel in self._begun or km is not None and km not in STARTING):  # nothing yet there
+                self._set_base(new_base, rel, t)
+                continue
             if m is None:
-                if kt == kb:  # deleted here, unchanged there: stays deleted
+                if kt == kb and rel not in self._begun:  # deleted here, unchanged there: stays deleted
                     continue
                 take.append((rel, t, "take"))  # new there, or changed there after this side deleted it
                 continue
-            if km in their_hist.get(rel, []):
+            if km in their_hist.get(rel, []) or km in STARTING and kt not in STARTING:
                 take.append((rel, t, "take"))
             elif kt in self._hist(rel) or kt == kb:
                 self._set_base(new_base, rel, t)  # this side's version replaced theirs
@@ -755,6 +780,8 @@ class MemorySync:
                 os.chmod(self.folder, 0o700)
         mine, too_large = self.scan()
         report.too_large = too_large
+        self._begun = {rel: e for rel, e in mine.items() if e[0] in STARTING} if self.side == "web" else {}
+        mine = {rel: e for rel, e in mine.items() if rel not in self._begun}
         listing = io.list()
         own_name = MANIFEST + self.side
         if not self.state.get("dry_run"):

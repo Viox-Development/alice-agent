@@ -659,7 +659,9 @@ SX_DRAW.permissions = async () => {
 
   const safety = sxSection(page, _("Outside content"));
   safety.append(
-    sxLine(_("Command sandbox"), _("Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project"),
+    // on the web there is only her own container: "Always" would make every command fail (alice/doctor.py check_sandbox)
+    ALICE_WEB && v["agent.sandbox"] !== "on" ? sxLine(_("Command sandbox"), _("Commands run in a small computer of your own on the server. In a turn that read outside content they ask for your approval"))
+      : sxLine(_("Command sandbox"), _("Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project"),
       sxOptions([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto", (x) => sxSet("agent", "sandbox", x, _("Command sandbox")), _("Command sandbox"))),
     sxLine(_("Prompt injection guard"), _("In a turn that read outside content, commands and sending messages need approval"),
       sxOnOff(v, "agent", "taint_guard", _("Prompt injection guard"))));
@@ -994,7 +996,7 @@ async function sxMcp(page) {
   const name = field(_("Name"), _("e.g. github"));
   const cmd = field(_("Command"), _("e.g. npx"));
   const args = field(_("Arguments"), _("e.g. -y @modelcontextprotocol/server-github"));
-  const env = field(_("Environment"), _("NAME=value, one a line; for a token write ${NAME} and keep it in .env"), { area: true });
+  const env = field(_("Environment"), _("NAME=value, one a line; a token is kept with your keys"), { area: true });
   env.rows = 3;
   const add = sxBtn(_("Try and add"), async () => {
     const line = [cmd.value.trim(), args.value.trim()].filter(Boolean).join(" ");

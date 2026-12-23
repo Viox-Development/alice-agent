@@ -48,9 +48,11 @@ computer is off.
    once whether to open one. ALICE goes on by herself.
 2. Keep the recovery code she shows: save it as a file or write it down. If you lose every device, only this code opens
    what is encrypted in the account.
-3. Pick which of your AI accounts or keys the cloud should work with, tick what ALICE remembers about you if she should
-   know it there too, and press **Begin**. The server can read what you pick, because it has to answer without your
-   computer. Nothing else it could read goes up.
+3. ALICE asks once whether it should all work in the cloud too, and says what would go: your API keys by name and how
+   many notes she keeps about you. After **Yes, all of it** the keys and notes you add later go by themselves. The server
+   can read what goes, because it has to answer without your computer. **Not now** sends nothing. Your AI accounts are
+   not part of that yes: **Let me choose** shows a list where you tick each account, key and the notes yourself, and
+   press **Begin**.
 4. Your first cloud chat opens. A line over the text box says that it is in the cloud. It goes on with the computer off,
    and it is on your phone too. **New cloud chat** starts another one.
 5. For the phone, press **Add my phone**. In the app choose **Scan the square on my computer**, then press **Add** on the
@@ -66,7 +68,11 @@ With the account the phone also reaches your computer itself from anywhere, encr
 PC from my other devices** on the same page. A cloud chat has files and the web, but not your computer, and commands only
 if whoever runs the server allows them for your account.
 
-To take something back, press **Choose again** on that page and untick it. Notes that went up before stay on the server
+A computer that was in your account before ALICE asked this gets the question once, at a start or on the **Cloud and
+phone** page. What you chose before stays until you answer.
+
+To take something back, press **Choose again** on that page and untick it. A key you untick stays off, also after
+**Yes, all of it**; with every key unticked, later ones don't go any more either. Notes that went up before stay on the server
 until you tick **Delete the notes that are in the cloud** there. Your computer keeps its own.
 
 A new device always needs a yes from one you already use, so that whoever gets into your mail doesn't get into your

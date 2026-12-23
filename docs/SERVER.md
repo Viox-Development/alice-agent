@@ -172,7 +172,8 @@ sudo -u alice env ALICE_HOME=/var/lib/alice ALICE_KEY_FILE=/etc/alice/device.key
 They are read when `alice-api` and `alice-server` start: `sudo systemctl restart alice-api alice-server`. A
 `config.toml` that doesn't read closes sign-up until it does. Five new accounts an hour from one address at most.
 
-A new account's cloud chats can talk, search the web and read attached files, but run no commands until you allow it:
+A new account's cloud chats can talk, search the web and read attached files, but run no commands until you allow it
+(in the browser it may from the start, see [Commands](#alice-in-the-browser)):
 
 ```bash
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server tools <id> on
@@ -381,7 +382,7 @@ their next command. To turn it off, set `on = false` and run the deploy again.
 on = true
 max_running = 8            # people's ALICEs at once
 idle_minutes = 15          # how long one runs on after its last tab was closed
-new_account_tools = false  # may accounts that you haven't allowed commands run them here
+new_account_tools = true   # may every account run commands here, each in its own container
 site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is what someone signed out sees
 ```
 
@@ -399,22 +400,29 @@ site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is w
 | Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<public_host>/lumiere/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`). OpenRouter needs no app: signing in there gives the person's ALICE a model key of theirs |
 | Another way to sign in, or one less | in a browser that signed in in the last ten minutes, on the account page, which brings it back to that session alone. One passkey or password stays, and one mail address |
 | A restart | stops the person's ALICE and starts her again, from Cloud and phone. While she works it takes a second yes |
-| API keys | typed here, or marked on the account's computer (Settings, Cloud and phone, What ALICE in the cloud may use). Marked ones arrive within a minute, stay in her memory only and go when the mark does; one typed here comes first |
+| API keys | typed here, or marked on the account's computer: by a yes to its one question, which also marks the keys added later, or one by one (Settings, Cloud and phone, What ALICE in the cloud may use). Marked ones arrive within a minute, stay in her memory only and go when the mark does; one typed here comes first |
 | The microphone | the browser's. Writing down what it hears needs the person's Groq, Gemini or ElevenLabs key; a live call needs a Gemini key, and without one it goes sentence by sentence |
 
-**Commands.** An account runs no programs until you allow it, here as in its cloud chats (`alice server tools <id> on`).
-Its ALICE then really can't start one, and what needs programs (commands, git, Prism's local servers, Memory) says so. In
-the browser each account has a container of its own, so you may decide differently there: `new_account_tools = true` under
-`[server.web]` lets every account run commands in its container. Taking the right away stops a running ALICE at once.
+**Commands.** In the browser each account has a container of its own, so everybody's ALICE runs commands there from the
+start. `new_account_tools = false` under `[server.web]` changes that: only accounts you allowed commands
+(`alice server tools <id> on`) run them then. `alice server tools <id> off` takes them away from one account, in the browser
+and in its cloud chats. Its ALICE then really can't start a program, and what needs one (commands, git, Prism's local
+servers, Memory) says so. Taking the right away stops a running ALICE at once.
+
+**Memory.** ALICE in the browser has the same memory as the person's cloud chats, and as their computer when they let its
+notes into the cloud (Settings, Cloud and phone). `alice-api` carries the notes between her container and the account's cloud
+vault about every half minute while she runs (`alice/account/web_notes.py`). When the person has the notes in the cloud
+deleted, hers are deleted too, at the latest when she next starts.
 
 **Each person's container** runs the whole app: files, commands, memory, tasks. It has a read-only system, no
 capabilities, a short list of system calls and no folder of the host. It reaches web, git and IMAP ports on the internet,
 never a private network, the metadata service or a mail server, and has a limit on speed and connections. The user ids on
 the host differ from account to account. Programs are installed into the person's own folder (`pip install`,
-`npm install -g`); `apt` and `sudo` don't work in it. `python3` there can make Word, Excel, PowerPoint and PDF files
-(python-docx, openpyxl, python-pptx, reportlab, pypdf), with fonts that have Turkish letters (DejaVu, Liberation, Carlito),
-and `uv` is there. What they keep is in `/srv/alice-ws/app.<id>`; it goes with the account, and into the
-[nightly backup](#what-people-keep-in-the-browser).
+`npm install -g`); `apt` and `sudo` don't work in it, and ALICE installs what a request needs by herself. `python3` there
+can make Word, Excel, PowerPoint and PDF files (python-docx, openpyxl, python-pptx, reportlab, pypdf), with fonts that have
+Turkish letters (DejaVu, Liberation, Carlito), and `uv` is there. With a GitHub key, `git push` in a command works and
+commits carry that account's name and its no-reply address; without one, the name of the account here. What they keep is in
+`/srv/alice-ws/app.<id>`; it goes with the account, and into the [nightly backup](#what-people-keep-in-the-browser).
 
 | `[server]` setting | Default | |
 |---|---|---|
@@ -481,8 +489,8 @@ What it replaces is kept for 30 days in `accounts/<id>/sync/memory-trash/`.
 of the user's PCs to another. Each PC signs them, and a PC takes them from no one else. So a broken-into server can't plant
 instructions. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` never sync.
 
-A PC that signs in sends only its chat list, which the server can't read. Memory, sign-ins and keys follow after the user
-ticked them under **What may ALICE in the cloud use?**; what isn't ticked never reaches the cloud vault. Plugins, hooks, MCP servers and unmarked keys never go.
+A PC that signs in sends only its chat list, which the server can't read. Memory and keys follow after the user
+said yes to the one question the PC asks (**Should it all work in the cloud too?**), or ticked them in the list behind **Let me choose**. The yes marks every API key of the PC, the ones added later too, except a key that was switched off since. AI account sign-ins aren't part of it: only one ticked in the list goes into the cloud vault, the others stay in the devices vault, which the server can't read. Plugins, hooks, MCP servers and unmarked keys never go.
 
 Unticking a sign-in or a key takes it out of the cloud vault. Unticked notes stay until the user also asks for their deletion
 (**Delete the notes that are in the cloud**): then the next pass deletes the account's notes, what the sync kept of

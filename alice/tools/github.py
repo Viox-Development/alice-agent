@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from alice import hosts, places
 from alice.tools.base import DANGER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.tools.shell import hidden_startupinfo
 
@@ -162,10 +163,10 @@ def token_source(cfg: Any, token: str | None) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- git
-def git_env(token: str | None) -> dict[str, str]:
+def git_env(token: str | None, env: dict[str, str] | None = None) -> dict[str, str]:
     """Give git the key only through this process's environment; it is never written to a file, a command line,
-    or a remote URL."""
-    env = dict(os.environ)
+    or a remote URL. env: another environment than ours, which is changed."""
+    env = dict(os.environ) if env is None else env
     env["GIT_TERMINAL_PROMPT"] = "0"
     if token:
         n = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
@@ -364,6 +365,8 @@ def clone_or_update(cfg: Any, repo: str, branch: str = "", token: str | None = N
 class GitHubAPI:
     def __init__(self, token: str | None, client: Any = None):
         if not token:
+            if hosts.place() == hosts.WEB:
+                raise ToolError(places.no_github_key())
             raise ToolError("No GitHub key found: add GITHUB_TOKEN=... to ~/.alice/.env (a token with repo access) "
                             "or run `gh auth login`.")
         self.token = token

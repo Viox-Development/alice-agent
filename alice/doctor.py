@@ -32,7 +32,15 @@ def _safe(name: str, fn: Callable[[], Check]) -> Check:
 
 # ------------------------------------------------------------------------------------------- checks
 def _connect_calendar() -> str:
-    return _("Connections → Services → Google (command: alice connect google_calendar)")
+    return _google("alice connect google_calendar")
+
+
+def _google(command: str, page: str = "") -> str:
+    """Where Google is connected; the command too, where there is a terminal."""
+    from alice import hosts
+
+    page = page or _("Connections → Services → Google")
+    return page if hosts.place() == hosts.WEB else _("{page} (command: {command})", page=page, command=command)
 
 
 def key_refused(key: str) -> bool:
@@ -136,11 +144,14 @@ def check_memory(cfg) -> Check:
 
 def check_projects(cfg) -> Check:
     name = _("Projects")
-    from alice import projects
+    from alice import hosts, projects
 
     if not projects.enabled(cfg):
         return Check(name, "off", _("off ([projects] enabled = false)"))
     scanned, found = projects.load()
+    if hosts.place() == hosts.WEB and not found:  # a new home has none, and nobody there has a folder to name
+        projects.get(cfg)  # looks in the background, when the last look is old
+        return Check(name, "ok", _("none yet; ALICE finds them by herself"))
     if not scanned:
         return Check(name, "warn", _("not scanned yet (scanned in the background on first start)"),
                      _("start a conversation with alice"))
@@ -180,7 +191,7 @@ def check_calendar(cfg, network: bool = True) -> Check:
         return Check(name, "fail", _("the Google sign-in is invalid; ALICE can't refresh the token itself"),
                      _connect_calendar() + _(". If it happens every week, set the OAuth app to 'In production' in "
                                             "Google Cloud"))
-    fix = _("Connections → Services → Google (command: alice setup google)") if "GOOGLE_CLIENT_ID" in why or \
+    fix = _google("alice setup google") if "GOOGLE_CLIENT_ID" in why or \
         not os.environ.get("GOOGLE_CLIENT_ID") else _connect_calendar()
     return Check(name, "off", why, fix)
 
@@ -192,7 +203,8 @@ def check_gmail(cfg, network: bool = True) -> Check:
 
     accs = gmail.accounts()
     if not accs:
-        return Check(name, "off", _("no connected account"), _("Connections → Services → Google → Add a Gmail account (command: alice setup google)"))
+        return Check(name, "off", _("no connected account"),
+                     _google("alice setup google", _("Connections → Services → Google → Add a Gmail account")))
     from alice.connect import oauth
 
     parts, bad = [], []

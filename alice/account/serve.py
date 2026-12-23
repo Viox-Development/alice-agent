@@ -164,7 +164,7 @@ def start_sync(account_api: api.AccountAPI, root: Path, keys: device.Store | Non
 def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int:
     root = alice_home()
     account_api = None
-    syncer = None
+    syncer = notes = None
     stop = threading.Event()
     tidier = None
     try:
@@ -185,6 +185,12 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
             account_api.web.apps.begin()
             account_api.web.push.begin()
         syncer = start_sync(account_api, root)
+        if account_api.web is not None and syncer is not None:
+            from alice.account.web_notes import WebNotes
+            from alice.sync.server import _device_keys
+
+            notes = WebNotes(account_api.store, root, _device_keys(syncer.keys), account_api.web.apps)
+            notes.begin()
         if syncer is not None:
             print(_("Account sync running: memory and logins of every account, every {seconds} s",
                     seconds=int(syncer.every)), flush=True)
@@ -193,8 +199,9 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
         pass  # Ctrl+C is the normal way to stop; the finally below closes everything
     finally:
         httpd.server_close()
-        if syncer is not None:
-            syncer.stop()  # before the store closes: it reads the vaults
+        for part in (notes, syncer):
+            if part is not None:
+                part.stop()  # before the store closes: they read the vaults
         stop.set()
         if account_api.web is not None:
             account_api.web.push.stop()

@@ -509,6 +509,7 @@ const accountAnswers = (qr) => ({
   "/api/cloud/state": { ok: true, model_ready: false },
   about: { ok: true, info: { ways: WAYS, usage: { items: 61, bytes: 1900000, most_items: 5000, most_bytes: 50000000 }, limited: true, reset: null, fresh: true, offers: { google: true, email: true } } },
   upload: (b) => ({ ok: true, state: "ask", preview: b.preview ? PREVIEW : undefined }),
+  offer: { ok: true, show: "" },
   secrets: { ok: true, logins: PREVIEW.logins.map((x, i) => ({ ...x, where: i ? "devices" : "cloud", moving_to: "", here: true })),
     env: [{ name: "GEMINI_API_KEY", marked: true, in_cloud: true }, { name: "GROQ_API_KEY", marked: false, in_cloud: false }] },
   devices: { ok: true, account_fingerprint: "5F2A-91C0-77D4-0B1E", devices: [
@@ -525,6 +526,8 @@ const accountAnswers = (qr) => ({
   new_recovery: { ok: true, recovery_code: "7KQP-M2XW-94TD-RB6H-CVJ8-3FNY-A5ZE-KS1G" },
 });
 const ON = { upload: (b) => ({ ok: true, state: "on", memory: true, new_logins: "devices", preview: b.preview ? { ...PREVIEW, memory: { ...PREVIEW.memory, in_cloud: 42 }, logins: PREVIEW.logins.map((x, i) => ({ ...x, where: i ? "devices" : "cloud" })) } : undefined }) };
+// the one question of a computer that joined
+const OFFER = { ok: true, show: "all", keys: ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "MISTRAL_API_KEY", "CEREBRAS_API_KEY", "GITHUB_TOKEN"], memory: true, notes: 214, logins: 2 };
 const PRINT = "5F2A-91C0-77D4-0B1E";
 const press = (words) => async (page) => {  // a button by its English words, in the page's language; of the open window, if there is one
   const why = await page.evaluate((w) => {
@@ -558,7 +561,10 @@ const aboutWith = (more) => ({ ok: true, info: { ...ABOUT.info, ...more } });
 let walk = "";
 const newAccount = () => {
   walk = "out";
+  let asked = false;
   return {
+    offer: () => (walk === "in" && !asked ? OFFER : { ok: true, show: "" }),
+    offer_seen: () => { asked = true; return { ok: true }; },
     "/api/account": () => (walk === "in" || walk === "given" ? PC : OUT),
     connect_state: () => (walk === "out" ? { ok: true, state: "opened" } : walk === "done" ? { ok: true, state: "done" }
       : { ok: true, state: "finished", result: { ok: true, state: "approved", new: true, recovery_code: "7KQP-M2XW-94TD-RB6H-CVJ8-3FNY-A5ZE-KS1G" } }),
@@ -571,7 +577,8 @@ const NEW_ACCOUNT = [
   () => { walk = "done"; }, (page) => page.waitForSelector("#dialog .acct-typed:not([hidden])", { timeout: 12000 }), (page, shoot) => shoot("browser-code"),
   () => { walk = "in"; }, title("Keep your recovery code"), pause(300), (page, shoot) => shoot("recovery-new"),
   press("I wrote it down on paper"), (page, shoot) => shoot("recovery-kept"),
-  press("Continue"), title("Which one should work in the cloud?"), (page, shoot) => shoot("give-empty"),
+  press("Continue"), title("Should it all work in the cloud too?"), (page, shoot) => shoot("ask-new"),
+  press("Let me choose"), title("Which one should work in the cloud?"), (page, shoot) => shoot("give-empty"),
   (page) => page.click("#dialog .acct-tick input"), (page, shoot) => shoot("give-ticked"),
   press("Begin"), title("Your first cloud chat is getting ready"),
 ];
@@ -590,6 +597,8 @@ const ACCOUNT_SCENES = {
   "no-model": [{}, [], "whole"],
   "recovery-unseen": [{ "/api/account": { ...PC, recovery_unseen: true } }, [], "light"],
   "no-ai": [{ upload: (b) => ({ ok: true, state: "ask", preview: b.preview ? { ...PREVIEW, logins: [], keys_left: [] } : undefined }) }, [press("Choose")], "light"],
+  "ask-all": [{ ...ON, offer: OFFER }, [title("Should it all work in the cloud too?")]],
+  "ask-keys": [{ ...ON, offer: { ...OFFER, keys: ["GEMINI_API_KEY"], memory: false, notes: 0, logins: 0 } }, [title("Should it all work in the cloud too?")], "light"],
   "getting-model": [ON, []],
   ready: [{ ...ON, "/api/cloud/state": { ok: true, model_ready: true, model: "claude:claude-sonnet" } }, [], "whole"],
   "cloud-down": [{ ...ON, "/api/cloud/state": { ok: false, code: "unreachable", error: "unreachable" } }, []],
@@ -655,7 +664,7 @@ async function accountShots() {
         };
         try {
           await page.evaluate(async () => {
-            SX_ACCOUNT.old = null;
+            Object.assign(SX_ACCOUNT, { old: null, joining: false, asked: false });
             localStorage.removeItem("acctNoAddress");
             closeDialog();
             document.getElementById("toast").hidden = true;  // what the state before said

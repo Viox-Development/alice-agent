@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from alice import winconsole
+from alice import hosts, winconsole
 from alice.tools.base import DANGER, EXEC, Tool, ToolContext, ToolError, ToolResult, obj, smart_truncate, truncate
 
 IS_WIN = sys.platform == "win32"
@@ -253,13 +253,28 @@ def shell_name() -> str:
 _GH_ENV = ("GITHUB_TOKEN", "GH_TOKEN")
 
 
+def _goes_first(pop: subprocess.Popen[bytes]) -> None:
+    """In ALICE's container in the browser: when the memory is used up, the kernel ends this command and not ALICE."""
+    if hosts.place() == hosts.WEB:
+        try:
+            Path(f"/proc/{pop.pid}/oom_score_adj").write_text("1000", encoding="ascii")
+        except OSError:
+            pass  # it has ended already
+
+
 def _env() -> dict[str, str]:
     from alice.config import LOADED_ENV_KEYS
 
     env = dict(os.environ)
-    for k in _GH_ENV:
-        if k in LOADED_ENV_KEYS:
-            env.pop(k, None)
+    if hosts.place() == hosts.WEB:
+        # nobody has a gh login or a saved git password there: without the key, `git push` would ask for one
+        from alice.tools.github import TOKEN_ENVS, git_env
+
+        git_env(next((env[k] for k in TOKEN_ENVS if env.get(k)), None), env)
+    else:
+        for k in _GH_ENV:
+            if k in LOADED_ENV_KEYS:
+                env.pop(k, None)
     env.setdefault("PYTHONIOENCODING", "utf-8")
     env.setdefault("PYTHONUTF8", "1")
     return env
@@ -443,6 +458,7 @@ class RunCommand(Tool):
             with os.fdopen(fd, "wb") as fh:  # the child process gets its own copy; our handle must not leak
                 pop = subprocess.Popen(argv, cwd=wd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        env=env, **kwargs)
+            _goes_first(pop)
             procs: dict[int, BgProc] = ctx.state.setdefault("bg_procs", {})
             proc = procs[pop.pid] = BgProc(pop.pid, command, pop, log, time.time(), notify=can_background(ctx))
             time.sleep(1.5)
@@ -468,6 +484,7 @@ class RunCommand(Tool):
                 fi.seek(0)
             pop = subprocess.Popen(argv, cwd=wd, stdout=fo, stderr=fe, stdin=fi if stdin else subprocess.DEVNULL,
                                    env=env, **fg_kw)
+        _goes_first(pop)
         job = FgJob(pop, command if command != "python -" else "python: " + next(
             (ln.strip() for ln in python.splitlines() if ln.strip()), ""), log, errlog)
         with track_foreground(ctx, pop, job):

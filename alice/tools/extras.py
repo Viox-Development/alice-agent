@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from alice import hosts
 from alice.tools.base import COMPUTER, DANGER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -109,7 +110,12 @@ class Weather(Tool):
     def run(self, ctx: ToolContext, city: str = "") -> ToolResult:
         from alice.extras import brief
 
-        return ToolResult(brief.weather(city or ctx.config.data.get("brief", {}).get("city", ""), auto=True))
+        city = city or ctx.config.data.get("brief", {}).get("city", "")
+        text = brief.weather(city, auto=True)
+        if not city and hosts.place() == hosts.WEB:
+            text += ("\n(No city is set: this is the city of the user's time zone, and they may live in another one. If you "
+                     "know which, ask again with it.)")
+        return ToolResult(text)
 
 
 class Media(Tool):

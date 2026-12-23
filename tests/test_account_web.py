@@ -1123,13 +1123,17 @@ def test_she_is_told_her_person_s_name_and_rights(site, ada):
     hers = proc(site, ada)
     tab = ada.open("GET", "/lumiere/api/events")
     tab.readline()
-    marker.touch()  # the owner: alice server tools off
+    marker.touch()  # as every new account has it, for its cloud chats: here each has a container of its own
+    assert site.web.given(account) == {"name": "ada", "limited": False}
+    marker.write_text(hosts.REFUSED)  # the owner: alice server tools off
     assert site.web.given(account) == {"name": "ada", "limited": True}
     site.web.apps.look()
     assert hers.poll() is not None  # at once, whoever is there
     assert ada.get("/lumiere/api/state")[0] == 200 and site.web.apps._apps[account].limited
-    site.web.conf = dataclasses.replace(site.web.conf, new_account_tools=True)  # containers: the owner lets them
+    marker.write_text("")
     assert not site.web.given(account)["limited"]
+    site.web.conf = dataclasses.replace(site.web.conf, new_account_tools=False)  # an owner who wants to be asked first
+    assert site.web.given(account)["limited"]
 
 
 @unix

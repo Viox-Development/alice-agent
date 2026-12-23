@@ -84,6 +84,10 @@ async function wzLoad() {
 /* Open on start when the installer marked the install as fresh. */
 async function maybeWizard() {
   const d = await wzLoad();
+  if (ALICE_WEB && d && d.has_model) {  // a key came from the person's computer: nothing is left to set up
+    if (d.wizard && d.wizard.pending) api("/api/features/action", { action: "done" });
+    return;
+  }
   if (d && d.wizard && d.wizard.pending) return openWizard();
   if (!ALICE_WEB || !d || d.has_model !== false) return;
   try { if (localStorage.getItem(WZ_SEEN)) return; } catch { /* storage is off: it asks each time */ }

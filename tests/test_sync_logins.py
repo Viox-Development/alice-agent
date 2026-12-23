@@ -419,3 +419,51 @@ def test_a_token_address_travels_only_when_it_is_a_known_one():
                 "", ["https://oauth2.googleapis.com/token"], {"x": 1}, None, 5):
         got = json.loads(lg.portable(json.dumps({"token": {"token_uri": bad, "refresh": "r"}, "Token_URL": bad}).encode()))
         assert got == {"token": {"refresh": "r"}}, bad
+
+
+def test_after_a_yes_to_every_key_a_later_one_follows_and_one_switched_off_stays_off(tmp_path):
+    w = World(tmp_path)
+    w.env["pc1"] = {"GEMINI_API_KEY": "g-123", "OPENAI_API_KEY": "o-456", "PATH": "/evil", "OPENAI_BASE_URL": "https://evil.example"}
+    w.srv_home.mkdir(parents=True)
+    lg.set_env(w.pc1.home, "OPENAI_API_KEY", False)
+    lg.take_every_key(w.pc1.home, new_account=False)
+    w.run(w.pc1, w.server)
+    assert lg.marked_keys(w.srv_home) == {}  # the yes itself is migration's: without it nothing goes
+    w.pc1.every_key = True
+    w.run(w.pc1, w.server)
+    assert lg.marked_keys(w.srv_home) == {"GEMINI_API_KEY": "g-123", "OPENAI_API_KEY": "o-456"}
+    w.env["pc1"]["GROQ_API_KEY"] = "q-789"  # added later, nothing else done
+    w.run(w.pc1, w.server)
+    assert set(lg.marked_keys(w.srv_home)) == {"GEMINI_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY"}
+    lg.set_env(w.pc1.home, "OPENAI_API_KEY", False)
+    w.env["pc1"]["MISTRAL_API_KEY"] = "m-1"
+    w.run(w.pc1, w.server)
+    assert set(lg.marked_keys(w.srv_home)) == {"GEMINI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY"}
+    rows = {k["name"]: k["marked"] for k in lg.overview(w.ios(), w.pc1.auths.folder, w.pc1.home, w.env["pc1"], True)["env"]}
+    assert rows == {"GEMINI_API_KEY": True, "OPENAI_API_KEY": False, "GROQ_API_KEY": True, "MISTRAL_API_KEY": True}
+    del w.env["pc1"]["GROQ_API_KEY"]  # gone from the PC: gone from the cloud
+    w.run(w.pc1, w.server)
+    assert set(lg.marked_keys(w.srv_home)) == {"GEMINI_API_KEY", "MISTRAL_API_KEY"}
+    lg.set_env(w.pc1.home, "OPENAI_API_KEY", True)
+    w.run(w.pc1, w.server)
+    assert "OPENAI_API_KEY" in lg.marked_keys(w.srv_home)
+    assert "evil" not in str(w.cloud.data)
+
+
+def test_what_another_account_was_told_about_the_sign_ins_does_not_count_for_a_new_one(tmp_path):
+    w = World(tmp_path)
+    put(w.pc1, CLAUDE, auth())
+    lg.set_where(w.pc1.home, CLAUDE, "cloud")
+    lg.take_every_key(w.pc1.home, new_account=False)
+    assert CLAUDE in lg.read_prefs(w.pc1.home)["moves"]
+    lg.take_every_key(w.pc1.home, new_account=True)
+    w.pc1.new, w.pc1.every_key = "devices", True
+    w.run(w.pc1)
+    assert set(w.devices.data) == {lg.PROV + CLAUDE} and not w.cloud.data
+
+
+def test_a_tool_server_s_token_stays_on_the_computer():
+    from alice.mcp import secret_env
+
+    assert not lg.env_name_ok(secret_env("notes") + "API_TOKEN")
+    assert lg.marked({"env": [], "env_off": []}, ["MCP_NOTES_API_TOKEN", "GEMINI_API_KEY"], True) == ["GEMINI_API_KEY"]

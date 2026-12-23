@@ -1,7 +1,7 @@
 name: Server containers
 
 # ALICE in the browser on a real machine: the server's own setup, with systemd, Podman and the disk quotas, and then one ALICE
-# started as a person's is. The tests of scripts/server use a stand-in for Podman, so what only the real one refuses shows here.
+# started as a person's is, then two that must not reach each other or the machine. The tests of scripts/server use a stand-in for Podman, so what only the real one refuses shows here.
 on:
   pull_request:
     paths:
@@ -9,6 +9,7 @@ on:
       - "alice/app/inside.py"
       - "alice/app/web_host.py"
       - ".github/workflows/server.yml"
+      - ".github/scripts/containers_apart.py"
   workflow_dispatch:
 
 permissions:
@@ -45,6 +46,8 @@ jobs:
         run: |
           sudo bash scripts/server/workspace-setup.sh app_slots=4 pool_disk=8g pool_memory=6g public_ips=20.0.0.1
           sudo /usr/local/sbin/alice-ws app-check
+      - name: Two people's ALICEs side by side
+        run: sudo python3 -I .github/scripts/containers_apart.py
       - name: What was said
         if: failure()
         run: |

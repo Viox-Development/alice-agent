@@ -717,7 +717,8 @@ def server_cmd(argv: list[str]) -> int:
         else:
             marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             marker.touch(mode=0o600)
-            print(_("{account} can chat in the cloud, without commands or code", account=argv[1]))
+            marker.write_text(hosts.REFUSED, encoding="utf-8")
+            print(_("{account} can chat in the cloud and in the browser, without commands or code", account=argv[1]))
         return 0
     if sub == "invite" and len(argv) == 1:
         from alice.account import serve

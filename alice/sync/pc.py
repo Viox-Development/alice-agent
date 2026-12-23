@@ -61,9 +61,9 @@ def memory_sync() -> mem.MemorySync | None:
     return mem.MemorySync(kasa.vault_dir(), alice_home() / "sync", host)
 
 
-def login_sync(new: str = "cloud") -> lg.LoginSync | None:
+def login_sync(new: str = "cloud", every_key: bool = False) -> lg.LoginSync | None:
     """The PC's sync of its provider logins (CLIProxyAPI auth files) and of the .env keys marked for the cloud. new: the
-    vault for a login the user hasn't decided about."""
+    vault for a login the user hasn't decided about. every_key: the user's yes was to every key."""
     from alice import hosts
     from alice.app import cliproxy
     from alice.config import alice_home, read_env
@@ -71,7 +71,8 @@ def login_sync(new: str = "cloud") -> lg.LoginSync | None:
     host = hosts.this_host()
     if not hosts.is_pc(host):
         return None
-    return lg.LoginSync(cliproxy.home() / "auths", alice_home() / "sync", host, env=read_env, new=new)
+    return lg.LoginSync(cliproxy.home() / "auths", alice_home() / "sync", host, env=read_env, new=new,
+                        every_key=every_key)
 
 
 def upload_ok(client: Any) -> bool:
@@ -83,11 +84,12 @@ def upload_ok(client: Any) -> bool:
 
 
 def upload_choices(client: Any) -> dict[str, Any]:
-    """Which parts that yes covers (migration.choices)."""
+    """Which parts that yes covers (migration.choices, all_keys)."""
     from alice.config import alice_home
     from alice.sync import migration
 
-    return migration.choices(alice_home() / "sync", str(getattr(client, "account", "") or ""))
+    home, account = alice_home() / "sync", str(getattr(client, "account", "") or "")
+    return {**migration.choices(home, account), "all_keys": migration.all_keys(home, account)}
 
 
 def _name() -> str:
@@ -162,7 +164,8 @@ class PcSync:
                 self._error("memory", e)
                 out["memory"] = "error"
             try:
-                ls = self.logins() if self.logins is not None else login_sync(chosen["new_logins"])
+                ls = self.logins() if self.logins is not None else login_sync(
+                    chosen["new_logins"], chosen.get("all_keys") is True)
                 out["logins"] = (ls.run({v: _io(c, v) for v in lg.VAULTS},
                                         scope=getattr(c, "account", None)).as_dict() if ls is not None else None)
             except Exception as e:  # noqa: BLE001
