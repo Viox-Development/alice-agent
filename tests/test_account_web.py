@@ -597,7 +597,7 @@ def test_coming_from_another_site_asks_once_more_by_itself(site, ada):
 
 # ------------------------------------------------------------------------------------------------------------- the page
 @unix
-def test_the_page_is_the_app_s_own_with_a_token_of_the_session(site, ada):
+def test_the_page_is_the_app_s_own_with_a_token_of_the_session(site, ada, monkeypatch):
     status, head, body = ada.get("/")
     text = body.decode()
     assert status == 200 and '<html data-place="web" lang="' in text and "{{" not in text
@@ -618,6 +618,11 @@ def test_the_page_is_the_app_s_own_with_a_token_of_the_session(site, ada):
     # once she runs, the page speaks the language set in her Settings
     assert until(lambda: site.web.apps.language(ada.session.account) == "tr")
     assert 'lang="tr"' in ada.get("/")[2].decode() and ada.session.lang == "tr"
+    # ... also on the first page after she slept, which wakes her
+    apps, awake = site.web.apps, []
+    monkeypatch.setattr(apps, "wake", lambda account, lang="": awake.append(account))
+    monkeypatch.setattr(apps, "language", lambda account: "en" if awake else "")
+    assert 'lang="en"' in ada.get("/")[2].decode()
 
 
 @unix

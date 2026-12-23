@@ -294,17 +294,17 @@ class Web:
         phone = path == "/m"
         if not phone and is_phone(h.headers.get("User-Agent") or "") and "desktop" not in urllib.parse.parse_qs(query, True):
             return self._go(h, "/m")  # /?desktop is the way back to the computer's page, as in the app (mode.js)
-        lang = self.apps.language(browser.account)
-        if lang in languages() and lang != browser.lang:  # set in her Settings
-            self.browsers.speaks(browser.id, lang)
-        elif lang not in languages():
-            lang = browser.lang
         try:
-            self.apps.wake(browser.account, lang)
+            self.apps.wake(browser.account, browser.lang)
         except webapps.Full:
             raise _Refuse(503, "full", FULL) from None
         except webapps.Down:
             raise _Refuse(503, "down", DOWN) from None
+        lang = self.apps.language(browser.account)  # after wake(): one that slept can say it now
+        if lang in languages() and lang != browser.lang:  # set in her Settings
+            self.browsers.speaks(browser.id, lang)
+        elif lang not in languages():
+            lang = browser.lang
         body = _page("m.html" if phone else "index.html", csrf(self._cookie(h, self.cookie)), lang, hosts.WEB)
         # Whose page it is, so that what it keeps in the browser is never mixed up between accounts (static/mode.js)
         body = body.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="alice-account" '
