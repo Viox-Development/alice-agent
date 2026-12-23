@@ -1058,19 +1058,24 @@ class Call:
         """A swipe, a button pressed three times: there it is the place that counts."""
         return sum(s.do in (*CLICKS, "drag") and p == at for s in self.plan for p in (s.points if s.do in CLICKS else s.points[:1])) > 1
 
-    def follow(self, stroke: Step) -> None:
+    def follow(self, stroke: Step) -> bool:
         """Her earlier steps may have made the next thing slide: the cards below a card she took close up. Not for a place that is
-        used more than once (a swipe, a button pressed three times): there it is the place that counts."""
+        used more than once (a swipe, a button pressed three times): there it is the place that counts. True: it has slid, and the
+        stroke goes there."""
+        self.found = None
         if self.check is None or self.again or self.planned or stroke.every or stroke.times > 1 or stroke.here or stroke.on or stroke.do not in (*CLICKS, "drag") or len(stroke.points) > 2:
-            return
+            return False
         at = stroke.points[0]
         if self._more_than_once(at):
-            return
+            return False
         if (soon := self.dropped + CLOSES_UP - time.monotonic()) > 0 and self.check.shows(*at):  # not on an empty page: lines go on at once
             time.sleep(soon)
-        if (now := self.check.followed(*at)) is not None:
-            self.check.expect([now])
-            stroke.points = [now, *stroke.points[1:]]
+        if (now := self.check.followed(*at)) is None:
+            return False
+        self.check.expect([now])
+        self.found = now
+        stroke.points = [now, *stroke.points[1:]]
+        return True
 
     def did(self, step: Step) -> None:
         if self.check is not None:
@@ -1493,8 +1498,8 @@ class Hands(Tool):
         from alice.telemetry import request
         from alice.tools.computer import _pyautogui
 
-        call.follow(stroke)
-        aimed, note, screen = call.aim(stroke, n), "", call.screen
+        # Where it has followed the thing to is no place of the model's picture: to look there once more would move it on a second time
+        aimed, note, screen = call.follow(stroke) or call.aim(stroke, n), "", call.screen
         at = stroke.points[0] if stroke.points else None
         with views.Aim(*(at or (0, 0)), step.do, on=at is not None) as aim, ExitStack() as turns:
             _gate(ctx, stroke)  # right before each: an earlier one may have put another button in that place

@@ -235,6 +235,7 @@ def _point(at: Any) -> list[float]:
 
 
 FOLLOWS = 2  # times a thing that moves on is followed before the model is to look again
+SETTLES = 0.1  # s for an app to know the new places of its things by name, when the screen shows them already
 
 
 def _follow(ctx: ToolContext, goal: str, went: tuple[int, int] | str, spot: tuple[int, int], pointed_at: tuple[int, int], known: bool,
@@ -252,6 +253,16 @@ def _follow(ctx: ToolContext, goal: str, went: tuple[int, int] | str, spot: tupl
     if known and not named:  # the name is where it is going to click, and not where the picture would have it
         return None
     return None if max(abs(x - spot[0]), abs(y - spot[1])) <= SAME // 3 else ((x, y), here, named)
+
+
+def _agree(ctx: ToolContext, goal: str, went: tuple[int, int], spot: tuple[int, int], known: bool, screen: Any, edges: Edges) -> bool:
+    """Is the thing named where the screen shows that it has gone to? Else the app may still name what stood there before the row moved."""
+    if not known or max(abs(went[0] - spot[0]), abs(went[1] - spot[1])) <= SAME:
+        return True
+    try:
+        return settle_on(goal, *went, screen.holds, edges, ctx.state.get("shown_names") or ())[3]
+    except Ask:
+        return False
 
 
 CLOSE = "The close-up with this"  # alice/voice/one_model.py knows by it that there is one
@@ -352,6 +363,10 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             earlier, before = picture(monitor), picture(monitor)
             # The last look before the press: the same button of another row has the same name and looks the same
             went = landed.went(*pointed_at, before) if by_eye and before is not None else None
+            if isinstance(went, tuple) and turn < FOLLOWS and not _agree(ctx, goal, went, spot, known, screen, edges):
+                time.sleep(SETTLES)
+                landed.forget()
+                continue
             found = _follow(ctx, goal, went, spot, pointed_at, known, screen, edges) if went is not None else None
             if found is not None:
                 if turn == FOLLOWS:

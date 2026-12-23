@@ -466,3 +466,75 @@ def test_only_where_something_could_have_slid_the_next_step_waits_a_moment(there
     call.did(hands.Step("drag", points=[(10, 10), (300, 10)]))
     call.follow(hands.Step("drag", points=[(10, 80), (300, 10)]))
     assert bool(slept) == waits
+
+
+def form(ring, name="Ayla Ergün"):
+    """Two fields under each other, the frame of the keyboard round one of them."""
+    img = Image.new("L", (1000, 400), 246)
+    d = ImageDraw.Draw(img)
+    for i, (label, text) in enumerate((("Ad soyad", name), ("E-posta", ""))):
+        y = 70 + STEP * i
+        d.text((14, y + 7), label, fill=34, font=FONT)
+        d.rounded_rectangle((170, y, 460, y + 32), 6, fill=255, outline=150)
+        if ring == i:
+            d.rounded_rectangle((168, y - 2, 462, y + 34), 8, outline=20, width=2)
+        d.text((180, y + 7), text, fill=34, font=FONT)
+    return img
+
+
+@pytest.mark.parametrize("name", ["Ayla Ergün", ""])
+@pytest.mark.parametrize("x", [240, 315, 420])
+def test_the_frame_round_a_field_goes_to_the_next_one_and_no_field_has_moved(name, x):
+    for was, now, y in ((0, 1, 86 + STEP), (1, 0, 86)):  # each is pressed: the frame comes to it
+        a, b = form(was, name), form(now, name)
+        assert moved.shift(a, moved.View(b), x, y, 1.0, [(x - 90, y - 24, x + 90, y + 24)]) is None
+        assert moved.shift(a, moved.View(b), x, y, 1.0) is None
+        assert moved.shift(b, moved.View(a), x, y, 1.0) is None, "and the one it has left"
+
+
+def test_two_rows_that_change_places_have_moved():
+    names = [NAMES[1], NAMES[0], *NAMES[2:6]]
+    for i, to in ((0, STEP), (1, -STEP)):
+        assert shift(rows(NAMES[:6]), rows(names), *row(i), 1.0) == pytest.approx((0, to), abs=1)
+
+
+def test_what_she_has_followed_is_not_followed_once_more(place):
+    """Her first click moved the rows: the second one goes to the row that was meant, and not as far again below it."""
+    from alice.tools.hands import Call, Step
+
+    place.check.start = place.img
+    plan = [Step("click", points=[(40, 40)]), Step("click", points=[row(2)])]
+    call = Call(grip=None, check=place.check, plan=plan, screen=place.check.screen, monitor=1, planned=False)
+    place.check.expect([row(2)])
+    place.check.did([(40, 40)])
+    place.img = rows([NAMES[8], *NAMES[:6]])
+    stroke = Step("click", points=[row(2)])
+    assert call.follow(stroke)
+    assert stroke.points[0] == pytest.approx(row(3), abs=1)
+    assert call.ready(stroke).slid() is None
+
+
+def test_names_that_come_later_than_the_picture_are_waited_for(lst, monkeypatch):
+    """The screen shows the row further down already, and Windows still names what stood there before: the old place is not pressed."""
+    import time
+
+    before = lst.things
+    lst.show([NAMES[8], *NAMES[:6]])
+    after, lst.things = lst.things, [t for t in before if t[2][1] != TOP + STEP * 3 + 8]
+    sleep = time.sleep
+
+    def later(s):
+        if s == pointed.SETTLES:
+            lst.things = after
+        sleep(0)
+
+    monkeypatch.setattr(pointed.time, "sleep", later)
+    lst.open()
+    assert [round((y - row(3)[1]) / 5) for _x, y in lst.clicks()] == [0]
+
+
+@pytest.mark.parametrize("names", [[NAMES[2]], [NAMES[2], *NAMES[:2], *NAMES[3:6]], [NAMES[0], NAMES[2], NAMES[1], *NAMES[3:6]]], ids=["the others are gone", "to the top", "one up"])
+def test_a_list_that_is_put_in_order_by_the_press_has_not_slid(place, names):
+    place.img = rows(names)
+    to = place.look.slid(pressed=True)
+    assert to is None or place.look.hit(to) == stale.MINE

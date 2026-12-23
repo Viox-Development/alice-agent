@@ -369,6 +369,7 @@ class Check:
     def followed(self, x: int, y: int) -> tuple[int, int] | None:
         """For a later step of a call: where the thing at this point is now that her earlier ones have moved it; None: where it was,
         or nobody can say."""
+        self.looked = None
         try:
             img, at = self._picture()
             if img is None or not (own := self._own(at)):
@@ -532,14 +533,16 @@ class Look:
         return (round(to[0] / k), round(to[1] / k)) if to is not None else None
 
     def stands(self) -> bool:
-        """While the button is down: is it still there?"""
-        self.stood = not isinstance(self.slid(pressed=True), tuple)
+        """While the button is down: is it still there? Looked at twice, because a slow app hears of the press in its new order while the
+        screen still shows the old one."""
+        self.stood = not any(isinstance(self.slid(pressed=True), tuple) for _ in range(2))
         return self.stood
 
     def hit(self, to: tuple[int, int]) -> str:
         """After a press during which it slid by `to`, which one shows that it was pressed: MINE, the one that was meant; OTHER, the one that
         stands under the point now; NEITHER. "": it can't be told. MINE as well when it was seen there with the button down and nothing
-        like it stands under the point: then it slid because it was pressed, as a button does that adds a row above itself."""
+        like it stands under the point: then it slid because it was pressed, as a button does that adds a row above itself. And MINE when
+        the rows beside it have not slid with it: pressed, it has gone to the top, or the others have gone."""
         try:
             now, k = self._now(), self.img.width / self.part.width
             r = round(PATCH * k)
@@ -551,6 +554,8 @@ class Look:
             pairs = (patch(self.img, 0, 0), patch(now, *to)), (patch(self.img, -to[0], -to[1]), patch(now, 0, 0))
             if None in pairs[0]:
                 return ""
+            if not self._all_slid(to, k):
+                return MINE
             mine, was = _changed(*pairs[0]), pairs[1][0]
             known = was is not None and same(pairs[0][0], was, True)
             under = patch(self.after, 0, 0)
@@ -562,6 +567,19 @@ class Look:
         except Exception:  # noqa: BLE001
             return ""
         return "" if mine and other else MINE if mine else OTHER if other else NEITHER
+
+    def _all_slid(self, to: tuple[int, int], k: float) -> bool:
+        """Has a row next to it slid as far? One that a press may have changed keeps what stands beside its button."""
+        x, y = (self.at[0] - self.part.left) * k, (self.at[1] - self.part.top) * k
+        dx, dy = to[0] * k, to[1] * k
+        for n in (1, -1, 2, -2):
+            px, py = round(x + n * dx), round(y + n * dy)
+            if not (0 <= px < self.img.width and 0 <= py < self.img.height):
+                continue
+            gone = moved.shift(self.img, moved.View(self.after), px, py, k, (), None, *_window(self.window, self.part, k), itself_too=False)
+            if isinstance(gone, tuple) and max(abs(gone[0] - dx), abs(gone[1] - dy)) <= 2 * moved.NEAR:
+                return True
+        return False
 
 
 def _in(part: Region, x: int, y: int) -> bool:

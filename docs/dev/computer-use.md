@@ -58,7 +58,7 @@ enlarged part back into screen pixels. `hands` takes the points a model sees. It
 | `mouse.py` | all five buttons, the wheel sideways, and moves by an amount, for games and 3D programs that catch the pointer |
 | `held.py` | keys and buttons that stay down over several steps. A stop, an error, the user's hand and the end of the call lift everything. |
 | `until.py` | `wait` goes on when a window or a thing is there or gone, when something changed, or when the screen rests. If that never comes, the steps after it aren't sent. |
-| `stale.py` | right before a click, the spot is compared with the picture the model answered from. A row of a list that has slid is pressed where it is now; if another thing is there, the call ends and the model looks again. It looks once more right before the press, while her own mouse's button is down (then it is let go beside the thing) and after it, and says so when another row may have been hit. |
+| `stale.py` | right before a click, the spot is compared with the picture the model answered from. A row of a list that has slid is pressed where it is now; if another thing is there, the call ends and the model looks again. It looks once more right before the press, while her own mouse's button is down (then it is let go beside the thing) and after it, and says so when another row may have been hit. In a window that keeps itself on top and has the user's pointer over it as well, the button can't be held for that look. |
 | `typed.py` | text goes only into the field that was clicked, and is read back where Windows allows it. Password fields are never read, and their text isn't logged. |
 | `why.py` | one word for each failure in `logs/tools.log`, such as `wrong_target`, `screen_changed` or `not_typed` |
 

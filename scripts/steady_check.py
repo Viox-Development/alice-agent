@@ -295,16 +295,14 @@ def main(out: Path) -> int:
     check("old picture: a page at rest gets all five clicks", pressed() == ["Kaydet", "Tablo", "Özet", "Grafik", "Yardım"], f"{pressed(0)} in {took:.2f} s | {text[:120]}")
     ctx = scene("F4")
     text, took = do(ctx, {"do": "click", "points": [at(110, 98)]}, {"do": "wait", "seconds": 0.4}, {"do": "click", "points": [at(370, 158)]}, {"do": "click", "points": [at(370, 218)]})
-    check("old picture: the page moved after the first click", pressed() == ["Yenile"] and logged()["why"] == "screen_changed", f"{pressed(0)}, log: {logged().get('why')} | {text}")
+    check("old picture: the page moved after the first click, and she goes after it", pressed() == ["Yenile", "Tablo", "Özet"], f"{pressed(0)}, log: {logged().get('why')} | {text}")
     ctx = scene("F4")
     k = page.k
     _pyautogui().click(round((page.left + 110) * k), round((page.top + 98) * k))  # it moves after the picture was taken
     time.sleep(0.6)
     page.rows.clear()
     text, took = do(ctx, {"do": "click", "points": [at(370, 158)]})
-    check("old picture: it moved before the first click", not pressed() and logged()["why"] == "screen_changed", f"{pressed(0)} in {took:.2f} s | {text}")
-    text, took = do(ctx, {"do": "click", "points": [at(370, 158)]})
-    check("old picture: said once, then it is meant", pressed() == ["Kaydet"], f"{pressed(0)} | {text[:100]}")
+    check("old picture: it moved before the first click", pressed() == ["Tablo"], f"{pressed(0)} in {took:.2f} s | {text}")
     ctx = scene("F4")
     cover = subprocess.Popen([sys.executable, "-c", COVER % (round((page.left + 280) * k), round((page.top + 120) * k))], stdout=subprocess.PIPE, text=True)
     cover.stdout.readline()  # type: ignore[union-attr]
