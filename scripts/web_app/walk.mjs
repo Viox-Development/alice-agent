@@ -10,7 +10,7 @@
 // on. out/: a picture of each part, and walk-<browser>.txt with the steps and with everything the pages complained about
 // (console, errors, refusals of the Content-Security-Policy, requests that failed), each under the step it came in.
 // It ends with exit code 1 when a step failed.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,8 @@ async function step(hand, name, act) {
   } catch (e) {
     failed.push(at);
     log(`BAD  ${at}: ${plain(String(e.message || e)).split("\n").slice(0, 3).join(" ").slice(0, 500)}`);
+    const there = await hand.js(() => `${location.pathname}: ${(document.body.innerText || "").replace(/\s+/g, " ").slice(-300)}`).catch(() => "");
+    if (there) log(`     the page then: ${plain(there)}`);
     await picture(hand, `BAD-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch(() => {});
     return false;
   }
@@ -90,8 +92,11 @@ const LISTEN = () => {
 
 class Hand {
   async click(sel, words = "") {
-    await until(`${sel}${words ? ` "${words}"` : ""}`, () => this.js(MARK, [sel, words]));
-    await this.press("[data-walk]");
+    for (let n = 0; ; n++) {
+      await until(`${sel}${words ? ` "${words}"` : ""}`, () => this.js(MARK, [sel, words]));
+      // a list that is drawn again between the look and the press takes the mark with it
+      try { return await this.press("[data-walk]"); } catch (e) { if (n > 2) throw e; }
+    }
   }
   see(sel, ms) { return until(sel, () => this.js(SEEN, sel), ms); }
   gone(sel, ms) { return until(`the end of ${sel}`, async () => !(await this.js(SEEN, sel)), ms); }
@@ -105,6 +110,7 @@ class Played extends Hand {
     page.on("console", (m) => {
       const text = m.text();
       if (text.startsWith("[csp] ")) { if (!this.shooting) complain("csp", text.slice(6)); }
+      else if (this.shooting && /style/.test(text)) return;
       else if (m.type() === "error" || (m.type() === "warning" && /policy|cookie/i.test(text))) complain(`console ${m.type()}`, text);
     });
     page.on("pageerror", (e) => complain("page error", e.message));
@@ -114,10 +120,12 @@ class Played extends Hand {
   go(url) { return this.page.goto(url, { waitUntil: "load", timeout: 30000 }).catch((e) => { if (!/interrupted|aborted/i.test(e.message)) throw e; }); }
   url() { return this.page.url(); }
   js(fn, arg) { return this.page.evaluate(fn, arg); }
-  press(sel) { return this.page.locator(sel).first().click({ timeout: 6000 }); }
+  press(sel) { return this.page.locator(sel).first().click({ timeout: 2500 }); }
   async type(sel, text) { await this.see(sel); await this.page.locator(sel).first().click(); await this.page.keyboard.type(text, { delay: 8 }); }
   key(k) { return this.page.keyboard.press(k); }
   async shot(file) {
+    await this.page.bringToFront();  // what moves stands still in a tab behind another
+    await sleep(250);
     this.shooting = true;  // the screenshot itself may put a style into the page: what the policy says of that isn't the page's doing
     try { await this.page.screenshot({ path: `${file}.jpg`, type: "jpeg", quality: 82 }); } finally { await sleep(30); this.shooting = false; }
   }
@@ -166,7 +174,13 @@ class Driven extends Hand {
     const value = { Enter: "\uE007", Escape: "\uE00C" }[k] || k;
     return this.ask("POST", `${this.base}/actions`, { actions: [{ type: "key", id: "k", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] }] });
   }
-  async shot(file) { await this.hear(); writeFileSync(`${file}.png`, Buffer.from(await this.ask("GET", `${this.base}/screenshot`), "base64")); }
+  // The driver's own picture is empty on a machine without a real graphics card, so the screen itself is taken too.
+  async shot(file) {
+    await this.hear();
+    const screen = spawnSync("screencapture", ["-x", "-t", "jpg", `${file}.jpg`], { timeout: 15000 });
+    if (screen.status === 0) return;
+    writeFileSync(`${file}.png`, Buffer.from(await this.ask("GET", `${this.base}/element/${await this.one("body")}/screenshot`), "base64"));
+  }
   async inside(sel) {
     await this.ask("POST", `${this.base}/frame`, { id: { "element-6066-11e4-a52e-4f735466cecf": await this.one(sel) } });
     try { return await this.js(() => document.body.innerText); } finally { await this.ask("POST", `${this.base}/frame/parent`, {}); }
@@ -407,7 +421,7 @@ async function wide(browser) {
   await step(hand, "the account's page", async () => {
     await hand.click("#cloudRow");
     await hand.see("#setRows .sx-page");
-    await hand.gone("#setRows .sx-wait");
+    await until("the page's last line", async () => (await hand.text("#setRows")).includes(T("Delete the account")));
     await shoot("account");
     await hand.js(() => { const n = document.querySelector("#setRows"); n.scrollTop = n.scrollHeight; });
     await shoot("account-end");
@@ -467,6 +481,8 @@ async function narrow(browser) {
     await hand.click("#sheet .btns button", T("Sign out"));
     await until("the sign-in", async () => new URL(await hand.url()).pathname === "/signin");
     await again(hand, finger, mail, true);
+    await hand.click("#sheet .opt", T("Skip for now"));
+    await until("the chat", async () => (await hand.text("#msgs")).includes("Selam ALICE"));
     await shoot("signed-in-again");
   });
   await ctx.close();
