@@ -71,7 +71,7 @@ const answer = async (url, body) => {{
   const p = await openPage({{ answer, token, ...{json.dumps(options)} }});
   const press = (n) => n.click();
   const button = (label, root) => (root || p.doc.body).querySelectorAll("button").find((b) => p.text(b) === label || b.getAttribute("aria-label") === label);
-  await p.settle(400);
+  await p.started();
   {script}
   out.errors = p.errors.map((e) => String((e && e.stack) || e));
   p.close();
