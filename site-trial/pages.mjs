@@ -38,7 +38,7 @@ const wide = { w: 1536, h: 730 };
 if (part === "home") {
   p = await open(wide); await go(p, ""); for (let i = 0; i < 4; i++) { await shot(p, `m-home-${i}`); await p.waitForTimeout(700); } await p.waitForTimeout(2600); await shot(p, "m-home-4"); await walk(p, 400, 900, "homewalk"); await p.waitForTimeout(900); await shot(p, "m-homeend");
   await p.click(".wing [data-next]"); for (let i = 0; i < 3; i++) { await p.waitForTimeout(130); await shot(p, `m-slide-${i}`); } await p.waitForTimeout(2600); await shot(p, "m-screen"); await walk(p, 420, 1100, "screenwalk");
-  p = await open({ w: 390, h: 760 }); await go(p, ""); await p.waitForTimeout(4600); await shot(p, "m-phone"); await p.click(".menu"); await p.waitForTimeout(200); await shot(p, "m-phonemenu"); await p.click(".menu"); await p.click(".open"); await p.waitForTimeout(200); await shot(p, "m-phonedock");
+  p = await open({ w: 390, h: 760 }); await go(p, ""); await p.waitForTimeout(4600); await shot(p, "m-phone"); await go(p, "lumiere/jobs/"); await p.waitForTimeout(900); await p.click(".menu"); await p.waitForTimeout(200); await shot(p, "m-phonemenu"); await p.click(".menu"); await p.click(".open"); await p.waitForTimeout(200); await shot(p, "m-phonedock");
   p = await open({ js: false }); await p.goto(base + "tr/"); await shot(p, "nojs-home"); await p.goto(base + "tr/lumiere/download/"); await shot(p, "nojs-download");
 }
 if (part === "home") {   // the picture that links to the site show

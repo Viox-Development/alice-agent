@@ -308,7 +308,7 @@ def jobs() -> tuple[str, str, str]:
     done = L("passes", "geçiyor")
     code = (f'“test_dates.py <span class="cut">{L("fails,", "kırılıyor,")}{art("strike")}<i class="hand" data-w aria-hidden="true">{done}</i></span><br>{L("can you fix it?", "düzeltir misin?")}”')
     body = f"""<h1 class="sr">{L("Jobs", "İşler")}</h1>
-<div class="pair first f-green">{tail(((82, -3), (96, -3)), ((82.6, 6), (99.5, 6)), ((74, 12), None), ((60, 12.6), (99.5, 40)), ((49.6, 24), (99.5, 80)), ((50.5, 66), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
+<div class="pair first f-green">{tail(((82, -3), (96, -3)), ((82.6, 6), (99.5, 6)), ((74, 12), None), ((58.6, 12.2), (99.5, 40)), ((49, 23), (99.5, 80)), ((50.5, 66), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
 <section class="row pdf st"><h2 class="q">{L("“Find the PDF I downloaded yesterday and send me a summary”", "“Dün indirdiğim PDF'i bul, bana özetini çıkar”")}</h2>{art("sheet")}
 {tell(L("Everyday jobs", "Günlük işler"), L("She looks through your files, opens what she finds and answers in the chat.", "Dosyalarına bakar, bulduğunu açar, cevabı sohbete yazar."))}</section>
 <section class="row code st"><h2 class="q">{code}</h2>
