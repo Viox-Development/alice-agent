@@ -602,13 +602,13 @@ function dmCloudLine() {
     l.setAttribute("role", "status");
     $("#chips").before(l);
   }
-  const none = S.status.model_ready === false, model = !none && S.status.model_menu ? shortModel(S.status.model) : "", key = none ? "none" : "ok " + model;
+  const none = S.status.model_ready === false, model = !none && S.status.model_menu ? prettyModel(S.status.model) : "", key = none ? "none" : "ok " + model;
   if (l.dataset.state === key) return;
   l.dataset.state = key;
-  l.replaceChildren(atIc("cloud"), el("span", "", none ? _("ALICE in the cloud has no model yet. On your computer, open Cloud in ALICE and press Choose.") : _("In the cloud, also with your PC off")));
+  l.replaceChildren(atIc("cloud"), el("span", "", none ? _("ALICE in the cloud has no model yet. On your computer, open Cloud in ALICE and press Choose.") : _("Also with your PC off")));
   if (!model) return;
-  const b = btn("dm-cloud-model", model, modelSheet);
-  b.append(svg("chev", "chev"));
+  const b = btn("dm-cloud-model", null, modelSheet);
+  b.append(el("span", "", model), svg("chev", "chev"));
   b.setAttribute("aria-label", _("Model") + ": " + model);
   l.append(b);
 }

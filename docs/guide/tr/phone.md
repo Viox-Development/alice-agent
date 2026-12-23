@@ -52,7 +52,8 @@ cevap veren ikinci bir ALICE.
    göndermez. Yapay zeka hesapların bu evete dahil değildir: **Kendim seçeyim** bir liste açar, orada her hesabı, anahtarı
    ve notları kendin işaretleyip **Başla**'ya basarsın.
 4. İlk bulut sohbetin açılır. Yazı kutusunun üstündeki satır bulutta olduğunu söyler. Bilgisayar kapalıyken de sürer,
-   telefonunda da görünür. Yenisini **Yeni bulut sohbeti** ile açarsın.
+   telefonunda da görünür. Yenisini **Yeni bulut sohbeti** ile açarsın. Modelin adının yazdığı düğme bu sohbetin
+   modelini seçer, telefonda da. Orada anlattıkların ALICE'in her yerdeki hafızasına girer.
 5. Telefon için **Telefonumu ekle**'ye bas. Uygulamada **Bilgisayarımdaki kareyi okut**'u seç, sonra bilgisayarda
    **Ekle**'ye bas.
 

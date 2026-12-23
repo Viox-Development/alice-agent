@@ -47,6 +47,9 @@ def put(rel, text):
 
 
 def test_keep_find_change_and_forget(notes):
+    long_ago = alice_home() / "sync" / "memory-trash" / "20200101" / "old.md"
+    long_ago.parent.mkdir(parents=True)
+    long_ago.write_text("old", encoding="utf-8")
     assert "nothing" in notes("search", query="kahve")
     assert notes("add", path=PREFS, text="- 2026-12-23: Kahveyi ŞEKERSİZ içer") == f"kept in {PREFS}"
     notes("add", path="Preferences", text="- Işıklar kapalı uyur")  # the name alone is enough once it is there
@@ -62,6 +65,7 @@ def test_keep_find_change_and_forget(notes):
     assert notes("delete", path=PREFS) == f"deleted {PREFS}"
     assert notes("list") == "no notes yet"
     kept = [p.read_text(encoding="utf-8") for p in (alice_home() / "sync" / "memory-trash").rglob("*.md")]
+    assert not long_ago.exists()
     assert len(kept) == 3 and any("sütlü" in t for t in kept)  # every version it replaced, for 30 days
 
 

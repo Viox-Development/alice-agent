@@ -1042,21 +1042,6 @@ function shortModel(ref) {
   const m = ref.split(":").slice(1).join(":");
   return (m.split("/").pop() || ref).replace(/:free$/, "");
 }
-// Name shown in the menu and on the button: claude-opus-5-5 -> Opus 5.5, gpt-6.1-terra -> GPT-6.1 Terra, kimi-k3.1-pro -> Kimi K3.1 Pro
-function prettyModel(ref) {
-  const id = shortModel(ref && ref.includes(":") ? ref : "x:" + (ref || ""));
-  if (!ref || !/^[a-z]/.test(id)) return id;
-  const parts = [];
-  for (const w of id.split("-")) {
-    const last = parts[parts.length - 1];
-    if (/^\d{1,2}$/.test(w) && last && /^\d{1,2}$/.test(last)) parts[parts.length - 1] = last + "." + w;
-    else parts.push(w);
-  }
-  if (parts[0] === "claude" && parts.length > 1) parts.shift();
-  const up = { gpt: "GPT", glm: "GLM", oss: "OSS", vl: "VL" };
-  const named = parts.map((w) => up[w] || w[0].toUpperCase() + w.slice(1));
-  return named[0] === "GPT" && named.length > 1 ? "GPT-" + named.slice(1).join(" ") : named.join(" ");
-}
 // The copy row shows only on the last answer of a turn (as in Claude).
 function markFinals() {
   const kids = Array.from(list.children);

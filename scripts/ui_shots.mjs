@@ -411,7 +411,7 @@ async function phoneCloud() {
     await page.click(".dm-cloud-model", { timeout: 10000 }).catch(() => errors.push("phone cloud: the chat has no model button"));
     await page.waitForTimeout(600);
     await page.screenshot({ path: join(out, `phone-cloud-${theme}-model.jpg`), type: "jpeg", quality: 80 });
-    await page.locator("button.opt", { hasText: "sonnet" }).click({ timeout: 10000 }).catch(() => errors.push("phone cloud: the model sheet has no Sonnet"));
+    await page.locator("button.opt", { hasText: /sonnet/i }).click({ timeout: 10000 }).catch(() => errors.push("phone cloud: the model sheet has no Sonnet"));
     await page.waitForFunction(() => /sonnet/i.test((document.querySelector(".dm-cloud-model") || {}).textContent || ""), null, { timeout: 10000 })
       .catch(() => errors.push("phone cloud: the picked model does not show"));
   }

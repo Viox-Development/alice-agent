@@ -270,7 +270,13 @@ the device and passes a small, fixed list of operations to that account's core, 
 name another account.
 
 A cloud chat has the tools that need no computer: files, search, git, GitHub, tests, the web and commands. It has no
-plugins and no MCP servers. Without a model set up, it answers at once that there is none.
+plugins and no MCP servers. Without a model set up, it answers at once that there is none. Which model answers can be picked
+in each chat, from those that the account's keys and sign-ins have on the server.
+
+Every account's cloud chats keep a memory, also when they run no commands: Markdown notes in the account's own folder
+(`accounts/<id>/kasa`), which sync with its computers and its ALICE in the browser. A chat reads and changes them with one
+tool that runs no program and reaches nothing else (`alice/account/cloud_memory.py`). `[memory] enabled = false` in the
+account's `config.toml` turns it off. A deleted or replaced note is kept for 30 days.
 
 Attached files come in pieces: at most 100 MB each and 500 MB for an account. They wait three days for their message and
 then go into the chat's workspace. The server itself never opens them.

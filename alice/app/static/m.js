@@ -505,7 +505,7 @@ function drawChips() {
   if (!c) return;
   c.replaceChildren();
   if (AliceBackend.kind === "cloud") {  // the mode and the effort are the server's
-    if (S.status.model_menu && S.status.model_ready) c.append(btn("chip", shortModel(S.status.model), modelSheet, "bolt"));
+    if (S.status.model_menu && S.status.model_ready) c.append(btn("chip", prettyModel(S.status.model), modelSheet, "bolt"));
     return;
   }
   const m = MODES[S.status.mode] || ["mod", ""];
@@ -604,10 +604,10 @@ async function cloudModelSheet(full) {
   const all = await api("/api/models?sid=" + encodeURIComponent(sid));
   if (!all || !all.ok) return toast((all && all.error) || _("Could not get the model list"));
   let rest = 0;
-  const opts = [["default", _("Default"), all.default ? shortModel(all.default) : ""]];
+  const opts = [["default", _("Default"), all.default ? prettyModel(all.default) : ""]];
   for (const p of all.providers) {
     for (const m of p.models) {
-      if (full === true || m.main || m.ref === all.picked) opts.push([m.ref, m.model, [p.label || p.name, m.ok ? "" : m.status].filter(Boolean).join(" · "), !m.ok]);
+      if (full === true || m.main || m.ref === all.picked) opts.push([m.ref, full === true ? m.model : prettyModel(m.ref), [p.label || p.name, m.ok ? "" : m.status].filter(Boolean).join(" · "), !m.ok]);
       else rest++;
     }
   }
@@ -619,7 +619,7 @@ async function cloudModelSheet(full) {
   const r = await api("/api/model", { sid, ref });
   if (!r || !r.ok) return toast((r && r.error) || _("could not change"));
   applyStatus(r);
-  toast(ref ? _("This chat's model: {model}", { model: shortModel(ref) }) : _("This chat uses your default model"));
+  toast(ref ? _("This chat's model: {model}", { model: prettyModel(ref) }) : _("This chat uses your default model"));
 }
 async function modelSheet(full) {
   if (AliceBackend.kind === "cloud") return cloudModelSheet(full);

@@ -124,6 +124,7 @@ def _put_away(rel: str, old: bytes) -> None:
         n += 1
         name = PurePosixPath(rel).with_name(f"{PurePosixPath(rel).stem}.{n}{PurePosixPath(rel).suffix}")
     mem._write_atomic(dest, old, private=True)
+    mem.MemorySync(folder(), alice_home() / "sync", "cloud", private=True).prune_trash()
 
 
 def _write(rel: str, path: Path, old: bytes | None, text: str) -> None:
