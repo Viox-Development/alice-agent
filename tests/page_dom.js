@@ -131,7 +131,7 @@ function html(n) {
 function parse(s) {
   const root = new Element_("body");
   let at = root, i = 0;
-  const TAG = /<!--[^]*?-->|<![^>]*>|<\/([\w-]+)\s*>|<([\w-]+)((?:\s+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|[^<]+|</y;
+  const TAG = /<!--[^]*?-->|<![^>]*>|<\/([\w-]+)\s*>|<([\w-]+)((?:\s+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?)*)\s*(\/?)>|[^<]+|</y;
   while (i < s.length) {
     TAG.lastIndex = i;
     const m = TAG.exec(s);
