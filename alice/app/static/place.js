@@ -13,11 +13,13 @@ const NEEDS_PC = {
   folder: _("Folders on your own computer open with ALICE there. Here you can add files to the chat."),
   game: _("This works beside a game or simulator on your computer, so it needs ALICE there."),
   metrics: _("This reads your computer's temperature, disk and memory, so it needs ALICE there."),
+  watch: _("Your watch sends its data to ALICE on your own computer, so it needs ALICE there."),
+  account: _("This takes a key that a browser never gets. Do it in ALICE on your computer or phone."),
   model: _("A model that runs on your computer can only be used by ALICE there."),
   subscription: _("This subscription can only be used by ALICE on your own computer. Here, add an API key."),
   desktop: _("These appear on your computer's desktop, so they need ALICE there."),
   setting: _("This is a setting of ALICE on your own computer. Open it there."),
-  browser: _("A browser for every person would take too much of this server's memory. ALICE reads web pages here without one; with ALICE on your own computer you can watch hers and click in it."),
+  browser: _("ALICE's own browser isn't on this server. She can still read pages and search the web."),
   commands: _("Whoever runs this server hasn't allowed your account to run programs yet, so this is off."),
   wifi: _("This links a phone to a computer on the same Wi-Fi. Without one, sign in to this account on the phone."),
 };
@@ -38,12 +40,18 @@ function needsPc(reason) {
   return p;
 }
 
+function pcOff(node) {
+  node.inert = true;
+  node.classList.add("is-pc-only");
+  for (const sw of node.querySelectorAll("[role=switch]")) sw.setAttribute("aria-checked", "false");
+}
+
 /* A part of a page that needs the computer: on the web its controls are off (inert: no click, no Tab, a reader skips
-   them) and the line stands above them. On a computer it does nothing. Returns the part. */
+   them; a switch reads off) and the line stands above them. On a computer it does nothing. Returns the part. */
 function pcOnly(part, reason) {
   const line = needsPc(reason);
   if (!line || !part || part.querySelector(":scope > .needs-pc")) return part;
-  for (const child of part.children) if (!/^(H[1-6]|HEADER)$/.test(child.tagName)) { child.inert = true; child.classList.add("is-pc-only"); }
+  for (const child of part.children) if (!/^(H[1-6]|HEADER)$/.test(child.tagName)) pcOff(child);
   const head = [...part.children].filter((c) => /^(H[1-6]|HEADER)$/.test(c.tagName)).pop();
   if (head) head.after(line); else part.prepend(line);
   return part;

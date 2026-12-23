@@ -29,29 +29,32 @@ function acctBtn(label, act, main) {
   return b;
 }
 /* The recovery code is shown once, here: nothing else on the PC keeps it. The window goes on only after the code was
-   saved, copied or written down, and until then the page goes on saying that nobody kept it. Resolves when it closes. */
-function acctShowCode(title, text, code) {
+   saved, copied or written down, and until then the page goes on saying that nobody kept it. Resolves when it closes.
+   spare: these are a browser's backup codes instead, which nothing here keeps asking about. */
+function acctShowCode(title, text, code, spare) {
   return new Promise((resolve) => {
     showDialog((d) => {
       d.classList.add("acct-go", "is-kept");
-      const go = acctBtn(_("Continue"), () => { api("/api/account/action", { action: "recovery_seen" }).then(() => sxRedraw()); closeDialog(); resolve(); });
+      const go = acctBtn(_("Continue"), () => { if (!spare) api("/api/account/action", { action: "recovery_seen" }).then(() => sxRedraw()); closeDialog(); resolve(); });
       go.disabled = true;
       const kept = () => { go.disabled = false; };
       const paper = el("button", "acct-link", _("I wrote it down on paper"));
       paper.type = "button";
       paper.addEventListener("click", () => { kept(); go.focus(); });
-      acctScene(d, { title, text, body: [el("pre", "sx-code is-big", code)],
-        buttons: [acctBtn(_("Save as a file"), () => { acctSaveCode(code); kept(); }, true),
+      acctScene(d, { title, text, body: [el("pre", spare ? "sx-code" : "sx-code is-big", code)],
+        buttons: [acctBtn(_("Save as a file"), () => { acctSaveCode(code, spare); kept(); }, true),
           acctBtn(_("Copy"), () => navigator.clipboard.writeText(code).then(() => { toast(_("Copied")); kept(); })), go, paper],
         note: _("You can go on once you have kept it. ALICE won't show it again.") });
     });
   });
 }
-function acctSaveCode(code) {
-  const url = URL.createObjectURL(new Blob([_("ALICE Lumière recovery code") + "\n\n" + code + "\n\n" + _("If you lose all your devices, only this code opens your encrypted data. Don't show it to anyone.") + "\n"], { type: "text/plain;charset=utf-8" }));
+function acctSaveCode(code, spare) {
+  const words = spare ? [_("ALICE Lumière backup codes"), _("Each opens your account in a browser once. Don't show them to anyone.")]
+    : [_("ALICE Lumière recovery code"), _("If you lose all your devices, only this code opens your encrypted data. Don't show it to anyone.")];
+  const url = URL.createObjectURL(new Blob([words[0] + "\n\n" + code + "\n\n" + words[1] + "\n"], { type: "text/plain;charset=utf-8" }));
   const a = el("a");
   a.href = url;
-  a.download = _("ALICE recovery code") + ".txt";
+  a.download = (spare ? _("ALICE backup codes") : _("ALICE recovery code")) + ".txt";
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -199,6 +202,7 @@ async function sxAccountIn(page) {
 async function sxAccount(page) {
   const d = (await api("/api/account")) || {};
   if (!d.ok) { page.appendChild(sxNote(d.error || _("didn't work"), "bad")); return; }
+  if (ALICE_WEB) return sxWebHome(page);
   if (!d.signed_in) return sxCloudDoor(page, d);
   if (d.state === "pending") return sxCloudPending(page, d);
   return sxCloudHome(page, d);
@@ -317,6 +321,82 @@ function acctOutBtn() {
     sxRedraw();
   }, "q");
 }
+
+/* ------------------------------------------------------------------ in a browser */
+/* The same page for a browser (alice/account/web.py answers): the account as it is and who is signed in. A browser holds
+   none of the account's keys, so what needs them (letting a device in, the recovery code, deleting the account) stays in
+   its place and says where it is done. */
+async function sxWebHome(page) {
+  const [cloud, about, devices] = await Promise.all([api("/api/cloud/state"), acctRead("about"), acctRead("devices")]);
+  const info = (about.ok && about.info) || {};
+  if (info.reset) page.appendChild(sxNote(_("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.", { date: sxDay(info.reset.at) }), "bad"));
+  const here = sxSection(page, _("ALICE in the cloud"));
+  here.appendChild(sxLine(_("Your ALICE runs on the server"), _("Her chats, memory, files and tasks on this page are there. Work you started goes on after you close the browser.")));
+  // the chats that a phone or a computer of the account keeps in the cloud: the server's core for them has to be up
+  here.appendChild(cloud && !cloud.error
+    ? sxLine(_("Cloud chats of your phone and computer"), _("They are under Sessions with a cloud beside them. A new one shows up on those devices too."), sxBtn(_("New cloud chat"), () => { closeSettingsWindow(); newCloudChat(); }))
+    : sxLine(_("Cloud chats of your phone and computer"), _("They can't be shown right now. Your chats on this page aren't affected.")));
+  sxWebDevices(page, devices);
+  if (info.ways) sxCloudSignIn(page, info.ways);
+  if ("codes" in info) {  // the browser's own spare keys (alice/account/second.py): the other codes of the account stay as they are
+    sxSection(page, _("Backup codes")).appendChild(sxLine(_("{n} left", { n: info.codes }),
+      _("For signing in to a browser when you don't have your fingerprint or authenticator with you. Each works once."), sxBtn(_("Make new ones"), async () => {
+        if (!(await confirmDialog(_("Make new backup codes?"), _("The old ones stop working at once."), _("Make new ones")))) return;
+        const r = await acctAct("new_codes");
+        if (!r.ok) return;
+        await acctShowCode(_("Keep your backup codes"), _("Each opens your account in a browser once. They are shown only now."), r.codes.join("\n"), true);
+        sxRedraw();
+      })));
+  }
+  sxSection(page, _("Recovery code")).appendChild(pcLine(sxLine(_("Lost it, or someone else saw it?"), _("A new one replaces it at once."), sxBtn(_("New recovery code"))), "account"));
+  const s = sxSection(page, _("This account"));
+  if (info.usage) s.appendChild(sxLine(_("Space used"), _("{size} of {most}", { size: sxMB(info.usage.bytes), most: sxMB(info.usage.most_bytes) })));
+  if (info.limited) s.appendChild(sxLine(_("Commands in the cloud"), _("Off for this account: cloud chats can talk, search the web and read the files you attach, but run no commands. Whoever runs the server can turn it on.")));
+  s.append(sxLine(_("Sign out"), _("Of this browser. Your ALICE and everything in her stay as they are."), sxBtn(_("Sign out"), async () => {
+    if (await confirmDialog(_("Sign out?"), _("Of this browser. Your ALICE and everything in her stay as they are."), _("Sign out"))) await webSignOut();
+  })),
+    sxWebDelete(info));
+}
+// A server that gives backup codes also deletes an account from a browser that has just signed in; an older one doesn't.
+function sxWebDelete(info) {
+  const title = _("Delete the account"), help = _("Everything it keeps on the server goes, with your ALICE there and its cloud chats, for good.");
+  if (!("codes" in info)) return pcLine(sxLine(title, help, sxBtn(title)), "account");
+  return sxLine(title, help, sxBtn(_("Delete"), async () => {
+    if (!(await confirmDialog(_("Delete the account for good?"), _("Your ALICE on the server, its chats, memory and files, the cloud chats and the devices' access are deleted at once. This can't be taken back."), _("Delete for good")))) return;
+    if ((await acctAct("delete_account", { sure: true })).ok) webLeave();
+  }, "d"));
+}
+/* The browsers and devices that are signed in; a browser can be signed out from here. */
+function sxWebDevices(page, r) {
+  const s = sxSection(page, _("Your devices"));
+  s.appendChild(sxLine(_("Add your phone"), _("Open this page in the phone's browser, or get the ALICE app there and continue with this account.")));
+  if (!r.ok) { s.appendChild(sxNote(r.error || _("didn't work"))); return; }
+  const rows = r.devices || [], webs = rows.filter((x) => x.kind === "web");
+  const kinds = { web: _("browser"), phone: _("phone") };
+  for (const x of rows) {
+    const seen = x.last_seen ? " · " + _("last used {date}", { date: sxWhen(x.last_seen) }) : "";
+    s.appendChild(sxItem((x.name || kinds[x.kind] || _("computer")) + (x.this ? _(" (this browser)") : ""),
+      (x.state === "pending" ? _("waiting to be let in: approve it on your phone or computer") : kinds[x.kind] || _("computer")) + (x.this ? "" : seen), [
+        x.kind === "web" && !x.this && sxBtn(_("Sign out"), async () => {
+          if (!(await confirmDialog(_("Sign out of {account}?", { account: x.name || kinds.web }), _("Whoever uses it has to sign in again."), _("Sign out")))) return;
+          if ((await acctAct("revoke", { device: x.id })).ok) { toast(_("{name} is signed out", { name: x.name || kinds.web })); sxRedraw(); }
+        }, "d"),
+      ], { dot: x.state === "pending" ? "warn" : "ok" }));
+  }
+  if (rows.length > webs.length) s.appendChild(sxText("p", "sx-hint", _("A phone or a computer is removed in ALICE on another one of them.")));
+  if (webs.length > 1) s.appendChild(sxActions(sxBtn(_("Sign out of every browser"), async () => {
+    if (await confirmDialog(_("Sign out of every browser?"), _("This one too. Your phone and computer stay signed in."), _("Sign out"))) await webSignOut(true);
+  }, "q")));
+  s.appendChild(pcLine(sxLine(_("Use this PC from my other devices"), _("Off. When on, your phone reaches this PC from anywhere, end-to-end encrypted. Every request is logged here."), sxSwitch(false, () => false)), "setting"));
+}
+/* Out of this browser, or of all of them: the server ends the session and the sign-in page follows. */
+async function webSignOut(everywhere) {
+  if (typeof KASA !== "undefined") await Promise.all(KASA.tabs.filter((t) => t.dirty).map(kasaSave));  // a note being written
+  const r = await acctRead(everywhere === true ? "sign_out_everywhere" : "sign_out");
+  if (r.ok) webLeave(); else toast(r.error || _("didn't work"));
+}
+// To the sign-in page, with what this browser kept cleared away where mode.js knows how.
+function webLeave() { if (typeof aliceLeave === "function") aliceLeave(); else location.replace("/"); }
 
 /* Signed in: where the cloud stands, then everything about the account. */
 async function sxCloudHome(page, d) {
@@ -614,8 +694,8 @@ function sxCloudBrowser(page, web) {
     }, _("Sign in at {address}", { address: at }))));
 }
 function sxCloudSignIn(page, w) {
-  const s = sxSection(page, _("How you sign in"), _("A new device also needs a yes from one of yours, whichever way you use."));
-  const gone = (kind, id, title) => sxBtn(_("Remove"), async () => {
+  const s = sxSection(page, _("How you sign in"), ALICE_WEB ? "" : _("A new device also needs a yes from one of yours, whichever way you use."));
+  const gone = (kind, id, title) => !ALICE_WEB && sxBtn(_("Remove"), async () => {
     if (!(await confirmDialog(_("Remove {name}?", { name: title }), _("You can't sign in with it any more. Your devices stay as they are."), _("Remove")))) return;
     if ((await acctSure("remove_way", { kind, id })).ok) sxRedraw();
   }, "d");
@@ -627,7 +707,8 @@ function sxCloudSignIn(page, w) {
     s.appendChild(sxItem(_("Fingerprint, face or screen lock"), _("added {date}", { date: sxDay(k.created) }) + (k.last_used ? " · " + _("last used {date}", { date: sxDay(k.last_used) }) : ""), [gone("passkey", k.id, _("Fingerprint, face or screen lock"))], { mono: false, dot: "ok" }));
   }
   if (w.password) s.appendChild(sxItem(_("Name and password"), w.name, [gone("password", "", _("Name and password"))], { mono: false, dot: "ok" }));
-  s.appendChild(sxActions(sxBtn(_("Add another way"), sxAddWay)));
+  if (ALICE_WEB) s.appendChild(pcLine(sxLine(_("Add another way"), "", sxBtn(_("Add"))), "account"));
+  else s.appendChild(sxActions(sxBtn(_("Add another way"), sxAddWay)));
 }
 async function sxAddWay() {
   const r = await acctBrowserAdd();

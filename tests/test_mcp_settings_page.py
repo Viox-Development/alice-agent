@@ -16,6 +16,7 @@ NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="needs node")
 
 STUBS = r"""
+const ALICE_WEB = false, webMissing = () => "";
 class El {
   constructor(tag, cls, text) { this.tag = tag; this.className = cls || ""; this.children = []; this.hidden = false;
     this.textContent = text || ""; this.value = ""; this.rows = 0; }

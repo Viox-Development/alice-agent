@@ -192,7 +192,7 @@ function luChatRow(s, busy) {
   const a = el("div", "sess" + (cloud ? " is-cloud" : ""));
   a.dataset.id = s.id;
   a.setAttribute("aria-label", s.title || _("(empty)"));
-  a.title = cloud ? `${s.title}\n${_("Cloud chat: runs on your ALICE account, even with this PC off")}` : `${s.title}\n${s.cwd}`;
+  a.title = cloud ? `${s.title}\n${ALICE_WEB ? _("Cloud chat: your phone and your computer show it too.") : _("Cloud chat: runs on your ALICE account, even with this PC off")}` : `${s.title}\n${s.cwd}`;
   const t = el("span", "lu-past-t");
   t.appendChild(el("b", "st lu-cut", s.title || _("(empty)")));
   const sub = el("small", "lu-cut");
@@ -648,9 +648,9 @@ async function loadCreated() {
 function luCreatedMenu(anchor, f) {
   openMenu(anchor, (m) => {
     menuItem(m, IC.expand, _("Open"), "", () => openFile(f));
-    menuItem(m, IC.folder, _("Show in folder"), "", () => api("/api/reveal", { path: f.path, folder: true }));
+    menuItem(m, ALICE_WEB ? AT_ICONS.download : IC.folder, FOLDER_WORD, "", () => showInFolder(f));
     if (f.sid) menuItem(m, IC.chat, _("Open the chat"), _("Where ALICE made it"), () => resume(f.sid));
-    menuItem(m, IC.trash, _("Archive"), _("Leaves Prism; the file stays on disk"), async () => {
+    menuItem(m, IC.trash, _("Archive"), ALICE_WEB ? _("Leaves Prism; the file stays on the server") : _("Leaves Prism; the file stays on disk"), async () => {
       const r = await api("/api/work/action", { action: "archive_file", path: f.path });
       if (!r || r.ok === false) return toast((r && r.error) || _("Didn't work"));
       loadCreated();
@@ -1252,7 +1252,7 @@ function luMarkScene() {
     input.placeholder = _("Write to {name}…", { name: c.title });
   } else if (!S.proj) {
     // a cloud chat (cloud.js) says where the message goes
-    input.placeholder = typeof isCloud === "function" && isCloud() ? _("Message your cloud ALICE (works with this PC off)") : LUM.ph;
+    input.placeholder = typeof isCloud === "function" && isCloud() ? (ALICE_WEB ? _("Message your cloud ALICE") : _("Message your cloud ALICE (works with this PC off)")) : LUM.ph;
   }
 }
 const _luDrawSessions = drawSessions;
@@ -1697,10 +1697,10 @@ fileCards = function (files) {
     const open = el("button", "lu-file-btn", _("Open"));
     open.addEventListener("click", () => openFile(f));
     const folder = el("button", "lu-file-btn lu-file-icon");
-    folder.title = _("Show in folder");
+    folder.title = FOLDER_WORD;
     folder.setAttribute("aria-label", folder.title);
-    folder.appendChild(svg(IC.folder));
-    folder.addEventListener("click", () => api("/api/reveal", { path: f.path, folder: true }));
+    folder.appendChild(svg(ALICE_WEB ? AT_ICONS.download : IC.folder));
+    folder.addEventListener("click", () => showInFolder(f));
     acts.append(open, folder);
     card.append(tile, meta, acts);
     box.appendChild(card);

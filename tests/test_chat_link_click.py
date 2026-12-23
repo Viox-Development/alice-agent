@@ -20,6 +20,7 @@ def _part(src: str, start: str, end: str) -> str:
 
 
 FAKE = """
+const ALICE_WEB = false;
 const opened = [];
 function api(path, body) { opened.push([path, body.url]); return Promise.resolve({}); }
 function copyText() {}
@@ -38,7 +39,8 @@ function click(a, taken) {
 
 def _run(body: str):
     js = (STATIC / "ui.js").read_text(encoding="utf-8")
-    code = FAKE + _part(js, "function chatClick(e) {", "\n}\n") + body + "\nconsole.log(JSON.stringify(out));"
+    place = (STATIC / "place.js").read_text(encoding="utf-8")
+    code = FAKE + _part(place, "function openAddress(url) {", "\n}\n") + _part(js, "function chatClick(e) {", "\n}\n") + body + "\nconsole.log(JSON.stringify(out));"
     out = subprocess.run(["node", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)

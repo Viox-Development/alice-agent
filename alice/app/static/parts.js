@@ -5,7 +5,9 @@
    both load it before their own scripts; parts.css draws it. el(), svg() and _() come from the page's first script. */
 
 // what the tool of the day is, as one line: its title may end with its own full stop
-const luToolText = (card) => [card.title, card.body].filter(Boolean).join(/\.$/.test(card.title || "") ? " " : ". ");
+const luToolText = (card) => [card.title, ALICE_WEB && card.go === "phone"
+  ? _("The same chats, tasks and files: open this page in the phone's browser, or get the ALICE app there and continue with this account.") : card.body]
+  .filter(Boolean).join(/\.$/.test(card.title || "") ? " " : ". ");
 function luAgo(ts) {
   if (!ts) return "";
   const s = Date.now() / 1000 - ts;

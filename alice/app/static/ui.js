@@ -303,7 +303,7 @@ async function modelMenu(anchor, full) {
   // If the model list is cached, open the menu at once (0ms).
   // Fetch fresh data with /api/models/all in the background.
   const render = (all) => {
-    const provs = (all && all.providers) || [];
+    const provs = ((all && all.providers) || []).filter((p) => !sxPcProvider(p));  // on the web, not those only a computer reaches
     const pinned = all ? all.pinned : (S.status.brain_pinned ? S.status.brain_chain[0] : null);
     openMenu(anchor instanceof Element ? anchor : $("#modelBtn"), (m) => {
       const all_ = full === true;
@@ -435,7 +435,7 @@ function pickFolder(opts) {
       const head = el("div", "fp-head");
       head.append(el("h2", "", opts.title || _("Choose a folder")));
       const tabs = el("div", "seg fp-tabs");
-      const tFs = el("button", "on", _("Computer")), tGh = el("button", "", "GitHub");
+      const tFs = el("button", "on", ALICE_WEB ? _("On the server") : _("Computer")), tGh = el("button", "", "GitHub");
       if (opts.github) tabs.append(tFs, tGh);
       head.append(el("span", "grow"), tabs);
       const body = el("div", "fp-body");
@@ -451,6 +451,7 @@ function pickFolder(opts) {
       const list = el("div", "fp-list");
       const err = el("div", "note err");
       main.append(crumbs, tools, list, err);
+      if (ALICE_WEB) main.appendChild(needsPc("folder"));
       body.append(side, main);
       const foot = el("div", "fp-foot");
       const cur = el("div", "fp-cur");
@@ -575,7 +576,7 @@ function githubPicker(err) {
       const b = el("button", "list-row gh-row");
       const l = el("span", "l", r.full_name);
       if (r.description) l.title = r.description;
-      b.append(l, el("span", "r" + (r.local ? " ok" : ""), r.local ? _("on this computer") : r.private ? _("private") : ""));
+      b.append(l, el("span", "r" + (r.local ? " ok" : ""), r.local ? (ALICE_WEB ? _("already here") : _("on this computer")) : r.private ? _("private") : ""));
       b.addEventListener("click", async () => {
         list.querySelectorAll("button").forEach((x) => (x.disabled = true));
         note.classList.add("lu-loading");
@@ -878,15 +879,17 @@ async function drawOnboarding() {
   let hidden = false;
   try { hidden = localStorage.getItem("alice.onboard") === "0"; } catch { /* yok */ }
   if (hidden) { box.hidden = true; return; }
-  const [all, sys] = await Promise.all([api("/api/models/all"), api("/api/system")]);
-  const hasModel = !!(all && (all.providers || []).some((p) => p.enabled && !p.hidden && (p.models || []).length));
+  // on the web her core runs with the page, and a model that runs on a computer doesn't count: a key is the one step
+  const [all, sys] = await Promise.all([api(ALICE_WEB ? "/api/features" : "/api/models/all"), ALICE_WEB ? null : api("/api/system")]);
+  if (ALICE_WEB && !(all && "has_model" in all)) { box.hidden = true; return; }  // no answer yet says nothing about keys
+  const hasModel = ALICE_WEB ? all.has_model : !!(all && (all.providers || []).some((p) => p.enabled && !p.hidden && (p.models || []).length));
   const core = !!(sys && sys.core && sys.core.running);
   const steps = [
-    [hasModel, IC.key, _("Connect a model"), _("Paste a free API key (Gemini recommended) or sign in with your ChatGPT account."),
+    [hasModel, IC.key, _("Connect a model"), ALICE_WEB ? _("Paste an API key of yours: Gemini and OpenRouter have free ones.") : _("Paste a free API key (Gemini recommended) or sign in with your ChatGPT account."),
       _("Add a key"), () => showSettings("apikeys")],
-    [core, IC.term, _("Start the core"), _("Runs in the background for notifications, scheduled tasks and \"Hey Alice\"."),
-      _("Start"), () => api("/api/system/action", { action: "start" }).then(() => { toast(_("Starting the core")); setTimeout(drawOnboarding, 2500); })],
   ];
+  if (!ALICE_WEB) steps.push([core, IC.term, _("Start the core"), _("Runs in the background for notifications, scheduled tasks and \"Hey Alice\"."),
+      _("Start"), () => api("/api/system/action", { action: "start" }).then(() => { toast(_("Starting the core")); setTimeout(drawOnboarding, 2500); })]);
   const done = steps.filter((x) => x[0]).length;
   if (done === steps.length) { box.hidden = true; return; }
   box.replaceChildren();
@@ -1472,10 +1475,19 @@ function chatClick(e) {
   const a = e.target.closest("a[href]");
   if (!a || e.defaultPrevented) return;
   e.preventDefault();
-  if ((a.getAttribute("href") || "").startsWith("#")) return;
-  api("/api/open", { url: a.href });
+  const to = a.getAttribute("href") || "";
+  if (to.startsWith("#") || (ALICE_WEB && !/^(https?|mailto):/i.test(to))) return;  // nor is a file's name, in a browser
+  openAddress(a.href);
 }
 list.addEventListener("click", chatClick);
+// In a browser a link anywhere else (a report, a team's thread, a file's preview) would take the page itself away: it
+// opens beside it too. The ones that open their own tab, or download, are left alone.
+if (ALICE_WEB) {
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (a && a.target !== "_blank" && !a.hasAttribute("download")) chatClick(e);
+  });
+}
 
 /* ============================================================= built-in browser panel
    ALICE's own browser (alice/app/builtin_browser.py): it shows live here while the agent drives the page. Clicking,

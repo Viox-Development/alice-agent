@@ -77,6 +77,18 @@ function sxLine(title, help, control, o) {
   }
   return line;
 }
+// What ALICE on the server says isn't there for this person (alice/places.py missing()): place.js' reason, or "".
+const webMissing = (what) => (ALICE_WEB && (S.status.missing || {})[what]) || "";
+/* On the web, a line for what only a computer of the person's can do (place.js): its control is off and the reason is under
+   its words. A whole section or page takes pcOnly() instead. On a computer it does nothing. Returns the line. */
+function pcLine(line, reason) {
+  const why = needsPc(reason);
+  if (!why) return line;
+  const words = line.querySelector(".sx-line-w") || line;
+  for (const child of [...words.children, ...line.querySelectorAll(".sx-line-c")]) pcOff(child);
+  words.appendChild(why);
+  return line;
+}
 // A control without a name of its own takes the line's title; a button is named by its own text.
 function sxName(control, title) {
   if (!title || !control || !control.matches) return;
@@ -607,7 +619,9 @@ async function showSettings(tab) {
     page = await SX_DRAW[tab]();
   } catch (e) {
     page = sxPage(label);
-    page.appendChild(sxNote(_("This page could not be opened: {error}", { error: String((e && e.message) || e) }), "bad"));
+    // in a browser a page that can't be drawn mostly had no answer: no way through to ALICE, or no room for her
+    const lost = ALICE_WEB && ((await api("/api/hello")) || {}).error;
+    page.appendChild(lost ? sxNote(lost) : sxNote(_("This page could not be opened: {error}", { error: String((e && e.message) || e) }), "bad"));
   }
   if (SX.seq !== seq) return;  // another page was clicked meanwhile: the last click wins
   const rows = $("#setRows");

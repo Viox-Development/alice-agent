@@ -75,10 +75,38 @@ function setOnline(v) {
   setOnline._t = setTimeout(() => { if (!S.online) $("#conn").hidden = false; }, 1500);
 }
 
+/* On the web ALICE is on the server, in a place of her own that is made ready when her person comes: the first answer can
+   take a moment, and there may be no room for one more. The bar over the message box says which, and the page asks again. */
+const connText = _("lost the connection to ALICE, reconnecting…");
+function sayConn(text) {
+  clearTimeout(setOnline._t);
+  $("#conn").textContent = text || connText;
+  $("#conn").hidden = !text;
+}
+async function aliceUp() {
+  const slow = setTimeout(() => sayConn(_("Your ALICE is starting…")), 800);
+  for (;;) {
+    const r = await refreshStatus();
+    if (r && r.version) break;
+    clearTimeout(slow);
+    sayConn((r && r.error) || _("Your ALICE is starting…"));
+    await new Promise((ok) => setTimeout(ok, 5000));
+  }
+  clearTimeout(slow);
+  sayConn("");
+}
+// The events stopped for good: signed out (this leads to the sign-in page), no room, or no way through?
+async function aliceLost() {
+  const r = await api("/api/hello");
+  if (!S.online && r && r.ok === false && r.error) sayConn(r.error);
+}
+
 let connectedOnce = false;
 function connect() {
-  const es = new EventSource(aliceKeyed("/api/events", TOKEN));
+  const chat = ALICE_WEB ? chatShown : "";
+  const es = new EventSource(aliceKeyed("/api/events" + (chat ? "?sid=" + encodeURIComponent(chat) : ""), TOKEN));
   es.onopen = () => {
+    if (ALICE_WEB) $("#conn").textContent = connText;
     setOnline(true);
     if (connectedOnce) {
       loadHistory().then(() => { if (S.busy) showWorking(_("Working")); });
@@ -91,7 +119,7 @@ function connect() {
   es.onerror = () => {
     setOnline(false);
     // The browser retries by itself; if the connection closed for good, we retry.
-    if (es.readyState === EventSource.CLOSED) { es.close(); if (ALICE_WEB) api("/api/hello"); setTimeout(connect, 3000); }
+    if (es.readyState === EventSource.CLOSED) { es.close(); if (ALICE_WEB) aliceLost(); setTimeout(connect, 3000); }
   };
   es.onmessage = (m) => {
     let ev;
@@ -133,7 +161,7 @@ function onBackground(ev) {
 
 (async function boot() {
   greet();
-  await refreshStatus();
+  if (ALICE_WEB) await aliceUp(); else await refreshStatus();
   await loadHistory();
   if (ALICE_WEB && !list.childElementCount) {  // the tab's chat is empty or deleted: the one that was open last
     showsChat("");

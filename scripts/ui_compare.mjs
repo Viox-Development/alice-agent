@@ -89,6 +89,11 @@ class Side {
     });
     page.on("response", (r) => { if (r.status() >= 400) say("request", `${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`); });
     if (this.name === "web") await signIn(this.ctx, page, this.url, start.cookie);
+    // The app's phone page gets its events by the cookie of the phone's own server (alice/app/phone.py), which isn't here
+    else if (this.device === "phone") {
+      const key = new URL(this.url).searchParams.get("t");
+      await page.route((u) => u.pathname === "/api/events" && !u.searchParams.has("t"), (r) => r.continue({ url: `${r.request().url()}?t=${key}` }));
+    }
   }
 
   // The page as it is when it has just been opened, whatever the one before left behind.

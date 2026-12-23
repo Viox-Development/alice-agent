@@ -42,7 +42,7 @@ const CHAT = ["find", "#sessions .sess", ["#messages .turn-ai pre", "#messages .
 const wizard = (id, title, step) => ({ id: `wizard-${id}`, title: `İlk kurulum, ${title}`, steps: [["call", "wzLoad"], ["call", "openWizard", step]], needs: ["#wizard .wz-card"] });
 
 export const DESKTOP = [
-  { id: "home", title: "ALICE, başlangıç", light: true, steps: [rail("chat")], needs: ["#greeting", "#composer", "#projects .lu-scene", "#sessions .sess"] },
+  { id: "home", title: "ALICE, başlangıç", light: true, steps: [rail("chat")], needs: ["#composer", "#projects .lu-scene", "#sessions .sess"] },
   { id: "chat", title: "Sohbet", light: true, steps: [rail("chat"), CHAT, ["click", "#messages .lu-steps > .steps-head"]],
     needs: ["#messages .tool", "#messages .turn-ai pre"] },
   { id: "scene", title: "Sahne", steps: [rail("chat"), ["click", "#projects .lu-scene[data-chan]"]], needs: ["#app.chan-chat", "#projects .lu-scene[aria-current]"] },
@@ -80,7 +80,7 @@ const TOP = "#v-more .page.push:last-child";
 const inMore = (id, title, fn, needs) => ({ id, title, steps: [...MORE, ["call", fn]], needs, scroll: `${TOP} .scroll`, parts: 3 });
 
 export const PHONE = [
-  { id: "m-home", title: "ALICE, başlangıç", light: true, steps: [...DRAWER, ["click", "#chMain"]], needs: ["#v-chat", "#chatEmpty", "#q"] },
+  { id: "m-home", title: "ALICE, başlangıç", light: true, steps: [...DRAWER, ["click", "#chMain"]], needs: ["#v-chat", "#q"] },
   { id: "m-chat", title: "Sohbet", light: true, steps: [["find", "#dmSess .dm-srow", ["#msgs pre", "#msgs .steps"], [tab("pc"), part("sess")]], ["click", "#msgs .steps .steps-h"]],
     needs: ["#msgs .steps.open .step", "#msgs pre"] },
   { id: "m-attach", title: "Ekleme menüsü", steps: [tab("chat"), ["click", "#plusBtn"]], needs: ["#sheet .sheet-card > *"] },

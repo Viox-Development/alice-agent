@@ -34,7 +34,8 @@ def test_catalog_rows_say_which_models_read_pictures(monkeypatch):
 
 def _run(body: str):
     part = JS[JS.index("function sxModelNow(") : JS.index("function sxModelMenu(")]
-    code = part + "\n" + body + "\nconsole.log(JSON.stringify(out));"
+    provider = JS[JS.index("const SX_PC_PROVIDERS") : JS.index("// A provider's state")]
+    code = "const ALICE_WEB = false;\n" + provider + part + "\n" + body + "\nconsole.log(JSON.stringify(out));"
     out = subprocess.run(["node", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
