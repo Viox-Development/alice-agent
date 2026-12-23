@@ -1,0 +1,362 @@
+"""The desktop page as a browser has it at ALICE's web address (<html data-place="web">): the whole page runs in node
+(web_page.js) against a real app server. What needs a computer of the person's stays in its place, off, and says why;
+links and files go to the browser; the account is the one the gateway names; and nothing of it shows on a computer."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from alice.app.server import AppServer, AppState
+from alice.tools import placement
+from tests.conftest import FakeProvider, make_config
+
+NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(NODE is None, reason="needs node")
+HARNESS = Path(__file__).with_name("web_page.js")
+STATIC = Path(__file__).parents[1] / "alice" / "app" / "static"
+
+# Answers the gateway gives by itself (alice/account/web.py); the rest comes from the app server.
+GATEWAY = """
+const DEVICES = [
+  { id: "web:1", name: "Firefox on Linux", kind: "web", state: "approved", this: true, own: true, last_seen: 1790000000 },
+  { id: "web:2", name: "Chrome on Windows", kind: "web", state: "approved", this: false, last_seen: 1790000000 },
+  { id: "dev_a", name: "Desk PC", kind: "pc", state: "approved", this: false, last_seen: 1790000000 },
+];
+const INFO = { state: "approved", ways: { identities: [{ kind: "email", id: "x", hint: "a…@example.com" }], passkeys: [], password: false, name: "" },
+  usage: { bytes: 1000000, most_bytes: 50000000 }, limited: false, notice: "", reset: null };
+const answers = {
+  "/api/account": () => ({ ok: true, signed_in: true, state: "approved", web: true }),
+  "/api/account/action": (b) => (b.action === "devices" ? { ok: true, devices: DEVICES } : b.action === "about" ? { ok: true, info: INFO } : { ok: true }),
+  "/api/cloud/status": () => ({ ok: true, signed_in: true, state: "approved" }),
+  "/api/cloud/state": () => ({ ok: false, error: "no cloud", code: "no_account" }),
+  "/api/cloud/sessions": () => ({ ok: true, sessions: [] }),
+  "/api/here": () => ({ ok: true }),
+};
+"""
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
+    state = AppState(cfg, tmp_path_factory.mktemp("web-page"), "auto", provider_factory=lambda pc: FakeProvider("a", lambda *a, **k: "ok"))
+    srv = AppServer(state).start()
+    yield srv
+    srv.stop()
+    state.shutdown()
+
+
+def page(server, script: str, **options) -> dict:
+    """Runs script in an open page (p); what it puts on `out` comes back. options: openPage()'s; before: what runs before it."""
+    before = options.pop("before", "")
+    base, token = server.url.split("/?t=")
+    code = f"""
+const {{ openPage }} = require({json.dumps(str(HARNESS))});
+{GATEWAY}
+const out = {{}}, base = {json.dumps(base)}, token = {json.dumps(token)};
+const answer = async (url, body) => {{
+  const own = answers[url.split("?")[0]];
+  if (own) return own(body, url);
+  if (body !== undefined) return {{ ok: true }};
+  const r = await fetch(base + url, {{ headers: {{ "X-Alice-Token": token }} }});
+  return r.ok ? r.json() : {{ status: r.status, body: await r.json() }};
+}};
+(async () => {{
+  {before}
+  const p = await openPage({{ answer, token, ...{json.dumps(options)} }});
+  const press = (n) => n.click();
+  const button = (label, root) => (root || p.doc.body).querySelectorAll("button").find((b) => p.text(b) === label || b.getAttribute("aria-label") === label);
+  await p.settle(400);
+  {script}
+  out.errors = p.errors.map((e) => String((e && e.stack) || e));
+  p.close();
+  process.stdout.write(JSON.stringify(out), () => process.exit(0));
+}})().catch((e) => {{ console.error(e); process.exit(1); }});
+"""
+    r = subprocess.run([str(NODE), "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=110)
+    assert r.returncode == 0, r.stderr[-3000:]
+    out = json.loads(r.stdout)
+    assert out.pop("errors") == []
+    return out
+
+
+SETTINGS = """
+  out.pages = {};
+  for (const [tab] of p.get("SETTINGS_TABS")) {
+    const rows = await p.settings(tab, 120);
+    out.pages[tab] = { rows: rows.map((r) => [r.title, r.off]), why: p.$$("#setRows .needs-pc").map((n) => n.dataset.needsPc), text: p.text("#setRows"),
+      labels: p.$$("#setRows button").map((b) => p.text(b)) };
+  }
+"""
+
+
+@pytest.fixture(scope="module")
+def web(server):
+    return page(server, SETTINGS)["pages"]
+
+
+@pytest.fixture(scope="module")
+def pc(server):
+    return page(server, SETTINGS, place="pc")["pages"]
+
+
+OFF = {
+    "voice": {'Talk with "Hey Alice"', "Push-to-talk key", "Speech volume", "Welcome back"},
+    "keys": {"Open the quick bar", "Ask about part of the screen", "Explain the copied text"},
+    "system": {"Start when I log in", "Optional features", "Desktop and Start menu", "Hide or bring back", "Keep a timeline"},
+    "tools": {"computer", "windows", "timeline", "game", "ChatGPT", "Antigravity", "Flight data and kneeboard"},
+    "auto": {"Weekly report"},
+    "account": {"Use this PC from my other devices", "ALICE on your phone", "Add another way", "Delete the account"},
+}
+
+
+@pytest.mark.parametrize("tab", OFF)
+def test_what_needs_a_computer_stays_in_its_place_and_is_off(web, tab):
+    rows = dict(web[tab]["rows"])
+    assert {t for t in OFF[tab] if rows.get(t) is not True} == set()
+    assert web[tab]["why"], "no line says why"
+
+
+def test_the_computer_control_page_is_whole_and_off(web, pc):
+    titles = [t for t, _off in web["computer"]["rows"]]
+    assert titles == [t for t, _off in pc["computer"]["rows"]] and len(titles) > 20
+    assert all(off for _t, off in web["computer"]["rows"]) and web["computer"]["why"] == ["screen"]
+
+
+def test_what_works_on_the_web_is_on(web):
+    on = lambda tab: {t for t, off in web[tab]["rows"] if not off}  # noqa: E731
+    assert {"Theme", "Working folder"} <= on("general")
+    assert {"read_file", "web_search", "Gemini", "Cloudflare"} <= on("tools")
+    assert {"Morning summary", "Night review"} <= on("auto")
+    assert {"Focus"} <= on("system")
+
+
+def test_a_computer_shows_none_of_it(pc):
+    for tab, page_ in pc.items():
+        assert page_["why"] == [] and not any(off for _t, off in page_["rows"]), tab
+
+
+def test_nothing_says_that_it_is_on_this_computer(web):
+    for tab, page_ in web.items():
+        if tab in ("computer", "voice", "notify"):  # off as a whole, or in parts that the words are about
+            continue
+        for words in ("stay on this computer", "deleted from this computer", "runs this program on this computer", "sudo ", "apt install", "pip install"):
+            assert words not in page_["text"], (tab, words)
+
+
+def test_the_core_and_updates_have_no_buttons_of_the_machine(web):
+    assert not {"Restart", "Stop", "Start"} & set(web["system"]["labels"])
+    assert not {"Check now", "Check for updates"} & set(web["general"]["labels"])
+    assert "kept up to date on the server" in web["general"]["text"]
+
+
+def test_the_tools_listed_as_the_computers_are_the_ones_that_are():
+    js = (STATIC / "settings-alice.js").read_text(encoding="utf-8")
+    names = set()
+    for const in ("SX_GAME_TOOLS", "SX_PC_TOOLS"):
+        part = js[js.index(f"const {const} = [") :]
+        names |= set(json.loads("[" + part[part.index("[") + 1 : part.index("]")].replace("...SX_GAME_TOOLS", "").rstrip(", \n") + "]"))
+    assert names and names <= placement.PC_TOOLS
+
+
+def test_the_reasons_the_server_gives_all_have_words():
+    """alice/places.py names why something isn't there; a page that has no words for it would show another's."""
+    places = pytest.importorskip("alice.places")
+    js = (STATIC / "place.js").read_text(encoding="utf-8")
+    words = js[js.index("const NEEDS_PC = {") : js.index("};")]
+    assert {r for r in places.MISSING_ON_WEB.values() if f"\n  {r}: _(" not in words} == set()
+
+
+def test_an_account_that_may_not_run_programs_sees_what_that_turns_off(server):
+    out = page(server, """
+      p.get("S").status.missing = { commands: "commands", memory: "commands", browser: "browser" };
+      const rows = await p.settings("tools", 200);
+      out.off = rows.filter((r) => r.off).map((r) => r.title);
+      out.why = [...new Set(p.$$("#setRows .needs-pc").map((n) => n.dataset.needsPc))];
+      p.get("KASA").error = "Memory is off"; p.get("KASA").loaded = true;
+      p.win.kasaDrawSide && p.get("goSection")("kasa"); await p.settle(200);
+      p.get("KASA").error = "Memory is off"; p.win.kasaDrawTree();
+      out.memory = p.$$("#kasaTree .needs-pc").map((n) => n.dataset.needsPc);
+    """)
+    assert {"run_command", "browser", "git"} <= set(out["off"]) and {"commands", "browser", "screen"} <= set(out["why"])
+    assert out["memory"] == ["commands"]
+
+
+# ------------------------------------------------------------------------------------------------ links and files
+def test_a_link_opens_beside_the_page_in_the_click_itself(server):
+    out = page(server, """
+      const a = p.doc.createElement("a"); a.setAttribute("href", "https://example.com/x"); p.get("list").append(a);
+      const b = p.doc.createElement("a"); b.setAttribute("href", "https://example.org/"); p.doc.body.append(b);
+      const c = p.doc.createElement("a"); c.setAttribute("href", "notes.md"); p.get("list").append(c);
+      a.click(); out.first = p.opened.length;  // nothing was waited for
+      b.click(); c.click();
+      out.opened = p.opened.map((x) => x.slice(0, 2)); out.asked = p.calls.filter(([u]) => u === "/api/open").length;
+    """)
+    assert out == {"first": 1, "opened": [["https://example.com/x", "_blank"], ["https://example.org/", "_blank"]], "asked": 0}
+
+
+FILES = """
+  const f = { path: "/home/a/plan.html", name: "plan.html", size: 10 }, z = { path: "/home/a/all.zip", name: "all.zip", size: 10 };
+  const got = [];
+  const make = p.doc.createElement;
+  p.doc.createElement = (t) => { const n = make(t); if (t === "a") { const was = n.click; n.click = () => { if (n.hasAttribute("download")) got.push(n.getAttribute("href")); else was.call(n); }; } return n; };
+  const card = p.win.fileCards([f, z]);
+  out.words = card.querySelectorAll("button").map((b) => b.title || p.text(b));
+  card.querySelectorAll("button").filter((b) => b.title)[0].click();
+  await p.settle(50);
+  await p.get("openInApp")(f); await p.get("openInApp")(z);
+  out.got = got; out.opened = p.opened.map((x) => x[0]); out.reveal = p.calls.filter(([u]) => u === "/api/reveal").length;
+"""
+
+
+def test_a_file_is_downloaded_or_opened_in_a_tab(server):
+    out = page(server, FILES)
+    assert "Download" in out["words"] and "Show in folder" not in out["words"]
+    assert out["got"] == ["/api/file_get?path=%2Fhome%2Fa%2Fplan.html", "/api/file_get?path=%2Fhome%2Fa%2Fall.zip"]
+    assert out["opened"] == ["/api/file_get?path=%2Fhome%2Fa%2Fplan.html&inline=1"] and out["reveal"] == 0
+
+
+def test_a_computer_still_shows_it_in_its_folder(server):
+    out = page(server, FILES, place="pc")
+    assert "Show in folder" in out["words"] and "Download" not in out["words"]
+    assert (out["got"], out["opened"], out["reveal"]) == ([], [], 3)
+
+
+# ------------------------------------------------------------------------------------------------ the account
+def test_the_account_page_is_the_gateways(server):
+    out = page(server, """
+      const rows = await p.settings("account", 200);
+      out.rows = rows.map((r) => [r.title, r.off]); out.text = p.text("#setRows");
+      const other = rows.find((r) => r.title.startsWith("Chrome on Windows")).row, own = rows.find((r) => r.title.startsWith("Firefox")).row, desk = rows.find((r) => r.title === "Desk PC").row;
+      out.buttons = [own, other, desk].map((r) => r.querySelectorAll("button").length);
+      press(button("Sign out", other)); await p.settle(100);
+      press(button("Sign out", p.$("#dialog"))); await p.settle(200);
+      out.sent = p.calls.filter(([u, b]) => u === "/api/account/action" && !["devices", "about"].includes(b.action)).map((c) => c[1]);
+    """)
+    assert "a…@example.com" in out["text"] and "Firefox on Linux (this browser)" in dict(out["rows"])
+    assert out["buttons"] == [0, 1, 0]  # a computer or phone is removed on another one of them, with a key a browser hasn't got
+    assert out["sent"] == [{"action": "revoke", "device": "web:2"}]
+
+
+@pytest.mark.parametrize(("label", "action"), [("Sign out", "sign_out"), ("Sign out of every browser", "sign_out_everywhere")])
+def test_signing_out_leads_to_the_sign_in(server, label, action):
+    out = page(server, f"""
+      await p.settings("account", 200);
+      press([...p.$$("#setRows button")].filter((b) => p.text(b) === {json.dumps(label)}).pop()); await p.settle(100);
+      press(button("Sign out", p.$("#dialog"))); await p.settle(400);
+      out.sent = p.calls.filter(([u, b]) => u === "/api/account/action").map((c) => c[1].action).pop(); out.went = p.went;
+    """)
+    assert out == {"sent": action, "went": ["/"]}
+
+
+def test_the_account_menu_signs_out_and_a_computers_does_not(server):
+    script = """
+      p.$("#accountBtn").click(); const b = p.$$("#menu button").find((x) => p.text(x).startsWith("Sign out"));
+      out.there = !!b; if (b) { b.click(); await p.settle(400); } out.went = p.went;
+    """
+    assert page(server, script) == {"there": True, "went": ["/"]}
+    assert page(server, script, place="pc") == {"there": False, "went": []}
+
+
+def test_backup_codes_and_deleting_where_the_server_can(server):
+    out = page(server, """
+      INFO.codes = 3;
+      answers["/api/account/action"] = ((was) => (b) => (b.action === "new_codes" ? { ok: true, codes: ["AAAAA-BBBBB", "CCCCC-DDDDD"] } : was(b)))(answers["/api/account/action"]);
+      let rows = await p.settings("account", 200);
+      out.left = rows.some((r) => r.title === "3 left");
+      press(button("Make new ones", p.$("#setRows"))); await p.settle(100);
+      press(button("Make new ones", p.$("#dialog"))); await p.settle(200);
+      out.shown = p.text("#dialog").includes("AAAAA-BBBBB");
+      press(button("Copy", p.$("#dialog"))); await p.settle(50); press(button("Continue", p.$("#dialog"))); await p.settle(300);
+      const del = p.$$("#setRows button").filter((b) => p.text(b) === "Delete").pop();
+      press(del); await p.settle(100); press(button("Delete for good", p.$("#dialog"))); await p.settle(400);
+      out.sent = p.calls.filter(([u, b]) => u === "/api/account/action" && !["devices", "about"].includes(b.action)).map((c) => c[1]); out.went = p.went;
+    """)
+    assert out == {"left": True, "shown": True, "sent": [{"action": "new_codes"}, {"action": "delete_account", "sure": True}], "went": ["/"]}
+
+
+# ------------------------------------------------------------------------------------------------ first run, keys, Live
+def test_live_says_what_it_needs_instead_of_starting(server):
+    out = page(server, """
+      p.$("#liveBtn").click(); await p.settle(50);
+      out.why = p.$$("#menu .needs-pc").map((n) => n.dataset.needsPc); out.asked = p.calls.filter(([u]) => u === "/api/live/open").length;
+    """)
+    assert out == {"why": ["screen"], "asked": 0}
+
+
+def test_the_first_visit_leads_to_a_model_and_installs_nothing(server):
+    out = page(server, """
+      out.open = !!p.$("#wizard") && !p.$("#wizard").hidden; const seen = [];
+      for (let i = 0; i < 6 && p.$("#wizard") && !p.$("#wizard").hidden; i++) {
+        seen.push(p.text("#wizard"));
+        const next = p.$$("#wizard button").filter((b) => /^(Get started|Next|Continue|Skip|Skip for now|Start chatting|Done|Finish)$/.test(p.text(b))).pop();
+        if (!next) break;
+        next.click(); await p.settle(300);
+      }
+      out.text = seen.join("\\n"); out.installed = p.calls.filter(([u, b]) => /features\\/(install|apply)/.test(u)).length;
+    """, before='answers["/api/features"] = () => ({ ok: true, features: [], packages: [], wizard: "pending", has_model: false, lang: "en" });')
+    assert out["open"] and "OpenRouter" in out["text"] and "in the browser" in out["text"]
+    assert out["installed"] == 0 and "Claude Pro" not in out["text"] and "install" not in out["text"].lower()
+
+
+def test_memory_has_other_keys_where_the_browser_keeps_its_own(server):
+    script = """
+      p.get("goSection")("kasa"); await p.settle(200);
+      let made = 0; p.win.kasaNewNote = () => { made += 1; };
+      p.get("KASA");
+      const key = (k) => p.doc.body.fire("keydown", { key: "n", code: "KeyN", altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...k });
+      key({ altKey: true }); out.alt = made; key({ ctrlKey: true }); out.ctrl = made;
+      out.shown = [p.get('kasaKey("Ctrl+N")'), p.get('kasaKey("Ctrl+O")')];
+    """
+    assert page(server, script) == {"alt": 1, "ctrl": 2, "shown": ["Alt+N", "Ctrl+O"]}
+    assert page(server, script, place="pc") == {"alt": 0, "ctrl": 1, "shown": ["Ctrl+N", "Ctrl+O"]}
+
+
+# ------------------------------------------------------------------------------------------------ the way to the server
+def test_a_session_that_ended_leads_to_the_sign_in(server):
+    out = page(server, 'await p.get("api")("/api/notes"); await p.settle(200); out.went = [...new Set(p.went)];',
+               before='answers["/api/notes"] = () => ({ status: 401, body: { ok: false, code: "signed_out", error: "Sign in again." } });')
+    assert out == {"went": ["/"]}
+
+
+def test_a_full_server_says_so_and_the_page_goes_on_when_there_is_room(server):
+    out = page(server, """
+      out.bar = [p.$("#conn").hidden, p.text("#conn")]; full = false;
+      await p.settle(7000); out.then = p.$("#conn").hidden; out.streams = p.streams.length;
+    """, before="""let full = true;
+      const state = () => (full ? { status: 503, body: { ok: false, code: "full", error: "The server is full right now. Try again in a few minutes." } } : undefined);
+      answers["/api/state"] = async (b, url) => state() || (await fetch(base + url, { headers: { "X-Alice-Token": token } })).json();""")
+    assert out == {"bar": [False, "The server is full right now. Try again in a few minutes."], "then": True, "streams": 1}
+
+
+def test_a_start_that_takes_a_moment_is_said_and_then_gone(server):
+    out = page(server, """
+      await p.settle(1000); out.during = p.text("#conn"); out.shown = !p.$("#conn").hidden; await p.settle(2500); out.after = p.$("#conn").hidden;
+    """, before="""let first = true;
+      answers["/api/state"] = async (b, url) => { if (first) { first = false; await new Promise((ok) => setTimeout(ok, 2500)); }
+        return (await fetch(base + url, { headers: { "X-Alice-Token": token } })).json(); };""")
+    assert out == {"during": "Your ALICE is starting…", "shown": True, "after": True}
+
+
+def test_a_page_that_gets_an_error_page_shows_one_quiet_line(server):
+    out = page(server, 'out.r = await p.get("api")("/api/notes");', before='answers["/api/notes"] = () => ({ status: 502, body: "html" });')
+    assert out["r"]["ok"] is False and "SyntaxError" not in out["r"]["error"] and "can't be reached" in out["r"]["error"]
+
+
+def test_the_page_names_the_chat_it_shows(server):
+    out = page(server, """
+      const sid = p.get("S").status.session; p.calls.length = 0;
+      await p.get("api")("/api/changes"); await p.get("api")("/api/mode", { mode: "ask" }); await p.get("api")("/api/tools");
+      out.calls = p.calls.map(([u, b]) => [u.replace(sid, "SID"), b && { ...b, sid: b.sid === sid }]); out.stream = p.streams[0].url.endsWith("?sid=" + sid);
+    """)
+    assert out == {"calls": [["/api/changes?sid=SID", None], ["/api/mode", {"mode": "ask", "sid": True}], ["/api/tools", None]], "stream": True}
+
+
+def test_the_page_in_turkish(server):
+    out = page(server, 'await p.settings("computer", 200); out.why = p.text("#setRows .needs-pc"); await p.settings("account", 200); out.text = p.text("#setRows");', lang="tr")
+    assert out["why"].endswith("Bilgisayarın için ALICE'i indir") or "ALICE" in out["why"] and "needs ALICE" not in out["why"]
+    assert "Sign out" not in out["text"] and "Your devices" not in out["text"]

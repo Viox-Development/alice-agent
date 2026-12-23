@@ -291,6 +291,7 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn svg:not([width]) { width: 15px; height: 15px; }
 .switch.on { background: var(--at-run); }
+#menu .needs-pc { max-width: 280px; margin: 8px 10px; }
 #menu { padding: 5px; border: 0; border-radius: var(--at-r-md); background: var(--at-raised); box-shadow: var(--at-shadow), inset 0 0 0 1px var(--at-line); transform-origin: top; animation: at-menu var(--at-fast) var(--at-ease) both; }
 .mi { align-items: center; padding: 6px 9px; border-radius: 9px; }
 .mi:hover, .mi.on { background: var(--at-ghost); }

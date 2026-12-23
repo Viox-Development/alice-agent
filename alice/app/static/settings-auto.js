@@ -2,6 +2,8 @@
    Memory page (kasa.js) and the logs on System > Activity since #1154. */
 
 /* ================================================================== Rules and tasks */
+// What of the person's a rule reads that isn't there on the web (place.js' reason), or "".
+const sxRuleNeeds = (condition) => (!ALICE_WEB ? "" : /^\s*pc\./.test(condition) ? "metrics" : /^\s*watch\./.test(condition) ? "watch" : "");
 /* A rule ("tell me if the GPU goes over 85") or a scheduled task ("every morning at 9 ...") is written as a plain sentence
    in one box, as on the phone: ALICE works out which kind it is, shows what it understood and saves it once you
    approve (#1158). A row's Edit puts its sentence back in the box; saving then replaces that row, in its place. */
@@ -32,8 +34,10 @@ function sxUnderstood(call) {
     if (target && target.kind !== r.kind) card.appendChild(sxNote(isTask ? _("This now reads as a task, so it moves from the rules to the tasks.") : _("This now reads as a rule, so it moves from the tasks to the rules.")));
     const dl = el("dl", "sx-dl");
     for (const [k, val] of lines) if (val) dl.append(sxText("dt", "", k), sxText("dd", "", val));
+    const needs = isTask ? "" : sxRuleNeeds(v.condition);  // understood, but nothing here could ever tell it
+    if (needs) card.appendChild(needsPc(needs));
     card.append(dl, sxActions(
-      sxBtn(_("Save"), async () => {
+      !needs && sxBtn(_("Save"), async () => {
         const body = isTask ? { task: r.task } : { rule: r.rule };
         if (target) body.replace = target;
         const x = await call(isTask ? "task_add" : "rule_add", body);
@@ -43,7 +47,8 @@ function sxUnderstood(call) {
       sxBtn(_("Cancel"), () => out.replaceChildren(), "q")));
     out.appendChild(card);
   }, "p");
-  box.append(editing, sxEntry(field, go), sxText("p", "sx-hint", _("Example: ") + _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"summarize the Discord messages every morning at 9\"")), out);
+  box.append(editing, sxEntry(field, go), sxText("p", "sx-hint", _("Example: ") + (ALICE_WEB ? _("\"summarize the Discord messages every morning at 9\"")
+    : _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"summarize the Discord messages every morning at 9\""))), out);
   // Edit on a row: its sentence goes back in the box, and Save replaces it
   box.edit = (kind, item) => {
     target = { kind, id: item.id };
@@ -75,20 +80,25 @@ SX_DRAW.auto = async () => {
     return true;
   };
   if (!d.core_running) {
-    page.appendChild(sxLine(_("The core isn't running"), _("Rules, tasks and feeds run while the core is running."),
-      sxBtn(_("Go to the core"), () => showSettings("system")), { state: "warn" }));
+    page.appendChild(sxLine(_("The core isn't running"), ALICE_WEB ? _("Notifications and scheduled tasks aren't running right now. It starts by itself.") : _("Rules, tasks and feeds run while the core is running."),
+      ALICE_WEB ? null : sxBtn(_("Go to the core"), () => showSettings("system")), { state: "warn" }));
   }
 
   const one = sxUnderstood(call);
   sxSection(page, _("Add")).appendChild(one);
   const rules = sxSection(page, _("Rules ({n})", { n: d.rules.length }));
+  // on the web the rules about the computer's own figures, or the watch's, stay in the list, off
+  const pcRules = {};
   for (const r of d.rules) {
-    rules.appendChild(sxItem(r.text, r.condition + " · " + r.message + (r.agent ? _(" · ALICE looks into it") : "") + (r.enabled ? "" : _(" · off")), [
+    const why = sxRuleNeeds(r.condition);
+    if (why && !pcRules[why]) pcRules[why] = el("div");
+    (why ? pcRules[why] : rules).appendChild(sxItem(r.text, r.condition + " · " + r.message + (r.agent ? _(" · ALICE looks into it") : "") + (r.enabled ? "" : _(" · off")), [
       sxBtn(_("Edit"), () => one.edit("rule", r), "q"),
       sxSwitch(r.enabled, (on) => call("rule_enable", { id: r.id, on }).then(after()), r.enabled ? _("Turn the rule off") : _("Turn the rule on")),
       sxBtn(_("Delete"), () => call("rule_rm", { id: r.id }).then((x) => { if (after()(x)) sxGone(_("rule deleted"), "/api/automations/action", x.undo); }), "d"),
     ], { off: !r.enabled }));
   }
+  for (const [why, box] of Object.entries(pcRules)) rules.appendChild(pcOnly(box, why));
 
   const tasks = sxSection(page, _("Scheduled tasks ({n})", { n: d.tasks.length }));
   const out = el("div", "sx-report");
@@ -106,7 +116,7 @@ SX_DRAW.auto = async () => {
   tasks.append(
     sxSchedule(_("Morning summary"), _("Every morning: the weather, your schedule and Google Calendar (when connected), what happened overnight and notes left from yesterday."), reportInfo.brief, "08:00", true, "brief", show(_("Show now"), "brief_show")),
     sxLine(_("Weather for"), _("The city for the weather; empty: the morning summary leaves the weather out"), sxWords(v, "brief", "city", _("Weather for"), _("City"))),
-    sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), reportInfo.report, "20:00", false, "report", show(_("Show now"), "report_show")),
+    pcLine(sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), reportInfo.report, "20:00", false, "report", show(_("Show now"), "report_show")), "metrics"),
     out);
   for (const t of d.tasks.filter((x) => !SX_REPORT_IDS.has(x.id))) {
     const meta = el("div", "sx-item-m");

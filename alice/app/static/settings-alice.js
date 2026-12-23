@@ -23,7 +23,7 @@ SX_DRAW.general = async () => {
         sxOptions([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))));
     const chat = sxSection(page, _("Chat"));
     chat.append(
-      sxLine(_("Working folder"), S.status.cwd || _("not set"), sxBtn(_("Change"), () => askCwd())),
+      sxLine(_("Working folder"), (S.status.cwd || _("not set")) + (ALICE_WEB ? " · " + _("on the server") : ""), sxBtn(_("Change"), () => askCwd())),
       sxLine(_("Tool details"), _("Show command output and read files expanded (Ctrl+O)"),
         sxSwitch(!!PREFS.verbose, (on) => { if (on !== !!PREFS.verbose) toggleVerbose(); })),
       sxLine(_("Side panel"), _("Plan, changes and context (Ctrl+J)"),
@@ -41,6 +41,10 @@ SX_DRAW.general = async () => {
       })),
     sxLine(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), sxOnOff(v, "buddy", "chatter", _("BUDDY comments"))));
   const up = sxSection(page, _("Updates"));
+  if (ALICE_WEB) {  // nothing to choose: one ALICE is kept for everyone there, by whoever runs the server
+    up.appendChild(sxLine(_("Version"), "ALICE " + (S.status.version || "") + " · " + _("kept up to date on the server")));
+    return page;
+  }
   const modeName = { auto: _("Automatic"), notify: _("Notify"), off: _("Off") };
   up.append(
     sxLine(_("When a new version is out"), updateHelp(S.status.update_mode || "auto"),
@@ -79,14 +83,14 @@ const SX_MODELS = { open: new Set(), refetched: false, orderRole: "brain" };
 function sxModelNow(role, models, all) {
   const picked = (all.pins || {})[role];
   if (picked) return { ref: picked, picked: true };
-  const ready = ((models || {})[role] || []).find((r) => r.ok);
+  const ready = ((models || {})[role] || []).find((r) => r.ok && !sxPcProvider({ name: r.ref.split(":")[0] }));
   return { ref: ready ? ready.ref : "", picked: false };
 }
 // The models that suit a job, from every provider that is on and shown. Images lists only models that read pictures.
 function sxModelChoices(role, all) {
   const out = [];
   for (const p of all.providers || []) {
-    if (!p.enabled || p.hidden) continue;
+    if (!p.enabled || p.hidden || sxPcProvider(p)) continue;
     const rows = (p.models || []).filter((x) => !x.hidden && !x.twin && x.chat !== false && !x.retired &&
       (role !== "vision" || x.vision) && (role !== "brain" || x.main !== false));
     if (rows.length) out.push([p, rows]);
@@ -125,9 +129,13 @@ function sxModelMenu(anchor, role, models, all) {
     setTimeout(() => find.focus(), 0);
   }, "right", true);
 }
+// A provider that only ALICE on the person's own computer can reach: a model that runs there, a subscription's sign-in.
+const SX_PC_PROVIDERS = { ollama: "model", chatgpt: "subscription", cliproxy: "subscription" };
+const sxPcProvider = (p) => (ALICE_WEB ? SX_PC_PROVIDERS[p.name.split("-")[0]] || "" : "");
 // A provider's state: [rank, dot, words].
 function sxProvState(p) {
   const models = p.models || [];
+  if (sxPcProvider(p)) return [5, "off", _("needs ALICE on your computer")];
   if (p.hidden) return [4, "off", _("hidden, left out of the automatic choice and the model menu")];
   if (p.enabled && !models.length && p.error) return [2, "bad", _("the models aren't answering: {error}", { error: p.error.slice(0, 200) })];
   if (p.enabled && models.length) {
@@ -141,7 +149,8 @@ function sxProvState(p) {
 SX_DRAW.models = async () => {
   const [models, all0, v] = await Promise.all([api("/api/models"), api("/api/models/all"), sxValues()]);
   const all = all0 || { providers: [] };
-  const page = sxPage(_("Models"), _("Each job has a short order of models: your subscriptions first, then the free keys. You can pick one model yourself for any job."));
+  const page = sxPage(_("Models"), ALICE_WEB ? _("Each job has a short order of models, from the keys you added. You can pick one model yourself for any job.")
+    : _("Each job has a short order of models: your subscriptions first, then the free keys. You can pick one model yourself for any job."));
 
   const jobs = sxSection(page, _("What each job uses"));
   const retired = Object.fromEntries((all.retired || []).map((x) => [x.role, x]));
@@ -203,9 +212,11 @@ SX_DRAW.models = async () => {
         draw();
       }, "q");
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      const item = sxItem(provLabel(p), words, [toggle], { dot, off: dot === "off" });
+      const pc = sxPcProvider(p);
+      const item = sxItem(provLabel(p), words, pc ? [] : [toggle], { dot, off: dot === "off" });
+      if (pc) item.querySelector(".sx-item-w").appendChild(needsPc(pc));
       list.appendChild(item);
-      if (!open) continue;
+      if (!open || pc) continue;
       const body = el("div", "sx-sub");
       body.appendChild(sxActions(
         !p.enabled && !p.hidden && sxBtn(p.name === "chatgpt" ? _("Sign in") : _("Add a key"), () => showSettings("apikeys"), "p"),
@@ -327,6 +338,10 @@ SX_DRAW.voice = async () => {
   const d = d0 || {}, sys = (sys0 && sys0.voice) || {}, core = (sys0 && sys0.core) || {};
   const page = sxPage(_("Voice"), _("Talking with ALICE: \"Hey Alice\" and the microphone, the voiceprint that makes it answer only your voice, the spoken welcome and the voice it speaks with."));
   const talk = sxSection(page, _("Talking"));
+  if (ALICE_WEB && sys.stt) {  // the server's list names it whether it is installed there or not
+    const local = ((sys0 && sys0.packages) || []).some((p) => p.name === "faster_whisper" && p.ok);
+    sys.stt = sys.stt.filter((x) => local || x !== "local-whisper");
+  }
   talk.append(
     sxLine(_("Talk with \"Hey Alice\""),
       _("Turning it on restarts the core, which starts listening to the microphone.")
@@ -341,6 +356,13 @@ SX_DRAW.voice = async () => {
     sxMicTest());
   // config.toml [voice]: the voice module reads these when the core starts (#1158)
   const how = sxSection(page, _("Keys and volume"), _("The voice reads these when the core starts: restart it on the Core page after a change."));
+  // #1548: "GPT" came out as "GPD"; the app's mic uses a change at once, "Hey Alice" after a restart
+  const names = sxLine(_("Names to spell right"), _("Names speech recognition gets wrong, separated by commas. GPT, OpenAI, Claude, YouTube and other common names are already known"),
+    sxNames(vals, "voice", "stt_hints", _("Names to spell right"), "GPT-6.3 Astra, Lumière"), { stack: true });
+  if (ALICE_WEB) {
+    pcLine(talk.querySelector(".sx-line"), "hey");
+    talk.appendChild(names);
+  }
   const vol = [["0.25", "25%"], ["0.5", "50%"], ["0.75", "75%"], ["1", "100%"]];
   const volOf = (k, def) => String(vals["voice." + k] ?? def);
   how.append(
@@ -352,22 +374,24 @@ SX_DRAW.voice = async () => {
     sxLine(_("Push-to-talk key"), _("Hold it and speak, without saying \"Hey Alice\""), sxHotkey(vals, "voice", "ptt_key", _("Push-to-talk key"), true)),
     sxLine(_("Go on without \"Hey Alice\""), _("After ALICE answers, you can go on talking for this many seconds"),
       sxOptions([["0", _("Off")], ["3", _("3 s")], ["5", _("5 s")]], String(vals["voice.follow_up"] ?? 5), (x) => sxSet("voice", "follow_up", Number(x), _("Go on without \"Hey Alice\"")), _("Go on without \"Hey Alice\""))),
-    // #1548: "GPT" came out as "GPD"; the app's mic uses a change at once, "Hey Alice" after a restart
-    sxLine(_("Names to spell right"), _("Names speech recognition gets wrong, separated by commas. GPT, OpenAI, Claude, YouTube and other common names are already known"),
-      sxNames(vals, "voice", "stt_hints", _("Names to spell right"), "GPT-6.3 Astra, Lumière"), { stack: true }),
+    ...(ALICE_WEB ? [] : [names]),
     sxLine(_("Speech volume"), "", sxOptions(vol, volOf("volume", 1), (x) => sxSet("voice", "volume", Number(x), _("Speech volume")), _("Speech volume"))),
     sxLine(_("Alert volume"), _("Flight and game alerts (War Thunder, DCS)"),
       sxOptions(vol, volOf("alert_volume", 0.5), (x) => sxSet("voice", "alert_volume", Number(x), _("Alert volume")), _("Alert volume"))));
-  sxSection(page, _("Voiceprint"), _("With your voice enrolled, ALICE answers \"Alice\" only when you say it.")).appendChild(sxEnroll());
+  pcOnly(how, "hey");
+  const vp = sxSection(page, _("Voiceprint"), _("With your voice enrolled, ALICE answers \"Alice\" only when you say it."));
+  vp.appendChild(sxEnroll());
+  pcOnly(vp, "hey");
   const greet = sxSection(page, _("Spoken welcome"));
   greet.append(
     sxLine(_("Welcome back"), _("After a long absence, a short spoken briefing with the rest of today's calendar and important unread email"), sxOnOff(vals, "greeting", "enabled", _("Welcome back"))),
     sxLine(_("Time away"), _("Coming back after this many minutes away counts as a return"),
       sxOwn(vals, "greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440), { stack: true }),
     sxLine(_("No welcome during"), _("Hours when it stays quiet, like 00:30-07:00; empty for none"), sxHours(vals, "greeting", "quiet_hours", _("No welcome during"))));
+  pcOnly(greet, "speaker");
   const voices = (d.voices || []).slice().sort((a, b) => (b.name === d.live) - (a.name === d.live));
-  const list = sxSection(page, _("Voices · {n}", { n: voices.length }), [_("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."),
-    d.speaker ? _("Now {who} answers \"Hey Alice\", with its own voice ({voice}). The voice below counts when Gemini answers.", { who: d.speaker, voice: d.chatgpt_voice }) : "",
+  const list = sxSection(page, _("Voices · {n}", { n: voices.length }), [ALICE_WEB ? _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds).") : _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."),
+    d.speaker && !ALICE_WEB ? _("Now {who} answers \"Hey Alice\", with its own voice ({voice}). The voice below counts when Gemini answers.", { who: d.speaker, voice: d.chatgpt_voice }) : "",
     d.can_preview ? "" : _("Listening to a sample needs a Gemini key (Connections → Model keys and accounts).")].filter(Boolean).join(" "));
   // A long list: a filter by name or description, like Tools (#1158)
   const find = sxField(_("Search voices"), "", { type: "search" });
@@ -561,7 +585,8 @@ function kairosBlock(page) {
       draw(r);
     })));
     const now = !k.enabled ? _("While off, ALICE works only when you ask")
-      : k.core_running === false ? _("The core isn't running, so nothing wakes KAIROS. Start it on the Core page.")
+      : k.core_running === false ? (ALICE_WEB ? _("Her background part isn't up right now, so nothing wakes KAIROS. It starts by itself.")
+        : _("The core isn't running, so nothing wakes KAIROS. Start it on the Core page."))
       : k.running ? _("Awake now") : k.forced ? _("Wakes on the core's next tick") : k.next ? _("Next wake {time}", { time: sxWhen(k.next) }) : _("First wake within a few minutes");
     const facts = [k.last ? _("last {time}", { time: sxWhen(k.last) }) : "",
       k.daily_wakes ? _("{n} of {max} wakes today", { n: k.wakes || 0, max: k.daily_wakes }) : _("{n} wakes today", { n: k.wakes || 0 }),
@@ -574,7 +599,7 @@ function kairosBlock(page) {
     });
     wake.disabled = !k.enabled;
     const warn = k.enabled && k.core_running === false;
-    box.appendChild(sxLine(now, k.enabled ? facts : "", k.enabled && warn ? sxBtn(_("Open Core"), () => showSettings("system")) : wake, { state: warn ? "warn" : "" }));
+    box.appendChild(sxLine(now, k.enabled ? facts : "", k.enabled && warn ? ALICE_WEB ? null : sxBtn(_("Open Core"), () => showSettings("system")) : wake, { state: warn ? "warn" : "" }));
     if ((k.history || []).length) {
       const h = el("ol", "sx-log");
       for (const w of k.history) {
@@ -824,7 +849,7 @@ SX_DRAW.computer = async () => {
       sxOnOff(v, "computer_use", "verify_outcomes", _("Check every step"))),
     sxLine(_("Background actions"), _("ALICE works in a window without taking the mouse, keyboard or focus from you. Off until it has been tried on this computer"),
       sxOnOff(v, "computer_use", "background_mode", _("Background actions"))));
-  return page;
+  return pcOnly(page, "screen");
 };
 
 /* ================================================================== Tools */
@@ -838,6 +863,15 @@ const SX_TOOL_CATS = [
   [_("Home, phone, media"), /^(wifi|android|tv|samsung|media|youtube|spotify|discord|steam|phone|modem|home|whatsapp|gmail|calendar)/],
   [_("Games and flight"), /^(flight|dcs|war|sim|game)/],
 ];
+/* The tools that work on the person's own computer or the things around it (alice/tools/placement.py PC_TOOLS, without the
+   ones that work in ALICE's own place on the server): on the web they are listed and off. */
+const SX_GAME_TOOLS = ["dcs_wingman", "flight", "game"];
+const SX_PC_TOOLS = ["app", "clipboard", "computer", "computer_task", "draw", "guide", "hands", "look", "reflex", "sketch", "ui_act", "ui_elements", "windows",
+  "media", "pc_sound", "youtube", "blender", "timeline", "android", "pc", "tv", "wifi", ...SX_GAME_TOOLS];
+// and the ones that go when the server has no browser, or its owner allows no programs (alice/places.py)
+const SX_BROWSER_TOOLS = ["browser", "preview"];
+const SX_COMMAND_TOOLS = ["run_command", "process_output", "process_stop", "process_wait", "process_kill", "process_list", "test_run", "git", "code_review",
+  "code_intel", "monitor", "hooks", "make_tool", "mcp_resources"];
 const SX_RISK = { read: _("reads"), write: _("writes"), exec: _("runs commands"), computer: _("uses the screen"), network: _("uses the network"), send: _("sends out"), danger: _("dangerous") };
 function sxToolCat(name) {
   if (name.startsWith("mcp__")) return _("MCP tools");
@@ -848,14 +882,28 @@ function sxToolCat(name) {
    (they were on Assistant), hooks (on Rules and tasks), plugins and DCS (on Setup). */
 SX_DRAW.tools = async () => {
   const [r, v, a0, au0, st0] = await Promise.all([api("/api/tools"), sxValues(), api("/api/assistant"), api("/api/automations"), api("/api/setup")]);
+  const why = {};  // on the web: a tool that isn't there: place.js' reason
+  if (ALICE_WEB) for (const name of SX_PC_TOOLS) why[name] = SX_GAME_TOOLS.includes(name) ? "game" : "screen";
+  if (webMissing("browser")) for (const name of SX_BROWSER_TOOLS) why[name] = "browser";
+  if (webMissing("commands")) for (const name of SX_COMMAND_TOOLS) why[name] = "commands";
+  const onPc = (t) => why[t.name];
   const tools = Array.isArray(r) ? r : [];
-  const off = tools.filter((t) => t.off).length;
+  // where ALICE isn't given them at all, they are listed by their names
+  if (tools.length) for (const name of Object.keys(why)) if (!tools.some((t) => t.name === name)) tools.push({ name, risk: "", description: "" });
+  const off = tools.filter((t) => t.off || onPc(t)).length;
   const page = sxPage(_("Tools"), off ? _("ALICE can use {n} tools; {off} are off.", { n: tools.length - off, off }) : _("ALICE can use {n} tools.", { n: tools.length }));
   sxSection(page, _("Web search")).appendChild(sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
     sxOnOff(v, "agent", "search_grounding", _("Google search"))));
   // Which services make pictures was only in config.toml (#1158); image_generate reads it on each use
+  const pics = sxSection(page, _("Pictures"), _("The services that may make pictures; ALICE tries the ones it has a key for, one after another, until one works."));
+  const plans = { antigravity: "Antigravity", chatgpt: "ChatGPT", grok: "Grok" };  // these make pictures with a subscription
   sxSubset(v, "images", "providers", _("Pictures"), [["antigravity", "Antigravity"], ["chatgpt", "ChatGPT"], ["grok", "Grok"],
-    ["cloudflare", "Cloudflare"], ["gemini", "Gemini"]], sxSection(page, _("Pictures"), _("The services that may make pictures; ALICE tries the ones it has a key for, one after another, until one works.")));
+    ["cloudflare", "Cloudflare"], ["gemini", "Gemini"]].filter(([k]) => !(ALICE_WEB && plans[k])), pics);
+  if (ALICE_WEB) {
+    const box = pics.appendChild(el("div"));
+    for (const title of Object.values(plans)) box.appendChild(sxLine(title, "", sxSwitch(false, () => false)));
+    pcOnly(box, "subscription");
+  }
   // a tool's description is the one ALICE itself reads when it picks a tool, so it is in English in every language
   if (window.ALICE_LANG !== "en") page.appendChild(sxNote(_("Each description is the one ALICE reads when it picks a tool, so it is in English.")));
   const cats = [...SX_TOOL_CATS.map(([c]) => c), _("MCP tools"), _("Other")].filter((c) => tools.some((t) => sxToolCat(t.name) === c));
@@ -875,7 +923,7 @@ SX_DRAW.tools = async () => {
   const item = (t, name) => {
     const risk = sxText("span", "sx-risk is-" + t.risk, SX_RISK[t.risk] || t.risk);
     const sw = sxSwitch(!t.off, (on) => turn(t.name, on, t.name), _("{name} on or off", { name: t.name }));
-    const it = sxItem(name, t.description || "", [risk, sw], { mono: true, off: !!t.off });
+    const it = sxItem(name, t.description || "", [t.risk && risk, sw], { mono: true, off: !!t.off });
     it.title = name === t.name ? t.description || "" : t.name + ": " + (t.description || "");
     return it;
   };
@@ -905,7 +953,13 @@ SX_DRAW.tools = async () => {
             (b) => { for (const t of srvTools) b.appendChild(item(t, t.name.replace(/^mcp__.*?__/, ""))); }, !!q || cat.value === _("MCP tools")));
         }
       } else {
-        for (const t of list) s.appendChild(item(t, t.name));
+        for (const t of list) if (!onPc(t)) s.appendChild(item(t, t.name));
+        for (const reason of new Set(list.map(onPc).filter(Boolean))) {
+          const pcs = list.filter((t) => onPc(t) === reason);
+          const part = s.appendChild(el("div"));
+          for (const t of pcs) part.appendChild(item(t, t.name));
+          pcOnly(part, reason);
+        }
       }
     }
     if (!rows.length) box.appendChild(sxEmpty(_("No matching tools.")));
@@ -944,7 +998,8 @@ async function sxMcp(page) {
   const add = sxBtn(_("Try and add"), async () => {
     const line = [cmd.value.trim(), args.value.trim()].filter(Boolean).join(" ");
     if (!name.value.trim() || !cmd.value.trim()) { toast(_("a name and a command are needed")); return; }
-    if (!(await confirmDialog(_("Start {name}?", { name: name.value.trim() }), _("ALICE runs this program on this computer and asks it for its tools: {command}", { command: line }), _("Start")))) return;
+    if (!(await confirmDialog(_("Start {name}?", { name: name.value.trim() }), ALICE_WEB ? _("ALICE runs this program in her place on the server and asks it for its tools: {command}", { command: line })
+      : _("ALICE runs this program on this computer and asks it for its tools: {command}", { command: line }), _("Start")))) return;
     const r = await api("/api/mcp/add", { name: name.value.trim(), command: cmd.value.trim(), args: args.value, env: env.value });
     if (!r || !r.ok) { toast((r && r.error) || _("could not add")); return; }
     toast(_("{name} added · {n} tools", { name: name.value.trim(), n: (r.tools || []).length }));
@@ -961,6 +1016,7 @@ async function sxMcp(page) {
     sec.appendChild(sxItem(x.name, [x.command, ...x.args].join(" ") + " · " + state, [remove], { dot: !x.enabled ? "off" : x.running ? "ok" : "bad", mono: true }));
   }
   if (!list.length) sec.appendChild(sxEmpty(_("None yet.")));
+  if (webMissing("commands")) pcOnly(sec, "commands");
 }
 /* Skills and subagents: on or off, edited and added here (#1158); they were read-only, and the only way was a file by hand.
    A skill from the memory vault or a .claude folder isn't changed in place: saving writes your own copy, which wins. */
@@ -1087,6 +1143,7 @@ function sxHooks(page, d) {
       sxBtn(_("Delete"), () => call("hook_rm", { index: h.index }).then((x) => { if (after()(x)) sxGone(_("hook deleted"), "/api/automations/action", x.undo); }), "d"),
     ], { mono: true }));
   }
+  if (webMissing("commands")) pcOnly(hooks, "commands");
 }
 // Your own tools as Python files (they were on Setup).
 function sxPlugins(page, pl) {
@@ -1108,6 +1165,7 @@ function sxDcs(page, dc) {
       sxBtn(_("Write the kneeboard"), () => sxSetup("dcs_kneeboard").then(sxDone((r) => _("{n} pages written", { n: r.pages }) + (r.mission ? " (" + r.mission + ")" : ""))).then(sxRedraw)),
       sxBtn(installed ? _("Remove") : _("Install"), () => sxSetup("dcs_install", { on: !installed }).then(sxDone(installed ? _("removed") : _("installed; restart DCS"))).then(sxRedraw), installed ? "" : "p")) : null,
     { stack: dc.dirs.length > 0 }));
+  pcOnly(ds, "game");
 }
 
 /* ================================================================== Shortcuts */
@@ -1126,10 +1184,14 @@ const SHORTCUTS = [
   ["1 / 2 / 3 / 4", _("Answer the permission card: allow / always in this session / always in this project / deny")],
   ["1 … 6", _("Pick an answer on a question card")], ["Esc", _("Stop / close the menu")],
 ];
+const SX_BROWSER_KEEPS = new Set(["Ctrl+Shift+P"]);  // Firefox opens a private window; Ctrl+K does the same as it
+const SX_WEB_KEYS = [["Alt+N", _("Memory: new note")], ["Alt+W", _("Memory: close this tab")], ["Alt+T", _("Memory: next tab (with Shift, the one before)")]];
 SX_DRAW.keys = async () => {
   const page = sxPage(_("Shortcuts"), _("Keys that work anywhere in ALICE, and the commands you can type after a slash in the message box."));
   const kb = sxSection(page, _("Keyboard"));
-  for (const [k, v] of SHORTCUTS) kb.appendChild(sxLine(v, "", sxKeys(macKeys(k))));
+  for (const [k, v] of SHORTCUTS) if (!(ALICE_WEB && SX_BROWSER_KEEPS.has(k))) kb.appendChild(sxLine(v, "", sxKeys(macKeys(k))));
+  // the browser keeps Ctrl+N, Ctrl+W and Ctrl+Tab for itself: Memory has these in their place (kasa.js)
+  if (ALICE_WEB && !SX_PHONE) for (const [k, v] of SX_WEB_KEYS) kb.appendChild(sxLine(v, "", sxKeys(k.replace("Alt+", IS_MAC ? "⌥" : "Alt+"))));
   // The quick bar's keys were only in config.toml (#1158); the core starts the bar, so it takes them when it starts again
   const vals = await sxValues();
   const quick = sxSection(page, _("Quick bar"), _("Keys that work everywhere on this computer while the core runs. A change counts after the core restarts (Core page)."));
@@ -1138,6 +1200,7 @@ SX_DRAW.keys = async () => {
     sxLine(_("Open the quick bar"), "", sxHotkey(vals, "quick", "hotkey", _("Open the quick bar"))),
     sxLine(_("Ask about part of the screen"), "", sxHotkey(vals, "quick", "region_hotkey", _("Ask about part of the screen"))),
     sxLine(_("Explain the copied text"), "", sxHotkey(vals, "quick", "clipboard_hotkey", _("Explain the copied text"))));
+  pcOnly(quick, "hotkey");
   const cmds = sxSection(page, _("Slash commands"));
   // the computer's page has the list already, the phone asks for it (#1770)
   const list = (S.commands || []).length ? S.commands : await api("/api/commands").catch(() => null);

@@ -18,28 +18,45 @@ const sxDone = (msg) => (r) => {
 };
 
 /* ================================================================== Health */
+// The checks of alice/doctor.py that look at the person's own computer, by the names they show; on the web they are apart.
+const SX_PC_CHECKS = new Map([[_("Computer use"), "screen"], [_("Screen reading (OCR)"), "screen"], [_("Welcome back"), "speaker"], [_("Live voice"), "hey"]]);
 SX_DRAW.health = async () => {
   const d = (await api("/api/assistant")) || {};
-  const checks = d.checks || [];
+  const mine = (d.checks || []).filter((c) => ALICE_WEB && SX_PC_CHECKS.has(c.name));
+  const checks = (d.checks || []).filter((c) => !mine.includes(c));
   const by = (st) => checks.filter((c) => c.status === st);
   const bad = [...by("fail"), ...by("warn")], ok = by("ok"), off = by("off");
   const page = sxPage(_("Health"), _("Are ALICE's parts working? Problems are at the top, with how to fix them. Trying the model providers is on the Models page."));
   page.appendChild(sxFigures([[bad.length, _("need attention"), bad.length ? "warn" : "ok"], [ok.length, _("working"), "ok"], [off.length, _("off"), "off"]]));
   const item = (c) => {
-    const it = sxItem(c.name, c.detail, [], { dot: c.status === "fail" ? "bad" : c.status });
-    if (c.fix && c.status !== "ok") it.querySelector(".sx-item-w").appendChild(sxText("p", "sx-item-fix", c.fix));
+    // what the machine misses, without the command that would add it: on the web the machine isn't the person's
+    const detail = ALICE_WEB ? String(c.detail || "").replace(/: (sudo|apt|brew|pip) [^;]*/g, "") : c.detail;
+    const it = sxItem(c.name, detail, [], { dot: c.status === "fail" ? "bad" : c.status });
+    const fix = ALICE_WEB && /\b(sudo|apt|brew|pip) /.test(c.fix) ? _("Whoever runs this server takes care of that.") : c.fix;
+    if (fix && c.status !== "ok") it.querySelector(".sx-item-w").appendChild(sxText("p", "sx-item-fix", fix));
     return it;
   };
   if (bad.length) { const s = sxSection(page, _("Needs attention")); bad.forEach((c) => s.appendChild(item(c))); }
   if (ok.length) { const s = sxSection(page, _("Working")); ok.forEach((c) => s.appendChild(item(c))); }
   if (off.length) page.appendChild(sxDisclose(_("Off ({n})", { n: off.length }), (b) => off.forEach((c) => b.appendChild(item(c)))));
+  if (mine.length) {
+    const s = sxSection(page, _("On your own computer"));
+    for (const why of new Set(mine.map((c) => SX_PC_CHECKS.get(c.name)))) {
+      const box = s.appendChild(el("div"));
+      for (const c of mine) if (SX_PC_CHECKS.get(c.name) === why) box.appendChild(sxLine(c.name, ""));
+      pcOnly(box, why);
+    }
+  }
   return page;
 };
 
 /* ================================================================== Core */
 const SX_CORE_MODES = { auto: _("Automatic"), normal: _("Normal"), dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
+/* On the web there is nothing to start or stop: her core runs in her own place on the server, with the page. What it
+   listens to, shows and installs is the computer's. */
 SX_DRAW.system = async () => {
-  const page = sxPage(_("Core"), _("The part of ALICE that runs in the background: listening for \"Hey Alice\", notifications, scheduled tasks, ")
+  const page = sxPage(_("Core"), ALICE_WEB ? _("The part of ALICE that runs in the background: notifications, scheduled tasks and rules. On the server it runs for you by itself.")
+    : _("The part of ALICE that runs in the background: listening for \"Hey Alice\", notifications, scheduled tasks, ")
     + _("rules. It is the ALICE icon in the tray. It keeps running when you close this window."));
   const body = el("div");
   const parts = el("div");  // drawn once: the state above is drawn again every few seconds
@@ -61,10 +78,10 @@ SX_DRAW.system = async () => {
     const now = sxSection(body, _("State"));
     const state = c.busy ? c.busy + "…" : c.running ? _("Working") : _("Not running");
     const voiceTxt = !c.running ? "" : c.voice === "listening" ? _(" · listening for \"Hey Alice\"")
-      : c.voice === "no-mic" ? _(" · no microphone found, it only reads notifications aloud") : _(" · voice off");
+      : ALICE_WEB ? "" : c.voice === "no-mic" ? _(" · no microphone found, it only reads notifications aloud") : _(" · voice off");
     const sub = c.running ? _("focus: {mode}", { mode: SX_CORE_MODES[c.mode] || c.mode || "?" }) + (c.forced ? _(" (set by hand)") : "") + voiceTxt
-      : _("Notifications, tasks and the voice assistant aren't running.");
-    const acts = c.busy ? sxMeter(0, true)
+      : ALICE_WEB ? _("Notifications and scheduled tasks aren't running right now. It starts by itself.") : _("Notifications, tasks and the voice assistant aren't running.");
+    const acts = ALICE_WEB ? null : c.busy ? sxMeter(0, true)
       : c.running ? sxActions(sxBtn(_("Restart"), () => act("restart")), sxBtn(_("Stop"), () => act("stop")))
       : sxBtn(_("Start"), () => act("start"), "p");
     const stateLine = sxLine(state, sub, acts, { state: c.running ? "ok" : "off" });
@@ -72,11 +89,12 @@ SX_DRAW.system = async () => {
     if (c.running && c.pid) stateLine.title = _("Process id: {pid}", { pid: c.pid });
     now.append(
       stateLine,
-      sxLine(_("Start when I log in"), _("When you log in, the core starts by itself without opening a window."),
-        sxSwitch(!!c.autostart, (on) => act("autostart", { on }, on ? _("auto-start set up") : _("auto-start removed")))),
+      pcLine(sxLine(_("Start when I log in"), _("When you log in, the core starts by itself without opening a window."),
+        sxSwitch(!!c.autostart, (on) => act("autostart", { on }, on ? _("auto-start set up") : _("auto-start removed")))), "setting"),
       // "Focus", not "Mode": the permission mode is another thing (#1154). Quiet is what the phone calls Do not disturb.
-      sxLine(_("Focus"), _("What you are doing, so ALICE knows when to keep quiet. Automatic: it switches by itself while a game, flight or code is open; if you choose by hand, it stays. Quiet is the phone's Do not disturb."),
-        sxOptions((d.modes || []).map((m) => [m, SX_CORE_MODES[m] || m]), c.forced || "auto",
+      sxLine(_("Focus"), ALICE_WEB ? _("What you are doing, so ALICE knows when to keep quiet. Quiet is the phone's Do not disturb.")
+        : _("What you are doing, so ALICE knows when to keep quiet. Automatic: it switches by itself while a game, flight or code is open; if you choose by hand, it stays. Quiet is the phone's Do not disturb."),
+        sxOptions((d.modes || []).filter((m) => !ALICE_WEB || m !== "flight").map((m) => [m, SX_CORE_MODES[m] || m]), c.forced || "auto",
           (mode) => act("mode", { mode }, _("Focus: {mode}", { mode: SX_CORE_MODES[mode] || mode })), _("Focus"), { lazy: true }), { stack: (d.modes || []).length > 4 }));
     const pk = sxSection(body, _("Packages"));
     // A missing one gets the same Install button as on Voice, not a pip command (#1158)
@@ -91,15 +109,18 @@ SX_DRAW.system = async () => {
       pk.appendChild(sxNote(last.ok ? _("{name} installed. Restart the core to use it.", { name: last.name })
         : _("Could not install {name}: {error}", { name: last.name, error: last.error || _("unknown error") }), last.ok ? "" : "bad"));
     }
+    pcOnly(pk, "setting");
     // optional features and the Windows shortcut were on Setup (#1154)
     // the features dialog, the wizard and the Start menu shortcut are the computer's own
     if (!SX_PHONE) {
       const feat = sxSection(body, _("Features"));
-      feat.appendChild(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
-        sxActions(sxBtn(_("Manage features"), () => openFeatures().then(() => setTimeout(load, 300)), "p"), sxBtn(_("Setup wizard"), () => openWizard(0)))));
-      if (setup.windows) {
-        feat.appendChild(sxLine(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
-          sxBtn(_("Create the shortcut"), () => sxSetup("shortcut").then(sxDone(_("shortcut created"))))));
+      const wizard = sxBtn(_("Setup wizard"), () => openWizard(0));
+      feat.appendChild(pcLine(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
+        sxActions(sxBtn(_("Manage features"), () => openFeatures().then(() => setTimeout(load, 300)), "p"), !ALICE_WEB && wizard)), "setting"));
+      if (ALICE_WEB) feat.appendChild(sxLine(_("Setup wizard"), _("The language and a model, step by step, as on your first visit."), wizard));
+      if (setup.windows || ALICE_WEB) {
+        feat.appendChild(pcLine(sxLine(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
+          sxBtn(_("Create the shortcut"), () => sxSetup("shortcut").then(sxDone(_("shortcut created"))))), "desktop"));
       }
     }
     if ((d.events || []).length) {
@@ -145,6 +166,7 @@ function sxCoreParts(parts, v) {
     sxLine(_("Hide or bring back"), "", sxHotkey(v, "hud", "hotkey", _("Hide or bring back"))),
     sxLine(_("Next view"), _("Goes through what it shows"), sxHotkey(v, "hud", "mode_hotkey", _("Next view"))),
     sxLine(_("Missed notifications"), _("Shows the last ones it didn't show"), sxHotkey(v, "hud", "history_hotkey", _("Missed notifications"))));
+  pcOnly(hud, "desktop");
   const tl = sxSection(parts, _("Screen text timeline"), _("Keeps the text on your screen, encrypted, so you can ask \"find the link shared on Discord last week\". No pictures are kept; nothing in games, password managers and private browser windows.") + " " + restart);
   tl.append(
     sxLine(_("Keep a timeline"), "", sxOnOff(v, "timeline", "enabled", _("Keep a timeline"))),
@@ -152,6 +174,7 @@ function sxCoreParts(parts, v) {
       sxOwn(v, "timeline", "every", _("Every"), [["15", "15"], ["30", "30"], ["60", "60"], ["120", "120"]], 30, 5, 3600), { stack: true }),
     sxLine(_("Keep for"), _("Days; older text is deleted"),
       sxOwn(v, "timeline", "keep_days", _("Keep for"), [["7", "7"], ["30", "30"], ["90", "90"]], 30, 1, 365), { stack: true }));
+  pcOnly(tl, "screen");
 }
 
 /* ================================================================== Usage */
@@ -240,7 +263,12 @@ SX_DRAW.activity = async () => {
       ctl = sxActions(add, sxBtn(_("Open the file"), () => act("eval_open").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("could not open")); }), "q"),
         sxBtn(_("Run the tests"), () => act("eval_run").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("didn't start")); return tick().then(() => sxPoll(box, tick, 1000)); }), "p"));
     }
-    box.appendChild(sxLine(_("{n} cases", { n: d.cases }) + last, "", ctl, { stack: r.state !== "running" }));
+    const line = sxLine(_("{n} cases", { n: d.cases }) + last, "", ctl, { stack: r.state !== "running" });
+    if (ALICE_WEB && r.state !== "running") {  // voice.log is what "Hey Alice" heard
+      pcOff(ctl.firstChild);
+      line.querySelector(".sx-line-w").appendChild(needsPc("hey"));
+    }
+    box.appendChild(line);
     if (r.state === "running") {
       box.append(sxMeter(r.done / Math.max(1, r.total)), sxText("p", "sx-job-l", _("{done}/{total} · now: {current}", { done: r.done, total: r.total, current: r.current || "…" })));
     } else if (r.summary) {
