@@ -46,10 +46,12 @@ class Post:
 
     def code(self, address):
         for _ in range(200):
-            if self.sent and self.sent[-1][0] == address:
-                return re.search(r"\n    (\d{6})\n", self.sent[-1][1].get_content()).group(1)
+            newest = self.sent[-1] if self.sent else ("", None)
+            # Another mail, one without a code, may still be the newest: they go out from a thread of their own
+            if newest[0] == address and (code := re.search(r"\n    (\d{6})\n", newest[1].get_content())):
+                return code.group(1)
             time.sleep(0.01)
-        raise AssertionError("no mail came")
+        raise AssertionError("no mail with a code came")
 
 
 class Google:

@@ -562,6 +562,8 @@ class Hand:
             if pinned and clicks > 1:
                 self._sent.pop()
                 raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
+            # A browser goes by the messages alone, so there the button can be down for a moment without any of this
+            held = stands is not None and self.api.cls(hwnd).startswith("Chrome_")
             gone = False
             try:  # from here on: a sheet that stays where it is would keep the user's own clicks from this window
                 if covered:
@@ -572,7 +574,7 @@ class Hand:
                     self.api.caught_up(hwnd)
                     self.sleep(SETTLED)
                     self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
-                if not users:
+                if not users or held:
                     self.sleep(OVER)
                 for n in range(clicks):
                     if n and interval > PRESS:
@@ -589,7 +591,7 @@ class Hand:
                         if pinned:
                             self.api.caught_up(hwnd)
                             self.api.shield(root, x, y)  # in front of it again
-                        if not users:
+                        if not users or held:
                             self.sleep(PRESS)
                             self.api.caught_up(hwnd)
                             if gone := stands is not None and not stands():
@@ -597,7 +599,7 @@ class Hand:
                             self._up(shared, vk)
                         self._post(hwnd, up, self._mk(), at, True)
                         self.api.caught_up(hwnd)
-                        if users and shared:  # both went as one: an app that asks for the button itself sees it go up with the next move
+                        if users and shared and not held:  # both went as one: an app that asks for the button itself sees it go up with the next move
                             self._up(shared, vk)
                             self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at, True)
                             self.api.caught_up(hwnd)

@@ -553,6 +553,19 @@ def test_the_users_pointer_is_kept_out_of_a_click_only_where_something_has_just_
     assert win.shields == [CHROME, CHROME, 0]
 
 
+def test_a_browser_is_looked_at_with_the_button_down_also_under_the_users_pointer(win, hand, monkeypatch):
+    """No sheet is needed for it, so a menu that the pointer holds open stays."""
+    win.pointer_at = (1500, 500)
+    asked = []
+    hand.stands = lambda: not asked.append(len(win.of(0x0202)))
+    monkeypatch.setattr(win, "cls", lambda _h: "Chrome_RenderWidgetHostHWND")
+    hand.click(1050, 60)
+    assert asked == [0] and len(win.of(0x0202)) == 1 and not win.shields
+    monkeypatch.setattr(win, "cls", lambda _h: "Button")  # one that looks where the real pointer is: down and up go out as one
+    hand.click(1050, 60)
+    assert asked == [0] and not win.shields
+
+
 def test_a_drawn_line_never_moves_the_users_pointer(win, hand, monkeypatch):
     """Her pointer passes on what it doesn't know, its name too: taken for pyautogui, the corners went out by the real mouse."""
     from alice.tools import hands, pace

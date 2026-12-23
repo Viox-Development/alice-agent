@@ -275,7 +275,7 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
             app.heard()
             time.sleep(random.uniform(0, 0.35))
             t = time.perf_counter()
-            hand.stands = (lambda: time.sleep(0.03) or True) if "pinned" in name else None  # as long as a look takes
+            hand.stands = (lambda: time.sleep(0.03) or True) if "pinned" in name or "held" in name else None  # as long as a look takes
             hand.click(at[0], at[1])
             took.append(time.perf_counter() - t)
             hand.verdict(True)
@@ -293,6 +293,7 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
     kinds = [("tkinter, just started", tk, False, True), ("WinForms, just started", forms, False, True), ("Qt, just started", qt, False, True),
              ("tkinter, a new window", tk, True, False), ("tkinter", tk, False, False), ("WinForms", forms, False, False), ("Qt", qt, False, False),
              ("a browser", lambda: Browser(pg), False, False)]
+    kinds.append(("a browser, held", lambda: Browser(pg), False, False))
     kinds += [(f"{name}, pinned", start, False, False) for name, start, fresh, again in kinds if not fresh and not again]
     only = os.environ.get("AIM_ONLY", "")
     for name, start, fresh, again in kinds:
