@@ -427,7 +427,7 @@ async function wide(browser) {
   });
   await step(hand, "sign in again: the code and the passkey", async () => { await again(hand, finger, mail); await shoot("signed-in-again"); });
   await step(hand, "the chat is still there", async () => {
-    await sleep(800);
+    await sleep(2000);
     if (await hand.js(SEEN, "#wizard .wz-card")) { log("     the setup opened again after signing in"); await hand.js(() => closeWizard()); }
     await hand.click("#sessions .sess", "");
     await until("a chat's words", async () => (await hand.text("#messages")).length > 40);
@@ -513,6 +513,7 @@ async function shorter(hand, what, backup, phone) {
   if (!inside && !await step(hand, "in with the cookie of run.py", async () => { await hand.cookie(start.cookie); await hand.go(start.url); await home(hand); })) return;
   await step(hand, "ALICE opens", async () => {
     await hand.see("#composer");
+    await sleep(2000);  // the setup opens a moment after the page
     if (await hand.js(SEEN, "#wizard .wz-card")) { await shoot("setup"); await hand.js(() => closeWizard()); }
     await shoot("home");
   });
@@ -544,7 +545,10 @@ async function shorter(hand, what, backup, phone) {
     await shoot("dark");
   });
   await step(hand, "a reload: still signed in", async () => { await hand.go(start.url); await home(hand); must(await signedIn(hand) === 200, "signed out"); });
-  await step(hand, "the phone page opens", async () => { await phone(); await home(hand, true); await sleep(800); await shoot("m-home"); });
+  await step(hand, "the phone page opens", async () => { await phone(); await home(hand, true); await sleep(1500);
+    if (await hand.js(SEEN, "#sheet .opt")) { await hand.click("#sheet .opt", T("Skip for now")); await hand.gone("#sheet"); }
+    await shoot("m-home");
+  });
   await phonePage(hand);
   await step(hand, "sign out", async () => {
     await hand.js(() => { webAccount("sign_out").then(aliceLeave); });

@@ -405,7 +405,10 @@ def main() -> None:
     # /account/linked?link=shots is the browser's way back from a sign-in that worked; any other link ran out
     state.account.linked = lambda link, code: link == "shots"
     if os.environ.get("SHOTS_SOCKET"):
+        from alice import i18n
         from alice.app import web_host
+
+        cfg.data.setdefault("ui", {})["language"] = i18n.language()  # the home's own, which this made-up config doesn't know
 
         state.token, state.account_name = os.environ.pop(web_host.TOKEN), os.environ.get("SHOTS_NAME", "Ada")
         srv = web_host.listen_at(state, Path(os.environ["SHOTS_SOCKET"])).start()
