@@ -169,15 +169,10 @@ jobs:
 
   walk-safari:
     if: inputs.only == 'walk'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15  # on macos-latest Safari works, but every picture of any page comes out white
     timeout-minutes: 25
     env:
       SHOTS_LANG: tr
-      WALK_NAME: safari-${{ matrix.os }}
       TMPDIR: /tmp
     steps:
       - uses: actions/checkout@v7

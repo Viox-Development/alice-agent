@@ -10,7 +10,7 @@
 // on. out/: a picture of each part, and walk-<browser>.txt with the steps and with everything the pages complained about
 // (console, errors, refusals of the Content-Security-Policy, requests that failed), each under the step it came in.
 // It ends with exit code 1 when a step failed.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -176,12 +176,7 @@ class Driven extends Hand {
     const value = { Enter: "\uE007", Escape: "\uE00C" }[k] || k;
     return this.ask("POST", `${this.base}/actions`, { actions: [{ type: "key", id: "k", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] }] });
   }
-  // The driver's own picture is empty on a machine without a real graphics card, so the screen itself is taken too.
-  async shot(file) {
-    await this.hear();
-    const screen = spawnSync("screencapture", ["-x", "-t", "jpg", `${file}.jpg`], { timeout: 15000 });
-    if (screen.status !== 0 || /plain-page/.test(file)) writeFileSync(`${file}.png`, Buffer.from(await this.ask("GET", `${this.base}/screenshot`), "base64"));
-  }
+  async shot(file) { await this.hear(); writeFileSync(`${file}.png`, Buffer.from(await this.ask("GET", `${this.base}/screenshot`), "base64")); }
   async inside(sel) {
     await this.ask("POST", `${this.base}/frame`, { id: { "element-6066-11e4-a52e-4f735466cecf": await this.one(sel) } });
     try { return await this.js(() => document.body.innerText); } finally { await this.ask("POST", `${this.base}/frame/parent`, {}); }
@@ -534,8 +529,14 @@ async function shorter(hand, what, backup, phone) {
   if (!inside && !await step(hand, "in with the cookie of run.py", async () => { await hand.cookie(start.cookie); await hand.go(start.url); await home(hand); })) return;
   await step(hand, "ALICE opens", async () => {
     await hand.see("#composer");
-    await sleep(2000);  // the setup opens a moment after the page
-    if (await hand.js(SEEN, "#wizard .wz-card")) { await shoot("setup"); await hand.js(() => closeWizard()); }
+    await hand.see("#wizard .wz-card");  // it opens a moment after the page
+    await shoot("setup");
+    await hand.click("#wizard button", T("Get started"));
+    await hand.click("#wizard button", T("Skip for now"));
+    await hand.click("#wizard button", T("Start using ALICE"));
+    await hand.gone("#wizard .wz-card");
+    await sleep(600);
+    await home(hand);  // it loads once more when the language of the setup isn't the page's
     await shoot("home");
   });
   await step(hand, "a message and its answer", async () => {
