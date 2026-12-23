@@ -152,7 +152,7 @@ A new account's cloud chats can talk, search the web and read attached files, bu
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server tools <id> on
 ```
 
-To list accounts, or delete one for good:
+To list accounts, with what each uses, or delete one for good:
 
 ```bash
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server list
@@ -274,6 +274,7 @@ this rule.
 | `workspace_pool_memory`, `workspace_max_running`, `workspace_pool_disk` | `9g`, `4`, `100g` | for all together |
 | `workspace_idle` | `1800` | seconds until a quiet container stops |
 | `workspace_keep` | `259200` | seconds a folder is kept after its last use, one hour to 30 days |
+| `workspace_cpu_day`, `workspace_cpu_slow` | `14400`, `0.1` | see [below](#who-uses-how-much-cpu) |
 | `workspace_root`, `workspace_image`, `workspace_dns` | | where, which image, which name servers |
 
 They are in `[server]` too. After a change, run the deploy again.
@@ -281,6 +282,18 @@ They are in `[server]` too. After a change, run the deploy again.
 How it is locked down: the ALICE user never starts a container. The root helper `/usr/local/sbin/alice-ws` does, for a
 fixed set of operations. The container runs without root as `alice-ws`, on a read-only file system, and accounts can't
 raise their own limits.
+
+### Who uses how much CPU
+
+All containers share the processor evenly, and each has at most `workspace_cpus` (or one core, in the browser). On top of
+that an account may use `workspace_cpu_day` seconds of a core a day, four hours unless you change it, in its workspace and
+in the browser together. After that its containers go on with `workspace_cpu_slow` of a core until midnight, the server's
+time. Nothing is ended, and nothing is lost. `0` takes the limit away. The helper looks every five minutes.
+
+```bash
+sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server list   # who uses what, today's CPU in it
+journalctl -t alice-ws                                                              # who was slowed down, and when
+```
 
 ## Subscription models
 
