@@ -9,7 +9,7 @@ resolution-markers = [
 ]
 
 [manifest]
-build-constraints = [{ name = "setuptools", specifier = "==80.9.0" }]
+build-constraints = [{ name = "setuptools", specifier = "==84.1.0" }]
 
 [[package]]
 name = "aiohappyeyeballs"
