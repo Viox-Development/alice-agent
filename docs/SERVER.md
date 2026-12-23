@@ -275,6 +275,7 @@ this rule.
 | `workspace_idle` | `1800` | seconds until a quiet container stops |
 | `workspace_keep` | `259200` | seconds a folder is kept after its last use, one hour to 30 days |
 | `workspace_cpu_day`, `workspace_cpu_slow` | `14400`, `0.1` | see [below](#who-uses-how-much-cpu) |
+| `workspace_runtime` | none | `"runsc"` for [gVisor](#gvisor) |
 | `workspace_root`, `workspace_image`, `workspace_dns` | | where, which image, which name servers |
 
 They are in `[server]` too. After a change, run the deploy again.
@@ -294,6 +295,37 @@ time. Nothing is ended, and nothing is lost. `0` takes the limit away. The helpe
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server list   # who uses what, today's CPU in it
 journalctl -t alice-ws                                                              # who was slowed down, and when
 ```
+
+### gVisor
+
+[gVisor](https://gvisor.dev) puts a kernel of its own between a container and the machine's: programs in the container talk
+to that one, so a hole in Linux is much harder to reach from inside. It costs speed where a program opens many files or
+starts many others, and memory for each container. ALICE can use it for every account's containers. It is off, and the
+deploy doesn't install it.
+
+**Nobody has run ALICE with it yet.** What follows comes from gVisor's documentation and from what the helper needs; try it
+on a server without people on it first. One part is an open question: ALICE in the browser gets the socket it listens on
+handed over as an open descriptor, and gVisor's documentation describes that only for its own command line, not through
+Podman. If it doesn't arrive, that ALICE doesn't start.
+
+Install it from [gVisor's own packages](https://gvisor.dev/docs/user_guide/install/), whose page also says how to add their
+signing key; they are there for arm64 and amd64. This puts it at `/usr/bin/runsc`. Then, in `config.toml`:
+
+```toml
+[server]
+workspace_runtime = "runsc"
+```
+
+and run the deploy again. It stops if `runsc` isn't there. The helper looks again at every start, and starts nothing when
+`runsc` is missing or a container turns out to run without it. Containers that are running already keep what they started
+with: `sudo alice-ws stop <id>` and `sudo alice-ws app-stop <id>` end them.
+
+gVisor's network stack would write its packets straight to the container's device, past the filter that sits in there. So
+the helper starts it with [`network=host`](https://gvisor.dev/docs/user_guide/networking/): it uses the sockets of the
+container's own network, never the machine's, and the filters and limits hold. gVisor calls that the less isolated way.
+
+To see that it is in use: `dmesg` in a cloud chat's workspace shows gVisor's start messages in place of the machine's.
+To go back, take the line out and run the deploy again.
 
 ## Subscription models
 

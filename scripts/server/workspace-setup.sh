@@ -14,6 +14,7 @@
 #   workspace_app_slots=0 (ALICE in the browser: how many accounts can ever have one; 0 leaves it off, 1000 is plenty)
 #   workspace_app_memory=1g  workspace_app_disk=2g  workspace_app_max_running=20
 #   workspace_cpu_day=14400 (seconds of a core an account may use a day, 0: no limit)  workspace_cpu_slow=0.1 (after that)
+#   workspace_runtime= (runsc: the containers run in gVisor, which has to be installed first; docs/SERVER.md)
 #
 # What it sets up: packages (podman, slirp4netns, passt, uidmap, xfsprogs, acl, nftables, catatonit), the users
 # alice (server, home /var/lib/alice 0700) and alice-ws (rootless Podman, lingering), the XFS pool image with project
@@ -33,7 +34,7 @@ declare -A C=(
   [workspace_pool_memory]=9g [workspace_max_running]=4 [workspace_pool_disk]=100g [workspace_dns]=1.1.1.1,9.9.9.9
   [workspace_public_ips]=''
   [workspace_app_slots]=0 [workspace_app_memory]=1g [workspace_app_disk]=2g [workspace_app_max_running]=20
-  [workspace_cpu_day]=14400 [workspace_cpu_slow]=0.1
+  [workspace_cpu_day]=14400 [workspace_cpu_slow]=0.1 [workspace_runtime]=''
 )
 config=${ALICE_SERVER_CONFIG:-/var/lib/alice/config.toml}
 if [[ -r $config ]]; then
@@ -86,6 +87,8 @@ mem_b=$(numfmt --from=iec "${C[workspace_memory]^^}") disk_b=$(numfmt --from=iec
    ${C[workspace_app_disk]} =~ ^[0-9]+[mMgG]$ && ${C[workspace_app_max_running]} =~ ^[1-9][0-9]{0,2}$ ]] ||
   { echo 'invalid app limits' >&2; exit 2; }
 [[ ${C[workspace_cpu_day]} =~ ^[0-9]{1,6}$ && ${C[workspace_cpu_slow]} =~ ^(0\.[0-9]*[1-9]|1)$ ]] || { echo 'invalid CPU limits' >&2; exit 2; }
+[[ ${C[workspace_runtime]} =~ ^(runsc)?$ ]] || { echo 'workspace_runtime is "runsc" or empty' >&2; exit 2; }
+[[ -z ${C[workspace_runtime]} || -x /usr/bin/runsc ]] || { echo 'workspace_runtime is runsc, but gVisor is not installed (docs/SERVER.md)' >&2; exit 2; }
 # The host's public address (NAT, not on any interface) is blocked for the workspaces like its own addresses; without
 # it the containers get no network at all. Default: the address [server] public_host resolves to.
 if [[ -z ${C[workspace_public_ips]} && -r $config ]]; then
@@ -285,6 +288,7 @@ app_disk=${C[workspace_app_disk],,}
 app_max_running=${C[workspace_app_max_running]}
 cpu_day=${C[workspace_cpu_day]}
 cpu_slow=${C[workspace_cpu_slow]}
+runtime=${C[workspace_runtime]}
 EOF
 python3 -I "$here/app-seccomp.py" /usr/share/containers/seccomp.json >/etc/alice-ws/app-seccomp.json.new
 chmod 0644 /etc/alice-ws/app-seccomp.json.new

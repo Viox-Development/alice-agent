@@ -28,9 +28,10 @@ unix_only = pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets han
 FAKE_PODMAN = r"""#!/bin/bash
 st=$FAKE_STATE
 echo "$*" >>"$st/log"
+if [[ $1 == --runtime ]]; then echo "$2" >"$st/runtime"; shift 4; fi
 case $1 in
   container) [[ -e $st/c-${@: -1} ]] || exit 125
-             case $* in *Rootfs*) echo "$FAKE_IMAGE" ;; *CgroupPath*) echo "/libpod-${@: -1}.scope/container" ;; *) echo true ;; esac ;;
+             case $* in *Rootfs*) echo "$FAKE_IMAGE" ;; *OCIRuntime*) cat "$st/runtime" 2>/dev/null || echo runc ;; *CgroupPath*) echo "/libpod-${@: -1}.scope/container" ;; *) echo true ;; esac ;;
   ps) [[ $* != *label=alice-ws* ]] || exit 0
       for f in "$st"/c-*; do [[ -e $f ]] && echo "${f##*/c-alice-app-}"; done; exit 0 ;;
   run) [[ -e $st/broken ]] && exit 125
@@ -171,6 +172,23 @@ def test_app_start_locks_the_container_down(helper):
     assert sock.is_socket() and sock.stat().st_mode & 0o777 == 0o600 and len(token) == 64
     assert token not in line and json.loads((helper.state / "go").read_text()) == {"token": token, "limited": True}  # nobody said otherwise
     assert helper("app-start", "acc1").returncode == 0 and len(helper.runs()) == 1  # already up: nothing to do
+
+
+@linux_only
+def test_gvisor_when_asked_for_and_never_without_it(helper):
+    runsc = helper.tmp / "runsc"
+    helper.conf(runtime="runsc", runsc=runsc)
+    r = helper("app-start", "a")
+    assert r.returncode == 2 and "there is no" in r.stderr and not (helper.state / "c-alice-app-a").exists()
+    runsc.write_text("#!/bin/sh\n")
+    runsc.chmod(0o755)
+    assert helper("app-start", "a").returncode == 0
+    (line,) = [ln for ln in (helper.state / "log").read_text().splitlines() if " run -d " in ln]
+    assert line.startswith(f"--runtime {runsc} --runtime-flag network=host run -d ")
+    helper.conf()
+    assert helper("app-start", "b").returncode == 0 and helper.runs()[-1].startswith("run -d ")
+    helper.conf(runtime="kata")
+    assert "bad value for runtime" in helper("app-start", "c").stderr
 
 
 @linux_only

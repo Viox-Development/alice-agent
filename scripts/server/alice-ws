@@ -99,6 +99,8 @@ server_user=alice
 slice=workspaces.slice  # in alice-ws's user manager (a '-' in a slice name would nest it)
 run_dir=/run/alice-ws
 podman=/usr/bin/podman
+runtime=  # "runsc": every container runs in gVisor, once the owner has installed it (docs/SERVER.md)
+runsc=/usr/bin/runsc
 mem_file=
 cgroup_fs=/sys/fs/cgroup
 quota=xfs
@@ -135,6 +137,7 @@ declare -A PATTERN=(
   [app_tcp_ports]='^[0-9]+(,[0-9]+)*$' [app_rate_kbytes]='^[1-9][0-9]*$' [app_connections]='^[1-9][0-9]*$'
   [app_seccomp]='^/[A-Za-z0-9._/-]+$'
   [podman]='^/[A-Za-z0-9._/-]+$' [mem_file]='^(/[A-Za-z0-9._/@-]+)?$' [quota]='^(xfs|none)$'
+  [runtime]='^(runsc)?$' [runsc]='^/[A-Za-z0-9._/-]+$'
   [cpu_day]='^[0-9]+$' [cpu_slow]='^(0\.[0-9]*[1-9]|1)$' [cgroup_fs]='^/[A-Za-z0-9._/-]+$'
 )
 
@@ -505,6 +508,20 @@ verify_limits() {  # container name, memory, swap (bytes), cpus, pids
      $(effective pids.max "$leaf" "$scope") == "$pids" ]] || die 'container limits not enforced'
 }
 
+# gVisor. Asked for and not there, or not what a container really runs in: nothing starts, rather than without it.
+# network=host: gVisor's own network stack writes packets straight to the container's device, past the filter in there
+# (app_rules). This way it uses the sockets of the container's network, so the filters and limits hold.
+engine=()
+use_runtime() {
+  [[ -n $runtime ]] || return 0
+  [[ -f $runsc && -x $runsc && ($TEST == 1 || $(stat -Lc '%u:%A' "$runsc") == 0:-????-??-?) ]] ||
+    die "runtime is runsc, but there is no $runsc of root's (docs/SERVER.md, gVisor)"
+  engine=(--runtime "$runsc" --runtime-flag network=host)
+}
+verify_runtime() {
+  [[ -z $runtime || $(pm container inspect -f '{{.OCIRuntime}}' "$1") == *runsc ]] || die 'the container does not run in gVisor'
+}
+
 start_container() {
   local acc=$1 name s lk
   name=$(ctr "$acc")
@@ -514,6 +531,7 @@ start_container() {
   flock -x "$lk"
   if ! running "$acc"; then
     egress_loaded || die "the egress filter is not loaded (systemctl restart alice-ws-egress)"
+    use_runtime
     pm rm -f "$name" >/dev/null 2>&1 || true
     local -a net=(--network=none)
     if [[ -n $public_ips || $TEST == 1 ]]; then
@@ -524,7 +542,7 @@ start_container() {
     # --read-only also makes podman's own /dev/shm read-only, which breaks POSIX shared memory (Python
     # multiprocessing locks and pools, pytest-xdist, Chromium, PostgreSQL): /dev/shm gets its own small tmpfs,
     # charged to the container's --memory like /tmp.
-    pm run -d --pull=never --http-proxy=false --name "$name" --hostname workspace --label "alice-ws.account=$acc" \
+    pm "${engine[@]}" run -d --pull=never --http-proxy=false --name "$name" --hostname workspace --label "alice-ws.account=$acc" \
       --init --userns=keep-id:uid=1000,gid=1000 --user 1000:1000 \
       --memory "$memory" --memory-swap "$memory" --cpus "$cpus" --pids-limit "$pids" --cgroup-parent "$slice" \
       --read-only --read-only-tmpfs=false \
@@ -537,6 +555,7 @@ start_container() {
       "$image" sleep infinity >/dev/null
     cpu_limit "$acc" "$name" "$cpus"
   fi
+  verify_runtime "$name"
   exec {lk}>&-
 }
 
@@ -932,6 +951,7 @@ cmd_app_start() {
   mkdir -p "$run_dir/app"
   if app_running "$acc"; then return 0; fi
   egress_loaded || die 'egress policy missing or changed'
+  use_runtime
   # One at a time past this point, so that two accounts can't both take the last place.
   exec {g}>"$run_dir/app-admit.lock"
   flock -x "$g"
@@ -955,7 +975,7 @@ cmd_app_start() {
   python3 -I -c "$APP_LISTEN" "$rt/app.sock" "$server_user" "$user" PATH="$PATH" LANG=C.UTF-8 \
     HOME="$(getent passwd "$ws_user" | cut -d: -f6)" XDG_RUNTIME_DIR="/run/user/$ws_uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$ws_uid/bus" -- \
-    "$podman" run -d --http-proxy=false --name "$name" --hostname alice --label "alice-app.account=$acc" --init \
+    "$podman" "${engine[@]}" run -d --http-proxy=false --name "$name" --hostname alice --label "alice-app.account=$acc" --init \
     --uidmap "0:$base:$APP_IDS" --gidmap "0:$base:$APP_IDS" --user 1000:1000 \
     --memory "$app_memory" --memory-swap "$swap" --cpus "$app_cpus" --pids-limit "$app_pids" --cgroup-parent "$slice" \
     --ulimit nofile=4096:4096 --ulimit core=0:0 \
@@ -972,6 +992,7 @@ cmd_app_start() {
   exec {g}>&-
   # Nothing of the person's own runs before the limits and the filter are in place: ALICE waits for APP_GO.
   trap "cmd_app_stop $acc" EXIT
+  verify_runtime "$name"
   if [[ $TEST == 0 ]]; then
     verify_limits "$name" "$app_memory" "$(bytes "$app_swap")" "$app_cpus" "$app_pids"
     pid=$(pm container inspect -f '{{.State.Pid}}' "$name")
