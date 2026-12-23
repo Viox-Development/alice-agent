@@ -300,6 +300,7 @@ function thinkMenu() {
 }
 let _modelsMenuCache = null;
 async function modelMenu(anchor, full) {
+  if (isCloud()) return cloudModelMenu(anchor, full);
   // If the model list is cached, open the menu at once (0ms).
   // Fetch fresh data with /api/models/all in the background.
   const render = (all) => {

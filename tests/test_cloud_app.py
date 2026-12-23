@@ -1010,3 +1010,69 @@ def test_upload_requests_are_checked():
     for bad in ("x", [{"id": "x"}], [{"id": fid, "path": "/etc/passwd"}], [{"id": fid, "name": 5}], [{"id": fid}] * 21):
         with pytest.raises(cloud_app.BadRequest):
             cloud_app.check_files(bad)
+
+
+def _two_models(app):
+    data = {"providers": {"test": {"base_url": "https://1.1.1.1/v1", "models": ["fake", "other"], "custom": True},
+                          "off": {"base_url": "https://1.1.1.1/v1", "models": ["no-key"], "custom": True, "api_key_env": "ALICE_TEST_NO_SUCH_KEY"}},
+            "roles": {"brain": ["test:fake"]}, "agent": {"auto_models": False, "max_steps": 4}}
+    return Config(data)
+
+
+def test_each_cloud_chat_has_a_model_of_its_own(app):
+    phone = Phone(app.server)
+    phone.signup("model-pick")
+    cfg = _two_models(app)
+    app.start(phone, cfg)
+    first = phone.call("new", {})
+    assert first["model_menu"] is True and first["model"] == "test:fake"
+    listed = phone.call(f"models?sid={first['sid']}")
+    refs = [m["ref"] for p in listed["providers"] for m in p["models"]]
+    assert sorted(refs) == ["test:fake", "test:other"]  # not what has no key
+    assert listed["picked"] == "" and listed["default"] == "test:fake"
+    with phone.events() as stream:
+        stream.until("status")
+        got = phone.call("model", {"sid": first["sid"], "ref": "test:other"})  # before the chat has a message
+        assert got["ok"] and got["model"] == "test:other"
+        assert stream.until("status")[-1]["model"] == "test:other"  # the other devices see it
+        turn(phone, first["sid"], "hello", stream)
+        assert phone.call(f"history?sid={first['sid']}")[-1]["text"] == "Hello world!"
+        second = phone.call("new", {})
+        assert second["sid"] != first["sid"] and second["model"] == "test:fake"
+        turn(phone, second["sid"], "hi", stream)
+    used = {s: c.router.last_ref.get("brain") for s, c in app.cores[phone.account][0].live.items()}
+    assert used == {first["sid"]: "test:other", second["sid"]: "test:fake"}
+
+    app.start(phone, cfg)  # the core starts again: the pick is still the chat's
+    assert phone.call(f"state?sid={first['sid']}")["model"] == "test:other"
+    assert phone.call(f"models?sid={first['sid']}")["picked"] == "test:other"
+    assert phone.call("model", {"sid": first["sid"], "ref": ""})["model"] == "test:fake"
+    assert phone.call(f"models?sid={first['sid']}")["picked"] == ""
+
+
+def test_a_model_the_account_can_t_use_is_refused(app):
+    phone = Phone(app.server)
+    phone.signup("model-refused")
+    app.start(phone, _two_models(app))
+    sid = phone.call("new", {})["sid"]
+    for ref in ("off:no-key", "test:unheard-of", "ollama:llama"):
+        assert phone.call("model", {"sid": sid, "ref": ref}, 400)["code"] == "no_such_model"
+    for bad in ({"sid": sid}, {"sid": sid, "ref": 1}, {"sid": sid, "ref": "nocolon"}, {"sid": sid, "ref": "a:b c"},
+                {"ref": "test:other"}, {"sid": sid, "ref": "test:other", "role": "brain"}):
+        assert phone.call("model", bad, 400)["code"] == "bad_request"
+    assert phone.call("model", {"sid": "20200101-000000-zzzz", "ref": "test:other"}, 404)["code"] == "no_chat"
+    assert phone.call(f"state?sid={sid}")["model"] == "test:fake"
+    other = Phone(app.server)
+    other.signup("model-other")
+    app.start(other, _two_models(app))
+    assert other.call("model", {"sid": sid, "ref": "test:other"}, 404)["code"] == "no_chat"
+
+
+def test_an_empty_chat_opened_again_as_new_has_the_default_model(app):
+    phone = Phone(app.server)
+    phone.signup("model-new")
+    app.start(phone, _two_models(app))
+    sid = phone.call("new", {})["sid"]
+    phone.call("model", {"sid": sid, "ref": "test:other"})
+    again = phone.call("new", {})
+    assert again["sid"] == sid and again["model"] == "test:fake"

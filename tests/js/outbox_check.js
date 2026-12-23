@@ -234,8 +234,8 @@ const tests = {
     assert.deepEqual([400, 401, 404, 409, 429, 500, 502, 503, 504].map((s) => B.DOWN(s)), [false, false, false, false, false, false, true, true, true]);
   },
   async "the cloud answers only its own operations"() {
-    assert.deepEqual(B.CLOUD_OPS.GET, ["hello", "sessions", "state", "history", "events"]);
-    assert.deepEqual(B.CLOUD_OPS.POST, ["new", "resume", "send", "stop", "upload", "session/delete"]);
+    assert.deepEqual(B.CLOUD_OPS.GET, ["hello", "sessions", "state", "history", "events", "models"]);
+    assert.deepEqual(B.CLOUD_OPS.POST, ["new", "resume", "send", "stop", "upload", "session/delete", "model"]);
   },
 };
 

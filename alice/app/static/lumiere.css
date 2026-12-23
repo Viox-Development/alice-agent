@@ -177,7 +177,7 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-write .c-btn svg { width: 15px; height: 15px; }
 .lu-write .c-btn [data-ic="chevron-down"] svg { width: 12px; height: 12px; opacity: .7; }
 #thinkBtn.dim, #thinkBtn:has(#thinkLabel:empty) { display: none; }
-#app.cloud-chat .lu-write .c-btn { display: none; }  /* a cloud chat runs on the account: this PC's folder, model and mode don't apply */
+#app.cloud-chat .lu-write .c-btn:not(.is-cloud) { display: none; }  /* a cloud chat runs on the account: this PC's folder, effort and mode don't apply */
 .lu-write.is-tight .c-btn > .lu-cut, .lu-write.is-tight .c-btn > [data-ic="chevron-down"] { display: none; }
 #micBtn.is-on { color: var(--at-red); background: color-mix(in srgb, var(--at-red) 12%, transparent); }
 #micBtn.lu-pulse { animation: lu-glow .6s ease-in-out infinite alternate; }

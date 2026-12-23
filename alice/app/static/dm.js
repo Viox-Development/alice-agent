@@ -578,7 +578,7 @@ drawChips = function () {
   if (kept) {
     // m.js's pills (permission mode, model, effort) as setting rows: a name, the current value, a chevron. They keep
     // their own handlers, which open the same sheets as before.
-    const names = [_("Permission mode"), _("Model"), _("Effort")];
+    const names = AliceBackend.kind === "cloud" ? [_("Model")] : [_("Permission mode"), _("Model"), _("Effort")];
     const rows = [...chips.children].map((c, i) => {
       const value = c.textContent, icon = c.querySelector("svg");
       c.className = "dm-set-row" + (c.classList.contains("warn") ? " warn" : "");
@@ -602,10 +602,15 @@ function dmCloudLine() {
     l.setAttribute("role", "status");
     $("#chips").before(l);
   }
-  const none = S.status.model_ready === false, key = none ? "none" : "ok";
+  const none = S.status.model_ready === false, model = !none && S.status.model_menu ? shortModel(S.status.model) : "", key = none ? "none" : "ok " + model;
   if (l.dataset.state === key) return;
   l.dataset.state = key;
   l.replaceChildren(atIc("cloud"), el("span", "", none ? _("ALICE in the cloud has no model yet. On your computer, open Cloud in ALICE and press Choose.") : _("In the cloud, also with your PC off")));
+  if (!model) return;
+  const b = btn("dm-cloud-model", model, modelSheet);
+  b.append(svg("chev", "chev"));
+  b.setAttribute("aria-label", _("Model") + ": " + model);
+  l.append(b);
 }
 function dmDrawSessions() {
   const box = $("#dmSess");

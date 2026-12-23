@@ -21,10 +21,12 @@ from alice.account.cloud_app import SID_RX
 from alice.i18n import _
 
 # What the desktop may ask, and the fields each may carry (a subset of alice/account/cloud_app.py's vocabulary).
-GET_OPS: dict[str, set[str]] = {"sessions": set(), "state": {"sid"}, "history": {"sid", "brief"}, "events": {"sid"}}
+GET_OPS: dict[str, set[str]] = {"sessions": set(), "state": {"sid"}, "history": {"sid", "brief"}, "events": {"sid"},
+                               "models": {"sid"}}
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
                                  "send": {"sid", "text", "client_message_id", "images", "files"},
-                                 "upload": {"id", "name", "size", "offset", "data", "cancel"}, "session/delete": {"id"}}
+                                 "upload": {"id", "name", "size", "offset", "data", "cancel"}, "session/delete": {"id"},
+                                "model": {"sid", "ref"}}
 STREAM_TIMEOUT = 90.0  # seconds without a byte before the stream counts as gone; the cloud sends ": ping" far sooner
 MAX_LINE = 4 * 1024 * 1024  # one event of the stream (a whole answer in a stream_end)
 

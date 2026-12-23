@@ -411,7 +411,7 @@ const VERBS = {
   computer: [_("Screen"), IC.screen], windows: [_("Window"), IC.screen], ui_elements: [_("UI scanned"), IC.cursor],
   ui_act: [_("UI"), IC.cursor], clipboard: [_("Clipboard"), IC.copy], system_info: [_("System info"), IC.screen],
   process_list: [_("Processes"), IC.list], process_kill: [_("Process ended"), IC.x], todo_write: [_("Plan"), IC.list],
-  memory: [_("Memory"), IC.brain], task: [_("Subagent"), IC.spark], reflex: ["Reflex", IC.bolt],
+  memory: [_("Memory"), IC.brain], memory_notes: [_("Memory"), IC.brain], task: [_("Subagent"), IC.spark], reflex: ["Reflex", IC.bolt],
 };
 Object.assign(VERBS, {
   assign: [_("Agent set up"), IC.spark], plan: [_("Plan presented"), IC.list], review: [_("Review decision"), IC.check],

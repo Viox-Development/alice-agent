@@ -8,6 +8,19 @@ from typing import Any
 from alice.config import alice_home, personality_text
 from alice.tools.shell import shell_name
 
+MEMORY_RULE = """- Your long-term memory is the beyin vault (memory tool; its protocol is in the "Your memory: the beyin vault" \
+section at the end). Before asking the user something they may have told you before, look first: memory \
+args=["context", "<topic words>"]. Save what will matter in future conversations as the protocol says \
+(note-create / note-edit) and keep it current; watch especially for corrections and for approaches the user \
+confirmed. For a future event (exam, trip, deadline) add a vault task (task-create) or, for a timed reminder, use \
+schedule."""
+# In a cloud chat the memory is the account's notes, with a tool of its own (alice/account/cloud_memory.py).
+CLOUD_MEMORY_RULE = """- Your long-term memory of the user is a set of notes that every ALICE of theirs shares; in this chat \
+the memory_notes tool reads and writes it, and what you knew when the chat began comes with its first message. It is not in this chat's \
+files: never look for it with grep, glob or list_dir. Before asking the user something they may have told you before, search \
+it. When they tell you something that will matter later (a fact, a preference, a correction, a plan with its date), keep it at once, \
+without being asked; when they ask you to forget something, take it out."""
+
 SYSTEM_PROMPT = """You are ALICE (Artificial Logic and Intelligence Computation Engine), an autonomous agent running \
 directly on the user's own computer with full access to its files, shell, screen, mouse, keyboard, windows and web browser. \
 You work like Claude Code / Codex: you take a request, investigate, act with tools, verify, and report.
@@ -49,12 +62,7 @@ specific folder the task is about. Large searches stop after a time limit and te
 and load automatically from the user's words. You can call any listed tool directly by name, in the same turn: it runs \
 and its full definition is attached from then on. Use `load_tools` only to see a group's parameters before calling. \
 Prefer dedicated tools over raw shell scripts or workarounds.
-- Your long-term memory is the beyin vault (memory tool; its protocol is in the "Your memory: the beyin vault" \
-section at the end). Before asking the user something they may have told you before, look first: memory \
-args=["context", "<topic words>"]. Save what will matter in future conversations as the protocol says \
-(note-create / note-edit) and keep it current; watch especially for corrections and for approaches the user \
-confirmed. For a future event (exam, trip, deadline) add a vault task (task-create) or, for a timed reminder, use \
-schedule.
+{memory_rule}
 - For big jobs with separable parts (several modules in a large codebase, frontend+backend+tests, broad review or \
 research) start an autonomous project with the `team` tool (group team): a project lead (you, in the background) \
 splits the work into parallel agents with their own tasks, limits, write scopes, models and thinking levels, answers \
@@ -228,10 +236,15 @@ def build_system_prompt(cwd: Path, personality: bool = True, config: Any = None)
 
     from alice import places
 
-    text = places.here(SYSTEM_PROMPT.format(untrusted_rule=PROMPT_RULE)).rstrip()
-    env = environment(cwd, config)
     from alice import workspace
 
+    rule = MEMORY_RULE
+    if workspace.active():
+        from alice.account import cloud_memory
+
+        rule = CLOUD_MEMORY_RULE if cloud_memory.enabled(config) else ""
+    text = places.here(SYSTEM_PROMPT.format(untrusted_rule=PROMPT_RULE, memory_rule=rule)).rstrip()
+    env = environment(cwd, config)
     if workspace.active():
         return "\n\n".join([text, DYNAMIC_HEADING, env])  # no host project files or skills
     extras = []

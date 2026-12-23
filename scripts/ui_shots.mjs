@@ -405,6 +405,16 @@ async function phoneCloud() {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `phone-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
   }
+  // the chat's model, beside the line that says where it runs
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    await page.click(".dm-cloud-model", { timeout: 10000 }).catch(() => errors.push("phone cloud: the chat has no model button"));
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: join(out, `phone-cloud-${theme}-model.jpg`), type: "jpeg", quality: 80 });
+    await page.locator("button.opt", { hasText: "sonnet" }).click({ timeout: 10000 }).catch(() => errors.push("phone cloud: the model sheet has no Sonnet"));
+    await page.waitForFunction(() => /sonnet/i.test((document.querySelector(".dm-cloud-model") || {}).textContent || ""), null, { timeout: 10000 })
+      .catch(() => errors.push("phone cloud: the picked model does not show"));
+  }
   // the line over the composer says where the chat runs, and that the cloud has no model yet (dm.js dmCloudLine)
   const lines = {};
   for (const ready of [true, false]) {
@@ -469,13 +479,21 @@ async function desktopCloud() {
   await page.waitForTimeout(600);
   const ph = await page.evaluate(() => document.getElementById("input").placeholder);
   if (!/cloud|bulut/i.test(ph)) errors.push("desktop cloud: the composer does not say the message goes to the cloud");
-  const pills = await page.evaluate(() => [...document.querySelectorAll("#cwdBtn, #modelBtn, #thinkBtn, #modeBtn")].some((b) => b.offsetParent !== null));
-  if (pills) errors.push("desktop cloud: the PC's folder / model / mode pills still show in a cloud chat");
+  const pills = await page.evaluate(() => [...document.querySelectorAll("#cwdBtn, #thinkBtn, #modeBtn")].some((b) => b.offsetParent !== null));
+  if (pills) errors.push("desktop cloud: the PC's folder / effort / mode pills still show in a cloud chat");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
+    await page.click("#modelBtn").catch(() => errors.push("desktop cloud: a cloud chat has no model button"));
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: join(out, `desktop-cloud-${theme}-model.jpg`), type: "jpeg", quality: 80 });
+    await page.keyboard.press("Escape");
   }
   await setTheme(page, "light");
+  await page.click("#modelBtn");
+  await page.click('.menu .mi:has-text("Sonnet"), #menu .mi:has-text("Sonnet")').catch(() => errors.push("desktop cloud: the model menu has no Sonnet"));
+  await page.waitForFunction(() => /sonnet/i.test(document.getElementById("modelLabel").textContent), null, { timeout: 10000 })
+    .catch(() => errors.push("desktop cloud: the picked model does not show on the button"));
   const before = await ids();
   await page.fill("#input", "Move the review to Thursday");
   await page.evaluate(() => submit());

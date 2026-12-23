@@ -470,7 +470,7 @@ const VERBS = {
   list_dir: _("Folder"), glob: _("Searched files"), grep: _("Searched"), run_command: _("Command"), web_fetch: _("Read a page"),
   web_search: _("Searched the web"), browser: _("Browser"), computer: _("Screen"), windows: _("Window"), ui_elements: _("UI"),
   ui_act: _("UI"), clipboard: _("Clipboard"), system_info: _("System"), process_list: _("Processes"), todo_write: "Plan",
-  memory: _("Memory"), task: _("Subagent"), reflex: "Reflex", git: "Git", http_request: _("Request"), file_ops: _("File"),
+  memory: _("Memory"), memory_notes: _("Memory"), task: _("Subagent"), reflex: "Reflex", git: "Git", http_request: _("Request"), file_ops: _("File"),
 };
 const verb = (name) => VERBS[name] || name.replace(/^mcp__/, "").replace(/__/g, " · ");
 const MODES = { plan: ["Plan", _("Only reads, writes a plan")], ask: [_("Ask"), _("Asks before every action")],
@@ -504,6 +504,10 @@ function drawChips() {
   const c = $("#chips");
   if (!c) return;
   c.replaceChildren();
+  if (AliceBackend.kind === "cloud") {  // the mode and the effort are the server's
+    if (S.status.model_menu && S.status.model_ready) c.append(btn("chip", shortModel(S.status.model), modelSheet, "bolt"));
+    return;
+  }
   const m = MODES[S.status.mode] || ["mod", ""];
   const mode = btn("chip" + (S.status.mode === "yolo" ? " warn" : ""), m[0], modeSheet, "shield");
   const model = btn("chip", shortModel(S.status.model), modelSheet, "bolt");
@@ -594,7 +598,31 @@ async function modelSettingsSheet() {
     if (k && await saveModelSetting(v, k === "auto" ? null : k === "true")) toast(_("Saved"));
   }
 }
+// A cloud chat's model: what the account can use there. The pick stays with the chat, on every device.
+async function cloudModelSheet(full) {
+  const sid = S.sid || S.status.session;
+  const all = await api("/api/models?sid=" + encodeURIComponent(sid));
+  if (!all || !all.ok) return toast((all && all.error) || _("Could not get the model list"));
+  let rest = 0;
+  const opts = [["default", _("Default"), all.default ? shortModel(all.default) : ""]];
+  for (const p of all.providers) {
+    for (const m of p.models) {
+      if (full === true || m.main || m.ref === all.picked) opts.push([m.ref, m.model, [p.label || p.name, m.ok ? "" : m.status].filter(Boolean).join(" · "), !m.ok]);
+      else rest++;
+    }
+  }
+  if (rest) opts.push(["more", _("More models ({n})", { n: rest }), ""]);
+  const v = await pickSheet(_("This chat's model"), "", opts, all.picked || "default");
+  if (!v) return;
+  if (v === "more") return cloudModelSheet(true);
+  const ref = v === "default" ? "" : v;
+  const r = await api("/api/model", { sid, ref });
+  if (!r || !r.ok) return toast((r && r.error) || _("could not change"));
+  applyStatus(r);
+  toast(ref ? _("This chat's model: {model}", { model: shortModel(ref) }) : _("This chat uses your default model"));
+}
 async function modelSheet(full) {
+  if (AliceBackend.kind === "cloud") return cloudModelSheet(full);
   const all = await api("/api/models/all" + (S.sid ? "?sid=" + encodeURIComponent(S.sid) : ""));  // this chat's pick
   let rest = 0;
   const opts = [["reset", _("Automatic"), _("The first suitable model; the next one at the limit")]];

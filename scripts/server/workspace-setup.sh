@@ -436,6 +436,15 @@ if ((app_slots > 0)); then
     [[ -L $old || $old == "$images/$sum" ]] || grep -qxF "$old" <<<"$used" || rm -rf -- "$old"
   done
 fi
+# The first container with the workspaces' user ids has podman make a copy of the whole image for them, which takes a minute or
+# more. It is made here, so that nobody's first command waits for it; when it is there already this takes a second.
+since=$SECONDS
+if pm run --rm --pull=never --network=none --log-driver=none --read-only --userns=keep-id:uid=1000,gid=1000 --user 1000:1000 \
+    "$image" true </dev/null >/dev/null; then
+  log "the workspaces' copy of the image is there ($((SECONDS - since)) s)"
+else
+  log "WARNING: the workspaces' copy of the image could not be made now; the first command makes it"
+fi
 systemctl restart alice-ws-egress.service
 systemctl start alice-ws-gc.timer
 if ((app_slots > 0)); then systemctl enable --quiet alice-app.socket; systemctl restart alice-app.socket; fi

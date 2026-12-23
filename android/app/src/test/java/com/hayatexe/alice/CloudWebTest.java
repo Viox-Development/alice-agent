@@ -11,13 +11,13 @@ import org.junit.Test;
 public class CloudWebTest {
     @Test
     public void everyOperationOfTheCloudChatIsRouted() {
-        for (String op : new String[]{"hello", "sessions", "state", "history", "events"}) {
+        for (String op : new String[]{"hello", "sessions", "state", "history", "events", "models"}) {
             CloudWeb.Route r = CloudWeb.route("GET", "/api/v1/" + op, null);
             assertNotNull(op, r);
             assertEquals("/v1/app/api/v1/" + op, r.path);
             assertNull(r.bodyId);
         }
-        for (String op : new String[]{"new", "resume", "send", "stop", "upload", "session/delete"}) {
+        for (String op : new String[]{"new", "resume", "send", "stop", "upload", "session/delete", "model"}) {
             CloudWeb.Route r = CloudWeb.route("POST", "/api/v1/" + op, "_ab=c1-x");
             assertNotNull(op, r);
             assertEquals("/v1/app/api/v1/" + op, r.path);
