@@ -143,7 +143,7 @@ function start(page) {
     const passed = until(v.y - 80); if (passed > tail.L) grow(passed);
     if (!begun) { begun = true; if (stations[0]?.matches("[data-intro]")) { if (v.y < 200) return intro; finish(stations[0]); } }
     const s = stations.find((n) => !n.matches(".done") && !("after" in n.dataset && tail.L < tail.all - 2) && low > top(n) + Math.min(n.offsetHeight * .3, v.h * .4));
-    const goal = until(low - 30), turn = s && ran; ran = false;                                                                                // tail and drawings take turns, so neither waits for the other while you scroll
+    const goal = low > area().h - 3 ? tail.all : until(low - 30), turn = s && ran; ran = false;                                                                                // tail and drawings take turns, so neither waits for the other while you scroll
     if (goal - tail.L > 30 && !turn) { ran = true; return (t) => chase(Math.min(goal, tail.L + 2600), t); }
     return s ? (t) => play(s, t) : null;
   }
@@ -241,6 +241,7 @@ function start(page) {
   const t0 = matchMedia("(prefers-color-scheme: dark)").matches, now = root.dataset.theme || (t0 ? "dark" : "light"); if (!noir) $("[data-job=dark]").textContent = now === "dark" ? T.light : T.dark;
   window.she = { her, tail, stations, stop, room, get stopped() { return stopped; } };
 
+  window.Play?.start(page, { signal: end.signal, calm });
   return () => {
     dead = true; life.off = true; end.abort(); wake(); shape.disconnect(); eyesOn.forEach((w) => w.disconnect()); clearTimeout(soon); clearTimeout(rest); plain(); dock.classList.remove("is-open", "small", "off"); film?.pause(); root.classList.remove("pick"); page.classList.remove("busy");
     stations.forEach((n) => { finish(n); n.classList.remove("done"); }); for (const n of [made, frame, back, front, her.layer]) n.remove();

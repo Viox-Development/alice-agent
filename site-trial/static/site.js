@@ -35,7 +35,7 @@
 
   // How far you are on this page of Lumiere stands under its name in the menu that stays.
   let asked = 0;
-  addEventListener("scroll", () => { asked ||= requestAnimationFrame(() => { asked = 0; const b = document.querySelector(".page:not([hidden]) > .bar"); if (b) { b.style.setProperty("--p", Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)).toFixed(3)); b.classList.toggle("stuck", scrollY > 8 && b.getBoundingClientRect().top < 11); } }); }, { passive: true });
+  addEventListener("scroll", () => { asked ||= requestAnimationFrame(() => { asked = 0; const b = document.querySelector(".page:not([hidden]) > .bar"); if (b) { b.style.setProperty("--p", Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)).toFixed(3)); b.style.setProperty("--w", `${root.clientWidth}px`); b.classList.toggle("stuck", scrollY > 8 && b.getBoundingClientRect().top < 11); } }); }, { passive: true });
 
   // The private preview holds all pages in one: the address after # says which one shows.
   if (views.length) {
@@ -43,7 +43,7 @@
     const show = () => {
       const again = performance.getEntriesByType("navigation")[0]?.type === "reload" && !end ? store.last() : "", now = document.getElementById(location.hash.slice(1) || again) || views.find((v) => v.id === "tr-home"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
       const swap = () => { if (end) end(); for (const v of views) v.hidden = v !== now; store.last(now.id); root.lang = now.lang; document.querySelector(".menu-open")?.classList.remove("menu-open"); scrollTo({ top: 0, behavior: "instant" }); end = Cat.start(now); };
-      if (end && !calm && document.startViewTransition) document.startViewTransition(swap).finished.finally(() => { delete root.dataset.go; }); else { swap(); delete root.dataset.go; }
+      if (end && !calm && document.startViewTransition) { const t = document.startViewTransition(swap); t.ready.catch(() => {}); t.finished.catch(() => {}).then(() => { delete root.dataset.go; }); } else { swap(); delete root.dataset.go; }
     };
     addEventListener("hashchange", show); show();
   } else Cat.start(document.querySelector(".page"));
