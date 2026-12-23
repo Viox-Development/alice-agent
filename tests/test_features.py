@@ -94,7 +94,7 @@ class FakeSystem:
 def _panel(monkeypatch):
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
     pc = SimpleNamespace(api_key_env="GEMINI_API_KEY", enabled=False, needs_key=True, api_key="")
-    state = SimpleNamespace(cfg=cfg, router=SimpleNamespace(providers_cfg={"gemini": pc}), system=FakeSystem(),
+    state = SimpleNamespace(cfg=cfg, pc_keys=SimpleNamespace(hint=lambda: ""), router=SimpleNamespace(providers_cfg={"gemini": pc}), system=FakeSystem(),
                             set_key=lambda k, v: {"ok": True})
     monkeypatch.setattr("alice.config.set_config_value", lambda *a: None)
     return FeaturesPanel(state), state

@@ -68,6 +68,7 @@ POST: dict[str, Rule] = {
     "/api/live/voice/": OWN_COMPUTER,
     "/api/connect/auth": "connect",  # the service comes back to this server (connect_return.py)
     "/api/connect/web": BY_SERVER,
+    "/api/web/": BY_SERVER,
     "/api/cliproxy/": SIGN_IN,
 }
 

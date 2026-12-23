@@ -48,6 +48,7 @@ from alice.account.second import new_codes
 from alice.account.web_rules import BASE, PAGES
 from alice.app.statics import _page, static_answer
 from alice.i18n import catalog, languages
+from alice.sync.logins import marked_keys
 
 if TYPE_CHECKING:
     from alice.account.api import AccountAPI
@@ -173,6 +174,7 @@ class Web:
         self.api, self.conf, self.root = api, conf, root
         self.apps = apps or webapps.WebApps(root, conf.running, conf.idle)
         self.apps.planned, self.apps.given, self.apps.known = Plans(api.store), self.given, api.store.exists
+        self.apps.marked = self.marked
         self.browsers = Browsers(api.store)
         self._streams, self._pace = _Streams(), _Pace()
         self.push = Push(self.browsers, self.apps, conf.origin)
@@ -208,6 +210,13 @@ class Web:
         name = self.api.store.account_name(account) or ""
         return {"name": "" if re.fullmatch("u-[0-9a-f]{16}", name) else name,  # one that nobody chose
                 "limited": hosts.is_limited(account, self.root) and not self.conf.new_account_tools}
+
+    def marked(self, account: str) -> dict[str, Any]:
+        """The API keys that the account's computers marked for ALICE in the cloud, for its ALICE in the browser
+        (alice/app/pc_keys.py). Never for a browser: web_rules.py keeps every page from asking her for that."""
+        keys = marked_keys(hosts.account_home(account, self.root))
+        pc = any(d.kind == "pc" and d.state == "approved" for d in self.api.store.devices(account))
+        return {"keys": keys if pc else {}, "state": "no_pc" if not pc else "on" if keys else "none"}
 
     # A request ---------------------------------------------------------------------------------------------------
     def serve(self, h: Any, address: str) -> None:
