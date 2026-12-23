@@ -17,11 +17,28 @@ How to use it:
 Comments like this one are never shown in the notes.
 -->
 
-## Highlights
+## ⚠️ Before you update
 
-* **ALICE account:** sign up and sign in with a password and TOTP, approve your devices, and reach your PC from the phone and the Android app through the account server. `alice server` runs one headless core per account, and devices sign and encrypt what they send each other (#1063 to #1132).
-* **Atelier design language:** Settings, Tasks and This chat are rewritten on shared tokens and components for desktop and phone, with motion of their own on every page (#1096, #1107, #1139, #1141).
-* **Settings do much more:** turn tools, MCP servers, skills and subagents on and off, add MCP servers, test a model key before saving it, see the week's usage with quotas, and undo a delete (#1159 to #1176). The phone now has every Settings page of the computer (#1174).
-* **ALICE knows itself:** it knows what it is and where it runs, foundation tools come preloaded, tool descriptions say when to use them, tasks pick their own setup, and KAIROS is rebuilt (#1180, #1182, #1061, #1111).
-* **Lighter and faster:** idle memory is given back (#1181), static files are gzipped and cached (#1029, #1079), and the phone draws a streaming reply once a frame (#1038).
-* **Phone:** permission mode, model and effort are shared with the PC, new Create and computer screens, and files can be attached to messages (#1060, #1035, #1040, #1070).
+* **You run your own account server:** update it and all your PCs to 0.9.0 at the same time. The update makes a backup first and goes back by itself if the new version isn't well ([how](https://github.com/Viox-Development/alice-agent/blob/main/docs/SERVER.md#update)).
+* **Names have changed:** the app is now called ALICE Lumière. Everything is now ALICE, Channels are Scenes, Tasks are Focus and Create is Prism. Your chats, tasks and settings stay as they are.
+* **On Windows ALICE now has a mouse of her own.** To let her use yours for everything again, turn off "A mouse and keyboard of her own" in Settings → ALICE → Computer control.
+
+## ✨ Highlights
+
+* **A new interface:** every page, icon and drawing on the desktop and the phone is ALICE's own now. Layout and colours stay. Focus sorts your tasks by what they need: waiting for you, working, ready to look at. Prism, where you ask for a document, a web page or a chart, has a new page (#1764).
+* **ALICE Live does what she says:** she clicks the point she sees, looks whether something changed, and holds "done" against everything you asked for. Plain commands like "scroll down" or "next tab" run at once, without asking a model. "Go on until I say stop" goes on until you say stop (#1620, #1724, #1757, #1761).
+* **A mouse and a keyboard of her own (Windows):** she works in one window while you go on in another. For a few steps, such as dragging a file or most games, she borrows yours for a moment (#1771).
+* **Say "dur" or just start talking:** she hears you while she speaks and goes quiet when you begin. "Dur" ends the answer and the step she is doing (#1639, #1645, #1678).
+* **She draws and writes on your screen:** whole pictures in Paint or on a whiteboard, and circles, arrows and notes beside her pointer when she shows you something (#1664, #1673, #1750).
+* **One live model for everything (off until you turn it on):** a single Gemini Live model hears you, watches the screen and clicks. "Hey Alice" and the Live bar can also be one ALICE (#1591, #1647).
+* **Attach nearly any file:** PDF, Word, Excel, PowerPoint, archives, sound and more, up to 20 with one message, in chats, cloud chats and the Live bar (#1727, #1729, #1733).
+* **Write down what the computer plays:** "write this video down" or "what is he saying?" works on Windows and Linux (#1688).
+* **The cloud is easier to reach:** a Cloud row in the sidebar opens the browser to sign in, you choose what the cloud may use, and the phone joins by scanning a code. ALICE's own server takes new accounts by invitation for now (#1772, #1776).
+* **ALICE in a browser, for people who run a server:** the same app at an address of yours, with nothing to install. Each account runs in its own container. It is off until the server's owner turns it on (#1778, #1780).
+* **Models:** one written order for each job that you can change in Settings → Models, instead of scores and daily measurements. New models appear in the lists by themselves (#1658, #1698, #1757).
+* **Smaller things you will notice:** Ctrl + and Ctrl - make the whole interface bigger or smaller again, menus open inside the window, and the guides are rewritten in English and Turkish (#1611, #1625, #1757).
+
+## Good to know
+
+* The Windows and macOS files aren't signed, so your system warns you before the first start. On a Mac, [these steps](https://github.com/Viox-Development/alice-agent/blob/main/docs/guide/install.md#macos) open the app.
+* With two monitors, ALICE Live sees the one with the window in front (#1744).
