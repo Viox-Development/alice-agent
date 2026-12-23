@@ -24,7 +24,7 @@ from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 # send_file is here because a file ALICE makes for the user (a document, a picture, a sheet) has to reach them: with it
 # opening only on "send me the file", "make a document: X" wrote the .docx to the Desktop and could only describe it.
 CORE = {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "run_command", "web_fetch", "web_search",
-        "memory", "memory_notes", "load_tools", "ask_user", "send_file", "session", "suggest_task"}
+        "memory", "load_tools", "ask_user", "send_file", "session", "suggest_task"}
 
 # ALICE's own foundation, preloaded in the main chat (not in subagents, voice or scheduled tasks), on top of CORE:
 # the system prompt sends every request to these first (open apps with windows, web with browser, on-screen work with

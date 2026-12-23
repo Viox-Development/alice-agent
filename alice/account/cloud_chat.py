@@ -343,6 +343,8 @@ class CloudChat:
             tools.append(cloud_memory.CloudMemory())
         self.ctx = ToolContext(cwd=folder, config=hub.cfg, router=self.router, decider=hub.decider, emit=self.ui.info)
         self.ctx.state["session_id"] = sid
+        if self.remembers:
+            self.ctx.state["tool_groups"] = {cloud_memory.NAME}  # sent whole with every request, as the memory is on a computer
         if confined and isinstance(extra.get("workspace_used"), (int, float)):
             self.ctx.state["workspace_used"] = extra["workspace_used"]
         # Always the cloud mode: a mode saved in the chat file (synced or edited) never loosens what the server runs.

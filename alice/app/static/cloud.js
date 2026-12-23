@@ -25,7 +25,7 @@ function isCloud() { return !!CLOUD.sid; }
 function cloudStatus(s) {
   const out = { ...(s || {}) };
   if ("model_ready" in out && out.model_ready !== CLOUD.model) { CLOUD.model = !!out.model_ready; drawCloudLine(); }
-  if ("model_menu" in out) $("#modelBtn").classList.toggle("is-cloud", !!out.model_menu && !!out.model_ready);  // an older server has none
+  if ("model_menu" in out) app.classList.toggle("cloud-model", !!out.model_menu && !!out.model_ready);  // an older server has none
   for (const k of CLOUD_NOT_SHOWN) delete out[k];
   delete out.type;
   return out;
@@ -183,8 +183,7 @@ function leaveCloud() {
   CLOUD.sid = "";
   clearTimeout(CLOUD.retry);
   if (CLOUD.es) { CLOUD.es.close(); CLOUD.es = null; }
-  app.classList.remove("cloud-chat");
-  $("#modelBtn").classList.remove("is-cloud");
+  app.classList.remove("cloud-chat", "cloud-model");
   drawCloudLine();
   drawChatTitle();  // the composer's placeholder goes back to the PC's
 }
