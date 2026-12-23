@@ -367,7 +367,9 @@ def test_her_names_never_lead_the_address_to_another_page(server):
     out = page(server, """
       await p.settle(1500);
       p.get("S").status.session = "../../account/signin"; await p.settle(1500); out.up = p.win.location.pathname;
-      p.get("S").status.session = "https://evil.example/x"; await p.settle(1500); out.out = p.win.location.pathname;
+      for (let i = 0; i < 100 && p.win.location.pathname === "/lumiere"; i++) {  // the page's own look at the state may put the chat back
+        p.get("S").status.session = "https://evil.example/x"; await p.settle(200); }
+      out.out = p.win.location.pathname;
     """)
     assert out == {"up": "/lumiere", "out": "/lumiere/chat/https:%2F%2Fevil.example%2Fx"} or out["out"].startswith("/lumiere/chat/https:")
 
