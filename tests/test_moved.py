@@ -538,3 +538,14 @@ def test_a_list_that_is_put_in_order_by_the_press_has_not_slid(place, names):
     place.img = rows(names)
     to = place.look.slid(pressed=True)
     assert to is None or place.look.hit(to) == stale.MINE
+
+
+def test_the_sheet_that_keeps_the_users_pointer_out_is_no_other_window(place, monkeypatch):
+    from alice.modes import own
+
+    monkeypatch.setattr(stale, "window_box", lambda hwnd: (0, 0, 1000, 500))
+    look = stale.Look(place.check, *row(2))
+    place.img, place.window = rows([NAMES[8], *NAMES[:6]]), 99
+    assert look.slid(pressed=True) is None, "all of it lies under another window"
+    monkeypatch.setattr(own, "sheets", {99})
+    assert look.slid(pressed=True) == pytest.approx((0, STEP), abs=1)

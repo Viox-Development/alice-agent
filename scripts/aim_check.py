@@ -265,6 +265,8 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
                     at[:] = [*app.on_screen(p), *app.on_screen(q)]
                 else:
                     at[:] = app.until("up", 40)["at"]
+                if "pinned" in name:
+                    pin(at[0], at[1])
                 pg.moveTo(at[2], at[3], _pause=False)
                 if start or not n:
                     time.sleep(0.15 if n else 1)
@@ -273,6 +275,7 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
             app.heard()
             time.sleep(random.uniform(0, 0.35))
             t = time.perf_counter()
+            hand.stands = (lambda: time.sleep(0.03) or True) if "pinned" in name else None  # as long as a look takes
             hand.click(at[0], at[1])
             took.append(time.perf_counter() - t)
             hand.verdict(True)
@@ -290,6 +293,7 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
     kinds = [("tkinter, just started", tk, False, True), ("WinForms, just started", forms, False, True), ("Qt, just started", qt, False, True),
              ("tkinter, a new window", tk, True, False), ("tkinter", tk, False, False), ("WinForms", forms, False, False), ("Qt", qt, False, False),
              ("a browser", lambda: Browser(pg), False, False)]
+    kinds += [(f"{name}, pinned", start, False, False) for name, start, fresh, again in kinds if not fresh and not again]
     only = os.environ.get("AIM_ONLY", "")
     for name, start, fresh, again in kinds:
         if only not in name:
@@ -305,6 +309,16 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
                 app.close()
                 time.sleep(0.5)
     return found
+
+
+def pin(x: int, y: int) -> None:
+    """The window there stays before all others from now on."""
+    from ctypes import wintypes as t
+
+    u = ctypes.windll.user32  # type: ignore[attr-defined]
+    u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [t.POINT], t.HWND
+    u.GetAncestor.argtypes, u.GetAncestor.restype = [t.HWND, t.UINT], t.HWND
+    u.SetWindowPos(t.HWND(u.GetAncestor(u.WindowFromPoint(t.POINT(x, y)), 2)), t.HWND(-1), 0, 0, 0, 0, 0x13)
 
 
 def context(own_hand: bool) -> Any:
@@ -328,7 +342,7 @@ def slide(out: Path, count: int) -> dict[str, Any]:
 
     pg, found = _pyautogui(), {}
 
-    def run(name: str, app: App, own_hand: bool, by_name: bool, opens: bool, lively: bool = False, beside: bool = False) -> None:
+    def run(name: str, app: App, own_hand: bool, by_name: bool, opens: bool, lively: bool = False, beside: bool = False, users: bool = False, pinned: bool = False) -> None:
         ctx = context(own_hand)
         r = random.Random(7)
         lead: list[float] = []  # s from the call to the press, when nothing moves
@@ -351,7 +365,13 @@ def slide(out: Path, count: int) -> dict[str, Any]:
                         raise
             x, y = app.on_screen(places[row]) if isinstance(app, Browser) else places[row]
             with own.real():
-                pg.moveTo(1000, 740, _pause=False)
+                if users:  # below the rows, on the same window
+                    x0, y0 = app.on_screen(places[0]) if isinstance(app, Browser) else places[0]
+                    pg.moveTo(x0, y0 + 480, _pause=False)
+                else:
+                    pg.moveTo(1000, 740, _pause=False)
+            if pinned:
+                pin(x, y)
             time.sleep(0.25)
             drive.new_turn()
             ctx.state["seen_screen"].refused = None  # each is a request of its own
@@ -410,9 +430,12 @@ def slide(out: Path, count: int) -> dict[str, Any]:
         try:
             for own_hand in (True, False):
                 for by_name in (False, True):
-                    for more in (("", ", and it opens", ", a lively list", ", a small window beside it") if app_name == "a browser" and own_hand else ("",)):
+                    on_it = ", the user's pointer on it", ", the user's pointer on it, pinned"
+                    for more in ("", *((", and it opens", ", a lively list", ", a small window beside it") if app_name == "a browser" else ()), *on_it) if own_hand else ("",):
+                        if os.environ.get("AIM_MODE", "") not in more:
+                            continue
                         run(f"{app_name}, {'her own mouse' if own_hand else 'the real mouse'}, {'by name' if by_name else 'by the point'}{more}",
-                            app, own_hand, by_name, "opens" in more, "lively" in more, "beside" in more)
+                            app, own_hand, by_name, "opens" in more, "lively" in more, "beside" in more, "pointer" in more, "pinned" in more)
         except Exception as e:  # noqa: BLE001
             import traceback
 

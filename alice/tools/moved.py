@@ -251,7 +251,7 @@ class _Pair:
     def exchanged(self, box: Box, to: Shift) -> bool:
         """This part looks like that place now: does what was there look like this one's place now?"""
         there = box[0] + to[0], box[1] + to[1], box[2] + to[0], box[3] + to[1]
-        return self.closely(there, (-to[0], -to[1])) <= STANDS
+        return self.closely(there, (-to[0], -to[1])) <= SAME
 
     def closely(self, box: Box, to: Shift) -> float:
         """How different this part is from that place in the newer picture, a pixel more or less."""

@@ -29,6 +29,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
 STATE_KEY = "own_hand"
+sheets: set[int] = set()  # windows of hers that nobody sees: they keep the user's pointer out of the one she presses in
 
 
 class LetGo(Exception):

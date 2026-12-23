@@ -430,23 +430,31 @@ class Hand:
             if both and on_top:  # as it is pressed it raises itself over the shield too
                 self._down = None
                 raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
-            self.api.shield(root, x, y)
-            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
-            if both:
-                self.api.caught_up(hwnd)  # what it had heard of the user's pointer before the shield was there
-                self.sleep(SETTLED)
-            self.sleep(OVER)
-            d["shared"] = self.api.share(hwnd, True)
-            if d["shared"]:
-                self._count((), True)
-                self._tell(hwnd)
-                self._count((vk,), True)
-            # Once more: a button that saw the user's pointer leave as the shield came would forget the press
-            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
-            self._post(hwnd, down, mk, _pack(*self.api.client(hwnd, x, y)))
-            if on_top:
-                self.api.caught_up(hwnd)
-                self.api.shield(root, x, y)  # over it again, in case the user's pointer comes by
+            try:
+                self.api.shield(root, x, y)
+                self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
+                if both:
+                    self.api.caught_up(hwnd)  # what it had heard of the user's pointer before the shield was there
+                    self.sleep(SETTLED)
+                self.sleep(OVER)
+                d["shared"] = self.api.share(hwnd, True)
+                if d["shared"]:
+                    self._count((), True)
+                    self._tell(hwnd)
+                    self._count((vk,), True)
+                # Once more: a button that saw the user's pointer leave as the shield came would forget the press
+                self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
+                self._post(hwnd, down, mk, _pack(*self.api.client(hwnd, x, y)))
+                if on_top:
+                    self.api.caught_up(hwnd)
+                    self.api.shield(root, x, y)  # over it again, in case the user's pointer comes by
+            except BaseException:  # the window has gone meanwhile: nobody lets go of a button that never went down
+                self._down = None
+                self.api.shield(0)
+                if d.get("shared"):
+                    self._count((vk,), False)
+                    self.api.share(hwnd, False)
+                raise
         from alice.safety.killswitch import held_tracker
 
         held_tracker.register_callback(self.let_go)  # double Esc lifts it, whatever this thread is doing
@@ -549,23 +557,22 @@ class Hand:
             # is while a line is drawn (mouse_down).
             stands = self.stands if clicks == 1 and button == "left" else None
             covered = users and (clicks > 1 or stands is not None or any(self.api.cls(h).startswith(TK) for h in (hwnd, root)))
-            if covered and self.api.stays_on_top(root):  # it raises itself over the shield as it is pressed
-                if clicks > 1:
-                    self._sent.pop()
-                    raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
-                covered = False
-            if covered:
-                self.api.shield(root, x, y)
-                users = False
-            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
-            if covered:
-                self.api.caught_up(hwnd)
-                self.sleep(SETTLED)
-                self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
-            if not users:
-                self.sleep(OVER)
+            pinned = covered and self.api.stays_on_top(root)  # it raises itself over the shield as it is pressed
+            if pinned and clicks > 1:
+                self._sent.pop()
+                raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
             gone = False
-            try:
+            try:  # from here on: a sheet that stays where it is would keep the user's own clicks from this window
+                if covered:
+                    self.api.shield(root, x, y)
+                    users = False
+                self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
+                if covered:
+                    self.api.caught_up(hwnd)
+                    self.sleep(SETTLED)
+                    self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
+                if not users:
+                    self.sleep(OVER)
                 for n in range(clicks):
                     if n and interval > PRESS:
                         self.sleep(interval - PRESS)
@@ -578,6 +585,9 @@ class Hand:
                         if users:
                             self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
                         self._post(hwnd, double if n % 2 else down, mk, at)
+                        if pinned:
+                            self.api.caught_up(hwnd)
+                            self.api.shield(root, x, y)  # in front of it again
                         if not users:
                             self.sleep(PRESS)
                             self.api.caught_up(hwnd)

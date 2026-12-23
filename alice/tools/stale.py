@@ -120,7 +120,7 @@ def window_under(x: int, y: int) -> int:
 
 
 def window_box(hwnd: int) -> Rect | None:
-    """Where this window is, on the desktop."""
+    """Where this window is to be seen, on the desktop. The box Windows gives first has a rim of some 7 px in which the window behind shows."""
     if not hwnd:
         return None
     try:
@@ -128,6 +128,9 @@ def window_box(hwnd: int) -> Rect | None:
         from ctypes import wintypes
 
         r = wintypes.RECT()
+        bounds = ctypes.windll.dwmapi.DwmGetWindowAttribute  # type: ignore[attr-defined]
+        if bounds(wintypes.HWND(hwnd), 9, ctypes.byref(r), ctypes.sizeof(r)) == 0 and r.right > r.left:  # DWMWA_EXTENDED_FRAME_BOUNDS
+            return int(r.left), int(r.top), int(r.right), int(r.bottom)
         if ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r)):  # type: ignore[attr-defined]
             return int(r.left), int(r.top), int(r.right), int(r.bottom)
     except Exception:  # noqa: BLE001 - not Windows, or it has gone
@@ -137,14 +140,17 @@ def window_box(hwnd: int) -> Rect | None:
 
 def _window(hwnd: int, part: Region, k: float) -> tuple[Box | None, Any]:
     """For `moved.shift`: this window in a picture of `part` of the screen, `k` of its pixels to one of the screen, and which places of
-    it lie under another window. What stands there stands still when a list slides."""
+    it lie under another window. What stands there stands still when a list slides. The sheet that keeps the user's pointer out while her
+    own mouse presses is none: nobody sees it, and it has a hole wherever another window lies."""
+    from alice.modes import own
+
     box = window_box(hwnd)
     if box is None:
         return None, None
 
     def foreign(b: Box) -> bool:
         there = window_under(round((b[0] + b[2]) / 2 / k) + part.left, round((b[1] + b[3]) / 2 / k) + part.top)
-        return there not in (0, hwnd)
+        return there not in (0, hwnd) and there not in own.sheets
 
     return (round((box[0] - part.left) * k), round((box[1] - part.top) * k), round((box[2] - part.left) * k), round((box[3] - part.top) * k)), foreign
 

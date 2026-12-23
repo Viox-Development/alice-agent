@@ -9,6 +9,8 @@ import time
 from contextlib import contextmanager
 from typing import Any, Iterator
 
+from alice.modes.own import sheets
+
 WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOUSEHWHEEL = 0x0200, 0x020A, 0x020E
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0100, 0x0101, 0x0102, 0x0104, 0x0105
 GA_ROOT, GWL_STYLE, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOPMOST = 2, -16, -20, 0x08000000, 0x8
@@ -243,6 +245,7 @@ class Win32:
         ALICE's own point (x, y), as some apps look which window is there when the button goes up. root 0: away again."""
         if root and not self.over:
             self.over = _Shield(self.u).hwnd
+            sheets.add(self.over)
         if not self.over:
             return
         if not root:

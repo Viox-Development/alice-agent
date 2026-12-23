@@ -529,6 +529,27 @@ def test_a_window_that_keeps_itself_on_top_with_the_users_pointer_on_it_gets_the
     assert win.shields == [CHROME, CHROME, 0] and hand._down is None
 
 
+@pytest.mark.parametrize("press", ["click", "mouse_down"])
+@pytest.mark.parametrize("last", [0, 1])
+def test_the_sheet_goes_away_also_when_the_window_has_gone_meanwhile(win, hand, monkeypatch, press, last):
+    """It stayed over the window, where nobody sees it, and kept the user's own clicks from it."""
+    n, post = iter(range(9)), win.post
+    monkeypatch.setattr(win, "post", lambda *a: next(n) < last and post(*a))
+    win.pointer_at = (1500, 500)
+    hand.stands = lambda: True
+    with pytest.raises(ToolError):
+        getattr(hand, press)(1010, 10)
+    assert win.shields[0] == CHROME and win.shields[-1] == 0 and hand._down is None and not win.state and not win.shared
+
+
+def test_a_click_in_a_window_that_keeps_itself_on_top_is_covered_again_after_the_press(win, hand, monkeypatch):
+    monkeypatch.setattr(win, "stays_on_top", lambda _h: True)
+    win.pointer_at = (1500, 500)
+    hand.stands = lambda: True
+    hand.click(1010, 10)
+    assert win.shields == [CHROME, CHROME, 0]
+
+
 def test_a_drawn_line_never_moves_the_users_pointer(win, hand, monkeypatch):
     """Her pointer passes on what it doesn't know, its name too: taken for pyautogui, the corners went out by the real mouse."""
     from alice.tools import hands, pace
