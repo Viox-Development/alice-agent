@@ -83,7 +83,7 @@ Windows'ta son satır `powershell -ExecutionPolicy Bypass -File install.ps1` olu
 | `bash install.sh --all`, `install.ps1 -All` | bütün seçmeli özellikleri sormadan kurar |
 | `bash install.sh --dir <klasör>` | başka bir klasöre kurar |
 | `bash install.sh --no-shortcut` | menüye eklemez |
-| `bash` öncesinde `ALICE_REF=v0.8.0` | o sürümü ya da dalı kurar |
+| `bash` öncesinde `ALICE_REF=v0.9.0` | o sürümü ya da dalı kurar |
 
 ### pip ile
 

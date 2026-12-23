@@ -17,8 +17,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach to (vX.Y.Z or vX.Y.Z-beta.N)"
-        required: true
+        description: "Release tag to build and attach to (vX.Y.Z or vX.Y.Z-beta.N); empty = build only"
+        required: false
 
 concurrency:
   group: macos-dmg-${{ github.event.release.tag_name || inputs.tag || github.ref }}

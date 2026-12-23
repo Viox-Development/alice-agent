@@ -85,7 +85,7 @@ winget if they are missing.
 | `bash install.sh --all`, `install.ps1 -All` | installs every optional feature, without the setup |
 | `bash install.sh --dir <folder>` | installs into another folder |
 | `bash install.sh --no-shortcut` | adds no menu entry |
-| `ALICE_REF=v0.8.0` before `bash` | installs that release or branch |
+| `ALICE_REF=v0.9.0` before `bash` | installs that release or branch |
 
 ### With pip
 
