@@ -336,8 +336,10 @@ the browser each account has a container of its own, so you may decide different
 capabilities, a short list of system calls and no folder of the host. It reaches web, git and IMAP ports on the internet,
 never a private network, the metadata service or a mail server, and has a limit on speed and connections. The user ids on
 the host differ from account to account. Programs are installed into the person's own folder (`pip install`,
-`npm install -g`); `apt` and `sudo` don't work in it. What they keep is in `/srv/alice-ws/app.<id>`; it goes with the
-account. **It isn't in the nightly backup yet.**
+`npm install -g`); `apt` and `sudo` don't work in it. `python3` there can make Word, Excel, PowerPoint and PDF files
+(python-docx, openpyxl, python-pptx, reportlab, pypdf), with fonts that have Turkish letters (DejaVu, Liberation, Carlito),
+and `uv` is there. What they keep is in `/srv/alice-ws/app.<id>`; it goes with the account, and into the
+[nightly backup](#what-people-keep-in-the-browser).
 
 | `[server]` setting | Default | |
 |---|---|---|
@@ -442,6 +444,33 @@ Google secret are in neither: put them back by hand, or make new ones.
   reported (exit 3, and the unit fails), but the backup is kept. `sudo alice-backup verify [FILE]` runs the same check on
   the newest backup (or FILE).
 
+### What people keep in the browser
+
+The nightly run then makes a file for each account's home in ALICE in the browser (`/srv/alice-ws/app.<id>`):
+`web-<id>-YYYY-MM-DD.tar.zst.age` in the same folder, encrypted to the same key, checked in the same way, kept for the
+same 7 days and copied off the box with the others. Databases are copied with SQLite's online backup while ALICE runs.
+Caches, `node_modules` and files that their owner closed to themselves stay out. `sudo alice-backup web` makes them now; an
+update of the server doesn't.
+
+What is in a home can be anything, so root neither reads nor unpacks it: that is done by the account's own user id, or by
+one that owns nothing, without a network.
+
+| `/etc/alice/backup.conf` | Default | |
+|---|---|---|
+| `web_account_mb` | `2048` | the most of one account, before compression. Of one with more, only what ALICE keeps (`.alice`: chats, memory, settings) is saved, and the run ends with exit 3 and says whose it was |
+| `web_total_mb` | `20480` | the most all these files take here. The oldest go first, never an account's newest |
+
+A run also needs three times `web_account_mb` and 1 GB free on the disk for its work; with less it stops and says so.
+
+To put one account's home back, in place of what is there now:
+
+```bash
+sudo alice-backup restore-web /var/backups/alice/web-<id>-2026-12-17.tar.zst.age
+```
+
+It unpacks and checks the file first, and only then stops that person's ALICE and changes anything. On a new machine,
+restore the server's own data first ([Restore](#restore)), then run this for each account's newest file.
+
 Backups from before age (`.tar.zst.enc`, `/etc/alice/backup.key`) are deleted after the same 7 days.
 
 ### Off-box copy
@@ -498,5 +527,6 @@ list (its protection against a server that is rolled back): such an account has 
 run `alice server remove <id>` for each. Backups older than 7 days are gone, so a deleted account is out of all of them a
 week later (`keep_days` where you keep copies elsewhere).
 
-Once the server works again, delete `/var/lib/alice.before-restore-*`. The cloud workspaces (`/srv/alice-ws`) are not
-in the backups: chat folders are temporary by design.
+Once the server works again, delete `/var/lib/alice.before-restore-*`. The cloud workspaces (`/srv/alice-ws/<id>`) are not
+in the backups: chat folders are temporary by design. What people keep in the browser is,
+[in files of its own](#what-people-keep-in-the-browser).

@@ -625,6 +625,9 @@ if [ ! -e "$ETC/backup.conf" ]; then
 # rclone_remote=NAME:PATH          an rclone remote, e.g. OCI Object Storage, S3 or SFTP on another machine
 # rclone_config=/etc/alice/rclone.conf
 # keep_days=14
+# What people keep in ALICE in the browser: the most of one account, and of all their backups here, in MB.
+# web_account_mb=2048
+# web_total_mb=20480
 rclone_remote=
 EOF
 fi
@@ -637,7 +640,7 @@ Description=ALICE server data backup (encrypted)
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
-ExecStart=/usr/local/sbin/alice-backup
+ExecStart=/usr/local/sbin/alice-backup nightly
 EOF
 cat > "$UNITS"/alice-backup.timer <<'EOF'
 [Unit]

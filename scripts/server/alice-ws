@@ -17,6 +17,8 @@
 #                                                           -: stdin holds what she is told, as JSON (alice/app/web_host.py)
 #   alice-ws app-stop <account>                             stop it
 #   alice-ws app-remove <account>                           stop it and delete its files
+#   alice-ws app-restore <account>                          (not for the server user) its files become those of the tar on
+#                                                           stdin (alice-backup restore-web)
 #   alice-ws app-status [account]                           one JSON object per account that has one (+ one for all)
 #   alice-ws app-rules                                      print the network filter each of these containers gets
 #   alice-ws app-serve                                      one request of the account server on stdin, the answer on stdout
@@ -919,16 +921,34 @@ cmd_app_stop() {
   rm -f -- "$run_dir/app/$1/app.sock" "$run_dir/app/$1/token" "$run_dir/app/$1/limited"
 }
 
+# Run a command as the account's own user, so that a link inside its home is never followed to something of another's.
+as_app() {
+  local uid=$((app_ids_host + $(app_slot "$1") * APP_IDS + 1000))
+  shift
+  if [[ $TEST == 1 ]]; then "$@"; else setpriv "--reuid=$uid" "--regid=$uid" --clear-groups --no-new-privs -- "$@"; fi
+}
+app_empty() {
+  local dir=$root/app.$1
+  as_app "$1" chmod -R u+rwX -- "$dir" 2>/dev/null || true
+  as_app "$1" find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} + || die "could not empty $dir"
+}
+
+cmd_app_restore() {
+  [[ ${SUDO_USER:-} != "$server_user" ]] || die 'not for the server'
+  check_app
+  cmd_app_stop "$1"
+  app_prepare "$1" "$(app_slot "$1")"
+  app_empty "$1"
+  as_app "$1" tar -C "$root/app.$1" --no-same-owner --same-permissions -xf - || die 'not all of it is back'
+  as_app "$1" chmod 0700 "$root/app.$1"
+  echo "restored the app of $1"
+}
+
 cmd_app_remove() {
-  local acc=$1 dir=$root/app.$1 id uid
-  local -a own=()
+  local acc=$1 dir=$root/app.$1 id
   cmd_app_stop "$acc"
   if [[ -d $dir && ! -L $dir ]]; then
-    # As the account's own user, so a link inside is removed and never followed to something of another's.
-    uid=$((app_ids_host + $(app_slot "$acc") * APP_IDS + 1000))
-    [[ $TEST == 1 ]] || own=(setpriv "--reuid=$uid" "--regid=$uid" --clear-groups --)
-    "${own[@]}" chmod -R u+rwX -- "$dir" 2>/dev/null || true
-    "${own[@]}" find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} + || die "could not empty $dir"
+    app_empty "$acc"
     rmdir -- "$dir"
   fi
   rm -rf -- "${run_dir:?}/app/$acc"
@@ -987,8 +1007,9 @@ case $cmd in
     valid_account "$1"; app_lock "$1"; cmd_app_start "$@" ;;
   app-stop) (($# == 1)) || die "usage: app-stop <account>"; valid_account "$1"; app_lock "$1"; cmd_app_stop "$1" ;;
   app-remove) (($# == 1)) || die "usage: app-remove <account>"; valid_account "$1"; app_lock "$1"; cmd_app_remove "$1" ;;
+  app-restore) (($# == 1)) || die "usage: app-restore <account>"; valid_account "$1"; app_lock "$1"; cmd_app_restore "$1" ;;
   app-serve) (($# == 0)) || die "usage: app-serve"; cmd_app_serve ;;
   app-status) (($# <= 1)) || die "usage: app-status [account]"; [[ $# == 0 ]] || valid_account "$1"; cmd_app_status "$@" ;;
   app-rules) (($# == 0)) || die "usage: app-rules"; app_rules ;;
-  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress|app-start|app-stop|app-remove|app-status|app-rules|app-serve (see the header of $0)" ;;
+  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress|app-start|app-stop|app-remove|app-restore|app-status|app-rules|app-serve (see the header of $0)" ;;
 esac
