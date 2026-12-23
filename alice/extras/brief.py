@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Any
 
+from alice import clock, hosts
 from alice.i18n import _, pick
 import httpx
 
@@ -23,6 +24,8 @@ BRIEF_PROMPT = ("Prepare my morning brief: call the report tool with kind=mornin
 
 def weather(city: str, client: httpx.Client | None = None, auto: bool = False) -> str:
     """If auto=True and there is no city, the location is found from the IP."""
+    if not city and hosts.place() == hosts.WEB:  # the IP is the server's, which may be in another country
+        city, auto = clock.city(), False
     if not city and not auto:
         return _("set [brief] city in the config for the weather")
     c = client or httpx.Client(timeout=8)

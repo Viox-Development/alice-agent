@@ -138,7 +138,11 @@ def words() -> str:
             "own without a screen. Files and commands here are on that computer, not on theirs; give them files with "
             "send_file. Their own computer is out of your reach: its screen, mouse and keyboard, windows, programs, "
             "games, folders, sound and \"Hey Alice\". When a request needs it, say in one sentence that it needs ALICE "
-            "installed on their computer, and offer what you can do here instead.")
+            "installed on their computer, and offer what you can do here instead.\n"
+            "- Nobody has a terminal or root here: sudo and apt don't work, for the user neither. Install what is missing "
+            "yourself, without asking the user to: pip install, uv, npm install -g (they go into the user's own folder; "
+            "imageio-ffmpeg brings an ffmpeg). Leave the user no step on this computer (a command, config.toml, .env): "
+            "only an API key and signing in to a service are theirs, in Settings, Connections.")
     if _limited:
         line += (" You can't run commands or programs here either: the owner of this server hasn't allowed it for this "
                  "account yet. Say so when a request needs it.")
@@ -156,6 +160,20 @@ def refusal(panel: str, action: str) -> dict[str, Any] | None:
         SERVERS: _("Whoever runs this server takes care of that."),
         THEIRS: _("This is a setting of ALICE on your own computer. Open it there."),
         "subscription": _("This subscription can only be used by ALICE on your own computer. Here, add an API key.")}[reason]}
+
+
+def way(command: str) -> str:
+    """Where the person connects a service: this command on a computer, a page where nobody has a terminal."""
+    from alice.i18n import _
+
+    return _("Settings, Connections, Services") if hosts.place() == hosts.WEB else command
+
+
+def no_github_key() -> str:
+    from alice.i18n import _
+
+    return _("No GitHub key yet. Make a token with access to your repositories (github.com/settings/tokens) and paste it "
+             "in Settings, Connections, Services, under Other services.")
 
 
 def needs(feature: str) -> dict[str, str]:

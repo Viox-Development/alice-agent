@@ -411,10 +411,11 @@ the browser each account has a container of its own, so you may decide different
 capabilities, a short list of system calls and no folder of the host. It reaches web, git and IMAP ports on the internet,
 never a private network, the metadata service or a mail server, and has a limit on speed and connections. The user ids on
 the host differ from account to account. Programs are installed into the person's own folder (`pip install`,
-`npm install -g`); `apt` and `sudo` don't work in it. `python3` there can make Word, Excel, PowerPoint and PDF files
-(python-docx, openpyxl, python-pptx, reportlab, pypdf), with fonts that have Turkish letters (DejaVu, Liberation, Carlito),
-and `uv` is there. What they keep is in `/srv/alice-ws/app.<id>`; it goes with the account, and into the
-[nightly backup](#what-people-keep-in-the-browser).
+`npm install -g`); `apt` and `sudo` don't work in it, and ALICE installs what a request needs by herself. `python3` there
+can make Word, Excel, PowerPoint and PDF files (python-docx, openpyxl, python-pptx, reportlab, pypdf), with fonts that have
+Turkish letters (DejaVu, Liberation, Carlito), and `uv` is there. With a GitHub key, `git push` in a command works and
+commits carry that account's name and its no-reply address; without one, the name of the account here. What they keep is in
+`/srv/alice-ws/app.<id>`; it goes with the account, and into the [nightly backup](#what-people-keep-in-the-browser).
 
 | `[server]` setting | Default | |
 |---|---|---|

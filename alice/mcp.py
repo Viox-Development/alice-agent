@@ -426,13 +426,19 @@ def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tu
 SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
 
 
+def secret_env(name: str) -> str:
+    """The start of the names that this server's tokens have in .env, so that no two servers share one."""
+    return f"MCP_{re.sub(r'[^A-Za-z0-9]', '_', name).upper()}_"
+
+
 def tool_prefix(name: str) -> str:
     """The start of every tool name of this server (mcp__<server>__)."""
     return f"mcp__{_safe(name)}__"
 
 
-def server_spec(name: str, command: str, args: Any, env: Any) -> dict[str, Any]:
-    """A server entry from the Settings form (#1158), checked: args as a list of words, env as NAME=value lines."""
+def server_spec(name: str, command: str, args: Any, env: Any, secrets: dict[str, str] | None = None) -> dict[str, Any]:
+    """A server entry from the Settings form (#1158), checked: args as a list of words, env as NAME=value lines.
+    secrets: takes the tokens written among them, under the names they get in .env; without it a token is refused."""
     if not SERVER_NAME.match(name or ""):
         raise ValueError(_("the name must be letters, digits, - and _ (at most 40), e.g. 'github'"))
     command = (command or "").strip()
@@ -460,7 +466,11 @@ def server_spec(name: str, command: str, args: Any, env: Any) -> dict[str, Any]:
     env_map = {k.strip(): v.strip() for k, _sep, v in pairs}
     # config.toml is plain text that people paste into issues: a token goes in .env and the line names it
     raw = [k for k, v in env_map.items() if _SECRET_NAME.search(k) and not re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", v)]
-    if raw:
+    if raw and secrets is not None:
+        for k in raw:
+            kept = secret_env(name) + k.upper()
+            secrets[kept], env_map[k] = env_map[k], f"${{{kept}}}"
+    elif raw:
         raise ValueError(_("{key} looks like a secret: put it in .env and write {key}=${{{key}}} here", key=raw[0]))
     if env_map:
         out["env"] = env_map

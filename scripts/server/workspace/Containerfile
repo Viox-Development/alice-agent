@@ -7,7 +7,8 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       git ca-certificates curl python3 python3-venv python3-pip build-essential nodejs npm \
-      util-linux procps tzdata less nano unzip xz-utils openssh-client ripgrep python3-pytest \
+      util-linux procps tzdata less nano zip unzip xz-utils file jq sqlite3 poppler-utils openssh-client ripgrep \
+      python3-pytest \
       fontconfig fonts-dejavu-core fonts-liberation fonts-crosextra-carlito \
  && rm -rf /var/lib/apt/lists/* \
  && usermod -l ws -d /ws/.home ubuntu \
@@ -22,19 +23,19 @@ RUN python3 -m pip install --no-cache-dir -q --root-user-action=ignore --break-s
 
 # The worker (alice.workspace_worker runs the file, git and web tools of a cloud chat in here), as the server itself is
 # installed (deploy_oracle.sh): exactly the packages of uv.lock, by hash. They get their own layer, so an update of
-# ALICE's code only rebuilds the last one. home: websockets, for the live voice of ALICE in the browser. Bytecode: the
-# system is read-only at run time, so Python can't keep its own.
+# ALICE's code only rebuilds the last one. home: websockets, for the live voice of ALICE in the browser. claude: what an
+# Anthropic key needs. Bytecode: the system is read-only at run time, so Python can't keep its own.
 ARG UV_PROJECT_ENVIRONMENT=/opt/worker UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 UV_NO_CONFIG=1 UV_LINK_MODE=copy
 COPY worker/pyproject.toml worker/uv.lock /opt/src/
 RUN python3 -m venv --system-site-packages /opt/worker \
  && uv pip install -q --python /opt/worker/bin/python --only-binary :all: --require-hashes \
       -r /opt/requirements/build-requirements.txt \
- && uv sync -q --project /opt/src --locked --no-dev --inexact --extra home --compile-bytecode \
+ && uv sync -q --project /opt/src --locked --no-dev --inexact --extra home --extra claude --compile-bytecode \
       --no-build-isolation --no-install-project \
  && find /tmp /var/tmp -mindepth 1 -delete
 # Only the package source (no server state, environment or git metadata).
 COPY worker /opt/src
-RUN uv sync -q --project /opt/src --locked --no-dev --inexact --extra home --compile-bytecode \
+RUN uv sync -q --project /opt/src --locked --no-dev --inexact --extra home --extra claude --compile-bytecode \
       --no-build-isolation --no-editable \
  && /opt/worker/bin/python -I -c 'import alice.workspace_worker' \
  && rm -rf /opt/src \
