@@ -28,9 +28,12 @@ unix_only = pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets han
 FAKE_PODMAN = r"""#!/bin/bash
 st=$FAKE_STATE
 echo "$*" >>"$st/log"
+if [[ $1 == --runtime ]]; then echo "$2" >"$st/runtime"; shift 4; fi
 case $1 in
-  container) [[ -e $st/c-${@: -1} ]] || exit 125; [[ $* == *Rootfs* ]] && echo "$FAKE_IMAGE" || echo true ;;
-  ps) for f in "$st"/c-*; do [[ -e $f ]] && echo "${f##*/}"; done; exit 0 ;;
+  container) [[ -e $st/c-${@: -1} ]] || exit 125
+             case $* in *Rootfs*) echo "$FAKE_IMAGE" ;; *OCIRuntime*) cat "$st/runtime" 2>/dev/null || echo runc ;; *CgroupPath*) echo "/libpod-${@: -1}.scope/container" ;; *) echo true ;; esac ;;
+  ps) [[ $* != *label=alice-ws* ]] || exit 0
+      for f in "$st"/c-*; do [[ -e $f ]] && echo "${f##*/c-alice-app-}"; done; exit 0 ;;
   run) [[ -e $st/broken ]] && exit 125
        while (($#)); do [[ $1 == --name ]] && { touch "$st/c-$2"; break; }; shift; done
        [[ -e $st/silent ]] && exit 0
@@ -172,6 +175,23 @@ def test_app_start_locks_the_container_down(helper):
 
 
 @linux_only
+def test_gvisor_when_asked_for_and_never_without_it(helper):
+    runsc = helper.tmp / "runsc"
+    helper.conf(runtime="runsc", runsc=runsc)
+    r = helper("app-start", "a")
+    assert r.returncode == 2 and "there is no" in r.stderr and not (helper.state / "c-alice-app-a").exists()
+    runsc.write_text("#!/bin/sh\n")
+    runsc.chmod(0o755)
+    assert helper("app-start", "a").returncode == 0
+    (line,) = [ln for ln in (helper.state / "log").read_text().splitlines() if " run -d " in ln]
+    assert line.startswith(f"--runtime {runsc} --runtime-flag network=host run -d ")
+    helper.conf()
+    assert helper("app-start", "b").returncode == 0 and helper.runs()[-1].startswith("run -d ")
+    helper.conf(runtime="kata")
+    assert "bad value for runtime" in helper("app-start", "c").stderr
+
+
+@linux_only
 def test_every_account_keeps_its_own_ids_for_good(helper):
     for acc in ("a", "b"):
         assert helper("app-start", acc).returncode == 0
@@ -246,6 +266,62 @@ def test_workspace_cleanup_leaves_the_apps_alone(helper):
     rows = [json.loads(ln) for ln in helper("app-status").stdout.splitlines()]
     assert rows[0]["account"] == "a" and rows[0]["running"] is True and rows[-1] == {
         "all": True, "running": 1, "max_running": 20, "slots": 3}
+    assert rows[0]["cpu_today"] == 0 and rows[0]["cpu_day"] == 14400 and rows[0]["slowed"] is False
+
+
+@linux_only
+def test_the_owner_s_list_says_who_uses_what(control, monkeypatch, capsys, tmp_path):
+    from alice import cloud, hosts
+
+    monkeypatch.setattr(cloud, "alice_home", lambda: tmp_path / "server")
+    for acc in ("a", "b"):
+        (tmp_path / "server" / "accounts" / acc).mkdir(parents=True)
+    assert set(hosts.accounts(tmp_path / "server")) == {"a", "b"}
+    assert web_app.ask("app-start", "a")[0] == 0
+    assert cloud.server_cmd(["list"]) == 0
+    a, b = capsys.readouterr().out.splitlines()
+    assert a.startswith("a  0 MB") and a.endswith("in the browser: 0 MB, memory 0 MB, CPU today 0 min") and "browser" not in b
+
+
+@linux_only
+def test_an_account_that_used_up_its_day_of_cpu_goes_on_slowly(helper):
+    noon = 1_800_000_000 // 86400 * 86400 + 43200
+    cgroups, conf = helper.tmp / "cg", {"cgroup_fs": helper.tmp / "cg", "cpu_day": 600, "cpu_slow": "0.2"}
+    helper.conf(**conf)
+    helper.env.update(TZ="UTC", ALICE_WS_NOW=str(noon))
+
+    def used(acc, seconds):
+        scope = cgroups / f"libpod-alice-app-{acc}.scope"
+        scope.mkdir(parents=True, exist_ok=True)
+        (scope / "cpu.stat").write_text(f"usage_usec {seconds * 1_000_000}\nuser_usec 1\n")
+        return scope / "cpu.max"
+
+    def row(acc):
+        return json.loads(helper("app-status", acc).stdout.splitlines()[0])
+
+    for acc in ("a", "b"):
+        used(acc, 0).write_text("100000 100000\n")
+        assert helper("app-start", acc).returncode == 0
+    a, b = used("a", 400), used("b", 10)
+    assert helper("gc").stderr == "" and a.read_text() == "100000 100000\n" and row("a")["cpu_today"] == 400
+    used("a", 700)
+    r = helper("gc")
+    assert "alice-app-a has 0.2 of a core until tomorrow: the account used 11 minutes" in r.stderr
+    assert a.read_text() == "20000 100000\n" and b.read_text() == "100000 100000\n"
+    assert row("a")["slowed"] and row("a")["running"] and not row("b")["slowed"]
+    assert helper("gc").stderr == ""  # said once
+    # stopping and starting again gives no new day; what ran since the last look counts
+    used("a", 730)
+    assert helper("app-stop", "a").returncode == 0 and row("a")["cpu_today"] == 730
+    used("a", 0).write_text("100000 100000\n")
+    assert helper("app-start", "a").returncode == 0 and a.read_text() == "20000 100000\n"
+    helper.env["ALICE_WS_NOW"] = str(noon + 86400)
+    used("a", 5)
+    assert helper("gc").stderr == "" and a.read_text() == "100000 100000\n"
+    assert not row("a")["slowed"] and row("a")["cpu_today"] < 60
+    used("a", 9000)
+    helper.conf(**{**conf, "cpu_day": 0})
+    assert helper("gc").stderr == "" and a.read_text() == "100000 100000\n"  # no limit
 
 
 def test_the_system_calls_that_stay_out():

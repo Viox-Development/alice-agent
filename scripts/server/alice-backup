@@ -3,6 +3,9 @@
 # /usr/local/sbin/alice-backup by scripts/deploy_oracle.sh and run by alice-backup.timer (04:30).
 #
 #   alice-backup                 back up /var/lib/alice, check the archive, keep 7 days here
+#   alice-backup web             the same for what people keep in ALICE in the browser, a file for each account
+#   alice-backup nightly         both, what the timer runs
+#   alice-backup restore-web FILE put one account's folder back as it is in FILE, in place of what is there
 #   alice-backup verify [FILE]   restore FILE (default: the newest backup) into a temp folder and check every database
 #   alice-backup unpack FILE DIR restore FILE into the new folder DIR, checked (docs/SERVER.md, Restore)
 #   alice-backup kit             print the recovery kit: the two keys a restore on another machine needs
@@ -28,6 +31,12 @@
 # stay); a database that fails the check is reported and the run ends with exit 3, but the backup is kept, since one
 # account's damaged database must not stop the backups of everyone else.
 #
+# ALICE in the browser (web): each account's home (/srv/alice-ws/app.<account>) goes into a file of its own,
+# web-<account>-YYYY-MM-DD.tar.zst.age. What is in there is the person's, and a program of theirs may have written it, so
+# root reads and unpacks none of it: that happens as the account's own user, or one that owns nothing, without a network
+# (as_person). Caches and node_modules stay out. An account over web_account_mb is kept without its other files, only
+# what ALICE herself keeps (.alice); all these files together take at most web_total_mb, the oldest go first.
+#
 # The work happens in /var/backups/alice, which alice's services can't see (InaccessiblePaths): the copies in it are
 # readable for the user alice, as they have to be. One run at a time.
 #
@@ -37,10 +46,13 @@
 #   rclone_remote=NAME:PATH          copy each new backup there with rclone (e.g. OCI Object Storage, S3, SFTP)
 #   rclone_config=/etc/alice/rclone.conf
 #   keep_days=14                     backups older than this are deleted there
+#   web_account_mb=2048              the most of one account's home, before compression
+#   web_total_mb=20480               the most all accounts' backups take here
 # The local backup is written first; a failed copy makes the run fail without touching it.
 #
 # Test mode (CI): ALICE_BACKUP_TEST=1 with ALICE_BACKUP_HOME, ALICE_BACKUP_ETC and ALICE_BACKUP_DIR uses those
 # folders, runs everything as the calling user and keeps the caller's PATH; ALICE_BACKUP_DATE fixes the file's date.
+# ALICE_BACKUP_WEB and ALICE_BACKUP_HELPER stand in for /srv/alice-ws and alice-ws.
 set -euo pipefail
 umask 077
 
@@ -49,11 +61,15 @@ die() { echo "alice-backup: $*" >&2; exit 2; }
 HOME_DIR=/var/lib/alice
 ETC=/etc/alice
 BACKUPS=/var/backups/alice
+WEB_ROOT=/srv/alice-ws
+HELPER=/usr/local/sbin/alice-ws
+NOBODY=2000000000  # a user id that owns nothing here: it unpacks and checks what people had in their homes
 KEEP_LOCAL_DAYS=7
 TEST=0
 if [[ ${ALICE_BACKUP_TEST:-} == 1 ]]; then
   TEST=1
   HOME_DIR=${ALICE_BACKUP_HOME:?} ETC=${ALICE_BACKUP_ETC:?} BACKUPS=${ALICE_BACKUP_DIR:?}
+  WEB_ROOT=${ALICE_BACKUP_WEB:-/nonexistent} HELPER=${ALICE_BACKUP_HELPER:-false}
 else
   [[ $EUID -eq 0 ]] || die "run as root"
   export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -67,6 +83,15 @@ DEVICE_KEY=$ETC/device.key
 as_alice() {  # the server user owns the databases; root never opens them
   if [[ $TEST == 1 ]]; then "$@"; else runuser -u alice -- "$@"; fi
 }
+
+as_person() {  # user id, command: no network, no capability, no large file, no end without a limit
+  local uid=$1
+  shift
+  if [[ $TEST == 1 ]]; then "$@"; return; fi
+  unshare -n -- setpriv "--reuid=$uid" "--regid=$uid" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all -- \
+    prlimit "--fsize=$((web_account_mb * 2097152))" timeout 1800 "$@"
+}
+as_nobody() { as_person "$NOBODY" "$@"; }
 
 # The SQLite online backup of $1 into $2 (a new file); python3's sqlite3 module, so no path is ever quoted into a
 # command string. 30 s busy timeout: a core holding a write lock just delays the copy.
@@ -96,7 +121,7 @@ sys.exit(1 if bad else 0)
 '
 
 # ------------------------------------------------------------------------------------------------- configuration
-rclone_remote='' rclone_config=$ETC/rclone.conf keep_days=14
+rclone_remote='' rclone_config=$ETC/rclone.conf keep_days=14 web_account_mb=2048 web_total_mb=20480
 read_conf() {
   [[ -e $CONF ]] || return 0
   [[ -f $CONF && ! -L $CONF ]] || die "$CONF is not a regular file"
@@ -115,6 +140,7 @@ read_conf() {
       rclone_remote) [[ $value =~ ^([A-Za-z0-9_.-]+:[A-Za-z0-9_./-]*)?$ ]] || die "bad rclone_remote in $CONF" ;;
       rclone_config) [[ $value =~ ^/[A-Za-z0-9_./-]+$ ]] || die "bad rclone_config in $CONF" ;;
       keep_days) [[ $value =~ ^[1-9][0-9]{0,3}$ ]] || die "bad keep_days in $CONF" ;;
+      web_account_mb|web_total_mb) [[ $value =~ ^[1-9][0-9]{0,6}$ ]] || die "bad $key in $CONF" ;;
       *) die "unknown key in $CONF: $key" ;;
     esac
     printf -v "$key" '%s' "$value"
@@ -139,15 +165,21 @@ work_folder() {
 
 # Unpack backup $1 into the empty folder $2 and check it as a restore would find it: 2 when it can't be opened and
 # unpacked, 1 when a database fails PRAGMA integrity_check (run as alice: root never opens one), 0 when all is well.
+# With "web" as $3 it is one of a person's home: another user unpacks and checks it.
 check_archive() {
-  local file=$1 dir=$2 f
-  age -d -i "$IDENTITY" "$file" 2>/dev/null | zstd -q -d -c | tar -C "$dir" --same-permissions -xf - 2>/dev/null ||
+  local file=$1 dir=$2 f owner=as_alice
+  local -a unpacker=()
+  if [[ ${3:-} == web ]]; then
+    owner=as_nobody unpacker=(as_nobody)
+    [[ $TEST == 1 ]] || chown "$NOBODY:$NOBODY" "$dir"
+  fi
+  age -d -i "$IDENTITY" "$file" 2>/dev/null | zstd -q -d -c | "${unpacker[@]}" tar -C "$dir" --same-permissions -xf - 2>/dev/null ||
     { echo "alice-backup: $file can't be decrypted and unpacked" >&2; return 2; }
   local -a dbs=()
   while IFS= read -r -d '' f; do
     if is_sqlite "$f"; then dbs+=("$f"); fi
   done < <(find "$dir" -path "$dir/accounts/*/attachments" -prune -o -type f \( -name '*.db' -o -name '*.sqlite3' \) -print0)
-  if ((${#dbs[@]})) && ! as_alice python3 -I -c "$SQLITE_CHECK" "${dbs[@]}"; then
+  if ((${#dbs[@]})) && ! "$owner" python3 -I -c "$SQLITE_CHECK" "${dbs[@]}"; then
     echo "alice-backup: $file: a database fails PRAGMA integrity_check" >&2
     return 1
   fi
@@ -156,6 +188,7 @@ check_archive() {
 
 cmd_verify() {
   local file=${1:-}
+  read_conf
   if [[ -z $file ]]; then
     file=$(find "$BACKUPS" -maxdepth 1 -name 'alice-*.tar.zst.age' -type f -printf '%T@ %p\n' 2>/dev/null |
            sort -n | tail -1 | cut -d' ' -f2-)
@@ -165,15 +198,16 @@ cmd_verify() {
   need_identity
   work_folder
   mkdir "$WORK/check"
-  check_archive "$file" "$WORK/check"
+  check_archive "$file" "$WORK/check" "$(kind_of "$file")"
 }
+kind_of() { if [[ ${1##*/} == web-* ]]; then echo web; fi; }
 
 cmd_unpack() {
   local file=$1 dir=$2
   [[ -f $file ]] || die "no such backup: $file"
   [[ ! -e $dir ]] || die "$dir is there already: name a new folder"
   mkdir -m 0700 -- "$dir"
-  check_archive "$file" "$dir"
+  check_archive "$file" "$dir" "$(kind_of "$file")"
 }
 
 # ------------------------------------------------------------------------------------------------- recovery kit
@@ -280,20 +314,169 @@ cmd_backup() {
   echo "backup: $out ($(du -h "$out" | cut -f1)), restore-checked"
 
   if [[ -n $rclone_remote ]]; then
-    command -v rclone >/dev/null || die "rclone_remote is set in $CONF but rclone is not installed"
-    rclone --config "$rclone_config" copy "$out" "$rclone_remote" || die "off-box copy to $rclone_remote failed"
+    off_box "$out"
     rclone --config "$rclone_config" delete "$rclone_remote" --min-age "${keep_days}d" \
       --include 'alice-*.tar.zst.{age,enc}' || die "pruning old backups at $rclone_remote failed"
     echo "off-box copy: $rclone_remote (kept $keep_days days)"
   fi
   return "$rc"
 }
+off_box() {
+  command -v rclone >/dev/null || die "rclone_remote is set in $CONF but rclone is not installed"
+  rclone --config "$rclone_config" copy "$1" "$rclone_remote" || die "off-box copy to $rclone_remote failed"
+}
+
+# ----------------------------------------------------------------------------------------- ALICE in the browser
+MOST_DATABASES=500  # copied with SQLite's backup, for one account; more are taken as ordinary files
+HOME_CACHES=(\( -name .cache -o -name cache -o -name node_modules -o -name __pycache__ -o -name _cacache \) -prune)
+
+# Pack the home $1 of the user $2 into $WORK/data.tar, starting at $3 ("." or "./.alice"): 4 when it is over the limit.
+pack_home() {
+  local dir=$1 uid=$2 from=$3 most=$((web_account_mb * 1048576)) n=0 used=0 size f rel s
+  local -a skip=() staged=()
+  rm -rf -- "${WORK:?}/stage" "${WORK:?}/work" "${WORK:?}/data.tar"
+  mkdir "$WORK/stage" "$WORK/work"
+  [[ $TEST == 1 ]] || chown "$uid:$uid" "$WORK/work"
+  # The person's own user looks for them: a name may change into a link while it does.
+  as_person "$uid" find "$dir/${from#./}" "${HOME_CACHES[@]}" -o -type f \( -name '*.db' -o -name '*.sqlite3' -o -name '*.sqlite' \) \
+    -print0 2>/dev/null | head -z -n "$MOST_DATABASES" >"$WORK/list" || true
+  while IFS= read -r -d '' f; do
+    [[ $(as_person "$uid" head -c 15 -- "$f" 2>/dev/null | tr -d '\0') == "SQLite format 3" ]] || continue
+    size=$(stat -c %s -- "$f" 2>/dev/null) || continue
+    ((size <= most - used)) || return 4
+    n=$((n + 1))
+    if as_person "$uid" python3 -I -c "$SQLITE_COPY" "$f" "$WORK/work/$n" 2>/dev/null; then
+      rel=${f#"$dir"/} rel=${rel#./}
+      used=$((used + $(stat -c %s "$WORK/work/$n")))
+      mkdir -p -- "$WORK/stage/$(dirname -- "$rel")"
+      mv -- "$WORK/work/$n" "$WORK/stage/$rel"
+      staged+=("./$rel")
+      for s in "" -wal -shm -journal; do skip+=("--exclude=./$rel$s"); done
+    else
+      rm -f -- "${WORK:?}/work/${n:?}"  # it goes in as it is, with its WAL
+    fi
+  done <"$WORK/list"
+  ((used <= most)) || return 4
+  # Exit 1 of tar: a file changed while it was read.
+  set +e
+  as_person "$uid" tar -C "$dir" --no-wildcards "${skip[@]}" --wildcards --exclude='*/.cache' --exclude='*/cache' \
+    --exclude='*/node_modules' --exclude='*/__pycache__' --exclude='*/_cacache' --ignore-failed-read --warning=none \
+    -cf - "$from" | head -c "$((most - used + 1))" >"$WORK/data.tar"
+  s=${PIPESTATUS[0]}
+  set -e
+  (($(stat -c %s "$WORK/data.tar") <= most - used)) || return 4
+  ((s <= 1)) || return 2
+  if ((${#staged[@]})); then
+    [[ $TEST == 1 ]] || chown -hR "$uid:$uid" "$WORK/stage"
+    printf '%s\0' "${staged[@]}" >"$WORK/staged"
+    tar -C "$WORK/stage" -rf "$WORK/data.tar" --no-recursion --null -T "$WORK/staged"
+  fi
+}
+
+cmd_web() {
+  read_conf
+  need_identity
+  local dir acc uid day out s free rc=0 n=0
+  day=${ALICE_BACKUP_DATE:-$(date +%F)}
+  [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "bad date"
+  work_folder
+  for dir in "$WEB_ROOT"/app.*/; do
+    dir=${dir%/} acc=${dir##*/app.}
+    [[ $acc =~ ^[a-z0-9][a-z0-9_-]{0,63}$ && -d $dir && ! -L $dir ]] || continue
+    uid=$(stat -c %u "$dir")
+    [[ $TEST == 1 ]] || ((uid >= 100000)) || { echo "alice-backup: $dir isn't an account's" >&2; rc=$ONLY_WARN; continue; }
+    free=$(df --output=avail -B1M "$BACKUPS" | tail -n 1)
+    ((free > web_account_mb * 3 + 1024)) || { echo "alice-backup: $free MB free: no more backups of people's homes" >&2; rc=$ONLY_WARN; break; }
+    s=0
+    pack_home "$dir" "$uid" . || s=$?
+    if ((s == 4)); then
+      echo "alice-backup: $acc has more than $web_account_mb MB: only what ALICE keeps for them (.alice)" >&2
+      rc=$ONLY_WARN s=0
+      pack_home "$dir" "$uid" ./.alice || s=$?
+    fi
+    ((s == 0)) || { echo "alice-backup: no backup of $acc ($s)" >&2; rc=$ONLY_WARN; continue; }
+    zstd -q -9 -T0 "$WORK/data.tar" -o "$WORK/data.tar.zst"
+    rm -f -- "${WORK:?}/data.tar"
+    age -e -r "$(age-keygen -y "$IDENTITY")" -o "$WORK/new.age" "$WORK/data.tar.zst"
+    rm -f -- "${WORK:?}/data.tar.zst"
+    mkdir "$WORK/check"
+    s=0
+    check_archive "$WORK/new.age" "$WORK/check" web >/dev/null || s=$?
+    rm -rf -- "${WORK:?}/check"
+    # 1: a database of theirs is damaged. The backup holds it as it is on the disk.
+    if ((s >= 2)); then
+      echo "alice-backup: the backup of $acc can't be restored: thrown away" >&2
+      rm -f -- "${WORK:?}/new.age"
+      rc=$ONLY_WARN
+      continue
+    fi
+    out=$BACKUPS/web-$acc-$day.tar.zst.age
+    if [[ -e $out ]]; then out=$BACKUPS/web-$acc-$day-$(date +%H%M%S).tar.zst.age; fi
+    mv -- "$WORK/new.age" "$out"
+    n=$((n + 1))
+    [[ -z $rclone_remote ]] || off_box "$out"
+  done
+  find "$BACKUPS" -maxdepth 1 -name 'web-*.tar.zst.age' -type f -mtime +$((KEEP_LOCAL_DAYS - 1)) -delete
+  prune_web || rc=$ONLY_WARN
+  if [[ -n $rclone_remote ]]; then
+    rclone --config "$rclone_config" delete "$rclone_remote" --min-age "${keep_days}d" --include 'web-*.tar.zst.age' ||
+      die "pruning old backups at $rclone_remote failed"
+  fi
+  echo "people's homes: $n backed up, restore-checked"
+  return "$rc"
+}
+
+# The oldest go until all fit, but never an account's newest.
+prune_web() {
+  local -A newest=()
+  local -a files=()
+  local f total=0
+  while IFS= read -r f; do
+    [[ $f =~ ^web-(.+)-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]{6})?\.tar\.zst\.age$ ]] || continue
+    files+=("$f") newest[${BASH_REMATCH[1]}]=$f
+    total=$((total + $(stat -c %s "$BACKUPS/$f")))
+  done < <(find "$BACKUPS" -maxdepth 1 -name 'web-*.tar.zst.age' -type f -printf '%T@ %f\n' | sort -n | cut -d' ' -f2-)
+  for f in "${files[@]}"; do
+    ((total > web_total_mb * 1048576)) || return 0
+    [[ " ${newest[*]} " != *" $f "* ]] || continue
+    total=$((total - $(stat -c %s "$BACKUPS/$f")))
+    rm -f -- "${BACKUPS:?}/${f:?}"
+  done
+  ((total <= web_total_mb * 1048576)) ||
+    { echo "alice-backup: one backup of each account takes $((total / 1048576)) MB, more than web_total_mb" >&2; return 1; }
+}
+
+cmd_restore_web() {
+  local file=$1 acc
+  [[ -f $file ]] || die "no such backup: $file"
+  [[ ${file##*/} =~ ^web-([a-z0-9][a-z0-9_-]{0,63})-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]{6})?\.tar\.zst\.age$ ]] || die "$file isn't a backup of a person's home"
+  acc=${BASH_REMATCH[1]}
+  read_conf
+  need_identity
+  work_folder
+  mkdir "$WORK/check"
+  # First everything is unpacked here; only what opens to its end takes the place of what they have now.
+  check_archive "$file" "$WORK/check" web || (($? == 1)) || die "nothing was changed"
+  as_nobody tar -C "$WORK/check" -cf - . | env -u SUDO_USER "$HELPER" app-restore "$acc" ||
+    die "the restore of $acc didn't end well: run it again"
+}
+
+cmd_nightly() {
+  local rc=0 web=0
+  bash "$0" || rc=$?
+  if compgen -G "$WEB_ROOT/app.*" >/dev/null; then bash "$0" web || web=$?; fi
+  ((rc)) || rc=$web
+  return "$rc"
+}
 
 case ${1:-} in
   '') cmd_backup ;;
+  web) (($# == 1)) || die "usage: alice-backup web"; cmd_web ;;
+  nightly) (($# == 1)) || die "usage: alice-backup nightly"; cmd_nightly ;;
+  restore-web) (($# == 2)) || die "usage: alice-backup restore-web FILE"; cmd_restore_web "$2" ;;
   verify) (($# <= 2)) || die "usage: alice-backup verify [FILE]"; cmd_verify "${2:-}" ;;
   unpack) (($# == 3)) || die "usage: alice-backup unpack FILE DIR"; cmd_unpack "$2" "$3" ;;
   kit) cmd_kit ;;
   load-kit) (($# == 2)) || die "usage: alice-backup load-kit FILE"; cmd_load_kit "$2" ;;
-  *) die "usage: alice-backup [verify [FILE] | unpack FILE DIR | kit | load-kit FILE]" ;;
+  *) die "usage: alice-backup [web | nightly | restore-web FILE | verify [FILE] | unpack FILE DIR | kit | load-kit FILE]" ;;
 esac

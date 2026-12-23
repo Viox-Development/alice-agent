@@ -13,6 +13,8 @@
 #   workspace_pool_memory=9g  workspace_max_running=4  workspace_pool_disk=100g  workspace_dns=1.1.1.1,9.9.9.9
 #   workspace_app_slots=0 (ALICE in the browser: how many accounts can ever have one; 0 leaves it off, 1000 is plenty)
 #   workspace_app_memory=1g  workspace_app_disk=2g  workspace_app_max_running=20
+#   workspace_cpu_day=14400 (seconds of a core an account may use a day, 0: no limit)  workspace_cpu_slow=0.1 (after that)
+#   workspace_runtime= (runsc: the containers run in gVisor, which has to be installed first; docs/SERVER.md)
 #
 # What it sets up: packages (podman, slirp4netns, passt, uidmap, xfsprogs, acl, nftables, catatonit), the users
 # alice (server, home /var/lib/alice 0700) and alice-ws (rootless Podman, lingering), the XFS pool image with project
@@ -32,6 +34,7 @@ declare -A C=(
   [workspace_pool_memory]=9g [workspace_max_running]=4 [workspace_pool_disk]=100g [workspace_dns]=1.1.1.1,9.9.9.9
   [workspace_public_ips]=''
   [workspace_app_slots]=0 [workspace_app_memory]=1g [workspace_app_disk]=2g [workspace_app_max_running]=20
+  [workspace_cpu_day]=14400 [workspace_cpu_slow]=0.1 [workspace_runtime]=''
 )
 config=${ALICE_SERVER_CONFIG:-/var/lib/alice/config.toml}
 if [[ -r $config ]]; then
@@ -83,6 +86,9 @@ mem_b=$(numfmt --from=iec "${C[workspace_memory]^^}") disk_b=$(numfmt --from=iec
 [[ ${C[workspace_app_slots]} =~ ^[0-9]{1,5}$ && ${C[workspace_app_memory]} =~ ^[0-9]+[mMgG]$ &&
    ${C[workspace_app_disk]} =~ ^[0-9]+[mMgG]$ && ${C[workspace_app_max_running]} =~ ^[1-9][0-9]{0,2}$ ]] ||
   { echo 'invalid app limits' >&2; exit 2; }
+[[ ${C[workspace_cpu_day]} =~ ^[0-9]{1,6}$ && ${C[workspace_cpu_slow]} =~ ^(0\.[0-9]*[1-9]|1)$ ]] || { echo 'invalid CPU limits' >&2; exit 2; }
+[[ ${C[workspace_runtime]} =~ ^(runsc)?$ ]] || { echo 'workspace_runtime is "runsc" or empty' >&2; exit 2; }
+[[ -z ${C[workspace_runtime]} || -x /usr/bin/runsc ]] || { echo 'workspace_runtime is runsc, but gVisor is not installed (docs/SERVER.md)' >&2; exit 2; }
 # The host's public address (NAT, not on any interface) is blocked for the workspaces like its own addresses; without
 # it the containers get no network at all. Default: the address [server] public_host resolves to.
 if [[ -z ${C[workspace_public_ips]} && -r $config ]]; then
@@ -280,6 +286,9 @@ app_ids_inner=$app_ids_inner
 app_memory=${C[workspace_app_memory],,}
 app_disk=${C[workspace_app_disk],,}
 app_max_running=${C[workspace_app_max_running]}
+cpu_day=${C[workspace_cpu_day]}
+cpu_slow=${C[workspace_cpu_slow]}
+runtime=${C[workspace_runtime]}
 EOF
 python3 -I "$here/app-seccomp.py" /usr/share/containers/seccomp.json >/etc/alice-ws/app-seccomp.json.new
 chmod 0644 /etc/alice-ws/app-seccomp.json.new
@@ -318,24 +327,15 @@ systemctl enable alice-ws-egress.service alice-ws-gc.timer >/dev/null
 # just the last layer.
 build=$(mktemp -d /var/tmp/alice-ws-build.XXXXXXXX)
 trap 'rm -rf -- "$build"' EXIT
-install -m 0644 "$here/workspace/Containerfile" "$build/Containerfile"
+install -m 0644 "$here"/workspace/{Containerfile,documents-requirements.txt} "$here"/{uv,build}-requirements.txt "$build/"
 mkdir "$build/worker"
 src=$(cd "$here/../.." && pwd)
 # Only the package source, never the live install's venv, .env or account data.
 if git -C "$src" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -C "$src" archive HEAD -- alice pyproject.toml README.md | tar -x -C "$build/worker"
+  git -C "$src" archive HEAD -- alice pyproject.toml uv.lock README.md | tar -x -C "$build/worker"
 else
-  tar -C "$src" --exclude=__pycache__ --exclude='*.pyc' -cf - alice pyproject.toml README.md | tar -x -C "$build/worker"
+  tar -C "$src" --exclude=__pycache__ --exclude='*.pyc' -cf - alice pyproject.toml uv.lock README.md | tar -x -C "$build/worker"
 fi
-# The worker's dependencies (Linux ones) in their own layer, cached across code updates.
-python3 -I - "$build/worker/pyproject.toml" >"$build/worker-requirements.txt" <<'PY'
-import sys, tomllib
-for dep in tomllib.load(open(sys.argv[1], "rb"))["project"]["dependencies"]:
-    if "win32'" in dep and "==" in dep:
-        continue
-    print(dep.split(";")[0].strip())
-print("websockets>=13")  # Live voice of ALICE in the browser
-PY
 chmod -R a+rX "$build"
 sum=$(cd "$build" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
 pm() { (cd / && runuser -u alice-ws -- env XDG_RUNTIME_DIR=/run/user/$ws_uid \
