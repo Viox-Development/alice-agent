@@ -128,7 +128,8 @@ def asked(b: Browser, about: dict[str, Any]) -> None:
     for path in sorted(found):
         status, answer = b.api(path)
         there, code = desktop(about, path), answer.get("code", "") if isinstance(answer, dict) and status >= 400 else ""
-        b.say(f"GET {path}", status == there or code in ("needs_pc", "server"),
+        b.say(f"GET {path}", status == there or code in ("needs_pc", "server") or path == "/api/push",  # a browser's alone
+             
               f"{status} {code}{'' if status == there else f', desktop {there}'}  ({', '.join(sorted(found[path]))})")
 
 
@@ -169,6 +170,31 @@ def files(b: Browser, _about: Any) -> None:
     status, first = b.api("/api/upload", {"name": "sample.bin", "size": len(data), "data": base64.b64encode(data[:half]).decode()})
     status, last = b.api("/api/upload", {"id": first.get("id"), "offset": half, "data": base64.b64encode(data[half:]).decode()})
     b.say("a file of 3 MB goes up", status == 200 and last.get("done") is True, last)
+
+
+def reach(b: Browser, about: dict[str, Any]) -> None:
+    """Notifications, a service, the person's own files and the microphone: each works or says in one line what is missing."""
+    status, push = b.api("/api/push")
+    b.say("notifications: this server's key", status == 200 and len(push.get("key", "")) == 87 and push["own"], push)
+    status, answer = b.api("/api/push", {"action": "on", "subscription": {"endpoint": "https://10.0.0.1/x", "keys": {"p256dh": "x", "auth": "x"}}})
+    b.say("an address that is no push service is refused", status == 400, answer.get("error"))
+    r = b.open("GET", "/static/push-worker.js", dest="serviceworker")
+    b.say("the service worker", r.status == 200 and b'"fetch"' not in r.read(), r.headers["Content-Security-Policy"])
+    status, answer = b.api("/api/connect/auth", {"name": "spotify"})
+    b.say("Spotify without a client id says so", "SPOTIFY_CLIENT_ID" in answer.get("error", ""), answer)
+    r = b.open("GET", "/connect/return?code=x&state=y", dest="document", site="none")
+    b.say("a way back that nobody began", r.status == 400, r.status)
+    for what, path, action in (("the feeds", "/api/automations/action", "feed_open"), ("the test set", "/api/logs/action", "eval_open"),
+                               ("the plugins", "/api/setup/action", "plugin_folder"), ("the weekly report", "/api/notes/action", "report_show")):
+        made = b.api(path, {"action": action, "open": True})[1]
+        there = urllib.parse.quote(str(made.get("path")))
+        status, found = b.api("/api/own/file?path=" + there)
+        r = b.open("GET", "/api/own/get?path=" + there, dest="document")
+        b.say(f"{what}: on the page, and to download", status == 200 and r.status == 200, (found.get("kind"), r.headers["Content-Disposition"]))
+    env = str(Path(about["state"], "nothing"))
+    b.say("no other file", b.api("/api/own/file?path=" + urllib.parse.quote(env))[0] == 404)
+    status, answer = b.api("/api/transcribe", {"audio": "eA==", "mime": "audio/mp4"})
+    b.say("a recording without a key says so", answer.get("code") == "no_key" or answer.get("ok"), answer)
 
 
 def memory(b: Browser, _about: Any) -> None:
@@ -214,7 +240,7 @@ def main() -> int:
     b = Browser(about["url"])
     sign_in(b, about)
     pages(b)
-    for part in (asked, talk, files, memory, site, settings):
+    for part in (asked, talk, files, memory, site, settings, reach):
         print(f"-- {part.__name__}")
         part(b, about)
     status, _answer = b.api("/api/account/action", {"action": "sign_out"})

@@ -2001,13 +2001,15 @@ function callPermission(p) {
   box.appendChild(row);
   return box;
 }
+// Who hears a call that has no live voice: the phone's own speech recognition, or the browser's microphone (web-mic.js).
+const ears = () => (NATIVE && NATIVE.listen ? NATIVE : ALICE_WEB ? webEars : null);
 function newCall(id, opts) {
   CALL = Object.assign({ id, state: "active", outbound: false, reason: "", queue: [], turn: 0, turnDone: 0, endAfter: false,
     mode: "thinking", caption: "", heard: "", text: "", listening: false, muted: false, silence: 0, t0: Date.now(), sid: "",
     audio: new Audio(), timer: null }, opts || {});
   CALL.audio.preload = "auto";
   CALL.timer = setInterval(() => { const t = $("#call .c-time"); if (t && CALL && CALL.state === "active") t.textContent = fmtDur((Date.now() - CALL.t0) / 1000); }, 1000);
-  try { if (NATIVE && NATIVE.keepScreen) NATIVE.keepScreen(true); } catch (e) { /* yok */ }
+  try { if (NATIVE && NATIVE.keepScreen) NATIVE.keepScreen(true); else if (ALICE_WEB) webAwake(true); } catch (e) { /* yok */ }
   drawCall();
 }
 async function startCall() {
@@ -2037,20 +2039,20 @@ function incomingCall(ev) {
   newCall(ev.id, { state: "ringing", outbound: true, reason: ev.reason || "", caption: ev.text || "" });
   CALL.mode = "idle";
   // If the app is in the background the notification rings; ringing here too would ring twice.
-  if (!document.hidden) { try { if (NATIVE && NATIVE.ring) NATIVE.ring(true); else haptic(400); } catch (e) { /* yok */ } }
+  if (!document.hidden) { try { if (NATIVE && NATIVE.ring) NATIVE.ring(true); else if (ALICE_WEB) webRing(true); else haptic(400); } catch (e) { /* yok */ } }
   drawCall();
 }
 async function answerCall() {
   const c = CALL;
   if (!c) return;
-  try { if (NATIVE && NATIVE.ring) NATIVE.ring(false); } catch (e) { /* yok */ }
+  try { if (NATIVE && NATIVE.ring) NATIVE.ring(false); else if (ALICE_WEB) webRing(false); } catch (e) { /* yok */ }
   liveAudio(c);
   const r = await api("/api/call/answer", { id: c.id });
   if (!r || r.ok === false) { endCall(); return toast((r && r.error) || _("Could not open the call")); }
   c.state = "active";
   c.t0 = Date.now();
   if (r.live) { c.live = true; c.mode = "thinking"; startLiveMic(c); return drawCall(); }
-  if (!NATIVE || !NATIVE.listen) toast(_("Listening needs the Android app; you'll still hear ALICE"));
+  if (!ears()) toast(_("Listening needs the Android app; you'll still hear ALICE"));
   // The first sentence may have arrived before this answer and started playing (or even finished).
   if (c.mode === "speaking") return drawCall();
   if (c.queue.length) return playNext();
@@ -2122,6 +2124,7 @@ function speakText(text, done) {
     window.aliceSpoke = () => { window.aliceSpoke = null; done(); };
     try { NATIVE.speak(text); return; } catch (e) { /* yok */ }
   }
+  if (ALICE_WEB && webSpeak(text, done)) return;
   setTimeout(done, Math.min(8000, 600 + text.length * 55));
 }
 function afterSpeech() {
@@ -2138,15 +2141,15 @@ function startCallListening() {
   c.text = "";
   c.heard = "";
   drawCall();
-  if (c.muted || !NATIVE || !NATIVE.listen) return;
+  if (c.muted || !ears()) return;
   c.listening = true;
-  try { NATIVE.listen(ALICE_LOCALE); } catch (e) { c.listening = false; }
+  try { ears().listen(ALICE_LOCALE); } catch (e) { c.listening = false; }
 }
 function stopCallListening() {
   const c = CALL;
   if (!c || !c.listening) return;
   c.listening = false;
-  try { NATIVE.cancelListening(); } catch (e) { /* yok */ }
+  try { ears().cancelListening(); } catch (e) { /* yok */ }
 }
 function callVoice(ev) {
   const c = CALL;
@@ -2154,6 +2157,12 @@ function callVoice(ev) {
   if (ev.type === "partial") { c.heard = ((c.text ? c.text + " " : "") + (ev.text || "")).trim(); return drawCallHeard(); }
   if (ev.type === "final") { c.text = ((c.text ? c.text + " " : "") + (ev.text || "")).trim(); c.heard = c.text; return drawCallHeard(); }
   if (ev.type === "level") return levelOrb(ev.level || 0);
+  if (ev.type === "deaf") {  // no microphone, or no key to write it down with: the call goes on in writing
+    c.listening = false;
+    c.muted = true;
+    toast(ev.text);
+    return drawCall();
+  }
   if (ev.type === "error" || ev.type === "end") {
     c.listening = false;
     const text = (c.text || c.heard || "").trim();
@@ -2204,7 +2213,7 @@ function bargeIn() {
   }
   c.queue = [];
   try { c.audio.pause(); } catch (e) { /* yok */ }
-  try { if (NATIVE && NATIVE.stopSpeaking) NATIVE.stopSpeaking(); } catch (e) { /* yok */ }
+  try { if (NATIVE && NATIVE.stopSpeaking) NATIVE.stopSpeaking(); else if (ALICE_WEB) webHush(); } catch (e) { /* yok */ }
   c.turn += 1;
   if (c.muted) { c.muted = false; }
   startCallListening();
@@ -2252,7 +2261,8 @@ function endCall(reason) {
   try { if (c.out) c.out.close(); } catch (e) { /* yok */ }
   try { c.audio.pause(); } catch (e) { /* yok */ }
   try { if (NATIVE) { NATIVE.ring && NATIVE.ring(false); NATIVE.stopSpeaking && NATIVE.stopSpeaking(); NATIVE.keepScreen && NATIVE.keepScreen(false); } } catch (e) { /* yok */ }
-  if (c.listening) { try { NATIVE.cancelListening(); } catch (e) { /* yok */ } }
+  if (c.listening) { try { ears().cancelListening(); } catch (e) { /* yok */ } }
+  if (ALICE_WEB) { webHush(); webRing(false); webAwake(false); webEars.close(); }
   drawCall();
   if (reason && reason !== "hangup") toast(CALL_END_TEXT[reason] || _("Call ended"));
   else if (c.state === "active") toast(_("Call ended · ") + fmtDur((Date.now() - c.t0) / 1000));
@@ -2279,7 +2289,7 @@ async function resumeCall() {
     startLiveMic(CALL);
     return;
   }
-  if (cur.state === "active" && NATIVE && NATIVE.listen) {
+  if (cur.state === "active" && ears()) {
     newCall(cur.id, { state: "active", outbound: cur.outbound, t0: (cur.answered || cur.started) * 1000 });
     CALL.caption = (cur.lines || []).filter((l) => l.who === "alice").map((l) => l.text).pop() || "";
     startCallListening();
@@ -2347,7 +2357,7 @@ function liveMode(c) {
 function liveNativeMic(c, msg) {
   if (!c || c.nativeMic || CALL !== c) return;
   stopLiveMic(c);
-  if (!NATIVE || !NATIVE.listen) { toast(_("Can't get the microphone audio")); return; }
+  if (!ears()) { toast(_("Can't get the microphone audio")); return; }
   c.nativeMic = true;
   toast(msg);
   if (!(c.srcs && c.srcs.length)) startCallListening();

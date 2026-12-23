@@ -32,11 +32,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alice import hosts
-from alice.account import store, webapps
+from alice.account import connect_return, store, webapps
 from alice.account import web_rules as rules
 from alice.account.browsers import OWN, Browser, Browsers, csrf, is_phone, name_of
 from alice.account.link import FRESH, PAGE, TTL, WEB_BACK
 from alice.account.plans import Plans
+from alice.account.push import Push, PushError
 from alice.account.second import new_codes
 from alice.app.statics import _page, static_answer
 from alice.i18n import catalog, languages
@@ -149,6 +150,8 @@ class Web:
         self.apps.planned, self.apps.given, self.apps.known = Plans(api.store), self.given, api.store.exists
         self.browsers = Browsers(api.store)
         self._streams, self._pace = _Streams(), _Pace()
+        self.push = Push(self.browsers, self.apps, account)
+        self.returns = connect_return.Returns()
         self._previews: dict[str, tuple[Browser, str]] = {}  # address part: (whose, her own key for her projects' sites)
         self._lock = threading.Lock()
         prefix = "__Host-" if conf.secure else ""  # http is development on this machine alone (settings.Web)
@@ -191,11 +194,15 @@ class Web:
             if h.command == "GET" and path.startswith("/static/"):
                 fields = urllib.parse.parse_qs(query)
                 status, body, headers = static_answer(path[8:], fields.get("v", [""])[0], h.headers)
+                if path == "/static/push-worker.js":
+                    headers["Content-Security-Policy"] = "default-src 'none'"  # it shows notifications and loads nothing
                 self._send(h, status, body, headers.pop("Content-Type", ""), headers)
             elif h.command == "GET" and path in ("/", "/m"):
                 self._send_page(h, path, query)
             elif path in ("/signin", "/signin/start", WEB_BACK):
                 self._sign_in(h, path, query, address)
+            elif h.command == "GET" and path == connect_return.PATH:
+                self._connected(h, query)
             elif h.command == "GET" and path == "/m.webmanifest":
                 self._json(h, 200, {"name": "ALICE", "short_name": "ALICE", "start_url": "/m", "display": "standalone",
                                     "background_color": "#000000", "theme_color": "#000000",
@@ -213,7 +220,7 @@ class Web:
             if h.command == "POST" and not h.took and re.fullmatch("[0-9]{1,4}", size):
                 h.rfile.read(int(size))  # a connection closed on bytes nobody read can lose the answer
             lang = browser.lang if browser else self._reads(h)
-            if path in ("/", "/m") or path.startswith("/signin"):
+            if path in ("/", "/m", connect_return.PATH) or path.startswith("/signin"):
                 self._notice(h, e.status, lang, str(e), "/signin" if path.startswith("/signin") else "/")
             else:
                 self._json(h, e.status, {"ok": False, "code": e.code, "error": _say(lang, str(e)), **e.more})
@@ -380,7 +387,7 @@ class Web:
         if not self._pace.take(browser.account, self._size(h, MAX_BODY) if h.command == "POST" else 0):
             raise _Refuse(429, "busy", BUSY)
         if h.command == "GET":
-            opens = path == "/api/file_get"
+            opens = path in rules.OPENS
             sites = ("same-origin", "none") if opens else ("same-origin",)
             if h.headers.get("Sec-Fetch-Site", "same-origin") not in sites \
                     or h.headers.get("Sec-Fetch-Dest", "") not in (rules.OPENED if opens else rules.DATA):
@@ -400,7 +407,11 @@ class Web:
             return self._account(h, browser)
         if rule == "cloud":
             return self._cloud(h, browser, asked.removeprefix("/api/cloud/"), query)
-        inline = asked == "/api/file_get" and urllib.parse.parse_qs(query).get("inline") == ["1"]
+        if rule == "push":
+            return self._push(h, browser)
+        if rule == "connect":
+            return self._connect(h, browser)
+        inline = asked in rules.OPENS and urllib.parse.parse_qs(query).get("inline") == ["1"]
         self._pass_on(h, browser, path + ("?" + query if query else ""),
                       {"Content-Security-Policy": rules.shown(self.conf.origin) if inline else rules.BARE})
 
@@ -480,6 +491,64 @@ class Web:
         data = None if h.command == "GET" else self._json_body(h)
         status, answer = cloud_chats.call(own, h.command, op, fields, data)
         self._json(h, status, answer)
+
+    # Notifications, and the way back from a service ----------------------------------------------------------------
+    def _push(self, h: Any, browser: Browser) -> None:
+        """/api/push: does this browser get notifications while no page is open? {"action": "on" (with what its
+        PushManager gave) or "off"}."""
+        if h.command == "POST":
+            data = self._json_body(h)
+            if data.get("action") == "off":
+                self.push.unsubscribe(browser.id)
+            elif not browser.own:
+                raise _Refuse(403, "shared", _("Notifications are for your own computer or phone. If this is one, sign out and say so when you sign in."))
+            else:
+                try:
+                    self.push.subscribe(browser, data.get("subscription"))
+                except PushError:
+                    raise _Refuse(400, "bad_push", _("This browser's notification service isn't one that ALICE can use.")) from None
+        self._json(h, 200, {"ok": True, **self.push.about(browser)})
+
+    def _connect(self, h: Any, browser: Browser) -> None:
+        """/api/connect/auth: the service's page to open, for a trip that only this browser can end."""
+        data = self._json_body(h)
+        answer = self._hers(browser, {"do": "begin", "name": str(data.get("name") or "")[:80], "account": str(data.get("account") or "")[:80],
+                                      "state": self.returns.begin(browser.id), "redirect": self.conf.origin + connect_return.PATH})
+        url = answer.get("url")
+        if answer.get("ok") is True and isinstance(url, str) and re.fullmatch(r"https://[\x21-\x7e]{1,6000}", url):
+            return self._json(h, 200, {"ok": True, "url": url})
+        self._json(h, 200, {"ok": False, "error": str(answer.get("error") or _say(browser.lang, WRONG))[:1000]})
+
+    def _hers(self, browser: Browser, data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            with self.apps.use(browser.account, browser.lang) as app:
+                return connect_return.ask(app, data)
+        except webapps.Full:
+            raise _Refuse(503, "full", FULL) from None
+        except webapps.Busy:
+            raise _Refuse(429, "busy", BUSY) from None
+        except (webapps.Down, ValueError, OSError):
+            raise _Refuse(503, "down", DOWN) from None
+
+    def _connected(self, h: Any, query: str) -> None:
+        """/connect/return: from the service, with a code for the ALICE of whoever pressed Connect in this browser."""
+        browser = self._session(h, used=True)
+        if browser is None:
+            if h.headers.get("Sec-Fetch-Site") == "cross-site":  # the Strict cookie stayed away: ask once more
+                return self._again(h, f"{connect_return.PATH}?{query}")
+            raise _Refuse(401, "signed_out", _("You were signed out. Sign in, then press Connect again."))
+        fields = {k: v[0][:4000] for k, v in urllib.parse.parse_qs(query).items()}
+        state = fields.get("state", "")
+        if not self.returns.take(state, browser.id):
+            raise _Refuse(400, "gone", _("This took too long or began in another browser. Press Connect again."))
+        answer = self._hers(browser, {"do": "finish", "state": state, "code": fields.get("code", ""), "error": fields.get("error", "")})
+        ok, lang = answer.get("ok") is True, browser.lang
+        label = str(answer.get("label") or "ALICE")[:80]
+        back = f'<p><a class="at-btn is-p" href="/">{html.escape(_say(lang, _("Back to ALICE")))}</a></p>'
+        if ok:
+            return self._lines(h, 200, lang, _say(lang, _("{service} is connected")).replace("{service}", label),
+                               _say(lang, _("You can close this tab.")), back)
+        self._lines(h, 200, lang, _say(lang, _("Not connected")), str(answer.get("error") or _say(lang, WRONG))[:1000], back)
 
     # A site ALICE made --------------------------------------------------------------------------------------------
     def _preview(self, h: Any, path: str) -> None:

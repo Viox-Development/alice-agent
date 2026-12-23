@@ -237,7 +237,7 @@ SX_DRAW.activity = async () => {
     else {
       const add = sxBtn(_("Add from voice.log"), () => act("eval_from_log", { n: 20 }).then((x) => { toast(x && x.ok ? _("{n} cases added", { n: x.added }) : _("could not add")); sxRedraw(); }), "q");
       add.title = _("Add your last 20 voice requests as cases");
-      ctl = sxActions(add, sxBtn(_("Open the file"), () => act("eval_open").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("could not open")); }), "q"),
+      ctl = sxActions(add, sxBtn(_("Open the file"), () => act("eval_open").then((x) => { if (ownOpened(x)) return; if (!x || !x.ok) toast((x && x.error) || _("could not open")); }), "q"),
         sxBtn(_("Run the tests"), () => act("eval_run").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("didn't start")); return tick().then(() => sxPoll(box, tick, 1000)); }), "p"));
     }
     box.appendChild(sxLine(_("{n} cases", { n: d.cases }) + last, "", ctl, { stack: r.state !== "running" }));

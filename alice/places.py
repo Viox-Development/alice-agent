@@ -59,7 +59,7 @@ REFUSED: dict[tuple[str, str], str] = {
                      ("system", "restart"), ("system", "install")), SERVERS),
     **dict.fromkeys((("system", "autostart"), ("system", "voice"), ("system", "mic_test"), ("setup", "phone_enable"),
                      ("setup", "phone_new_token"), ("setup", "dcs_install"), ("setup", "dcs_kneeboard"),
-                     ("setup", "shortcut"), ("setup", "plugin_folder")), THEIRS),
+                     ("setup", "shortcut")), THEIRS),
     # A ChatGPT sign-in waits for a browser on this machine, and a hosted app needs OpenAI's word for it.
     ("setup", "chatgpt_login"): "subscription",
 }

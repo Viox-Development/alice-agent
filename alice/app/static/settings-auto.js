@@ -99,7 +99,10 @@ SX_DRAW.auto = async () => {
       b.textContent = label;
       if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
       out.replaceChildren(sxCode(r.text));
-      if (r.path) out.appendChild(sxActions(sxBtn(_("Open the page"), () => api("/api/notes/action", { action: "report_show", open: true }))));
+      if (r.path) out.appendChild(sxActions(sxBtn(_("Open the page"), () => {
+        const ask = () => api("/api/notes/action", { action: "report_show", open: true });
+        return ALICE_WEB ? ownPage(ask) : ask();
+      })));
     }, "q");
     return b;
   };
@@ -132,6 +135,7 @@ SX_DRAW.auto = async () => {
     + _("The definitions are in {path}.", { path: d.feeds_path }),
     sxBtn(d.feeds_file ? _("Open the file") : _("Create a sample file"), () => call("feed_open").then((r) => {
       if (!r || !r.ok) { toast((r && r.error) || _("could not open")); return; }
+      if (ownOpened(r)) return sxRedraw();
       toast(r.created ? _("sample file created and opened; the core reads it when you save") : _("file opened"));
       sxRedraw();
     }))));
@@ -204,6 +208,8 @@ SX_DRAW.notify = async () => {
   const page = sxPage(_("Notifications"), _("What ALICE tells you about on its own. Rules and KAIROS decide what is worth telling; this is where it reaches you."));
   const mail = sxSection(page, _("Email"));
   mail.appendChild(sxLine(_("Email notifications"), _("Tell me when an important new email arrives"), sxOnOff(v, "gmail", "notify", _("Email notifications"))));
+  // On the web these two stay where they are, off, with the reason (place.js).
+  const onPc = (reason, line) => { if (!ALICE_WEB) return line; const box = el("div"); box.appendChild(line); return pcOnly(box, reason); };
   // config.toml [notify] and [core] (#1158)
   const work = sxSection(page, _("Replies and tasks"), _("When ALICE finishes something while you are not looking."));
   work.append(
@@ -211,11 +217,12 @@ SX_DRAW.notify = async () => {
     sxLine(_("A task is done"), _("A background task finished or needs you"), sxOnOff(v, "notify", "tasks", _("A task is done"))),
     sxLine(_("Only after"), _("Seconds; a quicker reply notifies nothing, you were most likely still there"),
       sxOwn(v, "notify", "reply_min_seconds", _("Only after"), [["0", _("Always")], ["10", "10"], ["30", "30"], ["60", "60"]], 10, 1, 600), { stack: true }),
-    sxLine(_("To the phone"), _("Minutes without keyboard or mouse on the computer before it goes to the phone instead; it also goes there when you last used ALICE on the phone"),
-      sxOwn(v, "notify", "phone_away_minutes", _("To the phone"), [["0", _("Never")], ["5", "5"], ["15", "15"], ["30", "30"]], 5, 1, 240), { stack: true }));
+    onPc("setting", sxLine(_("To the phone"), _("Minutes without keyboard or mouse on the computer before it goes to the phone instead; it also goes there when you last used ALICE on the phone"),
+      sxOwn(v, "notify", "phone_away_minutes", _("To the phone"), [["0", _("Never")], ["5", "5"], ["15", "15"], ["30", "30"]], 5, 1, 240), { stack: true })));
+  if (ALICE_WEB) await webPushSection(page);
   const pc = sxSection(page, _("On this computer"));
-  pc.append(
-    sxLine(_("Desktop notifications"), _("The system's own notification; a game or a flight mutes it"), sxOnOff(v, "core", "desktop_notifications", _("Desktop notifications"))),
+  pc.append(onPc("desktop", sxLine(_("Desktop notifications"), _("The system's own notification; a game or a flight mutes it"), sxOnOff(v, "core", "desktop_notifications", _("Desktop notifications")))));
+  (ALICE_WEB ? work : pc).append(
     sxLine(_("Quiet hours"), _("Only warnings and above, and nothing spoken, like 00:30-08:00; empty for none"), sxHours(v, "core", "quiet_hours", _("Quiet hours"))));
   return page;
 };

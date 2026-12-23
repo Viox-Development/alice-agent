@@ -226,7 +226,20 @@ def _browsers(db: sqlite3.Connection) -> None:
     _script(db, _V3)
 
 
-STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_first, _strict, _browsers)
+# Step 4: where a browser gets its notifications (push.py). It goes with the browser's session.
+_V4 = """
+CREATE TABLE pushes (
+    browser TEXT PRIMARY KEY REFERENCES browsers(id) ON DELETE CASCADE, endpoint TEXT NOT NULL UNIQUE,
+    key BLOB NOT NULL CHECK (length(key) = 65), auth BLOB NOT NULL CHECK (length(auth) = 16)
+) STRICT;
+"""
+
+
+def _pushes(db: sqlite3.Connection) -> None:
+    _script(db, _V4)
+
+
+STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_first, _strict, _browsers, _pushes)
 LATEST = len(STEPS)
 
 

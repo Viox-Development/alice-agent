@@ -384,6 +384,12 @@ class WebApps:
                     yield app, sock
                     return
 
+    def peek(self, account: str) -> App | None:
+        """The account's ALICE when she runs and answers; nothing starts, and it doesn't count as somebody being there."""
+        with self._lock:
+            app = self._apps.get(account)
+        return app if app is not None and app.up else None
+
     def language(self, account: str) -> str:
         """The language this ALICE is set to, or "" while she isn't running."""
         with self._lock:

@@ -456,7 +456,8 @@ function ldBbIdle(page) {
   const open = !!(t && t.ok && !t.idle && (t.tabs || []).length);
   const say = page.querySelector(".ld-bb-say"), start = page.querySelector(".ld-bb-start");
   if (say) say.textContent = open ? _("Connecting to the browser…") : _("The browser is closed.");
-  if (start) start.hidden = open;
+  if (start) start.hidden = open || !!(t && t.none);
+  if (t && t.none && start && !page.querySelector(".needs-pc")) start.after(needsPc("browser") || "");
 }
 
 /* ---------------------------------------------------------- Pull requests */
