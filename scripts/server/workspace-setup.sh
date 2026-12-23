@@ -403,6 +403,8 @@ if ((app_slots > 0)); then
     rm -f -- "$r/etc/mtab" "$r/etc/resolv.conf" "$r/etc/hosts" "$r/etc/hostname"
     ln -s /proc/mounts "$r/etc/mtab"
     touch "$r/etc/resolv.conf" "$r/etc/hosts" "$r/etc/hostname" "$r/run/podman-init" "$r/run/.containerenv"
+    # What the build left in the folders for temporary files belongs to nobody there, and a start would trip over it.
+    find "$r/tmp" "$r/var/tmp" -xdev -mindepth 1 -delete
     find "$r" -xdev -perm /6000 -type f -exec chmod a-s {} +
     chmod -R a+rX,go-w "$r"
     chmod 0755 "$r"

@@ -21,6 +21,8 @@
 #   alice-ws app-restore <account>                          (not for the server user) its files become those of the tar on
 #                                                           stdin (alice-backup restore-web)
 #   alice-ws app-status [account]                           one JSON object per account that has one (+ one for all)
+#   alice-ws app-check                                      (not for the server user) start an ALICE for nobody, see that she
+#                                                           answers, and remove her again (exit 75: full, nothing was tried)
 #   alice-ws app-rules                                      print the network filter each of these containers gets
 #   alice-ws app-serve                                      one request of the account server on stdin, the answer on stdout
 #                                                           (alice-app.socket): app-start, app-stop, app-remove, app-status
@@ -123,6 +125,7 @@ app_tcp_ports=22,80,443,993,8443,9418
 app_rate_kbytes=4096
 app_connections=256
 app_seccomp=/etc/alice-ws/app-seccomp.json
+app_check_wait=60  # seconds app-check gives her to answer
 
 declare -A PATTERN=(
   [root]='^/[A-Za-z0-9._/-]+$' [image]='^[A-Za-z0-9._/:@-]+$' [memory]='^[0-9]+[kmg]?$' [cpus]='^[0-9]+(\.[0-9]+)?$'
@@ -135,7 +138,7 @@ declare -A PATTERN=(
   [app_cpus]='^[0-9]+(\.[0-9]+)?$' [app_pids]='^[0-9]+$' [app_disk]='^[0-9]+[kmgt]?$' [app_max_running]='^[0-9]+$'
   [app_tmp]='^[0-9]+[kmg]?$' [app_ids_host]='^[0-9]+$' [app_ids_inner]='^[0-9]+$' [app_slots]='^[0-9]+$'
   [app_tcp_ports]='^[0-9]+(,[0-9]+)*$' [app_rate_kbytes]='^[1-9][0-9]*$' [app_connections]='^[1-9][0-9]*$'
-  [app_seccomp]='^/[A-Za-z0-9._/-]+$'
+  [app_seccomp]='^/[A-Za-z0-9._/-]+$' [app_check_wait]='^[1-9][0-9]{0,2}$'
   [podman]='^/[A-Za-z0-9._/-]+$' [mem_file]='^(/[A-Za-z0-9._/@-]+)?$' [quota]='^(xfs|none)$'
   [runtime]='^(runsc)?$' [runsc]='^/[A-Za-z0-9._/-]+$'
   [cpu_day]='^[0-9]+$' [cpu_slow]='^(0\.[0-9]*[1-9]|1)$' [cgroup_fs]='^/[A-Za-z0-9._/-]+$'
@@ -979,16 +982,19 @@ cmd_app_start() {
     --uidmap "0:$base:$APP_IDS" --gidmap "0:$base:$APP_IDS" --user 1000:1000 \
     --memory "$app_memory" --memory-swap "$swap" --cpus "$app_cpus" --pids-limit "$app_pids" --cgroup-parent "$slice" \
     --ulimit nofile=4096:4096 --ulimit core=0:0 \
-    --read-only --read-only-tmpfs=false --tmpfs "/tmp:rw,size=$app_tmp,nosuid,nodev,mode=1777" \
-    --tmpfs "/dev/shm:rw,size=$shm_size,nosuid,nodev,noexec,mode=1777" \
+    --read-only --read-only-tmpfs=false --tmpfs "/tmp:rw,size=$app_tmp,nosuid,nodev,mode=1777,notmpcopyup" \
+    --tmpfs "/dev/shm:rw,size=$shm_size,nosuid,nodev,noexec,mode=1777,notmpcopyup" \
     --cap-drop=ALL --security-opt=no-new-privileges "${sec[@]}" "${net[@]}" \
     --volume "$dir:/home/me:rw,nosuid,nodev" --workdir /home/me \
     --env HOME=/home/me --env ALICE_HOME=/home/me/.alice --env LANG=C.UTF-8 --env PYTHONUNBUFFERED=1 \
     --env PATH=/home/me/.local/bin:/usr/local/bin:/usr/bin:/bin \
     --env PIP_USER=1 --env PIP_BREAK_SYSTEM_PACKAGES=1 --env npm_config_prefix=/home/me/.local \
     --log-driver=none --stop-timeout=10 \
-    --rootfs "$(readlink -m "$app_rootfs")" /opt/worker/bin/python -I -m alice.app.inside >/dev/null </dev/null || {
-      pm rm -f --ignore "$name" >/dev/null; die 'the container did not start'; }
+    --rootfs "$(readlink -m "$app_rootfs")" /opt/worker/bin/python -I -m alice.app.inside >/dev/null </dev/null 2>"$rt/said" || {
+      pm rm -f --ignore "$name" >/dev/null || true
+      # Said again from here: podman moves to a unit of alice-ws's own, and the journal keeps what it says itself there.
+      die "the container did not start: $(tail -c 2000 "$rt/said")"; }
+  [[ ! -s $rt/said ]] || cat "$rt/said" >&2
   exec {g}>&-
   # Nothing of the person's own runs before the limits and the filter are in place: ALICE waits for APP_GO.
   trap "cmd_app_stop $acc" EXIT
@@ -1040,6 +1046,44 @@ cmd_app_restore() {
   as_app "$1" tar -C "$root/app.$1" --no-same-owner --same-permissions -xf - || die 'not all of it is back'
   as_app "$1" chmod 0700 "$root/app.$1"
   echo "restored the app of $1"
+}
+
+# What a deploy asks at its end: does an ALICE really start on this machine, with every limit and filter, and answer? It goes
+# the whole way of a person's, with an account name nobody has (it keeps one of the app_slots for good).
+APP_HELLO='
+import http.client, json, socket, sys, time
+folder, ends = sys.argv[1], time.monotonic() + float(sys.argv[2])
+token = open(folder + "/token").read().strip()
+why = "no answer"
+while time.monotonic() < ends:
+    try:
+        c = http.client.HTTPConnection("localhost", timeout=10)
+        c.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.sock.settimeout(10)
+        c.sock.connect(folder + "/app.sock")
+        c.request("GET", "/api/hello", headers={"X-Alice-Token": token})
+        r = c.getresponse()
+        body = r.read(65536)
+        if r.status == 200 and isinstance(json.loads(body), dict):
+            sys.exit(0)
+        why = f"status {r.status}"
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        why = type(e).__name__
+    time.sleep(0.5)
+sys.exit(why)
+'
+cmd_app_check() {
+  [[ ${SUDO_USER:-} != "$server_user" ]] || die 'not for the server'
+  local acc=setup-check rc=0 why
+  bash "$0" app-start "$acc" </dev/null || rc=$?
+  if ((rc == 75)); then exit 75; fi
+  if ((rc == 0)); then
+    why=$(python3 -I -c "$APP_HELLO" "$run_dir/app/$acc" "$app_check_wait" 2>&1) || rc=2
+    ((rc == 0)) || echo "alice-ws: ALICE started, but does not answer: $why" >&2
+  fi
+  bash "$0" app-remove "$acc" </dev/null >/dev/null || rc=2
+  ((rc == 0)) || die 'an ALICE does not start on this server'
+  echo 'an ALICE starts and answers'
 }
 
 cmd_app_remove() {
@@ -1110,6 +1154,7 @@ case $cmd in
   app-restore) (($# == 1)) || die "usage: app-restore <account>"; valid_account "$1"; app_lock "$1"; cmd_app_restore "$1" ;;
   app-serve) (($# == 0)) || die "usage: app-serve"; cmd_app_serve ;;
   app-status) (($# <= 1)) || die "usage: app-status [account]"; [[ $# == 0 ]] || valid_account "$1"; cmd_app_status "$@" ;;
+  app-check) (($# == 0)) || die "usage: app-check"; cmd_app_check ;;
   app-rules) (($# == 0)) || die "usage: app-rules"; app_rules ;;
-  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress|app-start|app-stop|app-remove|app-restore|app-status|app-rules|app-serve (see the header of $0)" ;;
+  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress|app-start|app-stop|app-remove|app-restore|app-status|app-check|app-rules|app-serve (see the header of $0)" ;;
 esac

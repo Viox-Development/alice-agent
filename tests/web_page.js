@@ -213,7 +213,9 @@ async function openPage(o) {
   const web = (o.place || "web") === "web", base = web ? "/lumiere" : "";  // as the account server sends it (alice/app/statics.py)
   if (web) Object.assign(doc.documentElement.dataset, { place: "web", base });
   if (web && o.own !== undefined) { const m = doc.createElement("meta"); m.setAttribute("name", "alice-account"); m.content = "acc_1"; m.dataset.own = o.own ? "1" : "0"; doc.head.append(m); }
-  const ask = async (full, init = {}) => {
+  let waiting = 0;  // answers still on their way
+  const ask = async (...a) => { waiting++; try { return await asked(...a); } finally { waiting--; } };
+  const asked = async (full, init = {}) => {
     if (!full.startsWith(base + "/")) throw new Error("asked outside of its own part of the address: " + full);
     const url = o.fetch ? full : full.slice(base.length);
     const body = init.body ? JSON.parse(init.body) : undefined;
@@ -264,7 +266,19 @@ async function openPage(o) {
   doc.readyState = "interactive";
   for (const l of doc.listeners.DOMContentLoaded || []) { try { l.f({ type: "DOMContentLoaded" }); } catch (e) { caught(e); } }
   if (web) win.fire("load");  // from here on the address follows the page (web-address.js)
-  page.settle = async (ms = 60) => { for (let i = 0; i < ms / 5; i++) await new Promise((r) => setTimeout(r, 5)); };
+  // The wait, and then what is still being asked: a slow machine answers later. An answer that a test holds back ends it too.
+  const turns = async (n) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 5)); };
+  page.settle = async (ms = 60) => {
+    await turns(ms / 5);
+    for (let i = 0; i < 400 && waiting; i++) await turns(1);
+  };
+  // The page has opened what its address names (web-address.js), so it goes nowhere by itself from here on.
+  page.started = async () => {
+    await page.settle(400);
+    const ready = () => { const st = page.get("S"); return st.status && st.status.session && Array.isArray(st.sessions); };
+    for (let i = 0; i < 400 && !ready(); i++) await turns(5);
+    await page.settle(500);
+  };
   page.close = () => { for (const t of timers) { clearTimeout(t); clearInterval(t); } process.off("unhandledRejection", caught); };
   page.$ = (q) => doc.querySelector(q);
   page.$$ = (q) => doc.querySelectorAll(q);
