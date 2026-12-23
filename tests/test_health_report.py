@@ -143,4 +143,4 @@ def test_summary_now_lists_the_current_problems():
 
     out = hr.summary_now(None, None, doctor_checks=lambda: [Check("Gmail", "fail", "token expired", "reconnect")],
                          usage={})
-    assert out == "1 problems:\n• Gmail: token expired (fix: reconnect)"
+    assert out == "1 problem:\n• Gmail: token expired (fix: reconnect)"

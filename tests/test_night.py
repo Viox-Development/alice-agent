@@ -90,7 +90,7 @@ def test_run_writes_report_and_morning_flow(tmp_path, monkeypatch):
     assert not night.maybe_tell(lambda t, b: False, now=ts(30, 9))  # silenced in flight mode: does not count as told
     assert night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 9, 10))
     assert not night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 10))
-    assert len(said) == 1 and said[0].startswith("I found 1 things overnight") and "Shall I try to fix them?" in said[0]
+    assert len(said) == 1 and said[0].startswith("I found 1 thing overnight") and "Shall I try to fix what I can?" in said[0]
     assert json.loads((night.reports_dir() / "2026-10-30.json").read_text(encoding="utf-8"))["date"] == "2026-10-30"
 
 

@@ -49,7 +49,7 @@ class Desk:
         monkeypatch.setattr(close_up, "capture", lambda p: self.screen.crop((p.left, p.top, p.left + p.width, p.top + p.height)))
         real = drawtool.Picture
         monkeypatch.setattr(real, "_grab", lambda self, area: None)
-        monkeypatch.setattr(drawtool, "Picture", lambda: real(AREA))
+        monkeypatch.setattr(drawtool, "Picture", lambda area=None: real(AREA))
         self.ctx = SimpleNamespace(config=SimpleNamespace(data={"hud": {}}), state={"close_looks": []})
 
     def control(self, r):

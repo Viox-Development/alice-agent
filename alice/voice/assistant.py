@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import functools
 import queue
 import random
 import re
@@ -325,6 +326,7 @@ class VoiceAssistant:
         self._told_to_stop = 0.0  # when the bar or a call passed a stop on
         self._quieted = 0.0  # when she went quiet because somebody began to speak
         self._waits_till, self._waited, self._was_over = 0.0, 0.0, False  # how long this answer has been held (_cut_in)
+        self._mixed_told: set[str] = set()  # what was said of a microphone that carries the computer's sound too
         self._mic_heard = False  # sound came from this microphone: its zeros are a noise gate, not a mute switch
         self._no_answer_at = -1e9  # when a live conversation last ended without an answer
         self._paused = False  # ...on the classic path, until the sentence is judged
@@ -1370,6 +1372,8 @@ class VoiceAssistant:
                 continue
             if warned:
                 voice_log(f"microphone opened: {getattr(mic, 'name', '')}")
+            if hasattr(mic, "tell"):
+                mic.tell = functools.partial(self._mixed_input, getattr(mic, "name", ""))
             return cm, mic
         return None
 
@@ -1523,6 +1527,15 @@ class VoiceAssistant:
             live_q.put(f)
 
     MIC_REOPEN = 60.0  # s: a microphone that is silent between sentences is opened again no more often than this
+
+    def _mixed_input(self, name: str, what: str, better: str) -> None:
+        """The microphone that is chosen also carries what the computer plays (alice/voice/mixed_in.py)."""
+        voice_log(f"the microphone \"{name}\" and what the computer plays: {what}" + (f"; better: {better}" if better else ""))
+        if what == "unsure" and name not in self._mixed_told:
+            self._mixed_told.add(name)
+            head = _("{mic} also carries what the computer plays, and I can't tell it from your voice there.", mic=name)
+            self._trouble(head + " " + (_("Choose {better} in the sound settings.", better=better) if better
+                                        else _("Choose your own microphone in the sound settings.")))
 
     def _mic_health(self, frame: bytes) -> bool:
         """If the mic is completely silent (muted, headset off), ALICE hears nothing and nobody knows why. If there is

@@ -40,7 +40,7 @@ def screen(monkeypatch):
     monkeypatch.setattr(client, "drawing", True)
     real = drawtool.Picture
     monkeypatch.setattr(real, "_grab", lambda self, area: None)  # an empty screen; the tests about what is there put theirs
-    monkeypatch.setattr(drawtool, "Picture", lambda: real(AREA))
+    monkeypatch.setattr(drawtool, "Picture", lambda area=None: real(AREA))
     return SimpleNamespace(sent=sent, her=her, ctx=SimpleNamespace(config=SimpleNamespace(data={"hud": {}}), state={}))
 
 

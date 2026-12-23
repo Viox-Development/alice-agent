@@ -25,7 +25,7 @@ globalThis.setTimeout = (f, ms, ...a) => { if (ms !== 16) return realTimeout(f, 
 globalThis.clearTimeout = (id) => { if (id === "look") frames = []; else realClear(id); };
 const root = { style: { setProperty() {}, removeProperty() {} } };
 const live = { phase: "idle", listening: false, busy: false, autoStop: 1.2, early: 0, stream: false, one: false, ear: false, steps: [], reply: "", note: "",
-  hears: { state: "", said: "" }, micNote: null, partial: "", files: [] };
+  hears: { state: "", said: "" }, micNote: null, deaf: "", partial: "", files: [] };
 const _ = (t, v) => (v ? t.replace(/\\{(\\w+)\\}/g, (m, k) => String(v[k])) : t);
 const over = () => {}, draw = () => {}, giveBack = () => {}, showError = (t) => shown.push(t), note = (t) => { live.note = t; };
 const send = (text) => sent.push(text);
@@ -54,7 +54,9 @@ class AudioContext {
   createMediaStreamSource(mediaStream) { return { mediaStream, connect() {} }; }
   createScriptProcessor() { return { connect() {} }; }
   close() { this.state = "closed"; }
+  async resume() { this.state = "running"; woken += 1; }
 }
+let woken = 0;
 class AudioWorkletNode {  // the test says when a piece comes: pieces(n, loudest)
   constructor(ctx) {
     nodes.push(this);
@@ -176,6 +178,29 @@ def test_what_is_attached_goes_with_what_is_said(tmp_path, first):
     assert got == [None, True, [{"id": "e1", "attached": {"kind": "window", "title": "Fatura.pdf", "image": "UE5H", "text": "120 TL"}}]]
 
 
+def test_the_bar_says_when_it_does_not_listen_and_when_it_does_again(tmp_path):
+    """#1752: it went on saying "Listening…" while no sound arrived. The looks every 0.5 s are real time here, `now` is not."""
+    got = page(tmp_path, OPEN + """
+      const looks = () => new Promise((r) => setTimeout(r, 560));
+      await startRec(true); await settle(); await pieces(5, 0.4); await looks();
+      const fine = live.deaf;
+      now += 2000; await looks();  // not a piece in 2 s
+      const stopped = live.deaf;
+      await pieces(1, 0.4); await looks();
+      const back = live.deaf;
+      const real = api; let go; const stuck = new Promise((r) => { go = r; });
+      api = async (p, b) => { if (p.endsWith("/mic")) await stuck; return real(p, b); };  // ALICE takes none for a while
+      const before = mics();
+      for (let i = 0; i < 30; i++) await pieces(1, 0.4);
+      await looks();
+      const behind = [live.deaf, live.listening];
+      go(); await settle(); await looks();
+      const all = [live.deaf, mics() - before];
+      now += 2000; await looks(); closeOne();
+      console.log(JSON.stringify({ fine, stopped, back, behind, all, off: [live.deaf, live.listening] }));""")
+    assert got == {"fine": "", "stopped": "stopped", "back": "", "behind": ["behind", True], "all": ["", 30 * 2048], "off": ["", False]}
+
+
 def test_an_unplugged_microphone_is_said_and_not_left_on(tmp_path):
     got = page(tmp_path, OPEN + """
       await startRec(true); await settle(); await pieces(5, 0.4);
@@ -266,3 +291,46 @@ def test_a_page_that_is_not_drawn_still_hears_the_end(tmp_path):
       const on = []; for (let i = 0; i < 7; i++) { await look(); on.push(live.listening); }
       console.log(JSON.stringify([on, sent, tracks]));""")
     assert got[0][:4] == [True] * 4 and got[0][-1] is False and got[1:] == [["aşağı kaydır"], 0]
+
+
+# An input that also carries what the computer plays (alice/voice/mixed_in.py): the page keeps what it learned by the name.
+STORE = """const kept = {}; globalThis.localStorage = { getItem: (k) => kept[k] || null, setItem: (k, v) => { kept[k] = v; } };
+  const plains = () => posts.filter((p) => p[0].endsWith("/mic")).map((p) => p[1].plain);
+"""
+
+
+def test_a_mixed_input_is_opened_again_as_it_is_and_said_once(tmp_path):
+    got = page(tmp_path, OPEN + STORE + """
+      await startRec(true); await settle(); await pieces(3, 0.4);
+      await micIs({ ear_id: "other", mic: "plain" });
+      const before = opened.length;
+      await micIs({ ear_id: "e1", mic: "plain" }); await settle(); await pieces(2, 0.4);
+      const again = [opened.length - before, opened[opened.length - 1], tracks, live.ear, one.mic.name];
+      micIs({ ear_id: "e1", mic: "mixed" });
+      const said = live.micNote; live.micNote = null;
+      micIs({ ear_id: "e1", mic: "mixed" });
+      const twice = live.micNote;
+      micIs({ ear_id: "e1", mic: "unsure", better: "BlackShark" });
+      const unsure = live.micNote;
+      closeOne(); await settle();
+      const how = plains(), first = opened.length;
+      await startRec(true); await settle(); await pieces(1, 0.4);  // the next press knows it
+      const next = [opened.length - first, opened[opened.length - 1].autoGainControl, plains().pop(), tracks];
+      await micIs({ ear_id: "e1", mic: "room" }); await settle(); await pieces(1, 0.4);  // it was a microphone in a room after all
+      const room = [opened[opened.length - 1], plains().pop()], n = opened.length;
+      await micIs({ ear_id: "e1", mic: "plain" }); await settle();
+      console.log(JSON.stringify({ again, said, twice, unsure, how, next, room, stays: opened.length === n, bytes: mics() }));""")
+    raw = {"echoCancellation": False, "noiseSuppression": False, "autoGainControl": False}
+    assert got["again"] == [1, raw, 1, True, "Headset"]
+    assert got["said"] == {"title": "Headset also carries what the computer plays", "text": "ALICE leaves that out and hears only you."}
+    assert got["twice"] is None and "Choose BlackShark in the sound settings." in got["unsure"]["text"]
+    assert got["how"][0] is False and got["how"][-1] is True and got["bytes"] == 7 * 2048  # not a piece is lost
+    assert got["next"] == [1, False, True, 1] and got["room"] == [True, False] and got["stays"]
+
+
+def test_another_microphone_than_the_mixed_one_is_opened_as_usual(tmp_path):
+    got = page(tmp_path, OPEN + STORE + """
+      mixedMics.of["Mix"] = "mixed"; mixedMics.last = "Mix";
+      await startRec(true); await settle(); await pieces(1, 0.4);
+      console.log(JSON.stringify([opened.map((a) => a === true), tracks, plains(), mixedMics.last]));""")
+    assert got == [[False, True], 1, [False], "Headset"]

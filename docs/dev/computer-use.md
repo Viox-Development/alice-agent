@@ -155,12 +155,13 @@ file changes, so the next step already takes the older path. What each one does 
 
 ## Trying it on a real desktop
 
-These need a real Windows screen and also run as workflows:
+These need a real Windows screen. All but the ones marked *by hand* also run as workflows:
 
 | Script | |
 |---|---|
 | `scripts/hands_check.py` | every kind of step `hands` can do |
 | `scripts/steady_check.py` | the helpers above, and what they cost in time |
+| `scripts/screens_check.py` | whether she stays on the monitor of the job; needs two monitors, *by hand* |
 | `scripts/sketch_check.py` | seven pictures in Paint and three on a page |
 | `scripts/live_screen_check.py` | whether Google's live models really use the pictures; needs a key |
 | [evals/screen](../../evals/screen/README.md) | whole jobs, to compare before and after a change |

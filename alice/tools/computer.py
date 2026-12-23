@@ -822,12 +822,30 @@ class ComputerTask(Tool):
         return ToolResult(res.report(), is_error=res.status in ("error",))
 
 
+def _go_to(ctx: ToolContext, number: int) -> str:
+    """ALICE works on this monitor from now on; what she is told of it."""
+    from alice.modes import own
+    from alice.tools import screens, stale
+
+    there = screens.monitors()
+    if not 1 <= number < len(there):
+        raise ToolError(f"there is no screen {number}: " + ("the user has one" if len(there) <= 2 else f"they are 1 to {len(there) - 1}"))
+    window = screens.SCREENS.go(number, there)
+    if (seen := stale.seen_by(ctx)) is not None:
+        seen.acted()  # the pictures up to now are of the other one
+    if window is not None and (hand := own.hand_for(ctx)) is not None:
+        hand.turn_to(window.handle)  # her keyboard and the names she looks for; the user's window stays in front
+    title = screens.shown(window) if window is not None else ""
+    return (f"You are on screen {number} ({screens.side(there, number)}) now" + (f', where "{title}" is in front' if title else "")
+            + ". The newest picture and every point from now on are of that one. Nothing was clicked.")
+
+
 class Look(Tool):
     """A close-up for a model that sees the screen but not its small print (#1605)."""
 
     name = "look"
     description = (
-        "See one part of the screen sharply: a close-up of the monitor with the window in front.\n"
+        "See one part of the screen sharply: a close-up of the monitor you are on.\n"
         "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
         "the choice depends on it.\n"
         "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
@@ -837,27 +855,37 @@ class Look(Tool):
     parameters = obj({
         "box": {"type": "array", "items": {"type": "number"}, "description": "The part to see, as [top, left, bottom, right], "
                 "each 0-1000 of the whole screen picture. Keep it tight: the smaller the box, the sharper the picture."},
-    }, ["box"])
+        "screen": {"type": "integer", "description": "Only when what they want is on another monitor: go to the one with this number. You get "
+                   "its picture (without a box the whole of it), and work there from now on."},
+    }, [])
     risk = READ
 
-    def run(self, ctx: ToolContext, box: Any = None) -> ToolResult:
-        from alice.computer_agent import Screen
+    def run(self, ctx: ToolContext, box: Any = None, screen: Any = None) -> ToolResult:
         from alice.reflex import close_up
-        from alice.tools.imaging import screen_capture
+        from alice.tools import screens
 
+        gone = ""
+        if screen is not None and (screens.several() or box is None):
+            gone = _go_to(ctx, as_number(screen, "screen", int))
+            if box is None:
+                if isinstance(ctx.state.get("close_looks"), list):  # a live model gets the whole picture with every result
+                    return ToolResult(gone)
+                from alice.voice.live import screen_frame
+
+                _announce_frames(ctx)
+                return ToolResult(gone, images=[p for p in [screen_frame(1920)] if p])
         if not isinstance(box, (list, tuple)) or len(box) != 4:
             raise ToolError("box is [top, left, bottom, right], each 0-1000 of the picture")
-        _dpi_aware()
-        with screen_capture() as sct:
-            mon = Screen._monitor(sct)
+        from alice.tools import hands
+
+        there, _n = hands.the_screen() if gone else hands.pictured(ctx)
         try:
-            part = close_up.Region(mon["left"], mon["top"], mon["width"], mon["height"]).within(
-                *(as_number(v, "box") for v in box))
+            part = there.within(*(as_number(v, "box") for v in box))
         except ValueError as e:
             raise ToolError(str(e)) from e
         jpeg = close_up.jpeg(close_up.capture(part))
         close_up.keep(ctx, part)
-        said = "a close-up of that part of the screen, as it is now. Nothing was clicked."
+        said = f"{gone} a close-up of that part of the screen, as it is now. Nothing was clicked.".strip()
         eyes = ctx.state.get("close_looks")
         if isinstance(eyes, list):  # a live model asked: the picture goes to it with this result (voice/one_model.py)
             eyes.append(jpeg)

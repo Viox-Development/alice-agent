@@ -1,132 +1,371 @@
-"""Directions said while a game is in front become arrow keys (#1674)."""
+"""Playing in time (alice/tools/play.py): what is written becomes keys and clicks at the right moments, several at once, and
+stops at once. scripts/play_check.py plays a real page's piano on Windows."""
 
 from __future__ import annotations
 
+import math
+import threading
+import time
+from types import SimpleNamespace
+
 import pytest
 
-from alice.reflex import instant, play
-from alice.safety.privacy import WindowInfo
-from alice.voice.complete import verdict
+from alice.modes import drive
+from alice.reflex.close_up import Region
+from alice.safety.killswitch import global_kill_switch
+from alice.tools import computer, going_on, hands, heard, play, stale
+from alice.tools.base import ToolContext, ToolError
+from alice.voice.live import declarations
+from tests.conftest import make_config
+
+SCREEN = Region(0, 0, 1000, 1000)
 
 
-def _win(title: str) -> WindowInfo:
-    return WindowInfo(title, "", (0, 0, 1000, 800), foreground=True)
+class Piano:
+    """What goes down and up, and when."""
+
+    class FailSafeException(Exception):
+        pass
+
+    def __init__(self):
+        self.log: list[tuple[float, str, bool]] = []
+        self.at = (0, 0)
+        self.on_call = lambda what: None
+
+    def note(self, what, down):
+        self.log.append((time.perf_counter(), what, down))
+        self.on_call(what)
+
+    def moveTo(self, x, y, _pause=True):
+        self.at = (x, y)
+
+    def mouseDown(self, button="left", _pause=True):
+        self.note(self.at, True)
+
+    def mouseUp(self, button="left", _pause=True):
+        self.note(self.at, False)
+
+    def starts(self):
+        first = self.log[0][0]
+        return [(round(t - first, 3), w) for t, w, d in self.log if d]
 
 
 @pytest.fixture(autouse=True)
-def _clean():
-    play.forget()
-    yield
-    play.forget()
+def keyboard(monkeypatch):
+    keys = [*"abcdefghijklmnopqrstuvwxyz0123456789", "shift", "ctrl", "alt", "space", "enter", "escape", "esc"]
+    monkeypatch.setattr(computer, "_pyautogui", lambda: SimpleNamespace(KEYBOARD_KEYS=keys))
 
 
 @pytest.fixture
-def front(monkeypatch):
-    def put(title: str) -> None:
-        monkeypatch.setattr(instant, "front_window", lambda *a: _win(title))
-    return put
+def desk(monkeypatch, tmp_path):
+    pg = Piano()
+
+    def key_down(name):
+        pg.note(name, True)
+        return lambda: pg.note(name, False)
+
+    monkeypatch.setattr(computer, "_pyautogui", lambda: pg)
+    monkeypatch.setattr(computer, "key_down", key_down)
+    monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)
+    monkeypatch.setattr(hands, "the_screen", lambda: (SCREEN, 1))
+    monkeypatch.setattr(hands, "picture", lambda monitor: None)
+    monkeypatch.setattr(hands, "under", lambda x, y: ("", ""))
+    monkeypatch.setattr(stale, "front_window", lambda: 7)
+    monkeypatch.setattr(drive, "_alices_window", lambda at=None: None)
+    monkeypatch.setattr(heard.pc_sound, "speakers", lambda: (_ for _ in ()).throw(heard.pc_sound.NoSound("none")))
+    global_kill_switch.reset()
+    drive.monitor.reset()
+    agent = SimpleNamespace(cancel=threading.Event(), ui=None)
+    ctx = ToolContext(cwd=tmp_path, config=make_config({}), state={"agent": agent})
+    yield SimpleNamespace(pg=pg, ctx=ctx, agent=agent, do=lambda **kw: play.Play().run(ctx, **kw).text)
+    global_kill_switch.reset()
+    drive.monitor.reset()
 
 
-@pytest.mark.parametrize("said, ways", [
-    ("Aşağı kaydır.", "down"), ("Sola kaydır.", "left"), ("Bir daha sağa kaydır.", "right"), ("sağa", "right"),
-    ("SAĞA", "right"), ("asagi", "down"), ("yukarı çıkar mısın", "up"), ("yukarı kaydırır mısın", "up"),
-    ("sola, sonra yukarı", "left up"), ("Aşağı kaydır. Sola kaydır. Aşağı kaydır. Sağa kaydır.", "down left down right"),
-    ("iki kere sola", "left left"), ("sola iki kere", "left left"), ("3 kere sağa sonra aşağı", "right right right down"),
-    ("swipe left", "left"), ("go up and then right", "up right"), ("press the down arrow key", "down"),
-    ("sağ ok tuşuna bas", "right"), ("tamam şimdi yukarı", "up"),
-    ("could you go left please", "left"),
-])
-def test_a_sentence_of_directions(said, ways):
-    assert " ".join(play.directions(said)) == ways
+def score(*parts, places=None, keys=None, beat=0.5, times=1):
+    known = play.Places(places, keys, SCREEN)
+    return play.compose([play.read_part(p, n, known, SCREEN) for n, p in enumerate(parts, 1)], beat, times)
 
 
-@pytest.mark.parametrize("said", [
-    "", "merhaba", "sağa tıkla", "sağdaki videoya tıkla", "yukarıda ne yazıyor", "sola ve", "aşağı kaydır ve ilkini aç",
-    "sağa kaydırma", "don't go left", "sesi yukarı", "sayfayı aşağı kaydır", "bir daha", "oyna", "kaydır", "two",
-    "sola " * 13, "up to you", "geri git",
-])
-def test_anything_else_is_not_a_move(said):
-    assert play.directions(said) == []
+def downs(s):
+    return [(round(e.at, 3), e.key or e.spot) for e in s.events if e.down]
 
 
-@pytest.mark.parametrize("title", [
-    "2048 - Google Chrome", "2048", "Play 2048 Online - Microsoft Edge", "play2048.co - Mozilla Firefox", "2048.io",
-    "Tetris", "Snake - Opera", "Yılan Oyunu - Google Chrome", "2048 | 1.284 puan - Google Chrome",
-])
-def test_a_game_in_front(title):
-    assert play.arrow_game(_win(title))
+def test_lengths_rests_chords_and_two_hands():
+    s = score("a:1 s:0.5 -:0.5 d+g:1", "q:3")
+    assert downs(s) == [(0, "a"), (0, "q"), (0.5, "s"), (1.0, "d"), (1.0, "g")] and s.seconds == 1.5
+    ups = {e.key: round(e.at, 3) for e in s.events if not e.down}
+    assert ups["q"] == pytest.approx(1.5 - play.LEGATO, abs=0.001) and ups["s"] < 0.75
+    assert downs(score("a:1/2 b", times=2))[2:] == [(0.75, "a"), (1.0, "b")]
+    assert downs(score("| a:1, s |"))[1] == (0.5, "s"), "bars and commas are only for the eye"
 
 
-@pytest.mark.parametrize("title", [
-    "", "Gelen Kutusu - Google Chrome", "2048 nasıl oynanır - YouTube - Google Chrome", "2048 - Google Search - Google Chrome",
-    "2048 (video game) - Wikipedia - Google Chrome", "snake.py - Visual Studio Code", "gabrielecirulli/2048 - GitHub",
-    "tetris.txt - Notepad", "Rapor 12048 - Word",
-])
-def test_a_page_about_a_game_is_no_game(title):
-    assert not play.arrow_game(_win(title))
+def test_the_same_key_twice_goes_up_between():
+    s = [e for e in score("a:0.5 a:0.5 a:0.5", beat=0.2).events if e.key == "a"]
+    assert [e.down for e in s] == [True, False] * 3
+    assert all(b.at - a.at >= play.AGAIN - 1e-6 for a, b in zip(s[1::2], s[2::2]))
+    crossed = [e for e in score("a:4", "-:1 a:1").events if e.key == "a"]  # two hands on one key: it is struck again
+    assert [e.down for e in crossed] == [True, False, True, False]
 
 
-def test_in_a_game_down_is_a_key_and_elsewhere_it_scrolls(front):
-    front("2048 - Google Chrome")
-    plan = instant.match_instant_command("aşağı kaydır")
-    assert (plan.kind, plan.arg, plan.game) == ("key", "down", True) and instant.resolvable(plan)
-    front("Gelen Kutusu - Google Chrome")
-    plan = instant.match_instant_command("aşağı kaydır")
-    assert (plan.kind, plan.arg, plan.game) == ("scroll", "down", False)
-    assert instant.match_instant_command("sağa") is None
+def test_shift_is_down_only_for_its_own_notes():
+    s = score("shift+2:1 3:1 shift+4+5:1")
+    held, at = 0, {}
+    for e in s.events:
+        if e.key == "shift":
+            held += 1 if e.down else -1
+        elif e.down:
+            at[e.key] = held > 0
+    assert at == {"2": True, "3": False, "4": True, "5": True} and held == 0
 
 
-def test_the_window_is_only_looked_at_for_directions(monkeypatch):
-    monkeypatch.setattr(instant, "front_window", lambda *a: pytest.fail("looked at the windows"))
-    assert instant.match_instant_command("sonraki sekme").arg == "ctrl+tab"
+def test_notes_by_name():
+    s = score("C4 D4 C#4 Db4 B4 C5", places=["C4 = 700, 100", "C5 = 700, 800", "F#4: 500 450"])
+    at = [spot for _t, spot in downs(s)]
+    assert at == [(100, 700), (200, 700), (150, 500), (150, 500), (700, 700), (800, 700)]
+    assert downs(score("C4 Eb4", keys=["C4 = a", "D#4 = w"])) == [(0, "a"), (0.5, "w")]
+    assert downs(score("kick+hat:1", places={"kick": [500, 100], "hat": [500, 300]})) == [(0, (100, 500)), (0.02, (300, 500))]
+    s = score("C4+C5", places=["C4 = 700, 100", "C5 = 700, 800"])  # one pointer: up before the next goes down
+    assert [e.down for e in s.events] == [True, False, True, False]
 
 
-def test_the_moves_are_sent_in_order_and_once_more(front, tmp_path):
-    front("2048")
-    sent: list[str] = []
-    acts = {"game_key": sent.append, "scroll": lambda *a: pytest.fail("scrolled")}
-    res = instant.run_instant(instant.match_instant_command("sola, sonra iki kere yukarı"), actions=acts, trace_dir=tmp_path)
-    assert res.status == "acted" and sent == ["left", "up", "up"] and res.llm_calls == 0
-    again = instant.match_instant_command("bir daha")
-    assert again.kind == "again" and instant.resolvable(again)
-    instant.run_instant(again, actions=acts, trace_dir=tmp_path)
-    assert sent == ["left", "up", "up"] * 2
-    instant.forget()
+@pytest.mark.parametrize("part, more, says", [
+    ("a:x", {}, "no length"), ("C4", {}, "is a note"), ("banana", {}, "no key and no place"), ("-:4", {}, "no note"), ("escape", {}, "Esc"),
+    ("C#4", {"places": ["C4 = 700, 100", "C5 = 700, 800"]}, "black key"), ("C9", {"places": ["C4 = 700, 100", "C5 = 700, 800"]}, "outside"),
+    ("D4", {"keys": ["C4 = a"]}, "where is D4"), ("a:0", {}, "no length"), ("a", {"places": ["C4"]}, "not written as"), ("a:9999", {}, "at most")])
+def test_what_can_not_be_played_is_said_before_the_first_note(part, more, says):
+    with pytest.raises(ToolError, match=says):
+        score(part, **more)
 
 
-@pytest.mark.parametrize("mode, status", [("guide", "refused"), ("preview", "preview")])
-def test_guide_and_preview_send_no_key(front, tmp_path, mode, status):
-    front("2048")
-    res = instant.run_instant(instant.match_instant_command("sağa"), mode=mode, trace_dir=tmp_path,
-                              actions={"game_key": lambda k: pytest.fail("sent a key")})
-    assert res.status == status
+def test_it_keeps_the_beat(desk):
+    text = desk.do(parts=["a:1 s:0.5 d:0.5 f+g:1", "q:3"], tempo=300)
+    got = desk.pg.starts()
+    want = [0, 0, 0.2, 0.3, 0.4, 0.4]
+    assert sorted(w for _t, w in got) == ["a", "d", "f", "g", "q", "s"]
+    assert all(abs(t - w) < 0.03 for (t, _), w in zip(got, want)), got
+    assert sum(1 if d else -1 for _t, _w, d in desk.pg.log) == 0
+    assert text.startswith("done: played 5 notes in 0.6 s") and "NOT CONFIRMED" in text, "nothing was seen, and there is nothing to hear with"
 
 
-def test_a_window_alice_has_just_played_counts_as_a_game(monkeypatch):
-    now = [1000.0]
-    monkeypatch.setattr(play.time, "monotonic", lambda: now[0])
-    page = _win("Elma Topla - skor 120 - Google Chrome")
-    play.played(page.title, ["down", "down", "enter"])
-    assert not play.arrow_game(page)  # only along: that is a list or a text
-    play.played(page.title, ["left"])
-    assert play.arrow_game(page) and play.arrow_game(_win("Elma Topla - skor 480 - Google Chrome"))
-    assert not play.arrow_game(_win("Başka sayfa - Google Chrome"))
-    now[0] += play.PLAYED_FOR + 1
-    assert not play.arrow_game(page)
+@pytest.mark.parametrize("how", ["cancel", "words", "taken", "window"])
+def test_it_stops_at_once_and_lets_go(desk, monkeypatch, how):
+    stopped = []
+
+    def on(what):
+        if len(desk.pg.log) != 4:
+            return
+        stopped.append(time.perf_counter())
+        if how == "cancel":
+            desk.agent.cancel.set()
+        elif how == "words":
+            desk.ctx.state["talk_stop"] = lambda: True
+        elif how == "taken":
+            monkeypatch.setattr(drive.monitor, "taken_at", time.monotonic())
+            monkeypatch.setattr(drive, "before_input", lambda *a, **k: None)
+        else:
+            monkeypatch.setattr(stale, "front_window", lambda: 8)
+
+    desk.pg.on_call = on
+    with pytest.raises(ToolError) as e:
+        desk.do(parts=["a+s:1 " + "d:0.5 " * 60])
+    assert time.perf_counter() - stopped[0] < 0.6 if how != "window" else True
+    count = {}
+    for _t, w, d in desk.pg.log:
+        count[w] = count.get(w, 0) + (1 if d else -1)
+    assert not any(count.values()), "every key is up again"
+    assert {"cancel": "stopped ALICE", "words": "stopped ALICE", "taken": "user_resumed", "window": "another window"}[how] in str(e.value)
+    assert "of 61 notes" in str(e.value)
 
 
-def test_one_direction_in_a_game_needs_no_longer_wait(front):
-    front("2048")
-    assert verdict("sola") == "whole" and verdict("sola ve") == "open"
-    front("Not Defteri")
-    assert verdict("sola") == ""
+def test_a_long_song_goes_on_between_two_calls(desk, monkeypatch):
+    """The next part is asked for before the last one ends, and follows on the same clock."""
+    monkeypatch.setattr(play, "AHEAD", 0.4)
+    t = time.perf_counter()
+    first = desk.do(parts=["do re mi do"], keys=["do = a", "re = s", "mi = d"], tempo=300, more=True)
+    assert "send the next part now" in first and time.perf_counter() - t < 0.75
+    time.sleep(0.2)  # the model writes
+    second = desk.do(parts=["mi re do -:1"], more=True)  # the names and the tempo are known
+    last = desk.do(parts=["re"])
+    got = desk.pg.starts()
+    assert [w for _t, w in got] == ["a", "s", "d", "a", "d", "s", "a", "s"]
+    assert [t for t, _w in got] == pytest.approx([0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.6], abs=0.03)
+    assert "stood still" not in second + last and "played 8 notes" in last and going_on.now(desk.ctx) is None
 
 
-def test_hands_tells_which_window_she_plays(front):
-    from alice.tools import hands
+def test_a_part_that_comes_late_is_played_and_said(desk, monkeypatch):
+    monkeypatch.setattr(play, "AHEAD", 0.1)
+    desk.do(parts=["a s"], tempo=600, more=True)
+    time.sleep(0.5)
+    assert sum(1 if d else -1 for _t, _w, d in desk.pg.log) == 0, "nothing is held while it waits"
+    text = desk.do(parts=["d"])
+    assert "stood still" in text and [w for _t, w in desk.pg.starts()] == ["a", "s", "d"]
 
-    front("Elma Topla - Google Chrome")
-    hands._played(["ctrl+z", "enter"])
-    assert instant.match_instant_command("aşağı kaydır").kind == "scroll"
-    hands._played(["down", "left"])
-    assert instant.match_instant_command("aşağı kaydır").game
+
+def test_nothing_else_is_done_into_a_tune(desk, monkeypatch):
+    monkeypatch.setattr(play, "AHEAD", 9)
+    desk.do(parts=["a s d f"], tempo=300, more=True)
+    drive.before_input(desk.ctx)  # any other input of hers
+    assert len(desk.pg.starts()) == 4 and going_on.now(desk.ctx) is None
+
+
+def test_stop_ends_a_tune_between_two_calls(desk, monkeypatch):
+    monkeypatch.setattr(play, "AHEAD", 99)
+    desk.do(parts=["a:4 s d f " * 5], tempo=100, more=True)
+    time.sleep(0.3)
+    desk.agent.cancel.set()
+    time.sleep(0.2)
+    assert going_on.now(desk.ctx) is None and sum(1 if d else -1 for _t, _w, d in desk.pg.log) == 0
+
+
+def test_her_hands_do_not_wait_for_a_noise(desk):
+    """The piano itself sounds like somebody who begins to speak: that is no reason to stop between two notes."""
+    desk.ctx.state["talk_over"] = lambda: None
+    desk.do(parts=["a s d f"], tempo=600)
+    assert len(desk.pg.log) == 8
+
+
+def test_everything_is_asked_before_the_first_note(desk, monkeypatch):
+    seen = []
+    monkeypatch.setattr(hands, "_gate", lambda ctx, step: seen.append(step.keys[0] if step.keys else step.points[0]))
+    desk.do(parts=["a s d enter a"], tempo=600)
+    assert seen == ["a", "enter"]
+    monkeypatch.setattr(hands, "_gate", lambda ctx, step: (_ for _ in ()).throw(ToolError("no")) if step.keys == ["enter"] else None)
+    desk.pg.log.clear()
+    with pytest.raises(ToolError):
+        desk.do(parts=["a s enter"])
+    assert not desk.pg.log
+
+
+def test_catch_presses_when_it_shows(desk, monkeypatch):
+    from PIL import Image
+
+    from alice.reflex import close_up
+
+    t0 = time.perf_counter()
+
+    def look(box, *a, **k):
+        t = time.perf_counter() - t0
+        img = Image.new("RGB", (box.width, box.height), "black")
+        if 0.35 < t < 0.45 or 0.6 < t < 0.7:
+            img.paste((255, 0, 0), (0, 0, box.width, box.height))
+        return img
+
+    monkeypatch.setattr(close_up, "capture", look)
+    text = desk.do(catch=[{"at": [500, 500], "press": "d"}], seconds=0.9)
+    ds = [t - t0 for t, w, d in desk.pg.log if d]
+    assert len(ds) == 2 and 0.35 < ds[0] < 0.42 and 0.6 < ds[1] < 0.67 and "pressed 2 times" in text
+    desk.pg.log.clear()
+    t0 = time.perf_counter()
+    assert "NOT CONFIRMED" in desk.do(catch=[{"at": [500, 500], "press": "d", "colour": "#00ff00"}], seconds=0.5)
+    assert not desk.pg.log
+
+
+def test_the_live_service_gets_all_of_it():
+    (d,) = declarations([play.Play().spec()])
+    assert d["description"] == play.Play.description, "cut at 1000 letters otherwise"
+
+    def look(schema):
+        if schema.get("type", "").lower() == "object":
+            assert schema.get("properties"), "an object without names is refused"
+        for s in [*(schema.get("properties") or {}).values(), *([schema["items"]] if "items" in schema else [])]:
+            look(s)
+
+    look(d["parameters"])
+
+
+# ------------------------------------------------------------------ the ears
+np = pytest.importorskip("numpy")
+
+
+def tone(m, seconds, rate=heard.pc_sound.RATE, loud=6000, falls=2.0):
+    t = np.arange(int(seconds * rate)) / rate
+    f = 440 * 2 ** ((m - 69) / 12)
+    x = sum(a * np.sin(2 * math.pi * f * (h + 1) * t) for h, a in enumerate((1.0, 0.5, 0.3, 0.15)))
+    return x * np.exp(-falls * t) * loud
+
+
+def listened(notes, sounds, late=0.03):
+    """A Listener after a tune: `sounds` are the midi numbers that came for the notes."""
+    rate, began = heard.pc_sound.RATE, 100.0
+    line = np.zeros(int((notes[-1][0] + 2.5) * rate))
+    for (start, _long, _what), ms in zip(notes, sounds):
+        for m in ms if isinstance(ms, tuple) else (ms,):
+            i = int((start + late + 0.5) * rate)
+            x = tone(m, 1.2)
+            line[i:i + len(x)] += x[:len(line) - i]
+    ears = heard.Listener(1)
+    ears.ok = True
+    pcm = np.clip(line, -32000, 32000).astype("<i2")
+    n = rate // 50
+    ears.pieces = [(began - 0.5 + (i + n) / rate, pcm[i:i + n].tobytes()) for i in range(0, len(pcm), n)]
+    return ears.report(notes, began)
+
+
+def tune(names, long=0.4):
+    return [(i * long, long, (n,)) for i, n in enumerate(names)]
+
+
+def test_it_hears_the_right_tune_and_a_wrong_one():
+    names = ["E4", "E4", "F4", "G4", "G4", "F4", "E4", "D4", "C4", "C5", "A3"]
+    right = [play.midi(n) for n in names]
+    assert "the ones you wrote" in listened(tune(names), right).text
+    assert "one octave" in (t := listened(tune(names), [m + 12 for m in right]).text).replace("1 octave", "one octave") and "higher" in t
+    assert "2 semitones lower" in listened(tune(names), [m - 2 for m in right]).text
+    wrong = [m + 1 if n == "F4" else m for n, m in zip(names, right)]
+    assert "F4 sounded as F#4" in listened(tune(names), wrong).text
+
+
+def test_it_learns_what_the_keys_are():
+    text = listened(tune(["a", "s", "d", "a", "w"]), [60, 62, 64, 60, 61]).text
+    assert "a = C4, w = C#4, s = D4, d = E4" in text
+
+
+def test_silence_is_said_and_music_that_was_on_is_not_judged():
+    quiet = listened(tune(["C4", "D4"]), [(), ()])
+    assert quiet.listened and not quiet.sounded and not quiet.text
+    ears = heard.Listener(1)
+    ears.ok = True
+    x = np.clip(tone(50, 4.0, falls=0.0), -32000, 32000).astype("<i2").tobytes()
+    ears.pieces = [(102.0, x)]
+    assert ears.report(tune(["C4"]), 100.0) == heard.Report()
+
+
+def test_no_sound_at_all_is_a_reason_to_look(desk, monkeypatch):
+    class Quiet:
+        def read(self):
+            time.sleep(0.01)
+            return b""
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(heard.pc_sound, "speakers", Quiet)
+    text = desk.do(parts=["a s"], tempo=300)
+    assert "NOT CONFIRMED: no sound came and nothing on the screen changed" in text
+
+
+def test_the_microphone_does_not_take_the_tune_for_the_user():
+    """What the speakers play comes back 60 ms later and quieter. Once it is known, only somebody else's voice goes through."""
+    from alice.voice.echo import Echo
+
+    now = [0.0]
+    echo = Echo(clock=lambda: now[0])
+    rate, step = heard.pc_sound.RATE, 480
+    rng = np.random.default_rng(1)
+    out = np.concatenate([tone(m, 0.3) for m in [60, 64, 67, 72, 62, 65] * 4])
+    voice = np.convolve(rng.normal(0, 1, len(out)), np.ones(6) / 6, "same") * 5000
+    lag = int(0.06 * rate)
+    mic = np.concatenate([np.zeros(lag), out])[:len(out)] * 0.3 + rng.normal(0, 3, len(out))
+    says = []
+    for i in range(0, len(out) - step, step):
+        now[0] = i / rate
+        echo.played(out[i:i + step].astype("<i2").tobytes(), rate)
+        now[0] += 0.03
+        x = mic[i:i + step] + (voice[i:i + step] if i / rate > 6 else 0)
+        says.append((i / rate, echo.heard(np.clip(x, -32000, 32000).astype("<i2").tobytes())))
+    tune_only = [o for t, o in says if 2.5 < t < 6]
+    with_voice = [o for t, o in says if t > 6.2]
+    assert np.mean(tune_only) < 0.15 and np.mean(with_voice) > 0.7
+
+

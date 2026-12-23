@@ -723,6 +723,10 @@ SX_DRAW.computer = async () => {
       ? _("Both know what the other did, and “dur” said to either stops everything. The bar works silently and writes; “Hey Alice” opens no window and says briefly what came of it. What you say to either is kept in Live's conversation. While this is on, so is the one live model above. Off: they are separate again, from your next request")
       : _("Needs a Gemini API key too"),
       sxOnOff(v, "live", "one_alice", _("“Hey Alice” and the bar are one"), true)),
+    // how long the one live model thinks before it acts ([live] one_model_thinking)
+    ...(om.on && om.key ? [sxLine(_("Think before acting"), _("More thinking helps with long and vague requests, and each answer may begin a little later. Counts from your next request"),
+      sxOptions([["auto", _("Quickest")], ["low", _("A little")], ["medium", _("Longer")], ["high", _("As long as it needs")]],
+        String(v["live.one_model_thinking"] || "auto"), (x) => sxSet("live", "one_model_thinking", x, _("Think before acting")), _("Think before acting")))] : []),
     ...(om.on && om.unpaid ? [sxLine(_("Not answering now"), om.unpaid === "cap"
       ? _("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend.")
       : _("The Gemini balance is empty. Top it up at aistudio.google.com/billing."))] : []),
@@ -788,7 +792,7 @@ SX_DRAW.computer = async () => {
     }
   }
 
-  const drive = sxSection(page, _("Drive mode"), _("ALICE moves the real mouse and types on the real keyboard. Any move, click or key of yours takes control back."));
+  const drive = sxSection(page, _("Drive mode"), _("A click or a key of yours in the window ALICE works in takes control back. While she uses your mouse, moving it is enough."));
   drive.append(
     sxLine(_("Let ALICE use the mouse and keyboard"), _("Off: ALICE shows you the steps instead and never clicks or types itself"),
       sxOnOff(v, "drive", "allow_drive_mode", _("Let ALICE use the mouse and keyboard"))),
@@ -869,7 +873,7 @@ const SX_TOOL_CATS = [
 /* The tools that work on the person's own computer or the things around it (alice/tools/placement.py PC_TOOLS, without the
    ones that work in ALICE's own place on the server): on the web they are listed and off. */
 const SX_GAME_TOOLS = ["dcs_wingman", "flight", "game"];
-const SX_PC_TOOLS = ["app", "clipboard", "computer", "computer_task", "draw", "guide", "hands", "look", "reflex", "sketch", "ui_act", "ui_elements", "windows",
+const SX_PC_TOOLS = ["app", "clipboard", "computer", "computer_task", "draw", "guide", "hands", "look", "play", "reflex", "sketch", "ui_act", "ui_elements", "windows",
   "media", "pc_sound", "youtube", "blender", "timeline", "android", "pc", "tv", "wifi", ...SX_GAME_TOOLS];
 // and the ones that go when the server has no browser, or its owner allows no programs (alice/places.py)
 const SX_BROWSER_TOOLS = ["browser", "preview"];

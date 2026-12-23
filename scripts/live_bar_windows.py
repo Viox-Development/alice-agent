@@ -284,6 +284,8 @@ class Check:
         "menu": "document.querySelector('#mode').click();",
         "listening": "L.ear = L.listening = true; L.phase = 'listening';",
         "hearing": "L.ear = L.listening = true; L.phase = 'listening'; L.hears = { state: 'hearing', said: 'merhaba, alışveriş listesini aç' };",
+        "deaf": "L.ear = L.listening = true; L.phase = 'listening'; L.deaf = 'stopped';",
+        "behind": "L.ear = L.listening = true; L.phase = 'listening'; L.deaf = 'behind';",
         "acting": "h.user({}); L.busy = true; h.tool_start({ id: 't', name: 'reflex', summary: '{\"goal\": \"alışveriş listesini aç\"}' });",
         "asking": "h.user({}); L.busy = true; h.permission({ id: 'p' + performance.now(), name: 'safety_gate', summary: 'Mail: iletiyi selin@example.com adresine gönder', seconds: 10, pill: true });",
         "answer": "h.stream_end({ text: 'Merhaba, buradayım.' }); L.phase = 'done';",
@@ -295,7 +297,7 @@ class Check:
     }
     RESET = """const { handlers: h, live: L, draw } = window.LIVE;
       Object.assign(L, { mode: 'drive', phase: 'idle', busy: false, taken: false, paused: false, steps: [], reply: '', replyErr: false, ask: null,
-        choice: null, plan: null, cardHidden: false, listening: false, ear: false, hears: { state: '', said: '' }, micNote: null, note: '',
+        choice: null, plan: null, cardHidden: false, listening: false, ear: false, hears: { state: '', said: '' }, micNote: null, deaf: '', note: '',
         privacyOpen: false, commands: null, attached: null });
       if (!document.querySelector('#menu').hidden) document.querySelector('#mode').click();"""
 
@@ -369,7 +371,7 @@ class Check:
             self.bottoms: set[int] = set()
             for theme in themes:
                 shots = [(name, self.scene(page, name, theme, where)) for name in self.SCENES]
-                half = [shots[:3], shots[3:7], shots[7:]]
+                half = [shots[:3], shots[3:9], shots[9:]]
                 sheet = Image.new("RGB", (sum(max(i.width for _, i in c) for c in half), max(sum(i.height for _, i in c) for c in half)), "#888")
                 x = 0
                 for column in half:

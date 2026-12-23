@@ -40,6 +40,7 @@ CAME = 1.0  # s after an input in which her window in front is taken for its doi
 PACE = 0.003  # s for a character
 SETTLED = 0.03  # s an app gets for what it still had of the user's pointer, before a line begins under it
 PROMOTED = 0.2  # s after a finger in which a pressed mouse button may be what Windows made of it, not the user's
+COMES = 0.4  # s her window has to come to the front for the real keyboard
 GIVE_BACK = 0.08  # s an app has to take a real input before the user's window is in front again
 WATCH_FRONT = 0.5  # s after an input in which an app that comes to the front by itself is sent back
 MISSES = 2  # times in a row that a way showed nothing before the next one is tried: once may be a click on nothing
@@ -254,7 +255,7 @@ class Hand:
         above = self.api.above(front) if front else set()
         there = self.keyboard_window() if keyboard else 0
         if there and there != front:
-            self.api.bring_back(there)
+            self._to_the_front(there)
         yield
         now = self.api.foreground()
         if not front or now == front or not self.api.alive(front):
@@ -270,6 +271,25 @@ class Hand:
         self.api.bring_back(front)
         if now in above:  # the two lay the other way round before: hers would be gone from the screen
             self.api.raise_quietly(now)
+
+    def _to_the_front(self, there: int) -> None:
+        """Her window for the real keyboard. Right after a click of hers it is still kept back, and Windows gave the keys to nobody."""
+        with self._lock:
+            kept = self._kept.pop(there, None)
+        if kept is not None:
+            if kept[1] is not None:
+                kept[1].cancel()
+            kept[0].__exit__(None, None, None)
+        end = self.clock() + COMES
+        while True:
+            self.api.bring_back(there)
+            if self.api.foreground() == there and self.api.gui(there)[0]:
+                return
+            if self.clock() > end:
+                break
+            self.sleep(0.02)
+        if self.api.foreground() != there:
+            raise ToolError(f"'{self.api.title(there)}' did not come to the front, so no key was sent. Click in it with hands, then try again.")
 
     def _front(self) -> int:
         """The window the user is in. Not the one that has come to the front a moment ago because ALICE touched it: that one
@@ -517,45 +537,64 @@ class Hand:
             at, mk = _pack(*self.api.client(hwnd, x, y)), mk | self._mk()
             # With the user's pointer over the same window, down and up go out as one: an app takes posted messages before it looks
             # where the real pointer has gone, and a button that saw that one leave would forget the press.
-            users = self.api.root(self.api.window_at(*self.api.cursor())) == self.api.root(hwnd)
+            root = self.api.root(hwnd)
+            users = self.api.root(self.api.window_at(*self.api.cursor())) == root
+            # Two such clicks are none too: a browser counts no press that went up in the same millisecond. So for a double click
+            # the user's pointer is kept out for a moment, as it is while a line is drawn (mouse_down).
+            covered = users and clicks > 1
+            if covered and self.api.stays_on_top(root):  # it raises itself over the shield as it is pressed
+                self._sent.pop()
+                raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
+            if covered:
+                self.api.shield(root, x, y)
+                users = False
             self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
+            if covered:
+                self.api.caught_up(hwnd)
+                self.sleep(SETTLED)
+                self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
             if not users:
                 self.sleep(OVER)
-            for n in range(clicks):
-                if n and interval > PRESS:
-                    self.sleep(interval - PRESS)
-                shared = self.api.share(hwnd, True)
-                try:
-                    if shared:
-                        self._count((), True)
-                        self._tell(hwnd)
-                        self._count((vk,), True)
-                    if users:
-                        self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
-                    self._post(hwnd, double if n % 2 else down, mk, at)
-                    if not users:
-                        self.sleep(PRESS)
+            try:
+                for n in range(clicks):
+                    if n and interval > PRESS:
+                        self.sleep(interval - PRESS)
+                    shared = self.api.share(hwnd, True)
+                    try:
+                        if shared:
+                            self._count((), True)
+                            self._tell(hwnd)
+                            self._count((vk,), True)
+                        if users:
+                            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
+                        self._post(hwnd, double if n % 2 else down, mk, at)
+                        if not users:
+                            self.sleep(PRESS)
+                            self.api.caught_up(hwnd)
+                            self._up(shared, vk)
+                        self._post(hwnd, up, self._mk(), at, True)
                         self.api.caught_up(hwnd)
-                        self._up(shared, vk)
-                    self._post(hwnd, up, self._mk(), at, True)
-                    self.api.caught_up(hwnd)
-                    if users and shared:  # both went as one: an app that asks for the button itself sees it go up with the next move
-                        self._up(shared, vk)
-                        self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at, True)
-                        self.api.caught_up(hwnd)
-                finally:
-                    if shared:
-                        self._count((vk,), False)
-                        self.api.share(hwnd, False)
-                self.sleep(OVER)
+                        if users and shared:  # both went as one: an app that asks for the button itself sees it go up with the next move
+                            self._up(shared, vk)
+                            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at, True)
+                            self.api.caught_up(hwnd)
+                    finally:
+                        if shared:
+                            self._count((vk,), False)
+                            self.api.share(hwnd, False)
+                    self.sleep(OVER)
+            finally:
+                if covered:
+                    self.api.shield(0)
         self._mine(hwnd)
         self._front_then = front
         self._keep_front(front, hwnd)
 
     def hovers(self, x: int, y: int) -> None:
-        """NotOwn where a pointer that only moves can't be ALICE's own: the app asks the system where it is."""
-        if MESSAGE not in self.ways(self._window(int(x), int(y)), "press"):
-            raise NotOwn("this app follows only the user's own pointer when nothing is pressed")
+        """NotOwn: with no button down only the user's own pointer lies over a thing. A window that hears of any other one is told by
+        the system in the same moment that it has left, so a menu that opens under the pointer doesn't."""
+        if self._down is None:
+            raise NotOwn("what shows under the pointer shows only under the user's own")
 
     def scroll(self, delta: int, x: int | None = None, y: int | None = None, sideways: bool = False) -> None:
         """delta: 120 is one notch, up or to the right."""

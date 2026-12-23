@@ -386,7 +386,7 @@ def test_default_reviewer_posts_findings_to_the_pr(tmp_path, monkeypatch):
     found = [SimpleNamespace(text=lambda: "bug here")]
     posted = reviewer_setup(monkeypatch, tmp_path, found)
     out = prwatch.default_reviewer(make_config({"brain": ["a:m"]}))(Watch("o/r", 7), pr(), FakeAPI(), "tok")
-    assert out == "1 findings: https://x/r" and posted == [("abc123", found)] and FakeRouter.closed == 1
+    assert out == "1 finding: https://x/r" and posted == [("abc123", found)] and FakeRouter.closed == 1
 
 
 def test_default_reviewer_only_reports_in_stealth_mode(tmp_path, monkeypatch):

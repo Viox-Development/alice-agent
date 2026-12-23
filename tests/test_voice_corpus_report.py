@@ -60,7 +60,7 @@ def test_metrics_on_a_mixed_corpus():
 def test_format_report_without_a_threshold():
     rows = [_row("hit", True, True)]
     text = corpus.format_report({**corpus.metrics(rows), "rows": rows})
-    assert text.startswith("Corpus: 1 recordings")
+    assert text.startswith("Corpus: 1 recording")
     assert "voice print threshold" not in text
     assert "Missed wakes   : 0/1" in text
 

@@ -21,7 +21,7 @@ Flow:
 Rules:
 
 * If the working tree is dirty (you have your own changes), no automatic update is done; you are only notified.
-* When `require_green_ci = true` and the commit's CI is red, no automatic update is done; `alice update --force`
+* When `require_green_ci = true` and a check that main requires is red, no automatic update is done; `alice update --force`
   gets past this manually. (CI status is read with the keyless GitHub API; if it cannot be reached it counts as
   "bilinmiyor" (unknown) and the update goes ahead.)
 * If `pyproject.toml` changed, `pip install -e .` runs automatically after the update; which optional packages
@@ -438,8 +438,31 @@ def commit_log(local: str, remote: str, timeout: float = 8.0) -> list[str]:
     return out[:20]
 
 
+_FAILED = ("failure", "timed_out", "cancelled", "action_required")
+
+
+def _required_checks(timeout: float) -> frozenset[str]:
+    """The checks that GitHub wants to have passed before anything gets into main. Empty when it doesn't say."""
+    data = _api(f"/repos/{REPO}/branches/{DEFAULTS['branch']}", timeout)
+    try:
+        return frozenset(map(str, data["protection"]["required_status_checks"]["contexts"]))
+    except (KeyError, TypeError):
+        return frozenset()
+
+
+def _counts(run: dict[str, Any], required: frozenset[str]) -> bool:
+    """Does this check decide about an update of this computer? GitHub has few Macs and cancels a job that finds none
+    free, and the check over the macOS parts then fails without one failed test (#1773). So of macOS only a part whose
+    tests really failed counts, and that on a Mac."""
+    name = str(run.get("name") or "")
+    if "macos" in name.lower():
+        return sys.platform == "darwin" and ", part " in name and run.get("conclusion") in ("failure", "timed_out")
+    return not required or name in required
+
+
 def ci_state(sha: str, timeout: float = 8.0) -> str:
-    """"green" | "red" | "pending" | "unknown". Checks both classic statuses and check-runs."""
+    """"green" | "red" | "pending" | "unknown", by classic statuses and check-runs: by those that main requires, where the
+    commit has any of them, else by all."""
     if not sha:
         return "unknown"
     seen = False
@@ -451,15 +474,23 @@ def ci_state(sha: str, timeout: float = 8.0) -> str:
             return "red"
         if state == "pending":
             return "pending"
-    runs = _api(f"/repos/{REPO}/commits/{sha}/check-runs", timeout)
-    if isinstance(runs, dict) and runs.get("check_runs"):
-        seen = True
-        for run in runs["check_runs"]:
-            if run.get("status") != "completed":
-                return "pending"
-            if run.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required"):
-                return "red"
-    return "green" if seen else "unknown"
+    data = _api(f"/repos/{REPO}/commits/{sha}/check-runs?per_page=100", timeout)
+    runs = data.get("check_runs") if isinstance(data, dict) else None
+    if not runs:
+        return "green" if seen else "unknown"
+    if all(r.get("status") == "completed" and r.get("conclusion") not in _FAILED for r in runs):
+        return "green"
+    required = _required_checks(timeout)
+    deciding = [r for r in runs if _counts(r, required)]
+    if required and not any(r.get("name") in required for r in runs):
+        if any(r.get("status") != "completed" for r in runs):
+            return "pending"  # the tests join the list a few minutes after the commit
+        deciding = [r for r in runs if _counts(r, frozenset())]
+    if any(r.get("status") == "completed" and r.get("conclusion") in _FAILED for r in deciding):
+        return "red"
+    if any(r.get("status") != "completed" for r in deciding):
+        return "pending"
+    return "green"
 
 
 # --------------------------------------------------------------------------------- status

@@ -175,3 +175,15 @@ def already_so(r: random.Random) -> Case:
     state = r.random() < 0.5
     return Case(f"{label} {'açık' if state else 'kapalı'} olsun", [("page", "toggle", {"title": "Hızlı ayarlar", "label": label, "on": state, "shown": [on, off]})],
                 done=lambda s: s.state["on"] is state, right=(), plan=lambda s: iter([f"{on if state else off} zaten."]))
+
+
+@job("long", apart=True)
+def a_shopping_list(r: random.Random) -> Case:
+    names = r.sample(("Çaydanlık", "Fener", "Kilim", "Vazo", "Tepsi", "Sepet", "Abajur", "Askı", "Saksı", "Ayna"), 8)
+    want = r.sample(names, 5)
+
+    def plan(s: Screen) -> Iterator[Any]:
+        for n in want:
+            yield [click(f"add:{n}")]
+    return Case("Bunları sepete ekle: " + ", ".join(want), [("page", "shop", {"title": "Mağaza", "goods": [{"name": n, "price": r.randint(40, 900)} for n in names]})],
+                done=lambda s: sorted(s.state["cart"]) == sorted(want), right=tuple(f"add:{n}" for n in want), plan=plan, limit=120)

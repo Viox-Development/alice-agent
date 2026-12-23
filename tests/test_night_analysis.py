@@ -73,7 +73,7 @@ def test_render_and_morning_text_summarise_the_report():
     text = night.render(report)
     assert "Night report" in text and "Repeated crash" in text and "short flights" in text
     morning = night.morning_text(report)
-    assert "I found 1 things overnight" in morning
+    assert "I found 1 thing overnight" in morning
     assert night.morning_text({"date": "x", "findings": [], "insights": []}) == ""
 
 

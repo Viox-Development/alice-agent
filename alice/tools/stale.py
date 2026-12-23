@@ -38,6 +38,8 @@ ALIKE = 0.9  # the same thing has 0.94 to 1, another word on a button of the sam
 LIT = 0.7  # of the fine lines, for a thing that lit up under the pointer; another word has less in 97 of 100
 NEAR = 90  # px from the pointer
 PLAIN = 6.0  # 0-255: the spread of the grey values of an area with nothing in it
+SIDES, TALL = (36, 80, 150), 20  # px each way: what is looked at to tell a thing from its neighbours, first by itself, then with its row
+ROW = 900  # px each way: the name of a row may be at its other end
 OWN = 40  # px round her own input that she has changed herself
 APART = 0.08  # s between two looks at a place that may be moving by itself
 KEEP = 6  # pictures
@@ -295,6 +297,57 @@ class Check:
             return None
         place = x + round(to[0] / k), y + round(to[1] / k)
         return place if s.holds(*place) else LOOKS
+
+    def shows(self, x: int, y: int) -> bool:
+        """Is there anything at this point in the picture that the call was made on, which could slide?"""
+        try:
+            img, _at = self._picture()
+            s, k = self.screen, img.width / self.screen.width
+            cx, cy, wide, tall = (x - s.left) * k, (y - s.top) * k, max(SIDES) * k, TALL * k
+            return moved.anything(img.crop((max(0, round(cx - wide)), max(0, round(cy - tall)), min(img.width, round(cx + wide)), min(img.height, round(cy + tall)))))
+        except Exception:  # noqa: BLE001 - no picture: nothing can be followed either
+            return False
+
+    def followed(self, x: int, y: int) -> tuple[int, int] | None:
+        """For a later step of a call: where the thing at this point is now that her earlier ones have moved it; None: where it was,
+        or nobody can say."""
+        try:
+            img, at = self._picture()
+            if img is None or not (own := self._own(at)):
+                return None
+            if not _within(own, x, y):
+                gone = self.went(x, y)
+                return gone if isinstance(gone, tuple) else None
+            s, k = self.screen, img.width / self.screen.width
+            cx, cy, whole, to = round((x - s.left) * k), round((y - s.top) * k), None, None
+            for wide in SIDES:  # the middle of a card may be empty: its name is beside the point
+                box = (max(0, cx - round(wide * k)), max(0, cy - round(TALL * k)), min(img.width, cx + round(wide * k)), min(img.height, cy + round(TALL * k)))
+                if whole is None:
+                    whole = self._capture(s).convert("L").resize(img.size)
+                to = moved.slid(img, whole, box, k)
+                if isinstance(to, tuple):
+                    break
+        except Exception:  # noqa: BLE001 - no picture: it goes where it was meant to
+            return None
+        if to is None or isinstance(to, str) or max(map(abs, to)) <= moved.ASIDE:
+            return None
+        place = x + round(to[0] / k), y + round(to[1] / k)
+        return place if s.holds(*place) else None
+
+    def still(self, whole: Any, x: int, y: int) -> bool:
+        """Has nothing slid here since this picture of the whole screen, taken a moment ago? Only the row of the point is looked at,
+        so that it costs next to nothing: who may press it was asked in between, and a list doesn't wait for that."""
+        try:
+            s, k = self.screen, whole.width / self.screen.width
+            cx, cy = (x - s.left) * k, (y - s.top) * k
+            box = (max(0, round(cx - ROW * k)), max(0, round(cy - TALL * k)), min(whole.width, round(cx + ROW * k)), min(whole.height, round(cy + TALL * k)))
+            self._shot = None
+            from PIL import ImageChops
+
+            # Both were taken from the screen itself, so what stands still is the same to the pixel; a row that lit up keeps its letters
+            return _columns(ImageChops.difference(_fine(whole.crop(box)), _fine(now_there(s, whole, box)))) <= 3 * CARET
+        except Exception:  # noqa: BLE001 - no picture: it goes
+            return True
 
     def _busy(self, at: float) -> Any:
         """Which parts have changed in the pictures up to the one it was chosen on: a clock, a video."""

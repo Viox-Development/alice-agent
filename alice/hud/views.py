@@ -296,12 +296,13 @@ def confirm_pill_clear() -> bool:
 FRAME_ID = "live-frame"
 
 
-def live_frame(tint: str, ttl: float = 6.0) -> bool:
+def live_frame(tint: str, ttl: float = 6.0, on: tuple[int, int, int, int] | None = None) -> bool:
     """Show (or recolour) the frame; it fades by itself `ttl` seconds after the last call, so a stopped job leaves
-    nothing on the screen."""
+    nothing on the screen. on: the monitor (left, top, width, height) she works on; None: the main one."""
     if not client.pointing():
         return False
-    return client.show("frame", tint=tint, severity="info", ttl=ttl, id=FRAME_ID)
+    area = dict(zip("xywh", on)) if on is not None else {}
+    return client.show("frame", tint=tint, severity="info", ttl=ttl, id=FRAME_ID, **area)
 
 
 def live_frame_clear() -> bool:

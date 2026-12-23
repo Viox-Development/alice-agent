@@ -13,7 +13,7 @@ PART = 48_000
 def main() -> None:
     folder = Path(sys.argv[1] if len(sys.argv) > 1 else "ui-shots")
     for f in sorted(folder.glob("*")):
-        if f.suffix not in (".jpg", ".png", ".txt"):
+        if f.suffix not in (".jpg", ".png", ".webp", ".txt"):
             continue
         data = base64.b64encode(f.read_bytes()).decode()
         parts = [data[i:i + PART] for i in range(0, len(data), PART)] or [""]

@@ -96,6 +96,9 @@ def focus_window(title: str) -> str:
                 raise
         if IS_WIN and not force_foreground(getattr(w, "_hWnd", 0)):
             raise WindowNotInFront(f"could not bring '{w.title}' to the front (Windows didn't allow it; a fullscreen game may be open)")
+        from alice.tools import screens
+
+        screens.SCREENS.brought(getattr(w, "_hWnd", 0))  # the job goes on there, also when it was in front already
         return w.title
     if not title.strip():
         raise ToolError("the window title can't be empty")
@@ -481,6 +484,40 @@ def running_window(target: str) -> str | None:
     return None
 
 
+def _start(target: str) -> None:
+    """What a double click does. With two monitors the program is told which one ALICE is on: a window that has no place of its
+    own from last time came up on the main one, wherever the job was."""
+    from alice.tools import screens
+
+    place = screens.place()
+    if place is None or not _start_on(target, place):
+        os.startfile(target)  # type: ignore[attr-defined]
+
+
+def _start_on(target: str, place: tuple[int, int, int, int]) -> bool:
+    """False: Windows did not take it, nothing was started."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Info(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
+                    ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR), ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
+                    ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                    ("dwHotKey", wintypes.DWORD), ("hMonitor", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+
+    try:
+        user, shell = ctypes.WinDLL("user32"), ctypes.WinDLL("shell32", use_last_error=True)  # type: ignore[attr-defined]
+        user.MonitorFromPoint.restype, user.MonitorFromPoint.argtypes = wintypes.HMONITOR, [wintypes.POINT, wintypes.DWORD]
+        there = user.MonitorFromPoint(wintypes.POINT(place[0] + place[2] // 2, place[1] + place[3] // 2), 2)
+        # SEE_MASK_HMONITOR | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC: this thread may have no messages of its own
+        info = Info(cbSize=ctypes.sizeof(Info), fMask=0x00200000 | 0x00000400 | 0x00000100, lpFile=target, nShow=1, hMonitor=there)
+        shell.ShellExecuteExW.argtypes = [ctypes.POINTER(Info)]
+        # 1223: the user said no to Windows' question, and isn't asked a second time
+        return bool(shell.ShellExecuteExW(ctypes.byref(info))) or ctypes.get_last_error() == 1223  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - the usual way then
+        return False
+
+
 def open_app(target: str) -> str:
     """Open an app name, exe path, file or URL."""
     target = (target or "").strip()
@@ -505,15 +542,15 @@ def open_app(target: str) -> str:
             return f"opened: {target}"
         if URI_RX.match(target):
             # ms-settings:nightlight, mailto:, steam:// ...: open directly; via search, Settings took 42 sec to open.
-            os.startfile(target)  # type: ignore[attr-defined]
+            _start(target)
             return f"opened: {target}"
         p = Path(os.path.expandvars(target)).expanduser()
         if p.exists() or "://" in target or shutil.which(target):
-            os.startfile(str(p) if p.exists() else (shutil.which(target) or target))  # type: ignore[attr-defined]
+            _start(str(p) if p.exists() else (shutil.which(target) or target))
             return f"opened: {target}"
         lnk = _start_menu_lookup(target)
         if lnk:
-            os.startfile(str(lnk))  # type: ignore[attr-defined]
+            _start(str(lnk))
             return f"opened: {lnk.stem} ({lnk})"
         app = match_start_app(target)
         if app:  # every Start menu app, including Store apps (WhatsApp etc.)
@@ -522,7 +559,7 @@ def open_app(target: str) -> str:
         for line in find_installed_apps(target):
             path = line.split(": ", 1)[1]
             if path.lower().endswith(".exe"):
-                os.startfile(path)  # type: ignore[attr-defined]
+                _start(path)
                 return f"opened: {path}"
         # Last resort: the shell's own resolution (including App Paths entries). cmd.exe treats & | ^ as command
         # separators: "x&calc" must not run a second command (the target may have come from a web page).

@@ -30,8 +30,14 @@ One Gemini Live session gets the microphone as 16 kHz sound and the screen as pi
 - **"Done" needs a deed** (`deeds.py`): she says beforehand what should be there after a step and is held to it. A claim
   without a step behind it goes back to her before you see it.
 - **Sessions** (`renew.py`, `kept_line.py`): Google ends a connection after 10 to 60 minutes and says so before. The next
-  one opens in a quiet moment and the conversation goes on. A silent connection is kept for two minutes, because a free
+  one opens in a quiet moment and the conversation goes on; the old one is closed first, as a session has one connection. A silent connection is kept for two minutes, because a free
   key counts sessions.
+- **What it knows** (`live_mind.py`): one text of instructions, without the parts for tools it hasn't got. The service drops the
+  oldest part of a session on its own, so what was asked, done and still open goes along with the next picture after that.
+- **Thinking** (`live_mind.py`): `[live] one_model_thinking` sets the level for the models that take one. Such a session
+  answers in several turns, and is over only when the service says it is idle.
+- **A stronger model beside it**: in the bar it may ask a second Gemini model of the same key (`[live] one_model_advisor`) for a
+  plan or a close read. The conversation doesn't wait for it, and after 12 seconds it goes on without.
 - **Which model** (`live_models.py`): the newest one the key has that hears, sees and uses tools; at its limit, the next
   newest. `[live] one_model_name` fixes one.
 - **Usage** (`live_usage.py`): `~/.alice/voice/live-usage.jsonl`, numbers only.
@@ -40,6 +46,8 @@ Work that isn't about the screen goes to the chat model.
 
 `python scripts/live_screen_check.py` tests Google's models with drawn pictures: whether each one sees what a step
 changed. It says first how many sessions it needs, and starts with `--yes`.
+
+`python -m evals.mind` measures how much it understands and keeps in mind ([evals/mind](../../evals/mind/README.md)).
 
 ## "Hey Alice"
 

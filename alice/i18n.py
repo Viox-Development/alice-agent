@@ -160,15 +160,45 @@ def catalog(lang: str) -> dict[str, str]:
     return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
 
-def _(text: str, /, **values: Any) -> str:
-    """`text` in the user's language, with `values` filled in."""
-    out = catalog(language()).get(text, text)
+# English says "3 errors" and "1 error"; the texts are written for many, and one is put right as the numbers go in (#1763).
+# A translation is left as it is: Turkish counts without a plural. alice/app/static/i18n.js has the same words.
+COUNTED = (
+    "accounts agents answers attempts calls cases changes characters chats checks commands comments commits days deaths "
+    "degrees e-mails emails errors files findings folders hours images items jobs keys kilometres kilos knots "
+    "landings lines members messages metres miles minutes models names notes notifications pages pictures pixels "
+    "points problems projects queries questions recordings records requests results rules samples screenshots "
+    "searches sentences sources starts steps tabs tasks things times tokens tools turns versions wake-ups wakes "
+    "warnings words workflows"
+).split()
+_ONE = {"queries": "query", "searches": "search", "are": "is", "were": "was", "have": "has", "need": "needs"}
+_MANY = re.compile(r"\{(\w+)[^{}]*\} (?:((?:[A-Za-z-]+ ){0,2}?)(" + "|".join(COUNTED) + r")\b( (?:are|were|have|need)\b)?|(agree|disagree|meet)\b)")
+
+
+def _one(text: str, values: dict[str, Any]) -> str:
+    """The English `text` with "{n} errors" as "{n} error" where n is 1."""
+    def put(m: re.Match[str]) -> str:
+        if str(values.get(m[1])) != "1":
+            return m[0]
+        lead = m[0][:m[0].index("} ") + 2]
+        if m[5]:
+            return f"{lead}{m[5]}s"
+        verb = m[4].strip() if m[4] else ""
+        return f"{lead}{m[2]}{_ONE.get(m[3], m[3][:-1])}" + (f" {_ONE[verb]}" if verb else "")
+    return _MANY.sub(put, text)
+
+
+def _fill(text: str, out: str, values: dict[str, Any]) -> str:
     if not values:
         return out
     try:
-        return out.format(**values)
+        return (_one(text, values) if out == text else out).format(**values)
     except (KeyError, IndexError, ValueError):
         return text.format(**values)  # a broken translation falls back to English rather than failing
+
+
+def _(text: str, /, **values: Any) -> str:
+    """`text` in the user's language, with `values` filled in."""
+    return _fill(text, catalog(language()).get(text, text), values)
 
 
 # Speech: BCP-47 tags for the speech services and the free Edge voice used as the last fallback, per language, come
@@ -227,13 +257,7 @@ def speech_language_name(value: Any = None) -> str:
 def spoken(text: str, /, **values: Any) -> str:
     """`text` in the speech language, with `values` filled in: for what ALICE says aloud (flight callouts), which
     follows [voice] language rather than the interface."""
-    out = catalog(speech_language()).get(text, text)
-    if not values:
-        return out
-    try:
-        return out.format(**values)
-    except (KeyError, IndexError, ValueError):
-        return text.format(**values)
+    return _fill(text, catalog(speech_language()).get(text, text), values)
 
 
 def pick(en: str, tr: str) -> str:

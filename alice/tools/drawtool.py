@@ -83,7 +83,7 @@ class Draw(Tool):
             return ToolResult(why, is_error=True)
         ALICE.hook()
         life = KEEP if seconds is None else max(2.0, min(as_number(seconds, "seconds"), KEEP_MAX))
-        see = Picture()
+        see = Picture(_area(ctx))
         if str(picture or "").strip().lower() == "close_up":
             from alice.reflex import close_up
 
@@ -181,6 +181,16 @@ class _Drawn:
         half_w, half_h = (r - l) / 2 + 6, (b - t) / 2 + 6
         scale = min(half_w / abs(dx) if dx else math.inf, half_h / abs(dy) if dy else math.inf, 1.0)
         self.fields.update(x1=round(fx), y1=round(fy), x2=round(cx + dx * scale), y2=round(cy + dy * scale))
+
+
+def _area(ctx: ToolContext) -> dict[str, int] | None:
+    """The monitor of the picture the marks were chosen from. None: `Picture` asks which one she is on."""
+    from alice.tools import hands, screens
+
+    if not screens.several():
+        return None
+    s, _n = hands.pictured(ctx)
+    return {"left": s.left, "top": s.top, "width": s.width, "height": s.height}
 
 
 class Picture:

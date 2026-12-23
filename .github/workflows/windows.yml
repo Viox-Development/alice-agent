@@ -52,7 +52,7 @@ jobs:
           & installer\bundle.ps1 -Out dist\app -Tag $tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The update package: the same source, without Python and packages.
-          git archive --format=zip -o dist\alice-src.zip HEAD -- . ":!tests" ":!android" ":!evals" ":!relay" ":!.github" ":!.claude"
+          git archive --format=zip -o dist\alice-src.zip HEAD -- . ":!tests" ":!android" ":!evals/tasks" ":!relay" ":!.github" ":!.claude"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build (Inno Setup)
         shell: pwsh

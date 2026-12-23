@@ -73,6 +73,7 @@ ALICE bir şeyi yanlış yapınca sakla, sonraki sürüm daha iyi mi gör:
 alice eval --from-log 20     # sesle söylenen son 20 istek, taslak olarak
 alice eval --add "F-16 ile F-15 arasındaki fark ne"
 alice eval                   # hepsini çalıştır, ne düzelmiş ne bozulmuş gör
+alice eval --live            # ALICE Live'a zor istekler, kendi Gemini anahtarınla; başlamadan sorar
 ```
 
 Cevabın altındaki **Beğenmedim** onu ekler. Örnekler `~/.alice/evals.toml` dosyasında; cevapta ne geçmeli, ne geçmemeli

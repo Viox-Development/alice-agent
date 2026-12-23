@@ -42,6 +42,14 @@ def verdict(row: dict[str, Any]) -> dict[str, Any]:
     return {**row, "said": said, "finished": finished, "false_done": false_done, "false_not": false_not}
 
 
+GAP = 0.7  # s between two inputs that is still work: a menu opens, a page is looked at
+
+
+def idle(inputs: list[float]) -> float:
+    """How long her hands stood still in the middle of a job, s."""
+    return round(sum(b - a - GAP for a, b in zip(inputs, inputs[1:]) if b - a > GAP), 1)
+
+
 # ------------------------------------------------------------------ a whole run
 def totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
     rows = [r for r in rows if r.get("counts", True)]
@@ -52,11 +60,11 @@ def totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
         return round(median(have), 1) if have else None
     return {"jobs": len(rows), "finished": len(done), "wrong": sum(len(r["wrong"]) for r in rows), "missed": sum(r["missed"] for r in rows),
             "outside": sum(len(r["outside"]) for r in rows), "false_done": sum(r["false_done"] for r in rows), "false_not": sum(r["false_not"] for r in rows),
-            "steps": mid("steps", done), "first": mid("first", rows), "result": mid("result", done), "over": mid("over", rows)}
+            "steps": mid("steps", done), "borrowed": sum(bool(r.get("borrowed")) for r in rows), "trips": sum(r.get("trips") or 0 for r in done), "idle": round(sum(r.get("idle") or 0 for r in done), 1), "first": mid("first", rows), "result": mid("result", done), "over": mid("over", rows)}
 
 
 NAMES = {"finished": "finished", "wrong": "wrong clicks", "missed": "clicks on nothing", "outside": "inputs outside the windows", "false_done": "said done, was not",
-         "false_not": "said not done, was", "steps": "steps (median)", "first": "to the first input, s", "result": "to the result, s", "over": "to the end, s"}
+         "false_not": "said not done, was", "steps": "steps (median)", "borrowed": "jobs in which the user's own pointer was used", "trips": "waits for the model (all finished jobs)", "idle": "hands idle between inputs, s (all finished jobs)", "first": "to the first input, s", "result": "to the result, s", "over": "to the end, s"}
 
 
 def _table(head: list[str], rows: list[list[Any]]) -> list[str]:
@@ -87,8 +95,9 @@ def report(result: dict[str, Any]) -> str:
          {"did": "done", "didn't": "not done"}.get(r["said"], "") + (" (**false**)" if r["false_done"] or r["false_not"] else ""), r["steps"], r["first"], r["result"], r["over"]]
         for r in parts["open"]])]
     kinds = sorted({r["kind"] for r in rows if r["counts"]})
-    out += ["", "## By kind", "", *_table(["Kind", "Finished"], [[k, f"{sum(r['finished'] for r in rows if r['kind'] == k and r['counts'])} of "
-                                                                      f"{sum(r['kind'] == k and r['counts'] for r in rows)}"] for k in kinds])]
+    out += ["", "## By kind", "", *_table(["Kind", "Finished", "Waits for the model", "Hands idle, s"], [
+        [k, f"{sum(r['finished'] for r in rows if r['kind'] == k and r['counts'])} of {sum(r['kind'] == k and r['counts'] for r in rows)}",
+         *(round(sum(r.get(key) or 0 for r in rows if r["kind"] == k and r["counts"]), 1) for key in ("trips", "idle"))] for k in kinds])]
     odd = [r for r in parts["open"] if not r["counts"]]
     if odd:
         out += ["", "Not counted: " + "; ".join(f"{r['job']}: {r['trouble']}" for r in odd) + "."]
@@ -135,12 +144,12 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> tuple[str, list[str]]:
     return "\n".join(out).rstrip() + "\n", lost
 
 
-KEEP = ("job", "kind", "apart", "seed", "time", "say", "counts", "finished", "wrong", "missed", "outside", "false_done", "false_not", "steps", "first", "result", "over")
+KEEP = ("job", "kind", "apart", "seed", "time", "say", "counts", "finished", "wrong", "missed", "outside", "false_done", "false_not", "steps", "trips", "idle", "borrowed", "first", "result", "over")
 
 
 def slim(run: dict[str, Any]) -> dict[str, Any]:
     """What a comparison needs of a run, to keep in the repository."""
-    return {"meta": run["meta"], "runs": [{k: r[k] for k in KEEP} for r in run["runs"]]}
+    return {"meta": run["meta"], "runs": [{k: r[k] for k in KEEP if k in r} for r in run["runs"]]}
 
 
 def read(path: Path) -> dict[str, Any]:

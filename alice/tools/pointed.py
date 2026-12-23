@@ -24,7 +24,7 @@ import time
 from typing import Any, Callable
 
 from alice.reflex.target import norm, parse, same_word, tokens
-from alice.tools import hands, stale, typed, why
+from alice.tools import hands, screens, stale, typed, why
 from alice.tools.base import ToolContext, ToolError, ToolResult
 from alice.tools.hands import HOVER, LITTLE, NOT_SEEN, SEE, Step, drives, picture, places, what_changed
 
@@ -298,13 +298,15 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     theirs = next((w for w in user_windows() if norm(title) in norm(str(w.title))), None) if title and hand is not None else None
     if hand is not None and theirs is not None and theirs.handle and hand.on_top(int(theirs.handle)):
         hand.turn_to(int(theirs.handle))  # it is on the screen: no need to bring it before the user's window
+        screens.SCREENS.brought(int(theirs.handle))
     elif title and current_mode(ctx) == "drive" and not dry_run.active(ctx):
         from alice.reflex.observers import foreground_title
         from alice.tools.desktop import focus_window
 
         if norm(title) not in norm(foreground_title()):
             focus_window(title)
-    screen, monitor = hands.the_screen()
+    # The point is of the picture it was chosen in; without one it is about the window it goes to
+    screen, monitor = hands.pictured(ctx) if at not in (None, [], "") else hands.the_screen()
     tool, planned = hands.Hands(), dry_run.active(ctx)
     said = norm(goal)
     here, known, did, notes = "", False, [], []
@@ -334,6 +336,11 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
         if not planned and not known and place != "close_up" and (wrong := landed.landing(px, py)):
             raise why.Failed(stale.told(wrong, 1, 1), why.WRONG_WINDOW if wrong == stale.WINDOW else why.CHANGED)
         by_eye = place != "close_up"
+
+        def press(seen: Any) -> ToolResult:
+            return tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False, looked=True,
+                             last=(lambda: landed.still(seen, *spot)) if seen is not None else None)
+
         do = "double_click" if _DOUBLE.search(said) else "right_click" if _RIGHT.search(said) else "click"
         for turn in range(0 if planned else FOLLOWS + 1):
             if drives(ctx):  # what lights up under the pointer is not what the click did
@@ -343,15 +350,19 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             earlier, before = picture(monitor), picture(monitor)
             # The last look before the press: the same button of another row has the same name and looks the same
             went = landed.went(*pointed_at, before) if by_eye and before is not None else None
-            if went is None:
+            found = _follow(ctx, goal, went, spot, pointed_at, known, screen, edges) if went is not None else None
+            if found is not None:
+                if turn == FOLLOWS:
+                    raise why.Failed(stale.told(stale.LOOKS, 1, 1), why.CHANGED)
+                spot, here, known = found
+                continue
+            try:
+                res = press(before if turn < FOLLOWS and by_eye else None)
                 break
-            found = _follow(ctx, goal, went, spot, pointed_at, known, screen, edges)
-            if found is None:
-                break
-            if turn == FOLLOWS:
-                raise why.Failed(stale.told(stale.LOOKS, 1, 1), why.CHANGED)
-            spot, here, known = found
-        res = tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False, looked=True)
+            except hands.Slid:  # while the press was being made ready
+                continue
+        else:
+            res = press(None)
         if planned or "not sent" in res.text or not res.text.startswith("done:"):
             return res  # a preview, or the user said no to this step
         landed.did([spot])

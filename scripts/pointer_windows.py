@@ -273,8 +273,8 @@ class Check:
         from PIL import ImageChops
 
         d = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).convert("L").point(lambda v: 255 if v > 24 else 0)
-        if box:
-            d = d.crop(box)
+        # without a box: all but the taskbar, whose clock went on a minute between two pictures
+        d = d.crop(box or (0, 0, d.width, round(d.height * 0.93)))
         return d.histogram()[255]
 
     # -------------------------------------------------------------- the checks

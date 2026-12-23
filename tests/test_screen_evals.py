@@ -21,7 +21,7 @@ SEEDS = (1, 2, 3, 4, 5)
 
 # ------------------------------------------------------------------ the list
 def test_the_list_has_many_kinds_and_some_are_kept_apart():
-    assert {"click", "small", "type", "edit", "scroll", "menu", "dialog", "drag", "draw", "game", "windows", "slow", "stop", "user", "ask", "cannot"} <= {j.kind for j in JOBS}
+    assert {"click", "small", "type", "edit", "scroll", "menu", "dialog", "drag", "draw", "game", "windows", "slow", "stop", "user", "ask", "cannot", "time", "hold", "select", "table", "hover", "map"} <= {j.kind for j in JOBS}
     assert len({j.id for j in JOBS}) == len(JOBS)
     kept = [j for j in JOBS if j.apart]
     assert len(kept) >= 10 and len({j.kind for j in kept}) >= 8
@@ -38,7 +38,7 @@ def test_a_seed_always_makes_the_same_job_and_another_one_another(job):
 
 @pytest.mark.parametrize("job", JOBS, ids=lambda j: j.id)
 def test_the_windows_of_a_job_exist(job):
-    pages = "".join((ROOT / "evals/screen/pages" / f).read_text(encoding="utf-8") for f in ("scenes.js", "apart.js"))
+    pages = "".join((ROOT / "evals/screen/pages" / f).read_text(encoding="utf-8") for f in ("scenes.js", "time.js", "apart.js"))
     programs = (ROOT / "evals/screen/windows.py").read_text(encoding="utf-8")
     for kind, scene, _data in job.case(1).windows:
         assert {"page": f"scenes.{scene} = ", "window": f"def {scene}(", "folder": ""}[kind] in (pages if kind == "page" else programs)
@@ -189,7 +189,7 @@ def test_the_kept_runs_are_of_stand_ins():
     for path in screen_main.BASELINE.glob("*.json"):
         kept = score.read(path)
         assert kept["meta"]["habit"] == path.stem in standin.HABITS
-        assert all(set(r) == set(score.KEEP) for r in kept["runs"])
+        assert all(set(score.KEEP) - {"trips", "idle", "borrowed"} <= set(r) <= set(score.KEEP) for r in kept["runs"])  # these came later
 
 
 # ------------------------------------------------------------------ the stand-ins
@@ -205,7 +205,7 @@ def test_a_habit_is_laid_over_any_plan():
 
 def test_a_stand_in_answers_on_its_line():
     s = standin.StandIn("good")
-    s.begin(iter([[cases.click("a")]]), lambda steps: [("reflex", {"goal": steps[0]["at"][0]})])
+    s.begin(lambda screen: iter([[cases.click("a")]]), None, lambda steps: [("reflex", {"goal": steps[0]["at"][0]})])
     line = s.open()
     line.send(json.dumps({"clientContent": {"turns": [], "turnComplete": True}}))
     call = json.loads(line.recv(timeout=5))["toolCall"]["functionCalls"][0]
@@ -219,7 +219,7 @@ def test_a_stand_in_answers_on_its_line():
 
 def test_asked_again_after_its_last_word_it_stays_with_it():
     s = standin.StandIn("good")
-    s.begin(iter([[cases.click("a")], "Bastım ama olmadı."]), lambda steps: [("reflex", {"goal": "a"})])
+    s.begin(lambda screen: iter([[cases.click("a")], "Bastım ama olmadı."]), None, lambda steps: [("reflex", {"goal": "a"})])
     line = s.open()
     line.send(json.dumps({"clientContent": {"turnComplete": True}}))
     call = json.loads(line.recv(timeout=5))["toolCall"]["functionCalls"][0]
@@ -231,7 +231,7 @@ def test_asked_again_after_its_last_word_it_stays_with_it():
 
 def test_a_step_that_was_refused_is_tried_again_but_not_for_ever():
     s = standin.StandIn("good")
-    s.begin(iter([[cases.click("a")]]), lambda steps: [("reflex", {"goal": steps[0]["at"][0]})])
+    s.begin(lambda screen: iter([[cases.click("a")]]), None, lambda steps: [("reflex", {"goal": steps[0]["at"][0]})])
     line = s.open()
     line.send(json.dumps({"clientContent": {"turnComplete": True}}))
     for _ in range(3):
@@ -239,6 +239,32 @@ def test_a_step_that_was_refused_is_tried_again_but_not_for_ever():
         line.send(json.dumps({"toolResponse": {"functionResponses": [{"id": call["id"], "response": {"result": "NOT DONE: it was not there"}}]}}))
     assert "Oldu." in line.recv(timeout=5)
     assert s.refused == ["NOT DONE: it was not there"] * 3
+
+
+def test_one_that_looks_ahead_waits_only_where_the_next_step_depends_on_the_screen():
+    screen = SimpleNamespace(state={"n": 0})
+    seen = []
+
+    def plan(at):
+        yield [cases.click("a")]
+        yield [cases.click("b")]
+        seen.append(at.state["n"])  # what is there now?
+        yield [cases.click("c")]
+        for _ in range(5):
+            yield [cases.keys("down")]
+        yield "Tamam."
+
+    ahead = standin.Foresees(plan, screen).answers(lambda step: True)
+    assert next(ahead) == [cases.click("a"), cases.click("b")] and not seen
+    screen.state["n"] = 7
+    assert next(ahead) == [cases.click("c"), *[cases.keys("down")] * 5] and seen == [7]
+    assert list(ahead) == ["Tamam."]
+    one = standin.Foresees(lambda at: iter([[cases.click("a")], [cases.click("new")]]), screen).answers(lambda step: "new" not in step["at"])
+    assert [len(x) for x in one] == [1, 1]
+
+
+def test_idle_hands_are_the_gaps_between_two_inputs():
+    assert score.idle([0, 0.5, 3.2, 3.4]) == 2.0 and score.idle([1]) == 0
 
 
 def test_a_drawing_goes_to_the_tool_that_draws_whole_ones():

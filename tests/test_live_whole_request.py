@@ -160,3 +160,29 @@ def test_a_typed_request_waits_for_no_transcript():
     s._late = step = Step(calls=[{"name": "hands", "args": {"steps": []}}], at=time.monotonic())
     began = time.monotonic()
     assert s.words_of(step) == "Kartı öbür sütuna taşı" and time.monotonic() - began < 0.1
+
+
+def test_its_turn_does_not_end_while_what_it_handed_over_goes_on(app, monkeypatch):
+    """A whole stretch of steps comes back early with GOING ON. The turn's end would cut it off, so any word of hers waits for it."""
+    st, _ = app
+    sent, on = [], [True]
+
+    def line(m, w):
+        sent.append(json.dumps(m, ensure_ascii=False))
+        if "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard("listeyi sonuna kadar kaydır"), calls("reflex", goal='"Liste" kutusuna tıkla', at=[100, 100]))
+        elif "still being done" in sent[-1]:
+            on[0] = False
+            w.say(calls("reflex", cid="c2", goal='"Liste" kutusuna tıkla', at=[100, 100]))
+        elif "toolResponse" in m:
+            w.say(says("Kaydırıyorum." if on[0] else "Sonuna geldim."))
+
+    monkeypatch.setattr("alice.tools.going_on.now", lambda ctx: object() if on[0] else None)
+    connect_bar(monkeypatch, line)
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch)
+    got = talk(st)
+    st.send(got["text"], sid=chat.sid, first=got["first"])
+    idle(chat)
+    said = [m["content"] for m in chat.agent.messages if m["role"] == "assistant" and m.get("content")]
+    assert len(ran) == 2 and said == ["Sonuna geldim."] and sum("still being done" in s for s in sent) == 1

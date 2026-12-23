@@ -110,7 +110,7 @@ def test_tool_output_compact_and_long(out):
     ui.tool_end("3", "run_command", ToolResult("\n".join(f"s{i}" for i in range(10)), images=["img"]))
     text = out()
     assert "run_command ls" in text and "⎿ s0" in text and "s5" in text and "s6" not in text
-    assert "… +4 lines" in text and "(+1 images)" in text
+    assert "… +4 lines" in text and "(+1 image)" in text
 
 
 def test_tool_output_with_diff(out):
@@ -557,7 +557,7 @@ def test_repl_resume_existing(monkeypatch, env, out):
     monkeypatch.setattr(cli, "cleanup", lambda c: None)
     cli.repl(agent, router, ctx, cfg, resume="")
     assert agent.messages[1] == {"role": "user", "content": "eski"}
-    assert "Session loaded: 20250101-000000 (1 messages)" in out()
+    assert "Session loaded: 20250101-000000 (1 message)" in out()
     assert ctx.state["kasa_session"] == "20250101-000000"  # the memory vault's hooks continue the resumed chat
 
 

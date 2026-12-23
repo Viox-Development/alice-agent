@@ -775,7 +775,8 @@ talk_key = ""
 direct_voice = true
 # One live model does it all (#1590): with a Gemini API key, one Gemini Live session hears you, watches the screen and
 # clicks, for "Hey Alice" and for this bar in every mode; one press of the microphone then keeps it open until you press it
-# again. Your voice goes straight to it and to nothing else: no speech-to-text, no other model. While it listens or works, the screen goes to Google, up to one picture a second (apps in [safety]
+# again. Your voice goes straight to it and to nothing else: no speech-to-text. While it listens or works, the screen goes to
+# Google, up to one picture a second, and with a hard question to a second Gemini model of the same key (apps in [safety]
 # never_capture_apps are black in them); on a free key Google may use what it gets to improve its products. When it
 # can't answer, ALICE says why. false: nothing of it runs. Works from the next request.
 one_model = false
@@ -786,6 +787,12 @@ one_model = false
 one_alice = false
 # Which Gemini Live model: "auto" = the newest your key has that hears, sees and uses tools; a name fixes one.
 one_model_name = "auto"
+# How long it thinks before it acts: "auto" (the service's quickest way), "low", "medium" or "high". Only gemini-live-1 and
+# gemini-4-live take it. `alice eval --live` measures with your key whether it gets better and how much slower.
+one_model_thinking = "auto"
+# The stronger model it may ask in the bar while it goes on listening: a plan for a long job, a dense screen, a sum. Always one of
+# Google's, with the same key. "" = none.
+one_model_advisor = "gemini:gemini-flash"
 # Start while you are still talking (#1555): the bar sends what you have said so far every two seconds, shows what it
 # heard and gets ALICE's tools ready for it; nothing is done before you finish. Each of those is one more
 # speech-to-text call (Groq's free plan allows 100 a day). false: the recording is sent once, when you finish.
@@ -1070,7 +1077,7 @@ mode = "auto"
 channel = "stable"
 branch = "main"
 check_every_minutes = 60      # how often the core and the open app look in the background
-require_green_ci = true       # no automatic update if the new commit's CI is red
+require_green_ci = true       # no automatic update while a check that main requires is red or running
 startup_timeout = 12          # the check on start waits at most this many seconds
 startup_check = true          # false: no update on start, only the background checks and by hand
 ```

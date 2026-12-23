@@ -467,7 +467,9 @@ def paint(live: Messy, check: Any, screen: Any, shot: Any, times: Any) -> None:
             yield from insist('"Siyah" rengini seç', pt(*seen["black"]))
         w = window()
         seen["mid"] = (w.left + min(w.width, 1000) * 0.42, w.top + 160 + (min(w.height, 760) - 160) * 0.45)
-        yield [("hands", {"steps": plane(pt, *seen["mid"], k=0.8)})]
+        for _ in range(3):  # Paint came up after the last picture was taken: refused, and to be done again from the newest one
+            if "NOT RUN" not in json.dumps((yield [("hands", {"steps": plane(pt, *seen["mid"], k=0.8)})]), ensure_ascii=False):
+                break
         yield "Uçağı çizdim."
 
     live.took.clear()

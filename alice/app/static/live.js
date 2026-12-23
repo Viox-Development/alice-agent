@@ -73,7 +73,7 @@ const live = {
   oneKey: false,  // there is a Gemini key, so it can be turned on in the menu
   // what the open microphone hears (Ear in alice/voice/one_model_bar.py): {state, said}; and what is wrong with the
   // microphone or the way it takes, said in the card until the next words come through: {title, text}
-  hears: { state: "", said: "" }, micNote: null,
+  hears: { state: "", said: "" }, micNote: null, deaf: "",
   beside: 0,  // characters of an answer that ALICE's own pointer shows as well (alice/hud/companion.py)
   gone: false,  // ALICE herself no longer answers
   note: "",  // a line for a few seconds: another live model goes on (#1590)
@@ -126,6 +126,8 @@ function statusText() {
 // what the microphone hears right now: never just "Listening…" when that isn't all there is to say
 function hearsText() {
   const h = live.hears;
+  if (live.deaf === "stopped") return _("Not listening: no sound comes from the microphone");
+  if (live.deaf === "behind") return _("I'm catching up. Nothing you say is lost");
   if (h.state === "hearing") return h.said ? "“" + h.said + "”" : _("I hear you…");
   if (h.state === "unheard") return _("I made out no words. Say it again");
   if (h.state === "unanswered") return _("No answer came. Say it again");
@@ -458,6 +460,7 @@ function draw() {
   $("#close").hidden = live.busy;
   mic.setAttribute("aria-pressed", String(live.listening));
   mic.dataset.open = String(live.ear);
+  mic.dataset.deaf = live.listening ? live.deaf : "";
   mic.title = live.listening ? _("Turn the microphone off") : _("Talk");
   mic.setAttribute("aria-label", mic.title);
   // the card's parts
@@ -865,6 +868,7 @@ const handlers = {
     if (ev.talk === true) startRec();
     else if (ev.talk === false) stopRec();
     if (ev.ear_id && ev.hears) heardBy(ev);
+    if (ev.ear_id && ev.mic) micIs(ev);
     if (ev.ear === false && one && ev.ear_id === one.out.id) {  // closed on the server: a long silence, Stop, a failure
       closeOne();
       if (ev.why) { notGemini(ev.why); draw(); } else if (ev.closed) note(ev.closed);
@@ -1129,9 +1133,9 @@ const micName = (stream) => {
    no filter, no recording on the side. What goes wrong is said in the card; nothing else quietly takes its place. */
 const ONE_RATE = 16000;
 // {name, rate, end(), close()}; onPiece(pcm, loudest) for every piece, at `rate`. plain: without the browser's cleaning, and
-// taken at the device's own rate, as some WebViews give silence at another one
-async function capture(rate, plain, onPiece, onEnd) {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: plain ? { echoCancellation: false, noiseSuppression: false, autoGainControl: true } : true });
+// taken at the device's own rate, as some WebViews give silence at another one. raw: the wave as it is, also without the gain
+async function capture(rate, plain, onPiece, onEnd, raw) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: plain || raw ? { echoCancellation: false, noiseSuppression: false, autoGainControl: !raw } : true });
   let ctx = null;
   for (const t of stream.getTracks()) t.addEventListener("ended", () => onEnd && onEnd());  // unplugged, or taken back by the system
   const close = () => {
@@ -1150,7 +1154,8 @@ async function capture(rate, plain, onPiece, onEnd) {
     ctx.createMediaStreamSource(stream).connect(node);
     // the last piece, then the microphone goes back
     const end = () => new Promise((ok) => { ended = ok; node.port.postMessage("end"); setTimeout(ok, 300); }).then(close);
-    return { name: micName(stream), rate, end, close };
+    const wake = () => { if (ctx.state !== "running" && ctx.state !== "closed") ctx.resume(); };  // the system can suspend it
+    return { name: micName(stream), rate, end, close, wake };
   } catch (e) {
     close();
     throw e;
@@ -1158,22 +1163,67 @@ async function capture(rate, plain, onPiece, onEnd) {
 }
 // The pieces in order; those that came while one was on its way go together, so a slow moment never piles them up.
 function sender(lost) {
-  const s = { id: "", dead: false, wait: [], busy: null };
+  const s = { id: "", raw: false, dead: false, wait: [], busy: null, since: 0 };  // since: when the piece on its way was sent
   s.go = () => {
     if (s.dead || s.busy || !s.id || !s.wait.length) return;
     let bin = "";
-    for (const pcm of s.wait.splice(0)) for (const b of new Uint8Array(pcm)) bin += String.fromCharCode(b);
-    const body = { id: s.id, pcm: btoa(bin) };
+    const raw = s.wait[0].raw, n = s.wait.findIndex((p) => p.raw !== raw);  // each request has one kind of sound
+    for (const p of s.wait.splice(0, n < 0 ? s.wait.length : n)) for (const b of new Uint8Array(p.pcm)) bin += String.fromCharCode(b);
+    const body = { id: s.id, pcm: btoa(bin), plain: raw };
     const pass = (tries) => api("/api/live/voice/mic", body).then((r) => (
       r && r.error && tries ? new Promise((ok) => setTimeout(ok, 150)).then(() => pass(tries - 1)) : r));  // a request that failed on its way
+    s.since = performance.now();
     s.busy = pass(3).then((r) => {
       s.busy = null;
       if (!r || r.ok === false) { s.dead = true; lost(); } else s.go();
     });
   };
-  s.push = (pcm) => { s.wait.push(pcm); s.go(); };
+  s.push = (pcm) => { s.wait.push({ pcm, raw: s.raw }); s.go(); };
   s.all = async () => { s.go(); while (s.busy) await s.busy; };
   return s;
+}
+/* An input that also carries what the computer plays (a streaming mixer's mix, "Stereo Mix"): ALICE takes that out of the wave
+   (alice/voice/mixed_in.py), which the browser's cleaning would bend. So such an input is opened raw. By its name:
+   "mixed", or "room" for one that only seemed to be. `last`: what the microphone was the last time. */
+const mixedMics = { of: {}, told: {}, last: "" };
+try { Object.assign(mixedMics, JSON.parse(localStorage.getItem("alice.live.mixed") || "{}")); } catch (e) { /* no storage: found out again */ }
+const isMixed = (name) => mixedMics.of[name] === "mixed";
+function keepMixed() {
+  try { localStorage.setItem("alice.live.mixed", JSON.stringify(mixedMics)); } catch (e) { /* the same */ }
+}
+async function openMic(rate, onPiece, onEnd, out) {
+  let raw = isMixed(mixedMics.last);
+  let mic = await capture(rate, plainMic, onPiece, onEnd, raw);
+  if (mic.name && isMixed(mic.name) !== raw) {  // another microphone than the last time
+    mic.close();
+    raw = !raw;
+    out.wait = [];
+    mic = await capture(rate, plainMic, onPiece, onEnd, raw);
+  }
+  out.raw = raw;
+  for (const p of out.wait) p.raw = raw;
+  if (mic.name && mixedMics.last !== mic.name) { mixedMics.last = mic.name; keepMixed(); }
+  return mic;
+}
+async function micIs(ev) {  // what ALICE found out about the microphone while it is open
+  const o = one;
+  if (!o || o.out.id !== ev.ear_id || o.ending) return;
+  const name = o.m.name, what = ev.mic;
+  if (what === "plain" || (what === "room" && isMixed(name))) {
+    if (what === "plain" && mixedMics.of[name] === "room") return;
+    mixedMics.of[name] = what === "plain" ? "mixed" : "room";
+    keepMixed();
+    if (o.out.raw === isMixed(name) || !o.open_again) return;
+    await o.open_again(isMixed(name));  // the old one goes on until the new one gives sound: no word is lost
+    return;
+  }
+  const choose = ev.better ? _("Choose {better} in the sound settings.", { better: ev.better }) : _("Choose your own microphone in the sound settings.");
+  if (mixedMics.told[name] === what || (what !== "mixed" && what !== "unsure")) return;
+  mixedMics.told[name] = what;
+  keepMixed();
+  live.micNote = { title: _("{mic} also carries what the computer plays", { mic: name }), text: what === "mixed"
+    ? _("ALICE leaves that out and hears only you.") : _("ALICE can't tell it from your voice yet, so she may take it for yours.") + " " + choose };
+  draw();
 }
 let one = null, early1 = null;  // one: the microphone while the one live model has it
 function heardBy(ev) {  // what the service makes of it (Ear in alice/voice/one_model_bar.py)
@@ -1189,6 +1239,7 @@ function micOff() {  // however it ends, the microphone is given back and the ba
   hold(false);
   root.style.removeProperty("--lv-level");
   live.ear = live.listening = false;
+  live.deaf = "";
   live.hears = { state: "", said: "" };
   if (live.phase === "listening") live.phase = live.busy ? "acting" : live.steps.length || live.reply ? "done" : "idle";
   return o;
@@ -1196,6 +1247,18 @@ function micOff() {  // however it ends, the microphone is given back and the ba
 function closeOne() {
   const o = micOff();
   if (o) { o.mic.close(); if (o.out.id) api("/api/live/voice/cancel", { id: o.out.id }); }
+  draw();
+}
+/* The bar never says that it listens while it doesn't (#1752): "stopped": the microphone gives no pieces any more;
+   "behind": ALICE takes none, as on a computer that is busy. They wait here, in order, and she gets them all. */
+const DEAF = 1500;  // ms
+function checkDeaf(o) {
+  const now = performance.now();
+  const is = now - o.m.at > DEAF ? "stopped" : (o.out.busy ? now - o.out.since : o.out.id ? 0 : now - o.m.began) > DEAF ? "behind" : "";
+  if (is === "stopped") o.mic.wake();
+  if (is === live.deaf || o.ending) return;
+  live.deaf = is;
+  if (is === "stopped") root.style.setProperty("--lv-level", "0");
   draw();
 }
 async function endOne() {  // the key was let go, or the button pressed again: what was said is the request
@@ -1227,7 +1290,7 @@ async function startOne(open) {
   live.hears = { state: "", said: "" };
   live.micNote = null;
   early1 = null;
-  const m = { loudest: 0, told: "", name: "", began: performance.now(), heard: 0, last: 0 };
+  const m = { loudest: 0, told: "", name: "", began: performance.now(), heard: 0, last: 0, at: 0 };
   levels = [];
   const out = sender(() => {
     if (!one || one.out !== out) return;
@@ -1236,22 +1299,25 @@ async function startOne(open) {
   });
   let mic = null;
   const again = () => { if (one && one.out === out && checkMic(m, performance.now() - m.began)) { closeOne(); startOne(open); } };
+  const pieces = (pcm, loudest) => {
+    out.push(pcm);
+    const now = performance.now(), lv = Math.min(1, loudest * 2);
+    m.at = now;
+    if (!one || one.out !== out) return;
+    root.style.setProperty("--lv-level", String(lv));
+    m.loudest = Math.max(m.loudest, loudest);
+    if (isVoice(lv, now)) { m.heard = m.heard || now; m.last = now; }
+    again();
+  };
+  const gone = () => {
+    if (!one || one.out !== out) return;
+    const name = one.m.name;
+    if (one.open) closeOne(); else endOne();  // a held key: what was said until then counts
+    live.micNote = { title: _("{mic} is gone", { mic: name }), text: _("Plug it in again, or choose another one in the sound settings, then press the microphone.") };
+    draw();
+  };
   try {
-    mic = await capture(ONE_RATE, plainMic, (pcm, loudest) => {
-      out.push(pcm);
-      const now = performance.now(), lv = Math.min(1, loudest * 2);
-      if (!one || one.out !== out) return;
-      root.style.setProperty("--lv-level", String(lv));
-      m.loudest = Math.max(m.loudest, loudest);
-      if (isVoice(lv, now)) { m.heard = m.heard || now; m.last = now; }
-      again();
-    }, () => {
-      if (!one || one.out !== out) return;
-      const name = one.m.name;
-      if (one.open) closeOne(); else endOne();  // a held key: what was said until then counts
-      live.micNote = { title: _("{mic} is gone", { mic: name }), text: _("Plug it in again, or choose another one in the sound settings, then press the microphone.") };
-      draw();
-    });
+    mic = await openMic(ONE_RATE, pieces, gone, out);
   } catch (e) {
     opening = false;
     showError(micError(e));
@@ -1259,10 +1325,24 @@ async function startOne(open) {
   }
   opening = false;
   m.name = mic.name || _("The microphone");
-  m.began = performance.now();
+  m.began = m.at = performance.now();
   // also when not a single piece comes, as from an audio engine that never started
-  const watch = setInterval(() => { if (one && one.out === out) again(); else clearInterval(watch); }, 500);
+  const watch = setInterval(() => { if (!one || one.out !== out) { clearInterval(watch); return; } again(); if (one && one.out === out) checkDeaf(one); }, 500);
   one = { open, mic, out, m };
+  one.open_again = async (raw) => {
+    const o = one, had = o.mic;
+    let turn = false;
+    let next;
+    try {
+      next = await capture(ONE_RATE, plainMic, (pcm, loudest) => { if (turn) pieces(pcm, loudest); }, gone, raw);
+    } catch (e) { return; }  // it goes on as it was
+    if (one !== o || o.ending) { next.close(); return; }
+    await had.end();
+    out.raw = raw;
+    turn = true;
+    o.mic = next;
+    if (one !== o) next.close();
+  };
   live.listening = true;
   live.phase = "listening";
   hold(true);
@@ -1281,7 +1361,7 @@ async function startOne(open) {
   if (live.attached) await attachToVoice(one);  // before the words it goes with
   for (const f of live.files) f.given = false;  // an earlier microphone knew them, not this one
   // so do the files, but a long one is read while the user already speaks
-  if (live.files.length) await Promise.race([giveFiles(), new Promise((ok) => setTimeout(ok, 2000))]);  // the microphone counts as gone after 4 s without sound
+  if (live.files.length) await Promise.race([giveFiles(), new Promise((ok) => setTimeout(ok, 2000))]);
   out.go();
   if (!one || one.out !== out) return;  // closed meanwhile
   if (open) {
@@ -1487,6 +1567,11 @@ function pressMic() {
 }
 
 /* ------------------------------------------------------------------ controls and keys */
+// a page that is closed while it listens says so: ALICE would keep the microphone's connection for a while
+window.addEventListener("pagehide", () => {
+  if (one && one.out.id) fetch("/api/live/voice/cancel", { method: "POST", keepalive: true, body: JSON.stringify({ id: one.out.id }),
+    headers: { "X-Alice-Token": TOKEN, "Content-Type": "application/json" } });
+});
 $("#mode").addEventListener("click", () => openMenu(menu.hidden));
 mic.addEventListener("click", pressMic);
 $("#stop").addEventListener("click", stop);

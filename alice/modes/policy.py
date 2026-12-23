@@ -72,7 +72,7 @@ class BackgroundRefusalError(ModeRefusalError):
 
 # Tools that drive the real mouse and keyboard: in Background mode only their observation verbs pass. ui_act goes
 # through the OS's Background executor instead (alice/modes/background/runtime.py).
-FOREGROUND_TOOLS = frozenset({"computer", "computer_task", "reflex", "hands", "sketch"})
+FOREGROUND_TOOLS = frozenset({"computer", "computer_task", "reflex", "hands", "play", "sketch"})
 
 
 def current_mode(ctx: Any) -> str:

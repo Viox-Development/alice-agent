@@ -49,7 +49,8 @@ class FakeProc:
         self.argv, self.kwargs = argv, kwargs
         self.pid = 4242 + len(FakeProc.instances)
         self.killed = False
-        FakeProc.instances.append(self)
+        if "blender" in str(argv[0] if isinstance(argv, (list, tuple)) else argv).lower():
+            FakeProc.instances.append(self)  # Popen is replaced for everybody: a thread another test left behind doesn't count
         stdout = kwargs.get("stdout")
         if hasattr(stdout, "write"):
             stdout.write(self.output.encode("utf-8"))

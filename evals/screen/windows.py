@@ -90,7 +90,7 @@ class Kit:
         self.root.update()
         if self.first is not None:
             self.first.focus_force()
-        self.tell(ev="up")
+        self.tell(ev="up", pid=os.getpid())
         self._where()
         self.root.mainloop()
 

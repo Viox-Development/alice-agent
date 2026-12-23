@@ -92,6 +92,8 @@ hızlıdır, çalışırken onunla konuşabilirsin. Gemini API anahtarı ister, 
 Senin için ne değişir:
 
 * Bir basış mikrofonu açar; yeniden basana kadar ya da bir dakika hiç konuşmazsan kapanana kadar açık kalır.
+* Mikrofon düğmesi dolu kırmızıysa seni dinliyordur. İçi boş ve turuncuysa o an ses gelmiyordur; nedenini çubukta yazar, ses gelince kendiliğinden düzelir.
+* Bazı girişlerde senin sesinin yanında bilgisayarın kendi sesi de olur: yayın mikserinin karışımı, "Stereo Mix", sanal kablo. ALICE müziği, videoyu ve aramadaki sesleri oradan ayıklar, yalnız seni duyar (Windows ve Linux). Ayırt edemezse çubukta bir kez söyler ve daha iyi bir mikrofonun adını verir. "Hey Alice" da aynısını yapar.
 * Kalıcı bir isteği tutar: "bundan sonra her parmak şıklattığımda Gönder'e bas". Dur diyene kadar geçerlidir.
 * **Mikrofon açıkken sesin, o dinlerken ya da çalışırken de ekranın Google'a gider**, saniyede en çok bir görüntü.
   Ücretsiz anahtarda Google ikisini de ürünlerini geliştirmek için kullanabilir.
@@ -113,6 +115,7 @@ Yeri Ayarlar → ALICE → **Bilgisayar kontrolü**. En çok sorulanlar:
 | **Ben konuşurken başla** | sen konuşurken hazırlanır, bitirince yapar |
 | **Önceden hazırla** | sen konuşurken penceredeki adları okur, tıklama daha çabuk gelir; bilgisayarından çıkmaz |
 | **ALICE bilgisayarını nasıl kullansın** | kendi sözlerinle, örneğin "tarayıcı sekmelerimi hiç kapatma" |
+| **Yapmadan önce düşünsün** | tek canlı modelin önce ne kadar düşüneceği: uzun ve belirsiz isteklerde daha iyi, biraz daha yavaş |
 | **Hız** | tıklamadan önce yerini ne kadar göstersin |
 | **ALICE'in görmediği uygulamalar** | aldığı her görüntüde pencereleri siyah çıkar |
 
@@ -125,7 +128,8 @@ Kısayolu değiştirince çekirdeği yeniden başlat (Ayarlar → Sistem → Çe
 * Söylediğin ses ya da yazıya dökme servisine, yazdığın sohbet modeline, ekran da ona bakan modele gider.
 * Bilgisayarında **Yeni konuşma** diyene kadar konuşmanın yazısı, resimsiz küçük bir adım kaydı ve işlerin ne kadar
   sürdüğü kalır.
-* ALICE ses de ekran görüntüsü de saklamaz.
+* ALICE ses de ekran görüntüsü de saklamaz. Mikrofon açıkken bilgisayarın çaldığını da dinler, mikrofona karışanı ayıklamak
+  için. Bunun son 8 saniyesi bellekte durur, hiçbir yere gitmez.
 
 ## Telefondan
 

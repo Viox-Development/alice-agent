@@ -326,6 +326,9 @@ class Microphone:
         self._peak = 0.0
         self._stream = None
         self.name = ""
+        self.tell: Callable[[str, str], None] | None = None  # what is with this input (`MixedIn`), and a better one
+        self._mixed: Any = None  # takes out what the computer plays, where this input has that in it too
+        self._ready = b""
 
     def _open(self):
         sd = self._sd
@@ -363,7 +366,15 @@ class Microphone:
             used.__exit__(None, None, None)
             raise
         self._stream, self._used = st, used
+        from alice.voice.mixed_in import MixedIn
+
+        self._ready = b""
+        self._mixed = MixedIn(self.name, True, self._says)
         return self
+
+    def _says(self, what: str) -> None:
+        if self.tell is not None:
+            self.tell(what, self._mixed.better() if what == "unsure" else "")
 
     def __exit__(self, *exc) -> None:
         if self._stream is not None:
@@ -373,6 +384,9 @@ class Microphone:
             except Exception:  # noqa: BLE001
                 pass
             self._stream = None
+        mixed, self._mixed = self._mixed, None
+        if mixed is not None:
+            mixed.close()
         used, self._used = getattr(self, "_used", None), None
         if used is not None:
             used.__exit__(None, None, None)
@@ -386,8 +400,14 @@ class Microphone:
     def read(self) -> bytes:
         if self._stream is None:  # reopen failed: the caller should try again
             raise OSError("microphone is closed")
-        data, _ = self._stream.read(self.FRAME)
-        data = bytes(data)
+        size = self.FRAME * 2
+        while len(self._ready) < size:  # now and then a little waits in there, and comes with the next one
+            data = bytes(self._stream.read(self.FRAME)[0])
+            clean = data if self._mixed is None else self._mixed.clean(data)
+            if clean and any(data) and not any(clean):
+                clean = b"\x01\0" + clean[2:]  # only the computer was heard; but nothing at all means a microphone that is off
+            self._ready += clean
+        data, self._ready = self._ready[:size], self._ready[size:]
         return self._apply_gain(data) if self.auto_gain else data
 
     _room: tuple[float, ...] = ()  # the peaks of the last 2 s

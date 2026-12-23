@@ -521,8 +521,8 @@ class FeedMonitor:
         if self.notify is not None:
             lines = [n.line() for n in held[:DIGEST_LINES]]
             more = len(held) - len(lines)
-            body = "\n".join(lines) + (f"\n… ve {more} tane daha" if more > 0 else "")
-            self.notify(Notification(title=f"{feed.name}: {len(held)} yeni", body=body, severity="info",
+            body = "\n".join(lines) + ("\n" + _("… and {n} more", n=more) if more > 0 else "")
+            self.notify(Notification(title=_("{name}: {n} new", name=feed.name, n=len(held)), body=body, severity="info",
                                      topic=feed.topic or feed.connector, kind="info"))
         self._wake_agent(feed, held)
 
