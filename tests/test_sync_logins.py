@@ -460,3 +460,10 @@ def test_what_another_account_was_told_about_the_sign_ins_does_not_count_for_a_n
     w.pc1.new, w.pc1.every_key = "devices", True
     w.run(w.pc1)
     assert set(w.devices.data) == {lg.PROV + CLAUDE} and not w.cloud.data
+
+
+def test_a_tool_server_s_token_stays_on_the_computer():
+    from alice.mcp import secret_env
+
+    assert not lg.env_name_ok(secret_env("notes") + "API_TOKEN")
+    assert lg.marked({"env": [], "env_off": []}, ["MCP_NOTES_API_TOKEN", "GEMINI_API_KEY"], True) == ["GEMINI_API_KEY"]

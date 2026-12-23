@@ -85,7 +85,9 @@ def login_name_ok(name: Any) -> bool:
 
 
 def env_name_ok(name: Any) -> bool:
-    return isinstance(name, str) and bool(_ENV_NAME.fullmatch(name)) and not _ENV_NEVER.fullmatch(name)
+    """May a key of this name go to the cloud? Not a tool server's own token (alice/mcp.py secret_env): those programs run on
+    this computer alone."""
+    return isinstance(name, str) and bool(_ENV_NAME.fullmatch(name)) and not _ENV_NEVER.fullmatch(name) and not name.startswith("MCP_")
 
 
 def _sha(data: bytes) -> str:

@@ -52,8 +52,7 @@ def note(folder, rel, text, at=None):
 def test_a_new_memory_s_empty_notes_never_stand_against_a_real_one(tmp_path, monkeypatch):
     empty = "nothing yet"
     monkeypatch.setattr(mem, "STARTING", frozenset({hashlib.sha256(empty.encode()).hexdigest()}))
-    vault, folders = Dict(), {s: tmp_path / s[:3] for s in ("pc:aaaaaaaaaaaa", "cloud", "web", "pc:bbbbbbbbbbbb")}
-    folders["pc:bbbbbbbbbbbb"] = tmp_path / "second"
+    vault, folders = Dict(), {s: tmp_path / s.replace(":", "-") for s in ("pc:aaaaaaaaaaaa", "cloud", "web", "pc:bbbbbbbbbbbb")}
     sides = {s: mem.MemorySync(f, tmp_path / f"state-{f.name}", s) for s, f in folders.items()}
     first, web = folders["pc:aaaaaaaaaaaa"], folders["web"]
     note(first, RULES, "call her Ada", at=time.time() - 9000)

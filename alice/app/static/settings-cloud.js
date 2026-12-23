@@ -479,7 +479,7 @@ function sxCloudState(page, d, cloud, up, used) {
 /* What a key is called by people who never saw a .env file. */
 const SX_KEYS = { GEMINI_API_KEY: "Gemini", ANTHROPIC_API_KEY: "Claude", OPENAI_API_KEY: "OpenAI", OPENROUTER_API_KEY: "OpenRouter", GROQ_API_KEY: "Groq",
   CEREBRAS_API_KEY: "Cerebras", MISTRAL_API_KEY: "Mistral", NVIDIA_API_KEY: "NVIDIA", COHERE_API_KEY: "Cohere", SAMBANOVA_API_KEY: "SambaNova", ZAI_API_KEY: "Z.ai",
-  AI_GATEWAY_API_KEY: "Vercel AI Gateway", ELEVENLABS_API_KEY: "ElevenLabs", YOUTUBE_API_KEY: "YouTube", STEAM_API_KEY: "Steam" };
+  GITHUB_TOKEN: "GitHub", AI_GATEWAY_API_KEY: "Vercel AI Gateway", ELEVENLABS_API_KEY: "ElevenLabs", YOUTUBE_API_KEY: "YouTube", STEAM_API_KEY: "Steam" };
 const sxKeyName = (k) => (SX_KEYS[k] ? _("Your {name} key", { name: SX_KEYS[k] }) : k);
 const sxLoginName = (x) => _("Your {name} account", { name: SX_AI[x.provider] || x.provider });
 const sxLoginWho = (x) => { const n = x.name.replace(/\.json$/, ""), at = n.indexOf(x.provider + "-"); return at === 0 ? n.slice(x.provider.length + 1) : n; };

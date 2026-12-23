@@ -327,27 +327,36 @@ def host_side() -> None:
             check(f"outside, the {name} can't open {path.name}", got.returncode != 0, path)
 
 
+def _answers_at(address: str, port: int) -> bool:
+    try:
+        socket.create_connection((address, port), 3).close()
+        return True
+    except OSError:
+        return False
+
+
 def network() -> None:
     mine = [x["local"] for i in json.loads(run("ip", "-j", "-4", "addr").stdout) for x in i.get("addr_info", [])]
-    opened = []
+    opened, ports = [], set()
     for port in (80, 443, 8443):  # ports the filter lets out, so that only the address can be the reason
-        s = socket.socket()
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("0.0.0.0", port))
-        except OSError:
-            continue
-        s.listen(16)
-        opened.append((s, port))
-    ports = [p for _, p in opened]
-    seen = all(socket.create_connection((a, ports[0]), 3) for a in mine)
-    check("the host does listen", ports and seen, mine)
+        for address in mine:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((address, port))
+            except OSError:
+                continue
+            s.listen(16)
+            opened.append(s)
+            ports.add(port)
+    seen = [a for a in mine for p in ports if not _answers_at(a, p)]
+    check("the host does listen", ports and not seen, (mine, seen))
     hosts = [a for a in mine if not a.startswith("127.")] + ["10.0.2.2", "10.0.2.3", "169.254.169.254", "168.63.129.16", "172.17.0.1", "192.168.0.1"]
-    got = inside(ONE, NET, json.dumps([[h, p] for h in hosts for p in ports]))
+    got = inside(ONE, NET, json.dumps([[h, p] for h in hosts for p in sorted(ports)]))
     check("the internet is there", got.get("outside") is True, got)
     check("the host and private networks are not", got.get("reached") == [], got)
     check("no mail goes out", got.get("mail") is False and got.get("smtps") is False, got)
-    for s, _ in opened:
+    for s in opened:
         s.close()
 
 

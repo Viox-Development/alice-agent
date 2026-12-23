@@ -123,6 +123,13 @@ STARTING = frozenset({
     "aeb2313506525b68297b25c2bcbc6ab8b05d4522922de73facf145be40a46a74",  # Kurallar.md
     "578ab92cb7f7b4e050b834b7c7f6b85efbf1ec447f01a7d11f8a939d8e0ddd2d",  # Last-Session.md
     "e2cc8ad943a457eaee6ff93706926cf744bcac4dbcc5f6304cf30d9ccabe3c9e",  # Threads.md
+    # the same ones as Windows writes them, with its line ends
+    "7f9e2c8e74d08ec6306d75b33500de1cc83eb30f18d2bd6a214b4380481de1cb",  # Core.md
+    "4ce73123ecd833a334a18a9fe31ae1fda4b9f5087ff956e65e99bb707fdd1514",  # Journal.md
+    "002644cad88490d7d098c74f15f62484e290612f592216c57c12f8a862515ffd",  # Kurallar-Detay.md
+    "df7d17450ab015e7ac9765e7405defb2c5a01862aa933ee96999cf6e0cea406e",  # Kurallar.md
+    "faaff82829d48541b723901438f3438d34e43f040c779e8c97e3d85731fd8e8c",  # Last-Session.md
+    "77a1769f9e2fb4adc2dad5ec801af302474f8c76cf329a7773a132c0edde5d82",  # Threads.md
 })
 
 Entry = tuple[str, int, float]  # (sha256, size, mtime)

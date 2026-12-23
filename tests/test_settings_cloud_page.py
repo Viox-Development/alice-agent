@@ -698,7 +698,7 @@ def test_the_question_says_what_goes_and_one_yes_gives_all_of_it():
         HOME | ASKED,
         """
         await draw();
-        has(dialog.textContent, "Should it all work in the cloud too?", "Your 3 API keys go there: Gemini, Groq, GITHUB_TOKEN.", "The 214 notes ALICE keeps about you go there.",
+        has(dialog.textContent, "Should it all work in the cloud too?", "Your 3 API keys go there: Gemini, Groq, GitHub.", "The 214 notes ALICE keeps about you go there.",
           "Keys and notes you add later follow by themselves.", "Your AI accounts stay as they are.", "The server can read what goes there.", "take it back in Settings, Cloud and phone");
         eq([...dialog.all()].filter((n) => n.tagName === "BUTTON").map((b) => b.textContent), ["Yes, all of it", "Let me choose", "Not now"]);
         eq(sent("give").length, 0);  // nothing before the press
