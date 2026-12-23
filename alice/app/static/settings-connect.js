@@ -143,9 +143,9 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
 SX_DRAW.apikeys = async () => {
   const d = (await api("/api/keys")) || {};
   const page = sxPage(_("Model keys and accounts"), (ALICE_WEB
-    ? _("Paste the key and save: it's used right away. Your keys are kept with your ALICE on the server, which uses them for you, so the server can read them")
-    : _("Paste the key and save: it's used right away, no restart needed. They all stay on this computer in ") + (d.path || "~/.alice/.env"))
-    + _(". At least two model keys (e.g. Gemini + Groq) keep ALICE going when one hits its quota."));
+    ? _("Paste the key and save: it's used right away. Your keys are kept with your ALICE on the server, which uses them for you, so the server can read them. At least two model keys (e.g. Gemini + Groq) keep ALICE going when one hits its quota.")
+    : _("Paste the key and save: it's used right away, no restart needed. They all stay on this computer in ") + (d.path || "~/.alice/.env")
+      + _(". At least two model keys (e.g. Gemini + Groq) keep ALICE going when one hits its quota.")));
   const byKey = Object.fromEntries((d.keys || []).map((x) => [x.key, x]));
   const isModel = (x) => !!(x.provider || (byKey[x.part_of] || {}).provider);
   // a key in parts (an id and a secret) is one entry

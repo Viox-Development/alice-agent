@@ -1187,6 +1187,7 @@ function applyStatus(s) {
   if (st.version) $("#ver").textContent = "ALICE " + st.version;
   if ("update" in s) renderUpdate(s.update);
   if (st.user) { $("#userName").textContent = st.user; $("#avatar").textContent = st.user[0].toUpperCase(); }
+  else if (ALICE_WEB) $("#userName").textContent = _("Your account");  // nobody has told ALICE a name yet
   if (st.mode) {
     const [label, , icon] = MODES[st.mode] || [st.mode, "", IC.shield];
     $("#modeLabel").textContent = label;
