@@ -14,6 +14,9 @@ from typing import Any
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}")
 
+_PARTS = frozenset({"Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific"})
+_zone = ""  # what apply() took on
+
 
 def check(name: Any) -> str:
     """The zone's name when it is one that this machine knows, else ""."""
@@ -38,12 +41,20 @@ def _value(name: str) -> str:
     return f":{file}" if file.is_file() else ""
 
 
+def city() -> str:
+    """The city that the person's zone is named after ("Istanbul"), or "" when nobody said a zone or it names none."""
+    area, _sep, place = _zone.partition("/")
+    return place.rsplit("/", 1)[-1].replace("_", " ") if area in _PARTS else ""
+
+
 def apply(name: Any) -> bool:
     """Local time is this zone's from now on. False when nothing was changed."""
     name = check(name)
     value = _value(name) if name and hasattr(time, "tzset") else ""
     if not value:
         return False
+    global _zone
+    _zone = name
     os.environ["TZ"] = value
     time.tzset()  # type: ignore[attr-defined, unused-ignore]
     return True

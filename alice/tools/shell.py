@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from alice import winconsole
+from alice import hosts, winconsole
 from alice.tools.base import DANGER, EXEC, Tool, ToolContext, ToolError, ToolResult, obj, smart_truncate, truncate
 
 IS_WIN = sys.platform == "win32"
@@ -257,9 +257,15 @@ def _env() -> dict[str, str]:
     from alice.config import LOADED_ENV_KEYS
 
     env = dict(os.environ)
-    for k in _GH_ENV:
-        if k in LOADED_ENV_KEYS:
-            env.pop(k, None)
+    if hosts.place() == hosts.WEB:
+        # nobody has a gh login or a saved git password there: without the key, `git push` would ask for one
+        from alice.tools.github import TOKEN_ENVS, git_env
+
+        git_env(next((env[k] for k in TOKEN_ENVS if env.get(k)), None), env)
+    else:
+        for k in _GH_ENV:
+            if k in LOADED_ENV_KEYS:
+                env.pop(k, None)
     env.setdefault("PYTHONIOENCODING", "utf-8")
     env.setdefault("PYTHONUTF8", "1")
     return env

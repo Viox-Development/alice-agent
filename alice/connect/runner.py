@@ -13,6 +13,7 @@ from typing import Any
 from alice.i18n import _
 from alice.connect import store
 from alice.connect.manifest import Action, Auth, Manifest
+from alice.places import way
 
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # Also Google's camelCase names like {calendarId}
 TIMEOUT = 30.0
@@ -48,13 +49,13 @@ def token_for(m: Manifest) -> str:
 
     row = store.get(m.name)
     if not row.get("access_token"):
-        raise ConnectError(_("{label} is not connected. To connect: alice connect {name}", label=m.label, name=m.name))
+        raise ConnectError(_("{label} is not connected. To connect: {how}", label=m.label, how=way(f"alice connect {m.name}")))
     if store.expired(row):
         if not row.get("refresh_token"):
-            raise ConnectError(_("{label}: the session ended; connect again: alice connect {name}", label=m.label, name=m.name))
+            raise ConnectError(_("{label}: the session ended; connect again: {how}", label=m.label, how=way(f"alice connect {m.name}")))
         cid = os.environ.get(m.auth.client_id_env, "").strip()
         if not cid:
-            raise ConnectError(_("{env} is missing; add it to ~/.alice/.env and connect again.", env=m.auth.client_id_env))
+            raise ConnectError(_("{env} is missing; add it ({how}) and connect again.", env=m.auth.client_id_env, how=way("~/.alice/.env")))
         try:
             row = oauth.refresh(m.auth, m.name, cid, os.environ.get(m.auth.client_secret_env, "").strip())
         except oauth.OAuthError as e:
@@ -73,13 +74,13 @@ def ready(m: Manifest) -> tuple[bool, str]:
         return False, _("{env} is missing", env=a.env) + (f" — {a.help}" if a.help else "")
     row = store.get(m.name)
     if not row.get("access_token"):
-        return False, _("not connected (alice connect {name})", name=m.name)
+        return False, _("not connected ({how})", how=way(f"alice connect {m.name}"))
     if store.expired(row) and not row.get("refresh_token"):
-        return False, _("the session ended (alice connect {name})", name=m.name)
+        return False, _("the session ended ({how})", how=way(f"alice connect {m.name}"))
     from alice.connect import oauth
 
     if oauth.needs_sign_in(m.name):
-        return False, _("the sign-in is invalid; sign in again (alice connect {name})", name=m.name)
+        return False, _("the sign-in is invalid; sign in again ({how})", how=way(f"alice connect {m.name}"))
     return True, _("connected")
 
 
@@ -92,7 +93,7 @@ def _apply_auth(m: Manifest, headers: dict[str, str], query: dict[str, Any]) -> 
         return
     key = api_key(a)
     if not key:
-        raise ConnectError(_("{env} is missing for {label}. Add it to the ~/.alice/.env file.", env=a.env, label=m.label)
+        raise ConnectError(_("{env} is missing for {label}. Add it: {how}.", env=a.env, label=m.label, how=way("~/.alice/.env"))
                            + (f" Anahtar: {a.help}" if a.help else ""))
     if a.kind == "bearer":
         headers["Authorization"] = f"Bearer {key}"
@@ -223,7 +224,7 @@ def _request(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeou
                 continue
         break
     if r.status_code == 401:
-        raise ConnectError(_("{label}: permission denied (401). Connect again: alice connect {name}", label=m.label, name=m.name))
+        raise ConnectError(_("{label}: permission denied (401). Connect again: {how}", label=m.label, how=way(f"alice connect {m.name}")))
     if r.status_code == 429:
         raise ConnectError(_("{label}: rate limit hit (429); try again in a bit.", label=m.label))
     if r.status_code >= 400:

@@ -50,7 +50,8 @@ SX_DRAW.connect = async () => {
   for (const c of rest.slice().sort((a, b) => b.ready - a.ready)) list.appendChild(line(c));
   if (!rest.length) list.appendChild(sxEmpty(_("No services yet.")));
 
-  sxGoogle(page, setup.google || { steps: [] }, conns.filter((c) => SX_GOOGLE.has(c.name)).map(line), assistant, partsOf("GOOGLE_CLIENT_ID"));
+  sxGoogle(page, setup.google || { steps: [] }, conns.filter((c) => SX_GOOGLE.has(c.name)).map(line), assistant, partsOf("GOOGLE_CLIENT_ID"),
+    conns.some((c) => SX_GOOGLE.has(c.name) && c.ready) || (assistant.gmail || []).length > 0);
 
   // the keys no service file names and no model provider uses
   const named = new Set(conns.map((c) => c.env).filter(Boolean));
@@ -90,7 +91,7 @@ function sxNewService(page) {
 }
 /* Google: the client steps until it's saved, then the Calendar and Drive connections and the Gmail accounts ALICE reads
    mail from (data: /api/setup's google, /api/assistant's gmail and google_ready). */
-function sxGoogle(page, g, lines, assistant, clientKey) {
+function sxGoogle(page, g, lines, assistant, clientKey, signedIn) {
   const gs = sxSection(page, "Google", g.client ? _("Calendar, Drive and the Gmail accounts ALICE reads mail from.")
     : _("At each step \"Open\" opens the right page; do it, then go to the next. At the end, choose the downloaded file here."));
   if (!g.client) {
@@ -116,6 +117,9 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
     return;
   }
   if (clientKey.length) gs.appendChild(sxKey(clientKey, { title: _("Google client"), sub: _("saved ✓") }));
+  if (ALICE_WEB && !signedIn) {  // one that came from the person's computer is a Desktop app, which Google sends nowhere else
+    gs.append(sxNote(_("In a browser the Google client has to be of the type Web application, with the address below as its redirect address. One made for ALICE on your computer (Desktop app) doesn't work here.")), connectAddress());
+  }
   for (const it of lines) gs.appendChild(it);
   for (const a of assistant.gmail || []) {
     const it = sxItem(_("Gmail: {account}", { account: a.account }), a.email || "", [sxBtn(_("Sign out"), async () => {

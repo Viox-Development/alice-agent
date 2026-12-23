@@ -50,6 +50,7 @@ class Given:
 def build(given: Given) -> Any:
     """The app's state, for a person in a browser."""
     from alice import clock
+    from alice.app import web_git
     from alice.app.server import AppState, start_mode
     from alice.cli import default_workspace
     from alice.config import alice_home, init_home, load_config, set_config_value
@@ -64,6 +65,7 @@ def build(given: Given) -> Any:
         features.set_wizard_state(wizard="pending", **({"lang": given.lang} if given.lang else {}))
     cwd = default_workspace().resolve()
     os.chdir(cwd)
+    web_git.begin(given.name)
     cfg = load_config(cwd=cwd)
     clock.apply((cfg.data.get("ui") or {}).get("time_zone"))
     # The server's owner updates the server; and CLIProxyAPI would be fetched and started for every account.

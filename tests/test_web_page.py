@@ -145,7 +145,7 @@ def test_nothing_says_that_it_is_on_this_computer(web):
     for tab, page_ in web.items():
         if tab in ("computer", "voice", "notify"):  # off as a whole, or in parts that the words are about
             continue
-        for words in ("stay on this computer", "deleted from this computer", "runs this program on this computer", "sudo ", "apt install", "pip install"):
+        for words in ("stay on this computer", "deleted from this computer", "runs this program on this computer", "sudo ", "apt install", "pip install", ".alice/.env"):
             assert words not in page_["text"], (tab, words)
 
 
@@ -528,6 +528,33 @@ console.log(JSON.stringify([early, drawn]));
 """.replace("SOURCE", json.dumps(source[source.index("function paneDraw()"):source.index("function paneOpen(")]))
     out = subprocess.run([NODE, "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0 and json.loads(out.stdout) == [0, 2], out.stderr
+
+
+def test_a_model_from_the_computer_leaves_nothing_to_set_up(server):
+    out = page(server, """
+      out.open = !!p.$("#wizard") && !p.$("#wizard").hidden;
+      out.sent = p.calls.filter(([u, b]) => u === "/api/features/action").map((c) => c[1]);
+    """, before='answers["/api/features"] = (b) => (b ? { ok: true } : { ok: true, features: [], keys: [], wizard: { pending: true, lang: "en" }, has_model: true });')
+    assert out == {"open": False, "sent": [{"action": "done"}]}
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_a_google_client_of_the_computer_says_what_google_wants_here(server, ready):
+    out = page(server, f"""
+      answers["/api/setup"] = () => ({{ google: {{ client: true, steps: [], found_json: "" }}, plugins: {{ items: [], errors: [], dir: "" }}, dcs: {{ dirs: [] }}, chatgpt: {{}}, phone: {{}} }});
+      answers["/api/connect"] = () => ({{ connectors: [{{ name: "google_calendar", title: "Google Calendar", kind: "oauth2", ready: {str(ready).lower()}, status: "", env: "GOOGLE_CLIENT_ID", actions: [] }}], errors: [] }});
+      await p.settings("connect", 200); out.text = p.text("#setRows");
+      out.address = p.$$("#setRows input").some((n) => /\\/connect\\/return$/.test(n.value));
+    """)
+    assert ("Web application" in out["text"]) is not ready and out["address"] is not ready
+
+
+def test_no_choice_that_would_make_every_command_fail(server):
+    """The computer's own sandbox isn't in the container: "Always" would refuse each command."""
+    look = 'await p.settings("permissions", 200); out.always = !!button("Always", p.$("#setRows")); out.text = p.text("#setRows");'
+    out = page(server, look)
+    assert not out["always"] and "small computer of your own" in out["text"]
+    assert page(server, look, place="pc")["always"]
 
 
 def test_a_setup_in_another_language_isn_t_asked_twice(server):

@@ -163,6 +163,21 @@ def test_a_server_that_doesnt_start_is_not_written(app):
     assert client.get("/api/mcp").json() == {"servers": []} and not state._mcp_servers
 
 
+def test_a_token_goes_to_the_keys_and_not_to_config_toml(app):
+    from alice.config import read_env
+
+    state, client = app
+    form = {"name": "my-gh", "command": sys.executable, "args": [str(FIXTURE)], "env": "DEBUG=1\nGITHUB_TOKEN=sk-test-0000"}
+    assert client.post("/api/mcp/add", json={**form, "command": "no-such-command-xyz"}).status_code == 400
+    assert not read_env().get("MCP_MY_GH_GITHUB_TOKEN")  # it didn't start: nothing is kept
+    assert client.post("/api/mcp/add", json=form).status_code == 200
+    text = (alice_home() / "config.toml").read_text(encoding="utf-8")
+    assert "sk-test-0000" not in text and 'GITHUB_TOKEN = "${MCP_MY_GH_GITHUB_TOKEN}"' in text
+    assert read_env()["MCP_MY_GH_GITHUB_TOKEN"] == "sk-test-0000"
+    assert client.post("/api/mcp/remove", json={"name": "my-gh"}).status_code == 200
+    assert not read_env().get("MCP_MY_GH_GITHUB_TOKEN")
+
+
 def test_a_bad_field_answers_400(app):
     _state, client = app
     r = client.post("/api/mcp/add", json={"name": "a b", "command": "npx"})

@@ -21,7 +21,7 @@ token_url = "https://oauth2.googleapis.com/token"
 pkce = true
 scopes = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly"]
 extra_authorize = { access_type = "offline", prompt = "consent" }   # get a refresh token: don't ask for permission every day
-help = "console.cloud.google.com → Calendar API → OAuth client (Desktop app); write GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET into ~/.alice/.env"
+help = "console.cloud.google.com → Calendar API → OAuth client (Desktop app; Web application for ALICE in a browser): GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"
 
 [actions.upcoming]
 summary = "Events in a time range (in order). timeMin/timeMax are RFC3339, e.g. 2026-10-22T00:00:00+03:00"

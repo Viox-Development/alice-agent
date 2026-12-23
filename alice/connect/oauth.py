@@ -24,6 +24,7 @@ from alice.i18n import _
 from alice.connect import store
 from alice.connect.manifest import Auth
 from alice.localhttp import LocalThreadingHTTPServer
+from alice.places import way
 
 PAGE = ("<!doctype html><meta charset=utf-8><title>ALICE</title>"
         "<body style='font:16px system-ui;background:#16161a;color:#eee;display:grid;place-items:center;height:100vh'>"
@@ -163,7 +164,7 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
     row = store.get(name)
     rt = str(row.get("refresh_token") or "")
     if not rt:
-        raise OAuthError(_("{name}: no refresh token; connect again: alice connect {name}", name=name))
+        raise OAuthError(_("{name}: no refresh token; connect again: {how}", name=name, how=way(f"alice connect {name}")))
     if row.get("refresh_dead") == _fingerprint(rt):
         # Provider already rejected this token: no point in retrying with the same dead token on every background
         # task and health check to produce the same error. When user reconnects, token changes and lock clears.
@@ -182,7 +183,7 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
             why = _("expired or revoked") if "expired or revoked" in r.text else _("invalid")
             store.save(name, refresh_dead=_fingerprint(rt), refresh_error=why, refresh_dead_at=time.time())
             raise OAuthError(dead_message(name, why))
-        raise OAuthError(_("could not refresh the token (HTTP {code}): {text}. Connect again: alice connect {name}", code=r.status_code, text=r.text[:200], name=name))
+        raise OAuthError(_("could not refresh the token (HTTP {code}): {text}. Connect again: {how}", code=r.status_code, text=r.text[:200], how=way(f"alice connect {name}")))
     return _save(name, _json(r), keep_refresh=rt)
 
 
@@ -207,7 +208,7 @@ def dead_message(name: str, why: str = "") -> str:
     cmd = (f"alice connect gmail --account {name[len('gmail:'):]}" if name.startswith("gmail:")
            else f"alice connect {name}")
     text = _("{name}: the sign-in is invalid; sign in again (the provider doesn't accept the refresh token{why}). ALICE "
-             "can't renew it itself. Connect again: {cmd}.", name=name, why=f": {why}" if why else "", cmd=cmd)
+             "can't renew it itself. Connect again: {cmd}.", name=name, why=f": {why}" if why else "", cmd=way(cmd))
     if name.startswith(GOOGLE_CONNECTIONS):
         text += _(" If this happens every week: while the OAuth app in Google Cloud is in 'Testing', Google "
                   "invalidates refresh tokens after 7 days; the lasting fix is to move the app to 'In production'.")

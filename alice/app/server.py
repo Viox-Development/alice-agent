@@ -1637,22 +1637,33 @@ class AppState:
         """Start the server first and list its tools: only one that answers is written to config.toml, and its tools
         join every open chat at once, without a restart."""
         from alice import mcp
+        from alice.config import set_env_value
         from alice.resources import idle_seconds
 
         name = str(d.get("name", "")).strip()
-        spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""))
+        secrets: dict[str, str] = {}
+        spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""), secrets)
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
         if name in servers or any(t.startswith(mcp.tool_prefix(name)) for t in self.agent.tools):
             return {"ok": False, "error": _("there is already a server named {name}", name=name)}, 400
+
+        def forget() -> None:
+            for k in secrets:
+                set_env_value(k, "")
+
         try:
+            for k, v in secrets.items():
+                set_env_value(k, v)
             srv, made = mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools),
                                    idle_seconds(self.cfg, "mcp_idle_close"))
         except Exception as e:  # noqa: BLE001 - whatever the server did, the answer says why and nothing is kept
+            forget()
             return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
         try:
             mcp.save_server(name, spec)
         except (ValueError, OSError) as e:
             srv.close()
+            forget()
             return {"ok": False, "error": str(e)[:300]}, 400
         self.cfg.data.setdefault("mcp", {}).setdefault("servers", {})[name] = spec
         self._mcp_servers.append(srv)
@@ -1665,8 +1676,8 @@ class AppState:
 
     def mcp_remove(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Stop the server, take its tools out of every chat and its table out of config.toml."""
-        from alice.config import remove_config_section
-        from alice.mcp import tool_prefix
+        from alice.config import remove_config_section, set_env_value
+        from alice.mcp import secret_env, tool_prefix
 
         name = str(d.get("name", "")).strip()
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
@@ -1675,7 +1686,10 @@ class AppState:
         if not remove_config_section(f"mcp.servers.{name}"):
             # written by hand in another shape (an inline table, a [mcp.servers] block): the file is the user's
             return {"ok": False, "error": _("{name} is written by hand in config.toml; remove it there", name=name)}, 400
-        servers.pop(name, None)
+        spec = servers.pop(name, None) or {}
+        for v in (spec.get("env") or {}).values():
+            if str(v).startswith("${" + secret_env(name)):  # a token that was kept for this server alone
+                set_env_value(str(v)[2:-1], "")
         for srv in [s for s in self._mcp_servers if s.name == name]:
             srv.close()
             self._mcp_servers.remove(srv)
@@ -3430,6 +3444,7 @@ class AppState:
         except (ValueError, OSError) as e:
             return {"ok": False, "error": str(e)}
         self.pc_keys.again()  # deleted here: the computer's counts again
+        self._git_name({key})
         server = self._keyless_servers().get(key)
         if server and value.strip():
             # a server added without a key now has one: it reads it from here on (#1231)
@@ -3452,8 +3467,19 @@ class AppState:
                                     if pc.api_key_env == owner[0] or key in pc.base_url])
         return {"ok": True, "check": check} if check else {"ok": True}
 
+    @staticmethod
+    def _git_name(names: set[str]) -> None:
+        """A new GitHub key says who the person's commits are by (web_git.py)."""
+        from alice.tools.github import TOKEN_ENVS
+
+        if hosts.place() == hosts.WEB and names & set(TOKEN_ENVS):
+            from alice.app import web_git
+
+            web_git.learn()
+
     def _keys_changed(self, names: set[str]) -> None:
         """Keys that came from the person's computer, or went (pc_keys.py): no client goes on with an old one."""
+        self._git_name(names)
         mine = [n for n, pc in self.router.providers_cfg.items() if any(
             k in pc.base_url or pc.api_key_env and re.fullmatch(re.escape(pc.api_key_env) + r"(_\d+)?", k) for k in names)]
         for k in names:
