@@ -258,7 +258,7 @@ async function openPage(hand) {
 }
 async function note(hand, title, body) {
   await rail(hand, "kasa");
-  await hand.see("#kasaNewBtn");
+  await hand.see("#kasaTitle");  // the first note is open: the side is drawn again when the notes arrive, button and all
   await hand.click("#kasaNewBtn");
   await hand.see("#kasaEditor");  // the title of the note before it is there until then
   await until("the new note's title", async () => (await hand.text("#kasaTitle")).startsWith(T("Untitled")));
@@ -435,7 +435,7 @@ async function wide(browser) {
     await shoot("account-menu");
     await hand.click("#menu .mi", T("Sign out"));
     await until("the sign-in", async () => new URL(await hand.url()).pathname === "/signin");
-    must(await signedIn(hand) === 401, "ALICE still answers");
+    await until("ALICE to stop answering", async () => await signedIn(hand) === 401);  // the page may still be on its way
     must(!(await hand.js(() => localStorage.length)), "something stayed in the browser");
     await shoot("signed-out");
     await until("the second tab's sign-in", async () => new URL(await other.url()).pathname === "/signin", 30000);
@@ -578,7 +578,7 @@ async function shorter(hand, what, backup, phone) {
   await step(hand, "sign out", async () => {
     await hand.js(() => { webAccount("sign_out").then(aliceLeave); });
     await until("the sign-in", async () => new URL(await hand.url()).pathname === "/signin", 20000);
-    must(await signedIn(hand) === 401, "ALICE still answers");
+    await until("ALICE to stop answering", async () => await signedIn(hand) === 401);  // the page may still be on its way
   });
 }
 
