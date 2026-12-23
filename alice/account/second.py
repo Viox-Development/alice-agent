@@ -10,6 +10,9 @@ step only, and one of these comes after it:
 
 An account that is made in a browser gets its passkey (or a password with an authenticator) and its backup codes before
 it exists. For every other account the browser is closed until one of its devices opens it (Access.set).
+
+The first computer or phone of an account that was made in a browser has nobody to wait for either. It takes both steps on the page
+and is let in at once; the app then makes the device log, the vaults and the recovery code, as for a new account.
 """
 
 from __future__ import annotations
@@ -43,6 +46,13 @@ class Access:
 
     def open(self, account: str) -> bool:
         return self.store._row("SELECT 1 FROM web_access WHERE account = ?", (account,)) is not None
+
+    def no_device_yet(self, account: str) -> bool:
+        """Made in a browser, and never had a device: nothing signed the device log so far."""
+        return self.open(account) and self.store._row(
+            "SELECT (SELECT COUNT(*) FROM devices WHERE account = a.id AND state != 'pending')"
+            " + (SELECT COUNT(*) FROM device_log WHERE account = a.id) + (SELECT COUNT(*) FROM vaults WHERE account = a.id)"
+            " FROM accounts a WHERE a.id = ?", (account,))[0] == 0
 
     def set(self, account: str, on: bool) -> None:
         with self.store._tx() as db:
@@ -100,6 +110,7 @@ class SecondStep:
                 raise links.fail(403, NOTHING, "web_off")
             link.first, link.proven = proof, None
             return {"next": "second", "ways": ways}
+        link.starts = link.back != "web"
         if link.first is not None:  # what the first step brings: a Google account that wasn't known
             proof.new, proof.tell = link.first.new, link.first.tell
         return self._finish(link, proof)
@@ -164,6 +175,9 @@ class SecondStep:
         with links._lock:
             links._still(link)
             first.method = "backup-code"
+            if link.back != "web":
+                link.starts = True
+                return self._finish(link, first)
             link.lost = first
             return {"next": "renew"}
 
@@ -174,9 +188,12 @@ class SecondStep:
         return self._with_codes(link, link.lost)
 
     def _later(self, link: Link, data, headers, address) -> dict[str, Any]:
-        """No new passkey now."""
+        """No new passkey now. Or, for an account's first device: whoever has none of these left waits with it, as any
+        other device does, and can ask to start over (store.ask_reset)."""
         with self.links._lock:
             self.links._still(link)
+            if link.back != "web" and link.first is not None:
+                return self._finish(link, link.first)
             if link.lost is None:
                 raise self.links.fail(400, "Bad request.")
             return self._finish(link, link.lost)

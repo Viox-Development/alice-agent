@@ -586,19 +586,24 @@ class AccountStore:
 
     def admit(self, account: str, method: str, device: crypto.PublicKeys, device_name: str, kind: str, address: str,
               via: Identity | str | bytes | None = None, new: Iterable[Identity] = (),
-              same_device: bool = False) -> tuple[str, Device, Tokens]:
+              same_device: bool = False, first: bool = False) -> tuple[str, Device, Tokens]:
         """Sign a device in after something else proved who its user is (a mailed code, Google, a passkey on the
         sign-in page). A device the account doesn't know is pending, as after a password. same_device: only a device
         the account already has (proving it once more for something important). via: what the proof was (an identity, a
         passkey's id, what use_step() gave); it must still open this account now, since its owner may have removed it after
-        the proof. new: identities proven together with it, which the account gets."""
+        the proof. new: identities proven together with it, which the account gets. first: the first device of an account
+        that a browser made is approved at once, as the one that makes an account is."""
         now = self._clock()
         try:
             with self._tx() as db:
                 if same_device and self.device(account, device.device_id) is None:
                     raise SignInError("That is another account than the one this device is signed in to.")
                 self.accept_proof(db, account, device.device_id, address, via, new)
-                return self._admit(db, account, device, device_name, kind, address, now, method)
+                out = self._admit(db, account, device, device_name, kind, address, now, method)
+                if first and not db.execute("SELECT 1 FROM devices WHERE account = ? AND state != 'pending'", (account,)).fetchone():
+                    db.execute("UPDATE devices SET state = 'approved' WHERE id = ?", (device.device_id,))
+                    out = account, self._device(device.device_id), out[2]
+                return out
         except _ForeignDevice:
             raise SignInError(_KEYS_USED_UP) from None
 

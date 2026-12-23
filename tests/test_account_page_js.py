@@ -484,12 +484,24 @@ def test_an_account_made_in_a_browser_gets_its_second_step_and_its_codes_first()
         """)
 
 
+def test_the_first_computer_of_an_account_made_in_a_browser_can_also_wait():
+    run("""
+        passkeys({ id: "x" });
+        answers.open = { ...OPEN, web: false, next: "second", ways: { passkey: true, password: false, backup: true } };
+        answers.later = DONE;
+        await load();
+        has("This is the first computer or phone of your account.", "I have none of these");
+        await press("second-none");
+        eq(view(), "done");
+        """)
+
+
 def test_the_password_as_the_second_step_goes_back_to_the_choice():
     run("""
         answers.open = { ...OPEN, web: true, next: "second", ways: { passkey: false, password: true, backup: false } };
         await load();
         eq(view(), "second");
-        hasNot("Fingerprint", "I have a backup code");
+        hasNot("Fingerprint", "I have a backup code", "I have none of these");
         await press("second-password");
         eq(view(), "password");
         hasNot("No account yet?");

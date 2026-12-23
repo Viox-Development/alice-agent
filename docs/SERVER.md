@@ -319,6 +319,7 @@ new_account_tools = false  # may accounts that you haven't allowed commands run 
 | What it asks | goes on to that person's ALICE over a Unix socket; a few things the server answers itself or refuses (`alice/account/web_rules.py`) |
 | Sign-in | on the account page, which comes back only to this name. An e-mail code or Google is only the first step: a passkey, the password with its authenticator, or a backup code comes after it |
 | A new account | gets a passkey (or a password with an authenticator) and ten backup codes before it is made |
+| Its first computer or phone | takes both steps too and is let in at once; the app then makes the recovery code |
 | An account with a computer or phone | is closed to browsers until its owner opens it in ALICE: Settings, Cloud and phone, ALICE in a browser |
 | A session | half an hour unused and eight hours in all; on a computer the person says is their own, 7 and 30 days. It is listed with the account's devices and can be ended there |
 | A full server | the ALICE whose person has been gone longest makes room. Nobody with an open tab, and no ALICE at work, is stopped for somebody else; when there is none to stop, whoever comes is told that the server is full |

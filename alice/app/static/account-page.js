@@ -63,7 +63,7 @@
       create: [_("Open your new account?"), _("There is no ALICE account for {it} yet."), info.address],
       password: [info.google || info.email ? _("Name and password") : _("Sign in to ALICE Lumière"), ""],
       otp: [_("Enter the code from your authenticator"), _("The 6 digits that the authenticator app on your phone shows now.")],
-      second: [_("One more step"), _("In a browser your e-mail alone isn't enough: show that it's you with one of these.")],
+      second: !info.web ? [_("One more step"), _("This is the first computer or phone of your account. Show that it's you with one of these, and it is let in.")] : [_("One more step"), _("In a browser your e-mail alone isn't enough: show that it's you with one of these.")],
       backup: [_("Enter a backup code"), _("One of the ten codes you saved when you made your account. Each works once.")],
       codes: [_("Save your backup codes"), _("If you lose the device you sign in with, one of these lets you in, together with your e-mail. Each works once. Nobody can show them to you again.")],
       invite: [_("Create an account"), _("On this server an account opens with an invitation code. You get one from the server's owner.")],
@@ -134,6 +134,7 @@
       $("second-passkey").hidden = !ways.passkey || !window.PublicKeyCredential;
       $("second-password").hidden = !ways.password;
       $("second-backup").hidden = !ways.backup;
+      $("second-none").hidden = !!info.web;  // a computer or phone can wait, and ask to start over; a browser can't
     }
     renewing = answer.next === "renew";
     if (answer.next === "codes") spare(answer.codes);
@@ -301,7 +302,7 @@
     on("spare", "submit", async () => {
       try { next(await post("backup", { code: $("spare-code").value })); } finally { $("spare-code").value = ""; }
     });
-    on("later", "click", async () => next(await post("later", {})));
+    for (const id of ["later", "second-none"]) on(id, "click", async () => next(await post("later", {})));
     on("kept", "click", async () => next(await post("codes", {})));
     for (const b of document.querySelectorAll("[data-join]")) b.addEventListener("click", join);
     $("have").addEventListener("click", () => { joining = false; show("ways"); });

@@ -432,6 +432,38 @@ def test_an_account_with_a_computer_is_closed_to_browsers_until_it_says_otherwis
 
 
 @unix
+def test_the_first_computer_of_an_account_made_in_a_browser(site, tmp_path):
+    b = Browser(site).sign_in()
+    site.clock.now += 1000
+    pc = device(site.server, tmp_path, "pc", "pc")
+
+    def begin(app, second):
+        page = Page(site.server, app.begin_link(back=5123))
+        page.call("open")
+        site.server.post.sent.clear()
+        page.call("email", email="ada@example.com")
+        answer = page.call("email/code", code=site.server.post.code("ada@example.com"))
+        return page, second(page) if answer["next"] == "second" else answer
+
+    def backup(page):
+        page.call("passkey/new", 400)
+        return page.call("backup", code=site.codes["ada@example.com"][0])
+
+    page, done = begin(device(site.server, tmp_path, "lost", "pc"), lambda page: page.call("later"))
+    assert done["back"]  # who has none of them left waits, and can ask to start over
+    page, done = begin(pc, backup)
+    site.server.post.sent.clear()
+    assert pc.finish_link(page.link, done["code"]) == {"state": "approved", "new": False}
+    assert pc.set_up() and pc.account == b.session.account  # the browser stays signed in
+    assert until(lambda: site.server.post.sent) and "backup code" in site.server.post.sent[0][1]["Subject"]
+    pc.put("devices", "k", b"v")
+    # the next one waits, as always
+    other = device(site.server, tmp_path, "other", "pc")
+    page, done = begin(other, lambda _page: pytest.fail("only the first one takes a second step"))
+    assert other.finish_link(page.link, done["code"])["state"] == "pending"
+
+
+@unix
 def test_deleting_the_account_in_a_browser_needs_a_sign_in_of_now(site):
     Browser(site).sign_in()
     b = Browser(site).sign_in()

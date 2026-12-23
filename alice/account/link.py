@@ -145,6 +145,7 @@ class Link:
     joins: bool = False  # ... "make the account" was pressed, and the second step is still to be chosen
     lost: Proof | None = None  # ... a backup code was used, and the page offers a new passkey
     made: Proof | None = None  # ... all is proven, and the page shows the backup codes
+    starts: bool = False  # the first device of an account made in a browser: both steps were taken
 
 
 class Links:
@@ -340,7 +341,7 @@ class Links:
                     del self._links[link.id]
                 raise self.fail(400, "That code isn't right.", "code")
             proof, link.done = link.done, None
-            link.mail_to, link.picked = "", True  # the page may still ask whether the app came
+            link.mail_to, link.picked = link.mail_to if link.starts else "", True  # the page may still ask whether the app came
         try:
             out = self._finished(link, proof, keys, address[:64])
         except Exception as e:
@@ -374,7 +375,10 @@ class Links:
             return {"added": proof.method}
         if proof.account:
             account, device, tokens = self.store.admit(proof.account, proof.method, keys, link.device_name, link.kind,
-                                                       address, proof.via, proof.new, same_device=link.mode == "confirm")
+                                                       address, proof.via, proof.new, same_device=link.mode == "confirm",
+                                                       first=link.starts and self.second.access.no_device_yet(proof.account))
+            if proof.method == "backup-code":
+                self.tell_backup(link)
             return {"account": account, "device": _device(device), "tokens": _tokens(tokens), "new": False}
         account, tokens = self.make_account(link, proof, keys, address)
         return {"account": account, "device": _device(self.store._device(keys.device_id)), "tokens": _tokens(tokens),
@@ -448,7 +452,7 @@ class Links:
     def _settle(self, link: Link, proof: Proof) -> dict[str, Any]:
         """The user proved who they are: back to the app, or first ask whether to make an account. Under the lock."""
         self._still(link)
-        if link.back == "web":
+        if link.back == "web" or (link.mode == "signin" and proof.account and self.second.access.no_device_yet(proof.account)):
             return self.second.settle(link, proof)
         if link.mode == "add":
             if proof.account and proof.account != link.account:
