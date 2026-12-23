@@ -260,7 +260,8 @@ async function note(hand, title, body) {
   await rail(hand, "kasa");
   await hand.see("#kasaNewBtn");
   await hand.click("#kasaNewBtn");
-  await hand.see("#kasaTitle");
+  await hand.see("#kasaEditor");  // the title of the note before it is there until then
+  await until("the new note's title", async () => (await hand.text("#kasaTitle")).startsWith(T("Untitled")));
   await sleep(300);
   await hand.js(() => { const t = document.querySelector("#kasaTitle"); t.focus(); getSelection().selectAllChildren(t); });
   if (hand.page) { await hand.page.keyboard.type(title); await hand.key("Enter"); await hand.see("#kasaEditor"); await sleep(600); }
@@ -270,9 +271,11 @@ async function note(hand, title, body) {
   const kept = await hand.js(async () => {
     const h = { headers: { "X-Alice-Token": document.querySelector('meta[name="alice-token"]').content } };
     const notes = (await (await fetch("/api/kasa/tree", h)).json()).notes.filter((n) => n.path.startsWith("notes/"));
-    return Promise.all(notes.map(async (n) => (await (await fetch("/api/kasa/note?path=" + encodeURIComponent(n.path), h)).json()).content));
+    return Promise.all(notes.map(async (n) => [n.path, (await (await fetch("/api/kasa/note?path=" + encodeURIComponent(n.path), h)).json()).content]));
   });
-  must(kept.some((t) => t.includes(body.split("\n")[0])), "the server doesn't have the note's words");
+  const mine = kept.find(([, text]) => text.includes(body.split("\n")[0]));
+  must(mine, "the server doesn't have the note's words");
+  if (hand.page) must(mine[0] === `notes/${title}.md`, `the note is ${mine[0]}`);
 }
 const signedIn = (hand) => hand.js(async () => (await fetch("/api/state", { headers: { "X-Alice-Token": (document.querySelector('meta[name="alice-token"]') || {}).content || "" } })).status);
 
