@@ -398,9 +398,10 @@ def test_page_and_assetlinks_over_http(owner):
         assert "Geçiş anahtar".encode() in get("/passkeys", lang="tr")[2]
         assert get("/passkeys", host="other.example.test")[0] == 404
         owner.server.settings = replace(owner.server.settings, former_hosts=("old.example.test",))
-        for path in ("/", "/account", "/passkeys", "/privacy"):  # a former name of the server sends people on
+        now = {"/account": "/account/signin", "/privacy": "/account/privacy"}
+        for path in ("/", "/account", "/account/signin", "/passkeys", "/privacy", "/lumiere/scenes"):  # a former name of the server sends people on
             status, head, _ = get(path + "?a=//evil.example", host="old.example.test:443")
-            assert status == 302 and head["Location"] == f"https://{HOST}{path}"
+            assert status == 302 and head["Location"] == f"https://{HOST}{now.get(path, path)}"
         assert get("/account/nothing", host="old.example.test")[0] == 404
         conn = HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
         conn.request("GET", "/v1/server", headers={"Host": "old.example.test"})  # and goes on answering the apps
@@ -432,7 +433,7 @@ def test_desktop_settings_list_and_remove_passkeys(owner):
     assert off.passkeys() is None
     panel = account_panel.AccountPanel()
     panel._client = pc
-    assert panel.action("passkeys", {}) == {"ok": True, "available": True, "passkeys": [], "page": "https://" + HOST + "/passkeys"}
+    assert panel.action("passkeys", {}) == {"ok": True, "available": True, "passkeys": []}
     panel._client = off
     assert panel.action("passkeys", {})["available"] is False
 

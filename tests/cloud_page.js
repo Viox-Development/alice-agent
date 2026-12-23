@@ -94,6 +94,7 @@ const ui = read("ui.js"), kit = read("settings.js");
 const part = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b));
 const run = (code, name) => vm.runInContext(code.replace(/^(const|let) /gm, "var "), ctx, { filename: name });
 run(part(ui, "let onDialogClose", '$("#overlay").addEventListener') + ui.slice(ui.indexOf("function dialogClose("), ui.indexOf("\n}\n", ui.indexOf("function dialogClose(")) + 3), "ui.js");
+run("function aliceAt(path) { return path; }", "mode.js");
 run(read("place.js"), "place.js");
 run(kit.slice(0, kit.indexOf("function sxNav(")), "settings.js");
 run(read("settings-cloud.js"), "settings-cloud.js");

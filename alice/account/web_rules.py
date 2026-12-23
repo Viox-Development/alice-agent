@@ -12,6 +12,12 @@ from dataclasses import dataclass
 
 from alice.app.statics import CSP
 
+BASE = "/lumiere"  # where ALICE in a browser lies at this server's address; the public site lies around her
+# Her pages, each at an address of its own (static/web-address.js knows what each one opens). Whatever else lies under
+# /lumiere is the site's or one of web.py's own.
+_PART = r"(?!(?i:\.|%2e){1,2}(?:/|$))[A-Za-z0-9._~%!$'()*+,;=:@-]{1,300}"
+PAGES = re.compile(rf"/lumiere(?:/(?:chat|cloud|scenes|focus|prism|memory|settings|computer)(?:/{_PART}){{0,12}})?|/account(?:/devices)?")
+
 
 def _(text: str) -> str:
     """Marks a text for the translations. Each reader gets it in their own language (web.py), not in this process's."""
@@ -98,17 +104,28 @@ def picked(headers, table) -> dict[str, str]:
 
 # ------------------------------------------------------------------------------------------------------- the browser's
 def page_policy(origin: str, phone: bool) -> str:
-    """The app's own policy (statics.py), narrower where the web needs it: a script or a style only from /static/, which
-    is the server's own copy, because /api/ carries whatever ALICE made; frames only of what comes sandboxed."""
-    out = CSP
-    for old, new in (("script-src 'self'", f"script-src {origin}/static/"), ("style-src 'self'", f"style-src {origin}/static/"),
-                     ("font-src 'self'", f"font-src {origin}/static/"), ("worker-src 'self'", f"worker-src {origin}/static/"),
-                     ("frame-src 'self'", f"frame-src {origin}/preview/ {origin}/api/file_get")):
+    """The app's own policy (statics.py), narrower where the web needs it: a script or a style only from /lumiere/static/,
+    which is the server's own copy, because /lumiere/api/ carries whatever ALICE made; frames only of what comes sandboxed;
+    requests only to /lumiere/api/, so that this page has no way to the account's sign-in, which lies at the same address."""
+    out, static, asks = CSP, f"{origin}{BASE}/static/", f"{origin}{BASE}/api/"
+    for old, new in (("script-src 'self'", f"script-src {static}"), ("style-src 'self'", f"style-src {static}"),
+                     ("font-src 'self'", f"font-src {static}"), ("worker-src 'self'", f"worker-src {static}"),
+                     ("connect-src 'self'", f"connect-src {static} {asks}"), ("media-src 'self'", f"media-src {asks}"),
+                     ("frame-src 'self'", f"frame-src {origin}{BASE}/preview/ {asks}file_get")):
         if old not in out:
             raise RuntimeError(f"the app's policy changed: {old}")  # never weaker unseen: a test loads this
         out = out.replace(old, new)
     # the phone page has a manifest (a place on the home screen) and shows files from blob: addresses it made
-    return out.replace("img-src 'self' data:", "manifest-src 'self'; img-src 'self' data: blob:") if phone else out
+    img = f"img-src {static} {asks} data:"
+    return out.replace("img-src 'self' data:", f"manifest-src {origin}{BASE}/; {img} blob:" if phone else img)
+
+
+def site_policy(origin: str) -> str:
+    """For the public site's page that web.py sends to someone signed out: what the site has everywhere (Caddy sends the
+    same, scripts/deploy_oracle.sh)."""
+    static = f"{origin}/static/"
+    return (f"default-src 'none'; script-src {static}; style-src {static}; style-src-attr 'unsafe-inline'; img-src {static}; "
+            f"font-src {static}; media-src {static}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 # On everything of hers. "sandbox" without allow-same-origin is what takes the origin away; no part of an answer of hers
@@ -128,4 +145,5 @@ def shown(origin: str) -> str:
 OPENS = ("/api/file_get", "/api/own/get")
 DATA = {"", "empty", "image", "audio", "video"}
 OPENED = DATA | {"document", "iframe"}
-PERMISSIONS = "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), serial=(), hid=()"
+PERMISSIONS = ("camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), serial=(), hid=(), "
+               "publickey-credentials-get=(), publickey-credentials-create=()")

@@ -27,6 +27,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import threading
 import ssl
 import time
@@ -42,11 +43,12 @@ from alice.account import devicelog as dl
 from alice.account import envelope as ev
 from alice.config import alice_home
 
-# The server every ALICE uses unless its owner names another one (Settings, under "Your own server"). The Android app has
-# the same address (AccountClient.java); tests/test_account_panel.py keeps the two together.
-DEFAULT_SERVER = "https://account.alicelabs.app"
+# The server every ALICE uses unless its owner names another one (Settings, under "Your own server"). Requests go to
+# <address>/v1/..., and what a device signs starts at /v1: the path before it is only where the server is found. The
+# Android app has the same address (AccountClient.java); tests/test_account_panel.py keeps the two together.
+DEFAULT_SERVER = "https://alicelabs.app/account"
 # What DEFAULT_SERVER was before: the same server, so whoever signed in there is signed in at DEFAULT_SERVER (today()).
-FORMER_SERVERS: tuple[str, ...] = ("https://204-216-213-242.sslip.io",)
+FORMER_SERVERS: tuple[str, ...] = ("https://account.alicelabs.app", "https://204-216-213-242.sslip.io")
 SESSION_VERSION = 1
 TIMEOUT = 30
 POLL_WAIT = 20  # seconds one gateway poll waits; under TIMEOUT
@@ -91,12 +93,32 @@ def _batches(sizes: dict[str, int]) -> list[list[str]]:
 
 def default_server() -> str:
     """DEFAULT_SERVER, or ALICE_ACCOUNT_SERVER for a test or a company's own."""
-    return os.environ.get("ALICE_ACCOUNT_SERVER", "").strip() or DEFAULT_SERVER
+    return today(os.environ.get("ALICE_ACCOUNT_SERVER", "").strip().rstrip("/")) or DEFAULT_SERVER
+
+
+def origin(url: str) -> str:
+    """An address without its path: "https://alicelabs.app". The server's pages are named from there."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.lower()
+    return f"{parts.scheme}://{host.removesuffix(':443') if parts.scheme == 'https' else host}"
 
 
 def today(url: str) -> str:
-    """The address a server has now: DEFAULT_SERVER for one of its former addresses, any other as it is."""
-    return DEFAULT_SERVER if url in FORMER_SERVERS else url
+    """The address a server has now: DEFAULT_SERVER for one of its former addresses and for anything else at its own name
+    (one name has one account server), any other as it is."""
+    try:
+        known = origin(url) in {origin(u) for u in (DEFAULT_SERVER, *FORMER_SERVERS)}
+    except ValueError:  # no address at all: check_url says so
+        return url
+    return DEFAULT_SERVER if known else url
+
+
+def typed(text: str) -> str:
+    """The server a person named by hand; "alice.example.com" alone is https."""
+    text = text.strip()
+    if re.fullmatch(r"[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?", text):
+        text = "https://" + text
+    return today(check_url(text))
 
 
 def folder() -> Path:
@@ -122,8 +144,11 @@ def _same_fingerprint(a: str, b: str) -> bool:
 
 def check_url(url: str) -> str:
     """The server's base URL, without a trailing slash. It must be https, except on this machine."""
-    parts = urllib.parse.urlsplit(url.strip())
-    host = parts.hostname or ""
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+        host = parts.hostname or ""
+    except ValueError:  # "https://["
+        raise AccountClientError("The account server address must look like https://example.com.") from None
     if parts.scheme not in ("https", "http") or not host or parts.query or parts.fragment or parts.username:
         raise AccountClientError("The account server address must look like https://example.com.")
     if parts.scheme == "http" and host not in LOOPBACK:
@@ -284,6 +309,8 @@ class AccountClient:
                 continue
             if status != 200:
                 message = answer.get("error") if isinstance(answer.get("error"), str) else ""
+                if not message and status != 401:  # the account server always says why: something else answered for it
+                    raise AccountClientError(f"Can't reach the account server: it answered {status}.")
                 raise AccountClientError(message or f"The account server answered {status}.", status,
                                          code=str(answer.get("code") or ""))
             return answer
@@ -304,7 +331,7 @@ class AccountClient:
         proof = self.keys.sign("token-refresh", store.AccountStore.refresh_message(token))
         body = json.dumps({"refresh": token, "device": self.keys.device_id, "proof": crypto.b64(proof)}).encode()
         status, answer = self._call("POST", "/v1/refresh", {}, body)
-        if status in (400, 401, 403):  # the server's no: this sign-in is over
+        if status in (400, 401, 403) and answer.get("error"):  # the server's own no: this sign-in is over
             self._tokens = {}
             self._save()
             return False
@@ -480,7 +507,10 @@ class AccountClient:
                 raise AccountClientError("This server is too old for signing in through the browser.", 404, code="old") \
                     from None
             raise
-        return {**answer, "url": f"{self.url}{answer['path']}#{answer['link']}"}
+        link, path = str(answer.get("link")), str(answer.get("path"))
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", link) or not re.fullmatch(r"(/[a-z]{1,40}){1,4}", path):
+            raise AccountClientError("The account server answered something unexpected.")
+        return {**answer, "url": f"{origin(self.url)}{path}#{link}"}  # path counts from the server's name, not from self.url
 
     def link_state(self, link: str) -> str:
         """"waiting", "opened" or "done"."""
@@ -644,7 +674,7 @@ class AccountClient:
 
     def passkeys(self) -> list[dict[str, Any]] | None:
         """The account's passkeys on this server (id, created, last_used, transports, synced), or None when the server
-        has passkeys off or isn't reached by its public name. Adding one needs a browser: <server>/passkeys."""
+        has passkeys off or isn't reached by its public name. Adding one needs a browser: begin_link(mode="add")."""
         try:
             return self._request("GET", "/v1/passkeys")["passkeys"]
         except AccountClientError as e:

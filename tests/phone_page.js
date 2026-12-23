@@ -34,13 +34,18 @@ function idb(disk) {
 async function phone(o) {
   o = o || {};
   const place = o.place === undefined ? "web" : o.place;
+  const base = place === "web" ? "/lumiere" : "";  // as the account server sends it (alice/app/statics.py)
+  const moved = (u) => { if (u) p.win.location.pathname = u.split("?")[0]; };
   let html = fs.readFileSync(path.join(STATIC, "m.html"), "utf8").replace("{{TOKEN}}", o.token || "token").replace("{{LANG}}", "en")
     .replace("{{I18N}}", JSON.stringify({ lang: "en", locale: "en-US", catalog: {}, languages: [["en", "English", true], ["tr", "Türkçe", true]] }));
-  if (place) html = html.replace("<html ", `<html data-place="${place}" `).replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta name="alice-account" content="${o.account || "ada"}" data-own="${o.own === false ? 0 : 1}">`);
+  if (place) html = html.replace("<html ", `<html data-place="${place}" data-base="${base}" `).replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta name="alice-account" content="${o.account || "ada"}" data-own="${o.own === false ? 0 : 1}">`);
   const asked = [], opened = [], went = [], streams = [], clicked = [];
   const p = page(html, {
-    location: { href: "https://app.example/m", origin: "https://app.example", host: "app.example", pathname: "/m", search: "", hash: "", replace: (u) => went.push(u), reload: () => went.push("reload") },
-    fetch: o.fetch || (async (url, init) => {
+    location: { href: "https://app.example" + (base || "/m"), origin: "https://app.example", host: "app.example", pathname: o.at || base || "/m", search: "", hash: "", replace: (u) => went.push(u), reload: () => went.push("reload") },
+    history: { state: null, pushed: [], pushState(s, _t, u) { this.pushed.push(s); moved(u); }, replaceState: (_s, _t, u) => moved(u), back() {} },
+    fetch: o.fetch || (async (full, init) => {
+      if (!String(full).startsWith(base + "/")) throw new Error("asked outside of its own part of the address: " + full);
+      const url = String(full).slice(base.length);
       const method = ((init && init.method) || "GET").toUpperCase(), body = init && init.body ? JSON.parse(init.body) : undefined;
       asked.push([method, String(url), body]);
       const a = await (o.answer || (() => ({ ok: true })))(method, String(url), body);
@@ -59,6 +64,7 @@ async function phone(o) {
   for (const late of [false, true]) for (const s of scripts) if (s.hasAttribute("defer") === late) p.run(path.join(STATIC, s.getAttribute("src").replace("/static/", "")));
   p.doc.readyState = "complete";
   p.doc.dispatchEvent(new Event("DOMContentLoaded"));
+  p.win.dispatchEvent(new Event("load"));
   await p.settle();
   const $ = (s) => p.doc.querySelector(s), $$ = (s) => p.doc.querySelectorAll(s);
   // the button or line with these words, in what is on screen

@@ -115,7 +115,7 @@ function wzShell(title, text, body, actions, steps) {
   const card = el("div", "wz-card");
   const top = el("div", "wz-top");
   const logo = el("img", "wz-logo");
-  logo.src = "/static/alice.png";
+  logo.src = aliceAt("/static/alice.png");
   logo.alt = "";
   top.appendChild(logo);
   if (steps) {

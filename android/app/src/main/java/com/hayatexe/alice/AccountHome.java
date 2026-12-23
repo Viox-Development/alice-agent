@@ -104,7 +104,7 @@ final class AccountHome {
     /** The account client for a server being signed in to, with this phone's keys. What the phone knows of another server
      *  (its keys, the account's device list) stays kept with that one. */
     static synchronized AccountClient start(Context c, String url) throws AccountError {
-        String checked = AccountClient.today(AccountCrypto.checkUrl(url));
+        String checked = AccountClient.typed(url);
         if (!checked.equals(server(c))) {
             sp(c).edit().putString("server", checked).remove("pc").apply();
             client = null;

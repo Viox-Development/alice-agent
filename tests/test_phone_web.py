@@ -191,8 +191,8 @@ def test_the_first_visit_asks_for_a_model_once(tmp_path):
 def test_what_a_chat_changed_is_asked_for_that_chat(tmp_path):
     out = _run(tmp_path, """
     more = (m, u) => (u.startsWith("/api/subagents?") ? { subs: [{ id: "a1", status: "running", label: "x" }, { id: "a2", status: "done", label: "y" }], defs: [] } : null);
-    const p = await phone({ answer, kept: { "alice.sid.web-ada": "s2" } });
-    await p.wait(100);
+    const p = await phone({ answer, at: "/lumiere/chat/s2", kept: { "alice.sid.web-ada": "s2" } });
+    await p.wait(1000);
     p.eval('DMWP.changes = [{ path: "a.txt", status: "modified" }]; show("pc"); dmwChangesPage()');
     await p.tap("Undo a.txt");
     await p.tap("Undo", p.$("#sheet"));
@@ -242,7 +242,7 @@ def test_a_file_opens_in_a_tab_and_a_pdf_is_handed_to_the_phone(tmp_path):
     p.eval('dmFileOpen({ name: "a.docx", path: "a.docx" })');
     out.other = p.opened.length;
     """)
-    assert out == {"pdf": [0, [["https://app.example/api/file_get?path=a.pdf&k=1", ""]]], "other": 1}
+    assert out == {"pdf": [0, [["https://app.example/lumiere/api/file_get?path=a.pdf&k=1", ""]]], "other": 1}
 
 
 def test_the_tap_that_opens_a_call_lets_her_voice_play_later(tmp_path):
@@ -349,9 +349,9 @@ def test_nothing_of_the_account_stays_after_its_session(tmp_path):
       Object.assign(o, { went: p.went, disk: Object.keys(disk), local: p.win.localStorage.length, session: p.win.sessionStorage.length, seen: p.doc.documentElement.style.visibility });
     }
     """)
-    gone = {"went": ["/"], "disk": [], "local": 0, "session": 0, "seen": "hidden"}
+    gone = {"went": ["/lumiere/signin?to=%2Flumiere"], "disk": [], "local": 0, "session": 0, "seen": "hidden"}
     assert out["ended"] == gone
-    assert out["signed out"] == {**gone, "warned": True, "asked": ["sign_out"]}
+    assert out["signed out"] == {**gone, "went": ["/lumiere"], "warned": True, "asked": ["sign_out"]}
 
 
 def test_another_account_s_things_are_never_shown(tmp_path):
@@ -386,12 +386,18 @@ def test_the_account_page(tmp_path):
     await p.wait(100);
     const page = p.$("#v-more .page");
     out.text = page.textContent;
+    out.addresses = [p.eval("aliceAddress.where()")];
     out.off = page.querySelectorAll("button").filter((b) => b.disabled).map((b) => b.textContent);
     out.line = says(p, "[data-needs-app=keys]");
     out.outs = page.querySelectorAll(".mx-act").map((b) => b.textContent);
     await p.tap("Remove", page);
     await p.tap("Remove", p.$("#sheet .btns"));
-    await p.tap("Sign out", page.querySelectorAll(".mx-act").find((b) => b.textContent === "Sign out").up);
+    await p.tap("Browsers and devices", page);
+    await p.wait(100);
+    const devs = p.$$("#v-more .page").pop();
+    out.text += devs.textContent; out.addresses.push(p.eval("aliceAddress.where()"));
+    out.outs.push(...devs.querySelectorAll(".mx-act").map((b) => b.textContent));
+    await p.tap("Sign out", devs.querySelectorAll(".mx-act").find((b) => b.textContent === "Sign out").up);
     await p.tap("Sign out", p.$("#sheet .btns"));
     await p.tap("Sign out of every browser", page);
     await p.tap("Sign out", p.$("#sheet .btns"));
@@ -407,12 +413,13 @@ def test_the_account_page(tmp_path):
     out.settings = q.$("#v-more .page").textContent.includes("Browsers and devices");
     out.reset = says(q, "#v-more .page .mx-note");
     """)
+    assert out["addresses"] == ["/account", "/account/devices"]
     assert out["menu"] == "ALICE · a…@example.com · connected"
     for part in ("You are signed in as a…@example.com.", "Safari, iPhone", "browser · this browser", "Chrome, Windows", "Pixel", "phone",
                  "Code by e-mail", "Space used", "Your ALICE here: 2.8 GB of 9.3 GB", "From your phone and computers: 4.8 MB of"):
         assert part in out["text"], part
     assert len(out["off"]) == 6 and {"Recovery code", "Lost every device and the code?", "Delete the account"} <= set(out["off"])
     assert "asked to empty it" in out["reset"]
-    assert "never in a browser" in out["line"] and out["outs"] == ["Sign out", "Remove"]  # this browser signs out below, a device not from here
-    assert out["asked"] == [{"action": "remove_way", "kind": "email", "id": "x"}, {"action": "revoke", "device": "web:2"}, {"action": "sign_out_everywhere"}] and out["went"] == ["/"]
+    assert "never in a browser" in out["line"] and out["outs"] == ["Remove", "Sign out"]  # this browser signs out below, a device not from here
+    assert out["asked"] == [{"action": "remove_way", "kind": "email", "id": "x"}, {"action": "revoke", "device": "web:2"}, {"action": "sign_out_everywhere"}] and out["went"] == ["/lumiere"]
     assert out["settings"] is True

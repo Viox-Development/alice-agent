@@ -71,8 +71,8 @@ class Browser:
     def __init__(self, world, url):
         self.world, self.cookie = world, ""
         self.page, _, self.link = url.partition("#")
-        assert self.page == world.url + "/account"
-        assert self.ask("GET", "/account")[0] == 200
+        assert self.page == world.url + "/account/signin"
+        assert self.ask("GET", "/account/signin")[0] == 200
         self.call("open")
 
     def ask(self, method, path, body=None):
@@ -255,7 +255,7 @@ def test_from_nothing_to_an_answer_with_the_first_pc_off_and_back_to_nothing(wor
 
     def by_google(b):
         status, location, _ = b.ask("GET", "/account/google?" + world.google.visit(b.call("google")["url"]))
-        assert status == 302 and location == f"/account#{b.link}"
+        assert status == 302 and location == f"/account/signin#{b.link}"
         seen = b.call("open")
         assert seen["next"] == "code" and seen["address"] == "ada@example.com"
         code = world.post.code("ada@example.com")

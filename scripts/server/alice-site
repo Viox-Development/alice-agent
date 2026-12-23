@@ -1,0 +1,276 @@
+#!/usr/bin/python3 -I
+"""The public site of an ALICE server: from its source to the folder that Caddy serves. site-setup.sh installs this.
+
+    alice-site unpack ARCHIVE     root: a new source (.tar.gz) into /opt/alice-site/<time>, prints that folder
+    alice-site fetch              user alice-site, with network: fetch.py in a copy of the source; a failure keeps the older data
+    alice-site build              the same user, without network: build.py in that copy
+    alice-site publish            root: what was built is copied, the copy is looked at, and then /var/lib/alice-site/live points to it
+
+The source is the owner's own, but what fetch.py brings comes from outside. So everything up to the finished pages runs as a
+user that owns nothing else, and root only takes plain files from it: no links, nothing hidden, nothing beyond the limits.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+from html.parser import HTMLParser
+from pathlib import Path, PurePosixPath
+
+SOURCES = Path("/opt/alice-site")  # root's: one folder for each source that was sent, "current" points to the one in use
+WORK = Path("/var/lib/alice-site-work")  # the user's: src (the copy it builds in), data/<source> (what fetch.py brought last)
+SITE = Path("/var/lib/alice-site")  # root's: versions/<time>, "live" points to the one that is served
+NEEDED = ("index.html", "lumiere/index.html", "404.html")
+SECURITY = ".well-known/security.txt"  # the one hidden path that a site has
+MAX_FILES, MAX_BYTES = 5000, 300_000_000
+PLAIN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")  # Caddy finds no other names (deploy_oracle.sh)
+SKIPPED = {".git", ".github", "__pycache__"}  # of a source: nothing the build needs
+
+
+class Bad(Exception):
+    """What is wrong, in words for the owner."""
+
+
+# ------------------------------------------------------------------------------------------------- the source
+def stamp(folder: Path) -> Path:
+    """A new folder in folder, named after the time."""
+    now = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    for n in range(1, 1000):
+        new = folder / (now if n == 1 else f"{now}-{n}")
+        try:
+            new.mkdir(mode=0o755)
+            return new
+        except FileExistsError:
+            pass
+    raise Bad(f"no room for a new folder in {folder}")
+
+
+def unpack(archive: Path, sources: Path = SOURCES) -> Path:
+    new = stamp(sources)
+    try:
+        files = size = 0
+        with tarfile.open(archive, "r:gz") as tar:
+            for m in tar:
+                parts = PurePosixPath(m.name).parts
+                if m.name.startswith("/") or ".." in parts or not m.name.isprintable() or re.search(r"[\\:]", m.name):
+                    raise Bad(f"a path that leads out of the folder: {m.name!r}")
+                if not parts or SKIPPED & set(parts):
+                    continue
+                to = new.joinpath(*parts)
+                if m.isdir():
+                    to.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    continue
+                if not m.isreg():
+                    raise Bad(f"a link or a special file: {m.name!r}")
+                files, size = files + 1, size + m.size
+                if files > MAX_FILES or size > MAX_BYTES:
+                    raise Bad("too many files, or too large")
+                to.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                data = tar.extractfile(m)
+                with open(to, "xb") as f:
+                    shutil.copyfileobj(data, f)
+                to.chmod(0o644)
+        for name in ("build.py", "fetch.py", "site.toml"):
+            if not (new / name).is_file():
+                raise Bad(f"{name} is missing: is this the folder of the site?")
+    except (Bad, tarfile.TarError, EOFError, OSError) as e:
+        shutil.rmtree(new, ignore_errors=True)
+        raise e if isinstance(e, Bad) else Bad(f"the source can't be unpacked: {e}") from e
+    return new
+
+
+# --------------------------------------------------------------------------------------- fetch and build, as alice-site
+def run(script: str, src: Path, *args: str, limit: int) -> bool:
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(src), "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        return subprocess.run([sys.executable, script, *args], cwd=src, env=env, stdin=subprocess.DEVNULL, timeout=limit).returncode == 0
+    except subprocess.TimeoutExpired:
+        print(f"{script}: no end after {limit} seconds", file=sys.stderr)
+        return False
+
+
+def fresh(sources: Path, work: Path) -> tuple[Path, Path]:
+    """A new copy of the source in use, with the data that was fetched for it last: (the copy, where that data is kept)."""
+    source = (sources / "current").resolve(strict=True)
+    src, kept = work / "src", work / "data" / source.name
+    if src.exists():
+        shutil.rmtree(src)
+    shutil.copytree(source, src)
+    if kept.is_dir():
+        shutil.rmtree(src / "data", ignore_errors=True)
+        shutil.copytree(kept, src / "data")
+    (work / "source").write_text(source.name, encoding="utf-8")
+    return src, kept
+
+
+def fetch(sources: Path = SOURCES, work: Path = WORK) -> bool:
+    src, kept = fresh(sources, work)
+    if not run("fetch.py", src, limit=240):
+        fresh(sources, work)  # it may have written half of it
+        print("fetch.py failed: the site is built with the data from before", file=sys.stderr)
+        return False
+    new = work / "data.new"
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir()
+    if (src / "data").is_dir():
+        shutil.copytree(src / "data", new / kept.name)
+    shutil.rmtree(kept.parent, ignore_errors=True)  # with what belonged to an older source
+    new.rename(kept.parent)
+    return True
+
+
+def build(sources: Path = SOURCES, work: Path = WORK) -> bool:
+    src, known = work / "src", work / "source"
+    if not src.is_dir() or not known.is_file() or known.read_text(encoding="utf-8") != (sources / "current").resolve(strict=True).name:
+        fresh(sources, work)  # fetch didn't get that far
+    shutil.rmtree(src / "out", ignore_errors=True)
+    return run("build.py", src, "out", limit=120)
+
+
+# ------------------------------------------------------------------------------------------------- publish, as root
+def take(work: Path, to: Path) -> None:
+    """Copy src/out into to. The other user may still change it while we read, so nothing is opened through a link."""
+    nofollow = os.O_RDONLY | os.O_NOFOLLOW
+    fd = os.open(work, nofollow | os.O_DIRECTORY)
+    try:
+        for name in ("src", "out"):
+            inner = os.open(name, nofollow | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+        files = size = 0
+        for where, dirs, names, at in os.fwalk(".", dir_fd=fd):
+            here = PurePosixPath(where)
+            dirs[:] = [d for d in dirs if not d.startswith(".") or str(here / d) == ".well-known"]
+            for d in dirs:
+                if not stat.S_ISDIR(os.stat(d, dir_fd=at, follow_symlinks=False).st_mode):
+                    raise Bad(f"a link: {here / d}")
+                (to / here / d).mkdir(mode=0o755)
+            for name in names:
+                path = here / name
+                if name.startswith(".") or (here.parts[:1] == (".well-known",) and str(path) != SECURITY):
+                    continue
+                file = os.open(name, nofollow | os.O_NONBLOCK, dir_fd=at)
+                with open(file, "rb") as f:
+                    info = os.fstat(file)
+                    files += 1
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        raise Bad(f"not a plain file: {path}")
+                    left = MAX_BYTES - size
+                    with open(to / path, "xb") as copy:
+                        while piece := f.read(min(1 << 20, left + 1)):
+                            left -= len(piece)
+                            if left < 0 or files > MAX_FILES:
+                                raise Bad("too many files, or too large")
+                            copy.write(piece)
+                    size = MAX_BYTES - left
+                (to / path).chmod(0o644)
+    except OSError as e:
+        raise Bad(f"what was built can't be read: {e}") from e
+    finally:
+        os.close(fd)
+
+
+class Page(HTMLParser):
+    """What a page of the site must not have. The browser is told the same (the Content-Security-Policy in deploy_oracle.sh);
+    here it is found before anyone sees a page on which half of it doesn't work."""
+
+    LOADS = {"src", "srcset", "poster", "data", "action", "formaction", "background", "ping"}
+    LINKS = {"stylesheet", "icon", "apple-touch-icon", "preload", "prefetch", "modulepreload", "manifest", "preconnect", "dns-prefetch"}
+    NEVER = {"base", "iframe", "frame", "object", "embed", "style"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.wrong: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = {k: (v or "").strip() for k, v in attrs}
+        if tag in self.NEVER:
+            self.wrong.add(f"<{tag}>")
+        if tag == "script" and "src" not in a and a.get("type", "").lower() != "application/ld+json":
+            self.wrong.add("a script inside the page")
+        if tag == "meta" and "http-equiv" in a:
+            self.wrong.add("<meta http-equiv>")
+        self.wrong.update(f"{k}=" for k in a if k.startswith("on"))
+        loads = {k: v for k, v in a.items() if k in self.LOADS}
+        if tag == "link" and self.LINKS & set(a.get("rel", "").lower().split()):
+            loads["href"] = a.get("href", "")
+        for k, v in loads.items():
+            for one in v.split(",") if k == "srcset" else [v]:
+                if re.match(r"[\s\x00-\x20]*(?:[\\/]{2}|/\\|[a-zA-Z][a-zA-Z0-9+.-]*:)", one):
+                    self.wrong.add(f"{k}= to another address: {one.strip()[:80]}")
+        for k in ("href", "xlink:href"):
+            if re.sub(r"[\s\x00-\x20]", "", a.get(k, "")).lower().startswith(("javascript:", "data:", "vbscript:")):
+                self.wrong.add(f"{k}= with code in it")
+
+    handle_startendtag = handle_starttag
+
+
+def check(folder: Path) -> None:
+    wrong = [f"{name} is missing" for name in NEEDED if not (folder / name).is_file()]
+    for f in sorted(folder.rglob("*")):
+        if not PLAIN.fullmatch(f.name) and f.name != ".well-known":
+            wrong.append(f"{f.relative_to(folder)}: only letters, digits, - _ and . in a name")
+        if f.suffix.lower() in (".html", ".htm", ".svg", ".xhtml"):
+            page = Page()
+            page.feed(f.read_text(encoding="utf-8", errors="replace"))
+            page.close()
+            wrong += [f"{f.relative_to(folder)}: {w}" for w in sorted(page.wrong if f.suffix.lower() != ".svg" else page.wrong - {"<style>"})]
+    if wrong:
+        more = f"\n  and {len(wrong) - 12} more" if len(wrong) > 12 else ""
+        raise Bad("this build can't be published:\n  " + "\n  ".join(wrong[:12]) + more)
+
+
+def publish(work: Path = WORK, site: Path = SITE) -> Path:
+    versions, live = site / "versions", site / "live"
+    versions.mkdir(mode=0o755, exist_ok=True)
+    before = live.resolve() if live.exists() else None
+    new = stamp(versions)
+    try:
+        take(work, new)
+        check(new)
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    for f in new.rglob("*"):  # a file that stayed the same keeps its time, so a browser needn't fetch it again
+        old = before / f.relative_to(new) if before else None
+        if old and f.is_file() and old.is_file() and old.stat().st_size == f.stat().st_size and old.read_bytes() == f.read_bytes():
+            os.utime(f, ns=(old.stat().st_mtime_ns,) * 2)
+    link = site / "live.next"
+    link.unlink(missing_ok=True)
+    link.symlink_to(Path("versions") / new.name)
+    link.replace(live)
+    for old in versions.iterdir():
+        if old not in (new, before):
+            shutil.rmtree(old, ignore_errors=True)
+    return new
+
+
+def main(args: list[str]) -> int:
+    os.umask(0o022)
+    try:
+        match args:
+            case ["unpack", archive]:
+                print(unpack(Path(archive)))
+            case ["fetch"]:
+                return 0 if fetch() else 1
+            case ["build"]:
+                return 0 if build() else 1
+            case ["publish"]:
+                print(f"the site is live: {publish()}")
+            case _:
+                print(__doc__, file=sys.stderr)
+                return 2
+    except Bad as e:
+        print(f"alice-site: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

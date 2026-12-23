@@ -108,7 +108,7 @@ async function attachPost(body, home) {
   let r;
   try {
     const opts = { method: "POST", headers, body: JSON.stringify(body) };
-    r = await (phone ? AliceBackend.fetch(path, opts) : fetch(path, opts));
+    r = await (phone ? AliceBackend.fetch(path, opts) : fetch(typeof aliceAt === "function" ? aliceAt(path) : path, opts));
     if (ATTACH_WEB && !phone) aliceSignedOut(r.status);
   } catch (e) { return { status: 0, body: {} }; }
   let j = {};

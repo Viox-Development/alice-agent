@@ -11,11 +11,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -36,13 +39,35 @@ import org.json.JSONObject;
 public final class AccountClient {
     /** The account server every ALICE uses unless its owner names another one, and what its address was before: the same as
      *  alice.account.client.DEFAULT_SERVER and FORMER_SERVERS (tests/test_account_panel.py keeps them together). */
-    public static final String DEFAULT_SERVER = "https://account.alicelabs.app";
-    public static final String[] FORMER_SERVERS = {"https://204-216-213-242.sslip.io"};
+    public static final String DEFAULT_SERVER = "https://alicelabs.app/account";
+    public static final String[] FORMER_SERVERS = {"https://account.alicelabs.app", "https://204-216-213-242.sslip.io"};
 
-    /** The address a server has now: DEFAULT_SERVER for one of its former addresses, any other as it is. */
+    /** An address without its path: "https://alicelabs.app" (client.origin). "" when url is no address. */
+    static String origin(String url) {
+        try {
+            URI u = new URI(url);
+            if (u.getScheme() == null || u.getRawAuthority() == null) return "";
+            String scheme = u.getScheme().toLowerCase(Locale.ROOT), host = u.getRawAuthority().toLowerCase(Locale.ROOT);
+            return scheme + "://" + (scheme.equals("https") ? host.replaceAll(":443$", "") : host);
+        } catch (URISyntaxException e) {
+            return "";
+        }
+    }
+
+    /** The address a server has now: DEFAULT_SERVER for one of its former addresses and for anything else at its own name
+     *  (one name has one account server), any other as it is. */
     public static String today(String url) {
-        for (String was : FORMER_SERVERS) if (was.equals(url)) return DEFAULT_SERVER;
+        String at = origin(url);
+        if (at.equals(origin(DEFAULT_SERVER))) return DEFAULT_SERVER;
+        for (String was : FORMER_SERVERS) if (at.equals(origin(was))) return DEFAULT_SERVER;
         return url;
+    }
+
+    /** The server a person named by hand; "alice.example.com" alone is https (client.typed). */
+    public static String typed(String text) throws AccountError {
+        String t = text == null ? "" : text.trim();
+        if (t.matches("[\\w-]+(\\.[\\w-]+)+(:\\d+)?(/\\S*)?")) t = "https://" + t;
+        return today(AccountCrypto.checkUrl(t));
     }
 
     static final int SESSION = 1;
@@ -80,6 +105,13 @@ public final class AccountClient {
             this.headers = headers;
             this.body = body;
             this.onClose = onClose;
+        }
+
+        boolean html() {
+            for (Map.Entry<String, String> h : headers.entrySet()) {
+                if (h.getKey().equalsIgnoreCase("Content-Type")) return h.getValue().toLowerCase(Locale.ROOT).startsWith("text/html");
+            }
+            return false;
         }
 
         @Override
@@ -305,6 +337,10 @@ public final class AccountClient {
                 s.close();
                 continue;
             }
+            if (s.status >= 400 && s.html()) {  // a web page: something else answered at the account server's address
+                s.close();
+                throw new AccountError("Can't reach the account server.", 0, "unreachable");
+            }
             return s;
         }
     }
@@ -359,6 +395,9 @@ public final class AccountClient {
             if (status[0] == 401 && auth && attempt == 1 && refresh(access)) continue;
             if (status[0] != 200) {
                 String error = answer.opt("error") instanceof String ? answer.optString("error") : "";
+                if (error.isEmpty() && status[0] != 401) {  // the account server always says why: something else answered for it
+                    throw new AccountError("Can't reach the account server.", 0, "unreachable");
+                }
                 String code = answer.opt("code") instanceof String ? answer.optString("code") : status[0] == 401 && auth ? "signed_out" : "";
                 if (code.isEmpty() && error.startsWith(OLD_KEYS)) code = "device_keys";
                 throw new AccountError(error.isEmpty() ? "The account server answered " + status[0] + "." : error, status[0], code);
@@ -388,7 +427,11 @@ public final class AccountClient {
         int[] status = {0};
         JSONObject answer = call("POST", "/v1/refresh", new java.util.HashMap<>(), utf8(body.toString()), TIMEOUT_MS, status);
         JSONObject fresh = answer.optJSONObject("tokens");
-        tokens = status[0] == 200 && fresh != null ? fresh : new JSONObject();
+        boolean refused = (status[0] == 400 || status[0] == 401 || status[0] == 403) && !answer.optString("error").isEmpty();
+        if (!refused && (status[0] != 200 || fresh == null)) {  // it is restarting or busy: signed in all the same
+            throw new AccountError("Can't reach the account server.", 0, "unreachable");
+        }
+        tokens = refused ? new JSONObject() : fresh;
         save();
         return !tokens.optString("access").isEmpty();
     }
@@ -507,10 +550,10 @@ public final class AccountClient {
             throw e;
         }
         String id = a.optString("link"), path = a.optString("path");
-        if (!id.matches("[A-Za-z0-9_-]{8,64}") || !path.matches("/[a-z/]{1,40}")) {
+        if (!id.matches("[A-Za-z0-9_-]{8,64}") || !path.matches("(/[a-z]{1,40}){1,4}")) {
             throw new AccountError("The account server answered something unexpected.");
         }
-        return new Link(id, url + path + "#" + id, a.optLong("ends"));
+        return new Link(id, origin(url) + path + "#" + id, a.optLong("ends"));  // path counts from the server's name, not from url
     }
 
     /** "waiting", "opened" or "done". */

@@ -122,7 +122,7 @@ jobs:
         run: python scripts/ui_shots_log.py ui-compare/send
 
   # The web version as a person meets it: the way in, an account with a passkey, a chat, every part, and out again. At
-  # https and with the two names a server has, because a browser gives neither the cookies nor a passkey for less.
+  # https and at the name the server has, because a browser gives neither the cookies nor a passkey for less.
   walk:
     if: inputs.only == 'walk'
     runs-on: ubuntu-latest
@@ -144,7 +144,7 @@ jobs:
           sudo apt-get install -y libnss3-tools
       - name: Start the web version
         run: |
-          echo '127.0.0.1 app.alice.test account.alice.test' | sudo tee -a /etc/hosts
+          echo '127.0.0.1 alicelabs.app' | sudo tee -a /etc/hosts
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
           python scripts/web_app/run.py --https > start.json 2> server.log &
           for i in $(seq 1 180); do grep -q '"desktop_url"' start.json && break; sleep 1; done

@@ -168,7 +168,7 @@ function renderPreview(det, d) {
   const rl = el("button", "btn ghost", _("Reload"));
   rl.addEventListener("click", () => reloadPreview());
   const op = el("button", "btn ghost", _("Open in a new tab"));
-  op.addEventListener("click", () => window.open(p.base + p.entry, "_blank", "noopener"));
+  op.addEventListener("click", () => window.open(aliceAt(p.base + p.entry), "_blank", "noopener"));
   acts.append(rl, op);
   r.append(avatar("", "", IC.globe), nm, acts);
   h.appendChild(r);
@@ -176,7 +176,7 @@ function renderPreview(det, d) {
   wrap.appendChild(el("div", "pv-frame-slot"));
   det.append(h, wrap);
   det.classList.add("preview");
-  const url = p.base + p.entry;
+  const url = aliceAt(p.base + p.entry);
   const host = previewHost();
   if (host._url !== url) { host._url = url; host._frame.src = url; pr.pvChanged = p.changed; }
   else if (p.changed && pr.pvChanged && p.changed > pr.pvChanged) { pr.pvChanged = p.changed; reloadPreview(); }
@@ -464,7 +464,7 @@ function projUI(patch) {
 function hueOf(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
 function avatar(name, st, icon) {
   const a = el("span", "av" + (icon ? " ic" : ""));
-  if (name === "alice") { const img = el("img"); img.src = "/static/alice.png"; img.alt = ""; a.appendChild(img); }
+  if (name === "alice") { const img = el("img"); img.src = aliceAt("/static/alice.png"); img.alt = ""; a.appendChild(img); }
   else if (icon) a.appendChild(svg(icon));
   else { a.style.setProperty("--h", hueOf(name)); a.appendChild(document.createTextNode(name.slice(0, 1).toUpperCase())); }
   if (st) a.appendChild(el("i", "dot st-" + st));

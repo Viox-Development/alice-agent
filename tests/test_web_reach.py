@@ -139,9 +139,9 @@ def says(site, account, **event):
 @unix
 def test_a_notification_from_her_to_the_browser(told):
     ada, r = Browser(told).sign_in(), Receiver()
-    status, about = ada.post("/api/push", {"action": "on", "subscription": r.json()})
+    status, about = ada.post("/lumiere/api/push", {"action": "on", "subscription": r.json()})
     assert status == 200 and about["on"] and about["own"] and len(unb64(about["key"])) == 65
-    assert ada.get("/")[0] == 200
+    assert ada.get("/lumiere")[0] == 200
     account = ada.session.account
     assert until(lambda: told.web.apps.peek(account) is not None)
     told.web.push.look()
@@ -156,7 +156,7 @@ def test_a_notification_from_her_to_the_browser(told):
     assert claims["sub"].startswith("https://") and len(headers["Topic"]) <= 32
     assert told.web.apps._apps[account].uses == 0  # listening keeps nobody's ALICE running
     # signed out: nothing any more, and nothing left of where it went
-    ada.post("/api/account/action", {"action": "sign_out"})
+    ada.post("/lumiere/api/account/action", {"action": "sign_out"})
     assert told.store._rows("SELECT * FROM pushes") == []
     told.web.push.look()
     assert not told.web.push._watched
@@ -165,16 +165,16 @@ def test_a_notification_from_her_to_the_browser(told):
 @unix
 def test_who_gets_notifications(told):
     shared = Browser(told).sign_in(own=False)
-    assert shared.post("/api/push", {"action": "on", "subscription": Receiver().json()})[0] == 403
+    assert shared.post("/lumiere/api/push", {"action": "on", "subscription": Receiver().json()})[0] == 403
     ada = Browser(told).sign_in()
     for bad in ({}, {"endpoint": FCM}, {**Receiver().json(), "endpoint": "https://10.0.0.1/x"},
                 {"endpoint": FCM, "keys": {"p256dh": b64(b"\x04" + bytes(64)), "auth": b64(bytes(16))}}, {"endpoint": FCM, "keys": {"p256dh": "x", "auth": 1}}):
-        assert ada.post("/api/push", {"action": "on", "subscription": bad})[0] == 400, bad
-    assert ada.post("/api/push", {"action": "on", "subscription": Receiver().json()}, Origin="https://evil.example")[0] == 403
+        assert ada.post("/lumiere/api/push", {"action": "on", "subscription": bad})[0] == 400, bad
+    assert ada.post("/lumiere/api/push", {"action": "on", "subscription": Receiver().json()}, Origin="https://evil.example")[0] == 403
     r = Receiver()
-    ada.post("/api/push", {"action": "on", "subscription": r.json()})
+    ada.post("/lumiere/api/push", {"action": "on", "subscription": r.json()})
     bob = Browser(told).sign_in("bob@example.com")  # the same browser, somebody else's session now
-    bob.post("/api/push", {"action": "on", "subscription": r.json()})
+    bob.post("/lumiere/api/push", {"action": "on", "subscription": r.json()})
     assert told.store._rows("SELECT browser FROM pushes") == [(bob.session.id,)]
     note = push.Note("t", "b", "a", "", False)
     told.web.push.tell(ada.session.account, note)
@@ -183,8 +183,8 @@ def test_who_gets_notifications(told):
     told.status = 410  # the browser took it back
     told.web.push.tell(bob.session.account, note)
     assert until(lambda: not told.store._rows("SELECT * FROM pushes"))
-    bob.post("/api/push", {"action": "on", "subscription": r.json()})
-    assert bob.post("/api/push", {"action": "off"})[1]["on"] == ""
+    bob.post("/lumiere/api/push", {"action": "on", "subscription": r.json()})
+    assert bob.post("/lumiere/api/push", {"action": "off"})[1]["on"] == ""
 
 
 @unix
@@ -198,8 +198,8 @@ def test_a_planned_task_that_ends_while_nobody_is_there_reaches_the_browser(tmp_
     try:
         ada, r = Browser(site).sign_in(), Receiver()
         account, apps = ada.session.account, site.web.apps
-        assert ada.get("/api/state")[0] == 200
-        assert ada.post("/api/push", {"action": "on", "subscription": r.json()})[0] == 200
+        assert ada.get("/lumiere/api/state")[0] == 200
+        assert ada.post("/lumiere/api/push", {"action": "on", "subscription": r.json()})[0] == 200
         home = webapps.home(account, site.root) / ".alice"
         apps._away(apps._apps[account])
         assert apps.running() == []
@@ -353,13 +353,13 @@ token_url = "{service.url}"
 path = "/now"
 ''', encoding="utf-8")
         (home / ".env").write_text("MUSIC_CLIENT_ID=client-1\n", encoding="utf-8")
-        assert ada.post("/api/connect/web", {"do": "finish", "state": "x"})[0] == 403  # only the server asks that
-        status, answer = ada.post("/api/connect/auth", {"name": "music"})
+        assert ada.post("/lumiere/api/connect/web", {"do": "finish", "state": "x"})[0] == 403  # only the server asks that
+        status, answer = ada.post("/lumiere/api/connect/auth", {"name": "music"})
         assert status == 200 and answer["ok"], answer
         there = urllib.parse.urlsplit(answer["url"])
         asked = dict(urllib.parse.parse_qsl(there.query))
-        assert there.netloc == "music.invalid" and asked["redirect_uri"] == ORIGIN + "/connect/return" and asked["code_challenge_method"] == "S256"
-        back = f"/connect/return?code=c0de&state={asked['state']}"
+        assert there.netloc == "music.invalid" and asked["redirect_uri"] == ORIGIN + "/lumiere/connect/return" and asked["code_challenge_method"] == "S256"
+        back = f"/lumiere/connect/return?code=c0de&state={asked['state']}"
         # the first time the cookie stays away, so the page asks again by itself
         status, _head, body = Browser(site).get(back, Sec_Fetch_Site="cross-site", Sec_Fetch_Dest="document")
         assert status == 200 and b'http-equiv="refresh"' in body and b"code=c0de" in body
@@ -372,36 +372,36 @@ path = "/now"
         assert service.asked[0]["code"] == "c0de" and service.asked[0]["code_verifier"] and "client_secret" not in service.asked[0]
         assert json.loads((home / "connect.json").read_text())["music"]["access_token"] == "at-test-0000"
         assert ada.get(back)[0] == 400  # once
-        row = next(c for c in json.loads(ada.get("/api/connect")[2])["connectors"] if c["name"] == "music")
+        row = next(c for c in json.loads(ada.get("/lumiere/api/connect")[2])["connectors"] if c["name"] == "music")
         assert row["ready"]
         # said no there
-        state = re.search(r"state=([^&]+)", ada.post("/api/connect/auth", {"name": "music"})[1]["url"])[1]
-        assert "You didn&#x27;t allow it." in ada.get(f"/connect/return?error=access_denied&state={state}")[2].decode()
+        state = re.search(r"state=([^&]+)", ada.post("/lumiere/api/connect/auth", {"name": "music"})[1]["url"])[1]
+        assert "You didn&#x27;t allow it." in ada.get(f"/lumiere/connect/return?error=access_denied&state={state}")[2].decode()
         # what is missing is said
-        assert "SPOTIFY_CLIENT_ID" in ada.post("/api/connect/auth", {"name": "spotify"})[1]["error"]
-        assert "Google" in ada.post("/api/connect/auth", {"name": "gmail", "account": "school"})[1]["error"]
+        assert "SPOTIFY_CLIENT_ID" in ada.post("/lumiere/api/connect/auth", {"name": "spotify"})[1]["error"]
+        assert "Google" in ada.post("/lumiere/api/connect/auth", {"name": "gmail", "account": "school"})[1]["error"]
 
         # her files: a new service opens on the page
-        made = ada.post("/api/connect/new", {"name": "weather"})[1]
+        made = ada.post("/lumiere/api/connect/new", {"name": "weather"})[1]
         assert made["ok"]
-        got = json.loads(ada.get("/api/own/file?path=" + urllib.parse.quote(made["path"]))[2])
+        got = json.loads(ada.get("/lumiere/api/own/file?path=" + urllib.parse.quote(made["path"]))[2])
         assert got["kind"] == "text" and 'name = "weather"' in got["text"]
         text = got["text"].replace("Weather", "Rain")
-        assert ada.post("/api/own/save", {"path": made["path"], "text": text, "sha256": got["sha256"]})[1]["ok"]
-        assert ada.post("/api/own/save", {"path": made["path"], "text": "x", "sha256": got["sha256"]})[0] == 409
+        assert ada.post("/lumiere/api/own/save", {"path": made["path"], "text": text, "sha256": got["sha256"]})[1]["ok"]
+        assert ada.post("/lumiere/api/own/save", {"path": made["path"], "text": "x", "sha256": got["sha256"]})[0] == 409
         assert Path(made["path"]).read_text(encoding="utf-8") == text
         for secret in (".env", "connect.json"):
-            assert ada.get("/api/own/file?path=" + urllib.parse.quote(str(home / secret)))[0] == 404
-        status, head, body = ada.get("/api/own/get?path=" + urllib.parse.quote(str(home / "connect")), Sec_Fetch_Dest="document")
+            assert ada.get("/lumiere/api/own/file?path=" + urllib.parse.quote(str(home / secret)))[0] == 404
+        status, head, body = ada.get("/lumiere/api/own/get?path=" + urllib.parse.quote(str(home / "connect")), Sec_Fetch_Dest="document")
         assert status == 200 and head["Content-Disposition"].startswith("attachment") and "sandbox" in head["Content-Security-Policy"]
         assert sorted(zipfile.ZipFile(io.BytesIO(body)).namelist()) == ["connect/music.toml", "connect/weather.toml"]
-        for action, path in (("feed_open", "/api/automations/action"), ("eval_open", "/api/logs/action"), ("plugin_folder", "/api/setup/action")):
+        for action, path in (("feed_open", "/lumiere/api/automations/action"), ("eval_open", "/lumiere/api/logs/action"), ("plugin_folder", "/lumiere/api/setup/action")):
             r = ada.post(path, {"action": action})[1]
-            assert r["ok"] and json.loads(ada.get("/api/own/file?path=" + urllib.parse.quote(r["path"]))[2])["ok"], action
+            assert r["ok"] and json.loads(ada.get("/lumiere/api/own/file?path=" + urllib.parse.quote(r["path"]))[2])["ok"], action
         # no key yet: said in one line
-        r = ada.post("/api/transcribe", {"audio": base64.b64encode(b"x").decode(), "mime": "audio/webm"})[1]
+        r = ada.post("/lumiere/api/transcribe", {"audio": base64.b64encode(b"x").decode(), "mime": "audio/webm"})[1]
         assert r.get("code") == "no_key", r
-        assert json.loads(ada.get("/api/browser/tabs")[2]).get("none") in (True, False)
+        assert json.loads(ada.get("/lumiere/api/browser/tabs")[2]).get("none") in (True, False)
     finally:
         site.close()
 
@@ -446,31 +446,31 @@ def test_signing_in_with_openrouter_with_the_real_app(tmp_path, openrouter):
         env = webapps.home(ada.session.account, site.root) / ".alice" / ".env"
 
         def begin():
-            status, answer = ada.post("/api/connect/auth", {"name": "openrouter"})
+            status, answer = ada.post("/lumiere/api/connect/auth", {"name": "openrouter"})
             assert status == 200 and answer["ok"], answer
             there = urllib.parse.urlsplit(answer["url"])
             assert (there.scheme, there.netloc, there.path) == ("https", "openrouter.ai", "/auth")
             return dict(urllib.parse.parse_qsl(there.query))
 
         asked = begin()
-        assert asked["callback_url"] == ORIGIN + "/connect/return" and asked["code_challenge_method"] == "S256"
-        back = f"/connect/return?code=c0de&state={asked['state']}"
+        assert asked["callback_url"] == ORIGIN + "/lumiere/connect/return" and asked["code_challenge_method"] == "S256"
+        back = f"/lumiere/connect/return?code=c0de&state={asked['state']}"
         assert Browser(site).sign_in("bob@example.com").get(back)[0] == 400 and openrouter.asked == []
         status, _head, body = ada.get(back)
         assert status == 200 and b"OpenRouter is connected" in body and b"sk-or" not in body, body
         (sent,) = openrouter.asked
         assert sent["code"] == "c0de" and sent["code_challenge_method"] == "S256" and s256(sent["code_verifier"]) == asked["code_challenge"]
         assert "OPENROUTER_API_KEY=sk-or-v1-test-0000" in env.read_text(encoding="utf-8")  # where a pasted one goes
-        keys = {k["key"]: k for k in json.loads(ada.get("/api/keys")[2])["keys"]}
-        assert keys["OPENROUTER_API_KEY"]["set"] and json.loads(ada.get("/api/features")[2])["has_model"]
+        keys = {k["key"]: k for k in json.loads(ada.get("/lumiere/api/keys")[2])["keys"]}
+        assert keys["OPENROUTER_API_KEY"]["set"] and json.loads(ada.get("/lumiere/api/features")[2])["has_model"]
         assert ada.get(back)[0] == 400  # once
         # said no there: OpenRouter then sends neither a code nor the state
-        assert "You didn&#x27;t allow it." in ada.get("/connect/return?error=access_denied")[2].decode()
+        assert "You didn&#x27;t allow it." in ada.get("/lumiere/connect/return?error=access_denied")[2].decode()
         # the code didn't work: OpenRouter's reason, and nothing changes
         openrouter.answer.update(status=403, body={"error": {"code": 403, "message": "Invalid code or code_verifier"}})
-        assert b"Invalid code or code_verifier" in ada.get(f"/connect/return?code=x&state={begin()['state']}")[2]
+        assert b"Invalid code or code_verifier" in ada.get(f"/lumiere/connect/return?code=x&state={begin()['state']}")[2]
         openrouter.answer.update(status=200, body={"key": "sk-other\nEVIL=1"})
-        assert b"the answer has no key" in ada.get(f"/connect/return?code=x&state={begin()['state']}")[2]
+        assert b"the answer has no key" in ada.get(f"/lumiere/connect/return?code=x&state={begin()['state']}")[2]
         assert "EVIL" not in env.read_text(encoding="utf-8")
     finally:
         site.close()
@@ -650,7 +650,7 @@ const wait = async (k, e) => { let p; on[k]({ waitUntil: (x) => { p = x; }, ...e
   await wait("push", { data: { json() { throw new Error("no"); } } });
   const press = (go) => wait("notificationclick", { notification: { close() {}, data: { go } } });
   await press("chat:s1"); await press("call"); await press("");
-  self.pages = [{ url: "https://app.example/m", focus: async () => {}, postMessage: (m) => told.push(m) }];
+  self.pages = [{ url: "https://app.example/account/privacy", focus: async () => { throw new Error("not hers"); } }, { url: "https://app.example/lumiere/scenes", focus: async () => {}, postMessage: (m) => told.push(m) }];
   await press("chat:s2");
   console.log(JSON.stringify({ shown, opened, told }));
 })();"""
@@ -658,14 +658,14 @@ const wait = async (k, e) => { let p; on[k]({ waitUntil: (x) => { p = x; }, ...e
     assert r.returncode == 0, r.stderr
     got = json.loads(r.stdout)
     assert got["shown"][0][0] == "T" and got["shown"][0][1]["requireInteraction"] and got["shown"][1][0] == "ALICE"
-    assert got["opened"] == ["/#go=chat%3As1", "/m#go=call", "/"] and got["told"] == [{"go": "chat:s2"}]
+    assert got["opened"] == ["/lumiere/chat/s1", "/lumiere#go=call", "/lumiere"] and got["told"] == [{"go": "chat:s2"}]
 
 
 @unix
 def test_the_worker_comes_from_this_server_with_no_rights(told):
-    status, head, _body = Browser(told).get("/static/push-worker.js", Sec_Fetch_Dest="serviceworker", User_Agent=UA)
+    status, head, _body = Browser(told).get("/lumiere/static/push-worker.js", Sec_Fetch_Dest="serviceworker", User_Agent=UA)
     assert status == 200 and head["Content-Type"].startswith("text/javascript") and head["Content-Security-Policy"] == "default-src 'none'"
-    assert head["Service-Worker-Allowed"] is None  # /static/ alone: no page of the app is under it
+    assert head["Service-Worker-Allowed"] is None  # /lumiere/static/ alone: no page of the app is under it
 
 
 def test_the_tables_name_the_new_ways():
@@ -707,7 +707,7 @@ const hear = async (ms, loud) => { level = loud ? 150 : 128; for (let i = 0; i <
 
 
 PAGE = r"""
-const ALICE_WEB = true, S = { status: {} };
+const ALICE_WEB = true, S = { status: {} }, aliceAt = (p) => "/lumiere" + p;
 const posts = [], asked = [], kept = {};
 const set = (k, v) => Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
 let mine = null, permission = "default", about = { ok: true, own: true, key: "BAAB", on: "" };

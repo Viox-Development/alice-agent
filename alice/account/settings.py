@@ -41,14 +41,17 @@ class Google:
 
 @dataclass(frozen=True)
 class Web:
-    """ALICE Lumière in a browser (alice/account/web.py), at an address of its own."""
+    """ALICE Lumière in a browser (alice/account/web.py), at https://<public_host>/lumiere."""
 
-    origin: str  # https://<[server.web] host>; http only in development, on this machine
+    origin: str = ""  # https://<public_host>, which serve.build() fills in; http only in development, on this machine
     running: int = 8  # people's ALICEs running at once
     idle: float = 900.0  # seconds one runs on after its last tab was closed
     new_account_tools: bool = False  # may a new account's ALICE run programs, in the account's own container
+    site: Path | None = None  # the public site's files: its page about ALICE Lumière is what someone signed out sees
 
     def __post_init__(self) -> None:
+        if not self.origin:
+            return
         url = urlsplit(self.origin)
         if not (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost"))):
             raise ValueError("the web address must be https")
@@ -134,16 +137,18 @@ def _google(t: dict[str, Any]) -> Google:
     return Google(client, _secret(t.get("client_secret_file"), "[server.google] client_secret_file"), logo)
 
 
-def _web(t: dict[str, Any]) -> Web:
-    host, running, idle = t.get("host"), t.get("max_running", Web.running), t.get("idle_minutes", Web.idle / 60)
-    if not isinstance(host, str) or not re.fullmatch(r"(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+", host):
-        raise ValueError("[server.web] host must be a name like app.example.com")
+def _web(t: dict[str, Any]) -> Web | None:
+    on, running, idle, site = t.get("on", False), t.get("max_running", Web.running), t.get("idle_minutes", Web.idle / 60), t.get("site", "")
+    if type(on) is not bool:
+        raise ValueError("[server.web] on must be true or false")
     if type(running) is not int or running < 1 or type(idle) not in (int, float) or not 0 < idle < 1e6:
         raise ValueError("[server.web] max_running and idle_minutes must be numbers above 0")
     tools = t.get("new_account_tools", False)
     if type(tools) is not bool:
         raise ValueError("[server.web] new_account_tools must be true or false")
-    return Web(f"https://{host}", running, idle * 60, tools)
+    if not isinstance(site, str) or (site and not Path(site).is_absolute()):
+        raise ValueError("[server.web] site must be a folder, with its whole path")
+    return Web("", running, idle * 60, tools, Path(site) if site else None) if on else None
 
 
 def load(root: Path) -> Settings:

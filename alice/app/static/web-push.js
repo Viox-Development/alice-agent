@@ -3,7 +3,7 @@
    draws webPushSection(). Permission is asked for only from the switch. The account server keeps where this browser gets
    them, for as long as it is signed in (alice/account/push.py). */
 
-const PUSH_WORKER = "/static/push-worker.js";  // its scope is /static/: it can never stand between a page and the server
+const PUSH_WORKER = aliceAt("/static/push-worker.js");  // its scope is /lumiere/static/: it can never stand between a page and the server
 const PUSH_KEPT = "alice.push";  // "1": switched on in this browser, so a new sign-in here switches it on again
 
 const pushCan = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;

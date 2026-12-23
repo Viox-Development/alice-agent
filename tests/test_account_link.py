@@ -146,7 +146,7 @@ def by_mail(server, app, address="ada@example.com", mode="signin"):
 def test_a_mailed_code_makes_the_account_and_the_app_makes_the_vaults(server, tmp_path):
     app = device(server, tmp_path, "pc", "pc")
     begun = app.begin_link(back=5123)
-    assert begun["url"] == f"https://{HOST}/account#{begun['link']}"
+    assert begun["url"] == f"https://{HOST}/account/signin#{begun['link']}"
     assert (begun["google"], begun["email"], begun["passkey"], begun["signup"]) == (True, True, True, "open")
     assert app.link_state(begun["link"]) == "waiting"
     page = Page(server, begun)
@@ -332,7 +332,7 @@ def test_google_makes_an_account_and_signs_in_to_it(server, tmp_path):
     begun = app.begin_link(back="app")
     page = Page(server, begun)
     page.call("open")
-    assert page.google() == f"/account#{begun['link']}"
+    assert page.google() == f"/account/signin#{begun['link']}"
     seen = page.call("open")
     assert seen["next"] == "create" and seen["address"] == "ada@gmail.com"
     done = page.call("create")
@@ -612,7 +612,7 @@ def test_googles_way_back_needs_the_browser_that_left_and_its_state(server, tmp_
     page.call("open")
     query = server.google.visit(page.call("google")["url"])
     links = server.api.links
-    assert links.google_back(query, {"cookie": "__Host-alice-link=other"}, "1.1.1.1") == "/account"
+    assert links.google_back(query, {"cookie": "__Host-alice-link=other"}, "1.1.1.1") == "/account/signin"
     assert not server.google.asked
     here = {"cookie": page.cookie}
     wrong = query.replace("state=", "state=x")

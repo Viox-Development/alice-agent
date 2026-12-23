@@ -4,6 +4,7 @@ recovery, and the phone server refusing the routes."""
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -208,7 +209,7 @@ def test_continue_with_your_account_from_nothing_to_a_recovery_code(browser):
     opened = []
     p = link_panel(browser, opened)
     r = p.action("connect", {})
-    assert r["ok"] and opened == [r["url"]] and r["url"].startswith(cl_default() + "/account#")
+    assert r["ok"] and opened == [r["url"]] and re.fullmatch(r"https://alicelabs\.app/account(/signin)?#[\w-]+", r["url"])
     assert p.action("connect_state", {})["state"] == "waiting"
     out = prove(browser, r["url"])
     assert p.action("connect_state", {})["state"] == "done"
@@ -310,8 +311,38 @@ def test_an_unreachable_server_is_told_apart_from_a_refusal(browser):
     assert p.action("connect", {})["code"] == "unreachable"
 
 
+def test_the_name_of_the_usual_server_is_not_a_server_of_ones_own(browser):
+    asked = []
+    for typed in ("alicelabs.app", "https://alicelabs.app", "https://account.alicelabs.app", ""):
+        p = ap_.AccountPanel(transport=lambda url: asked.append(url) or browser.transport, clock=browser.clock)
+        p.open_url = lambda url: None
+        r = p.action("connect", {"url": typed})
+        assert r["ok"] and r["server"] == cl_default() == asked[-1], typed
+    r = p.action("connect", {"url": "https://alice.example.com"})
+    assert r["server"] == asked[-1] == "https://alice.example.com" and r["url"].startswith("https://alice.example.com/account")
+    assert p.action("server", {"url": "alice.example.com"})["ok"] and asked[-1] == "https://alice.example.com"
+    r = p.action("connect", {"url": "my server"})
+    assert not r["ok"] and "must look like" in r["error"]
+
+
+def test_a_pc_signed_in_at_a_former_address_finds_itself_signed_in_at_the_new_one(server):
+    from alice.account import client
+
+    for was in client.FORMER_SERVERS:
+        p = panel(server)
+        c = p._make("https://other.example")
+        c.url = was
+        secret = pw.new_totp_secret()
+        c.sign_up("ada" + was[8:11], PASSWORD, secret, server.code(secret))
+        view = panel(server).view()  # ALICE after its update
+        assert view["signed_in"] and view["state"] == "approved" and view["url"] == cl_default() and not view["own_server"]
+        assert panel(server).action("devices", {})["ok"]
+        client.session_file().unlink()
+        device.info_file().unlink()  # the next address with a PC of its own
+        device.forget_cache()
+
+
 def test_the_phone_and_the_pc_use_the_same_server_by_default():
-    import re
     from pathlib import Path
 
     from alice.account import client

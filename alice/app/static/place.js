@@ -75,6 +75,9 @@ function forChat(path, body, sid = chatShown) {
   return body === undefined ? [`${path}${query ? "&" : "?"}sid=${encodeURIComponent(sid)}`, body] : [path, { sid, ...body }];
 }
 
+// On the web the account's devices are a page of their own (/account/devices, web-address.js)
+const WEB_AT = { devices: false };
+
 // The server doesn't know the browser's time zone: dates and schedules follow it (AppState.here).
 if (ALICE_WEB) window.addEventListener("load", () => {
   if (typeof api === "function") api("/api/here", { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone });

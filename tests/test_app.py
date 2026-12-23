@@ -267,7 +267,7 @@ def test_to_phone_keeps_the_token_and_leaves_computers_and_the_desktop_choice_al
     assert _to_phone("/", "?t=tok%26en&desktop", phone=True) is None
     assert _to_phone("/", "?t=tok%26en&desktop=1", phone=True) is None
     # in a browser away from home a cookie says who asks: no address carries a key (alice/account/web.py)
-    assert _to_phone("/", "", phone=True, place="web") == "/m"
+    assert _to_phone("/", "", phone=True, place="web") == "/?phone"
 
 
 def test_send_streams_events_and_saves_session(app):

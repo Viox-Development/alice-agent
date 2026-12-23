@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -129,6 +131,158 @@ def test_a_sign_in_goes_along_when_the_server_gets_a_new_address(server, tmp_pat
     old_code = moved.invite()["text"].replace("new.example", "alice.example")  # shown by an ALICE from before the move
     joined = at("https://new.example", crypto.DeviceKeys.generate(), "tablet")
     assert joined.join(old_code) == "pending"
+
+
+class Under:
+    """The account server as a real one answers: over HTTP, under a path of its name ("http://127.0.0.1:port/account"), with
+    a site beside it that answers everything else with a page. A call it gets is checked without that path."""
+
+    def __init__(self, handle, base="/account"):
+        self.paths: list[str] = []
+        seen = self.paths
+
+        class Handler(BaseHTTPRequestHandler):
+            def answer(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append(self.path)
+                if self.path.startswith(base + "/v1/"):
+                    r = handle(self.command, self.path.removeprefix(base), dict(self.headers), body, "1.2.3.4")
+                    status, kind, out = r.status, "application/json", json.dumps(r.body).encode()
+                else:
+                    status, kind, out = 404, "text/html; charset=utf-8", b"<!doctype html><title>Not here</title>"
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            do_GET = do_POST = answer
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.origin = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.url = self.origin + base
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def test_every_former_address_moves_to_the_server_under_the_site(server, tmp_path):
+    assert cl.DEFAULT_SERVER == "https://alicelabs.app/account" and len(cl.FORMER_SERVERS) == 2
+    for n, was in enumerate(cl.FORMER_SERVERS):
+        def at(url, keys, path=tmp_path / f"{n}.json"):
+            return cl.AccountClient(url, keys, "phone", "phone", transport=server.transport, clock=server.clock, path=path)
+
+        # as an ALICE from before the move left it: signed in, its tokens sealed for the address of then
+        old = at("https://other.example", crypto.DeviceKeys.generate())
+        old.url = was
+        secret, _ = old.new_totp()
+        old.sign_up(f"ada{n}", PASSWORD, secret, server.code(secret))
+        old.put("devices", "k", b"v")
+        assert json.loads((tmp_path / f"{n}.json").read_text())["url"] == was
+        moved = at(was, old.keys)
+        assert moved.url == cl.DEFAULT_SERVER and moved.signed_in and moved._tokens == old._tokens
+        assert (moved.account, moved.state, moved._server, moved._pin, moved._vault_pins) == (
+            old.account, old.state, old._server, old._pin, old._vault_pins)
+        assert moved.get("devices", "k") == b"v"
+        assert json.loads((tmp_path / f"{n}.json").read_text())["url"] == cl.DEFAULT_SERVER
+        again = at(cl.DEFAULT_SERVER, old.keys)
+        assert again.signed_in and again.get("devices", "k") == b"v"
+        # a code shown at the address of then is read here, and one shown here names the new address
+        text = again.invite()["text"]
+        assert "s=https%3A%2F%2Falicelabs.app%2Faccount&" in text
+        tablet = at(cl.DEFAULT_SERVER, crypto.DeviceKeys.generate(), tmp_path / f"tablet{n}.json")
+        shown_then = text.replace("https%3A%2F%2Falicelabs.app%2Faccount", was.replace(":", "%3A").replace("/", "%2F"))
+        assert was not in text and shown_then != text and tablet.join(shown_then) == "pending"
+        reader = at("https://other.example", crypto.DeviceKeys.generate(), tmp_path / f"reader{n}.json")
+        reader.url = "https://alicelabs.app/account"  # an older ALICE takes the address as it stands
+        assert reader.join(again.invite()["text"]) == "pending"
+
+
+def test_what_a_person_types_for_a_server(monkeypatch):
+    for text in ("alicelabs.app", "Alicelabs.app", " https://alicelabs.app/ ", "https://alicelabs.app:443", "alicelabs.app/account",
+                 "https://alicelabs.app/account/", "https://alicelabs.app/lumiere", "https://account.alicelabs.app",
+                 "account.alicelabs.app/account", *cl.FORMER_SERVERS):
+        assert cl.typed(text) == cl.DEFAULT_SERVER, text
+    for text, url in {"https://alice.example.com": "https://alice.example.com", "alice.example.com": "https://alice.example.com",
+                      "alice.example.com:8443/x/": "https://alice.example.com:8443/x", "http://127.0.0.1:99": "http://127.0.0.1:99",
+                      "https://alicelabs.app.example.com": "https://alicelabs.app.example.com",
+                      "https://alicelabs.app:8443": "https://alicelabs.app:8443"}.items():
+        assert cl.typed(text) == url, text
+    for text in ("", "alice", "my server", "http://alicelabs.app", "ftp://alicelabs.app", "https://", "https://[", "https://u:p@alicelabs.app"):
+        with pytest.raises(cl.AccountClientError):
+            cl.typed(text)
+    assert cl.today("") == "" and cl.today("None") == "None" and cl.today("https://[") == "https://["
+    for env in ("https://alicelabs.app", "https://account.alicelabs.app/", ""):
+        monkeypatch.setenv("ALICE_ACCOUNT_SERVER", env)
+        assert cl.default_server() == cl.DEFAULT_SERVER
+    monkeypatch.setenv("ALICE_ACCOUNT_SERVER", "https://alice.example/")
+    assert cl.default_server() == "https://alice.example"
+
+
+def test_a_server_under_a_path_gets_every_call_there_signed_without_it(server, tmp_path):
+    under = Under(server.api.handle)
+    try:
+        pc = cl.AccountClient(under.url, crypto.DeviceKeys.generate(), "pc", "pc", clock=server.clock, path=tmp_path / "s.json")
+        secret, _ = pc.new_totp()
+        pc.sign_up("ada", PASSWORD, secret, server.code(secret))  # each of these is refused when the proof covers another path
+        pc.put("cloud", "k", b"v")
+        assert pc.get("cloud", "k") == b"v" and [d["id"] for d in pc.devices()] == [pc.keys.device_id]
+        server.clock.now += st.ACCESS_TTL + 1
+        assert pc.account_info() and "/account/v1/refresh" in under.paths
+        status, _answer = pc.app("GET", "sessions")
+        assert status != 401 and under.paths[-1] == "/account/v1/app/api/v1/sessions"
+        assert all(p.startswith("/account/v1/") for p in under.paths)
+    finally:
+        under.close()
+
+
+def test_the_page_is_named_from_the_servers_name_and_only_by_a_plain_path(server, tmp_path):
+    answer = {"link": "abcdefgh1234", "path": "/account/signin", "ends": 1}
+    pc = device(server, tmp_path, "pc", "pc")
+    real = pc._call
+    pc._call = lambda m, path, h, b: (200, dict(answer)) if path == "/v1/link/begin" else real(m, path, h, b)
+    for url in (cl.DEFAULT_SERVER, "https://alicelabs.app"):
+        pc.url = url
+        assert pc.begin_link(5123)["url"] == "https://alicelabs.app/account/signin#abcdefgh1234"
+    pc.url = "https://alice.example:8443"
+    assert pc.begin_link(5123)["url"] == "https://alice.example:8443/account/signin#abcdefgh1234"
+    answer["path"] = "/account"  # a server from before the page had an address of its own
+    assert pc.begin_link(5123)["url"] == "https://alice.example:8443/account#abcdefgh1234"
+    for bad in ("", "account", "//evil.example", "/account//x", "/account/", "https://evil.example/account", "/a@b", "/a?x=1", "/a#b",
+                "/a\n", None, 5):
+        answer["path"] = bad
+        with pytest.raises(cl.AccountClientError, match="unexpected"):
+            pc.begin_link(5123)
+    answer.update(path="/account", link="x y")
+    with pytest.raises(cl.AccountClientError, match="unexpected"):
+        pc.begin_link(5123)
+
+
+def test_a_site_without_the_account_server_ends_no_sign_in(server, tmp_path):
+    """ALICE was updated before the server: only the site, or nothing, answers at the new address."""
+    under = Under(server.api.handle, base="/elsewhere")
+    try:
+        phone, _, _ = sign_up(server, tmp_path)
+        phone._call, phone.url = cl.http_transport(under.origin + "/account"), under.origin + "/account"
+        phone._save()
+        saved = (tmp_path / "phone" / "session.json").read_text()
+        for call in (phone.devices, phone.account_info, phone.passkeys, phone.begin_link, phone._refresh, phone.refresh_state):
+            with pytest.raises(cl.AccountClientError, match="Can't reach the account server") as e:
+                call()
+            assert e.value.status == 0  # not "this server is old", and not "signed out"
+        phone._call = lambda *_: (403, {})  # something between that refuses everything
+        with pytest.raises(cl.AccountClientError, match="Can't reach"):
+            phone._refresh()
+        assert phone.signed_in and (tmp_path / "phone" / "session.json").read_text() == saved
+        phone._call = server.transport  # the server is there now
+        assert len(phone.devices()) == 1
+    finally:
+        under.close()
 
 
 def test_an_expired_access_token_is_refreshed_once(server, tmp_path):

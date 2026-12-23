@@ -3,10 +3,12 @@
 An ALICE server keeps accounts and cloud chats, so the phone works while every computer is off. This page is for running
 one on a small Linux machine. If you only want to use an account, see [Phone](guide/phone.md#away-from-home).
 
-- [Set it up](#set-it-up) · [Update](#update) · [Where things are](#where-things-are)
+- [Set it up](#set-it-up) · [What is at the address](#what-is-at-the-address) · [Update](#update) · [Where things are](#where-things-are) ·
+  [A new name](#a-new-name)
 - [Accounts](#accounts) · [Limits](#limits) · [What the server can read](#what-the-server-can-read)
 - [Cloud chats for the phone](#cloud-chats-for-the-phone) · [Cloud workspaces](#cloud-workspaces) ·
-  [Subscription models](#subscription-models) · [ALICE in the browser](#alice-in-the-browser)
+  [Subscription models](#subscription-models) · [ALICE in the browser](#alice-in-the-browser) ·
+  [A site of your own at the root](#a-site-of-your-own-at-the-root)
 - [Sync](#sync) · [Passkeys](#passkeys) · [Secrets](#secrets-and-changing-them) · [Backups](#backups)
 
 How accounts are protected, and what is still open, is in [ACCOUNT-SECURITY.md](ACCOUNT-SECURITY.md).
@@ -33,7 +35,9 @@ sudo bash scripts/deploy_oracle.sh --host alice.example.com
 
 The script installs everything, gets a certificate, starts the services and makes a first backup. Its output is in
 `/var/log/alice-deploy-*.log`. `--email` (`-Email`) sets the contact for Let's Encrypt, `--max-accounts` (`-MaxAccounts`)
-how many accounts the server takes.
+how many accounts the server takes, `--web` (`-Web`) turns [ALICE in the browser](#alice-in-the-browser) on, and `--site`
+(`-Site`) puts up [a site of your own](#a-site-of-your-own-at-the-root). All of it can go into one command, the first or a later
+one.
 
 The firewall: where nothing guards the machine yet, the script installs ufw and lets in ssh (on the port it really listens
 on), 80 and 443. Oracle's images come with rules of their own that their boot disk needs, and
@@ -42,10 +46,21 @@ leaves the rules alone, and you open 80 and 443 in `/etc/iptables/rules.v4` and 
 
 Then check it: `curl https://alice.example.com/v1/server`
 
-### Changing the address
+To move the server to another name later, see [A new name](#a-new-name).
 
-Run the deploy once more with the new name. Every device then needs the new address, and passkeys made for the old one
-stop working.
+## What is at the address
+
+Everything is at one name:
+
+| Address | What answers |
+|---|---|
+| `/` | your own site, if you gave one. Without it, it leads to `/lumiere`, or to `/account` while the browser version is off |
+| `/lumiere` | ALICE in the browser, once it is on. Of what is below it, `/lumiere/jobs`, `/lumiere/app`, `/lumiere/features`, `/lumiere/download` and `/lumiere/releases` are the site's |
+| `/account` | the account: signing in, devices, and what the PC and phone apps ask |
+| `/v1` | the same for apps installed before it moved to `/account/v1` |
+| `/.well-known/assetlinks.json` | for passkeys in the Android app |
+
+Caddy decides by the address exactly as it was sent. `/models/` leads to `/models`.
 
 ## Update
 
@@ -85,7 +100,8 @@ the script, because it writes `/etc/apt/apt.conf.d/52alice-unattended-upgrades` 
 | Keys | `/etc/alice/device.key`, `/etc/alice/backup.identity` |
 | Your secrets | `/etc/alice/mail.password`, `/etc/alice/google.secret`, when set up |
 | Services | `alice-api` (accounts, on 127.0.0.1:8445) and `alice-server` (one core per account) |
-| HTTPS | Caddy with Let's Encrypt, no admin port, uploads up to 5 MB and 3 minutes |
+| HTTPS | Caddy with Let's Encrypt, no admin port, uploads up to 5 MB (32 MB for ALICE in the browser) and 3 minutes. Its log has no query and no header, and of a page only which one it was: no chat, no note's name, no preview key |
+| Your own site | `/var/lib/alice-site/live`, its source in `/opt/alice-site/current`, when you gave one |
 | Egress filter | `alice-egress.service`: the `alice` user can't reach private networks or the cloud's metadata service; port 25 is closed. Without it `alice-api` and `alice-server` don't start |
 | Logs | `journalctl -u alice-api -u alice-server -u caddy` |
 
@@ -113,12 +129,22 @@ starts when the phone asks and ends `core_idle_minutes` after the last request. 
 Add an A record for the new name first. Then the usual command with `-PublicHost` moves the server:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 -Server my-server -PublicHost account.example.com
+powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 -Server my-server -PublicHost example.com
 ```
 
-If the name doesn't lead to this server yet, it stops before anything changes. The old name goes into `former_hosts`: the apps
-that know it go on there, and its pages send people on to the new one, so keep its DNS record. Accounts and chats stay as they
-are. Passkeys belong to the old name and have to be added again. With Google sign-in, add the new redirect address first.
+If the name doesn't lead to this server yet, it stops before anything changes. Accounts and chats stay as they are. With Google
+sign-in, add the new redirect address first.
+
+**The names from before.** They go into `former_hosts`. An ALICE on a PC or a phone that knows an old name goes on there, and
+the account pages at it send people on to the new one. A name that ALICE in the browser had for itself (`[server.web] host`, in
+earlier versions) becomes one of them too, and she moves to `/lumiere`. Nothing else is at an old name.
+
+Keep the A record of an old name while a PC or a phone still uses it. Once none does, delete the record: from the next deploy on
+the server no longer asks for a certificate for that name, and the deploy says that it left it out. Run one soon after, because
+until then Caddy goes on trying.
+
+**Passkeys belong to the name they were made at.** One made at the old name doesn't work at the new one. People sign in another
+way (password, mail code, Google, a backup code) and add a passkey again.
 
 ## Accounts
 
@@ -141,7 +167,7 @@ sudo -u alice env ALICE_HOME=/var/lib/alice ALICE_KEY_FILE=/etc/alice/device.key
 | `account_max_bytes` | `2000000000` | what an account may keep in its folder |
 | `max_cores` | `60` | account cores at once; the ones used last keep theirs |
 | `former_hosts` | none | names this server had before `public_host`, see [below](#a-new-name) |
-| `notice` | none | a text file shown at `/privacy` and linked from the sign-in page |
+| `notice` | none | a text file shown at `/account/privacy` and linked from the sign-in page |
 
 They are read when `alice-api` and `alice-server` start: `sudo systemctl restart alice-api alice-server`. A
 `config.toml` that doesn't read closes sign-up until it does. Five new accounts an hour from one address at most.
@@ -340,36 +366,37 @@ with that subscription. It listens on 127.0.0.1 only and ends when the last sign
 
 ## ALICE in the browser
 
-A second name at which people use the whole app in a browser, with nothing installed. It is off until you give it a name.
-Add an A record for that name, then:
+People use the whole app in a browser at `/lumiere` of the server's name, with nothing installed. It is off until you turn it on:
 
 ```powershell
-scripts\deploy_oracle.ps1 -WebHost app.example.com
+powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 -Server my-server -Web
 ```
 
-That writes `[server.web] host` and `workspace_app_slots`, makes the app image, and adds the name to Caddy. To turn it off,
-take `[server.web]` out of `config.toml` and run the deploy again.
+That writes `[server.web] on` and `workspace_app_slots`, makes the app image, and tells Caddy. No restart of the machine is
+needed. Podman has to learn the new user ids, though, which stops the cloud workspaces that are running; they start again with
+their next command. To turn it off, set `on = false` and run the deploy again.
 
 ```toml
 [server.web]
-host = "app.example.com"   # a name of its own, beside public_host
+on = true
 max_running = 8            # people's ALICEs at once
 idle_minutes = 15          # how long one runs on after its last tab was closed
 new_account_tools = false  # may accounts that you haven't allowed commands run them here
+site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is what someone signed out sees
 ```
 
 | | |
 |---|---|
 | The page | the app's own files, sent by `alice-api` (`alice/account/web.py`) |
 | What it asks | goes on to that person's ALICE over a Unix socket; a few things the server answers itself or refuses (`alice/account/web_rules.py`) |
-| Sign-in | on the account page, which comes back only to this name. An e-mail code or Google is only the first step: a passkey, the password with its authenticator, or a backup code comes after it |
+| Sign-in | on the account page, which comes back only to `/lumiere`. An e-mail code or Google is only the first step: a passkey, the password with its authenticator, or a backup code comes after it |
 | A new account | gets a passkey (or a password with an authenticator) and ten backup codes before it is made |
 | Its first computer or phone | takes both steps too and is let in at once; the app then makes the recovery code |
 | An account with a computer or phone | is closed to browsers until its owner opens it in ALICE: Settings, Cloud and phone, ALICE in a browser |
 | A session | half an hour unused and eight hours in all; on a computer the person says is their own, 7 and 30 days. It is listed with the account's devices and can be ended there |
 | A full server | the ALICE whose person has been gone longest makes room. Nobody with an open tab, and no ALICE at work, is stopped for somebody else; when there is none to stop, whoever comes is told that the server is full |
 | Notifications | for a browser on somebody's own computer or phone, once they switch them on (`alice/account/push.py`). This server encrypts each one for that browser and sends it to the browser's push service, so it needs to reach `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`. On an iPhone the page has to be on the Home Screen. An ALICE that isn't running sends none until she is started, by her person or for a task of hers; what she says before this server listens waits a minute for it |
-| Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<host>/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`). OpenRouter needs no app: signing in there gives the person's ALICE a model key of theirs |
+| Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<public_host>/lumiere/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`). OpenRouter needs no app: signing in there gives the person's ALICE a model key of theirs |
 | Another way to sign in, or one less | in a browser that signed in in the last ten minutes, on the account page, which brings it back to that session alone. One passkey or password stays, and one mail address |
 | A restart | stops the person's ALICE and starts her again, from Cloud and phone. While she works it takes a second yes |
 | The microphone | the browser's. Writing down what it hears needs the person's Groq, Gemini or ElevenLabs key; a live call needs a Gemini key, and without one it goes sentence by sentence |
@@ -403,8 +430,44 @@ The server starts her then, if a quarter of the places stay free, at most every 
 is done. Feeds, watched pull requests and mail are looked at once an hour that way.
 
 To see it on your own machine, with a demo behind it: `python scripts/web_app/run.py`; `scripts/web_app/drive.py` then goes
-through it as a browser would. With a proxy of your own, pass the name through unchanged, without buffering, and take
+through it as a browser would. With a proxy of your own, pass name and address through unchanged, without buffering, and take
 requests up to 32 MB there.
+
+## A site of your own at the root
+
+Plain pages at `/`, built on the server from a folder of yours. Without one there is none, and a later deploy without `-Site`
+leaves the site as it is.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 -Server my-server -Site C:\path\to\site
+```
+
+The folder holds `site.toml` and two programs that need only Python's standard library: `fetch.py` writes what changes outside
+(releases, for example) into `data/`, and `build.py out` writes the pages into `out/`. The server runs both at every deploy and
+every three hours (`alice-site.timer`). When `fetch.py` fails, the data from before is used. When `build.py` fails, or the result
+isn't right, the pages that are up stay.
+
+What the result must be, or it doesn't go up:
+
+* `index.html`, `lumiere/index.html` and `404.html` are there. A page is a folder with an `index.html`.
+* Names have only letters, digits, `-`, `_` and `.`; no links and no hidden files except `.well-known/security.txt`.
+* No script and no `<style>` inside a page, no `on...=`, and nothing loaded from another address. Scripts, styles, fonts and
+  pictures are files in `static/`. Styles in a `style=` are fine.
+
+The site shares its name with the app and the accounts, so this matters: the pages are also sent with a
+Content-Security-Policy that lets nothing run except files from `/static/`.
+
+The two programs run as the user `alice-site`, which sees nothing of ALICE's; only `fetch.py` has a network, and only the internet.
+Root then copies the finished pages to `/var/lib/alice-site`, where one older version stays.
+
+```bash
+sudo systemctl start alice-site                              # build now
+journalctl -u alice-site-fetch -u alice-site -n 50           # what it said
+sudo ln -sfn versions/<older> /var/lib/alice-site/live       # back to the version before, until the next build
+```
+
+To take the site down: `sudo systemctl disable --now alice-site.timer`, move `/opt/alice-site/current` and
+`/var/lib/alice-site/live` away, and run the deploy again.
 
 ## Sync
 
@@ -428,12 +491,13 @@ Problems show in the log as `sync for account ... failed`.
 
 ## Passkeys
 
-With `[server] public_host` set, people can sign in with a passkey. The browser page is `https://<public_host>/passkeys`.
+With `[server] public_host` set, people can sign in with a passkey, on the account page. While ALICE in the browser is off there is
+also a page of its own, `https://<public_host>/passkeys`.
 A passkey signs in; it never approves a new device, which an approved device has to do.
 
 | Setting | |
 |---|---|
-| `public_host` | the name passkeys belong to. If it changes, the old ones are useless: sign in another way and add a new one. |
+| `public_host` | the name passkeys belong to. If it changes, the old ones are useless: sign in another way and add a new one ([A new name](#a-new-name)). |
 | `android_cert_sha256` | for passkeys in the Android app: the fingerprint from `python -m alice.app.apk_cert ALICE.apk` |
 
 The calls are `/v1/passkeys` (list), `/register/begin` and `/finish`, `/remove`, `/login/begin` and `/finish`. A question

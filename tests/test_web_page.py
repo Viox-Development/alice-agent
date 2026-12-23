@@ -5,6 +5,7 @@ links and files go to the browser; the account is the one the gateway names; and
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -110,7 +111,7 @@ OFF = {
     "system": {"Start when I log in", "Optional features", "Desktop and Start menu", "Hide or bring back", "Keep a timeline"},
     "tools": {"computer", "windows", "timeline", "game", "ChatGPT", "Antigravity", "Flight data and kneeboard"},
     "auto": {"Weekly report"},
-    "account": {"Use this PC from my other devices", "ALICE on your phone", "Lost every device and the code?", "Delete the account"},
+    "account": {"Lost every device and the code?", "Delete the account"},
 }
 
 
@@ -216,8 +217,8 @@ FILES = """
 def test_a_file_is_downloaded_or_opened_in_a_tab(server):
     out = page(server, FILES)
     assert "Download" in out["words"] and "Show in folder" not in out["words"]
-    assert out["got"] == ["/api/file_get?path=%2Fhome%2Fa%2Fplan.html", "/api/file_get?path=%2Fhome%2Fa%2Fall.zip"]
-    assert out["opened"] == ["/api/file_get?path=%2Fhome%2Fa%2Fplan.html&inline=1"] and out["reveal"] == 0
+    assert out["got"] == ["/lumiere/api/file_get?path=%2Fhome%2Fa%2Fplan.html", "/lumiere/api/file_get?path=%2Fhome%2Fa%2Fall.zip"]
+    assert out["opened"] == ["/lumiere/api/file_get?path=%2Fhome%2Fa%2Fplan.html&inline=1"] and out["reveal"] == 0
 
 
 def test_a_computer_still_shows_it_in_its_folder(server):
@@ -229,6 +230,10 @@ def test_a_computer_still_shows_it_in_its_folder(server):
 # ------------------------------------------------------------------------------------------------ the account
 def test_the_account_page_is_the_gateways(server):
     out = page(server, """
+      await p.settings("account", 200);
+      out.first = p.text("#setRows"); await p.settle(1500);
+      p.win.fire("pointerdown"); press(button("Show", p.$("#setRows"))); await p.settle(1500);
+      out.address = p.win.location.pathname; out.step = p.steps.pop();
       const rows = await p.settings("account", 200);
       out.rows = rows.map((r) => [r.title, r.off]); out.text = p.text("#setRows");
       const other = rows.find((r) => r.title.startsWith("Chrome on Windows")).row, own = rows.find((r) => r.title.startsWith("Firefox")).row, desk = rows.find((r) => r.title === "Desk PC").row;
@@ -237,7 +242,10 @@ def test_the_account_page_is_the_gateways(server):
       press(button("Sign out", p.$("#dialog"))); await p.settle(200);
       out.sent = p.calls.filter(([u, b]) => u === "/api/account/action" && !["devices", "about"].includes(b.action)).map((c) => c[1]);
     """)
-    assert "a…@example.com" in out["text"] and "Firefox on Linux (this browser)" in dict(out["rows"])
+    assert out["address"] == out["step"] == "/account/devices"
+    assert "Browsers and devices" in out["first"] and "Firefox on Linux" not in out["first"]
+    assert "a…@example.com" in out["first"] and "Firefox on Linux (this browser)" in dict(out["rows"])
+    assert {"Use this PC from my other devices", "ALICE on your phone"} <= {t for t, off in out["rows"] if off}
     assert out["buttons"] == [0, 1, 0]  # a computer or phone is removed on another one of them, with a key a browser hasn't got
     assert out["sent"] == [{"action": "revoke", "device": "web:2"}]
 
@@ -290,11 +298,12 @@ def test_a_model_key_by_signing_in(server, place):
 def test_signing_out_leads_to_the_sign_in(server, label, action):
     out = page(server, f"""
       await p.settings("account", 200);
+      if ({json.dumps("everywhere" in action)}) {{ press(button("Show", p.$("#setRows"))); await p.settle(200); }}
       press([...p.$$("#setRows button")].filter((b) => p.text(b) === {json.dumps(label)}).pop()); await p.settle(100);
       press(button("Sign out", p.$("#dialog"))); await p.settle(400);
       out.sent = p.calls.filter(([u, b]) => u === "/api/account/action").map((c) => c[1].action).pop(); out.went = p.went;
     """)
-    assert out == {"sent": action, "went": ["/"]}
+    assert out == {"sent": action, "went": ["/lumiere"]}
 
 
 def test_the_account_menu_signs_out_and_a_computers_does_not(server):
@@ -302,7 +311,7 @@ def test_the_account_menu_signs_out_and_a_computers_does_not(server):
       p.$("#accountBtn").click(); const b = p.$$("#menu button").find((x) => p.text(x).startsWith("Sign out"));
       out.there = !!b; if (b) { b.click(); await p.settle(400); } out.went = p.went;
     """
-    assert page(server, script) == {"there": True, "went": ["/"]}
+    assert page(server, script) == {"there": True, "went": ["/lumiere"]}
     assert page(server, script, place="pc") == {"there": False, "went": []}
 
 
@@ -320,7 +329,77 @@ def test_backup_codes_and_deleting_where_the_server_can(server):
       press(del); await p.settle(100); press(button("Delete for good", p.$("#dialog"))); await p.settle(400);
       out.sent = p.calls.filter(([u, b]) => u === "/api/account/action" && !["devices", "about"].includes(b.action)).map((c) => c[1]); out.went = p.went;
     """)
-    assert out == {"left": True, "shown": True, "sent": [{"action": "new_codes"}, {"action": "delete_account", "sure": True}], "went": ["/"]}
+    assert out == {"left": True, "shown": True, "sent": [{"action": "new_codes"}, {"action": "delete_account", "sure": True}], "went": ["/lumiere"]}
+
+
+# ------------------------------------------------------------------------------------------------ an address for each page
+@pytest.mark.parametrize(("at", "shows"), [
+    ("/lumiere/scenes", 'p.get("app").dataset.sec === "scenes"'),
+    ("/lumiere/focus", 'p.get("app").dataset.sec === "tasks"'),
+    ("/lumiere/prism", 'p.get("app").dataset.sec === "projects"'),
+    ("/lumiere/memory", 'p.get("app").dataset.sec === "kasa"'),
+    ("/lumiere/settings/voice", 'p.get("SX").tab === "voice"'),
+    ("/lumiere/settings/keys", 'p.get("SX").tab === "apikeys"'),
+    ("/account", 'p.get("SX").tab === "account" && !p.get("WEB_AT").devices'),
+    ("/account/devices", 'p.get("SX").tab === "account" && p.get("WEB_AT").devices'),
+])
+def test_an_address_opens_its_page_and_stays(server, at, shows):
+    out = page(server, f"""
+      await p.settle(1500); out.there = {shows}; out.address = p.win.location.pathname; out.steps = p.steps.length;
+    """, at=at)
+    assert out == {"there": True, "address": at, "steps": 0}
+
+
+def test_a_press_is_a_step_and_back_leads_there_again(server):
+    out = page(server, """
+      await p.settle(1500);
+      const at = () => p.win.location.pathname, go = async (sec) => { p.win.fire("pointerdown"); p.get("goSection")(sec); await p.settle(1500); };
+      await go("projects"); await go("kasa"); out.steps = p.steps; out.at = at();
+      p.win.location.pathname = "/lumiere/prism"; p.win.fire("popstate"); await p.settle(1200);
+      out.back = [at(), p.get("app").dataset.sec, p.steps.length];
+      p.win.location.pathname = "/lumiere/chat/gone"; p.win.fire("popstate"); await p.settle(1500);
+      out.gone = at() !== "/lumiere/chat/gone";
+    """)
+    assert out == {"steps": ["/lumiere/prism", "/lumiere/memory"], "at": "/lumiere/memory", "back": ["/lumiere/prism", "projects", 2], "gone": True}
+
+
+def test_her_names_never_lead_the_address_to_another_page(server):
+    out = page(server, """
+      await p.settle(1500);
+      p.get("S").status.session = "../../account/signin"; await p.settle(1500); out.up = p.win.location.pathname;
+      p.get("S").status.session = "https://evil.example/x"; await p.settle(1500); out.out = p.win.location.pathname;
+    """)
+    assert out == {"up": "/lumiere", "out": "/lumiere/chat/https:%2F%2Fevil.example%2Fx"} or out["out"].startswith("/lumiere/chat/https:")
+
+
+def test_on_a_shared_browser_a_note_s_name_stays_out_of_the_address(server):
+    script = """
+      await p.settle(1500); 
+      p.get("goSection")("kasa"); await p.settle(300);
+      Object.assign(p.get("KASA"), { tabs: [{ path: "Health/x.md" }], active: 0 }); await p.settle(1500); out.at = p.win.location.pathname;
+    """
+    assert page(server, script, own=True) == {"at": "/lumiere/memory/Health/x.md"}
+    assert page(server, script, own=False) == {"at": "/lumiere/memory"}
+
+
+def test_on_a_computer_no_address_changes(server):
+    out = page(server, """
+      p.win.fire("pointerdown"); p.get("goSection")("projects"); await p.settle(1500); out.at = [p.win.location.pathname, p.steps.length, p.get("aliceAddress")];
+    """, place="pc")
+    assert out == {"at": ["/", 0, None]}
+
+
+def test_every_request_of_a_page_goes_through_its_own_part_of_the_address():
+    """On the web all of ALICE lies under /lumiere (mode.js aliceAt); an address written out would leave it."""
+    bare = re.compile(r"""(?:(?<!AliceBackend\.)fetch|EventSource|open|register|importScripts)\(\s*[`"']/(?!/)|\b(?:src|href|action)\s*=\s*[`"']/(?:api|static|preview|m)\b""")
+    found = []
+    for file in sorted(STATIC.glob("*.js")):
+        if file.name.endswith(".min.js") or file.name in ("account-page.js", "account.js", "passkeys.js", "passkey-page.js", "live.js", "quick.js"):
+            continue  # libraries, and pages that aren't ALICE's on the web
+        for n, line in enumerate(file.read_text(encoding="utf-8").split("\n"), 1):
+            if bare.search(line.split("//")[0] if "://" not in line else line):
+                found.append(f"{file.name}:{n}: {line.strip()[:120]}")
+    assert found == []
 
 
 # ------------------------------------------------------------------------------------------------ first run, keys, Live
@@ -364,7 +443,7 @@ def test_memory_has_other_keys_where_the_browser_keeps_its_own(server):
 def test_a_session_that_ended_leads_to_the_sign_in(server):
     out = page(server, 'await p.get("api")("/api/notes"); await p.settle(200); out.went = [...new Set(p.went)];',
                before='answers["/api/notes"] = () => ({ status: 401, body: { ok: false, code: "signed_out", error: "Sign in again." } });')
-    assert out == {"went": ["/"]}
+    assert out == {"went": ["/lumiere/signin?to=%2Flumiere"]}
 
 
 def test_a_full_server_says_so_and_the_page_goes_on_when_there_is_room(server):
@@ -399,7 +478,8 @@ def test_the_page_names_the_chat_it_shows(server):
     out = page(server, """
       const sid = p.get("S").status.session; p.calls.length = 0;
       await p.get("api")("/api/changes"); await p.get("api")("/api/mode", { mode: "ask" }); await p.get("api")("/api/tools");
-      out.calls = p.calls.map(([u, b]) => [u.replace(sid, "SID"), b && { ...b, sid: b.sid === sid }]); out.stream = p.streams[0].url.endsWith("?sid=" + sid);
+      const mine = p.calls.filter(([u]) => /\/api\/(changes|mode|tools)/.test(u));  // the page's own timers may ask for something in between
+      out.calls = mine.map(([u, b]) => [u.replace(sid, "SID"), b && { ...b, sid: b.sid === sid }]); out.stream = p.streams[0].url.endsWith("/lumiere/api/events?sid=" + sid);
     """)
     assert out == {"calls": [["/api/changes?sid=SID", None], ["/api/mode", {"mode": "ask", "sid": True}], ["/api/tools", None]], "stream": True}
 

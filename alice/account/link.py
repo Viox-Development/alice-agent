@@ -50,16 +50,18 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from alice.account import crypto, google, mailer, passwords, second, store
+from alice.account.web_rules import BASE
 
 if TYPE_CHECKING:
     from alice.account.api import AccountAPI
     from alice.account.settings import Settings
 
-PAGE = "/account"
-BACK = PAGE + "/google"  # where Google sends the browser back
-WEB_BACK = "/signin/return"  # of ALICE on the web (web.py), where the page sends a browser back
+PAGE = "/account/signin"
+FILES = "/account/page"  # the page's own scripts, styles and pictures
+BACK = "/account/google"  # where Google sends the browser back
+WEB_BACK = BASE + "/signin/return"  # of ALICE on the web (web.py), where the page sends a browser back
 TTL = 600.0
-LOGO = PAGE + "/google-logo"  # Google's own picture for its button, when the server has it
+LOGO = "/account/google-logo"  # Google's own picture for its button, when the server has it
 MAX_LINKS = 2000
 MODES = ("signin", "confirm", "add")
 FRESH = 600.0  # seconds a proof counts for what needs one
@@ -435,11 +437,10 @@ class Links:
 
     def _way_back(self, link: Link) -> dict[str, Any]:
         if link.back == "web":
-            assert self.settings.web is not None  # begin_web() is only called with one
             secret = secrets.token_urlsafe(32)
             link.finish, link.told = _hash(secret), True
             fields = urllib.parse.urlencode({"code": f"{link.id}.{secret}", "state": link.state})
-            return {"next": "done", "code": "", "back": f"{self.settings.web.origin}{WEB_BACK}?{fields}"}
+            return {"next": "done", "code": "", "back": f"{WEB_BACK}?{fields}"}
         code = _finish_code()
         link.finish, link.finish_tries, link.told = _hash(code), 0, True
         fields = urllib.parse.urlencode({"link": link.id, "code": code})

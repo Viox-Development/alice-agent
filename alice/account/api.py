@@ -31,6 +31,7 @@ from alice.account import crypto, pages, passwords, store, vault
 from alice.account import envelope as ev
 from alice.account import gateway as gw
 from alice.account.link import FRESH, Links
+from alice.account.web_rules import BASE
 from alice.account.settings import Settings
 from alice.localhttp import LocalThreadingHTTPServer
 
@@ -552,7 +553,7 @@ class AccountAPI:
                        fresh=self.store.fresh(device.id, FRESH), notice=self.settings.notice,
                        offers=self.links.offered())
             if self.web is not None:
-                out["web"] = {"on": self.web.browsers.access.open(account), "url": self.web.conf.origin}
+                out["web"] = {"on": self.web.browsers.access.open(account), "url": self.web.conf.origin + BASE}
         return out
 
     def is_limited(self, account: str) -> bool:
@@ -897,8 +898,12 @@ def _handler(api: AccountAPI, trust_proxy: bool) -> type[BaseHTTPRequestHandler]
                     self.close_connection = True
                     self._send(busy)
                     return
-                if api.web is not None and api.web.mine(self.headers.get("Host")):
-                    api.web.serve(self, address)  # a name of its own: nothing below answers there
+                # The apps' requests lie under /account as well; what a device signs is the part from /v1/ on. At the root
+                # they stay for apps from before and for servers of people's own.
+                if self.path.startswith("/account/v1/"):
+                    self.path = self.path.removeprefix("/account")
+                elif api.web is not None and api.web.mine(self.headers.get("Host"), self.path):
+                    api.web.serve(self, address)  # nothing below answers there
                     return
                 if self.command == "GET" and pages.serve(self, api, address):
                     return

@@ -1100,7 +1100,7 @@ async function kasaChart(holder, text, path) {
   const fail = (msg) => { holder.replaceChildren(el("div", "kasa-chart-error", _("Chart: {error}", { error: msg }))); };
   holder._kasaChart = { text, path };
   try {
-    await Promise.all([kasaScript("/static/js-yaml.min.js"), kasaScript("/static/papaparse.min.js"), kasaScript("/static/g2plot.min.js")]);
+    await Promise.all([kasaScript(aliceAt("/static/js-yaml.min.js")), kasaScript(aliceAt("/static/papaparse.min.js")), kasaScript(aliceAt("/static/g2plot.min.js"))]);
     const spec = jsyaml.load(text) || {};
     const type = String(spec.type || "").trim();
     const Plot = window.G2Plot && G2Plot[type];

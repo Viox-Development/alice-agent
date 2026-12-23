@@ -1236,6 +1236,29 @@ function luDrawScenes() {
   }
   luMarkScene();
 }
+// All of them on one page: the rail's heading opens it. Teams stand here too, with what they do now.
+async function showScenes() {
+  if (S.proj) closeProject();
+  markSection("scenes");
+  const page = el("section", "lu-scenes-page"), ul = el("ul", "lu-jobs");
+  const add = el("button", "btn", _("New scene"));
+  add.addEventListener("click", () => luSceneDialog(null));
+  const head = el("header");
+  head.append(el("h1", "at-display", _("Scenes")), add);
+  page.append(head, el("p", "lu-quiet", _("A place to talk about one topic. Your main chat stays as it is.")), ul);
+  for (const c of luScenes().sort((a, b) => (b.updated || 0) - (a.updated || 0))) {
+    const li = luJob({ title: c.title || _("(untitled)"), icon: "clapperboard", k: (LU_TINTS[c.channel.tint] || LU_TINTS.heather)[0],
+      when: c.updated ? luShort(c.updated) : "", says: c.channel.purpose || "", open: () => resume(c.id) });
+    ul.appendChild(li);
+  }
+  for (const p of S.projects || []) {
+    ul.appendChild(luJob({ title: p.title || _("(untitled)"), icon: "users", k: "gray", when: p.updated ? luShort(p.updated) : "",
+      says: p.goal || "", open: () => openProject(p.id) }));
+  }
+  $("#pageView").replaceChildren(page);
+  atEnter(page);
+}
+$("#sideTitle").addEventListener("click", () => { showScenes(); closeSideOnMobile(); });
 // the open chat is a scene: its head line over it, its row current in the rail
 function luMarkScene() {
   const c = luOpenScene();
@@ -1414,6 +1437,7 @@ async function luGoMain() {
     const r = await api("/api/resume", { id: LUM.main });
     if (r.ok) { if (typeof leaveCloud === "function") leaveCloud(); leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
     else { await newChat(); luSetMain(S.status.session, true); }
+    if (app.dataset.sec !== "chat") return;  // they went on to another page while she looked it up
   }
   showChat();
   luMarkMain();

@@ -218,6 +218,42 @@ for ctl in cpu memory pids; do
   grep -qw "$ctl" "/sys/fs/cgroup/user.slice/user-$ws_uid.slice/user@$ws_uid.service/cgroup.subtree_control" || exit 1
 done
 
+# ------------------------------------------------------------------------------------------- podman's view of the ids
+# podman as alice-ws, from a folder it can enter, with its own systemd user session.
+pm() { (cd / && runuser -u alice-ws -- env XDG_RUNTIME_DIR=/run/user/$ws_uid \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ws_uid/bus HOME=/var/lib/alice-ws podman "$@"); }
+# podman keeps one user namespace for all its containers, made with the ids there were at the time. Ids added later are not in
+# it, and nothing that needs them starts. `podman system migrate` makes it anew; it stops the containers that run (they start
+# again with the next command), so only when ids are really missing.
+knows_ids() {
+  local kind map
+  for kind in uid gid; do
+    map=$(pm unshare cat "/proc/self/${kind}_map") || return 1
+    # every range of alice-ws has to be in it, and the one of ALICE in the browser where alice-ws looks for it
+    awk -v inner="$app_ids_inner" -v host="$app_ids_host" -v slots="$app_slots" '
+      FNR == NR {n++; at[n] = $1; from[n] = $2; many[n] = $3; next}
+      {split($0, f, ":")}
+      f[1] == "alice-ws" {
+        ok = 0
+        for (i = 1; i <= n; i++) if (from[i] <= f[2] && f[2] + f[3] <= from[i] + many[i]) ok = 1
+        if (!ok) bad = 1
+      }
+      END {
+        if (slots > 0) {
+          ok = 0
+          for (i = 1; i <= n; i++) if (at[i] == inner && from[i] == host && many[i] >= slots * 2048) ok = 1
+          if (!ok) bad = 1
+        }
+        exit bad
+      }' <(echo "$map") "${SUBIDS:-/etc}/sub$kind" || return 1
+  done
+}
+if ! knows_ids; then
+  log "podman doesn't know the new user ids yet: podman system migrate (running workspaces stop)"
+  pm system migrate >/dev/null || true
+  knows_ids || { echo "podman's user namespace lacks the ids of alice-ws in /etc/subuid and /etc/subgid, even after 'podman system migrate'" >&2; exit 1; }
+fi
+
 # ------------------------------------------------------------------------------------------------- the disk pool
 img=/var/lib/alice-ws.img
 unit=$(systemd-escape -p --suffix=mount "$root")
@@ -338,8 +374,6 @@ else
 fi
 chmod -R a+rX "$build"
 sum=$(cd "$build" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
-pm() { (cd / && runuser -u alice-ws -- env XDG_RUNTIME_DIR=/run/user/$ws_uid \
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ws_uid/bus HOME=/var/lib/alice-ws podman "$@"); }
 have=$(pm image inspect -f '{{index .Labels "alice-ws.containerfile"}}' "$image" 2>/dev/null || true)
 if ((rebuild)) || [[ $have != "$sum" ]]; then
   log "building $image"

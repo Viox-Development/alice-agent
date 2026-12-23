@@ -12,6 +12,7 @@ import secrets
 import signal
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -93,10 +94,10 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
         from alice import web_app
         from alice.account import web  # only a server that has it loads it
 
-        if not account_api.links.host or account_api.links.host == conf.web.host:
-            print("[server.web] host needs a public_host beside it, and another name than that one", file=sys.stderr, flush=True)
+        if not account_api.links.host:
+            print("[server.web] needs [server] public_host beside it", file=sys.stderr, flush=True)
         else:
-            account_api.web = web.Web(account_api, conf.web, root, f"https://{account_api.links.host}")
+            account_api.web = web.Web(account_api, replace(conf.web, origin=f"https://{account_api.links.host}"), root)
             if not web_app.CONTROL.exists():
                 print("[server.web]: nobody can start ALICE in a browser before the containers are set up (docs/SERVER.md)",
                       file=sys.stderr, flush=True)

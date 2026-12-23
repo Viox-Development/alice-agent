@@ -53,7 +53,7 @@ async function api(path, body) {
     opts.body = JSON.stringify(body);
   }
   try {
-    const r = await fetch(path, opts);
+    const r = await fetch(aliceAt(path), opts);
     aliceSignedOut(r.status, r);
     return await r.json();
   } catch (e) {
@@ -796,7 +796,7 @@ async function openInApp(f) {
    own when a browser can show it, and "Show in folder" is "Download". Both ask /api/file_get, which only gives what ALICE
    sent; the tab has no origin (alice/account/web_rules.py shown), so a page she made can't reach this one. */
 const WEB_SHOWS = /\.(png|jpe?g|gif|webp|svg|bmp|html?|txt|log|json|mp3|wav|ogg|flac|mp4|webm)$/i;
-const fileAddress = (f) => "/api/file_get?path=" + encodeURIComponent(f.path);
+const fileAddress = (f) => aliceAt("/api/file_get?path=") + encodeURIComponent(f.path);
 function openInTab(f) { window.open(fileAddress(f) + "&inline=1", "_blank", "noopener"); }
 function downloadFile(f) {
   const a = el("a");

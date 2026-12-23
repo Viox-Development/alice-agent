@@ -6,7 +6,7 @@
 # with a log.
 #
 #   sudo bash deploy_oracle.sh [--ref main] [--host alice.example.com] [--email you@example.com]
-#                              [--max-accounts 50] [--web-host app.example.com]
+#                              [--max-accounts 50] [--web] [--site FOLDER_OR_TAR_GZ]
 #
 # How an update goes, so that a failure never takes the running server with it:
 #   1. a backup that opens, before anything on the machine changes
@@ -35,6 +35,7 @@
 #   alice-backup.timer         daily encrypted, restore-checked backup of /var/lib/alice to /var/backups/alice, 7 days
 #                              kept; an off-box copy when /etc/alice/backup.conf names one
 #   scripts/server/workspace-setup.sh: the cloud workspaces (#1052)
+#   scripts/server/site-setup.sh: the public site at /, only with --site; built on the server, again every three hours
 #   unattended-upgrades        daily security updates with an automatic reboot at 04:50 when one needs it; rpcbind off
 #   ufw                        incoming: ssh, 80 and 443, unless the machine brings a firewall of its own (Oracle's images)
 #
@@ -42,8 +43,13 @@
 # kept. Change it (a real domain later) by running this again with the new --host. --max-accounts writes [server]
 # max_accounts, how many accounts the server takes; without it the setting stays as it is.
 #
-# --web-host turns ALICE in the browser on, at a name of its own ([server.web] host, kept like the other; docs/SERVER.md).
-# Without it, and without that setting, nothing of it is set up: no app image, no alice-app.socket, no second site.
+# Everything is at that one name: the public site at /, ALICE in the browser at /lumiere, the account at /account, and /v1
+# for the apps. Names the server had before go on answering the apps that know them (former_hosts).
+#
+# --web turns ALICE in the browser on ([server.web] on = true, kept like the others; docs/SERVER.md). Without it, and without
+# that setting, nothing of it is set up: no app image, no alice-app.socket.
+# --site puts up the public site from its source: a folder, or a .tar.gz of one, with build.py, fetch.py and site.toml.
+# Without it a site that is there stays.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -53,6 +59,7 @@ HOST=""
 EMAIL=""
 MAX_ACCOUNTS=""
 WEB=""
+SITE=""
 CODE=/opt/alice
 RELEASES=/opt/alice-releases
 SWITCH=$RELEASES/.switch  # there while a switch is under way: what is needed to go back
@@ -62,16 +69,18 @@ BACKUPS=/var/backups/alice
 UNITS=/etc/systemd/system
 UV_HOME=/opt/alice-uv
 API_PORT=8445
+LIVE=/var/lib/alice-site/live  # the public site as it is served (scripts/server/site-setup.sh)
 CFG=$HOME_DIR/config.toml
 DB=$HOME_DIR/server/accounts.sqlite3
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --web) WEB=1; shift; continue ;;
     --ref) REF="${2:-}" ;;
     --host) HOST="${2:-}" ;;
     --email) EMAIL="${2:-}" ;;
     --max-accounts) MAX_ACCOUNTS="${2:-}" ;;
-    --web-host) WEB="${2:-}" ;;
+    --site) SITE="${2:-}" ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
@@ -79,11 +88,13 @@ while [ $# -gt 0 ]; do
 done
 [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || { echo "bad --ref" >&2; exit 2; }
 [[ "$HOST" =~ ^([A-Za-z0-9][A-Za-z0-9.-]{0,252})?$ ]] || { echo "bad --host" >&2; exit 2; }
-[[ "$WEB" =~ ^([a-z0-9][a-z0-9.-]{0,252})?$ ]] || { echo "bad --web-host" >&2; exit 2; }
-[ -z "$WEB" ] || [ "$WEB" != "$HOST" ] || { echo "--web-host needs a name of its own" >&2; exit 2; }
 [[ "$MAX_ACCOUNTS" =~ ^([1-9][0-9]{0,4})?$ ]] || { echo "bad --max-accounts" >&2; exit 2; }
 [[ "$EMAIL" =~ ^([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)?$ ]] || { echo "bad --email" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 2; }
+if [ -n "$SITE" ]; then
+  SITE=$(readlink -e -- "$SITE") || { echo "--site: there is no such file or folder" >&2; exit 2; }
+  [ -d "$SITE" ] || tar -tzf "$SITE" >/dev/null 2>&1 || { echo "--site: neither a folder nor a .tar.gz" >&2; exit 2; }
+fi
 if [ -z "$HOST" ] && ! grep -qs '^[[:space:]]*public_host' "$CFG"; then
   echo "no public host yet: run with --host <name>" >&2; exit 2
 fi
@@ -91,18 +102,20 @@ fi
 # A new name has to lead here before anything changes: without that there is no certificate, and Let's Encrypt stops
 # answering after a few failed tries. A machine behind another address (NAT) can't tell, so only a name that leads to
 # another place than the present one is refused.
-for name in $HOST ${WEB:-}; do
+address() { getent ahostsv4 "$1" | awk 'NR == 1 {print $1}'; }
+if [ -n "$HOST" ]; then
   now=$(sed -n 's/^[[:space:]]*public_host[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$CFG" 2>/dev/null | head -n 1) || true
-  to=$(getent ahostsv4 "$name" | awk 'NR == 1 {print $1}') || true
+  to=$(address "$HOST") || true
   if [ -z "$to" ]; then
-    echo "$name leads nowhere yet: add its A record, wait a few minutes and run this again. Nothing was changed." >&2; exit 1
+    echo "$HOST leads nowhere yet: add its A record, wait a few minutes and run this again. Nothing was changed." >&2; exit 1
   fi
-  from=$(if [ -n "$now" ]; then getent ahostsv4 "$now" | awk 'NR == 1 {print $1}'; fi) || true
+  from=$(if [ -n "$now" ]; then address "$now"; fi) || true
   if [ -n "$from" ] && [ "$from" != "$to" ]; then
-    echo "$name leads to $to, but this server is $from: correct its A record and run this again. Nothing was changed." >&2; exit 1
+    echo "$HOST leads to $to, but this server is $from: correct its A record and run this again. Nothing was changed." >&2; exit 1
   fi
-done
+fi
 
+find /root -maxdepth 1 -name 'alice-site-*.tar.gz' -type f -mtime +1 -delete  # sent by a run that didn't get to it
 step() { echo "== $(date '+%F %T') $*"; }
 apt_install() { apt-get install -y -qq -o=Dpkg::Use-Pty=0 "$@"; }
 
@@ -309,15 +322,17 @@ READY=$RELEASES/.ready
 rm -rf -- "${READY:?}"
 install -d -m 0700 "$READY" "$READY/alice.slice.d" "$READY/alice-api.service.d" "$READY/alice-server.service.d"
 # [server] public_host: kept from the last run unless --host is given.
-HOST="$(NOW="$CFG" OUT="$READY/config.toml" WANT="$HOST" MOST="$MAX_ACCOUNTS" WEB="$WEB" "$NEW/venv/bin/python" - <<'PY'
+if [ -n "$SITE" ] || [ -e "$LIVE/index.html" ]; then site=$LIVE; else site=""; fi
+HOST="$(NOW="$CFG" OUT="$READY/config.toml" WANT="$HOST" MOST="$MAX_ACCOUNTS" WEB="$WEB" SITE="$site" "$NEW/venv/bin/python" - <<'PY'
 import json, os, re, tomllib
 from pathlib import Path
 p, new = Path(os.environ["NOW"]), os.environ["WANT"]
 text = p.read_text(encoding="utf-8") if p.exists() else ""
 try:
-    old = tomllib.loads(text).get("server", {}).get("public_host", "")
+    server = tomllib.loads(text).get("server", {})
 except tomllib.TOMLDecodeError:
     raise SystemExit(f"{p} is not valid TOML; fix it first")
+old, web = server.get("public_host", ""), server.get("web", {})
 host = new or old
 if not host:
     raise SystemExit("no public host yet: run with --host <name>")
@@ -335,17 +350,33 @@ def put(text, key, line, name="server"):
     return head + (table if n else "\n" + line + table) + tail
 
 
+def drop(text, key, name):
+    found = re.search(rf"(?m)^\[{re.escape(name)}\][ \t]*(?:#.*)?$", text)
+    head, rest = text[:found.end()], text[found.end():]
+    end = re.search(r"(?m)^[ \t]*\[", rest)
+    table, tail = (rest[:end.start()], rest[end.start():]) if end else (rest, "")
+    return head + re.sub(rf"(?m)^[ \t]*{key}[ \t]*=.*\n?", "", table, count=1) + tail
+
+
 changed = text
 if new and new != old:
     changed = put(changed, "public_host", f'public_host = "{new}"')
-    if old:  # an ALICE that still knows the old name goes on there; the pages send people on to the new one
-        former = [h for h in tomllib.loads(text)["server"].get("former_hosts", []) if h != new] + [old]
-        changed = put(changed, "former_hosts", f"former_hosts = {json.dumps(former)}")
+# An ALICE that still knows an old name goes on there; the pages send people on to the new one. ALICE in the browser had a
+# name of its own once: she is at /lumiere now, and that name is an old one like the others.
+former = [h for h in [*server.get("former_hosts", []), old, web.get("host", "")] if h and h != host]
+former = list(dict.fromkeys(former))
+if former != server.get("former_hosts", []):
+    changed = put(changed, "former_hosts", f"former_hosts = {json.dumps(former)}")
 if os.environ["MOST"]:
     changed = put(changed, "max_accounts", f"max_accounts = {int(os.environ['MOST'])}")
-if web := os.environ.get("WEB"):
-    changed = put(changed, "host", f'host = "{web}"', "server.web")
-    if not tomllib.loads(changed)["server"].get("workspace_app_slots"):  # settable once: each account has ids of its own
+if "host" in web:
+    changed = drop(changed, "host", "server.web")
+if os.environ.get("WEB") or web.get("on", bool(web.get("host"))) is True:
+    if web.get("on") is not True:
+        changed = put(changed, "on", "on = true", "server.web")
+    if os.environ.get("SITE") and not web.get("site"):  # where the introduction for someone signed out is
+        changed = put(changed, "site", f"site = {json.dumps(os.environ['SITE'])}", "server.web")
+    if not server.get("workspace_app_slots"):  # settable once: each account has ids of its own
         changed = put(changed, "workspace_app_slots", "workspace_app_slots = 1000")
 tomllib.loads(changed)  # never leave a broken file
 Path(os.environ["OUT"]).write_text(changed, encoding="utf-8")
@@ -359,11 +390,8 @@ FORMER=$("$NEW/venv/bin/python" -I -c 'import sys, tomllib
 print(*tomllib.load(open(sys.argv[1], "rb"))["server"].get("former_hosts", []))' "$READY/config.toml")
 [[ "$FORMER" =~ ^[A-Za-z0-9.\ -]*$ ]] || { echo "[server] former_hosts: host names only" >&2; exit 1; }
 WEB=$("$NEW/venv/bin/python" -I -c 'import sys, tomllib
-print(tomllib.load(open(sys.argv[1], "rb"))["server"].get("web", {}).get("host", ""))' "$READY/config.toml")
-[[ "$WEB" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || { echo "[server.web] host: a host name only" >&2; exit 1; }
-SLOTS=$("$NEW/venv/bin/python" -I -c 'import sys, tomllib
-print(int(tomllib.load(open(sys.argv[1], "rb"))["server"].get("workspace_app_slots", 0)))' "$READY/config.toml")
-echo "public host: $HOST${WEB:+, ALICE in the browser: $WEB}${FORMER:+ (also answers at: $FORMER)}"
+print("1" if tomllib.load(open(sys.argv[1], "rb"))["server"].get("web", {}).get("on") is True else "")' "$READY/config.toml")
+echo "address: $HOST, ALICE in the browser: $([ -n "$WEB" ] && echo on || echo off)${FORMER:+ (names from before: $FORMER)}"
 
 cat > "$READY/alice.env" <<EOF
 ALICE_HOME=$HOME_DIR
@@ -516,10 +544,8 @@ ExecStart=/usr/local/sbin/alice-egress
 WantedBy=multi-user.target
 EOF
 step "cloud workspaces"
-# It reads the settings in use, which change only at the switch: what is new for it goes along.
-if [ -n "$WEB" ]; then export ALICE_WS_APP_SLOTS=$SLOTS; fi
-bash "$NEW/scripts/server/workspace-setup.sh"
-unset ALICE_WS_APP_SLOTS
+# With the settings that the switch will put in place: a new name, or ALICE in the browser, needs no second run.
+ALICE_SERVER_CONFIG="$READY/config.toml" bash "$NEW/scripts/server/workspace-setup.sh"
 
 # Memory. What the workspaces may take (user-<uid>.slice, set by workspace-setup.sh) and 1 GB for the system stay free of
 # the server's own services. Inside them the account cores leave 1 GB to the account API, so a crowd of cores can't push it
@@ -655,6 +681,14 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+# Before Caddy: whether there is a site decides what / is. Without --site only the tools of one that is there are renewed.
+problems=()
+if [ -n "$SITE" ] || [ -e /opt/alice-site/current ]; then
+  step "public site"
+  bash "$CODE/scripts/server/site-setup.sh" ${SITE:+"$SITE"} || problems+=("the public site: see above what is wrong with it; what was there before stays")
+  if [[ "$SITE" == /root/alice-site-*.tar.gz ]]; then rm -f -- "${SITE:?}"; fi  # the copy that deploy_oracle.ps1 sent
+fi
+
 step "caddy (HTTPS)"
 # Caddy's own packages (https://caddyserver.com/docs/install): Ubuntu's stays on the version it was released with. Same
 # package name, user and data folder (/var/lib/caddy), so the certificates stay; a copy is kept from before the switch.
@@ -688,49 +722,125 @@ if [ ! -s "$CADDY_LIST" ]; then
 fi
 apt_install -o=Dpkg::Options::=--force-confdef -o=Dpkg::Options::=--force-confold caddy
 caddy version
+# A name from before stays only while it leads here: for one that doesn't, Caddy would go on asking for certificates in vain.
+here=$(address "$HOST") || true
+STILL=""
+for h in $FORMER; do
+  at=""
+  for _ in 1 2 3; do at=$(address "$h") || true; [ -z "$at" ] || break; sleep 1; done
+  if [ -z "$here" ] || [ "$at" = "$here" ]; then STILL="$STILL $h"
+  else echo "left out: $h ${at:+leads to $at}${at:-leads nowhere}, not to this server"; fi
+done
+SITE_AT=""
+if [ -e "$LIVE/index.html" ]; then SITE_AT=$LIVE; fi
+
 # admin off: Caddy's control port (localhost:2019) would let any process on the server change what it serves. So a new
 # configuration takes a restart (a second), not a reload. Bodies: the account API takes at most 4 MiB.
 # read_body is for a whole upload: 4 MB in three minutes is 23 KB a second, a poor phone line. Answers that go on for
 # hours (the event streams) have no limit.
-quiet_log() {
+#
+# What goes to alice-api is decided on the address exactly as it was sent (vars_regexp on the raw one), because that is
+# what alice-api reads: no decoding, no tidying of // or .. and no other case. The site's files are found the same way: only
+# plain names (letters, digits, - _ and a dot inside), everything else is not found.
+
+# Logs without what may be secret: no headers, no query, and of a page only which one: not the chat, the note or the
+# preview it shows.
+quiet() {
   cat <<'EOF'
-	log {
-		output stderr
-		format filter {
+format filter {
 			wrap console
 			fields {
-				request>uri regexp [?].* ""
+				request>uri regexp "(?i)^(/lumiere/(?:chat|cloud|scenes|focus|memory|preview)/)[^?]*|(/preview/)[^?]*|[?].*" "$1$2"
 				request>headers delete
 				resp_headers delete
 			}
 		}
-	}
 EOF
 }
-# ALICE in the browser: up to 32 MB in one request (alice/account/web.py MAX_BODY). The server behind it sets the headers
-# of each page itself. Only the app's own files are compressed: the rest are streams, or answers with secrets in them.
-web_site() {
+to_api() {
   cat <<EOF
-
-$WEB {
-	request_body {
-		max_size 33MB
-	}
-	@files path /static/*
-	encode @files zstd gzip
-	reverse_proxy 127.0.0.1:$API_PORT {
-		flush_interval -1
-	}
-	header -Server
-$(quiet_log)
-}
+reverse_proxy 127.0.0.1:$API_PORT {
+				flush_interval -1
+			}
 EOF
 }
+# The site's pages: plain files in which nothing runs but the site's own files. A page is asked for without a slash at the end.
+site_pages() {
+  local own="https://$HOST/static/"
+  cat <<EOF
+		handle {
+			header {
+				Strict-Transport-Security "max-age=31536000"
+				X-Content-Type-Options nosniff
+				Referrer-Policy strict-origin-when-cross-origin
+				Cross-Origin-Opener-Policy same-origin
+				Cross-Origin-Resource-Policy same-origin
+				Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(), publickey-credentials-create=()"
+				Content-Security-Policy "default-src 'none'; script-src $own; style-src $own; style-src-attr 'unsafe-inline'; img-src $own; font-src $own; media-src $own; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+				-Server
+			}
+			root * $SITE_AT
+			encode zstd gzip
+			route {
+				redir @slash {re.slash.1} permanent
+				header @static Cache-Control "public, max-age=300, must-revalidate"
+				header @fresh Cache-Control no-cache
+				handle @page {
+					rewrite * {file_match.relative}
+					file_server {
+						hide .*
+						disable_canonical_uris
+					}
+				}
+				handle @security {
+					file_server
+				}
+				handle {
+					request_header -If-None-Match
+					request_header -If-Modified-Since
+					request_header -Range
+					rewrite * /404.html
+					header {
+						Cache-Control no-cache
+						-Etag
+						-Last-Modified
+						defer
+					}
+					file_server {
+						status 404
+						disable_canonical_uris
+					}
+				}
+			}
+		}
+EOF
+}
+no_site() {
+  cat <<EOF
+		handle {
+			header {
+				Strict-Transport-Security "max-age=31536000"
+				X-Content-Type-Options nosniff
+				Cache-Control no-cache
+				-Server
+			}
+			redir @root $([ -n "$WEB" ] && echo /lumiere || echo /account) 302
+			respond 404
+		}
+EOF
+}
+caddyfile() {
+  local account='(account|v1)([/?]|$)|[.]well-known/assetlinks[.]json([?]|$)'
+  # it keeps a device's keys in the browser: only at an address that nothing else shares (alice/account/pages.py)
+  [ -n "$WEB$SITE_AT" ] || account="$account|passkeys([/?]|\$)"
+  cat <<EOF
 {
-  echo "{"
-  if [ -n "$EMAIL" ]; then echo "	email $EMAIL"; fi
-  cat <<EOF
+$(if [ -n "$EMAIL" ]; then echo "	email $EMAIL"; fi)
 	admin off
+	log {
+		output stderr
+		$(quiet)
+	}
 	servers {
 		timeouts {
 			read_header 10s
@@ -740,24 +850,105 @@ EOF
 	}
 }
 
-$(printf '%s' "$HOST"; for h in $FORMER; do printf ', %s' "$h"; done) {
-	request_body {
-		max_size 5MB
+$HOST {
+	@account vars_regexp {http.request.uri} ^/($account)
+$(if [ -n "$WEB" ]; then cat <<'WEBEND'
+	@lumiere {
+		vars_regexp {http.request.uri} ^/lumiere([/?]|$)
+		not vars_regexp {http.request.uri} ^/lumiere/(app|download|features|jobs|releases)([/?]|$)
 	}
-	reverse_proxy 127.0.0.1:$API_PORT {
-		flush_interval -1
+	@large vars_regexp {http.request.uri} ^/lumiere/api/
+	@files vars_regexp {http.request.uri} ^/lumiere/static/
+WEBEND
+fi)
+$(if [ -n "$SITE_AT" ]; then cat <<'SITEEND'
+	@slash vars_regexp slash {http.request.uri} ^((?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+)/([?].*)?$
+	@static path /static/*
+	@fresh not path /static/*
+	@security vars_regexp {http.request.uri} ^/[.]well-known/security[.]txt(?:[?]|$)
+	@page {
+		method GET HEAD
+		vars_regexp {http.request.uri} ^/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)?(?:[?]|$)
+		file {
+			try_files {path} {path}/index.html
+		}
 	}
+SITEEND
+else echo '	@root vars_regexp {http.request.uri} ^/([?]|$)'; fi)
+	route {
+		handle @account {
+			request_body {
+				max_size 5MB
+			}
+			header {
+				Strict-Transport-Security "max-age=31536000"
+				X-Content-Type-Options nosniff
+				Referrer-Policy no-referrer
+				-Server
+			}
+			$(to_api)
+		}
+$(if [ -n "$WEB" ]; then cat <<WEBEND
+		# ALICE in the browser: up to 32 MB in one request (alice/account/web.py MAX_BODY). alice-api sets the headers of each
+		# answer itself. Only the app's own files are compressed: the rest are streams, or answers with secrets in them.
+		handle @lumiere {
+			route {
+				request_body @large {
+					max_size 33MiB
+				}
+				@small not vars_regexp {http.request.uri} ^/lumiere/api/
+				request_body @small {
+					max_size 5MB
+				}
+				encode @files zstd gzip
+				header {
+					?Strict-Transport-Security "max-age=31536000"
+					?X-Content-Type-Options nosniff
+					-Server
+				}
+				$(to_api)
+			}
+		}
+WEBEND
+fi)
+$(if [ -n "$SITE_AT" ]; then site_pages; else no_site; fi)
+	}
+	log {
+		output stderr
+		$(quiet)
+	}
+}
+EOF
+  [ -n "${STILL// /}" ] || return 0
+  cat <<EOF
+
+# Names from before: the apps that know them go on, and the pages send people on to the new one.
+$(printf '%s\n' $STILL | paste -sd, - | sed 's/,/, /g') {
+	@known vars_regexp {http.request.uri} ^/((account|passkeys|privacy|v1)([/?]|$)|[?]|$)
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		-Server
 	}
-$(quiet_log)
+	route {
+		handle @known {
+			request_body {
+				max_size 5MB
+			}
+			$(to_api)
+		}
+		respond 404
+	}
+	log {
+		output stderr
+		$(quiet)
+	}
 }
 EOF
-  if [ -n "$WEB" ]; then web_site; fi
-} > /etc/caddy/Caddyfile.new
+}
+caddyfile > /etc/caddy/Caddyfile.new
+caddy fmt --overwrite /etc/caddy/Caddyfile.new >/dev/null 2>&1 || true
 if ! out=$(caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile 2>&1); then
   echo "$out" >&2; echo "HTTPS keeps its old settings" >&2; exit 1
 fi
@@ -851,19 +1042,28 @@ core_pid=$(systemctl show -p MainPID --value alice-server.service)
 if [ "${core_pid:-0}" -gt 0 ] && nsenter -t "$core_pid" -m -- test -e "$ETC/device.key"; then
   echo "alice-server can see $ETC: its sandbox isn't in force" >&2; exit 1
 fi
-for _ in $(seq 1 60); do
-  if curl -fsS -m 10 "https://$HOST/v1/server" >/dev/null 2>&1; then echo "https://$HOST: ok"; break; fi
-  sleep 2
-done
-curl -fsS -m 10 "https://$HOST/v1/server" >/dev/null 2>&1 || echo "https://$HOST not answering yet (certificate still being issued?): journalctl -u caddy"
-if [ -n "$WEB" ]; then
-  curl -fsS -m 10 --retry 20 --retry-delay 3 --retry-all-errors "https://$WEB/signin" >/dev/null 2>&1 && echo "https://$WEB: ok" ||
-    echo "https://$WEB not answering yet: journalctl -u caddy -u alice-api"
-fi
+# Through the address people use, certificate included; a first certificate can take a minute or two.
+answers() {  # PATH [text that its headers must have]
+  local head
+  for _ in $(seq 1 60); do
+    head=$(curl -sS -m 10 -o /dev/null -D - "https://$HOST$1" 2>/dev/null | tr -d '\r') || true
+    if [[ "$head" =~ ^HTTP/[0-9.]+\ 200 && "$head" == *"${2:-}"* ]]; then echo "https://$HOST$1: ok"; return 0; fi
+    sleep 2
+  done
+  problems+=("https://$HOST$1 doesn't answer as it should: journalctl -u caddy -u alice-api")
+}
+answers /v1/server
+if [ -n "$WEB" ]; then answers /lumiere/signin; fi
+if [ -n "$SITE_AT" ]; then answers / "script-src https://$HOST/static/;"; fi
 # A backup of the new version's data, opened and checked like a restore would (the first one encrypted with age, too).
 /usr/local/sbin/alice-backup || echo "WARNING: the backup after the update reports a problem: sudo alice-backup"
 if [ ! -e "$ETC/kit-shown" ]; then
   echo "SAVE THE RECOVERY KIT: without it no backup opens on another machine. Once, from your own PC:"
   echo "  ssh <this server> \"sudo alice-backup kit\" > alice-server-kit.txt     (then keep that file off the server)"
+fi
+if [ ${#problems[@]} -gt 0 ]; then
+  echo "The new version runs, but this is not right yet:" >&2
+  printf '  %s\n' "${problems[@]}" >&2
+  exit 1
 fi
 step "done at ${SHA:0:8}"
