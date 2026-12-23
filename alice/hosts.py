@@ -190,6 +190,19 @@ def is_limited(account: str, root: Path | None = None) -> bool:
     return limited_marker(account, root).exists()
 
 
+REFUSED = "owner"  # what that file says when the server's owner made it (`alice server tools <account> off`)
+
+
+def is_refused(account: str, root: Path | None = None) -> bool:
+    """The server's owner took commands away from this very account: then it has none in the browser either."""
+    try:
+        return limited_marker(account, root).read_text(encoding="utf-8").strip() == REFUSED
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeDecodeError):  # there, and it can't be read: the safe side
+        return True
+
+
 def accounts(root: Path | None = None) -> list[str]:
     """The accounts that have a folder under root, sorted; folders with names that aren't account ids, links to
     folders elsewhere, removed accounts and those being emptied (is_closed) are left out."""

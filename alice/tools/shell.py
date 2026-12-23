@@ -253,6 +253,15 @@ def shell_name() -> str:
 _GH_ENV = ("GITHUB_TOKEN", "GH_TOKEN")
 
 
+def _goes_first(pop: subprocess.Popen[bytes]) -> None:
+    """In ALICE's container in the browser: when the memory is used up, the kernel ends this command and not ALICE."""
+    if hosts.place() == hosts.WEB:
+        try:
+            Path(f"/proc/{pop.pid}/oom_score_adj").write_text("1000", encoding="ascii")
+        except OSError:
+            pass  # it has ended already
+
+
 def _env() -> dict[str, str]:
     from alice.config import LOADED_ENV_KEYS
 
@@ -449,6 +458,7 @@ class RunCommand(Tool):
             with os.fdopen(fd, "wb") as fh:  # the child process gets its own copy; our handle must not leak
                 pop = subprocess.Popen(argv, cwd=wd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        env=env, **kwargs)
+            _goes_first(pop)
             procs: dict[int, BgProc] = ctx.state.setdefault("bg_procs", {})
             proc = procs[pop.pid] = BgProc(pop.pid, command, pop, log, time.time(), notify=can_background(ctx))
             time.sleep(1.5)
@@ -474,6 +484,7 @@ class RunCommand(Tool):
                 fi.seek(0)
             pop = subprocess.Popen(argv, cwd=wd, stdout=fo, stderr=fe, stdin=fi if stdin else subprocess.DEVNULL,
                                    env=env, **fg_kw)
+        _goes_first(pop)
         job = FgJob(pop, command if command != "python -" else "python: " + next(
             (ln.strip() for ln in python.splitlines() if ln.strip()), ""), log, errlog)
         with track_foreground(ctx, pop, job):

@@ -8,7 +8,8 @@ The kasa is a plain folder (not a git repository), so the sync is a content-addr
                        "hist": {path: [sha256, ...]}}; hist: earlier versions the current one replaced (newest last,
                        at most HIST), so another side can tell "they built on my version" from "we both changed it"
 
-A side is one copy of the memory: a PC ("pc:<id>", hosts.this_host()) or the server ("cloud"). Each side writes only
+A side is one copy of the memory: a PC ("pc:<id>", hosts.this_host()), the server ("cloud") or the account's ALICE in the
+browser ("web": she has no key of the vault, the server carries it to and fro, alice/account/web_notes.py). Each side writes only
 its own manifest, so two sides syncing at the same time never overwrite each other's work. In every pass a side:
 
   1. scans its folder (hashes cached by mtime and size);
@@ -109,7 +110,7 @@ KEEP_UNDER_AGENTS = {"skills-local"}  # the user's own skill notes; .agents/skil
 INSTRUCTION_NAMES = {"core.md", "soul.md"}
 _RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$|clock\$)(\..*)?", re.I)
 _BAD_CHARS = set('<>:"|?*\\')
-_SIDE = re.compile(r"cloud|pc:[0-9a-f]{12}")  # alice.hosts: the server, or a PC
+_SIDE = re.compile(r"cloud|web|pc:[0-9a-f]{12}")  # alice.hosts: the server, ALICE in the browser, or a PC
 _SHA = re.compile(r"[0-9a-f]{64}")
 
 Entry = tuple[str, int, float]  # (sha256, size, mtime)
@@ -387,7 +388,9 @@ class MemorySync:
 
     def __init__(self, folder: Path, home: Path, side: str, clock: Callable[[], float] = time.time,
                  max_pass_upload: int = MAX_PASS_UPLOAD, max_pass_download: int = MAX_PASS_DOWNLOAD,
-                 private: bool = False):
+                 private: bool = False, starting: frozenset[str] = frozenset()):
+        """starting: the contents (sha256) of the notes a new memory begins with. Nobody wrote them, so they never stand
+        against a note of another side, and this side doesn't send them."""
         if not safe_side(side):
             raise ValueError(f"invalid memory sync side: {side!r}")
         self.folder, self.home, self.side, self.clock = Path(folder), Path(home), side, clock
@@ -395,6 +398,8 @@ class MemorySync:
         self.private = private  # the server's copy: folders 0700, files 0600 (POSIX)
         self.state_path = self.home / "memory.json"
         self.state = self._load()
+        self.starting = starting
+        self._begun: dict[str, Entry] = {}  # the files here that are still such a starting note
         self._held: set[str] = set()  # files this side has but can't send now (too large, unreadable)
         self._download_left = max_pass_download
 
@@ -488,6 +493,7 @@ class MemorySync:
     def _unchanged(self, rel: str, m: Entry | None) -> bool:
         """The file is still what the scan saw (beyin may have written it since)."""
         path = self.folder / rel
+        m = m or self._begun.get(rel)
         if m is None:
             return not path.exists()
         try:
@@ -590,8 +596,11 @@ class MemorySync:
                 self.state["hist"][rel] = _joined(self._hist(rel), their_hist.get(rel, []))
                 self._set_base(new_base, rel, t)
                 continue
+            if t[0] in self.starting:  # nothing yet over there
+                self._set_base(new_base, rel, t)
+                continue
             if m is None:
-                if kt == kb:  # deleted here, unchanged there: stays deleted
+                if kt == kb and rel not in self._begun:  # deleted here, unchanged there: stays deleted
                     continue
                 take.append((rel, t, "take"))  # new there, or changed there after this side deleted it
                 continue
@@ -755,6 +764,8 @@ class MemorySync:
                 os.chmod(self.folder, 0o700)
         mine, too_large = self.scan()
         report.too_large = too_large
+        self._begun = {rel: e for rel, e in mine.items() if e[0] in self.starting}
+        mine = {rel: e for rel, e in mine.items() if rel not in self._begun}
         listing = io.list()
         own_name = MANIFEST + self.side
         if not self.state.get("dry_run"):

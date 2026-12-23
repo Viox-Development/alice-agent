@@ -172,7 +172,8 @@ sudo -u alice env ALICE_HOME=/var/lib/alice ALICE_KEY_FILE=/etc/alice/device.key
 They are read when `alice-api` and `alice-server` start: `sudo systemctl restart alice-api alice-server`. A
 `config.toml` that doesn't read closes sign-up until it does. Five new accounts an hour from one address at most.
 
-A new account's cloud chats can talk, search the web and read attached files, but run no commands until you allow it:
+A new account's cloud chats can talk, search the web and read attached files, but run no commands until you allow it
+(in the browser it may from the start, see [Commands](#alice-in-the-browser)):
 
 ```bash
 sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server tools <id> on
@@ -381,7 +382,7 @@ their next command. To turn it off, set `on = false` and run the deploy again.
 on = true
 max_running = 8            # people's ALICEs at once
 idle_minutes = 15          # how long one runs on after its last tab was closed
-new_account_tools = false  # may accounts that you haven't allowed commands run them here
+new_account_tools = true   # may every account run commands here, each in its own container
 site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is what someone signed out sees
 ```
 
@@ -402,10 +403,16 @@ site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is w
 | API keys | typed here, or marked on the account's computer: by a yes to its one question, which also marks the keys added later, or one by one (Settings, Cloud and phone, What ALICE in the cloud may use). Marked ones arrive within a minute, stay in her memory only and go when the mark does; one typed here comes first |
 | The microphone | the browser's. Writing down what it hears needs the person's Groq, Gemini or ElevenLabs key; a live call needs a Gemini key, and without one it goes sentence by sentence |
 
-**Commands.** An account runs no programs until you allow it, here as in its cloud chats (`alice server tools <id> on`).
-Its ALICE then really can't start one, and what needs programs (commands, git, Prism's local servers, Memory) says so. In
-the browser each account has a container of its own, so you may decide differently there: `new_account_tools = true` under
-`[server.web]` lets every account run commands in its container. Taking the right away stops a running ALICE at once.
+**Commands.** In the browser each account has a container of its own, so everybody's ALICE runs commands there from the
+start. `new_account_tools = false` under `[server.web]` changes that: only accounts you allowed commands
+(`alice server tools <id> on`) run them then. `alice server tools <id> off` takes them away from one account, in the browser
+and in its cloud chats. Its ALICE then really can't start a program, and what needs one (commands, git, Prism's local
+servers, Memory) says so. Taking the right away stops a running ALICE at once.
+
+**Memory.** ALICE in the browser has the same memory as the person's cloud chats, and as their computer when they let its
+notes into the cloud (Settings, Cloud and phone). `alice-api` carries the notes between her container and the account's cloud
+vault about every half minute while she runs (`alice/account/web_notes.py`). When the person has the notes in the cloud
+deleted, hers are deleted too, at the latest when she next starts.
 
 **Each person's container** runs the whole app: files, commands, memory, tasks. It has a read-only system, no
 capabilities, a short list of system calls and no folder of the host. It reaches web, git and IMAP ports on the internet,

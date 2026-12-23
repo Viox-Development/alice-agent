@@ -52,6 +52,7 @@ CONNECT = 10.0
 MAX_HEAD = 64 * 1024
 ASKED = 10.0  # seconds for the whole of a short answer to this server's own question, however slowly it comes
 SAID = 64 * 1024  # ... and its bytes
+LISTS = 200_000  # ... and the lists in it
 KEYS = "/api/web/keys"  # where she takes the API keys that her person's computers marked for her
 TELL = 20.0  # seconds she has for that, at her start too
 TELL_AGAIN = 60.0  # ... and until one who didn't take them is told again
@@ -326,9 +327,10 @@ def read_head(sock: socket.socket, ends: float | None = None) -> tuple[int, http
     return int(words[1]), headers, rest
 
 
-def ask(path: Path, token: str, target: str, timeout: float | None = None, data: dict[str, Any] | None = None) -> Any:
+def ask(path: Path, token: str, target: str, timeout: float | None = None, data: dict[str, Any] | None = None,
+        most: int = SAID) -> Any:
     """The JSON answer to a GET of the server's own, or a POST of `data`. OSError or ValueError when there is none: also
-    when it is long, isn't all here after `timeout` seconds, or is nested too deep to read."""
+    when it is longer than `most` bytes, isn't all here after `timeout` seconds, or is nested too deep to read."""
     ends = time.monotonic() + (ASKED if timeout is None else timeout)
     with connect(path, min(CONNECT, max(0.1, ends - time.monotonic()))) as sock:
         if data is None:
@@ -340,10 +342,12 @@ def ask(path: Path, token: str, target: str, timeout: float | None = None, data:
         status, _headers, answer = read_head(sock, ends)
         while part := _recv(sock, 65536, ends):
             answer += part
-            if len(answer) > SAID:
+            if len(answer) > most:
                 raise ValueError("a long answer")
     if status != 200 and data is None:
         raise ValueError(f"status {status}")
+    if answer.count(b"[") + answer.count(b"{") > LISTS:  # each takes many times its size in memory
+        raise ValueError("too many lists")
     try:
         return json.loads(answer)
     except RecursionError:

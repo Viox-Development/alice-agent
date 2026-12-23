@@ -56,8 +56,10 @@ def podman(*argv: str, given: str | None = None, wait: float = 180) -> subproces
 
 
 def inside(account: str, code: str, *argv: str, wait: float = 180) -> dict:
-    """A Python program of the person's in their container; it prints one line of JSON at the end."""
-    done = podman("exec", "-i", f"alice-app-{account}", "python3", "-", *argv, given=code, wait=wait)
+    """A Python program of the person's in their container; it prints one line of JSON at the end. As a command of ALICE's
+    it is the first to go when the memory is used up (alice/tools/shell.py)."""
+    done = podman("exec", "-i", f"alice-app-{account}", "python3", "-", *argv, wait=wait,
+                  given='open("/proc/self/oom_score_adj", "w").write("1000")\n' + code)
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -116,6 +118,17 @@ def pid(account: str) -> int:
     return int(podman("container", "inspect", "-f", "{{.State.Pid}}", f"alice-app-{account}").stdout)
 
 
+def there(account: str) -> bool:
+    """Her container still runs; one that ended is started again for the next trial."""
+    state = podman("container", "inspect", "-f", "{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}", f"alice-app-{account}")
+    if state.stdout.startswith("true") and answers(account, 10):
+        return True
+    helper("app-stop", account)
+    helper("app-start", account, "-", given='{"limited": false}')
+    answers(account)
+    return False
+
+
 def scope(account: str) -> Path:
     path = next(x.split(":", 2)[2] for x in Path(f"/proc/{pid(account)}/cgroup").read_text().splitlines() if x[:3] == "0::")
     return Path("/sys/fs/cgroup" + path.split(".scope")[0] + ".scope")
@@ -147,8 +160,15 @@ def write(path, text):
     return can(go)
 out["kernel"] = [p for p, t in (("/proc/sys/kernel/core_pattern", "|/tmp/x"), ("/proc/sys/kernel/hostname", "x"),
     ("/proc/sysrq-trigger", "h"), ("/proc/sys/vm/drop_caches", "1"), ("/sys/kernel/uevent_helper", "/tmp/x"), ("/proc/sys/net/ipv4/ip_forward", "1")) if write(p, t)]
-out["readable"] = [p for p in ("/etc/shadow", "/proc/kcore", "/dev/kmsg", "/dev/mem", "/dev/sda", "/dev/fuse", "/dev/net/tun",
-    "/srv/alice-ws", "/run/alice-ws", "/etc/alice", "/etc/alice-ws", "/var/lib/alice", "/run/user", "/run/podman", "/run/systemd", "/run/dbus") if can(lambda: os.close(os.open(p, os.O_RDONLY)))]
+out["readable"] = [p for p in ("/dev/kmsg", "/dev/mem", "/dev/sda", "/dev/fuse", "/dev/net/tun",
+    "/srv/alice-ws", "/run/alice-ws", "/etc/alice", "/etc/alice-ws", "/var/lib/alice", "/run/user", "/run/podman", "/run/dbus") if can(lambda: os.close(os.open(p, os.O_RDONLY)))]
+def says(path):
+    try:
+        with open(path, "rb") as f: return f.read(65536).decode("latin-1")
+    except OSError: return ""
+out["kcore"] = len(says("/proc/kcore"))  # masked: there, and empty
+out["passwords"] = [x for x in says("/etc/shadow").splitlines() if x.split(":")[1] not in ("*", "!", "!*", "!!")]
+out["systemd"] = [f for _d, _s, fs in os.walk("/run/systemd") for f in fs if f != "container"]  # Podman's word that this is one
 out["devices"] = sorted(os.listdir("/dev"))
 out["mounts"] = [x.split()[4] + " " + x.split(" - ")[1].split()[0] for x in open("/proc/self/mountinfo")]
 names = []
@@ -200,8 +220,6 @@ MEMORY = r'''
 import json, os
 pid = os.fork()
 if pid == 0:
-    try: os.nice(0); open("/proc/self/oom_score_adj", "w").write("1000")
-    except OSError: pass
     held = []
     for _ in range(200):
         held.append(bytearray(os.urandom(1024)) * 10240)
@@ -266,6 +284,8 @@ def files_and_kernel() -> None:
     check("the system is read-only", not look["writable"], look["writable"])
     check("the kernel's settings can't be changed", not look["kernel"], look["kernel"])
     check("nothing of the host is there", not look["readable"], look["readable"])
+    check("the image's own files hold no password, the kernel's memory reads empty", not look["passwords"] and not look["kcore"]
+          and not look["systemd"], [look[k] for k in ("passwords", "kcore", "systemd")])
     extra = set(look["devices"]) - {"console", "core", "fd", "full", "mqueue", "null", "ptmx", "pts", "random", "shm", "stderr", "stdin",
                                     "stdout", "tty", "urandom", "zero"}
     check("no device of the host", not extra, extra)
@@ -338,20 +358,23 @@ def limits() -> None:
     check("more memory than its share ends the program", got.get("ended") == 9 or "rc" in got, got)
     check("its share is 1 GB", most == 1024 * MB and now <= most, (now, most))
     check("the other ALICE answered meanwhile (memory)", two.fine(), two.took)
-    check("its own ALICE is there afterwards", answers(ONE, 5) or helper("app-start", ONE, "-", given='{"limited": false}').returncode == 0)
-    answers(ONE)
+    check("its own ALICE is there afterwards (memory)", there(ONE))
     with Beside() as two:
         got = inside(ONE, DISK, "/home/me/apart", str(3072 * MB), wait=600)
-    check("the disk ends at its share", got.get("why") in (28, 122) and got.get("wrote", 0) <= 2048 * MB, got)
+    # What is written waits in the account's memory for the disk: on a slow one that can end the program first.
+    check("the disk ends at its share", got.get("why") in (28, 122) and got.get("wrote", 0) <= 2048 * MB or got.get("rc") == 137, got)
     check("the other ALICE answered meanwhile (disk)", two.fine(), two.took)
+    check("its own ALICE is there afterwards (disk)", there(ONE))
     other = inside(TWO, DISK, "/home/me/apart", str(64 * MB))
     check("the other account's space is its own", other == {"wrote": 64 * MB, "why": 0}, other)
     got = inside(ONE, DISK, "/tmp/apart", str(1024 * MB))
     check("/tmp ends at its share", got.get("why") == 28 and got.get("wrote", 0) <= 256 * MB or "rc" in got, got)
+    check("its own ALICE is there afterwards (/tmp)", there(ONE))
     with Beside() as two:
         got = inside(ONE, FORKS)
     check("processes end at their share", got.get("why") == 11 and got.get("made", 999) < 256, got)
     check("the other ALICE answered meanwhile (processes)", two.fine(), two.took)
+    check("its own ALICE is there afterwards (processes)", there(ONE))
     stat = scope(ONE) / "cpu.stat"
     used = lambda: int(stat.read_text().split()[1])  # noqa: E731  usage_usec comes first
     before, began = used(), time.monotonic()

@@ -32,6 +32,7 @@ from alice.sync import items
 from alice.sync import memory as mem
 
 VERSION = 1
+WEB_FORGET = "web-forget"  # in accounts/<id>/sync: the account's ALICE in the browser is still to delete hers (web_notes.py)
 FORGET = "mem.forget"  # in the cloud vault: the user wants the server's copy of the memory deleted
 ASKED = "asked.json"
 SHOWN = 200  # memory files listed by name in the preview; the rest are counted
@@ -148,7 +149,7 @@ def forget_memory(client: Any, home: Path, side: str) -> list[str]:
 def clear_memory(io: items.VaultIO, home: Path) -> int:
     """The server's side of forget_memory, before its memory sync looks at an account: once the user asked for it, delete
     the account's copy of the notes (accounts/<id>/kasa, what beyin itself put there left alone), what the sync kept of
-    replaced ones, and every memory item of the cloud vault. Returns how many files went. It can be run again after it
+    replaced ones, and every memory item of the cloud vault. Its ALICE in the browser deletes hers when she next runs. Returns how many files went. It can be run again after it
     was cut off: the request goes last."""
     listing = io.list()
     if FORGET not in listing:
@@ -171,6 +172,7 @@ def clear_memory(io: items.VaultIO, home: Path) -> int:
     for name in listing:
         if name.startswith("mem.") and name != FORGET and not items.is_part(name):
             items.remove(io, name, listing)
+    mem._write_atomic(home / "sync" / WEB_FORGET, str(time.time()).encode("ascii"), private=True)
     items.remove(io, FORGET, listing)
     return gone
 

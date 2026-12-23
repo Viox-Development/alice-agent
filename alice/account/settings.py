@@ -46,7 +46,7 @@ class Web:
     origin: str = ""  # https://<public_host>, which serve.build() fills in; http only in development, on this machine
     running: int = 8  # people's ALICEs running at once
     idle: float = 900.0  # seconds one runs on after its last tab was closed
-    new_account_tools: bool = False  # may a new account's ALICE run programs, in the account's own container
+    new_account_tools: bool = True  # may an account's ALICE run programs, in the account's own container
     site: Path | None = None  # the public site's files: its page about ALICE Lumière is what someone signed out sees
 
     def __post_init__(self) -> None:
@@ -143,7 +143,7 @@ def _web(t: dict[str, Any]) -> Web | None:
         raise ValueError("[server.web] on must be true or false")
     if type(running) is not int or running < 1 or type(idle) not in (int, float) or not 0 < idle < 1e6:
         raise ValueError("[server.web] max_running and idle_minutes must be numbers above 0")
-    tools = t.get("new_account_tools", False)
+    tools = t.get("new_account_tools", Web.new_account_tools)
     if type(tools) is not bool:
         raise ValueError("[server.web] new_account_tools must be true or false")
     if not isinstance(site, str) or (site and not Path(site).is_absolute()):

@@ -5533,7 +5533,7 @@
  "your last message": "son mesajın",
  "your pick": "senin seçimin",
  "youthful": "genç",
- "{account} can chat in the cloud, without commands or code": "{account} bulutta sohbet edebilir, komut ve kod çalıştıramaz",
+ "{account} can chat in the cloud and in the browser, without commands or code": "{account} bulutta ve tarayıcıda sohbet edebilir, komut ve kod çalıştıramaz",
  "{account} in use": "{account} kullanılıyor",
  "{account} may run commands and code in its cloud chats": "{account} bulut sohbetlerinde komut ve kod çalıştırabilir",
  "{account}: sign-in invalid, sign in again": "{account}: giriş geçersiz, yeniden giriş gerekiyor",

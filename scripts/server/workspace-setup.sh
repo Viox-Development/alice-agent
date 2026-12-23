@@ -284,6 +284,24 @@ systemctl enable --now "$unit" >/dev/null
 findmnt -n -o OPTIONS "$root" | grep -Eq 'prjquota|pquota' || { echo "$root is not mounted with prjquota" >&2; exit 1; }
 [[ $(losetup -n -O BACK-FILE "$(findmnt -n -o SOURCE --mountpoint "$root")") == "$img" ]] || {
   echo "$root is not mounted from $img" >&2; exit 1; }
+# Without this the kernel keeps what an account writes a second time, for the image's file, and counts it as the account's
+# memory: one large download and its container is out of memory. It holds until the unmount, so a unit does it at each boot.
+cat >/etc/systemd/system/alice-ws-pool.service <<EOF
+[Unit]
+Description=ALICE workspace pool: writes go straight to the disk
+RequiresMountsFor=$root
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'exec losetup --direct-io=on "\$\$(findmnt -n -o SOURCE --mountpoint $root)"'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --quiet alice-ws-pool.service
+systemctl restart alice-ws-pool.service || log "this disk takes no direct writes: a large download can stop an account's container"
 cur=$(stat -c %s "$img")
 if ((pool_bytes > cur)); then
   log "growing the pool from $((cur / 1024 ** 3)) GB to $((pool_bytes / 1024 ** 3)) GB"

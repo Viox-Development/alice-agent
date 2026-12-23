@@ -153,6 +153,38 @@ def ensure() -> bool:
         return True
 
 
+def starting_notes() -> frozenset[str]:
+    """The contents (sha256) of the notes that a new memory begins with, empty ones the engine makes. Asked of the engine
+    once for each version of it."""
+    import tempfile
+
+    from alice.sync import memory as mem
+
+    kept = alice_home() / "sync" / "starting-notes.json"
+    try:
+        said = json.loads(kept.read_text(encoding="utf-8"))
+        if said["version"] == upstream_version():
+            return frozenset(said["notes"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    with tempfile.TemporaryDirectory(prefix="alice-notes-") as made:
+        folder = Path(made) / "kasa"
+        folder.mkdir()
+        argv = [_python(), str(UPSTREAM / "scripts" / "install_v3.py"), "--vault", str(folder), "--state", str(Path(made) / "state")]
+        for item in EXCLUDE:
+            argv += ["--exclude-component", item]
+        try:
+            if _run(argv, timeout=300, cwd=UPSTREAM).returncode != 0:
+                return frozenset()
+        except (OSError, subprocess.SubprocessError):
+            return frozenset()
+        found, _large = mem.MemorySync(folder, Path(made) / "sync", "web").scan()
+    notes = sorted({e[0] for e in found.values()})
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    mem._write_atomic(kept, json.dumps({"version": upstream_version(), "notes": notes}).encode("utf-8"))
+    return frozenset(notes)
+
+
 def _last_json(text: str) -> dict[str, Any]:
     for line in reversed((text or "").strip().splitlines()):
         line = line.strip()

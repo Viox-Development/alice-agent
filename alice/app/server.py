@@ -39,6 +39,7 @@ from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.app.pc_keys import PcKeys
+from alice.app.web_notes import WebNotes
 from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answer
 from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
@@ -1505,6 +1506,7 @@ class AppState:
                 self.router.role_overrides[role] = [pin]
         self.decider = Decider.from_config(cfg, self.router)
         self.pc_keys = PcKeys(self._keys_changed)  # on the web: the keys of the person's own computer
+        self.web_notes = WebNotes(cfg)  # and the memory they share with it
         from alice.prompts import prune_scratch
 
         threading.Thread(target=prune_scratch, daemon=True, name="alice-scratch").start()  # model's old throwaway files
@@ -5904,6 +5906,8 @@ def make_handler(state: AppState):
                     return own_files.post(self, state, p[9:], d)
                 if p == "/api/web/keys" and hosts.place() == hosts.WEB:  # so does this
                     return self._json({"ok": state.pc_keys.take(d)})
+                if p == "/api/web/notes" and hosts.place() == hosts.WEB:
+                    return self._json(state.web_notes.take(d))
                 if p == "/api/connect/web" and hosts.place() == hosts.WEB:  # from the account server, never from a page
                     from alice.connect import web as connect_web
 
