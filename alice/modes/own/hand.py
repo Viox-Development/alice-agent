@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
-from alice.modes.own import NotOwn
+from alice.modes.own import LetGo, NotOwn
 from alice.modes.own import api as w
 from alice.tools.base import ToolError
 
@@ -31,6 +31,7 @@ SYSTEM_KEYS = frozenset({"win", "winleft", "winright", "command", "printscreen",
                          "volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack", "stop", "sleep"})
 SYSTEM_COMBOS = (frozenset({"alt", "tab"}), frozenset({"alt", "escape"}), frozenset({"ctrl", "escape"}), frozenset({"ctrl", "shift", "escape"}))
 EXTENDED = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E}
+BESIDE = -9  # px from the corner of a window, outside it: a button let go there is not pressed
 PRESS = 0.02  # s a button is down in a click: the app has to look at it while it is
 OVER = 0.005  # s between coming over a thing and pressing it
 KEPT_BACK = 0.25  # s after an input its window is still kept from coming to the front: some do when the finger has gone
@@ -77,6 +78,7 @@ class Hand:
         self._misses: dict[tuple[str, str], tuple[int, float]] = {}  # (kind of window, kind of input) -> inputs that showed nothing, when
         self._proven: set[tuple[str, str]] = set()
         self._sent: list[tuple[str, str]] = []  # since the last verdict
+        self.stands: Callable[[], bool] | None = None  # while the button of a click is down: is what it went down on still there?
         self._corner = True  # a pointer that already rests in a corner is no emergency stop
         self._shown = 0.0
         self._lifted = -1.0  # when her finger went up
@@ -184,6 +186,8 @@ class Hand:
     def _post(self, hwnd: int, msg: int, wparam: int, lparam: int, may_go: bool = False) -> None:
         """may_go: the window may be gone by now, because of the press right before: a menu, a message with an OK."""
         if not self.api.post(hwnd, msg, wparam, lparam) and not (may_go and not self.api.alive(hwnd)):
+            if self.stands is not None and not self.api.alive(hwnd) and self.api.alive(self.api.root(self.api.window_at(*(self.at or (0, 0))))):
+                raise LetGo  # a button of a list that was drawn anew this very moment
             raise ToolError(f"Windows let no input of ALICE's reach '{self.api.title(self.api.root(hwnd))}': it runs as administrator, or it has "
                             "just been closed. Nothing was done; tell the user.")
 
@@ -539,12 +543,17 @@ class Hand:
             # where the real pointer has gone, and a button that saw that one leave would forget the press.
             root = self.api.root(hwnd)
             users = self.api.root(self.api.window_at(*self.api.cursor())) == root
-            # Two such clicks are none too: a browser counts no press that went up in the same millisecond. So for a double click
-            # the user's pointer is kept out for a moment, as it is while a line is drawn (mouse_down).
-            covered = users and clicks > 1
+            # Two such clicks are none too: a browser counts no press that went up in the same millisecond. And Tk asks the system
+            # whether a button is down whenever it hears of a pointer, so when it hears of the user's just then, the press is
+            # taken for one at that place, on the empty part of the window. So the user's pointer is kept out for a moment, as it
+            # is while a line is drawn (mouse_down).
+            stands = self.stands if clicks == 1 and button == "left" else None
+            covered = users and (clicks > 1 or stands is not None or any(self.api.cls(h).startswith(TK) for h in (hwnd, root)))
             if covered and self.api.stays_on_top(root):  # it raises itself over the shield as it is pressed
-                self._sent.pop()
-                raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
+                if clicks > 1:
+                    self._sent.pop()
+                    raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
+                covered = False
             if covered:
                 self.api.shield(root, x, y)
                 users = False
@@ -555,6 +564,7 @@ class Hand:
                 self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
             if not users:
                 self.sleep(OVER)
+            gone = False
             try:
                 for n in range(clicks):
                     if n and interval > PRESS:
@@ -571,6 +581,8 @@ class Hand:
                         if not users:
                             self.sleep(PRESS)
                             self.api.caught_up(hwnd)
+                            if gone := stands is not None and not stands():
+                                at = _pack(BESIDE, BESIDE)
                             self._up(shared, vk)
                         self._post(hwnd, up, self._mk(), at, True)
                         self.api.caught_up(hwnd)
@@ -589,6 +601,8 @@ class Hand:
         self._mine(hwnd)
         self._front_then = front
         self._keep_front(front, hwnd)
+        if way == MESSAGE and gone:
+            raise LetGo
 
     def hovers(self, x: int, y: int) -> None:
         """NotOwn: with no button down only the user's own pointer lies over a thing. A window that hears of any other one is told by

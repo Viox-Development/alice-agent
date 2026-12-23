@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from alice.modes import drive, own, policy
-from alice.modes.own import NotOwn
+from alice.modes.own import LetGo, NotOwn
 from alice.modes.own import api as w
 from alice.modes.own.hand import ELEMENT, MESSAGE, MISSES, PRESS, TOUCH, Hand
 from alice.modes.own.pointer import OwnPointer
@@ -194,6 +194,26 @@ def test_a_double_click_where_the_users_pointer_lies_too(win, hand, monkeypatch)
     covers.clear()
     hand.click(1050, 60)
     assert not covers  # one click has no need of it
+    win.classes.update({101: "Button", 100: "TkTopLevel"})  # but Tk asks the system whether a button is down whenever it hears of a pointer
+    hand.click(1050, 60)
+    assert covers[0][0] and covers[-1][0] == 0
+
+
+def test_a_click_is_let_go_beside_what_slid_away_under_it(win, hand, monkeypatch):
+    win.pointer_at = (1060, 70)
+    ups = []
+    monkeypatch.setattr(win, "post", lambda h, msg, wp, lp: msg != 0x0202 or ups.append(lp) is None)
+    for there in (True, False):
+        hand.stands = lambda there=there: win.state and there  # it is asked while the button is down
+        with nullcontext() if there else pytest.raises(LetGo):
+            hand.click(1050, 60)
+        assert win.shields[-1] == 0 and not win.state and not win.shared
+    inside, outside = ups
+    assert inside & 0xFFFF == 50 and outside & 0xFFFF == 0x10000 - 9 == outside >> 16
+    ups.clear()
+    hand.stands = lambda: False
+    hand.click(1050, 60, clicks=2)  # not in the middle of two
+    assert len(ups) == 2
 
 
 def test_only_the_real_pointer_lies_over_a_thing(win, hand):

@@ -263,20 +263,195 @@ def test_a_card_that_is_held_where_nothing_is_written(k, monkeypatch):
     assert check.shows(160, 87 + 66) and not check.shows(600, 380), "on an empty page nothing can slide, so no line waits for it"
 
 
-def test_the_last_look_sees_a_row_that_slid_while_the_press_was_made_ready(monkeypatch):
+# ------------------------------------------------------------------ the press itself
+@pytest.fixture
+def place(monkeypatch):
+    """A list on the screen, and the look at the button of its third row."""
     from types import SimpleNamespace
 
     from alice.reflex.close_up import Region
-    from alice.tools import stale
 
-    check, was = stale.Check(SimpleNamespace(state={}), Region(0, 0, 1000, 500)), rows(NAMES[:4])
-    now = [was]
-    monkeypatch.setattr("alice.reflex.close_up.capture", lambda part: now[0].crop((part.left, part.top, part.left + part.width, part.top + part.height)))
-    assert check.still(was, *row(2))
-    now[0] = rows(NAMES[:4], lit=2)
-    assert check.still(was, *row(2)), "it lit up"
-    now[0] = rows([NAMES[8], *NAMES[:4]])
-    assert not check.still(was, *row(2))
+    now = SimpleNamespace(img=rows(NAMES[:6]), window=7)
+    monkeypatch.setattr("alice.reflex.close_up.capture", lambda part: now.img.crop((part.left, part.top, part.left + part.width, part.top + part.height)))
+    monkeypatch.setattr(stale, "window_under", lambda x, y: now.window)
+    now.check = stale.Check(SimpleNamespace(state={}), Region(0, 0, 1000, 500))
+    now.look = stale.Look(now.check, *row(2))
+    return now
+
+
+def opened(names, i, text="Var", **how):
+    """The list after the button of row i was pressed."""
+    img = rows(names, **how)
+    d = ImageDraw.Draw(img)
+    d.rectangle((890, TOP + STEP * i + 8, 950, TOP + STEP * i + STEP - 8), fill=236, outline=150)
+    d.text((910, TOP + STEP * i + 13), text, fill=20, font=FONT)
+    return img
+
+
+def test_the_last_look_sees_a_row_that_slid_while_the_press_was_made_ready(place):
+    assert place.look.slid() is None
+    place.img = rows(NAMES[:6], lit=2)
+    assert place.look.slid() is None, "it lit up"
+    place.img = rows([NAMES[8], *NAMES[:6]])
+    assert place.look.slid() == pytest.approx((0, STEP), abs=1)
+    place.img = rows([*NAMES[:2], *NAMES[3:6]])
+    assert place.look.slid() == stale.LOOKS
+    place.window = 8
+    assert place.look.slid() == stale.WINDOW
+
+
+def test_a_look_begins_with_the_picture_that_was_there_already(place):
+    was = rows(NAMES[:6])
+    place.img = rows([NAMES[8], *NAMES[:6]])
+    assert stale.Look(place.check, *row(2), was).slid() == pytest.approx((0, STEP), abs=1)
+
+
+def test_what_the_press_does_to_its_own_button_is_no_slide(place):
+    place.img = opened(NAMES[:6], 2)
+    assert place.look.slid(pressed=True) is None
+    place.img = Image.new("L", (1000, 500), 250)  # it opened another page
+    assert place.look.slid(pressed=True) is None
+
+
+def test_after_a_slide_the_screen_shows_which_one_was_hit(place):
+    later = [NAMES[8], *NAMES[:6]]
+    place.img = rows(later)
+    to = place.look.slid(pressed=True)
+    assert to == pytest.approx((0, STEP), abs=1)
+    assert place.look.hit(to) == stale.NEITHER
+    place.img = opened(later, 2)
+    assert place.look.hit(to) == stale.OTHER
+    place.img = opened(later, 3)
+    assert place.look.hit(to) == stale.MINE
+
+
+def test_a_row_that_has_only_now_come_in_is_not_said_to_be_pressed(place):
+    place.look = stale.Look(place.check, *row(0))
+    place.img = rows([NAMES[8], *NAMES[:6]])
+    assert place.look.hit(place.look.slid(pressed=True)) == ""
+    place.img = opened([NAMES[8], *NAMES[:6]], 1)
+    assert place.look.hit((0, STEP)) == stale.MINE
+
+
+def with_button(names):
+    """A list, and under it the button that adds a row to it."""
+    img, y = rows(names), TOP + STEP * len(names) + 10
+    d = ImageDraw.Draw(img)
+    d.rectangle((180, y, 330, y + 34), fill=236, outline=150)
+    d.text((205, y + 9), "Satır ekle", fill=20, font=FONT)
+    return img, (255, y + 17)
+
+
+def test_a_button_that_moves_on_because_it_was_pressed_was_pressed(place):
+    place.img, at = with_button(NAMES[:4])
+    place.look = stale.Look(place.check, *at)
+    assert place.look.stands()
+    place.img, _at = with_button(NAMES[:5])
+    place.look.slid(pressed=True)
+    assert place.look.hit((0, STEP)) == stale.MINE
+    place.look.stood = False  # the real mouse is down and up at once: nobody has seen it
+    assert place.look.hit((0, STEP)) == ""
+
+
+def beside(names, right):
+    """The list, and to the right of its buttons something that isn't part of it."""
+    img = Image.new("L", (1300, 500), 246)
+    img.paste(rows(names), (0, 0))
+    d = ImageDraw.Draw(img)
+    for i, text in enumerate(right):
+        d.text((1000, TOP + STEP * i + 13), text, fill=30, font=FONT)
+    return img
+
+
+def test_what_stands_in_another_window_says_nothing_of_the_row():
+    other = "Hava durumu", "Bugün 12 derece", "Yarın yağmurlu", "Rüzgâr hafif", "Nem yüzde elli", "Gün batımı"
+    was, now = beside(NAMES[:6], other), beside([NAMES[8], *NAMES[:6]], other)
+    (x, y), k = row(2), 1.0
+    assert moved.shift(was, moved.View(now), x, y, k, within=(170, 0, 985, 500)) == pytest.approx((0, STEP), abs=1)
+    assert moved.shift(was, moved.View(now), x, y, k) == moved.LOST, "in one window it may be a column of its own: nobody can say"
+    assert moved.shift(was, moved.View(now), x, y, k, foreign=lambda box: box[0] > 985) == pytest.approx((0, STEP), abs=1), "a small one over it"
+    assert moved.shift(was, moved.View(was), x, y, k) is None
+    counts = beside([*NAMES[:2], "14:32:07", *NAMES[3:6]], other)
+    assert moved.shift(was, moved.View(counts), x, y, k) is None, "what is right beside it stands"
+
+
+def test_a_list_that_changes_all_the_time_goes_on_in_one_piece():
+    """It is no video: its row is there, only somewhere else."""
+    was, now = rows(NAMES[:6]), rows([NAMES[8], *NAMES[:6]])
+    assert moved.shift(was, moved.View(now), *row(2), 1.0, busy=lambda box: True) == pytest.approx((0, STEP), abs=1)
+
+
+@pytest.fixture
+def by_hand(lst):
+    """hands with one click on the button of the third row, and what happens at the press."""
+    from alice.tools import hands
+
+    x, y = row(2)
+    lst.press = lambda: hands.Hands().run(lst.ctx, steps=[{"do": "click", "points": [[y * 2, x]]}])
+    return lst
+
+
+def at_the_press(monkeypatch, change):
+    from alice.tools import hands
+
+    send = hands._send
+
+    def sent(ctx, pg, step):
+        send(ctx, pg, step)
+        if step.do == "click":
+            change()
+    monkeypatch.setattr(hands, "_send", sent)
+
+
+def test_steps_by_hand_follow_the_row_and_press_it_where_it_is_now(by_hand):
+    by_hand.show([NAMES[8], *NAMES[:6]])
+    by_hand.press()
+    (at,) = by_hand.clicks()
+    assert abs(at[1] - row(3)[1]) <= 2
+
+
+def test_a_row_that_slides_in_the_last_moment_is_looked_for_once_more(by_hand, monkeypatch):
+    from alice.tools import hands
+
+    ready, n = hands.Call.ready, []
+
+    def slides(self, stroke):
+        look = ready(self, stroke)
+        n.append(1)
+        if len(n) == 1:
+            by_hand.show([NAMES[8], *NAMES[:6]])
+        return look
+    monkeypatch.setattr(hands.Call, "ready", slides)
+    monkeypatch.setattr(stale, "FRESH", 60.0)  # a fast computer: the second try must not go by the picture of the first
+    by_hand.press()
+    (at,) = by_hand.clicks()
+    assert abs(at[1] - row(3)[1]) <= 2 and len(n) == 2
+
+
+@pytest.mark.parametrize("hit, said", [(2, "shows no sign of a press"), (None, "it may be that nothing was pressed")])
+def test_she_says_so_when_it_slid_in_the_moment_of_the_press(by_hand, monkeypatch, hit, said):
+    later = [NAMES[8], *NAMES[:6]]
+
+    def change():
+        by_hand.now = rows(later) if hit is None else opened(later, hit)
+    at_the_press(monkeypatch, change)
+    with pytest.raises(why.Failed, match="NOT CONFIRMED: what you pressed slid away") as e:
+        by_hand.press()
+    assert said in str(e.value) and f"[{round((TOP + STEP * 3 + STEP // 2) * 2)}, 920]" in str(e.value) and len(by_hand.clicks()) == 1
+
+
+def test_nothing_is_said_when_the_right_one_was_hit_all_the_same(by_hand, monkeypatch):
+    def change():
+        by_hand.now = opened([NAMES[8], *NAMES[:6]], 3)
+    at_the_press(monkeypatch, change)
+    by_hand.press()
+    assert len(by_hand.clicks()) == 1
+
+
+def test_a_named_click_says_so_too(lst, monkeypatch):
+    at_the_press(monkeypatch, lambda: setattr(lst, "now", opened([NAMES[8], *NAMES[:6]], 2)))
+    with pytest.raises(why.Failed, match="slid away"):
+        lst.open()
 
 
 @pytest.mark.parametrize("there, waits", [(True, True), (False, False)])

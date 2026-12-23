@@ -332,14 +332,16 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
         if not planned and (again := _unclear_again(ctx, screen, px, py)) is not None:
             return again
         spot, landed = (px, py), stale.Check(ctx, screen)
+        if not planned:
+            landed.expect([(int(pointed_at[0]), int(pointed_at[1])), spot])
         # A thing that has the name is the right one wherever it has gone; a bare point is only right on the picture it is from
         if not planned and not known and place != "close_up" and (wrong := landed.landing(px, py)):
             raise why.Failed(stale.told(wrong, 1, 1), why.WRONG_WINDOW if wrong == stale.WINDOW else why.CHANGED)
         by_eye = place != "close_up"
 
-        def press(seen: Any) -> ToolResult:
+        def press(seen: Any, strict: bool = True) -> ToolResult:
             return tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False, looked=True,
-                             last=(lambda: landed.still(seen, *spot)) if seen is not None else None)
+                             look=stale.Look(landed, *spot, seen) if seen is not None else None, strict=strict)
 
         do = "double_click" if _DOUBLE.search(said) else "right_click" if _RIGHT.search(said) else "click"
         for turn in range(0 if planned else FOLLOWS + 1):
@@ -357,11 +359,13 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
                 spot, here, known = found
                 continue
             try:
-                res = press(before if turn < FOLLOWS and by_eye else None)
+                res = press(before, turn < FOLLOWS)
                 break
             except hands.Slid:  # while the press was being made ready
                 continue
         else:
+            if not planned:  # it slides on and on
+                raise why.Failed(stale.told(stale.LOOKS, 1, 1), why.CHANGED)
             res = press(None)
         if planned or "not sent" in res.text or not res.text.startswith("done:"):
             return res  # a preview, or the user said no to this step

@@ -31,6 +31,10 @@ from typing import Any, Callable, Iterator
 STATE_KEY = "own_hand"
 
 
+class LetGo(Exception):
+    """What was under the button slid away while it was down, so it was let go beside it: nothing was clicked."""
+
+
 class NotOwn(Exception):
     """This input can't be ALICE's own here; nothing of it was done. system: it is Windows' own, not for a window."""
 
@@ -121,6 +125,20 @@ def real_only(ctx: Any, why: str) -> Iterator[None]:
         yield
     finally:
         _real_only.reset(token)
+
+
+@contextmanager
+def while_it_stands(look: Any) -> Iterator[None]:
+    """A click of her own mouse in this block is let go beside the thing (`LetGo`) when that slides away while the button is down."""
+    hand = _hand.get()
+    if hand is None or look is None:
+        yield
+        return
+    hand.stands = look.stands
+    try:
+        yield
+    finally:
+        hand.stands = None
 
 
 @contextmanager

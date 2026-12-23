@@ -58,7 +58,7 @@ enlarged part back into screen pixels. `hands` takes the points a model sees. It
 | `mouse.py` | all five buttons, the wheel sideways, and moves by an amount, for games and 3D programs that catch the pointer |
 | `held.py` | keys and buttons that stay down over several steps. A stop, an error, the user's hand and the end of the call lift everything. |
 | `until.py` | `wait` goes on when a window or a thing is there or gone, when something changed, or when the screen rests. If that never comes, the steps after it aren't sent. |
-| `stale.py` | right before a click, the spot is compared with the picture the model answered from. If another thing is there, the call ends and the model looks again. |
+| `stale.py` | right before a click, the spot is compared with the picture the model answered from. A row of a list that has slid is pressed where it is now; if another thing is there, the call ends and the model looks again. It looks once more right before the press, while her own mouse's button is down (then it is let go beside the thing) and after it, and says so when another row may have been hit. |
 | `typed.py` | text goes only into the field that was clicked, and is read back where Windows allows it. Password fields are never read, and their text isn't logged. |
 | `why.py` | one word for each failure in `logs/tools.log`, such as `wrong_target`, `screen_changed` or `not_typed` |
 
@@ -161,6 +161,7 @@ These need a real Windows screen. All but the ones marked *by hand* also run as 
 |---|---|
 | `scripts/hands_check.py` | every kind of step `hands` can do |
 | `scripts/steady_check.py` | the helpers above, and what they cost in time |
+| `scripts/aim_check.py` | where a press lands when a list slides in that moment, or the user's pointer lies on the same window; `ALICE_FROM` puts an older version beside it, *by hand* |
 | `scripts/screens_check.py` | whether she stays on the monitor of the job; needs two monitors, *by hand* |
 | `scripts/sketch_check.py` | seven pictures in Paint and three on a page |
 | `scripts/live_screen_check.py` | whether Google's live models really use the pictures; needs a key |

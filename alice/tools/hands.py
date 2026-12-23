@@ -18,7 +18,7 @@ import time
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any, Callable, Iterator
+from typing import Any, Iterator
 
 from alice.reflex.close_up import Region
 from alice.tools import held, mouse, screens, stale, typed, until, why
@@ -54,6 +54,8 @@ REACT_KEYS = 0.35  # s ...and that keys did: in a game many of them rightly chan
 CALM = 0.6  # s at most after that for the screen to come to rest
 REST = 0.3  # s without a change that are rest: a button lights up first, and what it opens comes a moment later...
 REST_PLAY = 0.1  # s ...but a game or a list answers an arrow at once: a move there took as long as two
+AGAINS = 2  # times a press is made ready once more because the thing slid away just then
+SHOWN = 0.25  # s an app gets to show which thing was pressed, when that isn't sure
 CLOSES_UP = 0.15  # s for the rest of a list to close up after she took something out of it
 SHOWS = 0.25  # s for a menu to open under the pointer
 HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
@@ -1003,14 +1005,16 @@ class Call:
     drawing: bool = False  # the last step drew a line
     before: Any = None  # the screen before the step in front of a `wait`
     typed: str = ""  # what is known of the last text (alice/tools/typed.py)
-    last: Callable[[], bool] | None = None  # right before the first input: is all still where it was? (alice/tools/pointed.py)
+    look: stale.Look | None = None  # for the first press: the place as it was when it was last checked (alice/tools/pointed.py)
+    found: tuple[int, int] | None = None  # where the thing that had slid is now
+    strict: bool = True  # it does not go out when the thing has slid away since
     dropped: float = 0.0  # when she dropped something
     lent: bool = False  # the user's own pointer lies on something for her: the step before was a `move`
     again: bool = False  # one round of many: each is about the place, whatever lies there by now
     seen: list[tuple[float, Any]] = field(default_factory=list)
 
-    def landing(self, step: Step, n: int, first: bool) -> None:
-        """Right before a step goes out: is there still what it was chosen for?"""
+    def landing(self, step: Step, n: int, first: bool, aimed: bool = False) -> None:
+        """Right before a step goes out: is there still what it was chosen for? `aimed`: what stands beside it has been looked at."""
         if self.check is None or step.on and step.points:  # by its name: it was found there a moment ago
             return
         if step.do in ("key", "type"):
@@ -1019,8 +1023,40 @@ class Call:
         elif step.do in (*CLICKS, "drag") and not step.here and (first or not step.every):  # a melody has no time to look, and lights up by itself
             line = step.do == "drag" and len(step.points) > 2  # of a drawing only the first is looked at: the others go on in it
             for p in dict.fromkeys((step.points[0], step.points[0] if line else step.points[-1])):
-                if wrong := self.check.landing(*p, pixels=not (line and self.drawing), click=step.do in CLICKS):
+                if wrong := self.check.landing(*p, pixels=not (line and self.drawing) and p != self.found, click=step.do in CLICKS and not aimed):
                     raise why.Failed(stale.told(wrong, n, len(self.plan)), why.WRONG_WINDOW if wrong == stale.WINDOW else why.CHANGED)
+
+    def aim(self, stroke: Step, n: int) -> bool:
+        """For a click: the thing it was chosen for may have slid since the picture. When it can be told where to, it is pressed there.
+        True: this place needs no second look at what stands beside it."""
+        if self.check is None or stroke.do not in CLICKS or stroke.on or stroke.here or stroke.every:
+            return False
+        at = stroke.points[0]
+        gone = self.check.gone(*at)
+        if isinstance(gone, tuple) and not (stroke.times > 1 or self.again or self._more_than_once(at)) and stale.window_under(*gone) == self.check.windows.get(at, 0):
+            stroke.points = [gone]
+            self.check.expect([gone])
+            self.found = at = gone
+        elif gone is not None:
+            raise why.Failed(stale.told(stale.LOOKS, n, len(self.plan)), why.CHANGED)
+        if self.check.looked is not None:
+            self.look = stale.Look(self.check, *at)
+        return True
+
+    def ready(self, stroke: Step) -> stale.Look | None:
+        """The place of a click as it is now that it was checked: right before the press, during it and after it it is compared with this.
+        Not where only the place counts, or the beat."""
+        look, self.look = self.look, None
+        if stroke.do not in CLICKS or stroke.every or stroke.times > 1 or stroke.here or self.again or self.planned:
+            return None
+        at = stroke.points[0]
+        if look is not None and look.at == at:
+            return look
+        return stale.Look(self.check, *at) if self.check is not None and not self._more_than_once(at) else None
+
+    def _more_than_once(self, at: tuple[int, int]) -> bool:
+        """A swipe, a button pressed three times: there it is the place that counts."""
+        return sum(s.do in (*CLICKS, "drag") and p == at for s in self.plan for p in (s.points if s.do in CLICKS else s.points[:1])) > 1
 
     def follow(self, stroke: Step) -> None:
         """Her earlier steps may have made the next thing slide: the cards below a card she took close up. Not for a place that is
@@ -1028,7 +1064,7 @@ class Call:
         if self.check is None or self.again or self.planned or stroke.every or stroke.times > 1 or stroke.here or stroke.on or stroke.do not in (*CLICKS, "drag") or len(stroke.points) > 2:
             return
         at = stroke.points[0]
-        if sum(s.do in (*CLICKS, "drag") and p == at for s in self.plan for p in (s.points if s.do in CLICKS else s.points[:1])) > 1:
+        if self._more_than_once(at):
             return
         if (soon := self.dropped + CLOSES_UP - time.monotonic()) > 0 and self.check.shows(*at):  # not on an empty page: lines go on at once
             time.sleep(soon)
@@ -1141,17 +1177,17 @@ class Hands(Tool):
         return self._run(ctx, plan, screen, monitor, expect=expect)
 
     def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True, expect: str = "",
-             looked: bool = False, clicked: tuple[int, int] | None = None, again: bool = False, last: Callable[[], bool] | None = None) -> ToolResult:
+             looked: bool = False, clicked: tuple[int, int] | None = None, again: bool = False, look: stale.Look | None = None, strict: bool = True) -> ToolResult:
         from alice.modes import own
 
         reason = needs_the_real_mouse(plan)
         with own.real_only(ctx, reason) if reason else nullcontext():
-            return self._steps(ctx, plan, screen, monitor, judge, expect, looked, clicked, again, last)
+            return self._steps(ctx, plan, screen, monitor, judge, expect, looked, clicked, again, look, strict)
 
     def _steps(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool, expect: str, looked: bool,
-               clicked: tuple[int, int] | None, again: bool, last: Callable[[], bool] | None) -> ToolResult:
+               clicked: tuple[int, int] | None, again: bool, look: stale.Look | None, strict: bool) -> ToolResult:
         """`judge`: say whether the screen shows that it did something (alice/tools/pointed.py says it itself). `looked`: it has
-        also made sure that the screen is still the one the point was chosen on. `clicked`: where the click right before this went."""
+        also made sure that the screen is still the one the point was chosen on, and `look` is how it was then. `clicked`: where the click right before this went."""
         from alice.modes import drive, dry_run, own
         from alice.reflex.verify import needs_gate, unverified, verify_visual, verified
         from alice.tools import computer
@@ -1174,7 +1210,7 @@ class Hands(Tool):
             computer.unpark_mouse(screen.left + screen.width // 2, screen.top + screen.height // 2)
         started = time.monotonic()
         call = self._call(ctx, pg, plan, screen, monitor, planned, before, looked)
-        call.clicked, call.judge, call.again, call.last = clicked, judge, again, last
+        call.clicked, call.judge, call.again, call.look, call.strict = clicked, judge, again, look, strict
         notes: list[str] = []
         try:
             for n, step in enumerate(plan, 1):
@@ -1398,11 +1434,9 @@ class Hands(Tool):
         call.did(there if step.points else step)
 
     def _one(self, ctx: ToolContext, step: Step, call: Call, n: int = 1) -> str:
-        from alice.hud import views
         from alice.modes import drive, own
         from alice.modes.dry_run import intercept
-        from alice.telemetry import request
-        from alice.tools.computer import _pyautogui, mouse_position
+        from alice.tools.computer import mouse_position
 
         screen, seen, planned = call.screen, call.seen, call.planned
         if step.do in ("wait", "watch") and planned:
@@ -1438,49 +1472,75 @@ class Hands(Tool):
         pace = drive.speed(ctx.config)
         # Only the slow speed waits until the user has seen the pointer: here the model has already chosen every step.
         pause = pace.preview if pace == drive.SPEED_PROFILES["deliberate"] else 0.0
-        start, note, hand = time.monotonic(), "", own.hand_for(ctx)
+        note, hand, beat = "", own.hand_for(ctx), [time.monotonic()]
         for i, stroke in enumerate(step.strokes()):
-            call.follow(stroke)
-            at = stroke.points[0] if stroke.points else None
-            with views.Aim(*(at or (0, 0)), step.do, on=at is not None) as aim, ExitStack() as turns:
-                _gate(ctx, stroke)  # right before each: an earlier one may have put another button in that place
-                _not_her_own(stroke, hand)
-                _off_limits(ctx, stroke, hand)
-                clear = drive.clear_of_bar(stroke.points[0], stroke.points[-1]) if stroke.points and step.do != "move" else nullcontext()
-                turns.enter_context(clear)  # before the wait: looking for the bar takes a moment, and a melody has none to give
-                gap = time.monotonic() + (GAP if i else 0.0)
-                if not (step.hold and not i):
-                    call.landing(stroke, n, not i)  # it takes about half of the gap
-                # Also before the first: Stop may have come while the user was asked
-                _rest(ctx, start + i * step.every if step.every else gap)
-                aim.settle(pause)
-                if step.do == "type":
-                    note = self._type(ctx, stroke, call)
-                    call.did(stroke)
-                    continue
-                with drive.driving(ctx):
-                    request.acted(ctx)
-                    if not i:
-                        start = time.monotonic()  # the beat counts from the first one, not from the checks before it
-                    if step.do == "follow":
-                        def followed(x: int, y: int, colour: Any) -> str:
-                            own.hovers(x, y)
-                            return follow(ctx, _pyautogui(), screen, x, y, 5.0 if step.seconds is None else step.seconds,
-                                          max(DRIFT, drive.tolerance(ctx.config)), colour)
-
-                        note = own.stroke(partial(followed, *stroke.points[0], stroke.colour))
-                    else:
-                        if call.last is not None and not i and not call.last():
-                            raise Slid(stale.told(stale.LOOKS, n, len(call.plan)), why.CHANGED)
-                        # What opened under the user's pointer is pressed with it too: it closes when another one comes by
-                        with own.real() if call.lent and step.do in CLICKS else nullcontext():
-                            own.stroke(partial(self._now, ctx, stroke))
-                        call.lent = step.do == "move" and bool(step.points) and hand is not None
-                call.did(stroke)
-                if ctx.cancelled():  # it was cut short (a held key), so it is not said to be done
-                    raise _Stopped
+            for turn in range(AGAINS + 1):
+                try:
+                    note = self._stroke(ctx, step, replace(stroke, points=list(stroke.points)), call, n, i, hand, pause, beat)
+                    break
+                except Slid:
+                    if turn == AGAINS or call.check is None:  # without one the caller has looked, and looks again itself
+                        raise
+                    call.check.forget()
         if step.do == "key":
             _played(step.keys)
+        return note
+
+    def _stroke(self, ctx: ToolContext, step: Step, stroke: Step, call: Call, n: int, i: int, hand: Any, pause: float, beat: list[float]) -> str:
+        """`beat`: when the first stroke of the step went out. Slid: the thing moved away in the last moment, and nothing was pressed."""
+        from alice.hud import views
+        from alice.modes import drive, own
+        from alice.telemetry import request
+        from alice.tools.computer import _pyautogui
+
+        call.follow(stroke)
+        aimed, note, screen = call.aim(stroke, n), "", call.screen
+        at = stroke.points[0] if stroke.points else None
+        with views.Aim(*(at or (0, 0)), step.do, on=at is not None) as aim, ExitStack() as turns:
+            _gate(ctx, stroke)  # right before each: an earlier one may have put another button in that place
+            _not_her_own(stroke, hand)
+            _off_limits(ctx, stroke, hand)
+            clear = drive.clear_of_bar(stroke.points[0], stroke.points[-1]) if stroke.points and step.do != "move" else nullcontext()
+            turns.enter_context(clear)  # before the wait: looking for the bar takes a moment, and a melody has none to give
+            gap = time.monotonic() + (GAP if i else 0.0)
+            if not (step.hold and not i):
+                call.landing(stroke, n, not i, aimed)  # it takes about half of the gap
+            look = call.ready(stroke)
+            # Also before the first: Stop may have come while the user was asked
+            _rest(ctx, beat[0] + i * step.every if step.every else gap)
+            aim.settle(pause)
+            if step.do == "type":
+                note = self._type(ctx, stroke, call)
+                call.did(stroke)
+                return note
+            with drive.driving(ctx):
+                request.acted(ctx)
+                if not i:
+                    beat[0] = time.monotonic()  # the beat counts from the first one, not from the checks before it
+                if step.do == "follow":
+                    def followed(x: int, y: int, colour: Any) -> str:
+                        own.hovers(x, y)
+                        return follow(ctx, _pyautogui(), screen, x, y, 5.0 if step.seconds is None else step.seconds,
+                                      max(DRIFT, drive.tolerance(ctx.config)), colour)
+
+                    note = own.stroke(partial(followed, *stroke.points[0], stroke.colour))
+                else:
+                    if look is not None and call.strict and (what := look.slid()):
+                        raise Slid(stale.told(stale.WINDOW if what == stale.WINDOW else stale.LOOKS, n, len(call.plan)), why.CHANGED)
+                    # What opened under the user's pointer is pressed with it too: it closes when another one comes by
+                    with own.real() if call.lent and step.do in CLICKS else nullcontext(), own.while_it_stands(look):
+                        try:
+                            own.stroke(partial(self._now, ctx, stroke))
+                        except own.LetGo:
+                            raise Slid(stale.told(stale.LOOKS, n, len(call.plan)), why.CHANGED) from None
+                    call.lent = step.do == "move" and bool(step.points) and hand is not None
+            call.did(stroke)
+            if ctx.cancelled():  # it was cut short (a held key), so it is not said to be done
+                raise _Stopped
+        if look is not None and isinstance(to := look.slid(pressed=True), tuple):
+            _rest(ctx, time.monotonic() + SHOWN)
+            if (hit := look.hit(to)) != stale.MINE:
+                raise why.Failed(stale.told_slid(screen, look.at, to, hit), why.NOT_CONFIRMED)
         return note
 
     @staticmethod

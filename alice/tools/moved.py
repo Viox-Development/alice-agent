@@ -6,7 +6,9 @@ it looks the same and has the same name, so neither the few pixels under the poi
 
 `shift` compares that, from the point outwards, in the picture the step was chosen on and in the newest one:
 
-- the nearest thing that is only once in the picture still stands where it stood: so does the row, whatever else has changed;
+- the nearest thing that is only once in the picture still stands where it stood: so does the row, unless something further along
+  it has moved to where another one just like the thing pointed at stands now. Then the near one may belong to a column beside the
+  list, and nobody can say (`LOST`). What stands in another window is not looked at;
 - what is nearest stands somewhere else now, straight above or below or to the side, and the thing pointed at at the same
   distance from it: the row has moved by that much;
 - it is nowhere: when the thing pointed at is not the only one of its kind, nobody can say which one is meant (`LOST`).
@@ -253,10 +255,11 @@ class _Pair:
         return min(apart(mine, self.now.lines(b, d if to[0] else 0.0, 0.0 if to[0] else d)) for d in PARTS)
 
 
-def shift(was: Any, now: View, x: int, y: int, k: float, skip: Iterable[Box] = (), busy: Callable[[Box], bool] | None = None) -> Shift | str | None:
+def shift(was: Any, now: View, x: int, y: int, k: float, skip: Iterable[Box] = (), busy: Callable[[Box], bool] | None = None,
+          within: Box | None = None, foreign: Callable[[Box], bool] | None = None) -> Shift | str | None:
     """`was`: the grey picture of the whole screen the step was chosen on; `now`: the screen round the point right before the step.
     (x, y): the point, `skip`: what ALICE has changed herself, both in pixels of `was`, as the answer is; `k`: its pixels per pixel of
-    the screen; `busy`: does this part change all the time? None: it is where it was. (dx, dy): it has moved by that. LOST: it isn't there, and others look like it."""
+    the screen; `busy`: does this part change all the time? `within`: the window it is in, `foreign`: does another one lie over this part of it? None: it is where it was. (dx, dy): it has moved by that. LOST: it isn't there, and others look like it."""
     from PIL import Image, ImageChops
 
     old, new = View(was), now
@@ -264,6 +267,8 @@ def shift(was: Any, now: View, x: int, y: int, k: float, skip: Iterable[Box] = (
     see = now.box
     reach = (max(0, see[0], x - round(WIDE * k)), max(0, see[1], y - round(HIGH * k)),
              min(was.width, see[2], x + round(WIDE * k)), min(was.height, see[3], y + round(HIGH * k)))
+    if within is not None and within[0] <= x < within[2] and within[1] <= y < within[3]:
+        reach = max(reach[0], within[0]), max(reach[1], within[1]), min(reach[2], within[2]), min(reach[3], within[3])
 
     def box(i: int, j: int) -> Box | None:
         left, top = x - w // 2 + i * w, y - h // 2 + j * h
@@ -295,20 +300,32 @@ def shift(was: Any, now: View, x: int, y: int, k: float, skip: Iterable[Box] = (
     if all(stays.values()):
         return None
     pair, lost, votes, n = _Pair(old, new, reach), False, [], 0
-    sure = False
+    sure = here = False
+    mine = old.lines(itself)
+
+    def like_it(to: Shift) -> bool:
+        """Does the thing pointed at stand there as well, for all that can be seen of it?"""
+        return _strength(mine) >= PLAIN and pair.closely(itself, to) <= SAME
+
     for b, stands in stays.items():
-        if n == MOST:
+        if n == MOST or here and b[1] != itself[1]:
             break
+        if foreign is not None and foreign(b):
+            continue
         stands = stands or _ink_left(old.lines(b), new.lines(b)) <= THERE
-        if stands and (votes or lost) or not pair.only_one(b):  # a border, a button every row has: that says nothing
+        if stands and (votes or lost or here) or not pair.only_one(b):  # a border, a button every row has: that says nothing
             continue
         if stands:
-            return None
-        if busy is not None and busy(b):
+            here = True
             continue
         n += 1
         to = pair.gone_to(b)
-        if to is None:
+        if here:
+            if to is not None and like_it(to):
+                return LOST
+        elif busy is not None and busy(b) and (to is None or not like_it(to)):  # a list that never stands still changes too, but goes on in one piece
+            continue
+        elif to is None:
             lost = True
         elif any(max(abs(to[0] - v[0]), abs(to[1] - v[1])) <= NEAR for v in votes):
             votes, sure = [to], True
@@ -316,9 +333,10 @@ def shift(was: Any, now: View, x: int, y: int, k: float, skip: Iterable[Box] = (
         else:
             votes.append(to)
             sure = b[1] == itself[1]  # above or below, one part alone can be the end of the list, which moves without its rows
-    mine = old.lines(itself)
+    if here:
+        return None
     if sure and len(votes) == 1:
-        if pair.closely(itself, votes[0]) <= SAME or _strength(mine) < PLAIN:
+        if like_it(votes[0]) or _strength(mine) < PLAIN:
             return votes[0]
     # An empty field has only its own edges round the point, and the upper one looks like the lower one: nothing there is one of many
     middle = mine.crop((w // 4, h // 4, w - w // 4, h - h // 4))
