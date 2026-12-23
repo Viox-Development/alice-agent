@@ -10,11 +10,11 @@ concurrency:
 jobs:
   shots:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        part: [desk-light, desk-dark, phone-light, phone-dark, sizes, home, walk, jobs, engines, one]
+        part: [desk-light, desk-dark, phone-light, phone-dark, sizes, home, walk, jobs, engines, one, uw, fhd, lap, small, tab, phone, tiny, live, act]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -57,6 +57,6 @@ jobs:
           (cd /tmp/site && python -m http.server 8123 >/dev/null 2>&1 &)
           (cd /tmp/one && python -m http.server 8124 >/dev/null 2>&1 &)
           sleep 2; cd /tmp/s
-          if [ "${{ matrix.part }}" = one ]; then node one.mjs http://127.0.0.1:8124/ /tmp/pages; else node pages.mjs http://127.0.0.1:8123/ /tmp/pages ${{ matrix.part }}; fi
+          if [ "${{ matrix.part }}" = one ]; then node one.mjs http://127.0.0.1:8124/ /tmp/pages; elif [[ " uw fhd lap small tab phone tiny live act " == *" ${{ matrix.part }} "* ]]; then node hunt.mjs http://127.0.0.1:8124/ /tmp/pages ${{ matrix.part }}; else node pages.mjs http://127.0.0.1:8123/ /tmp/pages ${{ matrix.part }}; fi
       - if: always()
         run: python scripts/ui_shots_log.py /tmp/pages

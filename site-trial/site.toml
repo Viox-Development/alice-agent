@@ -26,6 +26,6 @@ tr = "Bilgisayarını senin yerine kullanan yapay zekâ ajanı. Windows, Linux, 
 # its page comes from its card, and this block goes.
 [[planned]]
 id = "lemma"
-idea = 1                                   # its drawing: 1 proof, 2 steps, 3 arcs
+art = "steps"                              # its drawing, from drawings/
 name = "ALICE Lemma"
 short = "Lemma"

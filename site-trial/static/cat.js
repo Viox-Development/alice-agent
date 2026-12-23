@@ -152,7 +152,7 @@ function start(page) {
   /* ---------------------------------------------------------------- the jobs you give her */
   const dock = $(".dock"), wipe = $("[data-wipe]"), halt = $("[data-halt]"), tell = (t) => { said.textContent = t; };
   const busy = (on) => page.classList.toggle("busy", on);
-  function give(fn, words) { life.off = true; const on = stations.find((n) => n.matches(".on")); if (on) finish(on); stopped = false; halt.textContent = T.stop; busy(true); tell(words); job = async (t) => { from(); try { await fn(t); } finally { if (life === t) busy(false); } wipe.hidden = !made.children.length; if (!t.off) tell(T.done); if (calm) her.hide(); }; wake(); }
+  function give(fn, words) { life.off = true; const on = stations.find((n) => n.matches(".on")); if (on) finish(on); stopped = false; halt.textContent = T.stop; busy(true); tell(words); job = async (t) => { from(); try { await fn(t); } finally { if (life === t) busy(false); } wipe.hidden = !made.children.length; settle(); if (!t.off) tell(T.done); if (calm) her.hide(); }; wake(); }
   function stop() {
     life.off = true; job = null; stopped = !stopped; halt.textContent = stopped ? T.go : T.stop; busy(false); $(".al-note", her.layer)?.remove(); picking(false); wipe.hidden = !made.children.length;
     if (stopped) { from(); const v = view(); her.note(T.stopped, clamp(her.x + 26, v.x + 12, v.x + v.w - 130), her.y + 54); setTimeout(() => $(".al-note", her.layer)?.remove(), 1800); tell(T.stopped); } else tell(T.going);
@@ -193,18 +193,18 @@ function start(page) {
   const mark = (node) => give(async (t) => {
     const b = her.box(node), s = svg("svg", { class: "mark", width: 1, height: 1 }); s.style.cssText = "left:0;top:0;overflow:visible"; s.append(...marks[hue++ % 3](b.x, b.y, b.w, b.h).map((d) => svg("path", { d }))); made.append(s); await draw(geo(s), { ms: calm ? 1 : 480, token: t }); }, T.jobs.pick);
   function picking(on) { root.classList.toggle("pick", on); $("[data-job=pick]").setAttribute("aria-pressed", on); if (on) tell(T.point); }
-  page.addEventListener("click", (e) => { if (!root.classList.contains("pick") || e.target.closest(".dock")) return; e.preventDefault(); picking(false); const n = e.target.closest("a, button, h1, h2, h3, .q, .crop, video, .ph, .key, p, li, svg") || e.target; if (n !== main && main.contains(n)) mark(n); }, true);
+  page.addEventListener("click", (e) => { if (!root.classList.contains("pick") || e.target.closest(".dock")) return; e.preventDefault(); picking(false); const n = e.target.closest("a, button, h1, h2, h3, .q, .crop, video, .ph, .key, p, li, svg") || e.target; if (n !== main && main.contains(n)) mark(n); }, { capture: true, signal: end.signal });
 
   $(".jobs").addEventListener("click", (e) => { const b = e.target.closest("[data-job]"); if (!b) return; const k = b.dataset.job; dock.classList.remove("is-open"); $(".open").setAttribute("aria-expanded", "false");
     if (k === "pick") { if (e.detail === 0) { const v = innerHeight; mark($$("h2, .q").find((n) => { const r = n.getBoundingClientRect(); return r.top > 0 && r.bottom < v; }) || $("h1, h2")); } else picking(!root.classList.contains("pick")); return; }
-    picking(false); give(jobs[k][1], jobs[k][0]); });
-  $(".open").addEventListener("click", (e) => { const on = dock.classList.toggle("is-open"); e.currentTarget.setAttribute("aria-expanded", on); });
-  halt.addEventListener("click", stop); if (calm) halt.hidden = true;
-  wipe.addEventListener("click", () => give(async (t) => { const v = view(), old = [...made.children]; her.at(v.x + 10, v.y + v.h * .3); if (!calm) await run(420, (u) => { const x = v.x + v.w * u; made.style.clipPath = `inset(0 0 0 ${x}px)`; her.at(x, v.y + v.h * (.5 + .22 * Math.sin(u * 22))); }, {}); old.forEach((n) => n.remove()); made.style.clipPath = ""; made.setAttribute("aria-hidden", "true"); }, T.jobs.wipe));
+    picking(false); give(jobs[k][1], jobs[k][0]); settle(); }, { signal: end.signal });
+  $(".open").addEventListener("click", (e) => { const on = dock.classList.toggle("is-open"); e.currentTarget.setAttribute("aria-expanded", on); settle(); }, { signal: end.signal });
+  halt.addEventListener("click", stop, { signal: end.signal }); halt.textContent = T.stop; wipe.hidden = true; if (calm) halt.hidden = true;
+  wipe.addEventListener("click", () => give(async (t) => { const v = view(), old = [...made.children]; her.at(v.x + 10, v.y + v.h * .3); if (!calm) await run(420, (u) => { const x = v.x + v.w * u; made.style.clipPath = `inset(0 0 0 ${x}px)`; her.at(x, v.y + v.h * (.5 + .22 * Math.sin(u * 22))); }, {}); old.forEach((n) => n.remove()); made.style.clipPath = ""; made.setAttribute("aria-hidden", "true"); }, T.jobs.wipe), { signal: end.signal });
   // Esc twice, as in the app: a key on the keyboard or the two on the page
   let esc = 0; const twice = () => { const t = performance.now(); if (t - esc < 900) { esc = 0; if (!stopped) stop(); } else esc = t; };
   addEventListener("keydown", (e) => { if (e.key !== "Escape" || e.repeat) return; const k = $$(".key")[esc && performance.now() - esc < 900 ? 1 : 0]; if (k) { k.classList.add("down"); setTimeout(() => k.classList.remove("down"), 160); } twice(); });
-  $$("[data-esc]").forEach((b) => b.addEventListener("click", twice));
+  $$("[data-esc]").forEach((b) => b.addEventListener("click", twice, { signal: end.signal }));
 
   /* ---------------------------------------------------------------- cats watch pointers: yours, or hers while yours rests */
   let mx = 0, my = 0, mt = -1e9, asked = 0;
@@ -215,18 +215,34 @@ function start(page) {
 
   /* ---------------------------------------------------------------- the film plays once when you get to it; the tail is laid again when the page changes its shape */
   const film = $("[data-play]"); if (!calm && film) watch((es, io) => es.forEach((e) => { if (e.isIntersecting) { film.play().catch(() => {}); io.disconnect(); } }), { threshold: .6 }).observe(film);
-  if ($(".hero")) watch(([e]) => { dock.classList.toggle("small", e.intersectionRatio < .45); }, { threshold: [0, .45, .9] }).observe($(".hero")); else dock.classList.add("small");                  // on the first sheet the bench lies open, further down it is one button
-  if ($(".next")) watch(([e]) => { dock.classList.toggle("away", e.isIntersecting); }, { rootMargin: "0px 0px -90px 0px" }).observe($(".next")); // the next page shows whole: the bench steps aside
+  if ($(".hero")) watch(([e]) => { dock.classList.toggle("small", e.intersectionRatio < .45); settle(); }, { threshold: [0, .45, .9] }).observe($(".hero")); else dock.classList.add("small", "off");                  // on the first sheet the bench lies open, further down it is one button
+  // the small bench never lies on words, drawings or the tail: it steps aside while the page moves and comes back where there is room
+  const opener = $(".open"), small = () => getComputedStyle(opener).display !== "none" && !dock.matches(".is-open"), plain = () => { dock.style.left = dock.style.top = dock.style.bottom = dock.style.translate = ""; };
+  function room() {
+    const W = root.clientWidth, H = innerHeight, w = dock.offsetWidth, h = dock.offsetHeight, no = [], near = (r) => r.bottom > -4 && r.top < H + 4 && r.width > 1 && r.height > 1, add = (r) => { if (near(r)) no.push([r.left, r.top, r.right, r.bottom]); };
+    const words = document.createTreeWalker(page, NodeFilter.SHOW_TEXT), range = document.createRange();
+    for (let n; n = words.nextNode();) { const p = n.parentElement; if (!n.data.trim() || p.closest(".dock, .al-layer, .made, .sr, .skip") || !near(p.getBoundingClientRect())) continue; range.selectNodeContents(n); for (const r of range.getClientRects()) add(r); }
+    for (const n of $$("svg:not(.tail, .al-ink), video, img, .crop, .key, .btn, .slab a, .bar, .menu, .cmd")) if (!n.closest(".dock, .al-layer, .made, .frame")) add(n.getBoundingClientRect());
+    const o = area(), k = tail.w / 2 + tail.edge; for (let i = 0; i < tail.pts.length; i += 2) { const [x, y] = tail.pts[i], X = x + o.x, Y = y + o.y; if (Y > -k && Y < H + k) no.push([X - k, Y - k, X + k, Y + k]); }
+    const mid = (W - w) / 2, low = H - h - 14, gap = 8; let best = null, cost = 1e9;
+    for (let y = low; y >= 8; y -= 10) { if ((low - y) * 1.5 > cost) break; for (let x = 10; x <= W - w - 10; x += 12) { const c = (low - y) * 1.5 + Math.abs(x - mid); if (c < cost && !no.some(([l, t, r, b]) => x < r + gap && x + w > l - gap && y < b + gap && y + h > t - gap)) { cost = c; best = [x, y]; } } }
+    return best;
+  }
+  let rest = 0; const settle = () => { if (dead) return; if (!small()) { plain(); dock.classList.remove("off"); return; } const at = room(); if (at) { dock.style.left = `${at[0]}px`; dock.style.top = `${at[1]}px`; dock.style.bottom = "auto"; dock.style.translate = "none"; } else plain(); dock.classList.toggle("off", !at && !page.matches(".busy") && !dock.contains(document.activeElement)); };
+  const moved = () => { clearTimeout(rest); rest = setTimeout(settle, 190); if (small() && !page.matches(".busy")) dock.classList.add("off"); };
+  addEventListener("scroll", moved, { passive: true }); addEventListener("resize", moved); addEventListener("focusin", (e) => { if (dock.contains(e.target)) dock.classList.remove("off"); });
+  $(".give").addEventListener("click", () => { dock.classList.add("is-open"); opener.setAttribute("aria-expanded", "true"); settle(); $(".jobs button").focus({ preventScroll: true }); }, { signal: end.signal });
+  document.addEventListener("click", (e) => { if (dock.matches(".is-open") && !dock.contains(e.target) && !e.target.closest(".give")) { dock.classList.remove("is-open"); opener.setAttribute("aria-expanded", "false"); settle(); } }, { signal: end.signal });
   // you are always ahead of her if you want: what she is busy with is finished at once when it has left the screen
   const catchUp = () => { if (life.at && !life.off) { const v = view(), y = life.at === "tail" ? tip(tail.L)[1] : top(life.at) + life.at.offsetHeight; if (y < v.y - 20 || (life.at === "tail" ? y : top(life.at)) > v.y + v.h + 200) life.off = true; } wake(); };
   addEventListener("scroll", catchUp, { passive: true }); document.addEventListener("visibilitychange", () => wake(), { signal: end.signal });
-  let size = "", soon = 0; const shape = new ResizeObserver(() => { const s = main.offsetWidth + " " + main.offsetHeight; if (s === size) return; size = s; clearTimeout(soon); soon = setTimeout(() => { lay(); if (calm) grow(tail.all); wake(); }, begun ? 120 : 0); }); shape.observe(main);
-  (document.fonts?.ready || Promise.resolve()).then(() => { if (dead) return; size = main.offsetWidth + " " + main.offsetHeight; lay(); if (calm) { stations.forEach(finish); grow(tail.all); begun = true; } live(); });
+  let size = "", soon = 0; const shape = new ResizeObserver(() => { const s = main.offsetWidth + " " + main.offsetHeight; if (s === size) return; size = s; clearTimeout(soon); soon = setTimeout(() => { lay(); if (calm) grow(tail.all); settle(); wake(); }, begun ? 120 : 0); }); shape.observe(main);
+  (document.fonts?.ready || Promise.resolve()).then(() => { if (dead) return; size = main.offsetWidth + " " + main.offsetHeight; lay(); if (calm) { stations.forEach(finish); grow(tail.all); begun = true; } settle(); live(); });
   const t0 = matchMedia("(prefers-color-scheme: dark)").matches, now = root.dataset.theme || (t0 ? "dark" : "light"); if (!noir) $("[data-job=dark]").textContent = now === "dark" ? T.light : T.dark;
-  window.she = { her, tail, stations, stop, again: (n) => { n.classList.remove("done"); if (calm) finish(n); wake(); }, get stopped() { return stopped; } };
+  window.she = { her, tail, stations, stop, room, get stopped() { return stopped; } };
 
   return () => {
-    dead = true; life.off = true; end.abort(); wake(); shape.disconnect(); eyesOn.forEach((w) => w.disconnect()); clearTimeout(soon); film?.pause(); root.classList.remove("pick"); page.classList.remove("busy");
+    dead = true; life.off = true; end.abort(); wake(); shape.disconnect(); eyesOn.forEach((w) => w.disconnect()); clearTimeout(soon); clearTimeout(rest); plain(); dock.classList.remove("is-open", "small", "off"); film?.pause(); root.classList.remove("pick"); page.classList.remove("busy");
     stations.forEach((n) => { finish(n); n.classList.remove("done"); }); for (const n of [made, frame, back, front, her.layer]) n.remove();
   };
 }

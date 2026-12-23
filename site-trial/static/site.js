@@ -1,7 +1,7 @@
 // The small things around the light. Every page reads and works without them.
 {
   const root = document.documentElement;
-  const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+  const store = { last: (v) => { try { return v ? sessionStorage.setItem("view", v) : sessionStorage.getItem("view"); } catch { return ""; } }, get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
   const views = [...document.querySelectorAll(".view")];
 
   // A first visit goes to the visitor's language; whoever picks one by hand keeps it.
@@ -35,23 +35,14 @@
 
   // How far you are on this page of Lumiere stands under its name in the menu that stays.
   let asked = 0;
-  addEventListener("scroll", () => { asked ||= requestAnimationFrame(() => { asked = 0; const b = document.querySelector(".page:not([hidden]) > .bar"); if (b) b.style.setProperty("--p", Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)).toFixed(3)); }); }, { passive: true });
-
-  // Only in the draft: which of the three drawings for Lemma shows, on every page at once.
-  const idea = (n, go) => {
-    root.dataset.idea = n; for (const b of document.querySelectorAll("[data-idea]")) if (b !== root) b.setAttribute("aria-pressed", b.dataset.idea === n);
-    if (!go) return; const at = document.querySelector(".page:not([hidden]) :is(.f-noir.wing, .proof, .part.line)"); if (!at) return;
-    const r = at.getBoundingClientRect(); if (r.top < -40 || r.bottom > innerHeight + 40) at.scrollIntoView({ block: r.height > innerHeight ? "start" : "center" });
-    window.she?.again(at);
-  };
-  if (document.querySelector(".try")) { idea("1"); document.addEventListener("click", (ev) => { const b = ev.target.closest(".try button"); if (b) idea(b.dataset.idea, true); }); }
+  addEventListener("scroll", () => { asked ||= requestAnimationFrame(() => { asked = 0; const b = document.querySelector(".page:not([hidden]) > .bar"); if (b) { b.style.setProperty("--p", Math.min(1, scrollY / Math.max(1, root.scrollHeight - innerHeight)).toFixed(3)); b.classList.toggle("stuck", scrollY > 8 && b.getBoundingClientRect().top < 11); } }); }, { passive: true });
 
   // The private preview holds all pages in one: the address after # says which one shows.
   if (views.length) {
     let end = null;
     const show = () => {
-      const now = document.getElementById(location.hash.slice(1)) || views.find((v) => v.id === "tr-home"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const swap = () => { if (end) end(); for (const v of views) v.hidden = v !== now; root.lang = now.lang; document.querySelector(".menu-open")?.classList.remove("menu-open"); scrollTo({ top: 0, behavior: "instant" }); end = Cat.start(now); };
+      const again = performance.getEntriesByType("navigation")[0]?.type === "reload" && !end ? store.last() : "", now = document.getElementById(location.hash.slice(1) || again) || views.find((v) => v.id === "tr-home"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const swap = () => { if (end) end(); for (const v of views) v.hidden = v !== now; store.last(now.id); root.lang = now.lang; document.querySelector(".menu-open")?.classList.remove("menu-open"); scrollTo({ top: 0, behavior: "instant" }); end = Cat.start(now); };
       if (end && !calm && document.startViewTransition) document.startViewTransition(swap).finished.finally(() => { delete root.dataset.go; }); else { swap(); delete root.dataset.go; }
     };
     addEventListener("hashchange", show); show();
