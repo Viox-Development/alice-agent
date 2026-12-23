@@ -792,8 +792,14 @@ class Web:
         from alice.account.api import load_json
 
         most = 4_000_000
-        with h.room(self._size(h, most)) as free:  # large ones together take no more memory than everywhere else here
+        size = self._size(h, most)
+        with h.room(size) as free:  # large ones together take no more memory than everywhere else here
             if not free:
+                # let it finish sending, keeping nothing: a browser that is cut off while it sends never sees the answer
+                h.took = True
+                h._timed.more(size)
+                while size > 0 and (part := h.rfile.read1(min(size, PIECE))):
+                    size -= len(part)
                 raise _Refuse(503, "busy", BUSY)
             try:
                 data = load_json(self._body(h, most))

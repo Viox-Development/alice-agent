@@ -348,11 +348,13 @@ def test_the_system_calls_that_stay_out():
 
 
 @unix_only
-def test_nothing_starts_before_the_helpers_word(tmp_path):
+def test_nothing_starts_before_the_helpers_word():
     from alice.app import inside
 
+    there = Path(tempfile.mkdtemp(prefix="ws"))  # short: macOS takes no socket path past 104 characters
+
     def said(data: bytes):
-        path = str(tmp_path / f"s{len(data)}")
+        path = str(there / f"s{len(data)}")
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(path)
             listener.listen()
@@ -369,7 +371,7 @@ def test_nothing_starts_before_the_helpers_word(tmp_path):
 
 
 @unix_only
-def test_the_app_server_answers_on_the_socket_it_was_given(tmp_path, monkeypatch):
+def test_the_app_server_answers_on_the_socket_it_was_given(monkeypatch):
     from http.server import BaseHTTPRequestHandler
 
     from alice.account.webapps import connect
@@ -387,11 +389,12 @@ def test_the_app_server_answers_on_the_socket_it_was_given(tmp_path, monkeypatch
             pass
 
     monkeypatch.setattr(server, "make_handler", lambda state: Echo)
-    monkeypatch.setattr(web_app, "RUN_DIR", tmp_path)
+    there = Path(tempfile.mkdtemp(prefix="ws"))
+    monkeypatch.setattr(web_app, "RUN_DIR", there)
     with pytest.raises(OSError):  # not running: the gateway starts it
         web_app.place("a")
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "token").write_text("t" * 64 + "\n")
+    (there / "a").mkdir()
+    (there / "a" / "token").write_text("t" * 64 + "\n")
     path, token = web_app.place("a")
     assert token == "t" * 64
     listener = socket.socket(socket.AF_UNIX)

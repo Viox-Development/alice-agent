@@ -32,6 +32,8 @@ def ask(operation: str, account: str = "", given: dict[str, Any] | None = None, 
         raise ValueError(f"no such operation: {operation}")
     if account or operation != "app-status":
         workspace.check_account(account)
+    if not hasattr(socket, "AF_UNIX"):  # Windows: the helper runs on the Linux server
+        raise HelperError(f"{operation}: not on this system")
     line = json.dumps({"op": operation, "account": account, "given": given or {}}).encode() + b"\n"
     data = b""
     try:

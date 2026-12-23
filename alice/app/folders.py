@@ -67,12 +67,14 @@ def places(clone_root: Path | None = None) -> list[dict[str, str]]:
             out.append({"label": label, "path": str(p), "icon": icon})
     if clone_root and clone_root.is_dir():
         out.append({"label": "GitHub", "path": str(clone_root), "icon": "branch"})
-    if os.name == "nt":
+    if web:
+        pass
+    elif os.name == "nt":
         for letter in string.ascii_uppercase:
             root = Path(f"{letter}:\\")
             if root.exists():
                 out.append({"label": f"{letter}:", "path": str(root), "icon": "disk"})
-    elif not web:
+    else:
         out.append({"label": _("Root"), "path": "/", "icon": "disk"})
     return out
 

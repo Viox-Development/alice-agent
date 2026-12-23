@@ -36,25 +36,23 @@ class Refused(Exception):
         self.status = status
 
 
-def _under(path: str, root: str) -> bool:
-    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
-
-
 def find(asked: str, work: list[Path]) -> Path:
     """The real path of what was asked for. Refused when it isn't the person's to open here, or isn't there."""
     gone = Refused(_("file not found"))
     if not asked or "\0" in asked or not os.path.isabs(asked):
         raise gone
-    real = os.path.realpath(asked)
-    home = os.path.realpath(alice_home())
-    if _under(real, home):  # also when ALICE works in a folder around it
-        first = os.path.relpath(real, home).split(os.sep)[0]
-        ok = real in (os.path.join(home, f) for f in FILES) or first in FOLDERS
-    else:
-        ok = any(_under(real, os.path.realpath(w)) for w in work)
-    if not ok or not os.path.exists(real) or not (os.path.isdir(real) or os.path.isfile(real)):
-        raise gone
-    return Path(real)
+    real, home = os.path.realpath(asked), os.path.realpath(alice_home())
+    for root in (home, *(os.path.realpath(w) for w in work)):
+        stem = root.rstrip(os.sep)
+        if real.startswith(stem) and real[len(stem):len(stem) + 1] in ("", os.sep):  # the folder itself, or in it
+            if root == home:  # first, also when ALICE works in a folder around it
+                inside = os.path.relpath(real, home)
+                if inside not in FILES and inside.split(os.sep)[0] not in FOLDERS:
+                    raise gone
+            if os.path.isdir(real) or os.path.isfile(real):
+                return Path(real)
+            raise gone
+    raise gone
 
 
 def _text(path: Path) -> tuple[str, str] | None:

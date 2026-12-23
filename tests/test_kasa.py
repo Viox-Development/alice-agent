@@ -179,6 +179,8 @@ def test_a_chat_without_an_app_chat_id_still_gets_the_hooks(vault, tmp_path):
     agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
     assert kasa.attach(agent, "ses")
     assert kasa.session_of(ctx.state)  # attach gave the chat a session of its own
+    code, out = kasa.cli(["sync"])  # as above: the prompt hook doesn't wait long for its own sync
+    assert code == 0, out
     agent.run_turn("Kahveyi şekersiz içtiğimi hatırla")
     assert "850-Companion/Core.md" in seen[0]
     assert (vault / "knowledge" / "sesli-not.md").is_file()

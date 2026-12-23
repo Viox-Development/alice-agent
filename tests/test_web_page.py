@@ -379,9 +379,13 @@ def test_a_full_server_says_so_and_the_page_goes_on_when_there_is_room(server):
 
 def test_a_start_that_takes_a_moment_is_said_and_then_gone(server):
     out = page(server, """
-      await p.settle(1000); out.during = p.text("#conn"); out.shown = !p.$("#conn").hidden; await p.settle(2500); out.after = p.$("#conn").hidden;
-    """, before="""let first = true;
-      answers["/api/state"] = async (b, url) => { if (first) { first = false; await new Promise((ok) => setTimeout(ok, 2500)); }
+      for (let i = 0; i < 100 && p.$("#conn").hidden; i++) await p.settle(100);
+      out.during = p.text("#conn"); out.shown = !p.$("#conn").hidden; go();
+      for (let i = 0; i < 100 && !p.$("#conn").hidden; i++) await p.settle(100);
+      out.after = p.$("#conn").hidden;
+    """, before="""let first = true, go;
+      const ready = new Promise((ok) => { go = ok; });
+      answers["/api/state"] = async (b, url) => { if (first) { first = false; await ready; }
         return (await fetch(base + url, { headers: { "X-Alice-Token": token } })).json(); };""")
     assert out == {"during": "Your ALICE is starting…", "shown": True, "after": True}
 

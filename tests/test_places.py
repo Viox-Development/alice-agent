@@ -151,8 +151,10 @@ def test_no_tip_and_no_place_that_only_a_computer_has(web, monkeypatch, tmp_path
 
 def test_the_default_order_has_no_model_of_a_computer(web, monkeypatch):
     from alice.config import DEFAULT_CONFIG_TOML, alice_home, init_home, load_config
+    from alice.app import cliproxy
     from alice.providers.router import AllProvidersFailed, Router
 
+    monkeypatch.setattr(cliproxy, "live_models", lambda *a, **k: [])  # another test may have left a list
     init_home()  # config.toml begins as a copy of the template
     path = alice_home() / "config.toml"
     cfg = load_config()
