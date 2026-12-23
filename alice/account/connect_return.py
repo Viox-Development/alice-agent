@@ -7,7 +7,6 @@ that turns it into a token (PKCE) is hers and was never here (alice/connect/web.
 
 from __future__ import annotations
 
-import json
 import secrets
 import threading
 import time
@@ -50,15 +49,7 @@ class Returns:
 
 def ask(app: webapps.App, data: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
     """What her own part of it answers. OSError or ValueError when there is no answer."""
-    body = json.dumps(data).encode()
-    with webapps.connect(app.path) as sock:
-        sock.settimeout(timeout)
-        webapps.send_head(sock, app.token, "POST", HERS, {"Content-Type": "application/json", "Content-Length": str(len(body))})
-        sock.sendall(body)
-        _status, _headers, answer = webapps.read_head(sock)
-        while len(answer) < 100_000 and (part := sock.recv(65536)):
-            answer += part
-    found = json.loads(answer)
+    found = webapps.ask(app.path, app.token, HERS, timeout, data)
     if not isinstance(found, dict):
         raise ValueError("not an answer")
     return found

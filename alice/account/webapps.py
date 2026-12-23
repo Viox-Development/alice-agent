@@ -13,6 +13,7 @@ A stopped ALICE is started again for what she has planned (plans.py), when there
 
 from __future__ import annotations
 
+import functools
 import http.client
 import io
 import json
@@ -48,6 +49,8 @@ ASK = 300.0  # how often one with an open tab says when she is needed again (for
 MOST_AT_ONCE = 64  # requests to one ALICE; each tab holds one for its events and sends a dozen when it opens
 CONNECT = 10.0
 MAX_HEAD = 64 * 1024
+ASKED = 10.0  # seconds for the whole of a short answer to this server's own question, however slowly it comes
+SAID = 64 * 1024  # ... and its bytes
 UNIX = hasattr(socket, "AF_UNIX")
 
 Launch = Callable[[str, Path, Path, str, str], tuple[list[str], dict[str, str]]]
@@ -223,13 +226,13 @@ class Process:
 
 
 # ------------------------------------------------------------------------------------------------- talking to one
-def connect(path: Path) -> socket.socket:
+def connect(path: Path, timeout: float = CONNECT) -> socket.socket:
     """A connection to an ALICE's socket. Never through a link: what is in that folder may be the account's to change,
     and a link could lead to another account's socket, or to one of the server's own."""
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     fd = -1
     try:
-        sock.settimeout(CONNECT)
+        sock.settimeout(timeout)
         if hasattr(os, "O_PATH"):  # Linux: exactly the socket that was looked at
             fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
             if not stat.S_ISSOCK(os.fstat(fd).st_mode):
@@ -257,11 +260,21 @@ def send_head(sock: socket.socket, token: str, method: str, target: str, headers
     sock.sendall("\r\n".join(lines).encode("latin-1") + b"\r\n\r\n")
 
 
-def read_head(sock: socket.socket) -> tuple[int, http.client.HTTPMessage, bytes]:
-    """(status, headers, what of the body came with them). ValueError for anything that isn't a plain answer."""
-    data = b""
+def _recv(sock: socket.socket, size: int, ends: float) -> bytes:
+    """What comes before `ends`. A timeout for each read alone would let a byte now and then hold its thread for ever."""
+    left = ends - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("the answer took too long")
+    sock.settimeout(left)
+    return sock.recv(size)
+
+
+def read_head(sock: socket.socket, ends: float | None = None) -> tuple[int, http.client.HTTPMessage, bytes]:
+    """(status, headers, what of the body came with them). ValueError for anything that isn't a plain answer. ends: when
+    all of it must be here (monotonic)."""
+    data, ends = b"", time.monotonic() + 60.0 if ends is None else ends
     while b"\r\n\r\n" not in data:
-        part = sock.recv(8192)
+        part = _recv(sock, 8192, ends)
         if not part or len(data) > MAX_HEAD:
             raise ValueError("no answer")
         data += part
@@ -279,17 +292,28 @@ def read_head(sock: socket.socket) -> tuple[int, http.client.HTTPMessage, bytes]
     return int(words[1]), headers, rest
 
 
-def ask(path: Path, token: str, target: str, timeout: float = 10.0) -> Any:
-    """The JSON answer to a GET of the server's own. OSError or ValueError when there is none."""
-    with connect(path) as sock:
-        sock.settimeout(timeout)
-        send_head(sock, token, "GET", target, {})
-        status, _headers, data = read_head(sock)
-        while len(data) < 4_000_000 and (part := sock.recv(65536)):
-            data += part
-    if status != 200:
+def ask(path: Path, token: str, target: str, timeout: float | None = None, data: dict[str, Any] | None = None) -> Any:
+    """The JSON answer to a GET of the server's own, or a POST of `data`. OSError or ValueError when there is none: also
+    when it is long, isn't all here after `timeout` seconds, or is nested too deep to read."""
+    ends = time.monotonic() + (ASKED if timeout is None else timeout)
+    with connect(path, min(CONNECT, max(0.1, ends - time.monotonic()))) as sock:
+        if data is None:
+            send_head(sock, token, "GET", target, {})
+        else:
+            body = json.dumps(data).encode()
+            send_head(sock, token, "POST", target, {"Content-Type": "application/json", "Content-Length": str(len(body))})
+            sock.sendall(body)
+        status, _headers, answer = read_head(sock, ends)
+        while part := _recv(sock, 65536, ends):
+            answer += part
+            if len(answer) > SAID:
+                raise ValueError("a long answer")
+    if status != 200 and data is None:
         raise ValueError(f"status {status}")
-    return json.loads(data)
+    try:
+        return json.loads(answer)
+    except RecursionError:
+        raise ValueError("too deep") from None
 
 
 @dataclass
@@ -312,7 +336,7 @@ class App:
     def up(self) -> bool:
         return self.ready.is_set() and self.failed is None
 
-    def ask(self, target: str, timeout: float = 10.0) -> Any:
+    def ask(self, target: str, timeout: float | None = None) -> Any:
         return ask(self.path, self.token, target, timeout)
 
 
@@ -587,25 +611,28 @@ class WebApps:
         with self._lock:
             apps = list(self._apps.values())
         for app in apps:
-            if hosts.is_closed(app.account, self.root):
-                self.end(app.account)
-                continue
-            if not app.up:
-                continue
-            limited = self.given(app.account)["limited"]
-            if limited and not app.limited:  # the owner took a right away: at once
-                self._away(app)
-                self.log(f"[web] {app.account}: stopped, it may run no programs any more")
-                continue
-            if app.uses:
-                if self.clock() - app.asked >= ASK:
-                    self._works(app)
-                continue
-            app.works = self._works(app)
-            old = not app.current or limited != app.limited
-            if self._stop(app, AWAY if old else min(self.idle, NOBODY) if app.alone else self.idle):
-                self.log(f"[web] {app.account}: nobody there, stopped")
+            self._say(functools.partial(self._look_at, app))  # what goes wrong with one is no other's affair
         self._start_planned()
+
+    def _look_at(self, app: App) -> None:
+        if hosts.is_closed(app.account, self.root):
+            self.end(app.account)
+            return
+        if not app.up:
+            return
+        limited = self.given(app.account)["limited"]
+        if limited and not app.limited:  # the owner took a right away: at once
+            self._away(app)
+            self.log(f"[web] {app.account}: stopped, it may run no programs any more")
+            return
+        if app.uses:
+            if self.clock() - app.asked >= ASK:
+                self._works(app)
+            return
+        app.works = self._works(app)
+        old = not app.current or limited != app.limited
+        if self._stop(app, AWAY if old else min(self.idle, NOBODY) if app.alone else self.idle):
+            self.log(f"[web] {app.account}: nobody there, stopped")
 
     def _works(self, app: App) -> bool:
         """Is she needed although nobody is there? What she says is bounded: she could say yes for ever."""

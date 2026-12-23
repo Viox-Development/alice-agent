@@ -21,7 +21,7 @@ def bounded(due: Any, now: float) -> float | None:
     """A time to come, or None: "now" for one that has passed."""
     if type(due) not in (int, float) or not due < now + FAR:  # NaN isn't below anything
         return None
-    return max(now, float(due))
+    return float(due) if due > now else now  # a whole number may be too long for a float
 
 
 class Plans:

@@ -264,6 +264,8 @@ class _Watch:
     MOST = 20  # notifications in a WINDOW; more are dropped
     WINDOW = 300.0
     LINE = 2_000_000  # an event longer than this is none of ours
+    PUSH = 16_000  # ... and a push is never longer than this
+    PAUSE = 0.01  # seconds between two looks: she could send without end, and every other account waits for this process
 
     def __init__(self, push: Push, account: str, app: webapps.App):
         self.push, self.account, self.app = push, account, app
@@ -284,11 +286,11 @@ class _Watch:
     def _run(self) -> None:
         try:
             with webapps.connect(self.app.path) as self.sock:
-                self.sock.settimeout(60)  # she sends a line every 15 s
                 webapps.send_head(self.sock, self.app.token, "GET", "/api/events", {"Accept": "text/event-stream"})
                 status, _headers, data = webapps.read_head(self.sock)
                 if status != 200:
                     raise ValueError(f"status {status}")
+                self.sock.settimeout(60)  # she sends a line every 15 s
                 skip = False
                 while not self.over:
                     *lines, data = data.split(b"\n")
@@ -302,15 +304,16 @@ class _Watch:
                     if not part:
                         return
                     data += part
+                    time.sleep(self.PAUSE)
         except (OSError, ValueError):
             time.sleep(1.0)  # she is starting or stopping; look() begins again
 
     def _line(self, line: bytes) -> None:
-        if not line.startswith(b'data: {"type": "push"'):  # as json.dumps writes it; nothing else is even read
+        if len(line) > self.PUSH or not line.startswith(b'data: {"type": "push"'):  # as json.dumps writes it; nothing else is even read
             return
         try:
             what = note(json.loads(line[6:]))
-        except ValueError:
+        except (ValueError, RecursionError):
             return
         now = time.monotonic()
         while self.sent and now - self.sent[0] > self.WINDOW:
