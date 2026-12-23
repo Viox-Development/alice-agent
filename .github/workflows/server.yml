@@ -1,0 +1,53 @@
+name: Server containers
+
+# ALICE in the browser on a real machine: the server's own setup, with systemd, Podman and the disk quotas, and then one ALICE
+# started as a person's is. The tests of scripts/server use a stand-in for Podman, so what only the real one refuses shows here.
+on:
+  pull_request:
+    paths:
+      - "scripts/server/**"
+      - "alice/app/inside.py"
+      - "alice/app/web_host.py"
+      - ".github/workflows/server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    name: an ALICE starts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: A machine as a server is
+        # GitHub's machines set the runner's own settings folder for every user, and their sudo rule has loose rights
+        run: |
+          sudo sed -i '/^XDG_CONFIG_HOME=/d' /etc/environment
+          sudo chmod 0440 /etc/sudoers.d/runner
+      - name: Set the containers up as a deploy does
+        # public_ips: any public address, so that the containers get their network and its filters
+        run: sudo bash scripts/server/workspace-setup.sh app_slots=4 pool_disk=8g pool_memory=6g public_ips=20.0.0.1
+      - name: Start an ALICE and ask her
+        run: sudo /usr/local/sbin/alice-ws app-check
+      - name: Again, after the setup ran a second time
+        run: |
+          sudo bash scripts/server/workspace-setup.sh app_slots=4 pool_disk=8g pool_memory=6g public_ips=20.0.0.1
+          sudo /usr/local/sbin/alice-ws app-check
+      - name: What was said
+        if: failure()
+        run: |
+          podman --version; crun --version | head -1; uname -rm
+          sudo journalctl -t alice-ws -t conmon --no-pager -o cat | tail -n 60
+          sudo journalctl _UID=$(id -u alice-ws) --no-pager -o cat | tail -n 60

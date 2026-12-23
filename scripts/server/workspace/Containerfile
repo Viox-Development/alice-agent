@@ -30,13 +30,15 @@ RUN python3 -m venv --system-site-packages /opt/worker \
  && uv pip install -q --python /opt/worker/bin/python --only-binary :all: --require-hashes \
       -r /opt/requirements/build-requirements.txt \
  && uv sync -q --project /opt/src --locked --no-dev --inexact --extra home --compile-bytecode \
-      --no-build-isolation --no-install-project
+      --no-build-isolation --no-install-project \
+ && find /tmp /var/tmp -mindepth 1 -delete
 # Only the package source (no server state, environment or git metadata).
 COPY worker /opt/src
 RUN uv sync -q --project /opt/src --locked --no-dev --inexact --extra home --compile-bytecode \
       --no-build-isolation --no-editable \
  && /opt/worker/bin/python -I -c 'import alice.workspace_worker' \
- && rm -rf /opt/src
+ && rm -rf /opt/src \
+ && find /tmp /var/tmp -mindepth 1 -delete
 
 USER 1000:1000
 ENV ALICE_HOME=/ws/.home/.alice ALICE_KASA=0

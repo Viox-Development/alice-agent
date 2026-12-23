@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+import types
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +69,11 @@ class FakeProc:
 @pytest.fixture
 def proc(monkeypatch, tmp_path):
     FakeProc.instances, FakeProc.output, FakeProc.rc, FakeProc.hang, FakeProc.write_png = [], _out(), 0, False, True
-    monkeypatch.setattr(bl.subprocess, "Popen", FakeProc)
+    # A module of the tool's own to change: the real one is everybody's, and what a thread of an earlier test starts meanwhile
+    # would count as Blender's (#1781)
+    own = types.ModuleType("subprocess")
+    own.__dict__.update({**vars(subprocess), "Popen": FakeProc})
+    monkeypatch.setattr(bl, "subprocess", own)
     monkeypatch.setattr(bl, "find_blender", lambda ctx=None: "/opt/blender/blender")
     monkeypatch.setattr(bl, "alice_home", lambda: tmp_path / "home")
     temp = tmp_path / "tmp"
