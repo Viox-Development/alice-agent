@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -33,6 +34,19 @@ def vault(installed, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(installed))
     monkeypatch.setenv("ALICE_KASA", "1")
     return kasa.vault_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs a right there")
+def test_a_note_opens_when_the_home_is_reached_through_a_link(installed, tmp_path, monkeypatch):
+    """/tmp on macOS is one, and so may be the folder a server keeps its accounts in."""
+    (tmp_path / "home").symlink_to(installed, target_is_directory=True)
+    monkeypatch.setenv("ALICE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ALICE_KASA", "1")
+    assert kasa.save_note("wiki/linked home.md", "# Here\n", None)
+    note = kasa.read_note("wiki/linked home.md")
+    assert note["path"] == "wiki/linked home.md" and "Here" in note["content"]
+    with pytest.raises(ValueError):
+        kasa.note_path("../outside.md")
 
 
 def test_the_bundled_engine_is_the_release_with_its_license():
