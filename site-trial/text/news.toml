@@ -1,0 +1,29 @@
+# One sentence for each version on the news page, from its notes on GitHub. A version that isn't here appears without a sentence if it is newer
+# than all of these, and only on the page with all versions if it is older.
+["0.8.0"]
+en = "ALICE Live came: a bar that shows what she does on your screen and stops her. She asks before a risky step, and pressing Esc twice stops everything."
+tr = "ALICE Live geldi: ekranında ne yaptığını gösteren ve onu durduran çubuk. Riskli bir adımdan önce sorar, iki kez Esc'e basınca her şey durur."
+["0.7.1"]
+en = "If you run your own account server, you can chat from the phone while your computers are off. The phone app updates itself, and what you write without internet waits its turn."
+tr = "Kendi hesap sunucunu kurduysan, bilgisayarların kapalıyken de telefondan sohbet edersin. Telefon uygulaması kendini günceller, internet yokken yazdıkların sırasını bekler."
+["0.7.0"]
+en = "The settings and the tasks were written again. Every settings page of the computer is on the phone too, and you can undo a delete."
+tr = "Ayarlar ve görevler baştan yazıldı. Bilgisayardaki bütün ayar sayfaları telefonda da var, sildiğini geri alabilirsin."
+["0.6.0"]
+en = "Installers for macOS and Linux. ALICE answers right away, does long jobs in the background and tells you when they are finished."
+tr = "macOS ve Linux için kurulum dosyaları geldi. ALICE hemen cevap verir, uzun işi arka planda yapar, bitince haber verir."
+["0.5.0"]
+en = "The window opens where you left it. Screen readers can read its buttons and fields, and a chat can be saved as a file."
+tr = "Pencere bıraktığın yerde açılıyor. Ekran okuyucular düğmeleri ve alanları okuyabiliyor, bir sohbet dosya olarak kaydedilebiliyor."
+["0.4.0"]
+en = "ALICE speaks English too, and she can control macOS and Linux computers."
+tr = "ALICE artık İngilizce de konuşuyor, macOS ve Linux bilgisayarları da kontrol edebiliyor."
+["0.3.1"]
+en = "Linux installs with one line in the terminal."
+tr = "Linux'a terminalde tek satırla kuruluyor."
+["0.2.0"]
+en = "A setup that asks for your language, a model and the features you want, and jobs that ALICE keeps doing in the background."
+tr = "Dilini, modelini ve istediğin özellikleri soran bir kurulum ve ALICE'in arka planda sürdürdüğü işler geldi."
+["0.1.0"]
+en = "The first public version, with its code under the AGPL v3."
+tr = "Herkese açık ilk sürüm, kodu AGPL v3 lisansıyla."

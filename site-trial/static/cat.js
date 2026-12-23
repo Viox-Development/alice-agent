@@ -4,7 +4,7 @@
 // Starts one page (an element with class "page") and gives back what ends it.
 function start(page) {
   const { svg, el, still, run, wait, clamp, write } = Alice, $ = (s, r = page) => r.querySelector(s), $$ = (s, r = page) => [...r.querySelectorAll(s)];
-  const root = document.documentElement, main = $("main"), said = $(".said"), calm = still(), T = JSON.parse(page.dataset.say);
+  const root = document.documentElement, main = $("main"), said = $(".said"), calm = still(), noir = page.classList.contains("noir"), T = JSON.parse(page.dataset.say);
   const end = new AbortController(), eyesOn = []; let dead = false;
   const addEventListener = (n, f, o = {}) => window.addEventListener(n, f, { ...o, signal: end.signal }), watch = (f, o) => { const w = new IntersectionObserver(f, o); eyesOn.push(w); return w; };
   const made = main.appendChild(el("div", "made")); made.setAttribute("aria-hidden", "true");
@@ -52,7 +52,7 @@ function start(page) {
     const share = tail.all ? tail.L / tail.all : 0, o = area(), W = root.clientWidth;
     const marks = $$(".t", main).filter((n) => getComputedStyle(n).display !== "none").map((n) => { const r = n.getBoundingClientRect(); return [r.left - o.x, r.top - o.y, n.classList.contains("f"), n.dataset.band]; });
     if (marks.length < 2) return void (tail.all = 0);
-    tail.w = clamp(W * .03, 24, 54); tail.edge = clamp(W * .0032, 3.5, 6);
+    tail.w = clamp(W * .03, 24, 54); tail.edge = noir ? 2 : clamp(W * .0032, 3.5, 6);
     const P = [marks[0], ...marks, marks.at(-1)], pts = [], fr = [], own = [];
     for (let i = 1; i < P.length - 2; i++) {                                   // a smooth line through all marks (centripetal, so it never loops by itself)
       if (P[i][3]) own.push(pts.length);
@@ -159,7 +159,7 @@ function start(page) {
   async function big(name, vb, box, { fit = "xMidYMid meet", keep = () => true, ms = 1900, colour } = {}, token) {
     let text = SKETCHES[name]; if (colour) text = text.replace(/#[0-9a-f]{6}/g, (c) => colour[c] || c);
     const src = new DOMParser().parseFromString(text, "image/svg+xml").documentElement, s = svg("svg", { viewBox: vb, preserveAspectRatio: fit, width: box.w, height: box.h, fill: "none", "stroke-width": 5 }); s.style.cssText = `left:${box.x}px;top:${box.y}px`;
-    for (const n of geo(src).filter(keep)) { const c = document.importNode(n, true); for (let p = n.parentElement; p && p !== src.parentElement; p = p.parentElement) for (const a of ["fill", "stroke"]) if (!c.hasAttribute(a) && p.hasAttribute(a)) c.setAttribute(a, p.getAttribute(a)); if (name === "bicycle") for (const a of ["fill", "stroke"]) if (c.getAttribute(a) === "#000000") c.style[a] = "var(--ink)"; s.append(c); }   // black tyres would be lost on a dark sheet
+    for (const n of geo(src).filter(keep)) { const c = document.importNode(n, true); for (let p = n.parentElement; p && p !== src.parentElement; p = p.parentElement) for (const a of ["fill", "stroke"]) if (!c.hasAttribute(a) && p.hasAttribute(a)) c.setAttribute(a, p.getAttribute(a)); if (noir || name === "bicycle") for (const a of ["fill", "stroke"]) if (c.getAttribute(a) === "#000000") c.style[a] = "var(--ink)"; s.append(c); }   // black tyres would be lost on a dark sheet
     s.dataset.name = name; made.append(s); await draw(geo(s), { ms: calm ? 1 : ms, token }); return s;
   }
   const jobs = {
@@ -218,7 +218,7 @@ function start(page) {
   addEventListener("scroll", catchUp, { passive: true }); document.addEventListener("visibilitychange", () => wake(), { signal: end.signal });
   let size = "", soon = 0; const shape = new ResizeObserver(() => { const s = main.offsetWidth + " " + main.offsetHeight; if (s === size) return; size = s; clearTimeout(soon); soon = setTimeout(() => { lay(); if (calm) grow(tail.all); wake(); }, begun ? 120 : 0); }); shape.observe(main);
   (document.fonts?.ready || Promise.resolve()).then(() => { if (dead) return; size = main.offsetWidth + " " + main.offsetHeight; lay(); if (calm) { stations.forEach(finish); grow(tail.all); begun = true; } live(); });
-  const t0 = matchMedia("(prefers-color-scheme: dark)").matches, now = root.dataset.theme || (t0 ? "dark" : "light"); $("[data-job=dark]").textContent = now === "dark" ? T.light : T.dark;
+  const t0 = matchMedia("(prefers-color-scheme: dark)").matches, now = root.dataset.theme || (t0 ? "dark" : "light"); if (!noir) $("[data-job=dark]").textContent = now === "dark" ? T.light : T.dark;
   window.she = { her, tail, stations, stop, get stopped() { return stopped; } };
 
   return () => {

@@ -5,11 +5,24 @@ hf_author = "hayatexe"                    # every public model of this Hugging F
 first_notes = "0.8.0"                     # releases from this one on get a page here; older ones link to GitHub
 
 web_app = ""                              # address of ALICE in the browser. Empty: no page mentions it.
+about_approved = false                    # the same for text/about.*.md
 privacy_approved = false                  # true only after the text in text/privacy.*.md is approved and complete
 
-# The products under ALICE. A new one is a new block and a page of its own.
+# What ALICE Labs makes. Each block is a door on the home page, in this order, and a name in the header. A new product is a new block:
+# its page comes from text/products/<id>.<en|tr>.md until build.py has a page of its own for it.
+#   colour: yellow, peach, pink, aqua, green, blue, violet, paper or noir (black with white lines); art: a file of drawings/
 [[product]]
 id = "lumiere"
 name = "ALICE Lumière"
-en = "An AI agent that uses your computer for you. You ask by typing or talking, and she opens the programs, clicks, types and works with your files."
-tr = "Bilgisayarını senin yerine kullanan bir yapay zekâ ajanı. Yazarak ya da konuşarak istersin; o da programları açar, tıklar, yazar ve dosyalarınla çalışır."
+short = "Lumière"
+colour = "peach"
+art = "sun"
+en = "An AI agent that uses your computer for you. For Windows, Linux, macOS and Android."
+tr = "Bilgisayarını senin yerine kullanan yapay zekâ ajanı. Windows, Linux, macOS ve Android için."
+
+# Models that are being prepared. Nothing about what they can do stands on the site before they are out: once a model is public on Hugging Face
+# its page comes from its card, and this block goes.
+[[planned]]
+id = "lemma"
+name = "ALICE Lemma"
+short = "Lemma"
