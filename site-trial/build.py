@@ -327,8 +327,8 @@ def screen() -> str:
 <p class="hand" data-w>{L("You press this one. I wait.", "Buna sen basarsın, ben beklerim.")}</p>
 {lane(((95, -30), (99.5, 0)), ((82, 50), (88, 50)), ((50, 52), (50, 52)), ((16, 46), (12, 54)))}<div class="bleed">{tail(((3.4, 16), (.5, 20)), ((5, 56), (.5, 60)), ((20, 72), (.5, 100)), ((40, 74), None), ((49, 106), None))}<div class="stop"><div class="keys"><button type="button" class="key" data-esc>Esc</button><button type="button" class="key" data-esc>Esc</button></div>
 <div><h3 class="h3">{L("You can stop her", "Durdurabilirsin")}</h3><p>{L("Press Esc twice and everything she does on the screen stops. It works on this page too, try it.", "İki kez Esc'e bas, ekranda yaptığı her şey durur. Bu sayfada da öyle, dene.")}</p></div></div></div></section>
-<div class="f-peach">{lane(((58, 40), (4, 34)), ((84, 56), (50, 52)), ((96, 90), (95, 66)))}</div>
-<section class="part f-peach" style="padding-top:1vw">{tail(((97.6, 20), (99.5, 12)), ((97.4, 60), (99.5, 60)), ((91, 98), (97, 98)))}
+<div class="f-peach">{lane(((60, 34), (4, 34)), ((84, 52), (50, 52)), (None, (95, 66)))}</div>
+<section class="part f-peach" style="padding-top:1vw">{tail(((96.4, 8), (99.5, 12)), ((98, 40), (99.5, 60)), ((92, 98), (97, 98)))}
 <div class="more" style="margin:0"><div><h3>{L("What she reads is not an order", "Okuduğu şey emir değil")}</h3><p>{L("Text on a web page or in a mail is text to her. She doesn't follow instructions in it.", "Bir web sayfasında ya da mailde yazan şey onun için yalnız yazıdır, içindeki talimata uymaz.")}</p>
 <h3 style="margin-top:34px">{L("She asks first", "Önce sorar")}</h3><p>{L("Before dangerous commands and before a message goes to another person, unless you give her full access.", "Tehlikeli komutlardan ve başka birine mesaj göndermeden önce sorar, tam erişim verirsen sormaz.")}</p></div>
 <div><h3>{L("Your files stay with you", "Dosyaların sende kalır")}</h3><p>{L("Unless you use ALICE in the cloud, chats, memory and keys are files on your own computer. What you ask, and the screen while she works on it, goes to the model service you chose.", "ALICE'i bulutta kullanmıyorsan sohbetler, hafıza ve anahtarlar kendi bilgisayarındaki dosyalardır. Sorduğun şey ve üzerinde çalışırken ekranın, seçtiğin model servisine gider.")}</p></div></div></section>"""
@@ -381,7 +381,7 @@ def app() -> tuple[str, str, str]:
     four = "".join(f"<li>{art('mode_' + k)}<h3>{t}</h3><p>{d}</p></li>" for k, t, d in ways)
     ex = f'<figcaption>{L("The jobs in this picture are examples.", "Resimdeki işler örnektir.")}</figcaption>'
     body = f"""<h1 class="sr">{L("The app", "Uygulama")}</h1>
-<section class="odak f-paper st">{tail(((88, -3), (96, -3)), ((97.5, 8), (99.5, 5)), ((98.5, 26), (99.5, 20)), ((80, 44), None), ((40, 42), None), ((16, 44), None), ((5, 50), None), ((12, 57), None), ((40, 60), None), ((74, 80), (99.5, 80)), ((88, 95), (99.5, 97)))}
+<section class="odak f-paper st">{tail(((88, -3), (96, -3)), ((97.5, 8), (99.5, 5)), ((98.5, 26), (99.5, 20)), ((80, 44), None), ((40, 44.6), None), ((16, 46.6), None), ((5, 52), None), ((12, 58), None), ((40, 60), None), ((74, 80), (99.5, 80)), ((88, 95), (99.5, 97)))}
 <h2>{L("Focus", "Odak")}</h2><p class="lead">{L("Every job has a line here: what waits for your answer, what she is working on now, and what is ready for you to look at.", "Her işin burada bir satırı var: cevabını bekleyenler, şu an üzerinde çalıştıkları ve bakman için hazır olanlar.")}</p>
 <figure class="pic"><div class="crop">{pair_img("focus", 2000, 1250, L("The Focus page: jobs waiting for you, jobs in progress and a finished one opened", "ALICE Lumière'in Odak sayfası: seni bekleyen, süren ve bitmiş işler"))}{art("mark_focus")}</div>{ex}</figure>
 <p class="hand" data-w>{L("This one waits for you. I go on when you answer.", "Bu seni bekliyor. Sen cevap verince devam ederim.")}</p></section>

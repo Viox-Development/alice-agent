@@ -57,6 +57,7 @@ if (part === "walk") {   // the three drawings, on the home page and on Lemma's,
 }
 if (part === "jobs") {
   p = await open(wide);
+  await go(p, ""); await p.waitForTimeout(4200); await p.click('.try [data-idea="2"]'); await p.waitForTimeout(700); await shot(p, "m-idea-a"); await p.waitForTimeout(2600); await shot(p, "m-idea-b"); await p.click('.try [data-idea="3"]'); await p.waitForTimeout(2600); await shot(p, "m-idea-c");
   await go(p, "lumiere/jobs/"); await p.mouse.wheel(0, 9000); await p.waitForTimeout(700); await shot(p, "m-fast"); await p.mouse.wheel(0, -9000); await p.waitForTimeout(900); await shot(p, "m-fastup"); await p.mouse.wheel(0, 1500); await p.waitForTimeout(600); await p.reload(); await p.waitForTimeout(2600); await shot(p, "m-reload"); await p.setViewportSize({ width: 1000, height: 700 }); await p.waitForTimeout(900); await shot(p, "m-resize");
   await p.setViewportSize({ width: 1536, height: 730 }); await go(p, "lumiere/app/"); await p.waitForTimeout(3500); for (const j of ["cat", "house", "bike", "dark", "where"]) { await p.click(".open"); await p.click(`[data-job=${j}]`); await p.waitForTimeout(j === "bike" ? 2500 : 3300); await shot(p, `m-job-${j}`); if (await p.isVisible("[data-wipe]")) { await p.click("[data-wipe]"); await p.waitForTimeout(900); } }
   await p.keyboard.press("Escape"); await p.keyboard.press("Escape"); await p.waitForTimeout(500); await shot(p, "m-esc");
