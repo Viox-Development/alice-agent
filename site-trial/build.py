@@ -178,7 +178,7 @@ def tail(*marks: tuple) -> str:
     """Where the cat's tail passes, in % of the sheet: (x, y) on a computer and (x, y) on a phone. None: not a mark there. "f": in front of the words."""
     out = ""
     for desk, phone, *flag in marks:
-        if phone and not 1 < phone[0] < 99:   # beside the words of a phone it runs half off the edge
+        if phone and not 1 < phone[0] < 99 and 0 < phone[0] < 100:   # beside the words of a phone it runs half off the edge
             phone = (100.6 if phone[0] > 50 else -.6, phone[1])
         cls = "t" + (" n" if desk is None else "") + (" w" if phone is None else "") + "".join(f" {f}" for f in flag)
         st = (f"--a:{desk[0]};--b:{desk[1]};" if desk else "") + (f"--c:{phone[0]};--d:{phone[1]}" if phone else "")
@@ -279,7 +279,7 @@ def front() -> tuple[str, str, str]:
             (L("Connections", "Bağlantılar"), L("Gmail, Google Calendar and Drive, GitHub, Spotify, Steam, Discord and others.", "Gmail, Google Takvim ve Drive, GitHub, Spotify, Steam, Discord ve başkaları."), "connections"),
             (L("Projects", "Projeler"), L("Several agents work on one big job, and their work is checked before it goes in.", "Büyük bir işi birkaç ajan paylaşır, yaptıkları işe katılmadan önce kontrol edilir."), "projects"),
             (L("Quick bar", "Hızlı çubuk"), L("Ask something with a shortcut, without leaving the program you are in.", "Bir kısayolla, içinde olduğun programdan çıkmadan bir şey sorarsın."), "quick-bar")]
-    also = "".join(f'<li><h3>{n}</h3><p>{t}</p><p><a href="{guide(g)}">{L("In the guide", "Rehberde")}</a></p></li>' for n, t, g in more)
+    also = "".join(f'<li><h3>{n}</h3><p>{t}</p><p><a href="{guide(g)}">{L("Read more", "Devamı rehberde")}<span class="sr">: {n}</span></a></p></li>' for n, t, g in more)
     body = f"""<section class="lumi f-peach st">{tail(((95, -3), (96, -3)), ((98.4, 30), (99.5, 20)), ((98, 66), (99.5, 80)), ((95, 96), (99.5, 98)))}{art("sun")}
 <h1><small>ALICE</small> <span>Lumière</span></h1><p class="lead">{L("An AI agent that uses your computer for you. You ask by typing or talking, and she opens the programs, clicks, types and works with your files.", "Bilgisayarını senin yerine kullanan bir yapay zekâ ajanı. Yazarak ya da konuşarak istersin; o da programları açar, tıklar, yazar ve dosyalarınla çalışır.")}</p>
 <div class="get"><a class="btn" href="{url("lumiere/download")}" data-get>{L("Download", "İndir")}</a><p class="hand" data-says>{L("This takes you to the files.", "Basınca indirme sayfasına gidersin.")}</p></div>
@@ -308,7 +308,7 @@ def jobs() -> tuple[str, str, str]:
     done = L("passes", "geçiyor")
     code = (f'“test_dates.py <span class="cut">{L("fails,", "kırılıyor,")}{art("strike")}<i class="hand" data-w aria-hidden="true">{done}</i></span><br>{L("can you fix it?", "düzeltir misin?")}”')
     body = f"""<h1 class="sr">{L("Jobs", "İşler")}</h1>
-<div class="pair f-green" style="padding-top:max(30px, 2vw)">{tail(((82, -3), (96, -3)), ((69, 3.6), (99.5, 6)), ((54, 7.5), (99.5, 40)), ((48.6, 22), (99.5, 80)), ((50.5, 62), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
+<div class="pair f-green" style="padding-top:max(76px, 3.4vw)">{tail(((82, -3), (96, -3)), ((82.6, 6), (99.5, 6)), ((74, 12.6), None), ((60, 13.4), (99.5, 40)), ((49.6, 24), (99.5, 80)), ((50.5, 66), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
 <section class="row pdf st"><h2 class="q">{L("“Find the PDF I downloaded yesterday and send me a summary”", "“Dün indirdiğim PDF'i bul, bana özetini çıkar”")}</h2>{art("sheet")}
 {tell(L("Everyday jobs", "Günlük işler"), L("She looks through your files, opens what she finds and answers in the chat.", "Dosyalarına bakar, bulduğunu açar, cevabı sohbete yazar."))}</section>
 <section class="row code st"><h2 class="q">{code}</h2>
@@ -540,7 +540,7 @@ def privacy() -> tuple[str, str, str]:
 def about() -> tuple[str, str, str]:
     note = "" if CFG["about_approved"] else f'<p class="note"><mark>{L("Draft", "Taslak")}</mark> {L("Marked words are blanks to fill in.", "İşaretli yerler doldurulacak.")}</p>'
     body = f"""<section class="sheet1 who f-aqua st"><h1>{L("Who is this?", "Kim bunlar?")}</h1>{note}{art("tag")}</section>
-<section class="part f-aqua" style="padding-top:2vw">{tail(((86, -14), (84, -4)), ((95, 6), (99.5, 6)), ((90, 26), (99.5, 30)), ((96, 48), (99.5, 50)), ((90, 70), (99.5, 74)), ((94, 88), (99.5, 90)), ((84, 96), (90, 98)))}<div class="text long">{prose((HERE / "text" / f"about.{LANG}.md").read_text("utf-8"))}</div></section>
+<section class="part f-aqua" style="padding-top:2vw">{tail(((108, -46), (112, -16)), ((97, -30), (106, -8)), ((95, 2), (99.5, 4)), ((90, 26), (99.5, 30)), ((96, 48), (99.5, 50)), ((90, 70), (99.5, 74)), ((94, 88), (99.5, 90)), ((84, 96), (90, 98)))}<div class="text long">{prose((HERE / "text" / f"about.{LANG}.md").read_text("utf-8"))}</div></section>
 {last("paper")}"""
     return (L("About ALICE Labs", "ALICE Labs hakkında"), L("Who makes ALICE, where the code is and how to get in touch.", "ALICE'i kim yapıyor, kodu nerede ve nasıl ulaşırsın."), body)
 
