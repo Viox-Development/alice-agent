@@ -54,7 +54,8 @@ computer is off.
    not part of that yes: **Let me choose** shows a list where you tick each account, key and the notes yourself, and
    press **Begin**.
 4. Your first cloud chat opens. A line over the text box says that it is in the cloud. It goes on with the computer off,
-   and it is on your phone too. **New cloud chat** starts another one.
+   and it is on your phone too. **New cloud chat** starts another one. The button with the model's name picks the model of
+   this chat, on the phone too. What you tell ALICE there goes into the same memory as everywhere else.
 5. For the phone, press **Add my phone**. In the app choose **Scan the square on my computer**, then press **Add** on the
    computer.
 

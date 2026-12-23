@@ -620,9 +620,11 @@ class MemorySync:
                     continue
                 take.append((rel, t, "take"))  # new there, or changed there after this side deleted it
                 continue
-            if km in their_hist.get(rel, []) or km in STARTING and kt not in STARTING:
+            if kt == kb:  # nothing new there: what is here was written after it, even when it is what it once was again
+                self._set_base(new_base, rel, t)
+            elif km in their_hist.get(rel, []) or km in STARTING and kt not in STARTING:
                 take.append((rel, t, "take"))
-            elif kt in self._hist(rel) or kt == kb:
+            elif kt in self._hist(rel):
                 self._set_base(new_base, rel, t)  # this side's version replaced theirs
             else:
                 take.append((rel, t, "conflict"))

@@ -862,3 +862,22 @@ def test_the_servers_log_names_no_note_and_no_login(tmp_path, caplog, monkeypatc
     assert started and "can't write a note: OSError" in caplog.text and "a login wasn't synced (PermissionError 13)" in caplog.text
     assert "Divorce" not in caplog.text and "ada@" not in caplog.text
     assert server._what(OSError(28, "No space", "Divorce/plan.md")) == "OSError 28"
+
+
+def test_a_line_that_was_added_and_taken_out_again_stays_out(tmp_path):
+    """The note is then what it once was. The side that still had the line used to bring it back."""
+    from tests.test_web_notes import Dict
+
+    vault, folders = Dict(), [tmp_path / n for n in ("cloud", "pc", "web")]
+    names = ("cloud", "pc:aaaaaaaaaaaa", "web")
+    for order in ((0, 1, 2), (2, 1, 0), (1, 0, 2)):
+        rel = f"note{order}.md"
+        sides = [mem.MemorySync(folders[i], tmp_path / f"state-{names[i][:2]}", names[i]) for i in order]
+
+        folders[0].mkdir(exist_ok=True)
+        for writer, text in ((0, "tea\n"), (1, "tea\ncoffee\n"), (0, "tea\n"), (2, "tea\ncoffee\n"), (1, "tea\n")):
+            (folders[writer] / rel).write_text(text, encoding="utf-8")
+            for s in sides * 3:
+                s.run(vault)
+            assert {(f / rel).read_text(encoding="utf-8") for f in folders} == {text}, (order, writer, text)
+    assert not list(tmp_path.rglob("*.conflict-*"))

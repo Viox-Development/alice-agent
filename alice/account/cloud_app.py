@@ -14,6 +14,9 @@ account can't reach another account's core. The answers have the shapes of the P
   GET  state[?sid=]                  the chat's state (session, busy, running, model, mode...); no sid: the latest chat
   GET  history[?sid=][&brief=0|1]    [{type: user|assistant|tool|info, ...}]
   GET  events[?sid=]                 text/event-stream: "data: {json}" frames (a "status" frame first), ": ping"
+  GET  models[?sid=]                 {sid, picked, default, providers: [{name, label, models: [{ref, model, ok, status, main}]}]}:
+                                     the models this account's cloud chats can use; picked: "" is the default
+  POST model    {sid, ref}           {ok, sid, ...state}: the chat's model from now on; ref "": the account's default
   POST new      {detached?}          {ok, sid, ...state}
   POST resume   {id, detached?}      {ok, sid, history, ...state}
   POST send     {sid, text, client_message_id, images?: [base64 picture], files?: [{id, name}]}
@@ -49,11 +52,12 @@ from alice.account.api import Response, load_json
 
 PREFIX = "/v1/app/api/v1/"
 GET_OPS: dict[str, set[str]] = {"hello": set(), "sessions": set(), "state": {"sid"}, "history": {"sid", "brief"},
-                                "events": {"sid"}}
+                                "events": {"sid"}, "models": {"sid"}}
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
                                  "send": {"sid", "text", "client_message_id", "images", "files"},
                                  "upload": {"id", "name", "size", "offset", "data", "cancel"},
-                                 "session/delete": {"id"}}
+                                 "session/delete": {"id"}, "model": {"sid", "ref"}}
+REF_RX = re.compile(r"[A-Za-z0-9_.-]{1,64}:[^\s\x00-\x1f]{1,200}")  # provider:model
 # Chat ids are alice.session.new_session_id()'s: 20261217-170000-k3f9 (older ones end in -2, -3 or nothing).
 SID_RX = re.compile(r"[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,8})?")
 MAX_BODY = 64 * 1024  # a message is at most MAX_TEXT; nothing else in the vocabulary is big
@@ -134,9 +138,14 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
     sid = data.get("id" if op in ("resume", "session/delete") else "sid", "")
     if not isinstance(sid, str) or (sid and not SID_RX.fullmatch(sid)):
         raise BadRequest("Bad chat id.")
-    if not sid and op in ("resume", "send", "session/delete"):
+    if not sid and op in ("resume", "send", "session/delete", "model"):
         raise BadRequest("A chat id is required.")
     args: dict[str, Any] = {"op": op, "sid": sid}
+    if op == "model":
+        ref = data.get("ref")
+        if not isinstance(ref, str) or (ref and not REF_RX.fullmatch(ref)):
+            raise BadRequest("ref is a model from the list, or empty for the default.")
+        args["ref"] = ref
     if op == "history":
         args["brief"] = data.get("brief") == "1"
     if op == "send":

@@ -218,6 +218,7 @@ class FakeCloud:
         self.subscribers: list = []
         self.sid = "20261221-091500-c1d2"  # an id of alice.session.new_session_id()'s shape, as the desktop checks
         self.sent: dict[str, int] = {}
+        self.model = ""  # the pick of the chat
         self.turns: list[dict[str, Any]] = [
             {"type": "user", "text": "What should I plan for the week?"},
             {"type": "assistant", "text": "A light week: **Monday** deep work, **Wednesday** the review, **Friday** buffer.\n\n"
@@ -231,7 +232,16 @@ class FakeCloud:
 
     def state(self) -> dict[str, Any]:
         return {"ok": True, "host": "cloud", "session": self.sid, "sid": self.sid, "busy": False, "running": [],
-                "pending": [], "model": "auto", "mode": "ask", "model_ready": True}
+                "pending": [], "model": self.model or "gemini:gemini-3.5-flash", "mode": "ask", "model_ready": True, "model_menu": True}
+
+    def models(self) -> dict[str, Any]:
+        def group(name: str, label: str, *models: str) -> dict[str, Any]:
+            return {"name": name, "label": label, "models": [{"ref": f"{name}:{m}", "model": m, "ok": True, "status": "", "main": i < 2}
+                                                            for i, m in enumerate(models)]}
+
+        return {"ok": True, "sid": self.sid, "picked": self.model, "default": "gemini:gemini-3.5-flash", "providers": [
+            group("anthropic", "Claude", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"),
+            group("gemini", "Gemini", "gemini-3.5-flash", "gemini-3.5-pro")]}
 
     def start(self) -> str:
         import threading
@@ -296,6 +306,8 @@ class FakeCloud:
                                              "cwd": "cloud"}])
                 if op == "state":
                     return self.reply(200, cloud.state())
+                if op == "models":
+                    return self.reply(200, cloud.models())
                 if op == "history":
                     return self.reply(200, list(cloud.turns))
                 if op == "events":
@@ -335,6 +347,10 @@ class FakeCloud:
                     return self.reply(200, cloud.state())
                 if op == "resume":
                     return self.reply(200, {**cloud.state(), "ok": True})
+                if op == "model":
+                    cloud.model = str(data.get("ref") or "")
+                    cloud.publish({"type": "status", "sid": cloud.sid, **cloud.state()})
+                    return self.reply(200, cloud.state())
                 if op == "stop":
                     return self.reply(200, {"ok": True})
                 if op == "send":

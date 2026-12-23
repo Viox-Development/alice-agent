@@ -42,6 +42,7 @@ class Model(BaseHTTPRequestHandler):
     """An AI provider that answers whoever has the key."""
 
     asked: list[dict] = []
+    does: dict[str, dict] = {}  # a user's words -> the memory_notes call that answers them
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -52,6 +53,13 @@ class Model(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream" if body.get("stream") else "application/json")
         self.end_headers()
         said = {"role": "assistant", "content": "It is 1250 TL."}
+        last = body["messages"][-1]
+        args = next((a for words, a in Model.does.items() if last["role"] == "user" and words in str(last["content"])), None)
+        if last["role"] == "tool":
+            said["content"] = f"Memory: {last['content']}"
+        elif args is not None and any(t["function"]["name"] == "memory_notes" for t in body.get("tools") or []):
+            said = {"role": "assistant", "content": None, "tool_calls": [{"index": 0, "id": f"c{len(Model.asked)}", "type": "function",
+                    "function": {"name": "memory_notes", "arguments": json.dumps(args)}}]}
         if body.get("stream"):
             for part in ({"choices": [{"index": 0, "delta": said}]}, {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}):
                 self.wfile.write(b"data: " + json.dumps({"id": "1", "model": "fake", **part}).encode() + b"\n\n")
@@ -400,3 +408,70 @@ def test_whoever_starts_an_account_over_finds_nothing_of_what_it_held(world):
     finally:
         world.sup.stop_event.set()
         supervisor.join(20)
+
+
+def test_what_a_cloud_chat_is_told_the_computer_knows_and_the_other_way_round(world, monkeypatch):
+    """A new account, which may run no commands: its cloud chat keeps a fact, the PC has it, the PC adds to it, the cloud chat
+    finds that and forgets it, and it is gone from the PC."""
+    monkeypatch.setattr("alice.kasa.enabled", lambda config=None: True)  # the PC's own engine isn't what is tried here
+    pc = Pc(world, "first")
+    (pc.home / "kasa").mkdir()
+    pc.continue_with_account(lambda b: b.by_mail("ada@example.com"))
+    account = pc.view()["account"]
+    home = hosts.account_home(account, world.root)
+    assert hosts.is_limited(account, world.root)
+    (home / "config.toml").write_text(
+        f'[providers.standin]\nbase_url = "http://127.0.0.1:{world.model_port}/v1"\napi_key_env = "STANDIN_API_KEY"\n'
+        '[roles]\nbrain = ["standin:fake"]\n[agent]\nauto_models = false\nmax_steps = 4\n', encoding="utf-8")
+    (pc.home / ".env").write_text(f"STANDIN_API_KEY={KEY}\n")
+    cloud.wake(home)
+    world.sup.sync()
+    with soon("the core") as wait:
+        wait(lambda: pc.cloud("GET", "state")["host"] == "cloud")
+    proxy = home / "cliproxy" / "config.yaml"
+    proxy.write_text(re.sub(r"(?m)^port: \d+$", f"port: {world.model_port}", proxy.read_text()))
+    pc.do("give", logins=[], keys=["STANDIN_API_KEY"], memory=True)
+
+    def sync():
+        for _ in range(3):
+            with pc:
+                report = pcsync.PcSync(client=pc.panel.client, clock=time.time).run_once()
+                assert "error" not in (report["logins"], report["memory"]), report
+            with world.server():
+                done = world.sync.run_once()[account]
+            assert "error" not in done, done
+
+    sync()
+    with soon("the model") as wait:
+        wait(lambda: pc.cloud("GET", "state")["model_ready"])
+    sid = pc.cloud("POST", "new", {})["sid"]
+    note = "🧠 500-Knowledge/Preferences.md"
+    Model.does = {"I like tea": {"action": "add", "path": note, "text": "- likes tea"},
+                  "what do I drink": {"action": "search", "query": "coffee tea"},
+                  "forget the coffee": {"action": "edit", "path": note, "old": "- and coffee on Sundays\n", "new": ""},
+                  "forget it all": {"action": "delete", "path": note}}
+
+    def say(words):
+        before = len(pc.cloud("GET", f"history?sid={sid}"))
+        pc.cloud("POST", "send", {"sid": sid, "text": words, "client_message_id": str(uuid.uuid4())})
+        with soon(f"an answer to {words!r}") as wait:
+            return wait(lambda: next((i["text"] for i in pc.cloud("GET", f"history?sid={sid}")[before:]
+                                      if i.get("type") == "assistant" and i["text"].startswith("Memory: ")), None))
+
+    try:
+        assert "kept in" in say("I like tea")
+        assert "empty so far" in json.dumps(Model.asked)  # the first message said that nothing was known yet
+        sync()
+        hers = pc.home / "kasa" / note
+        assert hers.read_text(encoding="utf-8") == "- likes tea\n"
+        hers.write_text("- likes tea\n- and coffee on Sundays\n", encoding="utf-8")
+        sync()
+        assert "coffee on Sundays" in say("what do I drink")
+        assert "changed" in say("forget the coffee")
+        sync()
+        assert hers.read_text(encoding="utf-8") == "- likes tea\n"
+        assert "deleted" in say("forget it all")
+        sync()
+        assert not hers.exists() and not (home / "kasa" / note).exists()
+    finally:
+        Model.does = {}

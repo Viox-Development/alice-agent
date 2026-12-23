@@ -66,9 +66,10 @@ def place(tool: Tool) -> str:
 
 
 # Placement is necessary, not sufficient. Only these UI/state-only operations
-# run in the account process. No plugins, general-purpose host RPC, monitors,
+# run in the account process, and the account's notes (alice/account/cloud_memory.py). No plugins, general-purpose host RPC, monitors,
 # hooks, host file cards, credentials, process control or nested agents.
-CHAT_CONTROLS = frozenset({"ask_user", "todo_write", "next_step", "load_tools", "task_note", "task_ask"})
+CHAT_CONTROLS = frozenset({"ask_user", "todo_write", "next_step", "load_tools", "task_note", "task_ask",
+                           "memory_notes"})
 WORKER_TOOLS = frozenset({
     "apply_patch", "code_intel", "edit_file", "file_ops", "glob", "grep", "list_dir", "multi_edit",
     "notebook_edit", "read_file", "write_file", "git", "github", "test_run", "web_fetch", "web_search",

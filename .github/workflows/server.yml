@@ -42,6 +42,11 @@ jobs:
         run: sudo bash scripts/server/workspace-setup.sh app_slots=4 pool_disk=8g pool_memory=6g public_ips=20.0.0.1
       - name: Start an ALICE and ask her
         run: sudo /usr/local/sbin/alice-ws app-check
+      - name: The first command of a cloud chat doesn't wait
+        run: |
+          since=$(date +%s)
+          test "$(sudo /usr/local/sbin/alice-ws exec first 20260101-000000-aaaa -- echo ready </dev/null)" = ready
+          took=$(($(date +%s) - since)); echo "the first command took $took s"; test "$took" -lt 30
       - name: Again, after the setup ran a second time
         run: |
           sudo bash scripts/server/workspace-setup.sh app_slots=4 pool_disk=8g pool_memory=6g public_ips=20.0.0.1

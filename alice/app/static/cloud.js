@@ -10,7 +10,8 @@
    - CLOUD.sid is its id, S.status.session too, and #app has the class cloud-chat;
    - its events come over a second event stream (/api/cloud/events) and are drawn by the same handlers as the PC's;
      the PC's own events only say when one of its chats finished or waits (onBackground);
-   - history, state, send and stop go to /api/cloud/...; the PC's folder, model, mode and commands don't apply to it.
+   - history, state, send and stop go to /api/cloud/...; the PC's folder, mode and commands don't apply to it;
+   - its model is the chat's own, from what the account can use in the cloud (cloudModelMenu).
    Opening any of the PC's chats (or a new one) leaves the cloud chat (leaveCloud). */
 
 const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true };
@@ -24,6 +25,7 @@ function isCloud() { return !!CLOUD.sid; }
 function cloudStatus(s) {
   const out = { ...(s || {}) };
   if ("model_ready" in out && out.model_ready !== CLOUD.model) { CLOUD.model = !!out.model_ready; drawCloudLine(); }
+  if ("model_menu" in out) app.classList.toggle("cloud-model", !!out.model_menu && !!out.model_ready);  // an older server has none
   for (const k of CLOUD_NOT_SHOWN) delete out[k];
   delete out.type;
   return out;
@@ -105,6 +107,34 @@ function drawCloudLine() {
     l.appendChild(b);
   }
 }
+// The open cloud chat's model: what the account's keys and sign-ins have in the cloud. The pick stays with the chat, on every device.
+async function cloudModelMenu(anchor, full) {
+  const sid = CLOUD.sid;
+  const all = await api("/api/cloud/models?sid=" + encodeURIComponent(sid));
+  if (CLOUD.sid !== sid) return;
+  if (!all || !all.ok) return toast((all && all.error) || _("Could not get the model list"));
+  const pick = async (ref) => {
+    const r = await api("/api/cloud/model", { sid, ref });
+    if (!r || !r.ok) return toast((r && r.error) || _("could not change"));
+    if (CLOUD.sid === sid) applyStatus(cloudStatus(r));
+    toast(ref ? _("This chat's model: {model}", { model: prettyModel(ref) }) : _("This chat uses your default model"));
+  };
+  openMenu(anchor instanceof Element ? anchor : $("#modelBtn"), (m) => {
+    m.appendChild(el("div", "menu-title", _("This chat's model")));
+    menuItem(m, IC.spark, _("Default"), all.default ? prettyModel(all.default) : "", () => pick(""), !all.picked);
+    let rest = 0;
+    for (const p of all.providers) {
+      const rows = p.models.filter((x) => full === true || x.main || x.ref === all.picked);
+      rest += p.models.length - rows.length;
+      if (!rows.length) continue;
+      m.appendChild(el("div", "menu-title", provLabel(p)));
+      for (const x of rows) menuItem(m, null, full === true ? x.model : prettyModel(x.ref), x.ok ? "" : x.status, () => pick(x.ref), all.picked === x.ref);
+    }
+    if (!rest) return;
+    m.appendChild(el("div", "menu-sep"));
+    menuItem(m, null, _("More models ({n})", { n: rest }), "", () => cloudModelMenu(anchor, true));
+  }, "right", anchor instanceof Element);
+}
 function cloudMenu(anchor, s) {
   openMenu(anchor, (m) => {
     menuItem(m, IC.trash, _("Delete"), _("From your account, on every device"), async () => {
@@ -153,7 +183,7 @@ function leaveCloud() {
   CLOUD.sid = "";
   clearTimeout(CLOUD.retry);
   if (CLOUD.es) { CLOUD.es.close(); CLOUD.es = null; }
-  app.classList.remove("cloud-chat");
+  app.classList.remove("cloud-chat", "cloud-model");
   drawCloudLine();
   drawChatTitle();  // the composer's placeholder goes back to the PC's
 }

@@ -26,7 +26,7 @@ BUILTIN_CONNECTORS = sorted((Path(__file__).parent.parent / "alice" / "connect" 
 def _texts() -> list[tuple[str, str]]:
     """Every model-facing text that tells the model which tool to call: tool and parameter descriptions and the
     chat and voice prompts."""
-    out = [("SYSTEM_PROMPT", prompts.SYSTEM_PROMPT), ("VOICE_PROMPT", assistant.VOICE_PROMPT)]
+    out = [("SYSTEM_PROMPT", prompts.SYSTEM_PROMPT), ("MEMORY_RULE", prompts.MEMORY_RULE), ("VOICE_PROMPT", assistant.VOICE_PROMPT)]
     for t in TOOLS:
         out.append((t.name, t.description))
         for k, p in ((t.parameters or {}).get("properties") or {}).items():
@@ -63,7 +63,7 @@ def test_tool_action_references_name_real_actions():
 def test_memory_guidance_uses_beyin_args():
     """The memory tool runs beyin commands; prompts that teach it show the args form."""
     assert "args" in ((BY_NAME["memory"].parameters or {}).get("properties") or {})
-    for text in (prompts.SYSTEM_PROMPT, assistant.VOICE_PROMPT, BY_NAME["memory"].description):
+    for text in (prompts.MEMORY_RULE, assistant.VOICE_PROMPT, BY_NAME["memory"].description):
         assert '["context"' in text or "['context'" in text
 
 

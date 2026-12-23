@@ -139,15 +139,17 @@ class WebNotes:
         return {"notes": out}
 
     def _forget(self, d: dict[str, Any]) -> dict[str, Any]:
-        from alice import kasa
+        from alice import kasa, kasa_care
         from alice.config import alice_home
 
         home = alice_home() / "sync"
-        for folder in (kasa.vault_dir(), kasa.state_dir(), home / "memory-trash"):
+        copies = kasa_care.backups_dir()  # the night care's, whole notes too
+        for folder in (kasa.vault_dir(), kasa.state_dir(), home / "memory-trash", copies):
             shutil.rmtree(folder, ignore_errors=True)
+        kasa_care.log_path().unlink(missing_ok=True)
         for name in ("memory.json", "memory-dry-run.txt", "web-sent.json"):
             (home / name).unlink(missing_ok=True)
-        left = [p for p in (kasa.vault_dir(), kasa.state_dir()) if p.exists()]
+        left = [p for p in (kasa.vault_dir(), kasa.state_dir(), copies) if p.exists()]
         if left:
             raise OSError("not all of the notes could be deleted")
         kasa.ensure()

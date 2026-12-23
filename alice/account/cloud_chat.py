@@ -48,7 +48,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from alice import hosts
 from alice import session as sess
-from alice.account import cloud_app
+from alice.account import cloud_app, cloud_memory
 from alice.account.cloud_app import (
     KEEPALIVE,
     MAX_FRAME,
@@ -338,8 +338,13 @@ class CloudChat:
         if not confined:
             allowed = TOOLS_WITHOUT_WORKSPACE
         tools = [t for t in hub.tools if allowed is None or t.name in allowed]
+        self.remembers = cloud_memory.enabled(hub.cfg)  # every account's, whether it may run commands or not
+        if self.remembers:
+            tools.append(cloud_memory.CloudMemory())
         self.ctx = ToolContext(cwd=folder, config=hub.cfg, router=self.router, decider=hub.decider, emit=self.ui.info)
         self.ctx.state["session_id"] = sid
+        if self.remembers:
+            self.ctx.state["tool_groups"] = {cloud_memory.NAME}  # sent whole with every request, as the memory is on a computer
         if confined and isinstance(extra.get("workspace_used"), (int, float)):
             self.ctx.state["workspace_used"] = extra["workspace_used"]
         # Always the cloud mode: a mode saved in the chat file (synced or edited) never loosens what the server runs.
@@ -351,6 +356,7 @@ class CloudChat:
             self.agent.messages = self.agent.messages[:1] + loaded[1]
             self.router.restore(extra.get("settings"))
             self.agent.import_stats(extra)
+        hub.apply_model(sid, self.router)
         self.said: tuple[str, str] | None = None  # a message with files: (what the model is asked, what the chat shows)
         self.before: dict[str, Any] | None = None  # the last message before it: the same words again are not this one
         self.started = float(extra.get("started") or time.time())
@@ -375,6 +381,16 @@ class CloudChat:
                   {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                    "permission_mode": self.agent.permissions.mode,
                    "workspace_used": self.ctx.state.get("workspace_used")}, account=self.account)
+
+    def bring_notes(self) -> None:
+        """With the first message after the chat was opened, the model gets what ALICE remembers of the person."""
+        if not self.remembers:
+            return
+        self.remembers = False
+        try:
+            self.ctx.state.setdefault("bg_notes", []).append(cloud_memory.opening())
+        except Exception:  # noqa: BLE001 - the memory never stops a chat
+            _log()
 
     def check_folder(self) -> None:
         """At the start of a turn: if the idle cleanup removed this chat's folder since its last tool call, the model
@@ -438,6 +454,9 @@ class Chats:
             if "files" not in {r[1] for r in self.db.execute("PRAGMA table_info(turns)")}:
                 # and its files (#1725), as a JSON list of {id, name}
                 self.db.execute("ALTER TABLE turns ADD COLUMN files TEXT NOT NULL DEFAULT '[]'")
+            if "model" not in {r[1] for r in self.db.execute("PRAGMA table_info(chats)")}:
+                # the model picked in a chat: NULL never picked, '' the account's default, else provider:model
+                self.db.execute("ALTER TABLE chats ADD COLUMN model TEXT")
             # Pictures of turns that are over, kept by an ALICE from before: only their digest is of use now.
             for row, pictures in self.db.execute("SELECT rowid, images FROM turns WHERE length(images) > 80 AND state NOT "
                                                  "IN ('queued', 'running')").fetchall():
@@ -508,6 +527,8 @@ class Chats:
         empty = self.db.execute("SELECT id FROM chats c WHERE NOT EXISTS (SELECT 1 FROM turns t WHERE t.sid = c.id) "
                                 "ORDER BY created DESC LIMIT 1").fetchone()
         if empty is not None:
+            with self.db:  # a new chat begins with the account's default model
+                self.db.execute("UPDATE chats SET model = NULL WHERE id = ?", (empty[0],))
             return empty[0]
         sid = sess.new_session_id()
         now = time.time()
@@ -536,7 +557,7 @@ class Chats:
             from alice.app.server import hello
 
             return 200, {**hello(), "host": hosts.CLOUD, "account": self.account,
-                         "capabilities": ["chat", "events", "client_message_id", "files"]}
+                         "capabilities": ["chat", "events", "client_message_id", "files", "models"]}
         if op == "sessions":
             return 200, self.sessions()
         if op == "upload":
@@ -549,7 +570,7 @@ class Chats:
         with self.lock:
             if op == "new":
                 sid = self._create()
-            elif not sid and op in ("state", "history", "events"):
+            elif not sid and op in ("state", "history", "events", "models"):
                 sid = self._latest()
             elif sid and not self._known(sid):
                 return 404, {"ok": False, "error": "No such chat.", "code": "no_chat"}
@@ -564,6 +585,10 @@ class Chats:
             return 200, self.history(sid, bool(args.get("brief")))
         if op == "resume":
             return 200, {"ok": True, "error": None, "sid": sid, "history": self.history(sid, True), **self.status(sid)}
+        if op == "models":
+            return 200, self.models(sid)
+        if op == "model":
+            return self.pick_model(sid, args.get("ref"))
         if op == "stop":
             self.stop(sid)
             return 200, {"ok": True}
@@ -603,7 +628,60 @@ class Chats:
             return chat.router, chat
         router = ChatRouter(self.router)
         router.restore(sess.load_extra(sid).get("settings"))
+        self.apply_model(sid, router)
         return router, None
+
+    # The chat's model -------------------------------------------------------------------------------------------
+    def apply_model(self, sid: str, router: Any) -> None:
+        """What was picked in this chat, over what its file says."""
+        with self.lock:
+            row = self.db.execute("SELECT model FROM chats WHERE id = ?", (sid,)).fetchone()
+        if row is None or row[0] is None:
+            return
+        default = self.router.role_overrides.get("brain")
+        if row[0]:
+            router.role_overrides["brain"] = [row[0]]
+        elif default:
+            router.role_overrides["brain"] = list(default)
+        else:
+            router.role_overrides.pop("brain", None)
+
+    def _offered(self) -> list[dict[str, Any]]:
+        """The models that can answer this account's cloud chats: what its keys and sign-ins here have, without the ones
+        its person has hidden."""
+        out = []
+        for p in self.router.catalog_view():
+            rows = [{"ref": m["ref"], "model": m["model"], "ok": bool(m["ok"]), "status": "" if m["ok"] else str(m["status"]),
+                     "main": m.get("main") is not False}
+                    for m in p["models"] if not m["hidden"] and not m.get("twin") and m.get("chat") is not False
+                    and not m["retired"]
+                    and (m["ok"] or self.router.available(m["ref"])[1].startswith("cooling down"))]  # rests: soon back
+            if p["enabled"] and not p["hidden"] and rows:
+                out.append({"name": p["name"], "label": str(p.get("label") or ""), "models": rows})
+        return out
+
+    def models(self, sid: str) -> dict[str, Any]:
+        """What the model menu of a cloud chat shows. picked: "" is the account's default."""
+        router, _chat = self._router_for(sid)
+        with self.lock:
+            row = self.db.execute("SELECT model FROM chats WHERE id = ?", (sid,)).fetchone()
+        own, default = (router.role_overrides.get("brain") or [""])[0], self.router.model_for("brain") or ""
+        picked = row[0] if row is not None and row[0] is not None else own
+        if picked and picked in (self.router.role_overrides.get("brain") or []) and (row is None or row[0] is None):
+            picked = ""  # nobody picked it here: it came with the account
+        return {"ok": True, "sid": sid, "picked": picked, "default": default, "providers": self._offered()}
+
+    def pick_model(self, sid: str, ref: Any) -> tuple[int, Any]:
+        if not isinstance(ref, str) or (ref and ref not in {m["ref"] for p in self._offered() for m in p["models"]}):
+            return 400, {"ok": False, "error": "That model isn't one your cloud chats can use now.", "code": "no_such_model"}
+        with self.lock, self.db:
+            self.db.execute("UPDATE chats SET model = ? WHERE id = ?", (ref, sid))
+            chat = self.live.get(sid)
+        if chat is not None:
+            self.apply_model(sid, chat.router)
+        state = self.status(sid)
+        self.publish(sid, "status", **state)
+        return 200, {"ok": True, **state, "sid": sid}
 
     def status(self, sid: str) -> dict[str, Any]:
         """The chat's state in the shape of the PC's /api/state (the fields the phone reads)."""
@@ -624,7 +702,7 @@ class Chats:
                 "ctx_limit": agent.compact_at if agent else 0, "cwd": "cloud", "branch": "",
                 "busy": sid in running, "session": sid, "started": chat.started if chat else 0, "running": running,
                 "pending": [], "model": ref, "served_model": router.last_ref.get("brain") or "", "ctx_window": window,
-                "brain_chain": [], "brain_pinned": "brain" in router.role_overrides, "model_ready": bool(ref),
+                "brain_chain": [], "brain_pinned": "brain" in router.role_overrides, "model_menu": True, "model_ready": bool(ref),
                 "thinking": router.thinking_level("brain"), "ultracode": False,
                 "stats": agent.stats_view() if agent else {}, "user": "", "checkpoints": [], "team": None,
                 "update": None, "update_mode": "", "language": language(), "default_model": "", "default_mode": MODE}
@@ -953,6 +1031,7 @@ class Chats:
         if note:
             chat.ui.info(note, "warn")
         chat.check_folder()
+        chat.bring_notes()
         agent.halt_reason = ""
         raised = False
         try:
