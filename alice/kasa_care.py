@@ -380,7 +380,7 @@ def undo(run_id: str) -> dict[str, Any]:
         return {"ok": False, "error": "no such run"}
     if rec.get("undone"):
         return {"ok": True, "restored": [], "skipped": [], "already": True}
-    snap = backups_dir() / run_id
+    snap = backups_dir() / str(rec["id"])
     if rec.get("changes") and not snap.is_dir():
         return {"ok": False, "error": "the backup of this run is gone"}
     vault = kasa.vault_dir()

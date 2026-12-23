@@ -626,9 +626,9 @@ function kasaDrawMain() {
   for (const c of KASA.charts || []) { try { c.destroy(); } catch { /* already gone */ } }
   KASA.charts = [];
   main.replaceChildren();
-  if (KASA.asked) main.append(kasaAsked(KASA.asked));
   const tabs = el("div", "kasa-tabs"); tabs.id = "kasaTabs";
   main.append(tabs);
+  if (KASA.asked) main.append(kasaAsked(KASA.asked));
   kasaDrawTabs();
   const tab = kasaTab();
   if (!tab) {
