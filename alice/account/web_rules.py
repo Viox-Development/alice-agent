@@ -128,4 +128,4 @@ def shown(origin: str) -> str:
 OPENS = ("/api/file_get", "/api/own/get")
 DATA = {"", "empty", "image", "audio", "video"}
 OPENED = DATA | {"document", "iframe"}
-PERMISSIONS = "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()"
+PERMISSIONS = "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), serial=(), hid=()"

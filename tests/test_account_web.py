@@ -565,6 +565,9 @@ def test_a_code_works_once_and_only_in_the_browser_that_began(site):
 @unix
 def test_nobody_else_can_begin_or_finish_a_sign_in(site, tmp_path):
     b = Browser(site)
+    # A form on a page that says "no-referrer" is sent with "Origin: null" by every browser
+    assert b.get("/signin")[1]["Referrer-Policy"] == "same-origin"
+    assert b.open("POST", "/signin/start", b"", Origin="null").status == 403
     assert b.open("POST", "/signin/start", b"", Origin="https://evil.example").status == 403
     assert b.open("POST", "/signin/start", b"", Origin=None).status == 403
     assert b.get("/signin/start")[0] == 404

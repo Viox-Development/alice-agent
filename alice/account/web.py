@@ -323,7 +323,8 @@ class Web:
         self._lines(h, status, lang, "ALICE Lumière", _say(lang, text),
                     f'<p><a class="at-btn is-p" href="{there}">{html.escape(_say(lang, _("Try again")))}</a></p>')
 
-    def _lines(self, h: Any, status: int, lang: str, title: str, text: str, rest: str, cookies: tuple[str, ...] = ()) -> None:
+    def _lines(self, h: Any, status: int, lang: str, title: str, text: str, rest: str, cookies: tuple[str, ...] = (),
+               headers: dict[str, str] | None = None) -> None:
         body = (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>ALICE Lumière</title>'
                 '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/static/alice.png">'
                 '<link rel="stylesheet" href="/static/atelier.css"><link rel="stylesheet" href="/static/linked.css">'
@@ -331,7 +332,7 @@ class Web:
                 '<img src="/static/alice.png" alt="" width="64" height="64">'
                 f'<h1 class="at-display">{html.escape(title)}</h1><p class="at-muted">{html.escape(text)}</p>{rest}</main></body></html>')
         policy = self._page_policy[False].replace("form-action 'none'", f"form-action 'self' {self.account}")
-        self._send(h, status, body.encode(), _HTML, {"Content-Security-Policy": policy}, cookies)
+        self._send(h, status, body.encode(), _HTML, {"Content-Security-Policy": policy, **(headers or {})}, cookies)
 
     # Signing in --------------------------------------------------------------------------------------------------
     def _sign_in(self, h: Any, path: str, query: str, address: str) -> None:
@@ -343,7 +344,9 @@ class Web:
             go = html.escape(_say(lang, _("Continue with your account")))
             return self._lines(h, 200, lang, "ALICE Lumière", _say(lang, _("Your ALICE, in the browser.")),
                                f'<form method="post" action="/signin/start"><button class="at-btn is-p">{go}</button>'
-                               f'<label class="at-note"><input type="checkbox" name="own" value="1"> {own}</label></form>')
+                               f'<label class="at-note"><input type="checkbox" name="own" value="1"><span>{own}</span></label></form>',
+                               # with "no-referrer" a browser says "Origin: null" for a form, and _begin() takes only this page's
+                               headers={"Referrer-Policy": "same-origin"})
         if h.command == "POST" and path == "/signin/start":
             return self._begin(h, address)
         if h.command == "GET" and path == WEB_BACK:
