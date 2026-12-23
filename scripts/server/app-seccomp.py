@@ -6,7 +6,8 @@ where the kernel's holes of the last years were. Written by workspace-setup.sh t
 
 The rules of Podman's list that need a capability never match here (the containers have none). On top of it:
 no new namespaces (they would give a person a private root and with it nf_tables, mounts...), no io_uring, no kernel
-keyrings, no userfaultfd, no performance counters, no ptrace, and sockets only for IP, Unix and reading the container's own addresses.
+keyrings, no userfaultfd, no performance counters, no ptrace, and sockets only for IP, Unix and reading the container's own addresses
+(socketcall, the 32-bit way to make one, has its arguments in memory, where a filter can't look).
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ NEVER = {"add_key", "bpf", "fanotify_init", "fsconfig", "fsmount", "fsopen", "fs
          "io_uring_register", "io_uring_setup", "keyctl", "kcmp", "mount", "mount_setattr", "move_mount", "move_pages",
          "name_to_handle_at", "open_by_handle_at", "open_tree", "perf_event_open", "pidfd_getfd", "pivot_root",
          "process_madvise", "process_vm_readv", "process_vm_writev", "ptrace", "quotactl", "quotactl_fd", "request_key",
-         "setns", "umount", "umount2", "unshare", "userfaultfd", "vmsplice", "acct", "chroot", "swapon", "swapoff",
+         "setns", "socketcall", "umount", "umount2", "unshare", "userfaultfd", "vmsplice", "acct", "chroot", "swapon", "swapoff",
          "init_module", "finit_module", "delete_module", "kexec_load", "kexec_file_load", "syslog"}
 FAMILIES = (1, 2, 10)  # AF_UNIX, AF_INET, AF_INET6
 AF_NETLINK, NETLINK_ROUTE = 16, 0  # getifaddrs reads the container's own addresses with it

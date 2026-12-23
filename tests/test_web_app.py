@@ -254,7 +254,7 @@ def test_the_system_calls_that_stay_out():
     spec.loader.exec_module(mod)  # type: ignore[union-attr]
     allow = "SCMP_ACT_ALLOW"
     out = mod.tighten({"defaultAction": "SCMP_ACT_ERRNO", "defaultErrnoRet": 38, "archMap": [], "syscalls": [
-        {"names": ["read", "clone", "clone3", "socket", "ptrace", "io_uring_setup", "keyctl"], "action": allow},
+        {"names": ["read", "clone", "clone3", "socket", "ptrace", "socketcall", "io_uring_setup", "keyctl"], "action": allow},
         {"names": ["mount", "read2"], "action": allow, "includes": {"caps": ["CAP_SYS_ADMIN"]}},
         {"names": ["unshare"], "action": "SCMP_ACT_ERRNO", "excludes": {"caps": ["CAP_SYS_ADMIN"]}}]})
     assert out["defaultAction"] == "SCMP_ACT_ERRNO" and out["defaultErrnoRet"] == 38 and out["archMap"] == []
