@@ -101,12 +101,16 @@ class Notifier:
         if desktop:
             self.channels.append(self._desktop)
         if hosts.place() == hosts.WEB:
-            self.channels.append(lambda n, _pol: WEB(n) if WEB is not None else None)
+            self.channels.append(self._web)
         global ACTIVE
         ACTIVE = self
 
     TOAST_REPEAT = 600.0  # sec: the same notification toast is not shown again within this period
     MUTED_REPEAT = 1800.0  # sec: the same muted notification is not recorded again within this period
+
+    def _web(self, n: Notification, pol: Policy) -> None:
+        if WEB is not None:
+            WEB(n)
 
     def _desktop(self, n: Notification, pol: Policy) -> None:
         """Windows notification toast. Flight announcements are spoken, toasts spammed during games: do not show.
