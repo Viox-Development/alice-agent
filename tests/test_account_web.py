@@ -28,7 +28,7 @@ from tests.test_account_client import PASSWORD, device, fast_argon  # noqa: F401
 from tests.test_account_link import HOST, Page, Server, by_mail
 from tests.test_account_passkeys import Authenticator
 
-APP = "app.example"
+APP = HOST  # one address for the public site, ALICE and the account
 ORIGIN = f"https://{APP}"
 UA = "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36"
 unix = pytest.mark.skipif(sys.platform != "linux", reason="the server runs on Linux")
@@ -92,7 +92,7 @@ class Site:
         self.logs: list[str] = []
         self.keys: dict[str, Authenticator] = {}  # whose fingerprint it is: by address
         self.codes: dict[str, list[str]] = {}  # and their backup codes
-        self.web = self.api.web = w.Web(self.api, self.server.settings.web, tmp_path, f"https://{HOST}", webapps.WebApps(
+        self.web = self.api.web = w.Web(self.api, self.server.settings.web, tmp_path, webapps.WebApps(
             tmp_path, conf.get("running", 8), conf.get("idle", 900.0), runner or webapps.Process(tmp_path, launch), log=self.logs.append))
         self.httpd = ap.make_server(self.api, "127.0.0.1", 0)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -135,10 +135,10 @@ class Browser:
         return r.status, json.loads(raw) if raw else None
 
     def begin(self, own=True):
-        r = self.open("POST", "/signin/start", b"own=1" if own else b"")
+        r = self.open("POST", "/lumiere/signin/start", b"own=1" if own else b"")
         assert r.status == 303, r.read()
         there, _sep, found = r.headers["Location"].partition("#")
-        assert there == f"https://{HOST}/account"
+        assert there == "/account/signin"
         return found, r
 
     def page(self, found, action, status=200, **data):
@@ -239,13 +239,13 @@ def test_without_an_address_nothing_is_there(tmp_path, monkeypatch):
     assert api.web is None and api.settings.web is None
     api.store.close()
     with open(tmp_path / "config.toml", "a", encoding="utf-8") as f:
-        f.write(f'[server.web]\nhost = "{APP}"\n')
+        f.write("[server.web]\non = true\n")
     api = serve.build(tmp_path)
     assert isinstance(api.web.apps.runner, webapps.Contained)  # never a person's ALICE beside the server's own files
-    assert api.web.account == f"https://{HOST}" and api.web.cookie.startswith("__Host-")
+    assert api.web.conf.origin == ORIGIN and api.web.cookie.startswith("__Host-")
     api.store.close()
     text = (tmp_path / "config.toml").read_text(encoding="utf-8")
-    (tmp_path / "config.toml").write_text(text.replace(APP, HOST), encoding="utf-8")  # one name for both
+    (tmp_path / "config.toml").write_text(text.replace("on = true", "on = false"), encoding="utf-8")
     api = serve.build(tmp_path)
     assert api.web is None
     api.store.close()
@@ -256,9 +256,11 @@ def test_the_settings(tmp_path):
         (tmp_path / "config.toml").write_text(text, encoding="utf-8")
         return settings.load(tmp_path)
 
-    web = load('[server.web]\nhost = "app.example.com"\nmax_running = 3\nidle_minutes = 5\n').web
-    assert web == settings.Web("https://app.example.com", 3, 300.0) and web.secure and web.host == "app.example.com"
-    for bad in ('host = "http://app.example.com"', 'host = "App.example.com/x"', 'host = "localhost"', "", 'host = "a.b"\nmax_running = 0'):
+    there = tmp_path / "site"
+    web = load(f"[server.web]\non = true\nmax_running = 3\nidle_minutes = 5\nsite = '{there}'\n").web
+    assert web == settings.Web("", 3, 300.0, site=there)
+    assert load("[server.web]\non = false\nmax_running = 3\n").web is None
+    for bad in ('on = "yes"', "on = true\nmax_running = 0", 'on = true\nsite = "beside/it"'):
         found = load("[server.web]\n" + bad + "\n")
         assert found.web is None and "[server.web]" in found.problems[0], bad
     with pytest.raises(ValueError):
@@ -266,10 +268,9 @@ def test_the_settings(tmp_path):
 
 
 @unix
-def test_each_name_answers_only_its_own(site, ada):
-    assert ada.get("/v1/server")[0] == 404 and ada.get("/account")[0] == 404
-    for path in ("/api/state", "/static/app.js", "/m", "/signin"):
-        assert ada.get(path, host=HOST)[0] == 404, path
+def test_only_the_one_address_answers(site, ada):
+    for path in ("/lumiere/api/state", "/lumiere/static/app.js", "/lumiere", "/lumiere/signin", "/account"):
+        assert ada.get(path)[0] in (200, 303), path
         assert ada.get(path, host="evil.example")[0] == 404, path
 
 
@@ -277,23 +278,23 @@ def test_each_name_answers_only_its_own(site, ada):
 @unix
 def test_signing_in_and_what_the_cookies_are(site):
     b = Browser(site)
-    status, head, _body = b.get("/")
-    assert status == 303 and head["Location"] == "/signin"
-    status, head, body = b.get("/signin")
-    assert status == 200 and "form-action 'self' https://" + HOST in head["Content-Security-Policy"] and b"<form" in body
+    status, head, _body = b.get("/lumiere")
+    assert status == 303 and head["Location"] == "/lumiere/signin"
+    status, head, body = b.get("/lumiere/signin")
+    assert status == 200 and f"form-action {ORIGIN}/lumiere/signin/ {ORIGIN}/account/signin" in head["Content-Security-Policy"] and b"<form" in body
     found, r = b.begin()
     begun = r.headers["Set-Cookie"]
     assert begun.startswith("__Host-alice-signin=") and all(x in begun for x in ("Secure", "HttpOnly", "Path=/", "SameSite=Lax", "Max-Age=600"))
     back = b.prove(found)
-    assert back.startswith(ORIGIN + "/signin/return?")
+    assert back.startswith("/lumiere/signin/return?")
     r = b.open("GET", back.removeprefix(ORIGIN), Sec_Fetch_Site="same-site")
     made, gone = r.headers.get_all("Set-Cookie")
     assert made.startswith("__Host-alice-web=") and all(x in made for x in ("; Secure", "; HttpOnly", "; Path=/", "; SameSite=Strict"))
-    assert "Domain" not in made and "Max-Age=0" in gone and r.headers["Location"] == "/"
+    assert "Domain" not in made and "Max-Age=0" in gone and r.headers["Location"] == "/lumiere"
     secret = b.cookies["__Host-alice-web"]
     kept = site.store._row("SELECT hash, name FROM browsers")
     assert len(secret) >= 43 and secret.encode() not in kept[0] and kept[1] == "Chrome, Windows"
-    assert b.get("/")[0] == 200 and b.get("/signin")[0] == 303
+    assert b.get("/lumiere")[0] == 200 and b.get("/lumiere/signin")[0] == 303
     account = b.session.account
     assert site.store.devices(account) == []  # a browser is no device, also when it made the account
     assert [s.method for s in site.store.sign_ins(account)][-1] == "sign-up"
@@ -404,7 +405,7 @@ def test_an_account_with_a_computer_is_closed_to_browsers_until_it_says_otherwis
     pc = device(site.server, tmp_path, "pc", "pc")
     by_mail(site.server, pc)
     pc.set_up()
-    assert pc.account_info()["web"] == {"on": False, "url": ORIGIN}
+    assert pc.account_info()["web"] == {"on": False, "url": ORIGIN + "/lumiere"}
 
     def refused():
         b = Browser(site)
@@ -423,7 +424,7 @@ def test_an_account_with_a_computer_is_closed_to_browsers_until_it_says_otherwis
     b = Browser(site).sign_in()
     assert b.session.account == pc.account and pc.account_info()["web"]["on"]
     pc.web_access(False)
-    assert b.get("/")[0] == 303 and refused()
+    assert b.get("/lumiere")[0] == 303 and refused()
     site.clock.now += 3600
     pc.refresh_state()
     with pytest.raises(cl.AccountClientError) as e:
@@ -468,16 +469,16 @@ def test_deleting_the_account_in_a_browser_needs_a_sign_in_of_now(site):
     Browser(site).sign_in()
     b = Browser(site).sign_in()
     account = b.session.account
-    left = b.post("/api/account/action", {"action": "about"})[1]["info"]["codes"]
-    codes = b.post("/api/account/action", {"action": "new_codes"})[1]["codes"]
+    left = b.post("/lumiere/api/account/action", {"action": "about"})[1]["info"]["codes"]
+    codes = b.post("/lumiere/api/account/action", {"action": "new_codes"})[1]["codes"]
     assert left == len(codes) == 10
     site.clock.now += 700
     for action in ("delete_account", "new_codes"):
-        assert b.post("/api/account/action", {"action": action, "sure": True})[1]["code"] == "again"
+        assert b.post("/lumiere/api/account/action", {"action": action, "sure": True})[1]["code"] == "again"
     b = Browser(site).sign_in()
-    assert b.post("/api/account/action", {"action": "delete_account"})[0] == 400
-    assert b.post("/api/account/action", {"action": "delete_account", "sure": True})[0] == 200
-    assert not site.store.exists(account) and b.get("/")[0] == 303
+    assert b.post("/lumiere/api/account/action", {"action": "delete_account"})[0] == 400
+    assert b.post("/lumiere/api/account/action", {"action": "delete_account", "sure": True})[0] == 200
+    assert not site.store.exists(account) and b.get("/lumiere")[0] == 303
 
 
 @unix
@@ -486,11 +487,11 @@ def test_another_way_to_sign_in_from_a_browser(site):
     account, store, key = ada.session.account, site.store, Authenticator()
 
     def act(action, who=ada, **data):
-        return who.post("/api/account/action", {"action": action, **data})
+        return who.post("/lumiere/api/account/action", {"action": action, **data})
 
     def begin(who=ada):
         status, answer = act("add_way", who)
-        assert status == 200 and answer["url"].startswith(f"https://{HOST}/account#")
+        assert status == 200 and answer["url"].startswith("/account/signin#")
         found = answer["url"].partition("#")[2]
         assert who.page(found, "open")["mode"] == "add"
         return found
@@ -515,7 +516,7 @@ def test_another_way_to_sign_in_from_a_browser(site):
     # a sign-in's code makes no way, and an added way no session
     found = begin()
     back = ada.touch(found, Authenticator(), new=True)["back"].removeprefix(ORIGIN)
-    ada.cookies["__Host-alice-signin"] = ada.cookies["__Host-alice-signin"].removesuffix(".add") + ".1"
+    ada.cookies["__Host-alice-signin"] = ada.cookies["__Host-alice-signin"].replace(".add.", ".1.")
     before = len(site.web.browsers.of(account))
     assert ada.get(back)[0] == 400 and len(site.web.browsers.of(account)) == before and len(store.ways(account)["passkeys"]) == 2
     # removing: the last one that a browser can be signed in to with stays, and so does the address
@@ -566,11 +567,11 @@ def test_a_code_works_once_and_only_in_the_browser_that_began(site):
 def test_nobody_else_can_begin_or_finish_a_sign_in(site, tmp_path):
     b = Browser(site)
     # A form on a page that says "no-referrer" is sent with "Origin: null" by every browser
-    assert b.get("/signin")[1]["Referrer-Policy"] == "same-origin"
-    assert b.open("POST", "/signin/start", b"", Origin="null").status == 403
-    assert b.open("POST", "/signin/start", b"", Origin="https://evil.example").status == 403
-    assert b.open("POST", "/signin/start", b"", Origin=None).status == 403
-    assert b.get("/signin/start")[0] == 404
+    assert b.get("/lumiere/signin")[1]["Referrer-Policy"] == "same-origin"
+    assert b.open("POST", "/lumiere/signin/start", b"", Origin="null").status == 403
+    assert b.open("POST", "/lumiere/signin/start", b"", Origin="https://evil.example").status == 403
+    assert b.open("POST", "/lumiere/signin/start", b"", Origin=None).status == 403
+    assert b.get("/lumiere/signin/start")[0] == 404
     keys = crypto.DeviceKeys.generate()
 
     def signed(path, **data):
@@ -589,18 +590,89 @@ def test_nobody_else_can_begin_or_finish_a_sign_in(site, tmp_path):
 @unix
 def test_coming_from_another_site_asks_once_more_by_itself(site, ada):
     kept, ada.cookies = ada.cookies, {}  # what SameSite=Strict does
-    status, _head, body = ada.get("/", Sec_Fetch_Site="cross-site")
-    assert status == 200 and b'http-equiv="refresh" content="0;url=/"' in body and b"alice-token" not in body
+    status, _head, body = ada.get("/lumiere", Sec_Fetch_Site="cross-site")
+    assert status == 200 and b'http-equiv="refresh" content="0;url=/lumiere"' in body and b"alice-token" not in body
     ada.cookies = kept
-    assert ada.get("/")[0] == 200
+    assert ada.get("/lumiere")[0] == 200
+
+
+# ------------------------------------------------------------------------------------------------ an address for each page
+@unix
+def test_each_page_has_an_address_and_signing_in_leads_back_to_it(site):
+    b = Browser(site)
+    for page in ("/lumiere/scenes", "/lumiere/chat/20261201-120000-ab", "/lumiere/settings/voice", "/lumiere/memory/Notes/a%20b.md", "/account", "/account/devices"):
+        status, head, _body = b.get(page)
+        assert status == 303 and head["Location"] == "/lumiere/signin?to=" + urllib.parse.quote(page, safe=""), page
+    form = b.get("/lumiere/signin?to=%2Flumiere%2Fscenes")[2].decode()
+    assert 'action="/lumiere/signin/start?to=%2Flumiere%2Fscenes"' in form
+    r = b.open("POST", "/lumiere/signin/start?to=%2Flumiere%2Fscenes", b"")
+    back = b.prove(r.headers["Location"].partition("#")[2])
+    r = b.open("GET", back, Sec_Fetch_Site="same-origin")
+    assert (r.status, r.headers["Location"]) == (303, "/lumiere/scenes")
+    for page in ("/lumiere", "/lumiere/scenes", "/lumiere/focus", "/lumiere/settings", "/account", "/account/devices"):
+        status, _head, body = b.get(page)
+        assert status == 200 and b'data-base="/lumiere"' in body, page
+    assert b.get("/lumiere/signin?to=%2Flumiere%2Ffocus")[1]["Location"] == "/lumiere/focus"  # signed in already
+
+
+@unix
+def test_only_a_page_of_hers_can_come_after_signing_in(site):
+    for bad in ("https://evil.example", "//evil.example", "/\\evil.example", "/lumiere/../v1/server", "/lumiere/chat/../../x", "/lumiere/chat/%2e%2E/x",
+                "/lumiere/signin", "/lumiere/api/state", "/lumiere/scenes?x=1", "/lumiere/scenes#x", "/news", "/account/signin", "/lumiere/chat/a\r\nX: y",
+                "/lumiere/scenes\n", '/lumiere/chat/"><script>'):
+        form = Browser(site).get("/lumiere/signin?" + urllib.parse.urlencode({"to": bad}))[2].decode()
+        assert 'action="/lumiere/signin/start"' in form and "script>" not in form.partition("<form")[2], bad
+    # and not from a cookie that something else wrote either
+    b = Browser(site)
+    back = b.prove(b.begin()[0])
+    kept = b.cookies["__Host-alice-signin"]
+    b.cookies["__Host-alice-signin"] = kept.rpartition(".")[0] + "." + crypto.b64(b"//evil.example")
+    assert b.open("GET", back).headers["Location"] == "/lumiere"
+
+
+@unix
+def test_signed_out_the_site_s_own_page_is_there(tmp_path):
+    made = Site(tmp_path, site=tmp_path / "site")
+    try:
+        b = Browser(made)
+        assert b.get("/lumiere")[1]["Location"] == "/lumiere/signin"  # the site isn't there yet
+        (tmp_path / "site" / "lumiere").mkdir(parents=True)
+        (tmp_path / "site" / "lumiere" / "index.html").write_text("<h1>About her</h1>", encoding="utf-8")
+        status, head, body = b.get("/lumiere")
+        assert status == 200 and body == b"<h1>About her</h1>" and head["Cache-Control"] == "no-store"
+        policy = head["Content-Security-Policy"]
+        assert policy == web_rules.site_policy(ORIGIN) and f"script-src {ORIGIN}/static/;" in policy and "connect-src" not in policy
+        assert b.get("/lumiere/scenes")[0] == 303
+        b.sign_in()
+        assert b"About her" not in b.get("/lumiere")[2]
+        for own in ("/lumiere/features", "/lumiere/jobs", "/lumiere/download", "/lumiere/releases", "/", "/news", "/static/site.css"):
+            assert b.get(own)[0] in (302, 404), own  # the site's, which the web server in front of this one gives
+    finally:
+        made.close()
+
+
+@unix
+def test_the_parts_of_the_address_may_not_reach_into_each_other(site, ada):
+    """One address holds the site, ALICE and the sign-in page: what keeps them apart is each page's own policy."""
+    hers, sign_in = ada.get("/lumiere")[1], ada.get("/account/signin")[1]
+    sources = lambda head: set(re.findall(r"https://\S+", head["Content-Security-Policy"].replace(";", " ")))  # noqa: E731
+    assert all(s.startswith(ORIGIN + "/lumiere/") for s in sources(hers)) and "'self'" not in hers["Content-Security-Policy"]
+    assert all(s.startswith(ORIGIN + "/account/") for s in sources(sign_in)) and "'self'" not in sign_in["Content-Security-Policy"]
+    assert all(s == ORIGIN + "/static/" for s in re.findall(r"https://\S+", web_rules.site_policy(ORIGIN).replace(";", " ")))
+    for head in (hers, sign_in):
+        assert "frame-ancestors 'none'" in head["Content-Security-Policy"]
+    assert "publickey-credentials-get=()" in hers["Permissions-Policy"] and "publickey-credentials-create=()" in hers["Permissions-Policy"]
+    assert "publickey-credentials" not in (sign_in["Permissions-Policy"] or "")  # it asks for passkeys, and it alone
+    assert hers["Cross-Origin-Opener-Policy"] != sign_in["Cross-Origin-Opener-Policy"]
+    assert ada.get("/passkeys")[0] == 404  # it keeps a device's keys in the browser, so not at an address with other pages
 
 
 # ------------------------------------------------------------------------------------------------------------- the page
 @unix
 def test_the_page_is_the_app_s_own_with_a_token_of_the_session(site, ada, monkeypatch):
-    status, head, body = ada.get("/")
+    status, head, body = ada.get("/lumiere")
     text = body.decode()
-    assert status == 200 and '<html data-place="web" lang="' in text and "{{" not in text
+    assert status == 200 and '<html data-place="web" data-base="/lumiere" lang="' in text and "{{" not in text
     assert f'content="{ada.token}"' in text and ada.cookies["__Host-alice-web"] not in text
     assert head["Cache-Control"] == "no-store" and head["X-Content-Type-Options"] == "nosniff"
     assert "max-age" in head["Strict-Transport-Security"] and head["Cross-Origin-Opener-Policy"] == "same-origin"
@@ -608,33 +680,32 @@ def test_the_page_is_the_app_s_own_with_a_token_of_the_session(site, ada, monkey
         assert ada.get(path)[0] == 200, path
     # a phone gets its own page, and either can be chosen
     phone = {"User_Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Mobile/15E148 Safari/604.1"}
-    status, head, _body = ada.get("/", **phone)
-    assert status == 303 and head["Location"] == "/m"
-    assert b'id="tabs"' in ada.get("/m", **phone)[2] or ada.get("/m")[2] != body
-    assert ada.get("/?desktop", **phone)[0] == 200
+    small = ada.get("/lumiere", **phone)
+    assert small[0] == 200 and b'id="projBadge"' in small[2] and b'id="projBadge"' not in body
+    assert b'id="projBadge"' not in ada.get("/lumiere?desktop", **phone)[2] and b'id="projBadge"' in ada.get("/lumiere?phone")[2]
     assert f'<meta name="alice-account" content="{ada.session.account}" data-own="1">' in text
-    for path in ("/static/server.py", "/static/../server.py", "/static/%2e%2e/server.py", "/quick", "/live", "/etc/passwd"):
+    for path in ("/lumiere/static/server.py", "/lumiere/static/../server.py", "/lumiere/static/%2e%2e/server.py", "/lumiere/quick", "/lumiere/live", "/etc/passwd"):
         assert ada.get(path)[0] == 404, path
     # once she runs, the page speaks the language set in her Settings
     assert until(lambda: site.web.apps.language(ada.session.account) == "tr")
-    assert 'lang="tr"' in ada.get("/")[2].decode() and ada.session.lang == "tr"
+    assert 'lang="tr"' in ada.get("/lumiere")[2].decode() and ada.session.lang == "tr"
     # ... also on the first page after she slept, which wakes her
     apps, awake = site.web.apps, []
     monkeypatch.setattr(apps, "wake", lambda account, lang="": awake.append(account))
     monkeypatch.setattr(apps, "language", lambda account: "en" if awake else "")
-    assert 'lang="en"' in ada.get("/")[2].decode()
+    assert 'lang="en"' in ada.get("/lumiere")[2].decode()
 
 
 @unix
 def test_the_phone_page_can_stand_on_the_home_screen(site, ada):
-    page, manifest = ada.get("/m"), ada.get("/m.webmanifest", Sec_Fetch_Dest="manifest")
-    assert '<link crossorigin="use-credentials" href="/m.webmanifest" rel="manifest"/>' in page[2].decode()
-    assert "manifest-src 'self'" in page[1]["Content-Security-Policy"].split("; ")
+    page, manifest = ada.get("/lumiere?phone"), ada.get("/lumiere/app.webmanifest", Sec_Fetch_Dest="manifest")
+    assert '<link crossorigin="use-credentials" href="/lumiere/app.webmanifest" rel="manifest"/>' in page[2].decode()
+    assert f"manifest-src {ORIGIN}/lumiere/" in page[1]["Content-Security-Policy"].split("; ")
     assert manifest[0] == 200 and manifest[1]["Content-Type"] == "application/manifest+json"
     about = json.loads(manifest[2])
-    assert (about["id"], about["start_url"], about["scope"], about["display"]) == ("/m", "/m", "/", "standalone")
+    assert (about["id"], about["start_url"], about["scope"], about["display"]) == ("/lumiere", "/lumiere", "/lumiere", "standalone")
     # the same for everyone, also for someone who isn't signed in: nothing in it opens anything
-    assert Browser(site).get("/m.webmanifest")[2] == manifest[2]
+    assert Browser(site).get("/lumiere/app.webmanifest")[2] == manifest[2]
     assert ada.token not in manifest[2].decode() and ada.session.account not in manifest[2].decode()
     for icon in about["icons"]:
         png = ada.get(icon["src"])[2]
@@ -643,12 +714,14 @@ def test_the_phone_page_can_stand_on_the_home_screen(site, ada):
 
 @unix
 def test_what_a_browser_kept_goes_when_its_session_is_over(site):
-    b = Browser(site)
-    for near in ("none", "same-origin"):
-        r = b.open("GET", "/m", Sec_Fetch_Site=near)
-        assert (r.status, r.headers["Location"], r.headers["Clear-Site-Data"]) == (303, "/signin", '"storage"')
-    for far in ("cross-site", "same-site", None):  # the cookie may only have stayed away
-        assert b.open("GET", "/m", Sec_Fetch_Site=far).headers["Clear-Site-Data"] is None, far
+    b = Browser(site, {"__Host-alice-web": "gone"})
+    for far in ("cross-site",):  # the cookie may only have stayed away
+        assert b.open("GET", "/lumiere", Sec_Fetch_Site=far).headers["Clear-Site-Data"] is None, far
+    r = b.open("GET", "/lumiere", Sec_Fetch_Site="none")
+    assert (r.status, r.headers["Location"], r.headers["Clear-Site-Data"]) == (303, "/lumiere/signin", '"storage"')
+    assert "__Host-alice-web" not in b.cookies
+    # someone who was never signed in keeps what the public site keeps there
+    assert Browser(site).open("GET", "/lumiere", Sec_Fetch_Site="none").headers["Clear-Site-Data"] is None
 
 
 def test_the_page_s_policy_is_at_least_the_app_s():
@@ -662,58 +735,58 @@ def test_the_page_s_policy_is_at_least_the_app_s():
     for name, sources in page.items():
         for source in sources - own[name]:  # only something narrower than 'self', in its place
             assert source.startswith(ORIGIN + "/") and "'self'" in own[name] and "'self'" not in sources, (name, source)
-    assert page["script-src"] == {ORIGIN + "/static/"}
+    assert page["script-src"] == {ORIGIN + "/lumiere/static/"}
 
 
 # --------------------------------------------------------------------------------------------------- what a request needs
 @unix
 def test_a_change_needs_the_page_s_token_and_origin(site, ada):
-    assert ada.post("/api/send", {"text": "hi"})[0] == 200
+    assert ada.post("/lumiere/api/send", {"text": "hi"})[0] == 200
     for wrong in ({"X_Alice_Token": None}, {"X_Alice_Token": "x"}, {"X_Alice_Token": ada.cookies["__Host-alice-web"]},
-                  {"Origin": None}, {"Origin": "null"}, {"Origin": "https://evil.example"}, {"Origin": f"https://{HOST}"},
+                  {"Origin": None}, {"Origin": "null"}, {"Origin": "https://evil.example"}, {"Origin": "https://www." + HOST},
                   {"Origin": "http://" + APP}, {"Origin": ORIGIN + ".evil.example"}, {"Sec_Fetch_Site": "cross-site"},
                   {"Sec_Fetch_Site": "same-site"}):
-        status, answer = ada.post("/api/send", {"text": "hi"}, **wrong)
+        status, answer = ada.post("/lumiere/api/send", {"text": "hi"}, **wrong)
         assert status == 403 and answer["code"] == "foreign", wrong
-    assert ada.post("/api/send?t=" + ada.token, {}, X_Alice_Token=None)[0] == 403  # a token in an address isn't one
+    assert ada.post("/lumiere/api/send?t=" + ada.token, {}, X_Alice_Token=None)[0] == 403  # a token in an address isn't one
     other = Browser(site).sign_in("bo@example.com")
-    assert ada.post("/api/send", {}, X_Alice_Token=other.token)[0] == 403
-    assert Browser(site).post("/api/send", {}, Origin=ORIGIN)[0] == 401
+    assert ada.post("/lumiere/api/send", {}, X_Alice_Token=other.token)[0] == 403
+    assert Browser(site).post("/lumiere/api/send", {}, Origin=ORIGIN)[0] == 401
 
 
 @unix
 def test_reading_needs_the_session_and_this_site(site, ada):
-    assert ada.get("/api/sessions", Sec_Fetch_Site=None)[0] == 200  # an old browser: the Strict cookie alone
-    assert ada.get("/api/sessions", Sec_Fetch_Dest="image")[0] == 200
-    assert ada.get("/api/sessions", X_Alice_Token=ada.token)[0] == 200
+    assert ada.get("/lumiere/api/sessions", Sec_Fetch_Site=None)[0] == 200  # an old browser: the Strict cookie alone
+    assert ada.get("/lumiere/api/sessions", Sec_Fetch_Dest="image")[0] == 200
+    assert ada.get("/lumiere/api/sessions", X_Alice_Token=ada.token)[0] == 200
     other = Browser(site).sign_in("bo@example.com")  # a page left open from before someone else signed in here
-    assert json.loads(ada.get("/api/sessions", X_Alice_Token=other.token)[2])["code"] == "foreign"
+    assert json.loads(ada.get("/lumiere/api/sessions", X_Alice_Token=other.token)[2])["code"] == "foreign"
     for wrong in ({"Sec_Fetch_Site": "cross-site"}, {"Sec_Fetch_Site": "same-site"}, {"Sec_Fetch_Site": "none"},
                   *({"Sec_Fetch_Dest": d} for d in ("script", "style", "worker", "serviceworker", "document", "iframe", "manifest"))):
-        assert ada.get("/api/sessions", **wrong)[0] == 403, wrong
-    assert ada.get("/api/file_get?path=x&inline=1", Sec_Fetch_Dest="document")[0] == 200  # a file the person opens
-    assert ada.get("/api/file_get?path=x", Sec_Fetch_Dest="script")[0] == 403
-    status, _head, body = Browser(site).get("/api/state")
+        assert ada.get("/lumiere/api/sessions", **wrong)[0] == 403, wrong
+    assert ada.get("/lumiere/api/file_get?path=x&inline=1", Sec_Fetch_Dest="document")[0] == 200  # a file the person opens
+    assert ada.get("/lumiere/api/file_get?path=x", Sec_Fetch_Dest="script")[0] == 403
+    status, _head, body = Browser(site).get("/lumiere/api/state")
     assert status == 401 and json.loads(body)["code"] == "signed_out"
 
 
 @unix
 def test_what_reaches_her_and_what_never_does(site, ada):
-    status, _head, body = ada.get("/api/sessions?sid=1&t=" + ada.token, Range="bytes=0-1", X_Forwarded_For="1.1.1.1", Referer="https://x")
+    status, _head, body = ada.get("/lumiere/api/sessions?sid=1&t=" + ada.token, Range="bytes=0-1", X_Forwarded_For="1.1.1.1", Referer="https://x")
     got = json.loads(body)
     assert status == 200 and got["path"] == "/api/sessions?sid=1"  # the key in the address is dropped on the way
     app = site.web.apps._apps[ada.session.account]
     assert got["head"] == {"Host": "localhost", "X-Alice-Token": app.token, "Accept-Encoding": "identity", "Range": "bytes=0-1"} or \
         got["head"] == {"Host": "localhost", "X-Alice-Token": app.token, "Range": "bytes=0-1"}
-    assert app.token not in ada.get("/")[2].decode()
-    _status, got = ada.post("/api/send", {"text": "hi"}, X_Alice_Client="phone", X_Evil="1")
+    assert app.token not in ada.get("/lumiere")[2].decode()
+    _status, got = ada.post("/lumiere/api/send", {"text": "hi"}, X_Alice_Client="phone", X_Evil="1")
     assert set(got["head"]) == {"Host", "X-Alice-Token", "Content-Type", "Content-Length", "X-Alice-Client"}
 
 
 @unix
 def test_her_pages_and_headers_never_become_the_app_s(site, ada):
     kept = dict(ada.cookies)
-    for path in ("/api/page", "/api/file_get?path=a.html", "/api/file_get?path=a.html&inline=1"):
+    for path in ("/lumiere/api/page", "/lumiere/api/file_get?path=a.html", "/lumiere/api/file_get?path=a.html&inline=1"):
         status, head, body = ada.get(path)
         policy = head["Content-Security-Policy"]
         assert status == 200 and b"<script>" in body and "sandbox" in policy and "allow-same-origin" not in policy, path
@@ -722,7 +795,7 @@ def test_her_pages_and_headers_never_become_the_app_s(site, ada):
             assert head[name] is None, name
         assert head["Cache-Control"] == "no-store" and head["Cross-Origin-Resource-Policy"] == "same-origin"
     assert ada.cookies == kept
-    status, head, _body = ada.get("/api/away")
+    status, head, _body = ada.get("/lumiere/api/away")
     assert status == 503 and head["Location"] is None
 
 
@@ -736,34 +809,34 @@ def test_headers_have_the_shape_they_must_have():
 
 @unix
 def test_what_the_server_keeps_for_itself(site, ada):
-    for path in ("/api/update/apply", "/api/v1/update/apply", "/api/remote/action", "/api/cliproxy/login", "/api/open"):
+    for path in ("/lumiere/api/update/apply", "/lumiere/api/v1/update/apply", "/lumiere/api/remote/action", "/lumiere/api/cliproxy/login", "/lumiere/api/open"):
         status, answer = ada.post(path)
         assert status == 403 and answer["ok"] is False and answer["code"] and answer["error"], path
-    for path in ("/api/update/apply;x", "/api/%75pdate/apply", "/api/../api/update/apply", "/api/send/%2e%2e/update/apply",
+    for path in ("/lumiere/api/update/apply;x", "/lumiere/api/%75pdate/apply", "/lumiere/api/../api/update/apply", "/lumiere/api/send/%2e%2e/update/apply",
                  "/api\\update/apply"):
         assert ada.post(path)[0] in (400, 404), path  # nothing that her parser could read as another path
-    assert ada.post("/api/update/apply#x")[0] in (400, 403, 404)
-    assert ada.post("/api/reveal")[1]["no_app"] is True
-    assert ada.get("/api/web/idle")[0] == 403 and ada.get("/api/v1/web/idle")[0] == 403
-    assert json.loads(ada.get("/api/update")[2]) == {"ok": True, "available": False}
-    assert json.loads(ada.get("/api/remote/screen")[2])["code"] == "needs_pc"
+    assert ada.post("/lumiere/api/update/apply#x")[0] in (400, 403, 404)
+    assert ada.post("/lumiere/api/reveal")[1]["no_app"] is True
+    assert ada.get("/lumiere/api/web/idle")[0] == 403 and ada.get("/lumiere/api/v1/web/idle")[0] == 403
+    assert json.loads(ada.get("/lumiere/api/update")[2]) == {"ok": True, "available": False}
+    assert json.loads(ada.get("/lumiere/api/remote/screen")[2])["code"] == "needs_pc"
     # in the reader's language
     site.web.browsers.speaks(ada.session.id, "tr")
-    assert "bilgisayar" in ada.post("/api/remote/action")[1]["error"]
+    assert "bilgisayar" in ada.post("/lumiere/api/remote/action")[1]["error"]
 
 
 # ------------------------------------------------------------------------------------------------------ one from another
 @unix
 def test_nobody_reaches_another_account(site, ada):
     bo = Browser(site).sign_in("bo@example.com")
-    mine, other = (json.loads(x.get("/api/sessions")[2])["who"] for x in (ada, bo))
+    mine, other = (json.loads(x.get("/lumiere/api/sessions")[2])["who"] for x in (ada, bo))
     assert mine == ada.session.account != other == bo.session.account
-    assert json.loads(ada.get(f"/api/sessions?account={other}")[2])["who"] == mine
+    assert json.loads(ada.get(f"/lumiere/api/sessions?account={other}")[2])["who"] == mine
     # an ALICE that puts a link to another one's socket in place of her own: it isn't followed
     a, b = (site.web.apps._apps[x] for x in (mine, other))
     a.path.unlink()
     a.path.symlink_to(b.path)
-    status, answer = ada.post("/api/send", {"text": "hi"})
+    status, answer = ada.post("/lumiere/api/send", {"text": "hi"})
     assert status == 503 and answer["code"] == "down"
     assert a.token != b.token and (a.path.parent.stat().st_mode & 0o777) == 0o700
 
@@ -771,7 +844,7 @@ def test_nobody_reaches_another_account(site, ada):
 # --------------------------------------------------------------------------------------------------------------- streams
 @unix
 def test_events_come_as_they_happen_and_end_with_either_side(site, ada):
-    r = ada.open("GET", "/api/events")
+    r = ada.open("GET", "/lumiere/api/events")
     assert r.headers["Content-Type"] == "text/event-stream" and r.headers["Content-Length"] is None
     at = []
     for _n in range(4):
@@ -788,31 +861,31 @@ def test_events_come_as_they_happen_and_end_with_either_side(site, ada):
 @unix
 def test_signing_out_ends_the_open_streams_at_once(site, ada):
     phone = Browser(site).sign_in()
-    mine, other = ada.open("GET", "/api/events"), phone.open("GET", "/api/events")
+    mine, other = ada.open("GET", "/lumiere/api/events"), phone.open("GET", "/lumiere/api/events")
     mine.readline(), other.readline()
-    status, rows = ada.post("/api/account/action", {"action": "devices"})
+    status, rows = ada.post("/lumiere/api/account/action", {"action": "devices"})
     assert status == 200 and [d["kind"] for d in rows["devices"]] == ["web", "web"]
     away = next(d["id"] for d in rows["devices"] if not d["this"])
     began = time.monotonic()
-    assert ada.post("/api/account/action", {"action": "revoke", "device": away})[0] == 200
+    assert ada.post("/lumiere/api/account/action", {"action": "revoke", "device": away})[0] == 200
     other.read()  # to its end
-    assert time.monotonic() - began < 2 and phone.get("/api/state")[0] == 401
-    assert mine.readline() and ada.get("/api/state")[0] == 200  # this one goes on
-    r = ada.open("POST", "/api/account/action", b'{"action": "sign_out"}')
+    assert time.monotonic() - began < 2 and phone.get("/lumiere/api/state")[0] == 401
+    assert mine.readline() and ada.get("/lumiere/api/state")[0] == 200  # this one goes on
+    r = ada.open("POST", "/lumiere/api/account/action", b'{"action": "sign_out"}')
     assert r.headers["Clear-Site-Data"] == '"storage"' and "Max-Age=0" in r.headers["Set-Cookie"]
     mine.read()
-    assert ada.get("/")[0] == 303
+    assert ada.get("/lumiere")[0] == 303
 
 
 @unix
 def test_a_session_that_is_over_ends_its_stream(site, monkeypatch):
     monkeypatch.setattr(w, "LIVE", 0.05)
     b = Browser(site).sign_in(own=False)
-    r = b.open("GET", "/api/events")
+    r = b.open("GET", "/lumiere/api/events")
     r.readline()
     site.clock.now += 31 * 60  # half an hour without its person; what the page sends by itself doesn't count
     r.read()
-    assert b.get("/api/state")[0] == 401
+    assert b.get("/lumiere/api/state")[0] == 401
 
 
 @unix
@@ -821,21 +894,21 @@ def test_an_upload_goes_through_in_one_piece_and_a_too_large_one_doesn_t(site, a
 
     assert w.MAX_BODY == MAX_BODY
     data = base64.b64encode(os.urandom(6_000_000))
-    r = ada.open("POST", "/api/upload", data, Content_Type="application/json")
+    r = ada.open("POST", "/lumiere/api/upload", data, Content_Type="application/json")
     assert r.status == 200 and json.loads(r.read())["got"] == len(data)
-    r = ada.open("POST", "/api/upload", b"", Content_Length=str(MAX_BODY + 1))
+    r = ada.open("POST", "/lumiere/api/upload", b"", Content_Length=str(MAX_BODY + 1))
     assert r.status == 413
-    assert ada.open("POST", "/api/upload", None, Transfer_Encoding="chunked", Content_Length=None).status == 411
+    assert ada.open("POST", "/lumiere/api/upload", None, Transfer_Encoding="chunked", Content_Length=None).status == 411
 
 
 @unix
 def test_uploads_in_pieces_and_a_live_call_are_never_too_much(site, ada):
     piece = json.dumps({"id": "x", "data": "A" * 2_000_000}).encode()
-    tab = ada.open("GET", "/api/events")
+    tab = ada.open("GET", "/lumiere/api/events")
     tab.readline()
     for _n in range(20):  # 40 MB as fast as they go, and a call beside them
-        assert ada.open("POST", "/api/upload", piece, Content_Type="application/json").status == 200
-        assert ada.post("/api/call/audio", {"pcm": "A" * 8000})[0] == 200
+        assert ada.open("POST", "/lumiere/api/upload", piece, Content_Type="application/json").status == 200
+        assert ada.post("/lumiere/api/call/audio", {"pcm": "A" * 8000})[0] == 200
     tab.close()
     pace = w._Pace()
     assert all(pace.take("a", 12_000, now=n / 8) for n in range(8 * 3600))  # an hour's call
@@ -847,9 +920,9 @@ def test_uploads_in_pieces_and_a_live_call_are_never_too_much(site, ada):
 # -------------------------------------------------------------------------------------------------------------- previews
 @unix
 def test_a_site_she_made_runs_without_an_origin_and_is_the_session_s_own(site, ada):
-    status, head, _body = ada.get("/preview/her-own-preview-key/p1/index.html", Sec_Fetch_Dest="iframe")
+    status, head, _body = ada.get("/lumiere/preview/her-own-preview-key/p1/index.html", Sec_Fetch_Dest="iframe")
     there = head["Location"]
-    assert status == 303 and re.fullmatch(r"/preview/[\w-]{32}/p1/index.html", there)
+    assert status == 303 and re.fullmatch(r"/lumiere/preview/[\w-]{32}/p1/index.html", there)
     frame = Browser(site)  # inside the frame no cookie is sent
     status, head, _body = frame.get(there, Sec_Fetch_Dest="iframe", Sec_Fetch_Site="cross-site")
     policy = head["Content-Security-Policy"]
@@ -859,10 +932,17 @@ def test_a_site_she_made_runs_without_an_origin_and_is_the_session_s_own(site, a
     # not a page anyone can send around: alone it opens only for the session it belongs to
     assert frame.get(there, Sec_Fetch_Dest="document")[0] == 403
     assert Browser(site).sign_in("bo@example.com").get(there, Sec_Fetch_Dest="document")[0] == 403
-    assert ada.get(there, Sec_Fetch_Dest="document")[0] == 200
+    # in a tab of its own it stands under a line of the server's: the address over it is where people sign in
+    status, head, body = ada.get(there, Sec_Fetch_Dest="document")
+    assert status == 200 and f'<iframe class="made-page" src="{there}"'.encode() in body and b"alert(1)" not in body
+    assert "ALICE made this page" in body.decode() or "Bu sayfayı ALICE yaptı" in body.decode()
+    assert "sandbox" not in head["Content-Security-Policy"] and f"frame-src {ORIGIN}/lumiere/preview/" in head["Content-Security-Policy"]
+    status, _head, body = ada.get("/lumiere/api/file_get?path=a.html&inline=1", Sec_Fetch_Dest="document")
+    assert status == 200 and b'src="/lumiere/api/file_get?path=a.html&amp;inline=1"' in body and b"alert(1)" not in body
+    assert b"alert(1)" in ada.get("/lumiere/api/file_get?path=a.html&inline=1", Sec_Fetch_Dest="iframe")[2]
     assert b"refresh" in frame.get(there, Sec_Fetch_Dest="document", Sec_Fetch_Site="cross-site")[2]
-    assert frame.get("/preview/her-own-preview-key/p1/", Sec_Fetch_Dest="iframe")[0] == 403  # her key alone opens nothing
-    ada.post("/api/account/action", {"action": "sign_out"})
+    assert frame.get("/lumiere/preview/her-own-preview-key/p1/", Sec_Fetch_Dest="iframe")[0] == 403  # her key alone opens nothing
+    ada.post("/lumiere/api/account/action", {"action": "sign_out"})
     assert frame.get(there, Sec_Fetch_Dest="iframe", Sec_Fetch_Site="cross-site")[0] in (401, 403)
 
 
@@ -872,31 +952,31 @@ def test_a_full_server_says_so_and_ends_nobody_who_is_there(tmp_path):
     site = Site(tmp_path, running=1)
     try:
         ada, bo = Browser(site).sign_in(), Browser(site).sign_in("bo@example.com")
-        tab = ada.open("GET", "/api/events")
+        tab = ada.open("GET", "/lumiere/api/events")
         tab.readline()
         app, hers = site.web.apps._apps[ada.session.account], proc(site, ada)
         app.last -= 10_000
-        status, head, body = bo.get("/")
+        status, head, body = bo.get("/lumiere")
         assert status == 503 and b"taken right now" in body and b"atelier.css" in body and "sandbox" not in head["Content-Security-Policy"]
-        status, _head, body = bo.get("/api/state")
+        status, _head, body = bo.get("/lumiere/api/state")
         assert status == 503 and json.loads(body)["code"] == "full"
         assert tab.readline() is not None and hers.poll() is None
         tab.close()
         ada.sock.close()
         assert until(lambda: not app.uses)
-        assert bo.get("/api/state")[0] == 503  # just closed: that may be a reload
+        assert bo.get("/lumiere/api/state")[0] == 503  # just closed: that may be a reload
         app.last -= 10_000
         (webapps.home(ada.session.account, tmp_path) / "busy").touch()
-        assert bo.get("/api/state")[0] == 503 and hers.poll() is None  # work goes on without a tab
+        assert bo.get("/lumiere/api/state")[0] == 503 and hers.poll() is None  # work goes on without a tab
         (webapps.home(ada.session.account, tmp_path) / "busy").unlink()
-        assert bo.get("/api/state")[0] == 200 and hers.poll() is not None
+        assert bo.get("/lumiere/api/state")[0] == 200 and hers.poll() is not None
     finally:
         site.close()
 
 
 @unix
 def test_hers_ends_when_nobody_is_there_and_starts_again(site, ada):
-    ada.get("/api/sessions")
+    ada.get("/lumiere/api/sessions")
     app, hers = site.web.apps._apps[ada.session.account], proc(site, ada)
     assert until(lambda: not app.uses)  # the answer is here a moment before its request is over there
     site.web.apps.look()
@@ -904,7 +984,7 @@ def test_hers_ends_when_nobody_is_there_and_starts_again(site, ada):
     app.last -= 901
     site.web.apps.look()
     assert hers.poll() is not None and not app.path.exists() and site.web.apps.running() == []
-    assert ada.get("/api/sessions")[0] == 200
+    assert ada.get("/lumiere/api/sessions")[0] == 200
 
 
 @unix
@@ -913,14 +993,14 @@ def test_the_one_whose_person_is_gone_longest_makes_room(tmp_path):
     try:
         people = [Browser(site).sign_in(f"{n}@example.com") for n in ("a", "b", "c", "d")]
         for b in people[:3]:
-            assert b.get("/api/state")[0] == 200
+            assert b.get("/lumiere/api/state")[0] == 200
         apps = [site.web.apps._apps[b.session.account] for b in people[:3]]
         assert until(lambda: not any(a.uses for a in apps))
-        tab = people[0].open("GET", "/api/events")
+        tab = people[0].open("GET", "/lumiere/api/events")
         tab.readline()
         for app, gone in zip(apps, (9000, 500, 700), strict=True):
             app.last -= gone
-        assert people[3].get("/api/state")[0] == 200
+        assert people[3].get("/lumiere/api/state")[0] == 200
         assert site.web.apps.running() == sorted(people[i].session.account for i in (0, 1, 3))  # c: a has a tab
         tab.close()
     finally:
@@ -929,23 +1009,23 @@ def test_the_one_whose_person_is_gone_longest_makes_room(tmp_path):
 
 @unix
 def test_one_that_ended_by_itself_is_started_again_for_the_next_request(site, ada):
-    assert ada.get("/api/state")[0] == 200
+    assert ada.get("/lumiere/api/state")[0] == 200
     hers = proc(site, ada)
-    ada.get("/api/exit")
+    ada.get("/lumiere/api/exit")
     hers.wait(10)
-    assert ada.post("/api/send", {"text": "hi"})[0] == 200 and proc(site, ada).pid != hers.pid
+    assert ada.post("/lumiere/api/send", {"text": "hi"})[0] == 200 and proc(site, ada).pid != hers.pid
 
 
 @unix
 def test_a_restart_and_the_space_she_takes(site, ada):
     account = ada.session.account
-    assert ada.get("/api/state")[0] == 200
+    assert ada.get("/lumiere/api/state")[0] == 200
     hers, home = proc(site, ada), webapps.home(account, site.root)
 
     def restart(**more):
-        return ada.post("/api/account/action", {"action": "restart", **more})
+        return ada.post("/lumiere/api/account/action", {"action": "restart", **more})
 
-    tab = ada.open("GET", "/api/events")  # an open page doesn't stand in the way, work does
+    tab = ada.open("GET", "/lumiere/api/events")  # an open page doesn't stand in the way, work does
     tab.readline()
     (home / "busy").touch()
     status, answer = restart()
@@ -953,19 +1033,19 @@ def test_a_restart_and_the_space_she_takes(site, ada):
     assert restart(sure="yes")[0] == 409
     (home / "busy").unlink()
     assert restart()[0] == 200 and hers.poll() is not None
-    assert ada.get("/api/state")[0] == 200 and proc(site, ada).pid != hers.pid
+    assert ada.get("/lumiere/api/state")[0] == 200 and proc(site, ada).pid != hers.pid
     hers = proc(site, ada)
     (home / "busy").touch()
     assert restart(sure=True)[0] == 200 and hers.poll() is not None
-    assert ada.post("/api/account/action", {"action": "restart"}, Origin="https://evil.example")[0] == 403
-    assert ada.get("/api/state")[0] == 200
+    assert ada.post("/lumiere/api/account/action", {"action": "restart"}, Origin="https://evil.example")[0] == 403
+    assert ada.get("/lumiere/api/state")[0] == 200
     hers = proc(site, ada)
     for _n in range(w.RESTARTS):
         last = restart()[0]
     assert last == 429 and hers.poll() is None
     # the plain process of development: its folder's size, looked at now and then
     def space():
-        return ada.post("/api/account/action", {"action": "about"})[1]["info"]["space"]
+        return ada.post("/lumiere/api/account/action", {"action": "about"})[1]["info"]["space"]
     first = space()
     (home / "big").write_bytes(b"x" * 100_000)
     assert space() == first and first["most_bytes"] == 0
@@ -981,18 +1061,18 @@ def test_a_restart_and_the_space_she_takes(site, ada):
 
 @unix
 def test_one_that_does_not_answer_is_restarted_after_a_yes(site, ada, monkeypatch):
-    ada.get("/api/state")
+    ada.get("/lumiere/api/state")
     hers = proc(site, ada)
     monkeypatch.setattr(webapps.App, "ask", lambda *_a, **_k: (_ for _ in ()).throw(OSError("silent")))
-    status, answer = ada.post("/api/account/action", {"action": "restart"})
+    status, answer = ada.post("/lumiere/api/account/action", {"action": "restart"})
     assert status == 409 and "doesn't answer" in answer["error"] and hers.poll() is None
-    assert ada.post("/api/account/action", {"action": "restart", "sure": True})[0] == 200 and hers.poll() is not None
+    assert ada.post("/lumiere/api/account/action", {"action": "restart", "sure": True})[0] == 200 and hers.poll() is not None
 
 
 @unix
 def test_a_stopped_one_is_started_for_what_she_planned(site, ada):
     account, apps, clock = ada.session.account, site.web.apps, site.clock
-    ada.get("/api/state")
+    ada.get("/lumiere/api/state")
     due = webapps.home(account, site.root) / "due"
 
     def left(said, for_=901):
@@ -1025,7 +1105,7 @@ def test_a_stopped_one_is_started_for_what_she_planned(site, ada):
     apps.most = 8
     apps.look()
     assert until(lambda: apps.running() == [account])
-    assert ada.get("/api/state")[0] == 200 and not apps._apps[account].alone
+    assert ada.get("/lumiere/api/state")[0] == 200 and not apps._apps[account].alone
     for nonsense in ("soon", True, float("nan"), clock() + 1e9, None, [1]):
         assert plans.bounded(nonsense, clock()) is None
     assert left("never") and apps.planned.ready() == []
@@ -1039,15 +1119,15 @@ def test_she_is_told_her_person_s_name_and_rights(site, ada):
         db.execute("UPDATE accounts SET name = 'ada' WHERE id = ?", (account,))
     marker = hosts.limited_marker(account, site.root)
     marker.parent.mkdir(parents=True, exist_ok=True)
-    ada.get("/api/state")
+    ada.get("/lumiere/api/state")
     hers = proc(site, ada)
-    tab = ada.open("GET", "/api/events")
+    tab = ada.open("GET", "/lumiere/api/events")
     tab.readline()
     marker.touch()  # the owner: alice server tools off
     assert site.web.given(account) == {"name": "ada", "limited": True}
     site.web.apps.look()
     assert hers.poll() is not None  # at once, whoever is there
-    assert ada.get("/api/state")[0] == 200 and site.web.apps._apps[account].limited
+    assert ada.get("/lumiere/api/state")[0] == 200 and site.web.apps._apps[account].limited
     site.web.conf = dataclasses.replace(site.web.conf, new_account_tools=True)  # containers: the owner lets them
     assert not site.web.given(account)["limited"]
 
@@ -1075,7 +1155,7 @@ def test_what_is_left_of_an_account_that_is_gone_is_removed(tmp_path):
     try:
         ada = Browser(site).sign_in()
         account = ada.session.account
-        ada.get("/api/state")
+        ada.get("/lumiere/api/state")
         assert set(boxes.kept) == {"acc_gone", account}
         serve.tidy(site.api)
         assert set(boxes.kept) == {account}
@@ -1102,9 +1182,9 @@ def test_one_that_doesn_t_start_is_said_and_not_tried_at_once(tmp_path):
     try:
         b = Browser(site).sign_in()
         for _n in range(3):
-            status, _head, body = b.get("/api/state")
+            status, _head, body = b.get("/lumiere/api/state")
             assert status == 503 and json.loads(body)["code"] == "down"
-        assert len(tries) == 1 and b.get("/")[0] == 503
+        assert len(tries) == 1 and b.get("/lumiere")[0] == 503
     finally:
         site.close()
 
@@ -1113,38 +1193,38 @@ def test_one_that_doesn_t_start_is_said_and_not_tried_at_once(tmp_path):
 def test_sessions_end_unused_and_after_all(site):
     b = Browser(site).sign_in(own=False)
     for _n in range(17):  # used all the time: eight hours in all
-        assert b.get("/")[0] == 200
+        assert b.get("/lumiere")[0] == 200
         site.clock.now += 29 * 60
-    assert b.get("/")[0] == 303
+    assert b.get("/lumiere")[0] == 303
     b = Browser(site).sign_in(own=False)
     site.clock.now += 29 * 60
-    assert b.post("/api/focus")[0] == 200  # an open tab says that by itself
+    assert b.post("/lumiere/api/focus")[0] == 200  # an open tab says that by itself
     site.clock.now += 2 * 60
-    assert b.get("/api/state")[0] == 401
+    assert b.get("/lumiere/api/state")[0] == 401
     own = Browser(site).sign_in(own=True)
     site.clock.now += 6 * 24 * 3600
-    assert own.post("/api/send")[0] == 200
+    assert own.post("/lumiere/api/send")[0] == 200
     site.clock.now += 8 * 24 * 3600
     site.web.browsers.tidy()
-    assert site.store._row("SELECT COUNT(*) FROM browsers")[0] == 0 and own.get("/")[0] == 303
+    assert site.store._row("SELECT COUNT(*) FROM browsers")[0] == 0 and own.get("/lumiere")[0] == 303
 
 
 @unix
 def test_the_account_going_away_takes_the_session_and_hers_with_it(site, ada):
-    r = ada.open("GET", "/api/events")
+    r = ada.open("GET", "/lumiere/api/events")
     r.readline()
     account = ada.session.account
     hers = proc(site, ada)
     site.api.drop_account(account)
     r.read()
-    assert hers.poll() is not None and ada.get("/api/state")[0] == 401
+    assert hers.poll() is not None and ada.get("/lumiere/api/state")[0] == 401
     # closed by another process (alice server remove): the marker alone is enough
     b = Browser(site).sign_in()
-    assert b.get("/api/state")[0] == 200
+    assert b.get("/lumiere/api/state")[0] == 200
     account = b.session.account
     hers = proc(site, b)
     cloud.mark_removed(account, site.root)
-    assert b.get("/api/state")[0] == 401
+    assert b.get("/lumiere/api/state")[0] == 401
     site.web.apps.look()
     assert hers.poll() is not None
 
@@ -1154,19 +1234,19 @@ def test_devices_see_the_browsers_and_can_end_them(site, tmp_path):
     pc = signed_up(site, tmp_path)
     b = Browser(site).sign_in()
     assert b.session.account == pc.account
-    kinds = {d["kind"] for d in b.post("/api/account/action", {"action": "devices"})[1]["devices"]}
+    kinds = {d["kind"] for d in b.post("/lumiere/api/account/action", {"action": "devices"})[1]["devices"]}
     assert "web" in kinds and len(kinds) == 2
     listed = pc._request("GET", "/v1/devices")
     assert [x["kind"] for x in listed["browsers"]] == ["web"] and all(d["kind"] != "web" for d in listed["devices"])
-    assert b.post("/api/account/action", {"action": "approve", "device": "x"})[1]["code"] == "needs_app"
+    assert b.post("/lumiere/api/account/action", {"action": "approve", "device": "x"})[1]["code"] == "needs_app"
     pc._request("POST", "/v1/browsers/end", {"browser": listed["browsers"][0]["id"]})
-    assert b.get("/")[0] == 303
+    assert b.get("/lumiere")[0] == 303
 
 
 @unix
 def test_an_account_used_only_in_a_browser_isn_t_unused(site, ada):
     account = ada.session.account
-    ada.get("/api/state")
+    ada.get("/lumiere/api/state")
     site.clock.now += 40 * 24 * 3600
     serve.tidy(site.api)
     assert site.store.account_count() == 1 and account in site.store.unused_accounts()  # her folder is what keeps it
@@ -1183,7 +1263,7 @@ def test_using_a_browser_puts_off_starting_over(site, tmp_path):
         site.store._insert_device(db, pc.account, asker.keys.public, "thief", "pc", "pending", None, site.clock())
     at = site.store.ask_reset(pc.account, asker.keys.device_id)
     site.clock.now += 5 * 24 * 3600
-    assert b.get("/")[0] == 200
+    assert b.get("/lumiere")[0] == 200
     assert site.store.reset_asked(pc.account)[1] >= at + 5 * 24 * 3600 - 60 and at == site.clock.now - 5 * 24 * 3600 + RESET_WAIT
 
 
@@ -1195,9 +1275,9 @@ def test_the_real_app_answers_on_its_socket_and_on_no_port(tmp_path):
     site = Site(tmp_path, launch=webapps.process_command)
     try:
         b = Browser(site).sign_in()
-        status, _head, body = b.get("/api/state")
+        status, _head, body = b.get("/lumiere/api/state")
         assert status == 200 and json.loads(body)["place"] == "web", (webapps.home(b.session.account, tmp_path), site.logs)
-        assert json.loads(b.get("/api/hello")[2])["place"] == "web"
+        assert json.loads(b.get("/lumiere/api/hello")[2])["place"] == "web"
         app = site.web.apps._apps[b.session.account]
         assert [c for c in psutil.Process(proc(site, b).pid).net_connections("inet") if c.status == "LISTEN"] == []
         with webapps.connect(app.path) as sock:  # whoever reaches the socket still needs the key
@@ -1207,3 +1287,21 @@ def test_the_real_app_answers_on_its_socket_and_on_no_port(tmp_path):
                                                capture_output=True, text=True).stdout
     finally:
         site.close()
+
+
+@unix
+def test_an_invitation_opens_an_account_in_the_browser_without_a_mail_address(tmp_path):
+    """What the owner of a server without mail or Google hands out (alice server invite)."""
+    made = Site(tmp_path)
+    try:
+        code = made.store.make_invite()
+        b, key = Browser(made), Authenticator()
+        found = b.begin()[0]
+        b.page(found, "open")
+        assert b.page(found, "invite", 400, code="AAAA-BBBB")["code"] == "invite"
+        assert b.page(found, "invite", code=code) == {"next": "new"}
+        assert len(b.touch(found, key, new=True)["codes"]) == 10
+        r = b.open("GET", b.page(found, "codes")["back"])
+        assert (r.status, r.headers["Location"]) == (303, "/lumiere") and b.get("/lumiere")[0] == 200
+    finally:
+        made.close()

@@ -1,7 +1,7 @@
 /* ALICE on the phone: the base layer. m.html imports it into the low "alice" layer, so atelier.css, parts.css and dm.css win
    over it; it draws the pieces m.js makes itself (sheets, projects, the computer, a call). */
-@font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist"; src: url("Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   color-scheme: light;
   --bg: #ffffff;

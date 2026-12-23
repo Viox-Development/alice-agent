@@ -3,7 +3,7 @@
    feeds, the test set, a service, the plugins, a report. alice/app/own_files.py says which files that may be. The window
    is each page's own (showDialog: a dialog on the computer's page, a sheet on the phone's). */
 
-const ownUrl = (path, more) => "/api/own/get?path=" + encodeURIComponent(path) + (more || "");
+const ownUrl = (path, more) => aliceAt("/api/own/get?path=") + encodeURIComponent(path) + (more || "");
 
 function ownDownload(path) {
   const a = document.createElement("a");
@@ -81,7 +81,7 @@ async function ownOpen(path, back) {
 function ownSize(n) { return n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
 
 /* ------------------------------------------------------------------ signing in to a service */
-const connectBack = () => location.origin + "/connect/return";
+const connectBack = () => location.origin + aliceAt("/connect/return");
 
 /* Connect (Google, Spotify, ...) in a browser: the service's page opens in a tab, and comes back to the account server
    (alice/account/connect_return.py). Called from the press itself: a tab that opens later is blocked. As an app on a

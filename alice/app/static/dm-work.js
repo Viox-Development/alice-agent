@@ -123,6 +123,7 @@ function dmwNav(w) {
 /* ================================================================== a task chat */
 function dmWorkPage(w) {
   dmwPage(async (body, entry) => {
+    entry.at = "focus\nw:" + w.id;  // its address on the web (web-address.js)
     const draw = (items) => {
       body.replaceChildren();
       const state = wvTaskState(w);

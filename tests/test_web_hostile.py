@@ -41,7 +41,7 @@ def two(tmp_path):
     """The bad one, whose ALICE runs, and somebody else, in a server with one place."""
     site = Site(tmp_path, launch=hostile, running=1)
     bad, good = Browser(site).sign_in("bad@example.com"), Browser(site).sign_in("good@example.com")
-    assert bad.get("/api/state")[0] == 200
+    assert bad.get("/lumiere/api/state")[0] == 200
     app = site.web.apps._apps[bad.session.account]
     assert until(lambda: not app.uses)
     yield site, bad, good, app
@@ -75,7 +75,7 @@ def test_she_can_t_keep_her_place_by_the_way_she_answers(two, monkeypatch, what)
     mode(site, bad, what)
     app.last -= webapps.LONGEST + 1
     came: list[int] = []
-    asks = threading.Thread(target=lambda: came.append(good.get("/api/state")[0]), daemon=True)
+    asks = threading.Thread(target=lambda: came.append(good.get("/lumiere/api/state")[0]), daemon=True)
     asks.start()
     asks.join(12)
     assert came == [200]
@@ -139,11 +139,11 @@ def test_large_requests_share_the_memory_there_is_for_them(two, monkeypatch):
     head = {"Host": APP, "Origin": ORIGIN, "X-Alice-Token": bad.token, "Content-Length": "3000000",
             "Cookie": "; ".join(f"{k}={v}" for k, v in bad.cookies.items())}
     with socket.create_connection(("127.0.0.1", bad.site.httpd.server_address[1])) as slow:
-        slow.sendall(("POST /api/account/action HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in head.items()) + "\r\n{").encode())
+        slow.sendall(("POST /lumiere/api/account/action HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in head.items()) + "\r\n{").encode())
         time.sleep(0.3)
-        assert good.post("/api/account/action", {"action": "about", "x": " " * 3_000_000})[1]["code"] == "busy"
-        assert good.post("/api/account/action", {"action": "about"})[0] == 200  # a small one always has room
-    assert until(lambda: good.post("/api/account/action", {"action": "about", "x": " " * 3_000_000})[0] == 200)
+        assert good.post("/lumiere/api/account/action", {"action": "about", "x": " " * 3_000_000})[1]["code"] == "busy"
+        assert good.post("/lumiere/api/account/action", {"action": "about"})[0] == 200  # a small one always has room
+    assert until(lambda: good.post("/lumiere/api/account/action", {"action": "about", "x": " " * 3_000_000})[0] == 200)
 
 
 @unix
@@ -151,7 +151,7 @@ def test_nobody_shows_others_a_page_at_this_address(two):
     """An address of a preview is no place to host a page for the world: a browser that says nothing of what it asks for
     (or a program) gets none without the session."""
     site, bad, _good, _app = two
-    there = bad.get("/preview/her-own-preview-key/p1/index.html", Sec_Fetch_Dest="iframe")[1]["Location"]
+    there = bad.get("/lumiere/preview/her-own-preview-key/p1/index.html", Sec_Fetch_Dest="iframe")[1]["Location"]
     page = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Sec_Fetch_Site": None}
     assert Browser(site).get(there, **page)[0] == 403
     assert bad.get(there, **page)[0] == 200
@@ -172,7 +172,7 @@ def test_a_browser_that_was_used_puts_off_starting_over_after_it_is_signed_out(t
         for _day in range(8):  # each day a shared computer, and signed out after
             site.clock.now += 24 * 3600
             owner = Browser(site).sign_in(own=False)
-            assert owner.post("/api/account/action", {"action": "sign_out"})[0] == 200
+            assert owner.post("/lumiere/api/account/action", {"action": "sign_out"})[0] == 200
         assert site.web.browsers.of(account) == []
         assert site.store.reset_asked(account)[1] >= site.clock.now + RESET_WAIT - 60
         with pytest.raises(AccountError):

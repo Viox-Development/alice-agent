@@ -1445,6 +1445,7 @@ function newProject() {
 }
 function openProject(p) {
   push("proj", p.title || _("Project"), (body, entry) => {
+    entry.at = "scenes\n" + p.id;  // its address on the web (web-address.js)
     const draw = async () => {
       const d = await api("/api/project?id=" + encodeURIComponent(p.id));
       if (!d || !d.id) { body.replaceChildren(el("div", "empty", (d && d.error) || _("Could not open the project"))); return; }
@@ -1939,7 +1940,7 @@ function renderBell() {
 function who(text, ts) {
   const w = el("div", "who");
   const img = el("img");
-  img.src = "/static/alice.png";
+  img.src = aliceAt("/static/alice.png");
   img.alt = "";
   w.append(img, document.createTextNode(text));
   if (ts) w.appendChild(el("span", "t", rel(ts)));
@@ -2064,7 +2065,7 @@ function drawCall() {
   const orb = el("button", "c-orb");
   orb.setAttribute("aria-label", c.mode === "speaking" ? _("Interrupt and talk") : _("Talk"));
   const img = el("img");
-  img.src = "/static/alice.png";
+  img.src = aliceAt("/static/alice.png");
   img.alt = "";
   orb.append(el("i", "r1"), el("i", "r2"), img);
   orb.addEventListener("click", () => { if (c.state === "active") { haptic(14); bargeIn(); } });

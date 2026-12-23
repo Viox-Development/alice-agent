@@ -167,7 +167,7 @@ function mkRender(text, path) {
   for (const code of box.querySelectorAll("code.language-chartsview")) {
     const pre = code.closest("pre") || code;
     const note = el("p", "mk-chart-note", ALICE_WEB ? _("Chart: the wide page draws it.") + " " : _("Chart: open this note on the computer to see it."));
-    if (ALICE_WEB) { const a = el("a", "", _("Open")); a.href = "/?desktop"; note.appendChild(a); }
+    if (ALICE_WEB) { const a = el("a", "", _("Open")); a.href = location.pathname + "?desktop"; note.appendChild(a); }
     pre.replaceWith(note);
   }
   return box;
@@ -175,6 +175,7 @@ function mkRender(text, path) {
 
 function mkOpen(path) {
   push("mem", mkLabel(mkStem(path)), async (body, entry) => {
+    entry.at = "memory\n" + path;  // its address on the web (web-address.js)
     const draw = async () => {
       body.replaceChildren(el("p", "dm-none", "…"));
       if (!MK.names) await mkLoad();

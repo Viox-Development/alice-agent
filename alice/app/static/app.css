@@ -1,7 +1,7 @@
 /* ALICE: warm charcoal surfaces, one clay accent, one font family (Geist). Color, spacing, radius and font size
    come only from here; components write no fixed values. The phone (m.css) and the HUD (hud/style.py) use the same palette. */
-@font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist"; src: url("Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   --vh: 1vh;
   --vw: 1vw;

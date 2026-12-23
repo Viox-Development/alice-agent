@@ -180,7 +180,7 @@ def test_the_page_after_a_sign_in_uses_the_fonts_this_app_serves():
 
     from alice.app import server
 
-    fonts = re.findall(r'url\("/static/([^"]+)"\)', src("linked.css"))
+    fonts = re.findall(r'url\("([^"/]+)"\)', src("linked.css"))
     assert "Geist.woff2" in fonts and any(f.startswith("SourceSerif4") for f in fonts)
     for name in fonts:
         assert (Path(server.__file__).parent / "static" / name).is_file()

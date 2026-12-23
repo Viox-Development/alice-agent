@@ -11,7 +11,7 @@ function acctScene(root, o) {
   root.classList.add("acct-scene");
   if (o.face) {
     const img = el("img", "acct-face");
-    img.src = "/static/alice.png";
+    img.src = aliceAt("/static/alice.png");
     img.alt = "";
     root.appendChild(img);
   }
@@ -326,8 +326,13 @@ function acctOutBtn() {
 /* The same page for a browser (alice/account/web.py answers): the account as it is and who is signed in. A browser holds
    none of the account's keys, so what needs them (letting a device in, the recovery code, deleting the account) stays in
    its place and says where it is done. */
+function sxWebShow(devices) { WEB_AT.devices = devices; return showSettings("account"); }
 async function sxWebHome(page) {
-  const [cloud, about, devices] = await Promise.all([api("/api/cloud/state"), acctRead("about"), acctRead("devices")]);
+  if (WEB_AT.devices) {  // /account/devices
+    page.appendChild(sxActions(sxBtn(_("Back"), () => sxWebShow(false), "q")));
+    return sxWebDevices(page, await acctRead("devices"));
+  }
+  const [cloud, about] = await Promise.all([api("/api/cloud/state"), acctRead("about")]);
   const info = (about.ok && about.info) || {};
   if (info.reset) page.appendChild(sxNote(_("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.", { date: sxDay(info.reset.at) }), "bad"));
   const here = sxSection(page, _("ALICE in the cloud"));
@@ -337,7 +342,8 @@ async function sxWebHome(page) {
   here.appendChild(cloud && !cloud.error
     ? sxLine(_("Cloud chats of your phone and computer"), _("They are under Sessions with a cloud beside them. A new one shows up on those devices too."), sxBtn(_("New cloud chat"), () => { closeSettingsWindow(); newCloudChat(); }))
     : sxLine(_("Cloud chats of your phone and computer"), _("They can't be shown right now. Your chats on this page aren't affected.")));
-  sxWebDevices(page, devices);
+  sxSection(page, _("Your devices")).appendChild(sxLine(_("Browsers and devices"), _("Who is signed in to your account, and signing one of them out."),
+    sxBtn(_("Show"), () => sxWebShow(true))));
   if (info.ways) sxCloudSignIn(page, info.ways);
   if ("codes" in info) {  // the browser's own spare keys (alice/account/second.py): the other codes of the account stay as they are
     sxSection(page, _("Backup codes")).appendChild(sxLine(_("{n} left", { n: info.codes }),
@@ -398,8 +404,8 @@ async function webSignOut(everywhere) {
   const r = await acctRead(everywhere === true ? "sign_out_everywhere" : "sign_out");
   if (r.ok) webLeave(); else toast(r.error || _("didn't work"));
 }
-// To the sign-in page, with what this browser kept cleared away where mode.js knows how.
-function webLeave() { if (typeof aliceLeave === "function") aliceLeave(); else location.replace("/"); }
+// To the way in, with what this browser kept cleared away (mode.js).
+function webLeave() { aliceLeave(aliceAt("")); }
 
 /* Signed in: where the cloud stands, then everything about the account. */
 async function sxCloudHome(page, d) {

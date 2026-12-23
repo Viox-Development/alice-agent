@@ -300,19 +300,19 @@
     const token = meta ? meta.content : "";
     return {
       kind: "served", bundled: false, token,
-      url: (path) => path,
+      url: (path) => aliceAt(path),
       host: () => location.host,
       fetch(path, init) {
         const o = Object.assign({}, init || {});
         const h = new Headers(o.headers || {});
         if (!h.has("X-Alice-Token")) h.set("X-Alice-Token", token);
         o.headers = h;
-        const answer = fetch(path, o);
+        const answer = fetch(aliceAt(path), o);
         if (typeof aliceSignedOut === "function") answer.then((r) => aliceSignedOut(r.status, r), () => { /* the caller's */ });
         return answer;
       },
       // the HttpOnly cookie set when the page opened carries the key (alice/app/phone.py), or says who asks (alice/account/web.py)
-      events: () => new EventSource("/api/events"),
+      events: () => new EventSource(aliceAt("/api/events")),
       hello: async () => null,
       onChange() { /* one address */ },
     };

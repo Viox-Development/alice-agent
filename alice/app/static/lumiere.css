@@ -58,6 +58,8 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-nav-b[aria-current], .lu-scene[aria-current], .sess[aria-current] { background: var(--at-ghost-sel); font-weight: 500; }
 .lu-rail-part > header { display: flex; align-items: center; height: 32px; margin: 18px 0 4px; padding-inline-start: 8px; color: var(--at-text-2); }
 .lu-rail-part > header h3 { flex: 1; font-size: var(--at-fs-small); font-weight: 500; }
+.lu-rail-part > header h3 button { all: unset; cursor: pointer; }
+.lu-rail-part > header h3 button:focus-visible { outline: 2px solid var(--at-run); outline-offset: 3px; border-radius: 4px; }
 .lu-scenes { display: grid; gap: 2px; max-height: none; overflow: visible; }
 .lu-scene { padding-inline-start: 7px; }
 .lu-scene .lu-tile, .lu-find-row .lu-tile, .lu-scene-mark .lu-tile { width: 22px; height: 22px; border-radius: 7px; }
@@ -347,6 +349,10 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 
 /* ================================================================== pages drawn by ui.js and tasks.js */
 #pageView { flex: 1; min-height: 0; overflow-y: auto; }
+.lu-scenes-page { max-width: 720px; margin: 0 auto; padding: 72px 24px 40px; }
+.lu-scenes-page > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.lu-scenes-page > header h1 { margin: 0; }
+.lu-scenes-page > p { margin: 8px 0 20px; }
 #app.in-page :is(#scroller, #dock), #app.in-project #scroller, #app.in-project:not(.chan) #dock, #statusbar { display: none; }
 /* the head line stands over the page; only what is in it takes a click */
 #app.in-page .lu-head { position: absolute; inset: 0 0 auto; z-index: 2; pointer-events: none; }

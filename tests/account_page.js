@@ -81,7 +81,7 @@ const ctx = {
   // an answer is a body (200), or [status, body]; a list of answers under { next: [...] } is used up one by one
   fetch: async (url, o) => {
     if (offline) throw new TypeError("network");
-    const action = url.replace("/v1/link/", ""), body = JSON.parse(o.body);
+    const action = url.replace("/account/v1/link/", ""), body = JSON.parse(o.body);
     if (o.method !== "POST" || body.link !== place.hash.slice(1)) throw new Error("a request without its link");
     calls.push([action, body]);
     let a = answers[action];

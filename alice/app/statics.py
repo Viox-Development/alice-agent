@@ -17,7 +17,7 @@ from alice.i18n import language as ui_language
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "lumiere.css": "text/css", "parts.css": "text/css", "parts.js": "text/javascript", "prism.css": "text/css", "prism.js": "text/javascript", "pane.js": "text/javascript", "mode.js": "text/javascript", "place.js": "text/javascript", "push-worker.js": "text/javascript", "web-push.js": "text/javascript", "web-mic.js": "text/javascript", "web-files.js": "text/javascript", "lumiere.js": "text/javascript",
+                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "lumiere.css": "text/css", "parts.css": "text/css", "parts.js": "text/javascript", "prism.css": "text/css", "prism.js": "text/javascript", "pane.js": "text/javascript", "mode.js": "text/javascript", "place.js": "text/javascript", "push-worker.js": "text/javascript", "web-push.js": "text/javascript", "web-mic.js": "text/javascript", "web-files.js": "text/javascript", "web-address.js": "text/javascript", "lumiere.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "md.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "window-api.js": "text/javascript", "mic-worklet.js": "text/javascript", "live.css": "text/css", "linked.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-cloud.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-account.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
@@ -121,10 +121,11 @@ def _catalog_script(lang: str) -> tuple[str, bytes, bytes | None]:
     return etag, raw, packed
 
 
-def _page(name: str, token: str, lang: str = "", place: str = "") -> str:
+def _page(name: str, token: str, lang: str = "", place: str = "", base: str = "") -> str:
     """An app page with its token, language and translations filled in (static/i18n.js reads the JSON block, and
     the catalog from the script tag that follows it, see _catalog_script). lang: the reader's, where one process has
-    many (the account server); place: "web" for a page in a browser, which mode.js and the pages read."""
+    many (the account server); place: "web" for a page in a browser, which mode.js and the pages read; base: the path under
+    which /static/ and /api/ lie there."""
     from alice.i18n import DEFAULT, languages, locale
 
     lang = lang or ui_language()
@@ -137,7 +138,10 @@ def _page(name: str, token: str, lang: str = "", place: str = "") -> str:
         data += f'</script>\n<script src="/static/i18n/{lang}.js?v={version}">'
     page = (STATIC / name).read_text(encoding="utf-8")
     if place:
-        page = page.replace("<html ", f'<html data-place="{place}" ', 1)
+        page = page.replace("<html ", f'<html data-place="{place}" data-base="{base}" ', 1).replace('"/m.webmanifest"', '"/app.webmanifest"')
+    if base:
+        page = page.replace('"/static/', f'"{base}/static/').replace('"/app.webmanifest"', f'"{base}/app.webmanifest"')
+        data = data.replace('src="/static/', f'src="{base}/static/')
     return page.replace("{{TOKEN}}", token).replace("{{LANG}}", lang).replace("{{I18N}}", data)
 
 

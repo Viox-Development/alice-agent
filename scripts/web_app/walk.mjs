@@ -23,7 +23,8 @@ const start = JSON.parse(readFileSync(startFile, "utf8").split("\n").find((l) =>
 const TR = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../alice/locales/tr.json"), "utf8"));
 let english = false;  // Safari speaks the machine's language, and the first page is sent in the browser's
 const T = (text) => { if (!(text in TR)) throw new Error(`no Turkish for "${text}"`); return english ? text : TR[text]; };
-const APP = new URL(start.url).origin;
+const ORIGIN = new URL(start.url).origin, APP = ORIGIN + "/lumiere";
+const pathOf = async (hand) => new URL(await hand.url()).pathname;
 const WIDE = { width: 1440, height: 900 }, NARROW = { width: 390, height: 844 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(out, { recursive: true });
@@ -120,11 +121,13 @@ class Played extends Hand {
     page.on("response", (r) => { if (r.status() >= 400) complain("answer", `${r.request().method()} ${r.url()} ${r.status()}`); });
   }
   go(url) { return this.page.goto(url, { waitUntil: "load", timeout: 30000 }).catch((e) => { if (!/interrupted|aborted/i.test(e.message)) throw e; }); }
-  url() { return this.page.url(); }
+  async url() { return this.page.url(); }
   js(fn, arg) { return this.page.evaluate(fn, arg); }
   press(sel) { return this.page.locator(sel).first().click({ timeout: 2500 }); }
   async type(sel, text) { await this.see(sel); await this.page.locator(sel).first().click(); await this.page.keyboard.type(text, { delay: 8 }); }
   key(k) { return this.page.keyboard.press(k); }
+  back() { return this.page.goBack({ waitUntil: "commit" }); }
+  forward() { return this.page.goForward({ waitUntil: "commit" }); }
   async shot(file) {
     await this.page.bringToFront();  // what moves stands still in a tab behind another
     await sleep(250);
@@ -193,7 +196,9 @@ async function picture(hand, name) {
   await sleep(450);  // what moves in has arrived
   const wide = await hand.js(() => { const n = document.scrollingElement; return n.scrollWidth - n.clientWidth; }).catch(() => 0);
   if (wide > 1) log(`     WIDE ${hand.name}, ${name}: the page is ${wide} px wider than the screen`);
-  await hand.shot(join(out, `${hand.name}-${String(++shots).padStart(2, "0")}-${name}`));
+  const file = `${hand.name}-${String(++shots).padStart(2, "0")}-${name}`;
+  await hand.shot(join(out, file));
+  log(`     ${file} at ${decodeURI(await hand.url().catch(() => "")).split("#")[0]}`);
 }
 
 // ---------------------------------------------------------------------------------------------------- the way in
@@ -205,14 +210,21 @@ async function mailed(ask) {  // the code in the mail that ask() has sent
   return until("the mail", () => (/\b(\d{6})\b/.exec(readFileSync(file, "utf8")) || [])[1]);
 }
 async function wayIn(hand, shoot) {  // from the web address to the account page's first view
-  await hand.go(start.url);
-  await until("the way in", async () => new URL(await hand.url()).pathname === "/signin");
+  if (!(await hand.url()).endsWith("/lumiere/signin")) {
+    await hand.go(ORIGIN + "/");  // the public site, its page about ALICE, and the door in it
+    await hand.click("#to-lumiere");
+    await hand.see("#open");
+    must(await pathOf(hand) === "/lumiere", await hand.url());
+    await shoot("introduction");
+    await hand.click("#open");
+  }
+  await until("the way in", async () => await pathOf(hand) === "/lumiere/signin");
   await hand.see("form .at-btn");
   await shoot("way-in");
   await hand.click('input[name="own"]');
   await hand.click("form .at-btn");
   await hand.see(...pane("ways"));
-  must((await hand.url()).includes("/account"), await hand.url());
+  must(await pathOf(hand) === "/account/signin", await hand.url());
   await shoot("account-page");
 }
 async function address(hand, mail, shoot) {  // the address, and the code that was mailed to it
@@ -222,7 +234,7 @@ async function address(hand, mail, shoot) {  // the address, and the code that w
   await hand.click("#code button");
 }
 async function home(hand, phone) {
-  await until("ALICE's page", async () => (await hand.url()).startsWith(APP) && hand.js((names) => document.readyState === "complete"
+  await until("ALICE's page", async () => (await pathOf(hand)).match(/^\/(lumiere(?!\/signin)|account(\/devices)?$)/) && hand.js((names) => document.readyState === "complete"
     && names.every((n) => typeof window[n] === "function"), phone ? ["show", "openWebAccount"] : ["showSettings", "openWizard", "showKasa"]), 40000);
   const lang = await hand.js(() => document.documentElement.lang);
   if ((lang === "en") !== english) { english = lang === "en"; log(`     the page is in ${lang}`); }
@@ -274,14 +286,47 @@ async function note(hand, title, body) {
   await picture(hand, "memory-note");
   const kept = await hand.js(async () => {
     const h = { headers: { "X-Alice-Token": document.querySelector('meta[name="alice-token"]').content } };
-    const notes = (await (await fetch("/api/kasa/tree", h)).json()).notes.filter((n) => n.path.startsWith("notes/"));
-    return Promise.all(notes.map(async (n) => [n.path, (await (await fetch("/api/kasa/note?path=" + encodeURIComponent(n.path), h)).json()).content]));
+    const notes = (await (await fetch("/lumiere/api/kasa/tree", h)).json()).notes.filter((n) => n.path.startsWith("notes/"));
+    return Promise.all(notes.map(async (n) => [n.path, (await (await fetch("/lumiere/api/kasa/note?path=" + encodeURIComponent(n.path), h)).json()).content]));
   });
   const mine = kept.find(([, text]) => text.includes(body.split("\n")[0]));
   must(mine, "the server doesn't have the note's words");
   if (hand.page) must(mine[0] === `notes/${title}.md`, `the note is ${mine[0]}`);
 }
-const signedIn = (hand) => hand.js(async () => (await fetch("/api/state", { headers: { "X-Alice-Token": (document.querySelector('meta[name="alice-token"]') || {}).content || "" } })).status);
+const signedIn = (hand) => hand.js(async () => (await fetch("/lumiere/api/state", { headers: { "X-Alice-Token": (document.querySelector('meta[name="alice-token"]') || {}).content || "" } })).status);
+
+/* Each page at its own address: a press puts it in the address bar; opening it, loading it again, Back and Forward lead
+   there. pages: [address (or what gives it), what must be seen there, the press that leads there from the page before]. */
+async function addresses(hand, pages, phone) {
+  const on = (path) => until(`${path} in the address bar`, async () => decodeURI(await pathOf(hand)) === path || decodeURI(await pathOf(hand)).startsWith(path + "/") && /memory|focus|settings/.test(path), 12000);
+  const been = [];
+  for (const [path, seen, press] of pages) {
+    if (!press) continue;
+    await press();
+    await hand.see(seen);
+    await on(path);
+    been.push([path, seen]);
+    await sleep(1600);  // long enough to be a step of its own
+  }
+  for (const [path, seen] of been.slice(0, -1).reverse()) {
+    await hand.back();
+    // Settings opened on its first page before the one that was pressed: two presses, two steps
+    if (!phone) { await sleep(900); if ((await pathOf(hand)) === "/lumiere/settings/general") await hand.back(); }
+    await on(path);
+    await hand.see(seen);
+  }
+  if (been.length > 1) { await hand.forward(); await on(been[1][0]); await hand.see(been[1][1]); }
+  for (const [path, seen] of pages) {
+    await hand.go(ORIGIN + path);
+    await home(hand, phone);
+    await hand.see(seen);
+    await on(path);
+    await sleep(1200);
+    await on(path);  // and it stays
+    await picture(hand, `at${path.replace(/[^a-z0-9]+/gi, "-")}`.slice(0, 40));
+  }
+  return `${been.length} by a press, ${pages.length} opened`;
+}
 
 // ---------------------------------------------------------------------------------------------------- A: Chrome, all of it
 async function authenticator(ctx, page) {
@@ -376,6 +421,23 @@ async function wide(browser) {
     await talk(hand, WIDE_CHAT, "Selam, burası uçuş notları.", "hemen başlayayım");
     await shoot("scene");
   });
+  await step(hand, "every page has its address", async () => {
+    const ids = await hand.js(() => ({ scene: S.sessions.find((x) => x.channel).id, chat: S.status.session, main: LUM.main }));
+    const set = (tab) => async () => { await hand.click("#settingsBtn"); await hand.click(`#setNav [data-tab="${tab}"]`); };
+    return addresses(hand, [
+      ["/lumiere", "#dock", () => rail(hand, "chat")],
+      ["/lumiere/scenes", ".lu-scenes-page .lu-job", () => hand.click("#sideTitle")],
+      [`/lumiere/scenes/${ids.scene}`, "#app.chan-chat", () => hand.click(".lu-scenes-page .lu-job-b")],
+      ["/lumiere/focus", "#app.tasks-max", () => rail(hand, "tasks")],
+      ["/lumiere/prism", "#createKinds .pr-kind", () => rail(hand, "projects")],
+      ["/lumiere/memory", "#kasaTitle", () => rail(hand, "kasa")],
+      ["/lumiere/settings/models", "#setRows .sx-page", set("models")],
+      ["/account", "#setRows .sx-page", () => hand.click('#setNav [data-tab="account"]')],
+      ["/account/devices", "#setRows .sx-page"],
+      ["/lumiere/settings", "#setRows .sx-page"],
+      ["/lumiere", "#dock"],  // and the next step begins on ALICE's own page
+    ]);
+  });
   await step(hand, "a file and a picture with a message", async () => {
     await hand.click("#newChat");
     await until("an empty chat", async () => !(await hand.text("#messages")).trim());
@@ -395,13 +457,16 @@ async function wide(browser) {
     await hand.click("#setRows .sx-opt", "English");
     await until("English", () => hand.js(() => document.documentElement.lang === "en" && document.readyState === "complete"));
     await home(hand);
+    await hand.see("#setRows .sx-opt");  // the page loads again in the other language, and at the same address: Settings
     await shoot("english");
     must(english && (await hand.text("#rail")).includes("Focus"), "the rail isn't English");
     must(await hand.js(() => document.documentElement.dataset.mode) === "dark", "the theme didn't stay");
-    await hand.click("#settingsBtn");
     await hand.click("#setRows .sx-opt", "Türkçe");
     await until("Turkish", () => hand.js(() => document.documentElement.lang === "tr" && document.readyState === "complete"));
     await home(hand);
+    await hand.see("#setRows .sx-opt");
+    await hand.click("#setClose");
+    await until("/lumiere in the address bar", async () => (await pathOf(hand)) === "/lumiere" || (await pathOf(hand)).startsWith("/lumiere/chat/"));
   });
   const other = new Played("chrome-tab2", await ctx.newPage());
   await step(other, "a second tab keeps its own chat", async () => {
@@ -438,11 +503,13 @@ async function wide(browser) {
     await hand.click("#accountBtn");
     await shoot("account-menu");
     await hand.click("#menu .mi", T("Sign out"));
-    await until("the sign-in", async () => new URL(await hand.url()).pathname === "/signin");
-    await until("ALICE to stop answering", async () => await signedIn(hand) === 401);  // the page may still be on its way
+    await until("the sign-in", async () => new URL(await hand.url()).pathname.startsWith("/lumiere") && !(await hand.js((s) => !!document.querySelector(s), 'meta[name="alice-account"]')));
     must(!(await hand.js(() => localStorage.length)), "something stayed in the browser");
     await shoot("signed-out");
-    await until("the second tab's sign-in", async () => new URL(await other.url()).pathname === "/signin", 30000);
+    await hand.go(APP + "/scenes");  // the site's page about her, where they are now, may ask the server nothing
+    must((await pathOf(hand)) === "/lumiere/signin", await hand.url());
+    must(await signedIn(hand) === 401, "ALICE still answers");
+    await until("the second tab's sign-in", async () => new URL(await other.url()).pathname.startsWith("/lumiere") && !(await other.js((s) => !!document.querySelector(s), 'meta[name="alice-account"]')), 30000);
     await picture(other, "second-tab-signed-out");
     await other.page.close();
   });
@@ -454,7 +521,7 @@ async function wide(browser) {
     await until("a chat's words", async () => (await hand.text("#messages")).length > 40);
     const all = await hand.js(async () => {
       const h = { headers: { "X-Alice-Token": document.querySelector('meta[name="alice-token"]').content } };
-      return (await (await fetch("/api/sessions", h)).json()).length;
+      return (await (await fetch("/lumiere/api/sessions", h)).json()).length;
     });
     await shoot("chat-still-there");
     return `${all} chats`;
@@ -469,7 +536,7 @@ async function narrow(browser) {
   const hand = new Played("phone", await ctx.newPage()), shoot = (name) => picture(hand, name);
   const finger = await authenticator(ctx, hand.page), mail = "ece@example.com";
   await newAccount(hand, finger, mail);
-  if (!await step(hand, "back in ALICE", async () => { await home(hand, true); must(new URL(await hand.url()).pathname === "/m", await hand.url()); })) return;
+  if (!await step(hand, "back in ALICE", async () => { await home(hand, true); must(!!(await hand.js(() => !!document.getElementById("dmTabs"))) && await pathOf(hand) === "/lumiere", await hand.url()); })) return;
   await step(hand, "the first visit's question, skipped", async () => {
     await hand.see("#sheet .opt");
     await shoot("first-visit");
@@ -478,6 +545,12 @@ async function narrow(browser) {
     await shoot("home");
   });
   await phonePage(hand);
+  await step(hand, "every page has its address", () => addresses(hand, [
+    ["/lumiere", "#composer", () => hand.click('#dmTabs [data-tab="chat"]')],
+    ["/lumiere/focus", "#v-bell", () => hand.click('#dmTabs [data-tab="bell"]')],
+    ["/lumiere/prism", "#v-proj", () => hand.click('#dmTabs [data-tab="proj"]')],
+    ["/lumiere/scenes", "#drawer"], ["/lumiere/memory", "#v-mem"], ["/lumiere/settings/models", "#v-more .sx-page"],
+    ["/account", "#v-more .page"], ["/account/devices", "#v-more .page"]], true));
   await step(hand, "sign out, and in again", async () => {
     await hand.js(() => { show("more"); openWebAccount(); });
     await until("the account", async () => (await hand.text("#v-more")).includes(T("Sign out")));
@@ -486,7 +559,7 @@ async function narrow(browser) {
     await hand.see("#sheet .btns");
     await shoot("sign-out");
     await hand.click("#sheet .btns button", T("Sign out"));
-    await until("the sign-in", async () => new URL(await hand.url()).pathname === "/signin");
+    await until("the sign-in", async () => new URL(await hand.url()).pathname.startsWith("/lumiere") && !(await hand.js((s) => !!document.querySelector(s), 'meta[name="alice-account"]')));
     await again(hand, finger, mail, true);
     await hand.click("#sheet .opt", T("Skip for now"));
     await until("the chat", async () => (await hand.text("#msgs")).includes("Selam ALICE"));
@@ -561,6 +634,13 @@ async function shorter(hand, what, backup, phone) {
     await hand.see(".pv-host iframe");
     const text = await until("the site's words", async () => (await hand.inside(".pv-host iframe")).trim());
     await shoot("site");
+    // in a tab of its own it stands under a line that says who made it
+    await hand.go(await hand.js(() => document.querySelector(".pv-host iframe").src));
+    must((await hand.text(".made-line")).trim() === T("ALICE made this page. Never type your password or a code from your mail here."), "no line over a page of hers");
+    must((await until("the site in the tab", async () => (await hand.inside(".made-page")).trim())) === text, "another site in the tab");
+    await shoot("site-tab");
+    await hand.go(APP);
+    await home(hand);
     return `it says "${text.split("\n")[0]}"`;
   });
   await step(hand, "Memory: a note", () => note(hand, `${hand.name} notu`, `Yazan ${hand.name}\n`));
@@ -580,8 +660,8 @@ async function shorter(hand, what, backup, phone) {
   });
   await phonePage(hand);
   await step(hand, "sign out", async () => {
-    await hand.js(() => { webAccount("sign_out").then(aliceLeave); });
-    await until("the sign-in", async () => new URL(await hand.url()).pathname === "/signin", 20000);
+    await hand.js(() => { webAccount("sign_out").then(() => aliceLeave()); });
+    await until("the sign-in", async () => new URL(await hand.url()).pathname.startsWith("/lumiere") && !(await hand.js((s) => !!document.querySelector(s), 'meta[name="alice-account"]')), 20000);
     await until("ALICE to stop answering", async () => await signedIn(hand) === 401);  // the page may still be on its way
   });
 }
@@ -600,7 +680,7 @@ try {
     await picture(hand, "a-plain-page");
     plainPage.close();
     hand.cookie = async (c) => { await hand.go(start.url); await hand.ask("POST", `${hand.base}/cookie`, { cookie: { ...c, path: "/", httpOnly: true, sameSite: "Strict" } }); };
-    await shorter(hand, TEST, start.sign_in.backup[4], async () => { await hand.size(500, 900); await hand.go(`${APP}/m`); });
+    await shorter(hand, TEST, start.sign_in.backup[4], async () => { await hand.size(500, 900); await hand.go(`${APP}?phone`); });
   } else {
     const kinds = await import("playwright");
     const browser = who === "chrome" ? await kinds.chromium.launch({ channel: process.env.SHOTS_CHANNEL || "chrome" }) : await kinds[who].launch();
@@ -615,7 +695,7 @@ try {
       const hand = new Played(who, await ctx.newPage());
       hand.cookie = (c) => ctx.addCookies([{ ...c, url: start.url, httpOnly: true, secure: start.url.startsWith("https"), sameSite: "Strict" }]);
       await shorter(hand, who === "webkit" ? PAGE : TEST, start.sign_in.backup[who === "webkit" ? 1 : 0],
-        async () => { await hand.page.setViewportSize(NARROW); await hand.go(`${APP}/m`); });
+        async () => { await hand.page.setViewportSize(NARROW); await hand.go(`${APP}?phone`); });
     }
   }
 } catch (e) {

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from alice.account import passwords as pw
-from tests.test_account_client import PASSWORD, SECRET, device, fast_argon  # noqa: F401 (autouse fixture)
+from tests.test_account_client import PASSWORD, SECRET, Under, device, fast_argon  # noqa: F401 (autouse fixture)
 from tests.test_account_link import Page, Server, by_mail
 
 CLASSPATH = os.environ.get("ALICE_ANDROID_TEST_CLASSPATH", "")
@@ -84,7 +84,7 @@ def world(tmp_path, monkeypatch):
 def by_page(server, phone, address, mode="signin"):
     """The phone's sign-in in the browser, with a mailed code. Returns what the phone says after coming back."""
     begun = phone("begin", mode=mode)
-    assert re.fullmatch(re.escape(phone.url) + r"/account#[\w-]+", begun["url"]), begun
+    assert re.fullmatch(r"http://127\.0\.0\.1:\d+/account(/signin)?#[\w-]+", begun["url"]), begun
     page = Page(server, begun)
     page.call("open")
     assert phone("state", link=begun["link"]) == {"state": "opened"}
@@ -118,6 +118,30 @@ def test_a_phone_alone_makes_an_account_and_lets_a_computer_in(world):
     assert computer.get("devices", "k") == b"v"
     assert a("fingerprint")["fingerprint"] == computer.account_fingerprint()
     assert a("let_in", text=shown["text"])["code"] == "not_waiting"
+
+
+@java
+def test_a_server_under_a_path_of_its_name(world):
+    """https://alicelabs.app/account: the calls go under it, what is signed doesn't name it, the page counts from the name."""
+    server, phone, pc = world
+    under = Under(server.api.handle)
+    try:
+        a = phone()
+        a.url = under.url
+        assert by_page(server, a, "ada@example.com") == {"added": "", "state": "approved"}
+        assert a("set_up")["recovery"]
+        assert under.paths and all(p.startswith("/account/v1/") for p in under.paths)
+        assert json.loads(a("saved")["saved"])["url"] == under.url
+        computer = pc()
+        computer.url = under.url
+        by_mail(server, computer)
+        a("let_in", text=computer.approval_text()["text"])
+        assert computer.refresh_state() == "approved"
+        b = phone()
+        b.url = under.url
+        assert b("join", text=computer.invite()["text"])["state"] == "pending"
+    finally:
+        under.close()
 
 
 @java

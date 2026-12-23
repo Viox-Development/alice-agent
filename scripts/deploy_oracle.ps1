@@ -6,12 +6,13 @@ log file, then follows the log with short calls, so a slow step (apt, pip, the c
 session hanging. The server must be reachable as an ssh alias with passwordless sudo.
 
   scripts/deploy_oracle.ps1 [-Server alice-oracle] [-Ref main] [-PublicHost alice.example.com] [-Email you@x]
-                             [-MaxAccounts 50] [-WebHost app.example.com]
+                             [-MaxAccounts 50] [-Web] [-Site C:\path\to\site]
 
 Where Windows doesn't run scripts yet: powershell -ExecutionPolicy Bypass -File scripts\deploy_oracle.ps1 ...
 
 -PublicHost is needed only the first time or to change the name; the server keeps it. -MaxAccounts sets how many
-accounts the server takes; without it the setting stays as it is. -WebHost turns ALICE in the browser on, at that name.
+accounts the server takes; without it the setting stays as it is. -Web turns ALICE in the browser on, at /lumiere of that
+name; it stays on. -Site sends the folder of the public site (build.py, fetch.py, site.toml), which the server builds.
 #>
 param(
     [string]$Server = "alice-oracle",
@@ -19,7 +20,8 @@ param(
     [string]$PublicHost = "",
     [string]$Email = "",
     [int]$MaxAccounts = 0,
-    [string]$WebHost = "",
+    [switch]$Web,
+    [string]$Site = "",
     [int]$TimeoutMinutes = 45
 )
 $ErrorActionPreference = "Stop"
@@ -35,6 +37,28 @@ function Remote([string]$cmd) {
     return $out
 }
 
+$siteFile = ""
+if ($Site) {
+    foreach ($name in "build.py", "fetch.py", "site.toml") {
+        if (-not (Test-Path -LiteralPath (Join-Path $Site $name) -PathType Leaf)) { throw "-Site: there is no $name in $Site" }
+    }
+    # Windows' own tar: another one on the PATH (Git's) takes C: for the name of a machine.
+    $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+    if (-not (Test-Path -LiteralPath $tar)) { throw "-Site needs $tar (Windows 10 1803 or newer)" }
+    $siteFile = "alice-site-$stamp.tar.gz"
+    $pack = Join-Path ([IO.Path]::GetTempPath()) $siteFile
+    $from = (Resolve-Path -LiteralPath $Site).ProviderPath.TrimEnd("\")
+    try {
+        & $tar -czf $pack --exclude .git --exclude __pycache__ -C $from .
+        if ($LASTEXITCODE -ne 0) { throw "the site's folder could not be packed" }
+        & scp -q -o BatchMode=yes $pack "${Server}:$siteFile"
+        if ($LASTEXITCODE -ne 0) { throw "scp failed" }
+    } finally {
+        if (Test-Path -LiteralPath $pack) { Remove-Item -LiteralPath $pack }
+    }
+    Remote "sudo install -m 0600 -o root -g root $siteFile /root/$siteFile && rm -f $siteFile" | Out-Null
+}
+
 # Into the login's own folder, not /tmp, where another user of the server could get at it before root runs it.
 & scp -q -o BatchMode=yes $script "${Server}:alice-deploy.sh"
 if ($LASTEXITCODE -ne 0) { throw "scp failed" }
@@ -42,7 +66,8 @@ $opts = "--ref '$Ref'"
 if ($PublicHost) { $opts += " --host '$PublicHost'" }
 if ($Email) { $opts += " --email '$Email'" }
 if ($MaxAccounts -gt 0) { $opts += " --max-accounts $MaxAccounts" }
-if ($WebHost) { $opts += " --web-host '$WebHost'" }
+if ($Web) { $opts += " --web" }
+if ($siteFile) { $opts += " --site /root/$siteFile" }
 Remote "sudo install -m 0700 -o root -g root alice-deploy.sh /root/alice-deploy.sh && rm -f alice-deploy.sh && sudo systemd-run --unit=$unit --collect --property=StandardInput=null --property=StandardOutput=append:$log --property=StandardError=append:$log --property=RuntimeMaxSec=$($TimeoutMinutes*60) --property=TimeoutStopSec=300 bash /root/alice-deploy.sh $opts" | Out-Null
 Write-Host "deploy started on ${Server}: unit $unit, log $log"
 

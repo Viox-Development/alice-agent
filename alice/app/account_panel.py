@@ -132,6 +132,12 @@ class AccountPanel:
             return cl.AccountClient(url, keys, KIND, _name(), transport=transport, clock=self._clock)
         return cl.AccountClient(url, keys, KIND, _name(), transport=transport)
 
+    @staticmethod
+    def _named(d: dict[str, Any]) -> str:
+        """The server an action is about: the one the user typed, else the usual one."""
+        url = str(d.get("url") or "").strip()
+        return cl.typed(url) if url else cl.default_server()
+
     def _current(self) -> cl.AccountClient | None:
         if self._client is None:
             url = _saved_url()
@@ -188,7 +194,7 @@ class AccountPanel:
                 self._made(e.recovery_code)
                 out["recovery_code"] = e.recovery_code
             if e.code == "old" and action == "connect":
-                out["server"] = str(d.get("url") or "").strip() or cl.default_server()
+                out["server"] = self._named(d)
             return out
         except device.DeviceKeyError as e:
             return {"ok": False, "error": _("This PC's keys can't be read: {error}", error=e)}
@@ -273,7 +279,7 @@ class AccountPanel:
         if action == "connect":
             mode = str(d.get("mode") or "signin")
             if mode == "signin":
-                client = self._make(str(d.get("url") or "").strip() or cl.default_server())
+                client = self._make(self._named(d))
             else:
                 client = self._need()
             link = _Link(client, client.begin_link(self.port or "", mode), mode)
@@ -409,7 +415,7 @@ class AccountPanel:
         if action == "server":
             with self._lock:
                 c = self._current()
-            info = (c or self._make(text("url") or cl.default_server())).server_info()
+            info = (c or self._make(self._named(d))).server_info()
             return {"release": str(info.get("release") or ""), "signup": str(info.get("signup") or "open"),
                     "old": not info.get("link")}
         if action == "about":
@@ -446,7 +452,7 @@ class AccountPanel:
         if action == "reset_start":
             return {"recovery_code": self._made(self._need().start_over())}
         if action == "sign_in":
-            c = self._make(text("url") or cl.default_server())
+            c = self._make(self._named(d))
             try:
                 state = c.sign_in(text("name"), str(d.get("password") or ""), text("totp"))
             except cl.AccountClientError as e:
@@ -483,7 +489,7 @@ class AccountPanel:
         if action == "passkeys":
             c = self._need()
             keys = c.passkeys()
-            return {"available": keys is not None, "passkeys": keys or [], "page": c.url.rstrip("/") + "/passkeys"}
+            return {"available": keys is not None, "passkeys": keys or []}
         if action == "remove_passkey":
             self._need().remove_passkey(text("id"))
             return {}

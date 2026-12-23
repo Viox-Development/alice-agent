@@ -5,8 +5,11 @@
    address never carries the page's key. On the computer itself there is no cookie, and an address that the browser asks for
    by itself (the events, another page) has it. */
 const ALICE_WEB = document.documentElement.dataset.place === "web";
+// On the web everything of hers lies under one path of the address (/lumiere): her pages, her files and what a page asks.
+const ALICE_BASE = document.documentElement.dataset.base || "";
+const aliceAt = (path) => ALICE_BASE + path;
 function aliceKeyed(path, key) {
-  return ALICE_WEB ? path : path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(key);
+  return ALICE_WEB ? aliceAt(path) : path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(key);
 }
 // Whose page this is on the web, and whether they said that this browser is their own. What is kept here is kept by account.
 const ALICE_WHO = (() => {
@@ -22,11 +25,11 @@ function aliceSignedOut(status, answer) {
   else if (status === 403 && answer) answer.clone().json().then((j) => { if (j && j.code === "foreign") aliceAgain(); }, () => { /* not ours */ });
 }
 let aliceLeaving = false;
-function aliceLeave() {
+function aliceLeave(there) {
   if (aliceLeaving) return;
   aliceLeaving = true;
   document.documentElement.style.visibility = "hidden";  // the browser may show this page once more on its way back
-  aliceForget().finally(() => location.replace("/"));
+  aliceForget().finally(() => location.replace(there || aliceAt("/signin?to=" + encodeURIComponent(location.pathname))));
 }
 function aliceAgain() {
   const at = Number(sessionStorage.getItem("alice.again") || 0);
@@ -60,12 +63,14 @@ if (ALICE_WEB && ALICE_WHO.account) {
    there with the page's token. A mouse, or a narrow PC window, keeps the PC page; "?desktop" in the address keeps it on
    a phone too, for anyone who wants the PC layout there. */
 (function toPhone() {
-  if (location.pathname !== "/") return;
+  if (!ALICE_WEB && location.pathname !== "/") return;
+  if (ALICE_WEB && document.querySelector('link[rel="manifest"]') !== null) return;  // the phone's page already
   const q = new URLSearchParams(location.search);
   if (q.has("desktop")) return;
   // a touch screen with no hover, narrow in portrait or short in landscape: a phone, not a tablet or a PC
   const touch = "(hover: none) and (pointer: coarse)";
   if (!window.matchMedia(`${touch} and (max-width: 760px), ${touch} and (max-height: 500px)`).matches) return;
+  if (ALICE_WEB) return location.replace(location.pathname + "?phone");  // one address there: the server sends the other page
   const meta = document.querySelector('meta[name="alice-token"]');
   location.replace(aliceKeyed("/m", meta ? meta.content : q.get("t") || ""));
 })();

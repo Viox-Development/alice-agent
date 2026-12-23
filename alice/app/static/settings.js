@@ -492,7 +492,7 @@ function sxNav(tab) {
       b.type = "button";
       b.dataset.tab = k;
       if (k === tab) b.setAttribute("aria-current", "page");
-      b.addEventListener("click", () => showSettings(k));
+      b.addEventListener("click", () => { WEB_AT.devices = false; showSettings(k); });
       g.appendChild(b);
     }
     nav.appendChild(g);

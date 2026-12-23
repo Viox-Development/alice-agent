@@ -42,7 +42,7 @@ async function webSignOut(everywhere) {
   if (!ok) return;
   const r = await webAccount(everywhere ? "sign_out_everywhere" : "sign_out");
   if (!r.ok) { toast(r.error || _("didn't work")); return; }
-  aliceLeave();
+  aliceLeave(aliceAt(""));
 }
 
 // A line of the page: its words, a smaller line, and one thing to do.
@@ -63,11 +63,28 @@ function webDevice(sec, d, again) {
   }) : null;
   webItem(sec, d.name || kind, [kind, seen].filter(Boolean).join(" · "), out, d.state === "pending" ? "warn" : "ok");
 }
+/* The account and, under it, who is signed in: two pages, as their addresses are (/account, /account/devices). */
+function openWebDevices() {
+  push("more", _("Browsers and devices"), (body, entry) => {
+    mxPage(entry);
+    entry.at = "/account/devices";
+    const draw = async () => {
+      const list = await webAccount("devices");
+      body.replaceChildren();
+      const devs = mxSec(body, "", list.ok ? "" : list.error || _("didn't work"));
+      for (const d of list.devices || []) webDevice(devs, d, draw);
+    };
+    entry.refresh = draw;
+    body.appendChild(el("p", "mx-lead", _("Loading…")));
+    draw();
+  }, _("Account and cloud"));
+}
 function openWebAccount() {
   push("more", _("Account and cloud"), (body, entry) => {
     mxPage(entry);
+    entry.at = "/account";
     const draw = async () => {
-      const [about, list] = await Promise.all([webAbout(true), webAccount("devices")]);
+      const about = await webAbout(true);
       body.replaceChildren();
       if (!about || !about.ok) {
         mxNote(body, (about && about.error) || _("ALICE can't be reached right now"), btn("mx-btn", _("Try again"), draw));
@@ -78,8 +95,7 @@ function openWebAccount() {
 
       if (info.reset) mxNote(body, _("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.", { date: webDay(info.reset.at) }));
 
-      const devs = mxSec(body, _("Browsers and devices"), list.ok ? "" : list.error || _("didn't work"));
-      for (const d of list.devices || []) webDevice(devs, d, draw);
+      mxGo(mxSec(body, ""), _("Browsers and devices"), "", openWebDevices);
 
       const how = mxSec(body, _("How you sign in"), webWaysNote());
       const way = (kind, id, title, meta) => webItem(how, title, meta, btn("", _("Remove"), async () => {

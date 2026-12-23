@@ -1,7 +1,7 @@
 /* ALICE Live (#1538): the computer-control bar. Drawn with ALICE Atelier's tokens (atelier.css, docs/DESIGN.md): the
    capsule and the card are raised paper over whatever is on the screen, the mode is a tint carried by --k, things rise
    in and stop. The only thing that repeats is the shimmer on the line that says what ALICE is doing. */
-@font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist"; src: url("Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
 /* the browser's own margins, borders and bullets off; in a layer, so that every rule below and atelier.css's win over it */
 @layer base {

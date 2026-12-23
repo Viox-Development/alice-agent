@@ -202,7 +202,7 @@ async function openPage(o) {
   doc.getSelection = () => ({ isCollapsed: true, removeAllRanges() {}, addRange() {}, selectAllChildren() {} });
   for (const f of ["addEventListener", "removeEventListener"]) doc[f] = Node_.prototype[f];
   doc.documentElement = new Node_("html", doc);
-  const page = { doc, calls: [], opened: [], went: [], errors: [], streams: [] };
+  const page = { doc, calls: [], opened: [], went: [], errors: [], streams: [], steps: [] };
   const html = fs.readFileSync(path.join(STATIC, "index.html"), "utf8").replace(/\r\n/g, "\n").replace("{{TOKEN}}", o.token || "t").replace("{{LANG}}", o.lang || "en")
     .replace("{{I18N}}", JSON.stringify({ lang: o.lang || "en", languages: [["en", "English", true], ["tr", "Türkçe", true]] }));
   parse(html.slice(html.indexOf("<head>")), doc.documentElement, doc);
@@ -210,8 +210,12 @@ async function openPage(o) {
   doc.querySelector = (q) => (q === "html" ? doc.documentElement : doc.documentElement.querySelector(q));
   doc.querySelectorAll = (q) => doc.documentElement.querySelectorAll(q);
   doc.getElementById = (id) => doc.querySelector("#" + id);
-  if ((o.place || "web") === "web") doc.documentElement.dataset.place = "web";
-  const ask = async (url, init = {}) => {
+  const web = (o.place || "web") === "web", base = web ? "/lumiere" : "";  // as the account server sends it (alice/app/statics.py)
+  if (web) Object.assign(doc.documentElement.dataset, { place: "web", base });
+  if (web && o.own !== undefined) { const m = doc.createElement("meta"); m.setAttribute("name", "alice-account"); m.content = "acc_1"; m.dataset.own = o.own ? "1" : "0"; doc.head.append(m); }
+  const ask = async (full, init = {}) => {
+    if (!full.startsWith(base + "/")) throw new Error("asked outside of its own part of the address: " + full);
+    const url = o.fetch ? full : full.slice(base.length);
     const body = init.body ? JSON.parse(init.body) : undefined;
     page.calls.push([url, body]);
     if (o.fetch) return o.fetch(url, init);
@@ -220,14 +224,15 @@ async function openPage(o) {
     const status = a && a.status && "body" in a ? a.status : 200, out = status === 200 ? a : a.body;
     return { status, ok: status < 400, json: async () => { if (out === "html") throw new SyntaxError("not JSON"); return JSON.parse(JSON.stringify(out)); } };
   };
+  const moved = (u) => { if (u) win.location.pathname = u.split("?")[0]; return !!u; };
   const timers = new Set();
   const later = (every) => (f, ms, ...a) => { const t = (every ? setInterval : setTimeout)(() => { try { const r = f(...a); if (r && r.catch) r.catch((e) => page.errors.push(e)); } catch (e) { page.errors.push(e); } }, o.quick && !every ? Math.min(ms || 0, 20) : ms); timers.add(t); return t; };
   class Watcher { observe() {} disconnect() {} unobserve() {} takeRecords() { return []; } }
   const win = {
     console, document: doc, fetch: ask, URL, URLSearchParams, TextEncoder, TextDecoder, Blob, structuredClone, crypto: globalThis.crypto, atob, btoa, queueMicrotask, Intl,
     localStorage: store(), sessionStorage: store(), performance, listeners: {}, innerWidth: 1400, innerHeight: 900, devicePixelRatio: 1, scrollX: 0, scrollY: 0, isSecureContext: true,
-    location: { pathname: "/", search: "", hash: "", href: "https://app.example/", origin: "https://app.example", host: "app.example", replace: (u) => page.went.push(u), reload: () => page.went.push("reload") },
-    history: { replaceState() {}, pushState() {} }, navigator: { userAgent: o.agent || "X11; Linux x86_64", platform: "Linux", language: "en", onLine: true, clipboard: { writeText: async () => {} }, ...o.navigator },
+    location: { pathname: o.at || base || "/", search: "", hash: "", href: "https://app.example" + (base || "/"), origin: "https://app.example", host: "app.example", replace: (u) => page.went.push(u), reload: () => page.went.push("reload") },
+    history: { state: null, replaceState: (_s, _t, u) => moved(u), pushState: (_s, _t, u) => { if (moved(u)) page.steps.push(u); } }, navigator: { userAgent: o.agent || "X11; Linux x86_64", platform: "Linux", language: "en", onLine: true, clipboard: { writeText: async () => {} }, ...o.navigator },
     setTimeout: later(false), setInterval: later(true), clearTimeout: (t) => clearTimeout(t), clearInterval: (t) => clearInterval(t),
     requestAnimationFrame: (f) => setTimeout(() => f(Date.now()), 0), cancelAnimationFrame: clearTimeout, requestIdleCallback: (f) => setTimeout(f, 0),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), getComputedStyle: () => ({ getPropertyValue: () => "", overflowX: "hidden", display: "block" }),
@@ -258,6 +263,7 @@ async function openPage(o) {
   }
   doc.readyState = "interactive";
   for (const l of doc.listeners.DOMContentLoaded || []) { try { l.f({ type: "DOMContentLoaded" }); } catch (e) { caught(e); } }
+  if (web) win.fire("load");  // from here on the address follows the page (web-address.js)
   page.settle = async (ms = 60) => { for (let i = 0; i < ms / 5; i++) await new Promise((r) => setTimeout(r, 5)); };
   page.close = () => { for (const t of timers) { clearTimeout(t); clearInterval(t); } process.off("unhandledRejection", caught); };
   page.$ = (q) => doc.querySelector(q);

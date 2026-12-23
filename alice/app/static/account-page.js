@@ -29,7 +29,7 @@
   async function post(action, data) {
     let response;
     try {
-      response = await fetch("/v1/link/" + action, { method: "POST", headers: { "Content-Type": "application/json" },
+      response = await fetch("/account/v1/link/" + action, { method: "POST", headers: { "Content-Type": "application/json" },
         credentials: "same-origin", body: JSON.stringify({ link, lang: root.lang, ...data }) });
     } catch (e) {
       throw new Refused({ error: "The server can't be reached. Check your connection and try again." }, 0);

@@ -64,8 +64,8 @@ button.lu-tile:hover { background: color-mix(in srgb, var(--k) calc(var(--at-ink
 @keyframes lu-glow { from { opacity: 1; } to { opacity: .5; } }
 
 /* ALICE's loader (Hayat's dots animation), wherever something is on its way */
-:root { --lu-loader: url(/static/loader.webp); }
-:root[data-mode=dark] { --lu-loader: url(/static/loader-light.webp); }
+:root { --lu-loader: url(loader.webp); }
+:root[data-mode=dark] { --lu-loader: url(loader-light.webp); }
 .lu-loader { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: -3px; background: var(--lu-loader) center / contain no-repeat; }
 .lu-loader-inline { width: 13px; height: 13px; margin-inline-end: 5px; vertical-align: -2px; }
 .lu-loading:not(:empty)::before { content: ""; display: inline-block; width: 18px; height: 18px; margin-inline-end: 8px; vertical-align: -4px; background: var(--lu-loader) center / contain no-repeat; }
