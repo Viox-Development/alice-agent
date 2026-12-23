@@ -727,13 +727,14 @@ class AccountStore:
 
     def _reset_ends(self, db, account: str, device: str) -> tuple[float, float, float] | None:
         """(when the device may start over, when it asked, when it began to), or None when it didn't ask. The wait counts
-        from the last time any approved device or signed-in browser was used: one in use says its owner has it, so nothing
-        was lost."""
+        from the last time any approved device or browser of the account was used, also one signed out since: one in use says
+        its owner has it, so nothing was lost."""
         row = db.execute("SELECT at, started FROM resets WHERE account = ? AND device = ?", (account, device)).fetchone()
         if row is None:
             return None
         seen = db.execute("SELECT MAX(at) FROM (SELECT last_seen AS at FROM devices WHERE account = ? AND state = 'approved'"
-                          " UNION ALL SELECT used FROM browsers WHERE account = ?)", (account, account)).fetchone()[0]
+                          " UNION ALL SELECT used FROM browsers WHERE account = ? UNION ALL SELECT used FROM web_access WHERE account = ?)",
+                          (account, account, account)).fetchone()[0]
         return max(row[0], seen or 0.0) + RESET_WAIT, row[0], row[1]
 
     def ask_reset(self, account: str, device: str) -> float:

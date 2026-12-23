@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from alice.account import store
-from alice.account.second import Access
+from alice.account.second import CLOSED, Access
 
 SHARED = 30 * 60.0, 8 * 3600.0  # unused for this long, and altogether (OWASP: 15 to 30 minutes, 4 to 8 hours)
 OWN = 7 * 24 * 3600.0, 30 * 24 * 3600.0
@@ -82,6 +82,8 @@ class Browsers:
             self.store.accept_proof(db, account, made.id, address, via, new)
             if first:
                 self.access.let(db, account)
+            elif not db.execute("SELECT 1 FROM web_access WHERE account = ?", (account,)).fetchone():
+                raise store.AccountError(CLOSED)  # turned off on a device while this sign-in was under way
             if passkey is not None:
                 self.store._add_passkey(db, account, made.id, passkey, now)
                 self.store._log(db, now, account, made.id, "passkey-register", True, address)

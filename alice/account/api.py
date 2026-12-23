@@ -877,6 +877,7 @@ def _handler(api: AccountAPI, trust_proxy: bool) -> type[BaseHTTPRequestHandler]
     class Handler(BaseHTTPRequestHandler):
         server_version = "ALICE"
         timeout = 60  # an answer nobody takes doesn't keep a thread
+        room = crowd.body  # for a body that web.py reads whole
         sys_version = ""
 
         def setup(self) -> None:

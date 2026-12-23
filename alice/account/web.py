@@ -575,7 +575,9 @@ class Web:
         key, rest = found[1], found[2]
         with self._lock:
             known = self._previews.get(key)
-        whole = h.headers.get("Sec-Fetch-Dest", "") == "document"
+        # An older browser or a program doesn't say what it is for; a page is asked for as text/html. Only the session's own
+        # browser gets one: nobody can show others a page of theirs at this address.
+        whole = h.headers.get("Sec-Fetch-Dest", "text/html" in (h.headers.get("Accept") or "") and "document") == "document"
         if known is None or whole:
             browser = self._session(h)
             if browser is None and h.headers.get("Sec-Fetch-Site") == "cross-site" and whole:
@@ -710,10 +712,14 @@ class Web:
     def _json_body(self, h: Any) -> dict[str, Any]:
         from alice.account.api import load_json
 
-        try:
-            data = load_json(self._body(h, 4_000_000))
-        except ValueError:
-            data = None
+        most = 4_000_000
+        with h.room(self._size(h, most)) as free:  # large ones together take no more memory than everywhere else here
+            if not free:
+                raise _Refuse(503, "busy", BUSY)
+            try:
+                data = load_json(self._body(h, most))
+            except ValueError:
+                data = None
         if not isinstance(data, dict):
             raise _Refuse(400, "bad_request", _("Bad request."))
         return data
