@@ -377,7 +377,7 @@ def main() -> None:
     if os.environ.get("SHOTS_SOCKET"):
         from alice.app import web_host
 
-        state.token = os.environ.pop(web_host.TOKEN)
+        state.token, state.account_name = os.environ.pop(web_host.TOKEN), "Ada"
         srv = web_host.listen_at(state, Path(os.environ["SHOTS_SOCKET"])).start()
         signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
         try:

@@ -71,6 +71,8 @@ class Side {
     const page = this.page = await this.ctx.newPage();
     const say = (kind, text) => complaints.add(this.name, kind, text, `${this.at}`);
     // the screenshot itself may put a style into the page: what the policy says of that is not the page's doing
+    // somebody who was here before: the setup of a first visit (wizard.js) doesn't stand over the pages
+    await this.ctx.addInitScript(() => { try { localStorage.setItem("alice.wizard", "1"); } catch { /* a page without an origin */ } });
     await this.ctx.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) =>
       console.debug(`[csp] ${e.effectiveDirective} refused ${e.blockedURI || "inline"} (${e.sourceFile || document.location.pathname}:${e.lineNumber})`)));
     page.on("console", (m) => {

@@ -65,6 +65,7 @@ def demo_command(account: str, root: Path, path: Path, token: str, lang: str) ->
     env.update(SHOTS, SHOTS_SOCKET=str(path), SHOTS_HOME=env["ALICE_HOME"], SHOTS_WORK=str(WORK))
     if not Path(env["ALICE_HOME"], "config.toml").exists():
         ui_compare_demo.seed(Path(env["ALICE_HOME"]), WORK, LANG, NOW)
+        Path(env["ALICE_HOME"], "config.toml").write_text(f'[ui]\nlanguage = "{LANG}"\n', encoding="utf-8")
     return [sys.executable, str(ROOT / "scripts" / "ui_shots_server.py")], env
 
 

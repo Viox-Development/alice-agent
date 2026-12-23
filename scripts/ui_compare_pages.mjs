@@ -101,7 +101,7 @@ export const PHONE = [
   inMore("m-health", "Sağlık", "openHealth", [`${TOP}.mx-page .mx-lead`]),
   inMore("m-settings", "Ayarlar", "openSettings", [`${TOP}.mx-page .mx-go`]),
   ...SETTINGS.map((name) => ({ id: `m-settings-${name}`, title: `Ayarlar, ${SETTINGS_TR[name]}`, steps: [...MORE, ["call", "sxPhoneOpen", name]],
-    needs: [`${TOP}.mx-sx .sx-page`], gone: [`${TOP} .sx-wait`], scroll: `${TOP} .scroll`, parts: 3 })),
+    needs: [name === "account" ? `${TOP}.mx-page .scroll > *` : `${TOP}.mx-sx .sx-page`], gone: [`${TOP} .sx-wait`], scroll: `${TOP} .scroll`, parts: 3 })),
 ];
 
 // The pages of a run in the order they are taken: everything dark, then the few that are also taken light.

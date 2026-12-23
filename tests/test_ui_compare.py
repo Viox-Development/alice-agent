@@ -120,7 +120,8 @@ def test_the_web_versions_own_complaints_come_first():
 def test_the_policy_stays_on_and_nothing_polls_past_it():
     text = (SCRIPTS / "ui_compare.mjs").read_text(encoding="utf-8")
     code = re.sub(r"^//.*$", "", text, flags=re.M)
-    assert "bypassCSP" not in code and "waitForFunction" not in code and ".route(" not in code
+    assert "bypassCSP" not in code and "waitForFunction" not in code 
+    assert code.count(".route(") == 1 and '=== "/api/events" && !u.searchParams.has("t")' in code  # the app's phone page: its key
     assert "process.exitCode = 1" in code
 
 
