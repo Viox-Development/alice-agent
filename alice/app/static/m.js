@@ -36,18 +36,34 @@ async function api(path, body) {
     opts.body = JSON.stringify(body);
   }
   const offline = () => ({ ok: false, unreachable: true,
-    error: AliceBackend.bundled && body !== undefined ? _("Not connected to the PC: not sent") : _("could not reach the computer") });
+    error: ALICE_WEB ? AliceBackend.trouble || _("ALICE can't be reached right now")
+      : AliceBackend.bundled && body !== undefined ? _("Not connected to the PC: not sent") : _("could not reach the computer") });
   try {
     const r = await AliceBackend.fetch(path, opts);
+    webStarted();
     // 502/503/504: the backend (the PC through the relay, or the cloud) can't be reached; a send waits in the outbox
     const down = r.status === 502 || r.status === 503 || r.status === 504;
     setOnline(!down && !r.headers.get("X-Alice-Cached"));  // the phone's own copy: the computer is not reachable
     if (down && body !== undefined) return offline();
     return await r.json();
   } catch (e) {
+    webStarted();
     setOnline(false);
     return offline();
   }
+}
+/* On the web a person's ALICE sleeps while nobody uses her, and the first answer waits until she is up: the line at the
+   top says so when it takes longer than a moment. */
+let waking = 0;
+function webStarting() {
+  if (ALICE_WEB && !waking) waking = setTimeout(() => { waking = -1; showOffline(true); }, 2000);
+}
+function webStarted() {
+  if (!waking) return;
+  const shown = waking === -1;
+  clearTimeout(waking);
+  waking = 0;
+  if (shown) showOffline(!S.online);
 }
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -60,6 +76,7 @@ const P = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', hist: '<path d="M4 6h16M4 12h10M4 18h7"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  out: '<path d="M9 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3"/><path d="M15 16l4-4-4-4M19 12H9"/>',
   chev: '<path d="M9 6l6 6-6 6"/>', back: '<path d="M15 5l-7 7 7 7"/>', stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
@@ -127,7 +144,7 @@ function rel(ts) {
   return new Date(ts * 1000).toLocaleDateString(ALICE_LOCALE, { day: "numeric", month: "short" });
 }
 const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString(ALICE_LOCALE, { hour: "2-digit", minute: "2-digit" });
-const md = (t) => DOMPurify.sanitize(marked.parse(t || ""));
+const md = mdHtml;  // md.js
 const shortModel = (ref) => (ref ? ref.split(":").slice(1).join(":") || ref : _("no model"));
 const COLORS = ["#2f6bff", "#c2410c", "#15803d", "#7c3aed", "#a16207", "#be123c", "#0e7490", "#4d7c0f"];
 const colorOf = (name) => COLORS[[...String(name)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
@@ -141,6 +158,7 @@ function setOnline(v) {
 // The line takes its own room at the top: the page moves down under it, or it would cover the header's buttons.
 function showOffline(on) {
   const bar = $("#offline");
+  if (ALICE_WEB) bar.textContent = waking === -1 ? _("Starting your ALICE…") : AliceBackend.trouble || _("Can't reach ALICE, retrying…");
   bar.hidden = !on;
   document.body.classList.toggle("is-offline", on);
   if (on) document.body.style.setProperty("--offline-h", Math.ceil(bar.getBoundingClientRect().bottom + 4) + "px");
@@ -244,8 +262,19 @@ function popAll(tab) { while (STACK[tab].length) pop(tab); }
 window.addEventListener("popstate", () => {
   if (isShown($("#sheet"))) { closeSheet(null); history.pushState({}, ""); return; }
   if (isShown($("#viewer"))) { closeViewer(); return; }
+  if (overPage) { overPage(); return; }
   if (STACK[S.tab].length) pop(S.tab);
 });
+/* A picture or a file over the page (dm.js, dm-create.js): the phone's Back closes it first, not the page under it. shut
+   is its own way to close; what this returns is called when it has closed. */
+let overPage = null;
+function openOver(shut) {
+  const before = window.aliceBack;
+  overPage = shut;
+  window.aliceBack = () => { shut(); return true; };
+  if (!NATIVE) history.pushState({ over: 1 }, "");  // the app has its own back key (aliceBack)
+  return () => { if (overPage === shut) { overPage = null; window.aliceBack = before; } };
+}
 // The Android app sends the back key here: if this returns true, the app doesn't close.
 window.aliceBack = () => {
   if (CALL) {  // during a call the back key doesn't leave the call
@@ -268,6 +297,34 @@ function renderCur(c) {
   c.el.innerHTML = md(c.text);
   stick();
 }
+
+/* Safari's keyboard on a phone lies over the page and pushes it up, where other browsers make the page shorter
+   (interactive-widget in m.html): the page gets the height that is left (dm.css --dm-vh) and stays where it is. */
+(function safariKeyboard() {
+  const vv = window.visualViewport;
+  if (NATIVE || !vv || !window.CSS || !CSS.supports("-webkit-touch-callout", "none")) return;
+  const fit = () => {
+    const open = vv.scale === 1 && window.innerHeight - vv.height > 120, root = document.documentElement;
+    if (!open) { root.style.removeProperty("--dm-vh"); return; }
+    const h = Math.round(vv.height) + "px";
+    if (root.style.getPropertyValue("--dm-vh") !== h) { root.style.setProperty("--dm-vh", h); stick(); }
+    window.scrollTo(0, 0);
+  };
+  vv.addEventListener("resize", fit);
+  vv.addEventListener("scroll", fit);
+})();
+
+/* A link in an answer, a note or a task opens beside ALICE, never in her place; "#" leads nowhere and would count as a
+   step back. The Android app opens outside addresses itself (MainActivity). */
+document.addEventListener("click", (e) => {
+  const a = !NATIVE && !e.defaultPrevented && e.target.closest ? e.target.closest("a[href]") : null;
+  const href = a ? a.getAttribute("href") : "";
+  if (href.startsWith("#")) e.preventDefault();
+  else if (a && !a.target && !a.hasAttribute("download") && !/^(mailto|tel|sms):/i.test(href)) {
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+  }
+});
 
 /* ================================================================== olaylar */
 const handlers = {
@@ -454,7 +511,7 @@ function drawChips() {
   c.append(mode, model, think);
 }
 async function modeSheet() {
-  const v = await pickSheet(_("Permission mode"), _("When should ALICE ask before doing something on the computer?"),
+  const v = await pickSheet(_("Permission mode"), ALICE_WEB ? _("When should ALICE ask before doing something?") : _("When should ALICE ask before doing something on the computer?"),
     Object.entries(MODES).map(([k, [l, h]]) => [k, l, h]), S.status.mode);
   if (v) applyStatus(await api("/api/mode", { mode: v, sid: S.sid }));
 }
@@ -820,6 +877,7 @@ async function phoneCommand(text) {
       const more = await phoneMore(cmd, arg);
       if (more !== null) return more;
       if (!PC_COMMANDS.includes(cmd)) return null;  // /init, /kurul, /review, /btw and the user's own go to ALICE
+      if (ALICE_WEB) return webCommand(cmd);
       toast(_("/{name} works in ALICE on the computer", { name: cmd }));
       return true;
     }
@@ -836,7 +894,11 @@ async function phoneMore(cmd, arg) {
       const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(S.sid || ""));
       const replies = replyTexts(Array.isArray(h) ? h : (h && h.messages) || []);
       if (replies.length < n) { toast(_("No reply to copy")); return true; }
-      toast((await phoneCopy(replies[replies.length - n])) ? _("Copied") : _("Could not copy"));
+      const text = replies[replies.length - n];
+      // Safari copies only within a tap, and reading the chat took longer than one: a second tap on the line does it
+      if (await phoneCopy(text)) toast(_("Copied"));
+      else if (ALICE_WEB) toast(_("The reply is ready."), { label: _("Copy"), run: async () => toast((await phoneCopy(text)) ? _("Copied") : _("Could not copy")) });
+      else toast(_("Could not copy"));
       return true;
     }
     case "export": return exportChat();
@@ -862,10 +924,25 @@ async function phoneMore(cmd, arg) {
       await api("/api/stop", { sid: S.sid });
       return true;
     case "diff": case "doctor": case "config": case "permissions": case "tasks": case "theme": case "update":
+      if (ALICE_WEB) return webCommand(cmd);
       toast(_("/{name} works in ALICE on the computer", { name: cmd }));
       return true;
     default: return null;
   }
+}
+/* On the web there is no other computer to send anyone to: each of those commands opens the page here that does the same.
+   Going back to an earlier message is on the wide page only, which is the same ALICE in the same browser. */
+function webCommand(cmd) {
+  const over = (tab, open) => { show(tab); popAll(tab); open(); };
+  const go = {
+    compact: () => over("pc", dmwContextPage), cwd: () => over("pc", dmwContextPage), diff: () => over("pc", () => { dmwChangesPage(); STACK.pc[STACK.pc.length - 1].refresh(); }),
+    usage: () => over("more", () => sxPhoneOpen("usage")), tools: () => over("more", () => sxPhoneOpen("tools")), mcp: () => over("more", () => sxPhoneOpen("tools")),
+    permissions: () => over("more", () => sxPhoneOpen("permissions")), config: () => over("more", openSettings), doctor: () => over("more", openHealth),
+    memory: () => show("mem"), tasks: () => show("bell"), theme: themeSheet, update: checkUpdate,
+    rewind: () => toast(_("Going back in a chat is on the wide page."), { label: _("Open"), run: () => openAddress(location.origin + "/?desktop") }),
+  }[cmd];
+  go();
+  return true;
 }
 // ALICE's replies from /api/history items, oldest first: one turn's assistant texts joined, one string per turn.
 function replyTexts(items) {
@@ -881,11 +958,13 @@ function replyTexts(items) {
 // The clipboard API needs a secure page; the phone page is often plain http on the home network, so the old way is
 // the fallback.
 async function phoneCopy(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not a secure page */ }
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not a secure page, or not in a tap */ }
   const ta = el("textarea");
   ta.value = text;
+  ta.readOnly = true;  // no keyboard for the moment it is there
   document.body.appendChild(ta);
   ta.select();
+  ta.setSelectionRange(0, text.length);  // Safari on a phone selects nothing with select()
   let ok = false;
   try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
   ta.remove();
@@ -1471,7 +1550,7 @@ function renderPc() {
   if (STACK.pc.length) return;
   v.replaceChildren();
   const hd = el("div", "hd");
-  const h1 = el("h1", "", (S.remote && S.remote.host) || _("Computer"));
+  const h1 = el("h1", "", pcHost());
   h1.id = "pcName";
   const mode = btn("pill-btn", _("Automatic"), pcModeSheet, "bolt");
   mode.id = "pcMode";
@@ -1484,10 +1563,10 @@ function renderPc() {
   const img = el("img");
   img.alt = "";
   img.hidden = true;
-  const none = el("div", "none lu-loading", _("Loading the screen…"));
+  const none = ALICE_WEB ? el("div", "none", _("Your computer's screen")) : el("div", "none lu-loading", _("Loading the screen…"));
   const ov = el("div", "ov");
   const g = el("div", "grow");
-  g.append(el("b", "", ""), el("small", "stale", _("connecting")));
+  g.append(el("b", "", ""), el("small", "stale", ALICE_WEB ? "" : _("connecting")));
   const ex = el("span", "ex");
   ex.appendChild(svg("expand"));
   ov.append(g, ex);
@@ -1568,28 +1647,30 @@ function spark(svgEl, vals, cls) {
   pl.setAttribute("points", pts);
   svgEl.appendChild(pl);
 }
+// on the web the status is of the server ALICE runs on, whose name and load say nothing about the person's computer
+const pcHost = () => (!ALICE_WEB && S.remote && S.remote.host) || _("Computer");
 async function refreshPc() {
   const s = await api("/api/remote/status");
   if (!s || s.ok === false) return;
   S.remote = s;
   const name = $("#pcName");
-  if (name) name.textContent = s.host || _("Computer");
+  if (name) name.textContent = pcHost();
   const MN = { auto: _("Automatic"), normal: _("Normal"), dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
   const pm = $("#pcMode");
   if (pm) { pm.replaceChildren(svg("bolt"), document.createTextNode(MN[s.forced || "auto"] || _("Automatic"))); }
   for (const c of $$("#tele > div")) {
-    const k = c.dataset.k, v = s[k];
+    const k = c.dataset.k, v = ALICE_WEB ? null : s[k];
     const temp = k === "gpu_temp";
     const lvl = v == null ? "" : temp ? (v >= 90 ? "c" : v >= 80 ? "w" : "") : (v >= 95 ? "c" : v >= 85 ? "w" : "");
     const b = c.children[2];
     b.className = lvl;
     b.replaceChildren(document.createTextNode(v == null ? "–" : Math.round(v)));
     if (v != null) b.appendChild(el("small", "", temp ? "°" : "%"));
-    spark(c.children[1], (s.series || {})[k], lvl);
+    spark(c.children[1], ALICE_WEB ? null : (s.series || {})[k], lvl);
   }
   const np = $("#nowp");
   if (np) {
-    const pl = s.playing;
+    const pl = ALICE_WEB ? null : s.playing;
     np.hidden = !pl;
     if (pl) {
       np.replaceChildren();
@@ -1606,14 +1687,14 @@ async function refreshPc() {
     }
   }
   const hero = $("#hero");
-  if (hero) $("b", hero).textContent = s.app || "";
+  if (hero) $("b", hero).textContent = ALICE_WEB ? "" : s.app || "";
   if (S.tab === "more" && !STACK.more.length) drawMoreTop();
   drawChatHead();
   loadWindows();
 }
 async function loadWindows() {
   const w = $("#wins");
-  if (!w) return;
+  if (!w || ALICE_WEB) return;
   const r = await api("/api/remote/windows");
   const rows = (r && r.windows) || [];
   w.replaceChildren();
@@ -1649,6 +1730,7 @@ function drawCmdActs() {
   box.appendChild(btn("", _("Copy to the clipboard"), async () => { if (await remote("clipboard", { text })) clear(); }));
 }
 async function grabShot(target) {
+  if (ALICE_WEB) return false;  // no screen where ALICE runs
   try {
     const r = await AliceBackend.fetch("/api/remote/screen");
     if (!r.ok) throw new Error(String(r.status));
@@ -1905,7 +1987,7 @@ async function drawEvents(body, warnOnly) {
   S.remote = s;
   const evs = (s.events || []).filter((e) => !warnOnly || e.severity === "warn" || e.severity === "critical");
   body.replaceChildren();
-  if (!evs.length) { body.appendChild(el("div", "empty", warnOnly ? _("No warnings.") : _("No events yet. Important things on the computer pile up here while the core runs."))); return; }
+  if (!evs.length) { body.appendChild(el("div", "empty", warnOnly ? _("No warnings.") : ALICE_WEB ? _("No events yet. Important things pile up here.") : _("No events yet. Important things on the computer pile up here while the core runs."))); return; }
   let day = null, tl = null;
   for (const e of evs) {
     const d = new Date(e.ts * 1000);
@@ -1926,6 +2008,8 @@ function applyTheme() {
   const t = theme();
   if (t === "system") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.dataset.theme = t;
+  // the browser's bars follow the choice too, not only the phone's setting (m.html has one colour for each)
+  for (const m of $$('meta[name="theme-color"]')) m.content = (t === "system" ? /dark/.test(m.media) : t === "dark") ? "#191919" : "#ffffff";
   try { if (NATIVE && NATIVE.setTheme) NATIVE.setTheme(t); } catch (e) { /* yok */ }
 }
 
@@ -2299,6 +2383,14 @@ async function resumeCall() {
 /* Live call (the same path as the voice assistant on the computer): the microphone streams to the computer as 16 kHz PCM
    in ~120 ms chunks, ChatGPT Realtime listens and speaks; ALICE's voice comes in call_pcm chunks and plays without gaps through WebAudio.
    The phone's echo canceller removes the echo, so the user can interrupt while ALICE speaks. */
+// Safari plays a sound that comes later only from a player that a tap has started, and speaks only after a tap: both are
+// begun, silent, in the tap that opens the call.
+const CALL_SILENCE = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+function callTapped(c) {
+  c.audio.src = CALL_SILENCE;
+  c.audio.play().catch(() => {});
+  if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+}
 function liveAudio(c) {
   if (c.out) return c.out;
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -2306,6 +2398,7 @@ function liveAudio(c) {
   try { c.out = new AC({ sampleRate: 24000 }); } catch (e) { c.out = new AC(); }
   c.next = 0;
   c.srcs = [];
+  if (ALICE_WEB) callTapped(c);
   return c.out;
 }
 function callPcm(ev) {
@@ -2675,6 +2768,7 @@ const RENDER = {
 };
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
+  webStarting();
   if (CALL && CALL.state === "ringing" && CALL.outbound) { try { NATIVE && NATIVE.ring && NATIVE.ring(true); } catch (e) { /* yok */ } }
   if (S.tab === "pc") { refreshPc(); grabShot(); }
   api(stateUrl()).then(applyStatus);
@@ -2687,6 +2781,7 @@ setInterval(() => { if (!document.hidden) loadProjects(); }, 20000);
 setInterval(loadTaskAsks, 20000);  // also while hidden: the in-app notification needs it (cheap: one small request)
 loadTaskAsks();
 applyTheme();
+webStarting();
 connect();
 (async () => {
   const st = await api(stateUrl());

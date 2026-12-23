@@ -320,7 +320,8 @@ function dmActivity() {
    Computer (the live screen, quick actions under it, the numbers, typing and the open windows) and Sessions (a new
    session, this chat's settings as rows, the earlier sessions). m.js still builds and refreshes the computer's pieces
    by their ids; this only places and styles them. The part last picked opens again. */
-DM.pcSeg = (() => { try { return localStorage.getItem("alice.pcSeg") === "sess" ? "sess" : "pc"; } catch (e) { return "pc"; } })();
+// On the web the sessions come first: the computer's part waits for ALICE on a computer.
+DM.pcSeg = ALICE_WEB ? "sess" : (() => { try { return localStorage.getItem("alice.pcSeg") === "sess" ? "sess" : "pc"; } catch (e) { return "pc"; } })();
 // the quick actions' icons, in m.js's order of the power buttons: lock, sleep, HUD, shut down
 const DM_PC_QUICK = ['<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', "moon",
   '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>', '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'];
@@ -340,7 +341,7 @@ renderPc = function () {
   if (hd) hd.remove();
   // the head: the computer's name (refreshPc keeps it current) and the close button, then the two parts
   const head = el("div", "dm-hd");
-  const name = el("h2", "dm-title", (S.remote && S.remote.host) || _("Computer"));
+  const name = el("h2", "dm-title", pcHost());
   name.id = "pcName";
   const x = el("button", "dm-x");
   x.setAttribute("aria-label", _("Close"));
@@ -366,6 +367,7 @@ renderPc = function () {
   const pc = el("div", "dm-pane");
   pc.id = "dmPanePc";
   pc.append(dmLiveCard(), $("#shutBanner"), $("#hero"), power, dmPcSec(_("Status"), mode), $("#tele"), $("#nowp"), cmd, $("#cmdActs"), $("#wins"));
+  pcOnly(pc, "screen");
 
   // Sessions: a new one, this chat's settings, the earlier ones
   const sess = el("div", "dm-pane");
@@ -498,7 +500,7 @@ function dmLiveDraw() {
   card.dataset.tint = taken ? "green" : busy ? running[1] : mode[1];
   card.querySelector(".dm-live-st").textContent = phase === "off" ? _("could not reach the computer")
     : taken ? (st.paused ? _("You have control, I'll go on when you let go") : _("You have control"))
-    : busy ? _("Working on the computer") : _("Ready");
+    : busy ? _("Working on the computer") : ALICE_WEB ? _("On your computer") : _("Ready");
   const chip = card.querySelector(".dm-live-chip");
   chip.textContent = running[2]();
   chip.hidden = !busy;
@@ -521,6 +523,7 @@ function dmLiveDraw() {
 }
 async function dmLiveRefresh() {
   clearTimeout(DM_LIVE.timer);
+  if (ALICE_WEB) { DM_LIVE.st = { mode: DM_LIVE.mode }; dmLiveDraw(); return; }  // it runs on a computer only
   const r = await api("/api/live/state");
   const first = !DM_LIVE.st;
   DM_LIVE.st = r && r.ok ? r : {};
@@ -747,7 +750,7 @@ function dmAccount() {
   openSheet((c) => {
     c.classList.add("dm-acct");
     const r = S.remote || {};
-    c.appendChild(el("p", "dm-acct-who", ["ALICE", r.host || "", S.online ? _("connected") : _("not connected")].filter(Boolean).join(" · ")));
+    c.appendChild(el("p", "dm-acct-who", ["ALICE", ALICE_WEB ? webWho() : r.host || "", S.online ? _("connected") : _("not connected")].filter(Boolean).join(" · ")));
     const item = (icon, label, go) => {
       const b = el("button", "dm-mi");
       b.append(svg(icon), el("span", "", label));
@@ -756,16 +759,18 @@ function dmAccount() {
     };
     item("gear", _("Settings"), () => show("more"));
     if (dmNativeHas("account")) item("cloud", _("Account and cloud"), () => NATIVE.account());
+    else if (ALICE_WEB) item("cloud", _("Account and cloud"), () => { show("more"); popAll("more"); openWebAccount(); });
     item("moon", _("Appearance"), themeSheet);
     item("hist", _("Activity"), dmActivity);
     item("bolt", _("Automations"), () => { show("more"); openAutomations(); });
     item("heart", _("Health"), () => { show("more"); openHealth(); });
     if (/Android/i.test(navigator.userAgent) && !(NATIVE && NATIVE.versionCode)) {
-      item("dl", _("Install the Android app"), () => { location.href = APP_DOWNLOAD; });  // GitHub's latest release
+      item("dl", _("Install the Android app"), () => { if (ALICE_WEB) openAddress(APP_DOWNLOAD); else location.href = APP_DOWNLOAD; });  // GitHub's latest release
     }
     c.appendChild(el("hr", "dm-mi-sep"));
     item("phone", _("Call ALICE"), () => startCall());
     item("plus", _("New chat"), async () => { await newChat(); show("chat"); });
+    if (ALICE_WEB) item("out", _("Sign out"), () => webSignOut());
   });
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && DM.drawer) dmDrawer(false); });
@@ -826,7 +831,7 @@ const DM_NATIVE_MAX = 20 * 1048576;
 function dmNativeHas(fn) { try { return !!(NATIVE && typeof NATIVE[fn] === "function"); } catch (e) { return false; } }
 async function dmFileBlob(f) {
   const r = await AliceBackend.fetch("/api/file_get?path=" + encodeURIComponent(f.path));
-  if (!r.ok) throw new Error(r.status === 404 ? _("the file is no longer on the computer") : r.status === 413 ? _("the file is too big") : String(r.status));
+  if (!r.ok) throw new Error(r.status === 404 ? (ALICE_WEB ? _("the file is no longer there") : _("the file is no longer on the computer")) : r.status === 413 ? _("the file is too big") : String(r.status));
   return r.blob();
 }
 function dmB64(blob) {
@@ -892,6 +897,8 @@ async function dmFileSave(f) {
    to the app that opens its type) or the browser (a signed link, LAN or relay). An older app shows HTML in the app. */
 async function dmFileOpen(f) {
   if (DM_PIC.test(f.name)) { dmFileViewer(f); return; }
+  // a browser's own PDF viewer doesn't open in the closed page that ALICE's files are sent as on the web: the phone's does
+  if (ALICE_WEB && /\.pdf$/i.test(f.name)) { dmFileSave(f); return; }
   if (dmNativeHas("openFile")) {
     try {
       const [mime, b64] = await dmNativeBytes(f);
@@ -952,12 +959,10 @@ function dmFileViewer(f, url) {
   }
   document.body.appendChild(v);
   requestAnimationFrame(() => v.classList.add("open"));
-  const prevBack = window.aliceBack;
-  // the Android back key closes the viewer first
-  window.aliceBack = () => { shut(); return true; };
+  const closed = openOver(shut);  // the phone's Back closes the viewer first
   function shut() {
     if (!v.isConnected) return;
-    window.aliceBack = prevBack;
+    closed();
     v.classList.remove("open");
     document.removeEventListener("keydown", key);
     setTimeout(() => { v.remove(); if (blobUrl) URL.revokeObjectURL(blobUrl); }, 200);
@@ -1069,7 +1074,8 @@ function dmToolGo(card) {
   if (card.send) { $("#q").value = card.send; send(); return; }
   if (card.go === "create") show("proj");
   else if (card.go === "channels") dmChannelSheet();
-  else if (card.go === "phone") toast(_("You're already on your phone: the same chats, tasks and files are on your computer too"));
+  else if (card.go === "phone") toast(ALICE_WEB ? _("You're already on your phone: the same chats, tasks and files are in every browser you sign in to")
+    : _("You're already on your phone: the same chats, tasks and files are on your computer too"));
   else if (card.go === "voice") {
     const go = $("#go");
     if (go) { go.classList.add("dm-pulse"); setTimeout(() => go.classList.remove("dm-pulse"), 4000); }

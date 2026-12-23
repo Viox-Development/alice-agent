@@ -139,7 +139,7 @@ const calls = [];
 const node = () => ({ children: [], classList: { add() {} }, appendChild(c) { this.children.push(c); return c; },
   replaceChildren(...c) { this.children = c; }, addEventListener() {}, scrollTop: 0 });
 const ctx = {
-  window: {}, ALICE_LOCALE: "tr-TR", console,
+  window: {}, ALICE_LOCALE: "tr-TR", console, ALICE_WEB: false,
   _: (s, a) => s.replace(/\{(\w+)\}/g, (m, k) => (a && k in a ? a[k] : m)),
   S: { sid: "s1", status: { thinking_kind: "levels", thinking: "high", thinking_levels: ["low", "high", "default"] } },
   THINK: { low: ["Low", "Quick"], high: ["High", "Hard"], default: ["Auto", "Own"] },

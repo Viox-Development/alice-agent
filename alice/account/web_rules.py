@@ -107,7 +107,8 @@ def page_policy(origin: str, phone: bool) -> str:
         if old not in out:
             raise RuntimeError(f"the app's policy changed: {old}")  # never weaker unseen: a test loads this
         out = out.replace(old, new)
-    return out.replace("img-src 'self' data:", "img-src 'self' data: blob:") if phone else out
+    # the phone page has a manifest (a place on the home screen) and shows files from blob: addresses it made
+    return out.replace("img-src 'self' data:", "manifest-src 'self'; img-src 'self' data: blob:") if phone else out
 
 
 # On everything of hers. "sandbox" without allow-same-origin is what takes the origin away; no part of an answer of hers

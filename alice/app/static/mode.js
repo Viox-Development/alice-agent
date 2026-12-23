@@ -8,9 +8,51 @@ const ALICE_WEB = document.documentElement.dataset.place === "web";
 function aliceKeyed(path, key) {
   return ALICE_WEB ? path : path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(key);
 }
-/* The session in the browser is over (signed out here or from another device, or unused for long): the sign-in page. */
-function aliceSignedOut(status) {
-  if (ALICE_WEB && status === 401) location.replace("/");
+// Whose page this is on the web, and whether they said that this browser is their own. What is kept here is kept by account.
+const ALICE_WHO = (() => {
+  const m = document.querySelector('meta[name="alice-account"]');
+  return { account: m ? m.content : "", own: !!m && m.dataset.own === "1" };
+})();
+/* The session in the browser is over (signed out here or from another device, or unused for long): the sign-in page, and
+   nothing of the account's stays in this browser. answer: the response, when there is one: a page that stayed open while
+   someone else signed in here ("foreign") loads again, as theirs. */
+function aliceSignedOut(status, answer) {
+  if (!ALICE_WEB) return;
+  if (status === 401) aliceLeave();
+  else if (status === 403 && answer) answer.clone().json().then((j) => { if (j && j.code === "foreign") aliceAgain(); }, () => { /* not ours */ });
+}
+let aliceLeaving = false;
+function aliceLeave() {
+  if (aliceLeaving) return;
+  aliceLeaving = true;
+  document.documentElement.style.visibility = "hidden";  // the browser may show this page once more on its way back
+  aliceForget().finally(() => location.replace("/"));
+}
+function aliceAgain() {
+  const at = Number(sessionStorage.getItem("alice.again") || 0);
+  if (aliceLeaving || Date.now() - at < 30000) return;  // it didn't help a moment ago
+  aliceLeaving = true;
+  sessionStorage.setItem("alice.again", String(Date.now()));
+  location.reload();
+}
+/* Everything the pages keep in this browser. The server asks the browser for the same (Clear-Site-Data), which not every
+   browser does. */
+async function aliceForget() {
+  for (const name of ["localStorage", "sessionStorage"]) { try { window[name].clear(); } catch (e) { /* a private window */ } }
+  if (!window.indexedDB) return;
+  const gone = (name) => new Promise((done) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => done(); });
+  const all = async () => {
+    await gone("alice-backend");  // the phone page's (backend.js); asked for before anything here can open it
+    for (const d of await indexedDB.databases()) await gone(d.name);
+  };
+  await Promise.race([all().catch(() => { /* an older browser can't list them */ }), new Promise((done) => setTimeout(done, 1000))]);
+}
+if (ALICE_WEB && ALICE_WHO.account) {
+  try {  // someone else was signed in here, and their session ended without this browser clearing up
+    if ((localStorage.getItem("alice.who") || ALICE_WHO.account) !== ALICE_WHO.account) aliceForget();
+    localStorage.setItem("alice.who", ALICE_WHO.account);
+  } catch (e) { /* a private window */ }
+  window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });  // back to a page from before: whose is it now?
 }
 
 /* A phone that opens the desktop address goes to the phone app (#983). `/` is the PC page: the rail, the side pane and

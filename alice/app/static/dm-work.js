@@ -395,9 +395,11 @@ function dmwAgentWord(s) { return { running: _("Working"), done: _("Done"), fail
 const dmwAgentCi = (s) => ({ running: "pending", done: "success", failed: "failure" }[s.status] || "none");
 const dmwRunFirst = (subs) => subs.filter((s) => s.status === "running").concat(subs.filter((s) => s.status !== "running"));
 
+// The parts are of the chat that is open here, not of the one in front on the computer.
+const dmwOf = () => (S.sid ? "?sid=" + encodeURIComponent(S.sid) : "");
 async function dmwPeek() {
   const get = (p) => api(p).catch(() => null);
-  const [changes, prs, subs, tabs] = await Promise.all([get("/api/changes"), get("/api/prs"), get("/api/subagents"), get("/api/browser/tabs")]);
+  const [changes, prs, subs, tabs] = await Promise.all([get("/api/changes" + dmwOf()), get("/api/prs"), get("/api/subagents" + dmwOf()), get("/api/browser/tabs")]);
   Object.assign(DMWP, { changes: Array.isArray(changes) ? changes : [], prs, subs, tabs, at: Date.now() });
 }
 // The chat's page only points the way on the phone too: one row for each part, its mark, its name and one short
@@ -496,7 +498,7 @@ async function dmwUndo(c, draw) {
     c.status === "added" ? _("{path} goes back to how it was at the start of this session (deleted, since ALICE created it).", { path: c.path })
       : _("{path} goes back to how it was at the start of this session.", { path: c.path }), _("Undo"), true);
   if (!ok) return;
-  const r = await api("/api/changes/revert", { path: c.abs || c.path });
+  const r = await api("/api/changes/revert", { path: c.abs || c.path, sid: S.sid });
   if (!r || !r.ok) { toast((r && r.error) || _("Could not undo")); return; }
   DMWP.changes = r.changes || [];
   toast(_("{path} undone", { path: c.path }));
@@ -547,7 +549,7 @@ async function dmwCompact(b, draw) {
   if (S.busy) { toast(_("Stop the current job first")); return; }
   b.disabled = true;
   toast(_("Summarizing…"));
-  const r = await api("/api/compact", {});
+  const r = await api("/api/compact", { sid: S.sid });
   toast(r && r.ok ? _("Context summarized") : (r && r.error) || _("Nothing to summarize"));
   if (r && r.ok && S.status) Object.assign(S.status, { ctx_tokens: r.ctx_tokens != null ? r.ctx_tokens : S.status.ctx_tokens });
   draw();
@@ -618,6 +620,7 @@ function dmwBrowserPage() {
   dmwDetail(_("Browser"), () => {
     const t = DMWP.tabs;
     const n = t && t.ok ? (t.tabs || []).length : 0;
+    if (n && ALICE_WEB) return n === 1 ? _("ALICE's browser has 1 tab open. Tap the page to click on it.") : _("ALICE's browser has {n} tabs open. Tap the page to click on it.", { n });
     return n ? (n === 1 ? _("ALICE's browser on the computer has 1 tab open. Tap the page to click on it.") : _("ALICE's browser on the computer has {n} tabs open. Tap the page to click on it.", { n }))
       : _("The browser is closed. It opens when ALICE works on the web, or when you start it.");
   }, (body, draw) => {
@@ -631,6 +634,8 @@ function dmwBrowserPage() {
         await dmwBSend({ type: "start" }, draw);
       });
       body.appendChild(dmwIn(dmwActs(start), 1));
+      const why = ALICE_WEB && S.status.missing && S.status.missing.browser;  // there is none where ALICE runs (alice/places.py)
+      if (why) { start.disabled = true; body.appendChild(needsPc(why)); }
       return;
     }
     const bar = el("div", "dmw-bb-bar");
@@ -786,7 +791,7 @@ const DMWA = { editing: null };
 async function dmwAgAct(path, body, draw) {
   const r = await api(path, body);
   const ok = dmwSaid(r);
-  DMWP.subs = await api("/api/subagents").catch(() => DMWP.subs);
+  DMWP.subs = await api("/api/subagents" + dmwOf()).catch(() => DMWP.subs);
   draw();
   return ok;
 }
@@ -804,7 +809,7 @@ function dmwAgent(s, draw) {
   const said = s.result || s.error;
   if (said && s.status !== "running") row.appendChild(el("span", "dmw-agent-r", said));
   if (s.status === "running") {
-    row.appendChild(dmwActs(dmwAct(_("Stop it"), (b) => { b.disabled = true; dmwAgAct("/api/subagents/stop", { id: s.id }, draw); }, "is-bad")));
+    row.appendChild(dmwActs(dmwAct(_("Stop it"), (b) => { b.disabled = true; dmwAgAct("/api/subagents/stop", { id: s.id, sid: S.sid }, draw); }, "is-bad")));
   } else {
     const form = el("div", "dmw-follow");
     const inp = el("input", "at-field");
@@ -817,7 +822,7 @@ function dmwAgent(s, draw) {
       const t = inp.value.trim();
       if (!t || go.disabled) return;
       go.disabled = true;
-      dmwAgAct("/api/subagents/send", { id: s.id, text: t }, draw);
+      dmwAgAct("/api/subagents/send", { id: s.id, text: t, sid: S.sid }, draw);
     };
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
     form.append(inp, go);
@@ -858,7 +863,7 @@ function dmwAgentForm(a, draw) {
     if (!r || !r.ok) { err.textContent = (r && r.error) || _("could not save"); err.hidden = false; return; }
     DMWA.editing = null;
     toast(r.note || _("saved"));
-    DMWP.subs = await api("/api/subagents").catch(() => DMWP.subs);
+    DMWP.subs = await api("/api/subagents" + dmwOf()).catch(() => DMWP.subs);
     draw();
   });
   f.append(el("p", "dmw-form-t", a.editing ? _("Edit {name}", { name: a.name }) : _("A new agent")),

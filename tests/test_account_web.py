@@ -545,12 +545,38 @@ def test_the_page_is_the_app_s_own_with_a_token_of_the_session(site, ada):
     assert status == 303 and head["Location"] == "/m"
     assert b'id="tabs"' in ada.get("/m", **phone)[2] or ada.get("/m")[2] != body
     assert ada.get("/?desktop", **phone)[0] == 200
-    assert "t=" not in json.loads(ada.get("/m.webmanifest")[2])["start_url"]
+    assert f'<meta name="alice-account" content="{ada.session.account}" data-own="1">' in text
     for path in ("/static/server.py", "/static/../server.py", "/static/%2e%2e/server.py", "/quick", "/live", "/etc/passwd"):
         assert ada.get(path)[0] == 404, path
     # once she runs, the page speaks the language set in her Settings
     assert until(lambda: site.web.apps.language(ada.session.account) == "tr")
     assert 'lang="tr"' in ada.get("/")[2].decode() and ada.session.lang == "tr"
+
+
+@unix
+def test_the_phone_page_can_stand_on_the_home_screen(site, ada):
+    page, manifest = ada.get("/m"), ada.get("/m.webmanifest", Sec_Fetch_Dest="manifest")
+    assert '<link crossorigin="use-credentials" href="/m.webmanifest" rel="manifest"/>' in page[2].decode()
+    assert "manifest-src 'self'" in page[1]["Content-Security-Policy"].split("; ")
+    assert manifest[0] == 200 and manifest[1]["Content-Type"] == "application/manifest+json"
+    about = json.loads(manifest[2])
+    assert (about["id"], about["start_url"], about["scope"], about["display"]) == ("/m", "/m", "/", "standalone")
+    # the same for everyone, also for someone who isn't signed in: nothing in it opens anything
+    assert Browser(site).get("/m.webmanifest")[2] == manifest[2]
+    assert ada.token not in manifest[2].decode() and ada.session.account not in manifest[2].decode()
+    for icon in about["icons"]:
+        png = ada.get(icon["src"])[2]
+        assert f"{int.from_bytes(png[16:20], 'big')}x{int.from_bytes(png[20:24], 'big')}" == icon["sizes"]
+
+
+@unix
+def test_what_a_browser_kept_goes_when_its_session_is_over(site):
+    b = Browser(site)
+    for near in ("none", "same-origin"):
+        r = b.open("GET", "/m", Sec_Fetch_Site=near)
+        assert (r.status, r.headers["Location"], r.headers["Clear-Site-Data"]) == (303, "/signin", '"storage"')
+    for far in ("cross-site", "same-site", None):  # the cookie may only have stayed away
+        assert b.open("GET", "/m", Sec_Fetch_Site=far).headers["Clear-Site-Data"] is None, far
 
 
 def test_the_page_s_policy_is_at_least_the_app_s():
@@ -587,6 +613,9 @@ def test_a_change_needs_the_page_s_token_and_origin(site, ada):
 def test_reading_needs_the_session_and_this_site(site, ada):
     assert ada.get("/api/sessions", Sec_Fetch_Site=None)[0] == 200  # an old browser: the Strict cookie alone
     assert ada.get("/api/sessions", Sec_Fetch_Dest="image")[0] == 200
+    assert ada.get("/api/sessions", X_Alice_Token=ada.token)[0] == 200
+    other = Browser(site).sign_in("bo@example.com")  # a page left open from before someone else signed in here
+    assert json.loads(ada.get("/api/sessions", X_Alice_Token=other.token)[2])["code"] == "foreign"
     for wrong in ({"Sec_Fetch_Site": "cross-site"}, {"Sec_Fetch_Site": "same-site"}, {"Sec_Fetch_Site": "none"},
                   *({"Sec_Fetch_Dest": d} for d in ("script", "style", "worker", "serviceworker", "document", "iframe", "manifest"))):
         assert ada.get("/api/sessions", **wrong)[0] == 403, wrong

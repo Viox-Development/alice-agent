@@ -73,6 +73,10 @@ body.dm .mx-entry > input::placeholder { color: var(--at-text-2); }
 body.dm .mx-entry > input:focus { border-bottom-color: var(--at-text); }
 body.dm .mx-entry > input:disabled { opacity: .55; }
 
+/* the account page: what one entry can be asked to do, and the lines a browser can't open */
+body.dm .mx-act { flex: none; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--at-text-2); font: inherit; font-size: var(--at-fs-body); text-decoration: underline; text-underline-offset: 2px; }
+body.dm .mx-go:disabled { opacity: .45; }
+
 /* a note with a thin rule on its side, and its one button */
 body.dm .mx-note { margin-top: 20px; padding: 2px 0 2px 14px; border-inline-start: 2px solid var(--at-yellow); }
 body.dm .mx-note > p { margin: 0; color: var(--at-text); font-size: var(--at-fs-body); line-height: 1.5; }

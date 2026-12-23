@@ -55,6 +55,11 @@ BY_ITSELF = {"/api/focus", "/api/feed/tick", "/api/client_error", "/api/live/the
 _API = re.compile(r"/api/[A-Za-z0-9_/-]{1,200}")  # nothing that the app's own parser could read as another path
 _PREVIEW = re.compile(r"/preview/([A-Za-z0-9_-]{8,100})/([\x21-\x7e]{0,2000})")
 _QUERY = re.compile(r"[\x21\x22\x24-\x7e]{0,8000}")
+# The phone page on a phone's home screen. The same for everyone: no key, no account.
+MANIFEST = {
+    "id": "/m", "name": "ALICE Lumière", "short_name": "ALICE", "start_url": "/m", "scope": "/", "display": "standalone",
+    "background_color": "#191919", "theme_color": "#191919",
+    "icons": [{"src": "/static/alice.png", "sizes": "256x256", "type": "image/png", "purpose": p} for p in ("any", "maskable")]}
 _JSON = "application/json; charset=utf-8"
 _HTML = "text/html; charset=utf-8"
 
@@ -204,9 +209,8 @@ class Web:
             elif h.command == "GET" and path == connect_return.PATH:
                 self._connected(h, query)
             elif h.command == "GET" and path == "/m.webmanifest":
-                self._json(h, 200, {"name": "ALICE", "short_name": "ALICE", "start_url": "/m", "display": "standalone",
-                                    "background_color": "#000000", "theme_color": "#000000",
-                                    "icons": [{"src": "/static/alice.png", "sizes": "512x512", "type": "image/png"}]})
+                self._send(h, 200, json.dumps(MANIFEST, ensure_ascii=False).encode(), "application/manifest+json",
+                           {"Content-Security-Policy": rules.BARE})
             elif h.command == "GET" and path.startswith("/preview/"):
                 self._preview(h, path)
             elif _API.fullmatch(path):
@@ -278,7 +282,10 @@ class Web:
             # A link on another site leads here: a Strict cookie stays away, so the page asks once more by itself.
             if h.headers.get("Sec-Fetch-Site") == "cross-site":
                 return self._again(h, path)
-            return self._go(h, "/signin")
+            # What the pages kept in this browser goes with the session, also when it ended while no page was open. Not when
+            # another site may have led here: it could empty the browser of someone who is signed in.
+            here = h.headers.get("Sec-Fetch-Site") in ("same-origin", "none")
+            return self._send(h, 303, b"", "", {"Location": "/signin", "Clear-Site-Data": '"storage"' if here else ""})
         phone = path == "/m"
         if not phone and is_phone(h.headers.get("User-Agent") or "") and "desktop" not in urllib.parse.parse_qs(query, True):
             return self._go(h, "/m")  # /?desktop is the way back to the computer's page, as in the app (mode.js)
@@ -294,6 +301,9 @@ class Web:
         except webapps.Down:
             raise _Refuse(503, "down", DOWN) from None
         body = _page("m.html" if phone else "index.html", csrf(self._cookie(h, self.cookie)), lang, hosts.WEB)
+        # Whose page it is, so that what it keeps in the browser is never mixed up between accounts (static/mode.js)
+        body = body.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="alice-account" '
+                            f'content="{html.escape(browser.account)}" data-own="{int(browser.own)}">', 1)
         self._send(h, 200, body.encode(), _HTML, {"Content-Security-Policy": self._page_policy[phone]})
 
     def _again(self, h: Any, there: str) -> None:
@@ -392,8 +402,12 @@ class Web:
             if h.headers.get("Sec-Fetch-Site", "same-origin") not in sites \
                     or h.headers.get("Sec-Fetch-Dest", "") not in (rules.OPENED if opens else rules.DATA):
                 raise _Refuse(403, "foreign", FOREIGN)
-        elif not self._own_page(h) or not hmac.compare_digest((h.headers.get("X-Alice-Token") or "").encode(),
-                                                              csrf(self._cookie(h, self.cookie)).encode()):
+        # A page that stayed open while someone else signed in here must not go on with the other person's ALICE. What the
+        # browser asks for by itself (a picture, the events) says no token, so only a write has to.
+        given = h.headers.get("X-Alice-Token")
+        right = hmac.compare_digest((given or "").encode(), csrf(self._cookie(h, self.cookie)).encode())
+        writes = h.command != "GET"
+        if (not right and (writes or given is not None)) or (writes and not self._own_page(h)):
             raise _Refuse(403, "foreign", FOREIGN)
         # /api/v1/x is /api/x to the app. A key in the address is the desktop's way; here it is dropped, never needed.
         asked = "/api/" + path.removeprefix("/api/").removeprefix("v1/")

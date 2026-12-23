@@ -80,3 +80,28 @@ function openAddress(url) {
   window.open(url, "_blank", "noopener,noreferrer");
   return Promise.resolve({ ok: true });
 }
+
+/* The same for what the ALICE app on an Android phone does and a page can't: why, what the browser does in its place, and
+   the app. There is none for an iPhone, so there the line has no link. */
+const NEEDS_APP = {
+  update: _("This page is always the newest version. Only the Android app updates itself."),
+  ring: _("With this page closed, only the Android app can ring your phone when ALICE calls."),
+  keys: _("The keys of your account are only on your own devices, never in a browser. This is done in ALICE on your computer or in the Android app."),
+};
+const APP_DOWNLOAD = PC_DOWNLOAD + "/download/ALICE.apk";
+function needsApp(reason) {
+  if (!ALICE_WEB) return null;
+  const p = document.createElement("p");
+  p.className = "needs-pc";
+  p.dataset.needsApp = reason;
+  p.append(NEEDS_APP[reason] || "");
+  if (!/iPhone|iPad|iPod/.test(navigator.userAgent)) {
+    const a = document.createElement("a");
+    a.href = APP_DOWNLOAD;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = _("Get the Android app");
+    p.append(" ", a);
+  }
+  return p;
+}

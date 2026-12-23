@@ -34,7 +34,7 @@ function el(tag, cls, text) {
   return e;
 }
 
-const md = (t) => DOMPurify.sanitize(marked.parse(t || ""));
+const md = mdHtml;  // md.js
 const show = () => { out.hidden = false; out.scrollTop = out.scrollHeight; };
 const setStatus = (t) => { statusEl.textContent = t || ""; };
 
