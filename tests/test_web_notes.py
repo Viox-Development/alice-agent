@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from alice import hosts, kasa
+from alice import hosts, kasa, kasa_care
 from alice.account import web_notes, webapps
 from alice.app import web_notes as hers
 from alice.sync import items, migration, server
@@ -112,7 +112,10 @@ def test_her_steps(mine, tmp_path):
     again = {"do": "merge", "account": "acc", "have": [sha, own], "lists": {"cloud": theirs}, "notes": {}}
     assert "list" not in mine.take({**again, "stamp": listed["updated"]})  # the server has it
     assert json.loads(mine.take({**again, "stamp": 1.0})["list"])["files"] == listed["files"]  # it has an older one
+    note(kasa_care.backups_dir() / "20261223-030000", "mine.md", "the night care's copy")
+    kasa_care.log_path().write_text("[]", encoding="utf-8")
     assert mine.take({"do": "forget"})["ok"] and not list(kasa.vault_dir().rglob("*.md")) and not (tmp_path / "sync" / "memory.json").exists()
+    assert not kasa_care.backups_dir().exists() and not kasa_care.log_path().exists()
     for bad in (None, [], {}, {"do": "else"}, {"do": "merge", "lists": 5}, {"do": "merge", "notes": {sha: "%%"}}):
         assert mine.take(bad)["ok"] is False
 

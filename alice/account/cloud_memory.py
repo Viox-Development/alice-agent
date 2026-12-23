@@ -80,7 +80,13 @@ def _walk() -> Iterator[tuple[str, Path, os.stat_result]]:
 
 
 def _text(path: Path) -> str:
-    return mem._read_local(path)[:MAX_READ].decode("utf-8", errors="replace")
+    return _lines(mem._read_local(path)[:MAX_READ].decode("utf-8", errors="replace"))
+
+
+def _lines(text: str, like: bytes | None = None) -> str:
+    """text with plain line ends, or with those of the note it goes into: one written on Windows has \\r\\n."""
+    text = text.replace("\r\n", "\n")
+    return text.replace("\n", "\r\n") if like and b"\r\n" in like else text
 
 
 def _find(name: Any) -> tuple[str, Path]:
@@ -254,15 +260,15 @@ class CloudMemory(Tool):
                 if not str(text).strip():
                     raise ToolError("add needs text")
                 had = "" if before is None else before.decode("utf-8", errors="replace").rstrip() + "\n"
-                _write(rel, file, before, had + str(text).strip() + "\n")
+                _write(rel, file, before, _lines(had + str(text).strip() + "\n", before))
                 return f"kept in {rel}"
             if before is None:
                 raise ToolError("there is no such note")
             if action == "edit":
-                whole = before.decode("utf-8", errors="replace")
+                whole, old = _lines(before.decode("utf-8", errors="replace")), _lines(str(old or ""))
                 if not old or whole.count(old) != 1:
                     raise ToolError("old must be in the note exactly once; read the note and copy it")
-                _write(rel, file, before, whole.replace(old, str(new or ""), 1))
+                _write(rel, file, before, _lines(whole.replace(old, str(new or ""), 1), before))
                 return f"changed {rel}"
             from alice import guard
 

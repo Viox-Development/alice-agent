@@ -210,6 +210,16 @@ def test_one_memory_with_the_browser_and_the_computer(notes, tmp_path):
     assert not any(p.exists() for p in others) and not list(tmp_path.rglob("*.conflict-*"))
 
 
+def test_a_note_written_on_windows_keeps_its_line_ends(notes):
+    file = alice_home() / "kasa" / PREFS
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(b"tea\r\ncoffee\r\nmilk\r\n")
+    assert "\r" not in notes("read", path=PREFS)
+    notes("edit", path=PREFS, old="tea\ncoffee\n", new="tea\n")
+    notes("add", path=PREFS, text="sugar\nhoney")
+    assert file.read_bytes() == b"tea\r\nmilk\r\nsugar\r\nhoney\r\n"
+
+
 def test_off_when_the_account_turned_it_off(notes):
     notes.ctx.config = Config({"memory": {"enabled": False}})
     with pytest.raises(ToolError, match="off"):
