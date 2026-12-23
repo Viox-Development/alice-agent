@@ -47,6 +47,13 @@ FLAT = 4.0  # 0-255: the spread of the grey values of a piece with nothing on it
 FOUND, NEXT = 0.92, 0.88  # `likeness` of the thing itself, and of whatever is most like it
 
 
+def anything(piece: Any) -> bool:
+    """Is it more than an even area?"""
+    from PIL import ImageStat
+
+    return bool(ImageStat.Stat(piece.convert("L")).stddev[0] >= FLAT)
+
+
 def slid(was: Any, now: Any, box: Box, k: float) -> Shift | str | None:
     """Where the thing in `box` of the older picture has slid, straight up or down or to the side, when it is there to be seen and there
     is only one of it. For the later steps of one call: the first one took a card out of a column, and the others closed up.

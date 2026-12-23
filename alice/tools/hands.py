@@ -1030,7 +1030,8 @@ class Call:
         at = stroke.points[0]
         if sum(s.do in (*CLICKS, "drag") and p == at for s in self.plan for p in (s.points if s.do in CLICKS else s.points[:1])) > 1:
             return
-        time.sleep(max(0.0, self.dropped + CLOSES_UP - time.monotonic()))
+        if (soon := self.dropped + CLOSES_UP - time.monotonic()) > 0 and self.check.shows(*at):  # not on an empty page: lines go on at once
+            time.sleep(soon)
         if (now := self.check.followed(*at)) is not None:
             self.check.expect([now])
             stroke.points = [now, *stroke.points[1:]]

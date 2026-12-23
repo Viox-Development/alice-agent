@@ -260,6 +260,7 @@ def test_a_card_that_is_held_where_nothing_is_written(k, monkeypatch):
     check.did([(160, 87 + 66), (450, 400)])
     for i, up in ((1, 1), (3, 2), (5, 2)):
         assert check.followed(160, 87 + 66 * i) == pytest.approx((160, 87 + 66 * (i - up)), abs=3)
+    assert check.shows(160, 87 + 66) and not check.shows(600, 380), "on an empty page nothing can slide, so no line waits for it"
 
 
 def test_the_last_look_sees_a_row_that_slid_while_the_press_was_made_ready(monkeypatch):
@@ -276,3 +277,17 @@ def test_the_last_look_sees_a_row_that_slid_while_the_press_was_made_ready(monke
     assert check.still(was, *row(2)), "it lit up"
     now[0] = rows([NAMES[8], *NAMES[:4]])
     assert not check.still(was, *row(2))
+
+
+@pytest.mark.parametrize("there, waits", [(True, True), (False, False)])
+def test_only_where_something_could_have_slid_the_next_step_waits_a_moment(there, waits, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from alice.tools import hands
+
+    slept = []
+    monkeypatch.setattr(hands.time, "sleep", slept.append)
+    call = hands.Call(check=NS(shows=lambda x, y: there, followed=lambda x, y: None, did=lambda points: None), plan=[], grip=None, screen=None, monitor=1, planned=False)
+    call.did(hands.Step("drag", points=[(10, 10), (300, 10)]))
+    call.follow(hands.Step("drag", points=[(10, 80), (300, 10)]))
+    assert bool(slept) == waits

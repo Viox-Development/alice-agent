@@ -298,6 +298,16 @@ class Check:
         place = x + round(to[0] / k), y + round(to[1] / k)
         return place if s.holds(*place) else LOOKS
 
+    def shows(self, x: int, y: int) -> bool:
+        """Is there anything at this point in the picture that the call was made on, which could slide?"""
+        try:
+            img, _at = self._picture()
+            s, k = self.screen, img.width / self.screen.width
+            cx, cy, wide, tall = (x - s.left) * k, (y - s.top) * k, max(SIDES) * k, TALL * k
+            return moved.anything(img.crop((max(0, round(cx - wide)), max(0, round(cy - tall)), min(img.width, round(cx + wide)), min(img.height, round(cy + tall)))))
+        except Exception:  # noqa: BLE001 - no picture: nothing can be followed either
+            return False
+
     def followed(self, x: int, y: int) -> tuple[int, int] | None:
         """For a later step of a call: where the thing at this point is now that her earlier ones have moved it; None: where it was,
         or nobody can say."""
