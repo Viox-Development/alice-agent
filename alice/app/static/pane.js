@@ -5,10 +5,15 @@
 
 const PANE = { tab: "all", closed: {} };
 
+// The answer to loadTasks() can be here before lumiere.js, which draws the pane, has run: then once all scripts have.
+function paneDraw() {
+  if (typeof drawPane === "function") drawPane();
+  else document.addEventListener("DOMContentLoaded", () => drawPane(), { once: true });
+}
 function paneOpen(open) {
   app.classList.toggle("tasks-open", open);
   try { localStorage.setItem("alice.pane", open ? "1" : "0"); } catch { /* yok */ }
-  if (open) { if (TASKS) drawPane(); else loadTasks().then(() => drawPane()); }
+  if (open) { if (TASKS) paneDraw(); else loadTasks().then(paneDraw); }
 }
 function paneRows() {
   const d = TASKS || {};
@@ -129,6 +134,6 @@ railResize();
 })();
 // Keep the pane in step with the Tasks page's data.
 const _drawTasks = drawTasks;
-drawTasks = function () { _drawTasks(); drawPane(); };  // eslint-disable-line no-func-assign
+drawTasks = function () { _drawTasks(); paneDraw(); };  // eslint-disable-line no-func-assign
 const _taskBadge = taskBadge;
-taskBadge = function () { _taskBadge(); drawPane(); };  // eslint-disable-line no-func-assign
+taskBadge = function () { _taskBadge(); paneDraw(); };  // eslint-disable-line no-func-assign

@@ -413,3 +413,20 @@ def test_memory_takes_the_place_of_an_open_project(server):
       out.after = [!!p.get("S").proj, p.$("#projectView").hidden, !!p.$("#kasaPage")];
     """)
     assert out["after"] == [False, True, True]
+
+
+def test_the_tasks_may_arrive_before_the_script_that_draws_them():
+    """pane.js asks for them while the page still loads its last scripts; lumiere.js brings drawPane()."""
+    source = (STATIC / "pane.js").read_text(encoding="utf-8")
+    code = """
+let ready, drawn = 0;
+globalThis.document = { addEventListener: (name, f) => { if (name === "DOMContentLoaded") ready = f; } };
+(0, eval)(SOURCE);
+paneDraw();
+const early = drawn;
+globalThis.drawPane = () => { drawn += 1; };
+ready(); paneDraw();
+console.log(JSON.stringify([early, drawn]));
+""".replace("SOURCE", json.dumps(source[source.index("function paneDraw()"):source.index("function paneOpen(")]))
+    out = subprocess.run([NODE, "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0 and json.loads(out.stdout) == [0, 2], out.stderr
