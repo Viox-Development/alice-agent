@@ -472,6 +472,7 @@ EOF
 # setting (a provider address, a connection URL) can make the server reach them, whatever a name resolves to later.
 # Loopback stays open: each account's own CLIProxyAPI and the account API listen there. Port 25 is closed for every
 # user but root, the workspaces' containers included: nothing here is a mail server (codes go out over 465 or 587).
+# ct state: what is left to send after a program closed its socket has no owner; its connection was let through before.
 apt_install nftables >/dev/null
 ALICE_UID=$(id -u alice)
 cat > "$READY"/alice-egress <<EOF
@@ -481,14 +482,19 @@ nft -f - <<'NFT'
 table inet alice_srv
 delete table inet alice_srv
 table inet alice_srv {
-  chain output {
-    type filter hook output priority filter; policy accept;
-    meta skuid != 0 meta oifname != "lo" tcp dport 25 counter reject with tcp reset
-    meta skuid != $ALICE_UID accept
+  chain limits {
     ip daddr 127.0.0.0/8 accept
     ip6 daddr ::1 accept
     ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15 } counter reject with icmpx type admin-prohibited
     ip6 daddr { fc00::/7, fe80::/10 } counter reject with icmpx type admin-prohibited
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid != 0 meta oifname != "lo" tcp dport 25 counter reject with tcp reset
+    meta skuid != $ALICE_UID accept
+    meta skuid $ALICE_UID goto limits
+    ct state established,related accept
+    goto limits
   }
 }
 NFT

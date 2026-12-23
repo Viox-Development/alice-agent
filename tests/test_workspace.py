@@ -664,6 +664,59 @@ def test_helper_status_and_egress_rules(helper):
     assert f"meta skuid != {os.getuid()} accept" in rules
 
 
+# In a network of its own (unshare -rn: this user is 0 there), with a private address of its own on lo. Prints for each
+# address how much of an answer arrives when the server closes its socket right after writing it, or the error.
+CLOSED_EARLY = r"""
+import fcntl, json, socket, struct, subprocess, sys, threading, time
+ctl = socket.socket()
+fcntl.ioctl(ctl, 0x8914, struct.pack("16sh14x", b"lo", 0x41))
+fcntl.ioctl(ctl, 0x8916, struct.pack("16sHH4s8x", b"lo:1", socket.AF_INET, 0, socket.inet_aton("10.9.9.9")))
+subprocess.run(["nft", "-f", "-"], input=sys.stdin.read(), text=True, check=True)
+def serve(listener):
+    conn, _ = listener.accept()
+    conn.recv(10)
+    conn.sendall(b"x" * 1_000_000)
+    conn.close()
+out = []
+for address in ("127.0.0.1", "10.9.9.9"):
+    got = 0
+    try:
+        listener = socket.create_server((address, 0))
+        threading.Thread(target=serve, args=(listener,), daemon=True).start()
+        with socket.create_connection(listener.getsockname(), timeout=3) as c:
+            c.sendall(b"hi")
+            time.sleep(0.3)
+            while part := c.recv(65536):
+                got += len(part)
+        out.append(got)
+    except OSError:
+        out.append(f"cut off after {got}")
+print(json.dumps(out))
+"""
+
+
+@linux_only
+def test_an_answer_arrives_whole_when_its_socket_is_closed_early(helper):
+    if not shutil.which("nft") or subprocess.run(["unshare", "-rn", "nft", "list", "tables"], capture_output=True).returncode:
+        pytest.skip("needs nft and a network namespace")
+
+    def arrives(rules):
+        r = subprocess.run(["unshare", "-rn", sys.executable, "-I", "-c", CLOSED_EARLY], input=rules, capture_output=True,
+                           text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        return json.loads(r.stdout)
+
+    deploy = (REPO / "scripts" / "deploy_oracle.sh").read_text(encoding="utf-8")
+    server = deploy.split("nft -f - <<'NFT'\n")[1].split("\nNFT\n")[0]
+    workspaces, me = helper("egress").stdout, os.getuid()
+    assert arrives(workspaces) == [1_000_000, 1_000_000]  # another user's programs
+    assert arrives(server.replace("$ALICE_UID", "4242")) == [1_000_000, 1_000_000]
+    # the user that is held back: refused at the first packet, as before
+    own = workspaces.replace(f"skuid != {me} ", "skuid != 0 ").replace(f"skuid {me} ", "skuid 0 ")
+    assert arrives(own) == ["cut off after 0", "cut off after 0"]
+    assert arrives(server.replace("$ALICE_UID", "0")) == [1_000_000, "cut off after 0"]
+
+
 def test_workspace_images_must_be_inline_pictures():
     import base64
 

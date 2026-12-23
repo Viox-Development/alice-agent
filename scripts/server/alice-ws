@@ -671,6 +671,8 @@ cmd_status() {
 # on that uid covers every container, with no exception: containers use public resolvers (--dns) and can't reach the
 # host's loopback (allow_host_loopback=false), and the image is built by root podman (workspace-setup.sh), so
 # alice-ws itself never needs the host's resolver.
+# A packet has no owner any more once the program has closed its socket: neither skuid rule matches it. What is still to be
+# sent then belongs to a connection that was let through when it began, whoever's it was, so it goes on (ct state).
 cmd_egress() {
   [[ -z ${SUDO_USER:-} ]] || die "egress is root-only"
   local rules own=""
@@ -679,14 +681,19 @@ cmd_egress() {
   rules="table inet alice_ws
 delete table inet alice_ws
 table inet alice_ws {
-  chain output {
-    type filter hook output priority filter; policy accept;
-    meta skuid != $ws_uid accept
+  chain limits {
     fib daddr type local reject
     meta nfproto ipv6 reject
     ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject with icmpx type admin-prohibited
     ip daddr { 192.0.2.0/24, 192.88.99.0/24, 198.51.100.0/24, 203.0.113.0/24 } reject
 ${own}  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid != $ws_uid accept
+    meta skuid $ws_uid goto limits
+    ct state established,related accept
+    goto limits
+  }
 }"
   if [[ $TEST == 1 ]]; then printf '%s\n' "$rules"; return 0; fi
   mkdir -p "$run_dir"
