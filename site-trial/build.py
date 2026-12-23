@@ -553,10 +553,10 @@ def privacy() -> tuple[str, str, str]:
 
 def about() -> tuple[str, str, str]:
     who = e(CFG["maker"])
-    names = [("ALICE", art("cat"), L('<span lang="en">Artificial Logic and Intelligence Computation Engine</span>. She is the agent: she works on your computer, and you talk to her.', '<span lang="en">Artificial Logic and Intelligence Computation Engine</span>. Ajanın adı bu: bilgisayarında çalışan ve konuştuğun o.'), ""),
-             ("Lumière", art("sun"), L("French for light. It is the app you use ALICE in, for Windows, Linux, macOS and Android.", "Fransızca ışık. ALICE'i kullandığın uygulama; Windows, Linux, macOS ve Android için."), f'<a href="{url("lumiere")}">{L(f"It is out, version {VER} is the newest", f"Çıktı, en yenisi {VER} sürümü")}</a>')]
-    names += [(e(q["short"]), art(q["art"]), L("In mathematics, a result you prove on the way to the theorem. It is the name of the first language model.", "Matematikte, asıl teoreme varmadan önce ispatlanan sonuç. İlk dil modelinin adı."), f'<a href="{url("models/" + q["id"])}">{L("It is being prepared", "Hazırlanıyor")}</a>') for q in PLANNED[:1]]
-    rows = "".join(f'<li class="st"><div class="mini">{a}</div><h3>{n}</h3><div><p>{t}</p>{f"<p>{more}</p>" if more else ""}</div></li>' for n, a, t, more in names)
+    names = [("ALICE", art("cat"), L('<span lang="en">Artificial Logic and Intelligence Computation Engine</span>. She is the agent: she works on your computer, and you talk to her.', '<span lang="en">Artificial Logic and Intelligence Computation Engine</span>. Ajanın adı bu: bilgisayarında çalışan ve konuştuğun o.')),
+             ("Lumière", art("sun"), L("French for light. It is the app you use ALICE in, for Windows, Linux, macOS and Android.", "Fransızca ışık. ALICE'i kullandığın uygulama; Windows, Linux, macOS ve Android için."))]
+    names += [(e(q["short"]), art(q["art"]), L("In mathematics, a result you prove on the way to the theorem. It is the name of the first language model.", "Matematikte, asıl teoreme varmadan önce ispatlanan sonuç. İlk dil modelinin adı.")) for q in PLANNED[:1]]
+    rows = "".join(f'<li class="st"><div class="mini">{a}</div><h3>{n}</h3><p>{t}</p></li>' for n, a, t in names)
     ways = [("open", L("The code is open", "Kodu açık"), L(f'Everything ALICE does stands in code that anyone can read, change and use, under the AGPL v3. The files you download are built from it. <a href="{GH}">Read it on GitHub</a>', f'ALICE\'in yaptığı her şey herkesin okuyabildiği, değiştirebildiği ve kullanabildiği bir kodda yazıyor, lisansı AGPL v3. İndirdiğin dosyalar da ondan derleniyor. <a href="{GH}">GitHub\'da oku</a>')),
             ("keys", L("You can always stop her", "Onu hep durdurabilirsin"), L("She asks before a dangerous command and before a message goes to someone. Press Esc twice and she stops, whatever she is doing on the screen.", "Tehlikeli bir komuttan ve birine mesaj gitmeden önce sorar. İki kez Esc'e basarsan ekranda ne yapıyorsa bırakır.")),
             ("folder", L("Your files stay with you", "Dosyaların sende kalır"), L("Chats, memory and keys are files on your own computer, unless you use ALICE in the cloud.", "Bulutu kullanmadıkça sohbetler, hafıza ve anahtarlar kendi bilgisayarındaki dosyalardır.")),
@@ -566,17 +566,19 @@ def about() -> tuple[str, str, str]:
              (L("You want to write code", "Kod yazmak istiyorsun"), L("How to start", "Nereden başlanır"), GH + "/blob/main/CONTRIBUTING.md"), (L("You found a security hole", "Güvenlik açığı buldun"), L("Report it privately", "Özel olarak bildir"), GH + "/security/advisories/new")]
     if CFG["contact"]:
         links.append((L("Anything else", "Başka bir şey"), e(CFG["contact"]), "mailto:" + e(CFG["contact"])))
-    body = f"""<section class="maker f-aqua st"><h1>{L(f"{who} makes<br>ALICE Labs", f"ALICE Labs'i<br>{who} yapıyor")}</h1>
-<p class="lead">{L("Two things are made here: an agent that uses your computer for you, and a language model. The agent is out, the model is being prepared.", "Burada iki şey yapılıyor: bilgisayarını senin yerine kullanan bir ajan ve bir dil modeli. Ajan çıktı, model hazırlanıyor.")}</p>{art("cat_tag")}{CAT_START}</section>
-<section class="why f-peach st">{tail(((95.6, 8), (96, 4)), ((98, 40), (99.5, 40)), ((96, 90), (99.5, 95)))}<h2>{L("What ALICE does", "ALICE ne yapar")}</h2>
-<p class="lead">{L("You tell ALICE what needs to be done. She doesn't explain the steps and leave them to you: she opens the program, clicks, types and does it, while you watch. That is what ALICE Labs works on.", "ALICE'e ne yapılacağını söylersin. Adımları anlatıp sana bırakmaz: programı açar, tıklar, yazar ve yapar, sen de izlersin. ALICE Labs'in uğraştığı şey bu.")}</p>{art("new_live")}</section>
+    made = [(art("new_live"), "ALICE Lumière", L("The app that uses your computer for you.", "Bilgisayarını senin yerine kullanan uygulama."), url("lumiere"), L(f"It is out, version {VER} is the newest", f"Çıktı, en yenisi {VER} sürümü"))]
+    made += [(art(q["art"]), e(q["name"]), L("Our first language model. It isn't out yet.", "İlk dil modelimiz. Henüz çıkmadı."), url("models/" + q["id"]), L("It is being prepared", "Hazırlanıyor")) for q in PLANNED[:1]]
+    both = "".join(f'<li>{a}<h3>{n}</h3><p>{t} <a href="{h}">{m}</a></p></li>' for a, n, t, h, m in made)
+    body = f"""<section class="maker f-aqua st"><h1>{L("Don't explain it,<br>do it", "Anlatmasın,<br>yapsın")}</h1>
+<p class="lead">{L("AI kept telling people how something is done, and the work was still theirs. We wanted one that does the work.", "Yapay zekâ ne yapacağını anlatıp işi yine sana bırakıyordu. Biz işi kendisi yapanı istedik.")}</p>{art("cat_tag")}{CAT_START}</section>
+<section class="own f-peach st">{tail(((95.6, 8), (96, 4)), ((98, 40), (99.5, 40)), ((96, 90), (99.5, 95)))}<h2>{L("We are making our own AI", "Kendi yapay zekâmızı yapıyoruz")}</h2><ul>{both}</ul></section>
 <div class="f-peach">{lane(((86, 40), (88, 40)), ((50, 52), (50, 52)), ((14, 60), (12, 60)))}</div>
 <section class="names f-yellow flip">{tail(((2, 5), (.5, 3)), ((1, 50), (.5, 50)), ((2, 95), (.5, 97)))}<h2>{L("What the names mean", "Adların anlamı")}</h2><ul>{rows}</ul></section>
 <div class="f-yellow">{lane(((14, 40), (12, 40)), ((50, 54), (50, 52)), ((86, 40), (88, 50)))}</div>
 <section class="how f-violet">{tail(((97, 4), (99.5, 3)), ((98, 50), (99.5, 50)), ((97, 86), (99.5, 93)), ((93, 98), (92, 98.6)))}<h2>{L("How she is made", "Nasıl yapılıyor")}</h2><ul>{how}</ul></section>
-<section class="part reach f-paper"><h2 class="sub">{L("Get in touch", "Ulaşmak istersen")}</h2><ul>{"".join(f'<li>{q}<br><a href="{h}">{t}</a></li>' for q, t, h in links)}</ul></section>
+<section class="part reach f-paper"><h2 class="sub">{L("Get in touch", "Ulaşmak istersen")}</h2><ul>{"".join(f'<li>{q}<br><a href="{h}">{t}</a></li>' for q, t, h in links)}</ul><p class="by">{L(f"{who} makes ALICE Labs.", f"ALICE Labs'i {who} yapıyor.")}</p></section>
 {last("paper")}"""
-    return (L("About ALICE Labs", "ALICE Labs hakkında"), L("Who makes ALICE Labs, what is made here, what the names mean and how it is made.", "ALICE Labs'i kim yapıyor, burada ne yapılıyor, adların anlamı ne ve nasıl yapılıyor."), body)
+    return (L("About ALICE Labs", "ALICE Labs hakkında"), L("Why ALICE Labs exists, what is made here, what the names mean and how it is made.", "ALICE Labs neden var, burada ne yapılıyor, adların anlamı ne ve nasıl yapılıyor."), body)
 
 
 def product(q: dict) -> tuple[str, str, str]:
@@ -648,7 +650,7 @@ def frame(page: str, main: str) -> str:
     return f'<div class="view page{noir}" id="{pid}" lang="{LANG}" data-say="{say}" hidden>{inner}</div>' if ONE else f'<div class="page{noir}" data-say="{say}">{inner}</div>'
 
 
-SCRIPTS = ("alice", "sketches", "cat", "site")
+SCRIPTS = ("alice", "sketches", "play", "cat", "site")
 # before the first paint: day or night from the visitor's last choice, else from the system. `go` hides what she is about to draw; without it (no script,
 # less motion, a script that never came) the finished page stands there
 THEME = ('{const r=document.documentElement,g=k=>{try{return localStorage.getItem(k)}catch{}};const l=g("light");if(l&&!r.dataset.theme)r.dataset.theme=l;r.classList.add("js");'
@@ -682,6 +684,8 @@ def main() -> None:
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(HERE / "static", out / "static", ignore=shutil.ignore_patterns("sketches"))
+    with open(out / "static" / "site.css", "a", encoding="utf-8") as sheet:   # what one part of the site has for itself
+        sheet.writelines("\n" + f.read_text("utf-8") for f in sorted((HERE / "styles").glob("*.css")))
     drawings = {f.stem: re.sub(r"<svg (?!xmlns)", '<svg xmlns="http://www.w3.org/2000/svg" ', f.read_text("utf-8")) for f in sorted((HERE / "static" / "sketches").glob("*.svg"))}
     (out / "static" / "sketches.js").write_text(f"window.SKETCHES={json.dumps({k: v for k, v in drawings.items() if k in ("cat", "house", "bicycle")})};\n", "utf-8")
     seen, whole = [], []
