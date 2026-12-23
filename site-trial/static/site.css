@@ -164,7 +164,7 @@ dl { margin: 18px 0 0; } dl div { padding: 11px 0; border-bottom: 2px solid ligh
 
 /* her work bench */
 .dock { position: fixed; left: 24px; bottom: 18px; z-index: 30; display: flex; align-items: end; gap: 6px; padding: 8px; border: 2.5px solid #000; border-radius: 20px; background: light-dark(#fff, #26241f); color: var(--text); }
-.dock.small { left: 50%; translate: -50% 0; animation: come .25s; } @keyframes come { from { opacity: 0; } }
+.dock.away:not(.is-open, :focus-within) { visibility: hidden; opacity: 0; } .busy .dock.away { visibility: visible; opacity: 1; } .dock.small { left: 50%; translate: -50% 0; animation: come .25s; } @keyframes come { from { opacity: 0; } }
 .jobs { display: grid; grid-template-columns: repeat(6, auto); gap: 4px; } .jobs p { grid-column: 1 / -1; margin: 1px 8px 2px; font-size: 13px; line-height: 1.3; color: var(--text-2); } .dock button { height: 40px; padding: 0 13px; border: 0; border-radius: 12px; background: var(--ghost); color: var(--text); font: 600 15px/1 var(--sans); cursor: pointer; white-space: nowrap; } .dock button:hover { background: var(--ghost-sel); }
 .dock .halt { background: var(--ghost-sel); } .busy .dock .halt { background: #c93a2b; color: #fff; } .dock .open { display: none; } .dock.small .open { display: block; background: var(--primary); color: var(--on-primary); } .dock.small:not(.is-open) .jobs { display: none; } .dock [aria-pressed="true"] { background: #1757ac; color: #fff; }
 .frame { position: fixed; inset: 0; z-index: 29; border: 6px solid var(--tint-blue); pointer-events: none; opacity: 0; transition: opacity .2s; } .busy .frame { opacity: 1; }
@@ -266,7 +266,7 @@ html[data-idea="1"] [data-of]:not([data-of="1"]), html[data-idea="2"] [data-of]:
   .lumi { min-height: 0; display: block; } .lumi h1 { font-size: 22.4vw; } .lumi .lead { margin-top: 20px; } .lumi .sun { position: relative; right: auto; bottom: auto; display: block; width: 52vw; margin: 0 0 6px 32vw; }
   .also ul { grid-template-columns: 1fr; gap: 26px; margin: 26px 10px 0 0; } .also h2 { font-size: 13vw; } .also .foot { margin-top: 54px; padding-bottom: 50px; }
   .huge { padding: 0 10px 20px 0; } .huge h2 { font-size: 21vw; } .proof { min-height: 0; display: block; padding: 90px var(--m) 20px; } .proof h1 { font-size: 23.5vw; } .proof .lead { margin-top: 14px; } .proof .geo { position: relative; right: auto; top: auto; width: 100%; margin-bottom: 24px; } .two2 { columns: 1; padding-top: 0; } .two2.text h2 ~ h2 { margin-top: 40px; break-before: auto; }
-  .bar { margin: 62px 0 -116px var(--m); max-width: calc(100vw - 2 * var(--m)); } .bar a { padding: 0 11px; font-size: 15px; line-height: 40px; } .bar i { display: none; }
+  .bar { margin: 62px 0 -116px var(--m); max-width: calc(100vw - 2 * var(--m)); } .bar a { padding: 0 9px; font-size: 15px; line-height: 40px; } .bar i { margin-right: 1px; } .page:has(> .bar) .sheet1 { padding-top: 134px; }
   .lumi { padding-top: 128px; } .film { padding-top: 60px; } .film h2 { font-size: 13.8vw; } .pair.first { padding-top: 66px; } .odak { padding-top: 42vw; } .odak .lead { top: auto; } .indir { padding-top: 170px; } .kontrol { padding-top: 50px; }
   .next { min-height: 0; border-radius: 30px 30px 0 0; border-top-width: 5px; } .next > a { padding: 34px var(--m) 6px; } .next .name { font-size: 17.4vw; } .next .what { max-width: 15em; } .next .btn { padding: 18px 24px; font-size: 20px; margin-top: 22px; } .look { position: relative; right: auto; width: auto; margin: 18px 34px 0 var(--m); } .look .jet { width: 96vw; margin: 0 0 0 -22vw; } .look .crop { width: 78vw; margin: 0 0 -70px; aspect-ratio: 1.3; } .look .crop img { width: 200%; max-width: none; } .look .box { width: 52vw; margin-left: 12vw; } .next { padding-bottom: 84px; }
   .also { padding-top: 60px; } .hey .tell, .click .tell { max-width: 19em; } .modes { padding-right: calc(var(--m) + 12px); } .modes svg { width: 100%; }
@@ -280,5 +280,6 @@ html[data-idea="1"] [data-of]:not([data-of="1"]), html[data-idea="2"] [data-of]:
   .try { left: 10px; right: 10px; bottom: 82px; justify-content: center; padding: 7px; font-size: 14px; } .try span { display: none; } .try button { padding: 0 12px; height: 42px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .cat .pu, .btn, .key { transition: none; } }
+@media (max-width: 389px) { .bar a { padding: 0 7px; font-size: 14px; } .bar i { display: none; } }
 @media print { .dock, .frame { display: none; } }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }

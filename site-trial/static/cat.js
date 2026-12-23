@@ -216,6 +216,7 @@ function start(page) {
   /* ---------------------------------------------------------------- the film plays once when you get to it; the tail is laid again when the page changes its shape */
   const film = $("[data-play]"); if (!calm && film) watch((es, io) => es.forEach((e) => { if (e.isIntersecting) { film.play().catch(() => {}); io.disconnect(); } }), { threshold: .6 }).observe(film);
   if ($(".hero")) watch(([e]) => { dock.classList.toggle("small", e.intersectionRatio < .45); }, { threshold: [0, .45, .9] }).observe($(".hero")); else dock.classList.add("small");                  // on the first sheet the bench lies open, further down it is one button
+  if ($(".next")) watch(([e]) => { dock.classList.toggle("away", e.isIntersecting); }, { rootMargin: "0px 0px -90px 0px" }).observe($(".next")); // the next page shows whole: the bench steps aside
   // you are always ahead of her if you want: what she is busy with is finished at once when it has left the screen
   const catchUp = () => { if (life.at && !life.off) { const v = view(), y = life.at === "tail" ? tip(tail.L)[1] : top(life.at) + life.at.offsetHeight; if (y < v.y - 20 || (life.at === "tail" ? y : top(life.at)) > v.y + v.h + 200) life.off = true; } wake(); };
   addEventListener("scroll", catchUp, { passive: true }); document.addEventListener("visibilitychange", () => wake(), { signal: end.signal });
