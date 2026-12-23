@@ -171,7 +171,7 @@ function onBackground(ev) {
   connect();
   if (PREFS.theme !== "system") api("/api/live/theme", { theme: PREFS.theme });  // the bar follows it
   loadSessions();
-  maybeWizard();  // first start after the installer: language, a model, optional features
+  const setup = maybeWizard();  // first start after the installer: language, a model, optional features
   await loadProjects();
   // Address from the phone or a link: #projects (open the list) or #p=<id> (open the project)
   const h = location.hash;
@@ -196,6 +196,11 @@ function onBackground(ev) {
   };
   clock();
   setInterval(clock, 30000);
+  // A computer that joined its account before there was the one question (settings-cloud.js): asked at a quiet start, not
+  // over the setup or another window. Then the Cloud and phone page asks it, or the next start.
+  await setup;
+  const wizard = $("#wizard");
+  if ((!wizard || wizard.hidden) && $("#setLayer").hidden) sxAsk();
 })();
 
 /* "While you were away": if the window was hidden for over 20 minutes, summarize where the chat in front stands. */

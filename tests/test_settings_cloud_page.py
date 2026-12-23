@@ -685,3 +685,173 @@ def test_a_new_cloud_chat_on_a_pc_that_still_waits_opens_the_page_that_says_so()
         eq(calls.filter((c) => c[0] === "/api/cloud/new").length, 0);
         """,
     )
+
+
+# -------------------------------------------------------------------------- the one question: should it all work there too?
+OFFER = {"ok": True, "show": "all", "keys": ["GEMINI_API_KEY", "GROQ_API_KEY", "GITHUB_TOKEN"], "memory": True, "notes": 214, "logins": 1}
+ASKED = {"offer": [OFFER, {"ok": True, "show": ""}], "offer_seen": {"ok": True}, "give": {"ok": True}, "upload": {"ok": True, "state": "ask", "preview": PREVIEW}}
+
+
+@node
+def test_the_question_says_what_goes_and_one_yes_gives_all_of_it():
+    run(
+        HOME | ASKED,
+        """
+        await draw();
+        has(dialog.textContent, "Should it all work in the cloud too?", "Your 3 API keys go there: Gemini, Groq, GITHUB_TOKEN.", "The 214 notes ALICE keeps about you go there.",
+          "Keys and notes you add later follow by themselves.", "Your AI accounts stay as they are.", "The server can read what goes there.", "take it back in Settings, Cloud and phone");
+        eq([...dialog.all()].filter((n) => n.tagName === "BUTTON").map((b) => b.textContent), ["Yes, all of it", "Let me choose", "Not now"]);
+        eq(sent("give").length, 0);  // nothing before the press
+        await press(dialog, "Yes, all of it");
+        eq(sent("give"), [{ action: "give", all: true }]);
+        eq(overlay.hidden, true);
+        has(toasts.join(), "It is on its way");
+        await draw();
+        eq(overlay.hidden, true);
+        """,
+    )
+
+
+@node
+@pytest.mark.parametrize("words", ["Not now", "Let me choose"])
+def test_the_other_answers_give_nothing_and_are_remembered_on_the_pc(words):
+    run(
+        HOME | ASKED,
+        """
+        await draw();
+        await press(dialog, %s);
+        eq(sent("offer_seen").length, 1);
+        eq(sent("give").length, 0);
+        if (%s) has(dialog.textContent, "Which one should work in the cloud?", "Your Claude account"); else eq(overlay.hidden, true);
+        """
+        % (json.dumps(words), json.dumps(words == "Let me choose")),
+    )
+
+
+@node
+def test_a_question_that_was_only_closed_is_not_answered_and_not_repeated_on_the_same_page():
+    run(
+        HOME | ASKED | {"offer": OFFER},
+        """
+        await draw();
+        ctx.closeDialog();
+        await draw();
+        eq(overlay.hidden, true);
+        eq(sent("offer_seen").length + sent("give").length, 0);
+        """,
+    )
+
+
+@node
+def test_the_question_names_only_what_there_is():
+    run(
+        HOME | ASKED | {"offer": OFFER | {"keys": ["GROQ_API_KEY"], "memory": False, "notes": 0, "logins": 0}},
+        """
+        await draw();
+        has(dialog.textContent, "Your API key goes there: Groq.", "Keys you add later follow by themselves.");
+        hasNot(dialog.textContent, "notes", "AI accounts");
+        """,
+    )
+
+
+@node
+def test_a_yes_that_failed_can_be_pressed_again():
+    run(
+        HOME | ASKED | {"give": {"ok": False, "error": "disk full"}},
+        """
+        await draw();
+        await press(dialog, "Yes, all of it");
+        has(toasts.join(), "disk full");
+        eq(button(dialog, "Yes, all of it").disabled, false);
+        """,
+    )
+
+
+@node
+@pytest.mark.parametrize("gives", [True, False])
+def test_a_new_account_is_asked_after_its_recovery_code_and_goes_on_to_the_first_cloud_chat(gives):
+    run(
+        HOME | ASKED | {
+            "offer": OFFER if gives else {"ok": True, "show": "list"},
+            "/api/account": [{"ok": True, "signed_in": False, "url": "", "own_server": False}, SIGNED | {"recovery_unseen": True}],
+            "connect": {"ok": True},
+            "connect_state": {"ok": True, "state": "finished", "result": {"ok": True, "state": "approved", "recovery_code": "AAAA-BBBB"}},
+            "recovery_seen": {"ok": True},
+        },
+        """
+        await draw();
+        await press(page, "Continue with your account");
+        await tick(1000);
+        has(dialog.textContent, "AAAA-BBBB");  // the code comes first, whatever the page behind it draws
+        await press(dialog, "I wrote it down on paper");
+        await press(dialog, "Continue");
+        await flush();
+        if (%s) {
+          has(dialog.textContent, "Should it all work in the cloud too?");
+          await press(dialog, "Yes, all of it");
+          has(dialog.textContent, "Your first cloud chat is getting ready");
+        } else has(dialog.textContent, "Which one should work in the cloud?");  // nothing to ask about: the list
+        """
+        % json.dumps(gives),
+    )
+
+
+@node
+def test_a_computer_that_was_let_in_is_asked_after_the_window_that_says_so():
+    run(
+        HOME | ASKED | {
+            "/api/account": [SIGNED | {"state": "pending"}, SIGNED],
+            "approval_code": {"ok": True, "code": "123456", "fingerprint": "AB12", "qr": "<svg/>"},
+            "check": {"ok": True, "state": "approved", "account_fingerprint": "5F2A-91C0"},
+        },
+        """
+        await draw();
+        await tick(4500);
+        has(dialog.textContent, "This computer was added", "5F2A-91C0");
+        eq(sent("offer").length, 0);
+        await press(dialog, "Open my chats");
+        has(dialog.textContent, "Should it all work in the cloud too?");
+        """,
+    )
+
+
+@node
+def test_the_question_never_takes_another_windows_place_and_is_not_asked_in_a_browser():
+    run(
+        HOME | ASKED | {"offer": OFFER},
+        """
+        ctx.showDialog((d) => d.append("something else"));
+        await ctx.sxAsk();
+        eq(dialog.textContent, "something else");
+        ctx.closeDialog();
+        await ctx.sxAsk();
+        has(dialog.textContent, "Should it all work in the cloud too?");
+        ctx.closeDialog();
+        ctx.SX_ACCOUNT.asked = false;
+        ctx.ALICE_WEB = true;
+        const before = sent("offer").length;
+        await ctx.sxAsk();
+        eq(sent("offer").length, before);
+        """,
+    )
+
+
+@node
+def test_the_page_says_that_later_keys_follow_after_a_yes_to_all():
+    on = {**ON["upload"], "all_keys": True, "preview": PREVIEW}
+    run(
+        HOME | {"upload": on},
+        """
+        has(await draw(), "A key you add on this PC later goes there by itself. You can switch it off here.");
+        await press(page, "Choose again");
+        has(dialog.textContent, "Untick every key to end that.");
+        """,
+    )
+    run(HOME | ON, 'hasNot(await draw(), "A key you add on this PC later");')
+
+
+def test_the_app_asks_at_its_start_but_not_over_the_setup_or_settings():
+    main = (HERE.parent / "alice" / "app" / "static" / "main.js").read_text(encoding="utf-8")
+    boot = main[main.index("(async function boot()"):main.index("/* \"While you were away\"")]
+    assert boot.index("const setup = maybeWizard();") < boot.index("await setup;") < boot.index("sxAsk();")
+    assert 'if ((!wizard || wizard.hidden) && $("#setLayer").hidden) sxAsk();' in boot

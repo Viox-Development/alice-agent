@@ -153,16 +153,22 @@ function acctBrowser(o) {
 }
 /* "Continue with your account", from anywhere in the app: this page, the setup, a cloud chat asked for without one. */
 async function acctContinue(url) {
+  SX_ACCOUNT.joining = true;
+  try { return await acctSignIn(url); } finally { SX_ACCOUNT.joining = false; }
+}
+async function acctSignIn(url) {
   const r = await acctBrowser({ url: url || "" });
   if (!r) return false;
   if (r.old) { SX_ACCOUNT.old = r.server || url || ""; toast(_("This server is older than your ALICE. Sign in with your name and password.")); showSettings("account"); return false; }
   if (typeof refreshCloudSessions === "function") refreshCloudSessions(true);
   if (r.state === "approved" && !r.recovery_code) toast(_("Signed in"));
   await showSettings("account");
-  if (r.recovery_code) { await acctNewCode(r.recovery_code); sxGive(true); }  // a new account: keep the code, then choose who answers
+  if (r.recovery_code) await acctNewCode(r.recovery_code);  // a new account: keep the code, then what may work there
+  if (r.recovery_code || r.state === "approved") await sxAsk(r.recovery_code ? "new" : "added");
   return true;
 }
-const SX_ACCOUNT = { old: null };
+// joining: a sign-in is going on, whose own windows come before the one question (sxAsk); asked: it was shown on this page
+const SX_ACCOUNT = { old: null, joining: false, asked: false };
 function sxMB(bytes) { return bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1) + " GB" : bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
 const sxDay = (ts) => new Date(ts * 1000).toLocaleDateString(ALICE_LOCALE, { day: "numeric", month: "long" });
 function sxPicture(svg, alt) {
@@ -263,6 +269,7 @@ async function sxCloudPending(page, d) {
       const c = await acctRead("check");
       if (c.ok && c.state !== "pending") {
         if (typeof refreshCloudSessions === "function") refreshCloudSessions(true);
+        SX_ACCOUNT.joining = true;
         await sxRedraw();
         acctIn(c.account_fingerprint);
         return false;
@@ -275,7 +282,7 @@ async function sxCloudPending(page, d) {
   o.appendChild(sxLine(_("From another computer"), _("On that one, open Cloud and press Approve next to this computer's name. It asks for this code and this fingerprint:"), typed, { stack: true }));
   const rc = sxField(_("Recovery code"), "", { mono: true });
   o.appendChild(sxLine(_("With your recovery code"), _("The one you kept when you opened the account."),
-    sxEntry(rc, sxBtn(_("Continue"), async () => { const c = await acctAct("recover", { recovery_code: rc.value }); if (c.ok) { await sxRedraw(); acctIn(""); } })), { stack: true }));
+    sxEntry(rc, sxBtn(_("Continue"), async () => { const c = await acctAct("recover", { recovery_code: rc.value }); if (c.ok) { SX_ACCOUNT.joining = true; await sxRedraw(); acctIn(""); } })), { stack: true }));
   const about = await acctRead("about"), asked = about.ok && about.info.reset;
   if (asked && asked.mine) {
     const ready = asked.at * 1000 <= Date.now();
@@ -295,10 +302,12 @@ async function sxCloudPending(page, d) {
   }
   sxSection(page, "").appendChild(sxLine(d.name, _("Not in the account yet"), acctOutBtn()));
 }
-/* This PC was let in. The account's fingerprint is the one thing a dishonest server can't make the same as on the phone. */
+/* This PC was let in. The account's fingerprint is the one thing a dishonest server can't make the same as on the phone.
+   Once that was read, the one question follows. */
 function acctIn(print) {
   showDialog((d) => {
     d.classList.add("acct-go");
+    onDialogClose = () => { SX_ACCOUNT.joining = false; sxAsk("added"); };
     acctScene(d, { face: true, title: _("This computer was added"), text: _("Your cloud chats and memory are here."),
       buttons: [acctBtn(_("Open my chats"), () => { closeDialog(); closeSettingsWindow(); }, true)],
       note: print ? _("The device that approved it shows this account fingerprint: {fp}. If it shows another one, sign out here.", { fp: print }) : "" });
@@ -412,7 +421,7 @@ async function sxCloudHome(page, d) {
   const [cloud, about, up, used, devices, gate] = await Promise.all([api("/api/cloud/state"),
     ...["about", "upload", "secrets", "devices", "gateway"].map((a) => acctRead(a))]);
   const info = (about.ok && about.info) || {}, old = !!about.old;
-  if (about.recovery_code) setTimeout(() => acctNewCode(about.recovery_code), 0);  // a set-up that was cut off is done now
+  if (about.recovery_code) setTimeout(() => acctNewCode(about.recovery_code).then(() => sxAsk("new")), 0);  // a set-up that was cut off is done now
   if (info.reset && !info.reset.mine) {
     page.appendChild(sxNote(_("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it.", { date: sxDay(info.reset.at) }), "bad"));
     page.appendChild(sxActions(sxBtn(_("Stop it"), async () => { if ((await acctAct("reset_stop")).ok) sxRedraw(); }, "p")));
@@ -424,6 +433,7 @@ async function sxCloudHome(page, d) {
   sxCloudDevices(page, d, devices, gate, old);
   sxCloudWays(page, info);
   sxCloudEnd(page, d, info, old);
+  if (!about.recovery_code) sxAsk();
 }
 /* An account from before there were addresses: offered once, and never again after Later. */
 function sxCloudAddress(page, info) {
@@ -473,6 +483,43 @@ const SX_KEYS = { GEMINI_API_KEY: "Gemini", ANTHROPIC_API_KEY: "Claude", OPENAI_
 const sxKeyName = (k) => (SX_KEYS[k] ? _("Your {name} key", { name: SX_KEYS[k] }) : k);
 const sxLoginName = (x) => _("Your {name} account", { name: SX_AI[x.provider] || x.provider });
 const sxLoginWho = (x) => { const n = x.name.replace(/\.json$/, ""), at = n.indexOf(x.provider + "-"); return at === 0 ? n.slice(x.provider.length + 1) : n; };
+/* The one question of a computer that is in an account: should everything it can give work in the cloud too? It says what
+   would go, and nothing goes before the yes. when: "new" or "added" straight after the computer joined, where a computer
+   with nothing to give gets the list instead; else the app's start or this page, for one that joined before there was a
+   question. ALICE on the PC remembers the answer (alice/app/account_panel.py, _offer): it is asked once for an account. */
+async function sxAsk(when) {
+  if (ALICE_WEB || (!when && (SX_ACCOUNT.joining || SX_ACCOUNT.asked))) return;
+  const r = await acctRead("offer"), first = when === "new";
+  // another window is open, or a sign-in began meanwhile: this can wait for the next time
+  if (!$("#overlay").hidden || (!when && (SX_ACCOUNT.joining || SX_ACCOUNT.asked))) return;
+  if (when && (r.ok ? r.show === "list" : first)) { await sxGive(first); return; }
+  if (!r.ok || r.show !== "all") return;
+  SX_ACCOUNT.asked = true;
+  showDialog((d) => {
+    d.classList.add("acct-go");
+    const goes = el("div", "acct-goes"), keys = r.keys || [], names = keys.map((k) => SX_KEYS[k] || k).join(", ");
+    if (keys.length) goes.appendChild(el("p", "", keys.length === 1 ? _("Your API key goes there: {name}.", { name: names }) : _("Your {n} API keys go there: {names}.", { n: keys.length, names })));
+    if (r.memory) {
+      goes.appendChild(el("p", "", !r.notes ? _("What ALICE writes down about you goes there too.")
+        : r.notes === 1 ? _("The note ALICE keeps about you goes there.") : _("The {n} notes ALICE keeps about you go there.", { n: r.notes })));
+    }
+    goes.appendChild(el("p", "", r.memory ? _("Keys and notes you add later follow by themselves.") : _("Keys you add later follow by themselves.")));
+    const seen = (then) => { closeDialog(); acctRead("offer_seen").then(then); };
+    const yes = acctBtn(_("Yes, all of it"), async () => {
+      yes.disabled = true;
+      const a = await acctAct("give", { all: true });
+      if (!a.ok) { yes.disabled = false; return; }
+      if (first && keys.length) { sxGetReady(d); return; }
+      closeDialog();
+      toast(_("It is on its way. This takes about a minute."));
+      sxRedraw();
+    }, true);
+    acctScene(d, { title: _("Should it all work in the cloud too?"), text: _("ALICE in the cloud then works with what you have here, also while this computer is off."),
+      body: [goes, r.logins ? el("p", "acct-lead", _("Your AI accounts stay as they are. You can pick them under “Let me choose”.")) : null],
+      buttons: [yes, acctBtn(_("Let me choose"), () => seen(() => sxGive(first))), acctBtn(_("Not now"), () => seen(() => {}))],
+      note: _("The server can read what goes there. You can take it back in Settings, Cloud and phone.") });
+  });
+}
 /* The user's yes, item by item: what goes up so that the cloud can answer. first: straight after the account was opened;
    then the window stays until the cloud can answer, and a cloud chat opens. */
 async function sxGive(first) {
@@ -509,7 +556,8 @@ async function sxGive(first) {
     if (drop) dropLine.remove();
     const notes = m.on ? box(_("What ALICE remembers about you"), _("{n} notes, {size}", { n: m.files, size: sxMB(m.bytes || 0) }), "memory", r.state === "on" && r.memory !== false) : null;
     if (drop) list.appendChild(dropLine);
-    d.append(list, el("p", "at-note", _("The server can read what you tick. What you don't tick stays with you.")));
+    d.append(list, el("p", "at-note", _("The server can read what you tick. What you don't tick stays with you.")
+      + (r.all_keys ? " " + _("A key you add on this PC later goes there by itself. Untick every key to end that.") : "")));
     const row = el("div", "row"), no = el("button", "btn", first ? _("Later") : _("Cancel")), yes = el("button", "btn primary", "");
     const look = () => {
       const some = ticks.some(([, i]) => i.checked);
@@ -576,6 +624,7 @@ function sxCloudUses(page, up, r) {
       if (!a.ok) return false;
       if (forget) acctForgot(a);
     }, _("What ALICE remembers about you"))));
+  if (up.all_keys) s.appendChild(sxNote(_("A key you add on this PC later goes there by itself. You can switch it off here.")));
   s.appendChild(sxNote(_("Your chats on this PC never go up. Plugins, hooks and MCP servers don't either: they run programs.")));
   s.appendChild(sxActions(sxBtn(_("Choose again"), () => sxGive(), "q"), sxBtn(_("Stop sending from this PC"), async () => {
     if (!(await confirmDialog(_("Stop sending this PC's data?"), _("Nothing more goes up from this PC. What is already in the account stays there; to take it back, use Choose again and leave everything unticked. This PC keeps all its data."), _("Stop")))) return;

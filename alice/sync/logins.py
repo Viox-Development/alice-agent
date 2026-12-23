@@ -10,7 +10,7 @@ works on all of them, and the server gets the ones in the cloud vault, so cloud 
                   "at", "by"}; a deleted login leaves {"v": 1, "name", "deleted": true, "base", "at", "by"} (a tombstone;
                   "base" is the sha of the revision it deleted), so a delete on one side deletes it everywhere
                   instead of coming back from another side.
-    env.<NAME>    CLOUD vault, only for the .env keys the user marked for the cloud (off by default):
+    env.<NAME>    CLOUD vault, only for the .env keys the user marked for the cloud (off by default; marked() says which):
                   {"v": 1, "name", "value", "at", "by"} or a tombstone. Only the server uses them (its .env of the
                   account); PCs keep their own .env.
 
@@ -41,7 +41,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -360,14 +360,26 @@ def _save(path: Path, data: dict[str, Any], private: bool) -> None:
 
 def read_prefs(home: Path) -> dict[str, Any]:
     """What the user chose on this PC (Settings → Connections → Cloud and phone):
-    {"moves": {name: {"where", "at"}}, "env": [NAME...]}. Written only by the page (set_where, set_env), read by the
-    sync."""
+    {"moves": {name: {"where", "at"}}, "env": [NAME...], "env_off": [NAME...]}. env: keys marked by name; env_off: keys
+    switched off by name, which stay off under a yes to every key (marked()). Written only by the page (set_where,
+    set_env, take_every_key), read by the sync."""
     p = _load(home / "logins-prefs.json")
     moves = p.get("moves") if isinstance(p.get("moves"), dict) else {}
-    env = p.get("env") if isinstance(p.get("env"), list) else []
+    env, off = (p[k] if isinstance(p.get(k), list) else [] for k in ("env", "env_off"))
     return {"moves": {k: v for k, v in moves.items() if login_name_ok(k) and isinstance(v, dict)
                       and v.get("where") in VAULTS and isinstance(v.get("at"), (int, float))},
-            "env": sorted({n for n in env if env_name_ok(n)})}
+            "env": sorted({n for n in env if env_name_ok(n)}),
+            "env_off": sorted({n for n in off if env_name_ok(n)} - set(env))}
+
+
+def marked(prefs: dict[str, Any], have: Iterable[str], every: bool) -> list[str]:
+    """The keys that are for the cloud: the ones marked by name and, after a yes to every key (every:
+    migration.all_keys), each key this PC has (have) that wasn't switched off since. The page and the sync both ask
+    here."""
+    names = set(prefs["env"])
+    if every:
+        names |= {n for n in have if env_name_ok(n)} - set(prefs["env_off"])
+    return sorted(names)
 
 
 def _save_prefs(home: Path, prefs: dict[str, Any]) -> None:
@@ -388,9 +400,18 @@ def set_env(home: Path, name: str, on: bool) -> None:
     if not env_name_ok(name):
         raise ValueError("this key can't go to the cloud")
     prefs = read_prefs(home)
-    names = set(prefs["env"])
-    (names.add if on else names.discard)(name)
-    prefs["env"] = sorted(names)
+    prefs["env"] = sorted(set(prefs["env"]) - {name} | ({name} if on else set()))
+    prefs["env_off"] = sorted(set(prefs["env_off"]) - {name} | (set() if on else {name}))
+    _save_prefs(home, prefs)
+
+
+def take_every_key(home: Path, new_account: bool) -> None:
+    """Before a yes to every key: none is switched off any more. new_account: this account was never told where the
+    sign-ins go, so what was chosen for them in another account doesn't count here."""
+    prefs = read_prefs(home)
+    prefs["env_off"] = []
+    if new_account:
+        prefs["moves"] = {}
     _save_prefs(home, prefs)
 
 
@@ -422,12 +443,13 @@ class LoginSync:
 
     def __init__(self, folder: Path, home: Path, side: str, clock: Callable[[], float] = time.time,
                  server: bool = False, env_file: Path | None = None, env: Callable[[], dict[str, str]] | None = None,
-                 new: str = "cloud"):
+                 new: str = "cloud", every_key: bool = False):
         self.auths = AuthDir(folder, private=server)
         self.home, self.side, self.clock, self.server = Path(home), side, clock, server
         self.new = new  # the vault a login goes to that the user has not decided about (migration.choices)
         self.env_file = env_file  # server: the account's .env it writes the marked keys into
         self.env = env  # PC: its .env keys (config.read_env)
+        self.every_key = every_key  # PC: the user's yes was to every key (migration.all_keys)
         self.state_path = self.home / "logins.json"
         self._no_folder = False
         self._unread: set[str] = set()  # logins listed in the vault but not readable this pass
@@ -568,8 +590,9 @@ class LoginSync:
                 report: Report) -> None:
         have = self.env() if self.env else {}
         sent: dict[str, str] = {k: v for k, v in st["env"].items() if env_name_ok(k) and isinstance(v, str)}
-        gone = set(sent) - set(prefs["env"])  # unmarked here: out of the cloud
-        for name in prefs["env"]:
+        names = marked(prefs, have, self.every_key)
+        gone = set(sent) - set(names)  # unmarked here: out of the cloud
+        for name in names:
             value = have.get(name, "")
             if not value or any(c in value for c in "\r\n\0") or len(value) > 4096:
                 if name in sent:
@@ -641,9 +664,11 @@ def marked_keys(home: Path) -> dict[str, str]:
 
 
 # ------------------------------------------------------------------- for Settings → Connections → Cloud and phone
-def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: dict[str, str]) -> dict[str, Any]:
+def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: dict[str, str],
+             every_key: bool = False) -> dict[str, Any]:
     """Each provider login and where it lives ("cloud", "devices", or "local": on this PC, not synced yet), and the
-    .env keys that may go to the cloud with whether they are marked / in the cloud. Never the secrets themselves."""
+    .env keys that may go to the cloud with whether they are marked / in the cloud. Never the secrets themselves.
+    every_key: the user's yes was to every key (migration.all_keys)."""
     remote, _stale = read_logins(ios)
     local = AuthDir(folder).list()
     prefs = read_prefs(home)
@@ -663,7 +688,7 @@ def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: 
         names = [n for n in listing if n.startswith(ENV) and not items.is_part(n)]
         in_cloud = {n[len(ENV):] for n, v in items.read_json(io, names, listing, limit=16 * 1024).items()
                     if isinstance(v, dict) and not v.get("deleted")}
-    marked = set(prefs["env"])
-    env = [{"name": k, "marked": k in marked, "in_cloud": k in in_cloud}
-           for k in sorted(set(env_keys) | in_cloud | marked) if env_name_ok(k)]
+    on = set(marked(prefs, env_keys, every_key))
+    env = [{"name": k, "marked": k in on, "in_cloud": k in in_cloud}
+           for k in sorted(set(env_keys) | in_cloud | on) if env_name_ok(k)]
     return {"logins": logins, "env": env}

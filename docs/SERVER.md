@@ -399,7 +399,7 @@ site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is w
 | Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<public_host>/lumiere/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`). OpenRouter needs no app: signing in there gives the person's ALICE a model key of theirs |
 | Another way to sign in, or one less | in a browser that signed in in the last ten minutes, on the account page, which brings it back to that session alone. One passkey or password stays, and one mail address |
 | A restart | stops the person's ALICE and starts her again, from Cloud and phone. While she works it takes a second yes |
-| API keys | typed here, or marked on the account's computer (Settings, Cloud and phone, What ALICE in the cloud may use). Marked ones arrive within a minute, stay in her memory only and go when the mark does; one typed here comes first |
+| API keys | typed here, or marked on the account's computer: by a yes to its one question, which also marks the keys added later, or one by one (Settings, Cloud and phone, What ALICE in the cloud may use). Marked ones arrive within a minute, stay in her memory only and go when the mark does; one typed here comes first |
 | The microphone | the browser's. Writing down what it hears needs the person's Groq, Gemini or ElevenLabs key; a live call needs a Gemini key, and without one it goes sentence by sentence |
 
 **Commands.** An account runs no programs until you allow it, here as in its cloud chats (`alice server tools <id> on`).
@@ -481,8 +481,8 @@ What it replaces is kept for 30 days in `accounts/<id>/sync/memory-trash/`.
 of the user's PCs to another. Each PC signs them, and a PC takes them from no one else. So a broken-into server can't plant
 instructions. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` never sync.
 
-A PC that signs in sends only its chat list, which the server can't read. Memory, sign-ins and keys follow after the user
-ticked them under **What may ALICE in the cloud use?**; what isn't ticked never reaches the cloud vault. Plugins, hooks, MCP servers and unmarked keys never go.
+A PC that signs in sends only its chat list, which the server can't read. Memory and keys follow after the user
+said yes to the one question the PC asks (**Should it all work in the cloud too?**), or ticked them in the list behind **Let me choose**. The yes marks every API key of the PC, the ones added later too, except a key that was switched off since. AI account sign-ins aren't part of it: only one ticked in the list goes into the cloud vault, the others stay in the devices vault, which the server can't read. Plugins, hooks, MCP servers and unmarked keys never go.
 
 Unticking a sign-in or a key takes it out of the cloud vault. Unticked notes stay until the user also asks for their deletion
 (**Delete the notes that are in the cloud**): then the next pass deletes the account's notes, what the sync kept of

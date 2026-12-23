@@ -292,6 +292,8 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .acct-face { width: 64px; height: 64px; margin-bottom: 14px; border-radius: var(--at-r-full); object-fit: cover; }
 .acct-scene > .at-display, .dialog.acct-give > h2, .dialog.acct-invite > h2 { margin: 0 0 8px; font: 500 var(--at-fs-display)/1.25 var(--at-font-serif); letter-spacing: 0; text-wrap: balance; }
 .acct-scene > .acct-lead { max-width: 42ch; margin: 0 0 18px; color: var(--at-text-2); text-wrap: pretty; }
+.acct-goes { max-width: 44ch; margin: 0 0 16px; overflow-wrap: anywhere; }
+.acct-scene > .acct-goes > p { margin: 0 0 6px; color: var(--at-text); text-wrap: pretty; }
 .acct-acts { display: grid; gap: 8px; width: min(340px, 100%); }
 .acct-acts > .at-btn { justify-content: center; min-height: 40px; }
 .acct-scene > .at-note { max-width: 44ch; margin: 12px 0 0; }

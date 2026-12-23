@@ -561,3 +561,166 @@ def test_the_notes_in_the_cloud_go_when_the_user_asks_for_it(browser, how):
     assert migration.FORGET in io.list() and migration.cloud_notes(io.list()) == 0
     assert (notes / "a.md").read_text(encoding="utf-8") == "tea"
     assert not migration.choices(alice_home() / "sync", p._h.client.account)["memory"]
+
+
+# ------------------------------------------------------------------------- the one question: should it all work there too?
+@pytest.fixture
+def pc_with_keys(browser, tmp_path, monkeypatch):
+    """A PC in a new account, with two keys, two notes and two AI sign-ins; run() is a sync pass, cloud() the vault's items."""
+    from types import SimpleNamespace
+
+    from alice import hosts
+    from alice.app import cliproxy
+    from alice.config import alice_home
+    from alice.sync import items, pc
+    from alice.sync import memory as mem
+
+    folder, notes, env = cliproxy.home() / "auths", tmp_path / "kasa", alice_home() / ".env"
+    folder.mkdir(parents=True)
+    for name in ("claude-a.json", "codex-b.json"):
+        (folder / name).write_text('{"type": "x"}')
+    notes.mkdir()
+    (notes / "Core.md").write_text("about ada")
+    (notes / "Work.md").write_text("ada paints")
+    env.write_text("GEMINI_API_KEY=g-1\nGROQ_API_KEY=q-1\nOPENAI_BASE_URL=https://x.example\n", encoding="utf-8")
+    p = link_panel(browser, [])
+    come_back(p, prove(browser, p.action("connect", {})["url"]))
+    c = p._h.client
+    w = SimpleNamespace(p=p, env=env, home=alice_home() / "sync", account=c.account, notes=notes, folder=folder)
+    sync = pc.PcSync(client=lambda: c, clock=browser.clock, running=list, memory=lambda: w.memory())
+    w.memory = lambda: mem.MemorySync(notes, w.home, hosts.this_host())
+    monkeypatch.setattr(pc, "memory_sync", lambda: w.memory())
+
+    def run():
+        pc.hurry()  # the notes' first pass only looks, so there are two
+        sync.run_once()
+        pc.hurry()
+        return sync.run_once()
+
+    def cloud():
+        io = items.ClientIO(c, "cloud")
+        listing = io.list()
+        read = items.read_json(io, [n for n in listing if n.startswith(("env.", "prov."))], listing)
+        return {n for n in listing if not items.is_part(n) and not (read.get(n) or {}).get("deleted")}
+
+    w.run, w.cloud = run, cloud
+    w.keys = lambda: {n[4:] for n in cloud() if n.startswith("env.")}
+    return w
+
+
+def _where(w):
+    return {x["name"]: x["moving_to"] or x["where"] for x in w.p.action("secrets", {})["logins"]}
+
+
+def test_the_question_says_what_would_go_and_nothing_goes_before_the_yes(pc_with_keys):
+    w = pc_with_keys
+    r = w.p.action("offer", {})
+    assert r == {"ok": True, "show": "all", "keys": ["GEMINI_API_KEY", "GROQ_API_KEY"], "memory": True, "notes": 2, "logins": 2}
+    assert w.p.action("offer", {})["show"] == "all"  # looking is no answer
+    assert w.run()["logins"] == "waiting" and not w.cloud()
+    assert w.p.action("offer_seen", {})["ok"]  # "Not now"
+    assert w.p.action("offer", {}) == {"ok": True, "show": ""}
+    assert w.run()["logins"] == "waiting" and not w.cloud() and w.p.action("upload", {})["state"] == "ask"
+
+
+def test_yes_to_all_sends_keys_and_notes_leaves_the_sign_ins_and_later_keys_follow(pc_with_keys):
+    w = pc_with_keys
+    assert w.p.action("give", {"all": True})["ok"]
+    assert w.p.action("offer", {})["show"] == ""
+    w.run()
+    assert w.keys() == {"GEMINI_API_KEY", "GROQ_API_KEY"}
+    assert any(n.startswith("mem.") for n in w.cloud())
+    assert _where(w) == {"claude-a.json": "devices", "codex-b.json": "devices"}
+    w.env.write_text(w.env.read_text(encoding="utf-8") + "MISTRAL_API_KEY=m-1\n", encoding="utf-8")
+    w.run()
+    assert "MISTRAL_API_KEY" in w.keys()
+    up = w.p.action("upload", {"preview": True})
+    assert up["all_keys"] and up["preview"]["keys"] == ["GEMINI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY"]
+
+
+@pytest.mark.parametrize("how", ["the list", "the switch"])
+def test_a_key_taken_back_after_the_yes_stays_off_when_more_are_added(pc_with_keys, how):
+    w = pc_with_keys
+    w.p.action("give", {"all": True})
+    w.run()
+    if how == "the list":
+        assert w.p.action("give", {"logins": ["claude-a.json"], "keys": ["GEMINI_API_KEY"], "memory": True})["ok"]
+    else:
+        assert w.p.action("secret_env", {"name": "GROQ_API_KEY", "on": False})["ok"]
+    assert w.p.action("give_memory", {"on": False})["ok"]  # another choice changes nothing about the keys
+    w.env.write_text(w.env.read_text(encoding="utf-8") + "MISTRAL_API_KEY=m-1\n", encoding="utf-8")
+    w.run()
+    assert w.keys() == {"GEMINI_API_KEY", "MISTRAL_API_KEY"}
+
+
+def test_unticking_every_key_ends_the_yes_for_later_ones_too(pc_with_keys):
+    w = pc_with_keys
+    w.p.action("give", {"all": True})
+    w.run()
+    assert w.p.action("give", {"logins": ["claude-a.json"], "keys": [], "memory": False})["ok"]
+    w.env.write_text(w.env.read_text(encoding="utf-8") + "MISTRAL_API_KEY=m-1\n", encoding="utf-8")
+    w.run()
+    assert w.keys() == set() and "all_keys" not in w.p.action("upload", {})
+
+
+def test_a_stop_takes_the_yes_back(pc_with_keys):
+    w = pc_with_keys
+    w.p.action("give", {"all": True})
+    w.run()
+    assert w.p.action("upload_stop", {})["state"] == "stopped"
+    w.env.write_text(w.env.read_text(encoding="utf-8") + "MISTRAL_API_KEY=m-1\n", encoding="utf-8")
+    w.run()
+    assert w.keys() == {"GEMINI_API_KEY", "GROQ_API_KEY"}  # what is there stays, as before; nothing follows
+    p = w.p.action("upload", {"preview": True})["preview"]
+    assert p["keys"] == ["GEMINI_API_KEY", "GROQ_API_KEY"] and p["keys_left"] == ["MISTRAL_API_KEY"]
+    assert w.p.action("offer", {})["show"] == ""
+
+
+def test_a_pc_from_before_the_question_keeps_its_choices_until_it_is_answered(pc_with_keys):
+    from alice.sync import migration
+
+    w = pc_with_keys
+    w.p.action("give", {"logins": ["claude-a.json"], "keys": ["GEMINI_API_KEY"], "memory": False})
+    (w.home / migration.ASKED).unlink()  # the version before had no question
+    w.run()
+    assert w.p.action("offer", {})["show"] == "all"
+    w.run()
+    assert w.keys() == {"GEMINI_API_KEY"} and not any(n.startswith("mem.") for n in w.cloud())
+    assert w.p.action("give", {"all": True})["ok"]
+    w.run()
+    assert w.keys() == {"GEMINI_API_KEY", "GROQ_API_KEY"} and any(n.startswith("mem.") for n in w.cloud())
+    assert _where(w) == {"claude-a.json": "cloud", "codex-b.json": "devices"}  # where each was
+
+
+def test_someone_who_gave_everything_or_has_nothing_to_give_is_not_asked(pc_with_keys, monkeypatch):
+    from alice.sync import migration, pc
+
+    w = pc_with_keys
+    w.p.action("give", {"logins": [], "keys": ["GEMINI_API_KEY", "GROQ_API_KEY"], "memory": True})
+    (w.home / migration.ASKED).unlink()
+    assert w.p.action("offer", {})["show"] == ""
+    w.p.action("give", {"logins": [], "keys": ["GEMINI_API_KEY"], "memory": True})
+    (w.home / migration.ASKED).unlink()
+    assert w.p.action("offer", {})["show"] == "all"
+    monkeypatch.setattr(pc, "memory_sync", lambda: None)
+    w.env.write_text("", encoding="utf-8")
+    assert w.p.action("offer", {})["show"] == ""
+    (w.home / "upload.json").unlink()
+    assert w.p.action("offer", {})["show"] == "list"  # just joined: the list, where the sign-ins are
+
+
+def test_notes_are_not_given_unasked_when_the_memory_is_off(pc_with_keys, monkeypatch):
+    from alice.sync import migration, pc
+
+    w = pc_with_keys
+    monkeypatch.setattr(pc, "memory_sync", lambda: None)
+    r = w.p.action("offer", {})
+    assert r["memory"] is False and r["notes"] == 0
+    w.p.action("give", {"all": True})
+    assert migration.choices(w.home, w.account)["memory"] is False
+
+
+def test_a_pc_that_is_not_in_an_account_is_not_asked_and_can_give_nothing(server, monkeypatch):
+    p = panel(server)
+    assert p.action("offer", {}) == {"ok": True, "show": ""} and server.seen == []
+    assert not p.action("give", {"all": True})["ok"] and not p.action("offer_seen", {})["ok"]

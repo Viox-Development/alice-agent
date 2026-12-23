@@ -31,7 +31,7 @@ INVITE_TTL = 300  # seconds a QR code for a new phone is good (alice/account/api
 _USED_UP = "This device's keys can't be used for this account."
 # Actions that only read, or only touch the sign-in going on in the browser: they don't wait for another one's calls.
 _FREE = ("connect", "invite_state", "server", "about", "check", "approval_code", "devices", "passkeys", "signins", "gateway",
-         "chats", "secrets", "upload", "recovery_seen")
+         "chats", "secrets", "upload", "offer", "recovery_seen")
 
 
 def _name() -> str:
@@ -346,9 +346,10 @@ class AccountPanel:
 
     def _give(self, d: dict[str, Any]) -> dict[str, Any]:
         """The user's yes to what ALICE in the cloud may use: the sign-ins and keys they ticked, and the notes when they
-        ticked those. Every other sign-in goes to the user's own devices only."""
+        ticked those. Every other sign-in goes to the user's own devices only. all: the yes to the one question instead
+        (_offer)."""
         from alice.app import cliproxy
-        from alice.config import alice_home
+        from alice.config import alice_home, read_env
         from alice.sync import logins as lg
         from alice.sync import migration
 
@@ -356,21 +357,69 @@ class AccountPanel:
         if c.state != "approved":
             raise cl.AccountClientError(_("This PC isn't approved in the account yet."))
         home = alice_home() / "sync"
+        if d.get("all") is True:
+            return self._give_all(c, home)
         ticked = {str(x) for x in d.get("logins") or []}
+        every = migration.all_keys(home, c.account)
         try:
             for name in lg.AuthDir(cliproxy.home() / "auths").list():
                 lg.set_where(home, name, "cloud" if name in ticked else "devices")
             keys = {str(x) for x in d.get("keys") or []}
-            for name in keys | set(lg.read_prefs(home)["env"]):  # one that was on and isn't ticked now goes off
+            for name in keys | set(lg.marked(lg.read_prefs(home), read_env(), every)):  # on, and not ticked now: goes off
                 lg.set_env(home, name, name in keys)
         except ValueError as e:
             raise cl.AccountClientError(str(e)) from None
-        migration.start(home, c.account, memory=d.get("memory") is True, new_logins="devices")
+        # after a yes to every key, taking some back leaves the word for later ones; taking all back ends it
+        migration.start(home, c.account, memory=d.get("memory") is True, new_logins="devices", every_key=every and bool(keys))
+        migration.set_asked(home, c.account)
         from alice.sync import pc as pcsync
 
         out = {"state": "on", **(self._forget() if d.get("forget") is True and d.get("memory") is not True else {})}
         pcsync.hurry()
         return out
+
+    @staticmethod
+    def _give_all(c: cl.AccountClient, home: Path) -> dict[str, Any]:
+        """The yes to the one question: every API key of this PC, the ones added later too, and the notes when the memory
+        is on. The AI accounts aren't part of it: each stays in the vault it is in, and one that is in none goes to the
+        user's own devices, as after _give."""
+        from alice.sync import logins as lg
+        from alice.sync import migration
+        from alice.sync import pc as pcsync
+
+        state = migration.state(home, c.account)
+        memory = pcsync.memory_sync() is not None or (state == "on" and migration.choices(home, c.account)["memory"])
+        lg.take_every_key(home, new_account=state == "ask")
+        migration.start(home, c.account, memory=memory, new_logins="devices", every_key=True)
+        migration.set_asked(home, c.account)
+        pcsync.hurry()
+        return {"state": "on"}
+
+    def _offer(self) -> dict[str, Any]:
+        """What the one question ("Should it all work in the cloud too?") would say, read on this PC alone. show: "all"
+        while it is still to be asked, "list" when there is no key and no note to ask about and nothing was chosen yet,
+        else ""."""
+        from alice import hosts
+        from alice.app import cliproxy
+        from alice.config import alice_home, read_env
+        from alice.sync import logins as lg
+        from alice.sync import migration
+        from alice.sync import pc as pcsync
+
+        c, home = self.client(), alice_home() / "sync"
+        if c is None or c.state != "approved" or not hosts.is_pc(hosts.this_host()) or migration.asked(home, c.account):
+            return {"show": ""}
+        keys = sorted(n for n in read_env() if lg.env_name_ok(n))
+        memory = pcsync.memory_sync()
+        notes = len(memory.scan()[0]) if memory is not None else 0
+        state = migration.state(home, c.account)
+        if not keys and not notes:
+            return {"show": "list" if state == "ask" else ""}
+        if state == "on" and (memory is None or migration.choices(home, c.account)["memory"]) \
+                and set(keys) <= set(lg.marked(lg.read_prefs(home), keys, migration.all_keys(home, c.account))):
+            return {"show": ""}  # everything was given already
+        return {"show": "all", "keys": keys, "memory": memory is not None, "notes": notes,
+                "logins": len(lg.AuthDir(cliproxy.home() / "auths").list())}
 
     def _forget(self) -> dict[str, Any]:
         """Delete the notes that are in the cloud already. {"kept_by": [names]} while other PCs still send theirs."""
@@ -396,6 +445,14 @@ class AccountPanel:
             return self._connect(action, d)
         if action.startswith("invite"):
             return self._add_phone(action)
+        if action == "offer":
+            return self._offer()
+        if action == "offer_seen":  # answered with "Not now" or "Let me choose": not asked again for this account
+            from alice.config import alice_home
+            from alice.sync import migration
+
+            migration.set_asked(alice_home() / "sync", self._need().account)
+            return {}
         if action == "give":
             return self._give(d)
         if action == "give_memory":
@@ -407,7 +464,8 @@ class AccountPanel:
             if migration.state(home, c.account) != "on":
                 raise cl.AccountClientError(_("Choose what the cloud may use first."))
             migration.start(home, c.account, memory=d.get("on") is True,
-                            new_logins=migration.choices(home, c.account)["new_logins"])
+                            new_logins=migration.choices(home, c.account)["new_logins"],
+                            every_key=migration.all_keys(home, c.account))
             return self._forget() if d.get("forget") is True and d.get("on") is not True else {}
         if action == "recovery_seen":
             _unseen().unlink(missing_ok=True)
@@ -552,12 +610,20 @@ class AccountPanel:
             raise cl.AccountClientError(_("This PC isn't approved in the account yet."))
         home = alice_home() / "sync"
         if action == "upload_start":
-            migration.start(home, c.account)
+            migration.start(home, c.account, every_key=migration.all_keys(home, c.account))
         elif action == "upload_stop":
+            if migration.all_keys(home, c.account):  # the list goes on showing what is in the cloud by now
+                from alice.config import read_env
+                from alice.sync import logins as lg
+
+                for name in lg.marked(lg.read_prefs(home), read_env(), True):
+                    lg.set_env(home, name, True)
             migration.stop(home, c.account)
         out: dict[str, Any] = {"state": migration.state(home, c.account)}
         if out["state"] == "on":
             out.update(migration.choices(home, c.account))
+            if migration.all_keys(home, c.account):
+                out["all_keys"] = True
         if action == "upload" and d.get("preview") is True:
             from alice.sync import items
 
@@ -572,7 +638,7 @@ class AccountPanel:
         user's choices. Never the secrets themselves."""
         from alice.app import cliproxy
         from alice.config import alice_home, read_env
-        from alice.sync import items
+        from alice.sync import items, migration
         from alice.sync import logins as lg
         from alice.sync.pc import hurry
 
@@ -587,4 +653,5 @@ class AccountPanel:
         except ValueError as e:
             raise cl.AccountClientError(str(e)) from None
         c = self._need()
-        return lg.overview({v: items.ClientIO(c, v) for v in lg.VAULTS}, cliproxy.home() / "auths", home, read_env())
+        return lg.overview({v: items.ClientIO(c, v) for v in lg.VAULTS}, cliproxy.home() / "auths", home, read_env(),
+                           migration.all_keys(home, c.account))

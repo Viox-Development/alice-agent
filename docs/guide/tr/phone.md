@@ -46,9 +46,11 @@ cevap veren ikinci bir ALICE.
    eder.
 2. Gösterdiği kurtarma kodunu sakla: dosya olarak kaydet ya da bir yere yaz. Bütün cihazlarını kaybedersen hesaptaki
    şifreli bilgileri yalnız bu kod açar.
-3. Bulutun hangi yapay zeka hesabın ya da anahtarınla çalışacağını seç. ALICE'in senin hakkında hatırladıklarını orada da
-   bilsin istersen onu da işaretle, sonra **Başla**'ya bas. Seçtiklerini sunucu okuyabilir, çünkü bilgisayarın olmadan
-   cevap vermesi gerekiyor. Okuyabileceği başka hiçbir şey gitmez.
+3. ALICE bir kez hepsi bulutta da çalışsın mı diye sorar ve ne gideceğini söyler: API anahtarların adlarıyla, senin
+   hakkında tuttuğu notlar sayısıyla. **Evet, hepsi** dersen sonradan eklediğin anahtarlar ve notlar da kendiliğinden
+   gider. Gideni sunucu okuyabilir, çünkü bilgisayarın olmadan cevap vermesi gerekiyor. **Şimdi değil** hiçbir şey
+   göndermez. Yapay zeka hesapların bu evete dahil değildir: **Kendim seçeyim** bir liste açar, orada her hesabı, anahtarı
+   ve notları kendin işaretleyip **Başla**'ya basarsın.
 4. İlk bulut sohbetin açılır. Yazı kutusunun üstündeki satır bulutta olduğunu söyler. Bilgisayar kapalıyken de sürer,
    telefonunda da görünür. Yenisini **Yeni bulut sohbeti** ile açarsın.
 5. Telefon için **Telefonumu ekle**'ye bas. Uygulamada **Bilgisayarımdaki kareyi okut**'u seç, sonra bilgisayarda
@@ -64,7 +66,11 @@ Hesapla telefon bilgisayarına da her yerden, uçtan uca şifreli ulaşır: ayn�
 kullan**'ı aç. Bulut sohbetinde dosyalar ve internet vardır ama bilgisayarın yoktur. Komutları da yalnız sunucuyu
 çalıştıran kişi hesabın için açarsa çalıştırır.
 
-Bir şeyi geri almak için o sayfada **Yeniden seç**'e bas ve işaretini kaldır. Daha önce gönderilen notlar, orada
+ALICE bunu sormadan önce hesabına girmiş bir bilgisayar soruyu bir kez görür, açılışta ya da **Bulut ve telefon**
+sayfasında. Sen cevap verene kadar önceki seçimlerin durur.
+
+Bir şeyi geri almak için o sayfada **Yeniden seç**'e bas ve işaretini kaldır. İşaretini kaldırdığın anahtar **Evet,
+hepsi** dedikten sonra da kapalı kalır. Bütün anahtarların işaretini kaldırırsan sonradan eklenenler de artık gitmez. Daha önce gönderilen notlar, orada
 **Buluttaki notları sil**'i işaretleyene kadar sunucuda kalır. Bilgisayarındaki notlar durur.
 
 Yeni bir cihaz için her zaman kullandığın cihazlardan birinin onayı gerekir, mailine giren biri sohbetlerine giremesin

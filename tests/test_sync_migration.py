@@ -213,3 +213,27 @@ def test_the_sync_gives_the_devices_their_keys_again_also_before_the_yes():
     now["t"] += pcsync.MEMORY_EVERY
     client.share_keys = lambda: 1 / 0
     assert job.run_once()["keys"] == "error"  # the rest goes on
+
+
+def test_a_yes_to_every_key_belongs_to_the_account_and_ends_with_a_stop(tmp_path):
+    home = tmp_path / "sync"
+    migration.start(home, ACCOUNT)
+    assert not migration.all_keys(home, ACCOUNT)
+    migration.start(home, ACCOUNT, every_key=True)
+    assert migration.all_keys(home, ACCOUNT) and not migration.all_keys(home, "acc-2")
+    migration.stop(home, ACCOUNT)
+    assert not migration.all_keys(home, ACCOUNT)
+    migration.start(home, ACCOUNT)  # a later yes to a list isn't one to every key
+    assert not migration.all_keys(home, ACCOUNT)
+
+
+def test_the_question_is_remembered_for_each_account_and_gives_nothing(tmp_path):
+    home = tmp_path / "sync"
+    assert not migration.asked(home, ACCOUNT)
+    migration.set_asked(home, "")
+    migration.set_asked(home, ACCOUNT)
+    migration.set_asked(home, "acc-2")
+    assert migration.asked(home, ACCOUNT) and migration.asked(home, "acc-2") and not migration.asked(home, "acc-3")
+    assert migration.state(home, ACCOUNT) == "ask"
+    (home / migration.ASKED).write_text("[1", encoding="utf-8")
+    assert not migration.asked(home, ACCOUNT)

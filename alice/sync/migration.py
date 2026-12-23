@@ -14,8 +14,10 @@ back leaves the cloud vault with the next pass (logins.py). The notes are delete
 
 A PC whose memory sync already ran before this step (it synced under the old rule) counts as having said yes.
 
-The state is ALICE_HOME/sync/upload.json: {"v": 1, "account": <id>, "at": <time>} for the account the user said yes to.
-Another account (signed out and in elsewhere) asks again.
+The state is ALICE_HOME/sync/upload.json: {"v": 1, "account": <id>, "at": <time>} for the account the user said yes to,
+with "all_keys": true when that yes was to every API key, the ones added later included (logins.marked). Another account
+(signed out and in elsewhere) asks again, and a stop ends all of it. asked.json holds the accounts for which the one
+question ("Should it all work in the cloud too?") was answered on this PC, whatever the answer was.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from alice.sync import memory as mem
 
 VERSION = 1
 FORGET = "mem.forget"  # in the cloud vault: the user wants the server's copy of the memory deleted
+ASKED = "asked.json"
 SHOWN = 200  # memory files listed by name in the preview; the rest are counted
 
 
@@ -38,9 +41,9 @@ def _path(home: Path) -> Path:
     return home / "upload.json"
 
 
-def _read(home: Path) -> dict[str, Any]:
+def _read(home: Path, name: str = "upload.json") -> dict[str, Any]:
     try:
-        data = json.loads(_path(home).read_text(encoding="utf-8"))
+        data = json.loads((home / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) and data.get("v") == VERSION else {}
@@ -72,15 +75,17 @@ def _write(home: Path, data: dict[str, Any]) -> None:
     mem._write_atomic(_path(home), json.dumps({"v": VERSION, **data}).encode("utf-8"), private=True)
 
 
-def start(home: Path, account: str, now: float | None = None, memory: bool = True, new_logins: str = "cloud") -> None:
+def start(home: Path, account: str, now: float | None = None, memory: bool = True, new_logins: str = "cloud",
+          every_key: bool = False) -> None:
     """The user's yes: the next sync pass sends the sign-ins and, with memory, the notes. new_logins: the vault for a
-    sign-in the user hasn't decided about ("devices": the server can't read it)."""
+    sign-in the user hasn't decided about ("devices": the server can't read it). every_key: the yes was to all API keys,
+    so one that is added later goes too."""
     if not account:
         raise ValueError("not signed in")
     if new_logins not in ("cloud", "devices"):
         raise ValueError("bad place")
     _write(home, {"account": account, "at": time.time() if now is None else now, "memory": memory is True,
-                  "new_logins": new_logins})
+                  "new_logins": new_logins, **({"all_keys": True} if every_key is True else {})})
 
 
 def choices(home: Path, account: str) -> dict[str, Any]:
@@ -89,6 +94,26 @@ def choices(home: Path, account: str) -> dict[str, Any]:
     data = _read(home) if approved(home, account) else {}
     return {"memory": data.get("memory") is not False, "new_logins": "devices" if data.get("new_logins") == "devices"
             else "cloud"}
+
+
+def all_keys(home: Path, account: str) -> bool:
+    """Does the user's yes to this account cover every API key of this PC, also one added later?"""
+    return approved(home, account) and _read(home).get("all_keys") is True
+
+
+def asked(home: Path, account: str) -> bool:
+    """Was the one question answered on this PC for this account?"""
+    accounts = _read(home, ASKED).get("accounts")
+    return isinstance(accounts, list) and account in accounts
+
+
+def set_asked(home: Path, account: str) -> None:
+    if not account or asked(home, account):
+        return
+    accounts = _read(home, ASKED).get("accounts")
+    accounts = [a for a in accounts if isinstance(a, str)] if isinstance(accounts, list) else []
+    mem._write_atomic(home / ASKED, json.dumps({"v": VERSION, "accounts": [*accounts, account][-50:]}).encode("utf-8"),
+                      private=True)
 
 
 def stop(home: Path, account: str, now: float | None = None) -> None:
