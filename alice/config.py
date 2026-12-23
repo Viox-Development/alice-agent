@@ -1433,7 +1433,14 @@ def remove_config_section(section: str) -> bool:
 
 
 def default_config_dict() -> dict[str, Any]:
-    return tomllib.loads(DEFAULT_CONFIG_TOML)
+    """The defaults as they are where ALICE runs: on the web no order ends with a model on her own machine (Ollama),
+    because there is none, and with no key it would be the only one."""
+    from alice import hosts
+
+    data = tomllib.loads(DEFAULT_CONFIG_TOML)
+    if hosts.place() == hosts.WEB:
+        data["roles"] = {role: [m for m in chain if not m.startswith("ollama:")] for role, chain in data["roles"].items()}
+    return data
 
 
 def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
@@ -1456,6 +1463,7 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
                 load_problem = str(e)
             user = {}
         _drop_legacy_defaults(user)
+        _drop_shipped_roles(user, data)
         # Role lists are not merged; the user's list takes precedence entirely.
         data = _deep_merge(data, user)
     cfg = Config(data=data, path=cfg_path if cfg_path.is_file() else None)
@@ -1491,6 +1499,15 @@ def _drop_legacy_defaults(user: dict[str, Any]) -> None:
             sec = sec.get(part) if isinstance(sec, dict) else None
         if isinstance(sec, dict) and sec.get(key) == old:
             del sec[key]
+
+
+def _drop_shipped_roles(user: dict[str, Any], data: dict[str, Any]) -> None:
+    """config.toml begins as a copy of the template, so on the web an order in it that nobody changed gives way to the
+    default there (default_config_dict)."""
+    roles, shipped = user.get("roles"), tomllib.loads(DEFAULT_CONFIG_TOML)["roles"]
+    if data["roles"] != shipped and isinstance(roles, dict):
+        for role in [r for r, chain in roles.items() if chain == shipped.get(r)]:
+            del roles[role]
 
 
 def _add_missing_env_keys(env: Path) -> list[str]:

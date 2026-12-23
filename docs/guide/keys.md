@@ -51,6 +51,9 @@ switch between them to get around a limit, because OpenAI's rules don't allow th
 Press **Get a key** next to a provider, copy the key from its page, then **Add** it. ALICE tries the key before she
 saves it, which costs nothing. It works at once, without a restart, and only its last four characters are shown again.
 
+OpenRouter needs no copying: press **Sign in with OpenRouter**, allow it on their page, and ALICE has a key of yours. You
+see it, limit it or delete it on [their keys page](https://openrouter.ai/keys).
+
 Start with Gemini, and add one or two others so that she has somewhere to go when it runs out.
 
 | Provider | Variable | What it is good for |

@@ -16,7 +16,8 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs node
 SERVER = r"""
 const { phone, Event, PC_ONLY } = require(process.argv[2]);
 const STATE = { session: "s1", main: "s1", mode: "ask", model: "groq:big", thinking: "high", busy: false, running: [], pending: [], ctx_tokens: 500, ctx_window: 1000 };
-const WAYS = { identities: [{ kind: "email", hint: "a…@example.com" }], passkeys: [], password: false, name: "" };
+const WAYS = { identities: [{ kind: "email", id: "x", hint: "a…@example.com" }], passkeys: [], password: false, name: "" };
+let reset = null;
 let more = () => null;  // a case's own answers
 const answer = (m, u, b) => {
   const own = more(m, u, b);
@@ -26,7 +27,7 @@ const answer = (m, u, b) => {
   if (u.startsWith("/api/history")) return [{ type: "user", text: "hi" }, { type: "assistant", text: "see [this](https://a.invalid/x), [top](#top)" }];
   if (u === "/api/kasa/tree") return { ok: true, notes: [] };
   if (["/api/projects", "/api/tasks/approvals"].includes(u) || u.startsWith("/api/changes?")) return [];
-  if (u === "/api/account/action" && b.action === "about") return { ok: true, info: { ways: WAYS, usage: { bytes: 5e6, most_bytes: 1e9 } } };
+  if (u === "/api/account/action" && b.action === "about") return { ok: true, info: { ways: WAYS, usage: { bytes: 5e6, most_bytes: 1e9 }, space: { bytes: 3e9, most_bytes: 1e10 }, reset } };
   if (u === "/api/account/action" && b.action === "devices") return { ok: true, devices: [{ id: "web:1", name: "Safari, iPhone", kind: "web", state: "approved", this: true },
     { id: "web:2", name: "Chrome, Windows", kind: "web", state: "approved", last_seen: 1e9 }, { id: "d1", name: "Pixel", kind: "phone", state: "approved" }] };
   return { ok: true };
@@ -137,7 +138,54 @@ def test_a_command_of_the_wide_page_leads_to_the_page_here(tmp_path, cmd, tab, t
     if cmd == "update":
         assert "keeps ALICE up to date" in out["toast"]
     if cmd == "rewind":
-        assert out["toast"].endswith("Open")
+        assert out["toast"] == "No message to rewind to"  # the chat's only message has no place to go back to
+
+
+def test_going_back_in_a_chat(tmp_path):
+    out = _run(tmp_path, """
+    const said = [{ type: "user", text: "old", mi: undefined }, { type: "user", text: "first", mi: 1 }, { type: "assistant", text: "a" }, { type: "user", text: "second", mi: 3 },
+      { type: "user", text: "in between", mi: null }];
+    more = (m, u) => (u.startsWith("/api/history") ? said : u === "/api/rewind" ? { ok: true, text: "first", restored: ["a.txt"], history: [], ...STATE } : null);
+    const p = await phone({ answer });
+    await p.wait(100);
+    await write(p, "/undo");
+    await p.wait(100);
+    out.offered = p.$$("#sheet .opt b").map((b) => b.textContent);
+    await p.tap("first", p.$("#sheet"));
+    out.asks = says(p, "#sheet .sub");
+    out.before = posts(p, "/api/rewind").length;
+    said.splice(1);
+    await p.tap("Rewind", p.$("#sheet .btns"));
+    await p.wait(100);
+    out.sent = posts(p, "/api/rewind");
+    out.toast = says(p, "#toast");
+    out.chat = p.$("#msgs").textContent.includes("second");
+    """)
+    assert out["offered"] == ["second", "first"]  # the newest first, and only those that have a place to go back to
+    assert "undone" in out["asks"] and out["before"] == 0
+    assert out["sent"] == [{"mi": 1, "sid": "s1"}] and out["toast"] == "Rewound, 1 files restored" and out["chat"] is False
+
+
+def test_the_first_visit_asks_for_a_model_once(tmp_path):
+    out = _run(tmp_path, """
+    more = (m, u) => (u === "/api/features" ? { ok: true, has_model: false } : u === "/api/connect/auth" ? { ok: true, url: "https://openrouter.ai/auth?x=1" } : null);
+    const p = await phone({ answer });
+    await p.wait(100);
+    p.win.location.assign = (u) => p.went.push(u);  // the stand-in opens no tab, as an app on a Home Screen
+    p.eval("webFirstVisit()");
+    await p.wait(50);
+    out.offered = p.$$("#sheet .opt b").map((b) => b.textContent);
+    await p.tap("Sign in with OpenRouter", p.$("#sheet"));
+    await p.wait(50);
+    out.sent = posts(p, "/api/connect/auth");
+    out.went = p.went;
+    p.$("#sheet").hidden = true;
+    p.eval("webFirstVisit()");
+    await p.wait(50);
+    out.again = !p.$("#sheet").hidden;
+    """)
+    assert out == {"offered": ["Sign in with OpenRouter", "Paste an API key", "Skip for now"], "sent": [{"name": "openrouter"}],
+                   "went": ["https://openrouter.ai/auth?x=1"], "again": False}
 
 
 def test_what_a_chat_changed_is_asked_for_that_chat(tmp_path):
@@ -340,26 +388,31 @@ def test_the_account_page(tmp_path):
     out.text = page.textContent;
     out.off = page.querySelectorAll("button").filter((b) => b.disabled).map((b) => b.textContent);
     out.line = says(p, "[data-needs-app=keys]");
-    out.outs = page.querySelectorAll(".mx-act").length;
-    await p.tap("Sign out", page.querySelector(".mx-item"  + " .mx-act") ? page.querySelectorAll(".mx-act").pop().up : page);
+    out.outs = page.querySelectorAll(".mx-act").map((b) => b.textContent);
+    await p.tap("Remove", page);
+    await p.tap("Remove", p.$("#sheet .btns"));
+    await p.tap("Sign out", page.querySelectorAll(".mx-act").find((b) => b.textContent === "Sign out").up);
     await p.tap("Sign out", p.$("#sheet .btns"));
     await p.tap("Sign out of every browser", page);
     await p.tap("Sign out", p.$("#sheet .btns"));
     await p.wait(2000);
     out.asked = posts(p, "/api/account/action").filter((b) => !["about", "devices"].includes(b.action));
     out.went = p.went;
+    reset = { at: 1790000000 };
     // Settings leads to the same page; the computer's own one is about its cloud and its phone bridge
     const q = await phone({ answer });
     await q.wait(100);
     q.eval('show("more"); sxPhoneOpen("account")');
     await q.wait(100);
     out.settings = q.$("#v-more .page").textContent.includes("Browsers and devices");
+    out.reset = says(q, "#v-more .page .mx-note");
     """)
     assert out["menu"] == "ALICE · a…@example.com · connected"
     for part in ("You are signed in as a…@example.com.", "Safari, iPhone", "browser · this browser", "Chrome, Windows", "Pixel", "phone",
-                 "Code by e-mail", "Space used", "4.8 MB"):
+                 "Code by e-mail", "Space used", "Your ALICE here: 2.8 GB of 9.3 GB", "From your phone and computers: 4.8 MB of"):
         assert part in out["text"], part
-    assert len(out["off"]) == 6 and "Recovery code" in out["off"] and "Delete the account" in out["off"]
-    assert "never in a browser" in out["line"] and out["outs"] == 1  # this browser signs out below, a device not from here
-    assert out["asked"] == [{"action": "revoke", "device": "web:2"}, {"action": "sign_out_everywhere"}] and out["went"] == ["/"]
+    assert len(out["off"]) == 6 and {"Recovery code", "Lost every device and the code?", "Delete the account"} <= set(out["off"])
+    assert "asked to empty it" in out["reset"]
+    assert "never in a browser" in out["line"] and out["outs"] == ["Sign out", "Remove"]  # this browser signs out below, a device not from here
+    assert out["asked"] == [{"action": "remove_way", "kind": "email", "id": "x"}, {"action": "revoke", "device": "web:2"}, {"action": "sign_out_everywhere"}] and out["went"] == ["/"]
     assert out["settings"] is True

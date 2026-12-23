@@ -163,7 +163,7 @@ async function acctContinue(url) {
   return true;
 }
 const SX_ACCOUNT = { old: null };
-function sxMB(bytes) { return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
+function sxMB(bytes) { return bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1) + " GB" : bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
 const sxDay = (ts) => new Date(ts * 1000).toLocaleDateString(ALICE_LOCALE, { day: "numeric", month: "long" });
 function sxPicture(svg, alt) {
   // As an image: the app's icon rule (svg { fill: none; stroke }) would repaint an inline SVG.
@@ -331,7 +331,8 @@ async function sxWebHome(page) {
   const info = (about.ok && about.info) || {};
   if (info.reset) page.appendChild(sxNote(_("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.", { date: sxDay(info.reset.at) }), "bad"));
   const here = sxSection(page, _("ALICE in the cloud"));
-  here.appendChild(sxLine(_("Your ALICE runs on the server"), _("Her chats, memory, files and tasks on this page are there. Work you started goes on after you close the browser.")));
+  here.appendChild(sxLine(_("Your ALICE runs on the server"), _("Her chats, memory, files and tasks on this page are there. Work you started goes on after you close the browser."),
+    sxBtn(_("Restart"), webRestart)));
   // the chats that a phone or a computer of the account keeps in the cloud: the server's core for them has to be up
   here.appendChild(cloud && !cloud.error
     ? sxLine(_("Cloud chats of your phone and computer"), _("They are under Sessions with a cloud beside them. A new one shows up on those devices too."), sxBtn(_("New cloud chat"), () => { closeSettingsWindow(); newCloudChat(); }))
@@ -348,9 +349,11 @@ async function sxWebHome(page) {
         sxRedraw();
       })));
   }
-  sxSection(page, _("Recovery code")).appendChild(pcLine(sxLine(_("Lost it, or someone else saw it?"), _("A new one replaces it at once."), sxBtn(_("New recovery code"))), "account"));
+  sxSection(page, _("Recovery code")).append(
+    pcLine(sxLine(_("Lost it, or someone else saw it?"), _("A new one replaces it at once."), sxBtn(_("New recovery code"))), "account"),
+    pcLine(sxLine(_("Lost every device and the code?"), _("Nobody can open what is in the account then, not even the server. You can empty it and start over after a week."), sxBtn(_("Ask to start over"))), "account"));
   const s = sxSection(page, _("This account"));
-  if (info.usage) s.appendChild(sxLine(_("Space used"), _("{size} of {most}", { size: sxMB(info.usage.bytes), most: sxMB(info.usage.most_bytes) })));
+  if (info.usage) s.appendChild(sxLine(_("Space used"), webSpace(info, sxMB)));
   if (info.limited) s.appendChild(sxLine(_("Commands in the cloud"), _("Off for this account: cloud chats can talk, search the web and read the files you attach, but run no commands. Whoever runs the server can turn it on.")));
   s.append(sxLine(_("Sign out"), _("Of this browser. Your ALICE and everything in her stay as they are."), sxBtn(_("Sign out"), async () => {
     if (await confirmDialog(_("Sign out?"), _("Of this browser. Your ALICE and everything in her stay as they are."), _("Sign out"))) await webSignOut();
@@ -694,8 +697,8 @@ function sxCloudBrowser(page, web) {
     }, _("Sign in at {address}", { address: at }))));
 }
 function sxCloudSignIn(page, w) {
-  const s = sxSection(page, _("How you sign in"), ALICE_WEB ? "" : _("A new device also needs a yes from one of yours, whichever way you use."));
-  const gone = (kind, id, title) => !ALICE_WEB && sxBtn(_("Remove"), async () => {
+  const s = sxSection(page, _("How you sign in"), ALICE_WEB ? webWaysNote() : _("A new device also needs a yes from one of yours, whichever way you use."));
+  const gone = (kind, id, title) => sxBtn(_("Remove"), async () => {
     if (!(await confirmDialog(_("Remove {name}?", { name: title }), _("You can't sign in with it any more. Your devices stay as they are."), _("Remove")))) return;
     if ((await acctSure("remove_way", { kind, id })).ok) sxRedraw();
   }, "d");
@@ -707,10 +710,10 @@ function sxCloudSignIn(page, w) {
     s.appendChild(sxItem(_("Fingerprint, face or screen lock"), _("added {date}", { date: sxDay(k.created) }) + (k.last_used ? " · " + _("last used {date}", { date: sxDay(k.last_used) }) : ""), [gone("passkey", k.id, _("Fingerprint, face or screen lock"))], { mono: false, dot: "ok" }));
   }
   if (w.password) s.appendChild(sxItem(_("Name and password"), w.name, [gone("password", "", _("Name and password"))], { mono: false, dot: "ok" }));
-  if (ALICE_WEB) s.appendChild(pcLine(sxLine(_("Add another way"), "", sxBtn(_("Add"))), "account"));
-  else s.appendChild(sxActions(sxBtn(_("Add another way"), sxAddWay)));
+  s.appendChild(sxActions(sxBtn(_("Add another way"), sxAddWay)));
 }
 async function sxAddWay() {
+  if (ALICE_WEB) { const w = await webAddWay(); if (!w.ok) toast(w.error); return; }
   const r = await acctBrowserAdd();
   if (r && r.added) { toast(_("Added")); sxRedraw(); }
 }

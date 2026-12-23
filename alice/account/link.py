@@ -33,7 +33,7 @@ phone, another way to sign in or deleting the account ask for. "add" gives the a
 ALICE on the web (web.py) signs a browser in the same way, with PKCE (RFC 7636) in place of a device's keys: the server
 begins the link itself, the page goes back to the one web address in the server's settings and to no other, and the code
 it carries works once, in the browser that began. There a mailed code or Google is only the first of two steps
-(second.py).
+(second.py). "add" works from there too, for a session that has just signed in, and comes back to that session alone.
 
 Links live in memory only: ten minutes, single use, a limited number in all and per address.
 """
@@ -115,7 +115,7 @@ class Link:
     kind: str
     mode: str
     back: str  # "app", a loopback port, "web" (only begin_web() sets it), or ""
-    account: str  # confirm and add: the account the device is in
+    account: str  # confirm and add: the account the device, or the browser, is in
     ends: float
     new_account: str = ""  # the id a new account would get: a passkey is made for it before it exists
     page: bytes = b""  # the hash of the browser's cookie
@@ -141,6 +141,7 @@ class Link:
     lang: str = ""  # the page's language, for a mail that goes out on the way back from Google
     challenge: bytes = b""  # web: the hash of the browser's verifier, and what it is sent back with
     state: str = ""
+    browser: str = ""  # web, add: the session that wants another way to sign in
     first: Proof | None = None  # web (second.py): the first step, for an account that exists
     joins: bool = False  # ... "make the account" was pressed, and the second step is still to be chosen
     lost: Proof | None = None  # ... a backup code was used, and the page offers a new passkey
@@ -288,12 +289,13 @@ class Links:
             self._links[link.id] = link
 
     # A browser signs in to ALICE on the web: web.py calls these two, no request does -------------------------------
-    def begin_web(self, challenge: bytes, state: str, name: str, address: str) -> str:
-        """A link for the sign-in page. challenge: the SHA-256 of the verifier that only this browser's cookie holds."""
+    def begin_web(self, challenge: bytes, state: str, name: str, address: str, account: str = "", browser: str = "") -> str:
+        """A link for the sign-in page. challenge: the SHA-256 of the verifier that only this browser's cookie holds.
+        account and browser: a session that adds another way to sign in to its account; web.py has seen that it is fresh."""
         self._count(address)
         nobody = crypto.PublicKeys(secrets.token_bytes(32), secrets.token_bytes(32))  # a browser has no device keys
-        link = Link(secrets.token_urlsafe(16), nobody, name, "web", "signin", "web", "", self.api._clock() + TTL,
-                    self.store.new_account_id(), challenge=challenge, state=state)
+        link = Link(secrets.token_urlsafe(16), nobody, name, "web", "add" if account else "signin", "web", account,
+                    self.api._clock() + TTL, self.store.new_account_id(), challenge=challenge, state=state, browser=browser)
         self._keep(link)
         return link.id
 
@@ -368,10 +370,7 @@ class Links:
         from alice.account.api import _device, _tokens
 
         if link.mode == "add":
-            if proof.password is not None:
-                self.store.set_password(link.account, keys.device_id, address, proof.name, proof.password)
-            else:
-                self.store.add_way(link.account, keys.device_id, address, proof.new, proof.passkey)
+            self.add(link, proof, keys.device_id, address)
             return {"added": proof.method}
         if proof.account:
             account, device, tokens = self.store.admit(proof.account, proof.method, keys, link.device_name, link.kind,
@@ -383,6 +382,13 @@ class Links:
         account, tokens = self.make_account(link, proof, keys, address)
         return {"account": account, "device": _device(self.store._device(keys.device_id)), "tokens": _tokens(tokens),
                 "new": True}
+
+    def add(self, link: Link, proof: Proof, who: str, address: str) -> None:
+        """What was proven becomes a way to sign in. who: the device, or the browser's session, that asked for it."""
+        if proof.password is not None:
+            self.store.set_password(link.account, who, address, proof.name, proof.password)
+        else:
+            self.store.add_way(link.account, who, address, proof.new, proof.passkey)
 
     def make_account(self, link: Link, proof: Proof, keys: crypto.PublicKeys | None, address: str) -> tuple[str, Any]:
         """The account that a proof of nobody we know opens, with the device of these keys (none: a browser)."""
@@ -452,7 +458,7 @@ class Links:
     def _settle(self, link: Link, proof: Proof) -> dict[str, Any]:
         """The user proved who they are: back to the app, or first ask whether to make an account. Under the lock."""
         self._still(link)
-        if link.back == "web" or (link.mode == "signin" and proof.account and self.second.access.no_device_yet(proof.account)):
+        if link.mode == "signin" and (link.back == "web" or (proof.account and self.second.access.no_device_yet(proof.account))):
             return self.second.settle(link, proof)
         if link.mode == "add":
             if proof.account and proof.account != link.account:

@@ -132,7 +132,39 @@ def test_the_pages_are_told_what_is_missing(web, state):
         assert said["place"] == "web" and said["missing"]["screen"] == "screen" and said["missing"]["browser"] == "browser"
     assert {t["template"]: t.get("needs") for t in state.tasks.view()["templates"]} == {
         "github-issues": None, "downloads-cleanup": "metrics", "flight-coach": "game"}
-    assert "phone" not in {t["key"] for t in work.day_tools()}
+    assert "phone" not in {t["key"] for t in work.day_tools()} and "memory" in {t["key"] for t in work.day_tools()}
+
+
+def test_no_tip_and_no_place_that_only_a_computer_has(web, monkeypatch, tmp_path):
+    from alice.app import folders
+
+    for name in ("Desktop", "Documents"):
+        (tmp_path / name).mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
+    assert [p["path"] for p in folders.places()] == [str(tmp_path), str(tmp_path / "Documents")]
+    assert not [t for t in work.day_tools() if "QR" in t["body"] or "Hey Alice" in " ".join(t.values())]
+    monkeypatch.setattr(places, "_limited", True)  # the memory is a program: this account has none
+    assert not {"memory", "phone"} & {t["key"] for t in work.day_tools()}
+    monkeypatch.delenv("ALICE_PLACE")
+    assert str(tmp_path / "Desktop") in [p["path"] for p in folders.places()] and len(work.day_tools()) == len(work.TOOLS_OF_DAY)
+
+
+def test_the_default_order_has_no_model_of_a_computer(web, monkeypatch):
+    from alice.config import DEFAULT_CONFIG_TOML, alice_home, init_home, load_config
+    from alice.providers.router import AllProvidersFailed, Router
+
+    init_home()  # config.toml begins as a copy of the template
+    path = alice_home() / "config.toml"
+    cfg = load_config()
+    assert cfg.roles["brain"] == ["auto"] and not [m for chain in cfg.roles.values() for m in chain if m.startswith("ollama")]
+    router = Router(cfg)
+    assert not any(o["own"] for o in router.orders().values())
+    with pytest.raises(AllProvidersFailed, match="Enter an API key"):  # no key yet: that is what it says
+        router.chat("brain", [{"role": "user", "content": "x"}])
+    path.write_text(path.read_text(encoding="utf-8").replace('voice = ["auto", "ollama:qwen3:8b"]', 'voice = ["ollama:mine", "auto"]'), encoding="utf-8")
+    assert load_config().roles["voice"] == ["ollama:mine", "auto"]  # an order of the person's own stays
+    monkeypatch.delenv("ALICE_PLACE")
+    assert load_config().roles["fast"] == ["auto", "ollama:qwen3:8b"] and "ollama:qwen3:8b" in DEFAULT_CONFIG_TOML
 
 
 def test_buttons_that_change_the_installation_are_refused(web, monkeypatch):

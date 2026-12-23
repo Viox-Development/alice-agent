@@ -120,6 +120,11 @@ def test_the_account_server_asks_over_the_socket(control):
         "token": token, "lang": "tr", "name": "Ada $(id)", "limited": False}  # nobody else picks the key
     (row,) = web_app.known()
     assert row["account"] == "a" and row["running"] and row["current"] and not row["limited"]
+    (control.tmp / "ws" / "app.a" / "file").write_bytes(b"x" * 5000)
+    used, most = web_app.space("a")
+    assert 5000 <= used < most
+    with pytest.raises(web_app.HelperError):
+        web_app.space("nobody")
     assert web_app.ask("app-stop", "a")[0] == 0 and not web_app.known()[0]["running"]
     control.conf(app_max_running=1)
     assert web_app.ask("app-start", "a")[0] == 0 and web_app.known()[0]["limited"]

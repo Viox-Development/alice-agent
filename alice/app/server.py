@@ -2755,9 +2755,12 @@ class AppState:
         """Start OAuth flow in the background: opens consent page in browser, reports completion as an event."""
         import os
 
-        from alice.connect import oauth
+        from alice.connect import oauth, openrouter
         from alice.connect.manifest import discover
 
+        if name == openrouter.NAME:
+            threading.Thread(target=self._openrouter_key, daemon=True, name="alice-oauth-openrouter").start()
+            return {"ok": True, "note": _("opening the permission page for {label} in the browser", label=openrouter.LABEL)}
         m = discover(self.cfg)[0].get(name)
         if m is None:
             return {"ok": False, "error": _("no such connection: {name}", name=name)}
@@ -2780,6 +2783,23 @@ class AppState:
 
         threading.Thread(target=run, daemon=True, name=f"alice-oauth-{name}").start()
         return {"ok": True, "note": _("opening the permission page for {label} in the browser", label=m.label)}
+
+    def _openrouter_key(self) -> None:
+        """Sign in with OpenRouter in this computer's browser; the key goes where a pasted one goes."""
+        import webbrowser
+
+        from alice.connect import oauth, openrouter
+
+        def say(text: str) -> None:
+            self.bus.publish({"type": "info", "text": f"{openrouter.LABEL}: {text}"})
+
+        try:
+            code, _redirect, verifier = oauth.ask_browser(openrouter.permission_url, 0, 240.0, webbrowser.open, lambda _s: None, "localhost")
+            kept = self.add_key(openrouter.KEY, openrouter.key_for(code, verifier))
+        except oauth.OAuthError as e:
+            return say(str(e))
+        say(_("connection complete") if kept.get("ok") else str(kept.get("error")))
+        self.bus.publish({"type": "connect", "name": openrouter.NAME, "ready": bool(kept.get("ok"))})
 
     def connect_logout(self, name: str) -> dict[str, Any]:
         from alice.connect import store
@@ -5572,8 +5592,17 @@ def make_handler(state: AppState):
             return self._send(404, b"not found", "text/plain")
 
         def _events(self) -> None:
-            sid = (parse_qs(urlparse(self.path).query).get("sid") or [""])[0]
+            asked = parse_qs(urlparse(self.path).query)
+            if asked.get("push") and hosts.place() == hosts.WEB:  # the account server (alice/account/push.py)
+                with state.web_notify.listen() as q:
+                    return self._stream(q, "")
             q = state.bus.subscribe()
+            try:
+                self._stream(q, (asked.get("sid") or [""])[0])
+            finally:
+                state.bus.unsubscribe(q)
+
+        def _stream(self, q: queue.Queue, sid: str) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
@@ -5593,8 +5622,6 @@ def make_handler(state: AppState):
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass  # the client closed the event stream
-            finally:
-                state.bus.unsubscribe(q)
 
         def _cloud_get(self, op: str, query: dict[str, str]) -> None:
             """GET /api/cloud/<op>: a cloud chat call sent on with this PC's account (alice/app/cloud_chats.py); the
@@ -5838,7 +5865,7 @@ def make_handler(state: AppState):
                     from alice.connect import web as connect_web
 
                     return self._json(connect_web.begin(state.cfg, d) if d.get("do") == "begin"
-                                      else connect_web.finish(d, state.bus.publish))
+                                      else connect_web.finish(d, state.bus.publish, state.add_key))
                 if p == "/api/connect/auth":
                     r = state.connect_auth(str(d.get("name", "")))
                     return self._json(r, 200 if r.get("ok") else 400)

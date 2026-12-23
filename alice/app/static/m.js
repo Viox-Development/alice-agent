@@ -930,8 +930,28 @@ async function phoneMore(cmd, arg) {
     default: return null;
   }
 }
-/* On the web there is no other computer to send anyone to: each of those commands opens the page here that does the same.
-   Going back to an earlier message is on the wide page only, which is the same ALICE in the same browser. */
+/* /rewind: the person's own messages, the newest first; the chat goes back to before the one they pick, as Rewind under
+   a message does on the wide page. A message that was summarized away, or that came in the middle of a turn, has no place
+   to go back to (display_history gives it no number). */
+async function rewindSheet() {
+  if (S.busy) return toast(_("Stop the current job first"));
+  const sid = S.sid || "";
+  const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(sid));
+  const mine = (Array.isArray(h) ? h : (h && h.messages) || []).filter((x) => x.type === "user" && Number.isInteger(x.mi)).reverse().slice(0, 40);
+  if (!mine.length) return toast(_("No message to rewind to"));
+  const mi = await pickSheet(_("Rewind to here"), _("The chat goes back to before the message you pick."),
+    mine.map((x, i) => [x.mi, x.text || _("Picture"), i ? "" : _("your last message")]));
+  if (!Number.isInteger(mi)) return;
+  const ok = await confirmSheet(_("Rewind to here"), _("The conversation goes back to before this message. Changes ALICE made with the file tools after it are undone (changes made with commands can't be undone)."), _("Rewind"), true);
+  if (!ok) return;
+  const r = await api("/api/rewind", { mi, sid });
+  if (!r || !r.ok) return toast((r && r.error) || _("Could not rewind"));
+  if (sid !== (S.sid || "")) return;  // another chat was opened meanwhile
+  applyStatus(r);
+  await loadHistory();
+  toast(r.restored && r.restored.length ? _("Rewound, {n} files restored", { n: r.restored.length }) : _("Rewound"));
+}
+/* On the web there is no other computer to send anyone to: each of those commands opens the page here that does the same. */
 function webCommand(cmd) {
   const over = (tab, open) => { show(tab); popAll(tab); open(); };
   const go = {
@@ -939,7 +959,7 @@ function webCommand(cmd) {
     usage: () => over("more", () => sxPhoneOpen("usage")), tools: () => over("more", () => sxPhoneOpen("tools")), mcp: () => over("more", () => sxPhoneOpen("tools")),
     permissions: () => over("more", () => sxPhoneOpen("permissions")), config: () => over("more", openSettings), doctor: () => over("more", openHealth),
     memory: () => show("mem"), tasks: () => show("bell"), theme: themeSheet, update: checkUpdate,
-    rewind: () => toast(_("Going back in a chat is on the wide page."), { label: _("Open"), run: () => openAddress(location.origin + "/?desktop") }),
+    rewind: () => { show("chat"); rewindSheet(); },
   }[cmd];
   go();
   return true;

@@ -286,7 +286,8 @@ class _Watch:
     def _run(self) -> None:
         try:
             with webapps.connect(self.app.path) as self.sock:
-                webapps.send_head(self.sock, self.app.token, "GET", "/api/events", {"Accept": "text/event-stream"})
+                self.sock.settimeout(60)  # she sends a line every 15 s
+                webapps.send_head(self.sock, self.app.token, "GET", "/api/events?push=1", {"Accept": "text/event-stream"})
                 status, _headers, data = webapps.read_head(self.sock)
                 if status != 200:
                     raise ValueError(f"status {status}")

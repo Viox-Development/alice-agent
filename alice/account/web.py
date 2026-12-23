@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alice import hosts
-from alice.account import connect_return, store, webapps
+from alice.account import connect_return, crypto, store, webapps
 from alice.account import web_rules as rules
 from alice.account.browsers import OWN, Browser, Browsers, csrf, is_phone, name_of
 from alice.account.link import FRESH, PAGE, TTL, WEB_BACK
@@ -52,6 +52,7 @@ LIVE = 5.0  # an open stream looks this often whether its session is over (a rev
 PIECE = 64 * 1024
 # Sent by an open tab on its own: not a sign that its person is there.
 BY_ITSELF = {"/api/focus", "/api/feed/tick", "/api/client_error", "/api/live/theme"}
+ADD = "add"  # in the sign-in's cookie: this trip to the account page brings another way to sign in, not a session
 _API = re.compile(r"/api/[A-Za-z0-9_/-]{1,200}")  # nothing that the app's own parser could read as another path
 _PREVIEW = re.compile(r"/preview/([A-Za-z0-9_-]{8,100})/([\x21-\x7e]{0,2000})")
 _QUERY = re.compile(r"[\x21\x22\x24-\x7e]{0,8000}")
@@ -85,6 +86,10 @@ FULL = _("Every place on this server is taken right now. Try again in a few minu
 DOWN = _("Your ALICE didn't start. Try again in a minute.")
 WRONG = _("Something went wrong on the server.")
 BUSY = _("Too much at once. Try again in a moment.")
+WORKING = {"busy": _("ALICE is working on something right now. A restart breaks it off where it is."),
+           "commands": _("A program that ALICE started is still running. A restart ends it."),
+           "silent": _("ALICE doesn't answer, so nobody can say whether she is working. A restart breaks off whatever it is.")}
+RESTARTS = 10  # in ten minutes, a refused one included
 
 
 def _ready(socks: list[Any], seconds: float) -> list[Any]:
@@ -215,7 +220,7 @@ class Web:
                 self._preview(h, path)
             elif _API.fullmatch(path):
                 browser = self._who(h, h.command != "GET" and path not in BY_ITSELF)
-                self._api(h, browser, path, query)
+                self._api(h, browser, path, query, address)
             else:
                 raise _Refuse(404, "not_found", _("Not found."))
         except _Refuse as e:
@@ -318,7 +323,7 @@ class Web:
         self._lines(h, status, lang, "ALICE Lumière", _say(lang, text),
                     f'<p><a class="at-btn is-p" href="{there}">{html.escape(_say(lang, _("Try again")))}</a></p>')
 
-    def _lines(self, h: Any, status: int, lang: str, title: str, text: str, rest: str) -> None:
+    def _lines(self, h: Any, status: int, lang: str, title: str, text: str, rest: str, cookies: tuple[str, ...] = ()) -> None:
         body = (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>ALICE Lumière</title>'
                 '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/static/alice.png">'
                 '<link rel="stylesheet" href="/static/atelier.css"><link rel="stylesheet" href="/static/linked.css">'
@@ -326,7 +331,7 @@ class Web:
                 '<img src="/static/alice.png" alt="" width="64" height="64">'
                 f'<h1 class="at-display">{html.escape(title)}</h1><p class="at-muted">{html.escape(text)}</p>{rest}</main></body></html>')
         policy = self._page_policy[False].replace("form-action 'none'", f"form-action 'self' {self.account}")
-        self._send(h, status, body.encode(), _HTML, {"Content-Security-Policy": policy})
+        self._send(h, status, body.encode(), _HTML, {"Content-Security-Policy": policy}, cookies)
 
     # Signing in --------------------------------------------------------------------------------------------------
     def _sign_in(self, h: Any, path: str, query: str, address: str) -> None:
@@ -348,14 +353,19 @@ class Web:
     def _begin(self, h: Any, address: str) -> None:
         if not self._own_page(h):
             raise _Refuse(403, "foreign", FOREIGN)
-        own = "1" if self._body(h, 1000) == b"own=1" else "0"
+        there, cookie = self._leave(h, "1" if self._body(h, 1000) == b"own=1" else "0", address)
+        self._go(h, there, (cookie,))
+
+    def _leave(self, h: Any, own: str, address: str, browser: Browser | None = None) -> tuple[str, str]:
+        """The account page's address and the cookie with what only this browser knows. browser: this session wants
+        another way to sign in to its account (own: ADD) instead of a session."""
         verifier, state = secrets.token_urlsafe(32), secrets.token_urlsafe(16)
         try:
-            link = self.api.links.begin_web(hashlib.sha256(verifier.encode()).digest(), state,
-                                            name_of(h.headers.get("User-Agent") or ""), address)
+            link = self.api.links.begin_web(hashlib.sha256(verifier.encode()).digest(), state, name_of(h.headers.get("User-Agent") or ""),
+                                            address, browser.account if browser else "", browser.id if browser else "")
         except store.LimitError as e:
             raise _Refuse(429, "limit", str(e)) from None
-        self._go(h, f"{self.account}{PAGE}#{link}", (self._set(self.begun, f"{state}.{verifier}.{own}", TTL, "Lax"),))
+        return f"{self.account}{PAGE}#{link}", self._set(self.begun, f"{state}.{verifier}.{own}", TTL, "Lax")
 
     def _back(self, h: Any, query: str, address: str) -> None:
         """From the account page, with a code (link.py _way_back)."""
@@ -364,14 +374,18 @@ class Web:
         verifier, _sep, own = rest.partition(".")
         if not verifier or not hmac.compare_digest(state.encode(), fields.get("state", "").encode()):
             raise _Refuse(400, "gone", _("This sign-in ran out or began in another browser. Start again."))
+        if own == ADD:
+            return self._added(h, query, fields.get("code", ""), verifier, address)
         links, lang = self.api.links, self._reads(h)
         try:
             link, proof = links.redeem(fields.get("code", ""), verifier)
+            if link.mode != "signin":
+                raise store.AccountError("Bad request.")
             lang = link.lang if link.lang in languages() else lang
             account = proof.account or links.make_account(link, proof, None, address)[0]
             before = self._session(h)
             _made, secret = self.browsers.sign_in(
-                account, proof.method if proof.account else "web", link.device_name, own == "1", lang, address,
+                account, proof.method, link.device_name, own == "1", lang, address,
                 proof.via if proof.account else None, proof.new if proof.account else (), first=not proof.account,
                 passkey=proof.passkey if proof.account else None, codes=proof.codes)
         except store.AccountError as e:
@@ -388,12 +402,35 @@ class Web:
         keep = OWN[1] if own == "1" else None  # on a shared computer the cookie goes when the browser is closed
         self._go(h, "/", (self._set(self.cookie, secret, keep, "Strict"), self._set(self.begun, "", 0, "Lax")))
 
+    def _added(self, h: Any, query: str, code: str, verifier: str, address: str) -> None:
+        """From the account page, with another way to sign in for the session that asked for one, and for no other."""
+        browser, links = self._session(h, used=True), self.api.links
+        if browser is None:
+            if h.headers.get("Sec-Fetch-Site") == "cross-site":  # the Strict cookie stayed away: ask once more
+                return self._again(h, f"{WEB_BACK}?{query}")
+            raise _Refuse(401, "signed_out", SIGNED_OUT)
+        try:
+            link, proof = links.redeem(code, verifier)
+            if link.mode != "add" or link.account != browser.account or link.browser != browser.id:
+                raise store.AccountError("Bad request.")
+            links.add(link, proof, browser.id, address)
+        except store.AccountError as e:
+            raise _Refuse(400, "refused", str(e)) from None
+        except Exception as e:
+            if not (status := getattr(e, "status", 0)):
+                raise
+            raise _Refuse(status, getattr(e, "code", ""), str(e)) from None
+        links.tell(link, proof)
+        self._lines(h, 200, browser.lang, _say(browser.lang, _("Added")), _say(browser.lang, _("You can sign in with it from now on. You can close this tab.")),
+                    f'<p><a class="at-btn is-p" href="/">{html.escape(_say(browser.lang, _("Back to ALICE")))}</a></p>',
+                    (self._set(self.begun, "", 0, "Lax"),))
+
     def _set(self, name: str, value: str, keep: float | None, site: str) -> str:
         return (f"{name}={value}; Path=/; HttpOnly; SameSite={site}" + ("; Secure" if self.conf.secure else "")
                 + (f"; Max-Age={int(keep)}" if keep is not None else ""))
 
     # What the page asks -------------------------------------------------------------------------------------------
-    def _api(self, h: Any, browser: Browser, path: str, query: str) -> None:
+    def _api(self, h: Any, browser: Browser, path: str, query: str, address: str) -> None:
         if not self._pace.take(browser.account, self._size(h, MAX_BODY) if h.command == "POST" else 0):
             raise _Refuse(429, "busy", BUSY)
         if h.command == "GET":
@@ -418,7 +455,7 @@ class Web:
         if isinstance(rule, dict):
             return self._json(h, 200, {"ok": True, **rule})
         if rule == "account":
-            return self._account(h, browser)
+            return self._account(h, browser, address)
         if rule == "cloud":
             return self._cloud(h, browser, asked.removeprefix("/api/cloud/"), query)
         if rule == "push":
@@ -429,7 +466,7 @@ class Web:
         self._pass_on(h, browser, path + ("?" + query if query else ""),
                       {"Content-Security-Policy": rules.shown(self.conf.origin) if inline else rules.BARE})
 
-    def _account(self, h: Any, browser: Browser) -> None:
+    def _account(self, h: Any, browser: Browser, address: str) -> None:
         """/api/account: this browser's session and the account's devices, from the account server itself. What needs
         a device's keys (letting one in, the vaults, the recovery code) stays in ALICE on a computer or a phone."""
         accounts = self.api.store
@@ -446,12 +483,15 @@ class Web:
                       "this": False} for d in accounts.devices(browser.account) if d.state != "revoked"]
             return self._json(h, 200, {"ok": True, "devices": rows})
         if action == "about":
-            asked = accounts.reset_asked(browser.account)
+            asked, space = accounts.reset_asked(browser.account), self.apps.space(browser.account)
             return self._json(h, 200, {"ok": True, "info": {
                 "state": "approved", "ways": accounts.ways(browser.account), "usage": accounts.usage(browser.account),
+                "space": {"bytes": space[0], "most_bytes": space[1]} if space else None, "fresh": accounts.fresh(browser.id, FRESH),
                 "limited": self.api.is_limited(browser.account), "codes": self.browsers.access.left(browser.account), "notice": self.api.settings.notice,
                 "reset": {"at": asked[1]} if asked else None}})
-        if action in ("delete_account", "new_codes") and not accounts.fresh(browser.id, FRESH):
+        if action == "restart":
+            return self._restart(h, browser, data.get("sure") is True)
+        if action in ("delete_account", "new_codes", "add_way", "remove_way") and not accounts.fresh(browser.id, FRESH):
             raise _Refuse(403, "again", _("Sign out and sign in again first, so that nobody else at this computer can do this."))
         if action == "delete_account":
             if data.get("sure") is not True:
@@ -463,6 +503,11 @@ class Web:
             with accounts._tx() as db:
                 self.browsers.access.replace(db, browser.account, codes)
             return self._json(h, 200, {"ok": True, "codes": codes})
+        if action == "add_way":
+            there, cookie = self._leave(h, ADD, address, browser)
+            return self._json(h, 200, {"ok": True, "url": there}, None, (cookie,))
+        if action == "remove_way":
+            return self._remove_way(h, browser, data, address)
         if action == "revoke" and isinstance(which, str) and which.startswith("web:"):
             self.end(browser.account, which)
             return self._json(h, 200, {"ok": True})
@@ -470,6 +515,35 @@ class Web:
             self.end(browser.account, browser.id if action == "sign_out" else "")
             return self._json(h, 200, {"ok": True}, {"Clear-Site-Data": '"storage"'}, (self._set(self.cookie, "", 0, "Strict"),))
         raise _Refuse(403, "needs_app", _("This is done in ALICE on your computer or phone."))
+
+    def _remove_way(self, h: Any, browser: Browser, data: dict[str, Any], address: str) -> None:
+        kind, which = data.get("kind"), data.get("id")
+        try:
+            if kind == "password":
+                self.api.store.remove_password(browser.account, browser.id, address)
+            elif kind == "passkey" and isinstance(which, str):
+                self.api.store.remove_passkey(browser.account, browser.id, which, address)
+            elif kind in store.IDENTITIES and isinstance(which, str):
+                self.api.store.remove_identity(browser.account, browser.id, kind, crypto.unb64(which), address)
+            else:
+                raise _Refuse(400, "bad_request", _("Bad request."))
+        except (store.AccountError, ValueError) as e:
+            raise _Refuse(400, "refused", str(e) if isinstance(e, store.AccountError) else "Bad request.") from None
+        self._json(h, 200, {"ok": True, "ways": self.api.store.ways(browser.account)})
+
+    def _restart(self, h: Any, browser: Browser, sure: bool) -> None:
+        """This person's ALICE, stopped and started again. "working": that would break something off, so it needs a yes."""
+        if not self.api.store.attempt("web-restart", browser.account, RESTARTS, 600.0):
+            raise _Refuse(429, "busy", BUSY)
+        try:
+            self.apps.restart(browser.account, browser.lang, sure)
+        except webapps.Working as e:
+            raise _Refuse(409, "working", WORKING[e.why]) from None
+        except webapps.Full:
+            raise _Refuse(503, "full", FULL) from None
+        except webapps.Down:
+            raise _Refuse(503, "down", DOWN) from None
+        self._json(h, 200, {"ok": True})
 
     def cloud(self, browser: Browser, live: Any) -> Any:
         """What answers the account's cloud chats: the server's own core of this account (cloud_app.py)."""
@@ -552,13 +626,15 @@ class Web:
                 return self._again(h, f"{connect_return.PATH}?{query}")
             raise _Refuse(401, "signed_out", _("You were signed out. Sign in, then press Connect again."))
         fields = {k: v[0][:4000] for k, v in urllib.parse.parse_qs(query).items()}
-        state = fields.get("state", "")
+        state, lang = fields.get("state", ""), browser.lang
+        back = f'<p><a class="at-btn is-p" href="/">{html.escape(_say(lang, _("Back to ALICE")))}</a></p>'
+        if not state and not fields.get("code"):  # OpenRouter says no more than this when the person said no
+            return self._lines(h, 200, lang, _say(lang, _("Not connected")), _say(lang, _("You didn't allow it.")), back)
         if not self.returns.take(state, browser.id):
             raise _Refuse(400, "gone", _("This took too long or began in another browser. Press Connect again."))
         answer = self._hers(browser, {"do": "finish", "state": state, "code": fields.get("code", ""), "error": fields.get("error", "")})
-        ok, lang = answer.get("ok") is True, browser.lang
+        ok = answer.get("ok") is True
         label = str(answer.get("label") or "ALICE")[:80]
-        back = f'<p><a class="at-btn is-p" href="/">{html.escape(_say(lang, _("Back to ALICE")))}</a></p>'
         if ok:
             return self._lines(h, 200, lang, _say(lang, _("{service} is connected")).replace("{service}", label),
                                _say(lang, _("You can close this tab.")), back)

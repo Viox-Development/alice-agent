@@ -205,10 +205,13 @@ function sxKey(parts, o) {
   const form = el("div", "sx-sub");
   form.hidden = true;
   const acts = (o.acts || []).slice();
+  const signs = k.key === "OPENROUTER_API_KEY" && !all;  // no key to copy; getting one by hand stays under Add
+  let byHand = null;
+  if (signs) acts.push(sxBtn(_("Sign in with OpenRouter"), () => openrouterSignIn(), "p"));
   if (k.url) {
     const get = sxBtn(_("Get a key"), () => openAddress(k.url), "q");
     get.title = k.url;
-    acts.push(get);
+    if (signs) byHand = get; else acts.push(get);
   }
   if (k.custom) acts.push(sxBtn(_("Remove"), async () => {
     if (!(await confirmDialog(_("Remove {name}?", { name: k.label }), _("Its address and key leave ALICE; to use it again, add it again."), _("Remove")))) return;
@@ -220,7 +223,7 @@ function sxKey(parts, o) {
     form.hidden = !form.hidden;
     edit.setAttribute("aria-expanded", form.hidden ? "false" : "true");
     if (!form.hidden) setTimeout(() => (form.querySelector("input") || form).focus(), 0);
-  }, all || k.keyless ? "" : "p");
+  }, all || k.keyless || signs ? "" : "p");
   edit.setAttribute("aria-expanded", "false");
   acts.push(edit);
   const item = sxItem(o.title || title, o.sub || sub, acts, { dot: o.dot || (all ? (tried && tried.state !== "works" ? "warn" : "ok") : some ? "warn" : k.keyless ? "ok" : "off") });
@@ -265,7 +268,7 @@ function sxKey(parts, o) {
       : _("{name} saved, but it couldn't be tried: {error}", { name: k.label, error: check.error || "" }));
     sxRedraw();
   }, "p");
-  form.appendChild(sxActions(save, sxBtn(_("Cancel"), () => { form.hidden = true; }, "q")));
+  form.appendChild(sxActions(save, sxBtn(_("Cancel"), () => { form.hidden = true; }, "q"), byHand));
   return wrap;
 }
 const sxKeyGone = (name) => (ALICE_WEB ? _("{name} is deleted from the server; to use it again, paste it again.", { name })

@@ -403,10 +403,14 @@ def due_cards(now: float | None = None) -> list[str]:
 
 
 def day_tools() -> list[dict[str, str]]:
-    """On the web without the phone's card: the phone app doesn't show this ALICE's chats."""
-    from alice import hosts
+    """On the web without the phone's card, whose QR code links a phone to a computer, and without what isn't there for
+    this person (places.missing: the memory, for an account that may run no programs)."""
+    from alice import hosts, places
 
-    return [t for t in TOOLS_OF_DAY if hosts.place() != hosts.WEB or t["key"] != "phone"]
+    if hosts.place() != hosts.WEB:
+        return list(TOOLS_OF_DAY)
+    gone = {"phone", *places.missing()}
+    return [t for t in TOOLS_OF_DAY if t["key"] not in gone]
 
 
 def next_tool() -> tuple[int, dict[str, str]]:

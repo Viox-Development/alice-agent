@@ -110,7 +110,7 @@ OFF = {
     "system": {"Start when I log in", "Optional features", "Desktop and Start menu", "Hide or bring back", "Keep a timeline"},
     "tools": {"computer", "windows", "timeline", "game", "ChatGPT", "Antigravity", "Flight data and kneeboard"},
     "auto": {"Weekly report"},
-    "account": {"Use this PC from my other devices", "ALICE on your phone", "Add another way", "Delete the account"},
+    "account": {"Use this PC from my other devices", "ALICE on your phone", "Lost every device and the code?", "Delete the account"},
 }
 
 
@@ -240,6 +240,50 @@ def test_the_account_page_is_the_gateways(server):
     assert "a…@example.com" in out["text"] and "Firefox on Linux (this browser)" in dict(out["rows"])
     assert out["buttons"] == [0, 1, 0]  # a computer or phone is removed on another one of them, with a key a browser hasn't got
     assert out["sent"] == [{"action": "revoke", "device": "web:2"}]
+
+
+def test_a_restart_that_breaks_something_off_is_asked_twice(server):
+    out = page(server, """
+      INFO.space = { bytes: 5000000, most_bytes: 0 };
+      answers["/api/account/action"] = ((was) => (b) => (b.action === "restart" && !b.sure ? { ok: false, code: "working", error: "ALICE is working" } : was(b)))(answers["/api/account/action"]);
+      await p.settings("account", 200);
+      out.space = p.text("#setRows").includes("Your ALICE here: 4.8 MB · From your phone and computers: 977 KB");
+      press(button("Restart", p.$("#setRows"))); await p.settle(100);
+      press(button("Restart", p.$("#dialog"))); await p.settle(200);
+      out.said = p.text("#dialog").includes("ALICE is working");
+      press(button("Restart anyway", p.$("#dialog"))); await p.settle(200);
+      out.sent = p.calls.filter(([u, b]) => u === "/api/account/action" && b.action === "restart").map((c) => c[1]);
+    """)
+    assert out == {"space": True, "said": True, "sent": [{"action": "restart"}, {"action": "restart", "sure": True}]}
+
+
+def test_another_way_to_sign_in_is_added_on_the_accounts_page_and_removed_here(server):
+    out = page(server, """
+      answers["/api/account/action"] = ((was) => (b) => (b.action === "add_way" ? { ok: false, code: "again", error: "Sign in again first" } : was(b)))(answers["/api/account/action"]);
+      await p.settings("account", 200);
+      press(button("Add another way", p.$("#setRows"))); await p.settle(200);
+      out.toast = p.text("#toast");
+      press(button("Remove", p.$("#setRows"))); await p.settle(100);
+      press(button("Remove", p.$("#dialog"))); await p.settle(200);
+      out.sent = p.calls.filter(([u, b]) => u === "/api/account/action" && !["devices", "about"].includes(b.action)).map((c) => c[1]);
+    """)
+    assert out["sent"] == [{"action": "add_way"}, {"action": "remove_way", "kind": "email", "id": "x"}] and "Sign in again" in out["toast"]
+
+
+@pytest.mark.parametrize("place", ["web", "pc"])
+def test_a_model_key_by_signing_in(server, place):
+    out = page(server, """
+      const row = { key: "OPENROUTER_API_KEY", part_of: "OPENROUTER_API_KEY", label: "OpenRouter", field: "Key", provider: "openrouter", url: "https://openrouter.ai/keys", set: false };
+      answers["/api/keys"] = () => ({ keys: [row], path: "x" });
+      answers["/api/features"] = () => ({ wizard: { pending: false, lang: "en" }, features: [], keys: [row], has_model: false });
+      await p.settings("apikeys", 200);
+      press(button("Sign in with OpenRouter", p.$("#setRows"))); await p.settle(200);
+      out.byHand = button("Get a key", p.$("#setRows")).closest(".sx-sub").hidden;
+      await p.get("wzLoad")(); p.get("openWizard")(1); await p.settle(200);
+      out.wizard = !!button("Sign in with OpenRouter", p.$("#wizard"));
+      out.sent = p.calls.filter(([u]) => u === "/api/connect/auth").map((c) => c[1]);
+    """, place=place)
+    assert out == {"byHand": True, "wizard": True, "sent": [{"name": "openrouter"}]}
 
 
 @pytest.mark.parametrize(("label", "action"), [("Sign out", "sign_out"), ("Sign out of every browser", "sign_out_everywhere")])

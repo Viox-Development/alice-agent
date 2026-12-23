@@ -22,7 +22,7 @@ import pytest
 from alice import cloud, hosts
 from alice.account import api as ap
 from alice.account import client as cl
-from alice.account import crypto, plans, serve, settings, web_rules, webapps
+from alice.account import crypto, passwords, plans, serve, settings, web_rules, webapps
 from alice.account import web as w
 from tests.test_account_client import PASSWORD, device, fast_argon  # noqa: F401 (autouse fixture)
 from tests.test_account_link import HOST, Page, Server, by_mail
@@ -481,6 +481,70 @@ def test_deleting_the_account_in_a_browser_needs_a_sign_in_of_now(site):
 
 
 @unix
+def test_another_way_to_sign_in_from_a_browser(site):
+    ada = Browser(site).sign_in()
+    account, store, key = ada.session.account, site.store, Authenticator()
+
+    def act(action, who=ada, **data):
+        return who.post("/api/account/action", {"action": action, **data})
+
+    def begin(who=ada):
+        status, answer = act("add_way", who)
+        assert status == 200 and answer["url"].startswith(f"https://{HOST}/account#")
+        found = answer["url"].partition("#")[2]
+        assert who.page(found, "open")["mode"] == "add"
+        return found
+
+    # a passkey: added by the page's way back, once, and by nothing before it
+    found = begin()
+    back = ada.touch(found, key, new=True)["back"].removeprefix(ORIGIN)
+    assert len(store.ways(account)["passkeys"]) == 1
+    status, _head, body = ada.get(back, Sec_Fetch_Site="same-site", Sec_Fetch_Dest="document")
+    assert status == 200 and b"Added" in body and len(store.ways(account)["passkeys"]) == 2
+    assert ada.get(back)[0] == 400 and ada.session is not None
+    # a password with its authenticator
+    found = begin()
+    secret = base64.b32decode(ada.page(found, "totp", name="ada")["text"].replace(" ", ""))
+    code = passwords.totp_at(secret, int(site.clock()) // 30)
+    back = ada.page(found, "password/new", name="ada", password=PASSWORD, totp_code=code)["back"].removeprefix(ORIGIN)
+    # brought back by somebody else's session, or by another one of the same account: nothing is added
+    for other in (Browser(site).sign_in("bob@example.com"), Browser(site).sign_in()):
+        other.cookies["__Host-alice-signin"] = ada.cookies["__Host-alice-signin"]
+        assert other.get(back, Sec_Fetch_Site="same-site")[0] in (400, 410) and not store.ways(account)["password"]
+    assert ada.get(back)[0] == 410  # and the first of them ended the code
+    # a sign-in's code makes no way, and an added way no session
+    found = begin()
+    back = ada.touch(found, Authenticator(), new=True)["back"].removeprefix(ORIGIN)
+    ada.cookies["__Host-alice-signin"] = ada.cookies["__Host-alice-signin"].removesuffix(".add") + ".1"
+    before = len(site.web.browsers.of(account))
+    assert ada.get(back)[0] == 400 and len(site.web.browsers.of(account)) == before and len(store.ways(account)["passkeys"]) == 2
+    # removing: the last one that a browser can be signed in to with stays, and so does the address
+    ways = store.ways(account)
+    assert act("remove_way", kind="passkey", id=ways["passkeys"][0]["id"])[1]["ok"]
+    assert "sign in to a browser" in act("remove_way", kind="passkey", id=ways["passkeys"][1]["id"])[1]["error"]
+    assert "mail address" in act("remove_way", kind="email", id=ways["identities"][0]["id"])[1]["error"]
+    for bad in ({"kind": "email", "id": 5}, {"kind": "x", "id": "x"}, {"kind": "passkey", "id": "nope"}, {}):
+        assert act("remove_way", **bad)[0] == 400, bad
+    bob = Browser(site).sign_in("bob@example.com")
+    assert act("remove_way", bob, kind="passkey", id=ways["passkeys"][1]["id"])[0] == 400  # not theirs
+    assert [k["id"] for k in store.ways(account)["passkeys"]] == [ways["passkeys"][1]["id"]]
+    # a page that was left open is not enough
+    site.clock.now += 700
+    assert act("about")[1]["info"]["fresh"] is False
+    for action in ("add_way", "remove_way"):
+        assert act(action, kind="email", id="x")[1]["code"] == "again"
+    # and a session that has ended adds nothing any more
+    late = Browser(site)
+    site.keys["ada@example.com"] = key
+    late.sign_in()
+    back = late.touch(begin(late), Authenticator(), new=True)["back"].removeprefix(ORIGIN)
+    late.site.web.end(account, late.session.id)
+    assert late.get(back, Sec_Fetch_Site="same-site")[0] == 401
+    assert b'http-equiv="refresh"' in late.get(back, Sec_Fetch_Site="cross-site")[2]
+    assert len(store.ways(account)["passkeys"]) == 1
+
+
+@unix
 def test_a_code_works_once_and_only_in_the_browser_that_began(site):
     b, thief = Browser(site), Browser(site)
     back = b.prove(b.begin()[0]).removeprefix(ORIGIN)
@@ -862,6 +926,59 @@ def test_one_that_ended_by_itself_is_started_again_for_the_next_request(site, ad
     ada.get("/api/exit")
     hers.wait(10)
     assert ada.post("/api/send", {"text": "hi"})[0] == 200 and proc(site, ada).pid != hers.pid
+
+
+@unix
+def test_a_restart_and_the_space_she_takes(site, ada):
+    account = ada.session.account
+    assert ada.get("/api/state")[0] == 200
+    hers, home = proc(site, ada), webapps.home(account, site.root)
+
+    def restart(**more):
+        return ada.post("/api/account/action", {"action": "restart", **more})
+
+    tab = ada.open("GET", "/api/events")  # an open page doesn't stand in the way, work does
+    tab.readline()
+    (home / "busy").touch()
+    status, answer = restart()
+    assert status == 409 and answer["code"] == "working" and "right now" in answer["error"] and hers.poll() is None
+    assert restart(sure="yes")[0] == 409
+    (home / "busy").unlink()
+    assert restart()[0] == 200 and hers.poll() is not None
+    assert ada.get("/api/state")[0] == 200 and proc(site, ada).pid != hers.pid
+    hers = proc(site, ada)
+    (home / "busy").touch()
+    assert restart(sure=True)[0] == 200 and hers.poll() is not None
+    assert ada.post("/api/account/action", {"action": "restart"}, Origin="https://evil.example")[0] == 403
+    assert ada.get("/api/state")[0] == 200
+    hers = proc(site, ada)
+    for _n in range(w.RESTARTS):
+        last = restart()[0]
+    assert last == 429 and hers.poll() is None
+    # the plain process of development: its folder's size, looked at now and then
+    def space():
+        return ada.post("/api/account/action", {"action": "about"})[1]["info"]["space"]
+    first = space()
+    (home / "big").write_bytes(b"x" * 100_000)
+    assert space() == first and first["most_bytes"] == 0
+    site.web.apps._space.clear()
+    assert space()["bytes"] >= first["bytes"] + 100_000
+
+    def nobody(_account):
+        raise webapps.Down("no helper")
+    site.web.apps._space.clear()
+    site.web.apps.runner.space = nobody
+    assert space() is None
+
+
+@unix
+def test_one_that_does_not_answer_is_restarted_after_a_yes(site, ada, monkeypatch):
+    ada.get("/api/state")
+    hers = proc(site, ada)
+    monkeypatch.setattr(webapps.App, "ask", lambda *_a, **_k: (_ for _ in ()).throw(OSError("silent")))
+    status, answer = ada.post("/api/account/action", {"action": "restart"})
+    assert status == 409 and "doesn't answer" in answer["error"] and hers.poll() is None
+    assert ada.post("/api/account/action", {"action": "restart", "sure": True})[0] == 200 and hers.poll() is not None
 
 
 @unix

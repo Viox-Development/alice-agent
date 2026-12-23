@@ -26,7 +26,7 @@ class HelperError(Exception):
     """The helper isn't there, or didn't answer."""
 
 
-def ask(operation: str, account: str = "", given: dict[str, Any] | None = None) -> tuple[int, str]:
+def ask(operation: str, account: str = "", given: dict[str, Any] | None = None, wait: float = WAIT) -> tuple[int, str]:
     """(exit code, what it printed). given: for app-start, what the person's ALICE is told (alice/app/web_host.py)."""
     if operation not in OPERATIONS:
         raise ValueError(f"no such operation: {operation}")
@@ -36,7 +36,7 @@ def ask(operation: str, account: str = "", given: dict[str, Any] | None = None) 
     data = b""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(WAIT)
+            sock.settimeout(wait)
             sock.connect(str(CONTROL))
             sock.sendall(line)
             while part := sock.recv(65536):
@@ -54,6 +54,15 @@ def place(account: str) -> tuple[Path, str]:
     """(the socket of the account's running ALICE, the key of every request to it). OSError when it isn't running."""
     folder = RUN_DIR / workspace.check_account(account)
     return folder / "app.sock", (folder / "token").read_text(encoding="ascii").strip()
+
+
+def space(account: str) -> tuple[int, int]:
+    """(bytes on the disk that the account's ALICE has used, and how many it may use)."""
+    code, out = ask("app-status", workspace.check_account(account), wait=10.0)
+    row = next((r for r in map(json.loads, out.splitlines()) if r.get("account") == account), None)
+    if code or row is None:
+        raise HelperError(f"app-status: exit {code}")
+    return int(row["disk_used"]), int(row["disk_limit"])
 
 
 def known() -> list[dict[str, Any]]:
