@@ -11,6 +11,7 @@
 // (console, errors, refusals of the Content-Security-Policy, requests that failed), each under the step it came in.
 // It ends with exit code 1 when a step failed.
 import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +21,8 @@ const [startFile, out = "walk", who = "chrome"] = process.argv.slice(2);
 if (!startFile) { console.error("usage: node scripts/web_app/walk.mjs START.json [outdir] [chrome|firefox|webkit|safari]"); process.exit(2); }
 const start = JSON.parse(readFileSync(startFile, "utf8").split("\n").find((l) => l.startsWith("{")));
 const TR = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../alice/locales/tr.json"), "utf8"));
-const T = (text) => { if (!(text in TR)) throw new Error(`no Turkish for "${text}"`); return TR[text]; };
+let english = false;  // Safari speaks the machine's language, and the first page is sent in the browser's
+const T = (text) => { if (!(text in TR)) throw new Error(`no Turkish for "${text}"`); return english ? text : TR[text]; };
 const APP = new URL(start.url).origin;
 const WIDE = { width: 1440, height: 900 }, NARROW = { width: 390, height: 844 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -178,8 +180,7 @@ class Driven extends Hand {
   async shot(file) {
     await this.hear();
     const screen = spawnSync("screencapture", ["-x", "-t", "jpg", `${file}.jpg`], { timeout: 15000 });
-    if (screen.status === 0) return;
-    writeFileSync(`${file}.png`, Buffer.from(await this.ask("GET", `${this.base}/element/${await this.one("body")}/screenshot`), "base64"));
+    if (screen.status !== 0 || /plain-page/.test(file)) writeFileSync(`${file}.png`, Buffer.from(await this.ask("GET", `${this.base}/screenshot`), "base64"));
   }
   async inside(sel) {
     await this.ask("POST", `${this.base}/frame`, { id: { "element-6066-11e4-a52e-4f735466cecf": await this.one(sel) } });
@@ -221,8 +222,12 @@ async function address(hand, mail, shoot) {  // the address, and the code that w
   await hand.type("#digits", code);
   await hand.click("#code button");
 }
-const home = (hand, phone) => until("ALICE's page", async () => (await hand.url()).startsWith(APP) && hand.js((names) => document.readyState === "complete"
-  && names.every((n) => typeof window[n] === "function"), phone ? ["show", "openWebAccount"] : ["showSettings", "openWizard", "showKasa"]), 40000);
+async function home(hand, phone) {
+  await until("ALICE's page", async () => (await hand.url()).startsWith(APP) && hand.js((names) => document.readyState === "complete"
+    && names.every((n) => typeof window[n] === "function"), phone ? ["show", "openWebAccount"] : ["showSettings", "openWizard", "showKasa"]), 40000);
+  const lang = await hand.js(() => document.documentElement.lang);
+  if ((lang === "en") !== english) { english = lang === "en"; log(`     the page is in ${lang}`); }
+}
 const none = async () => {};
 
 // ---------------------------------------------------------------------------------------------------- in ALICE
@@ -355,7 +360,7 @@ async function wide(browser) {
   await step(hand, "she writes a page", async () => { const how = await talks(hand, PAGE); await shoot("answer-page"); return how; });
   await step(hand, "Focus", async () => { await rail(hand, "tasks"); await hand.see("#app.tasks-max"); await shoot("focus"); });
   await step(hand, "Prism, and the page in it", () => openPage(hand));
-  await step(hand, "Memory: a note", () => note(hand, "Alışveriş", "Süt ve ekmek\n"));
+  await step(hand, "Memory: a note", () => note(hand, "Alışveriş listesi", "Süt ve ekmek\n"));
   await step(hand, "a scene", async () => {
     await rail(hand, "chat");
     await hand.click("#newProjectRow");
@@ -389,7 +394,7 @@ async function wide(browser) {
     await until("English", () => hand.js(() => document.documentElement.lang === "en" && document.readyState === "complete"));
     await home(hand);
     await shoot("english");
-    must((await hand.text("#rail")).includes("Focus"), "the rail isn't English");
+    must(english && (await hand.text("#rail")).includes("Focus"), "the rail isn't English");
     must(await hand.js(() => document.documentElement.dataset.mode) === "dark", "the theme didn't stay");
     await hand.click("#settingsBtn");
     await hand.click("#setRows .sx-opt", "Türkçe");
@@ -577,9 +582,15 @@ async function shorter(hand, what, backup, phone) {
 let close = none;
 try {
   if (who === "safari") {
-    const hand = await Driven.open("safari");
+    const hand = await Driven.open(process.env.WALK_NAME || "safari");
     close = () => hand.close();
     await hand.size(WIDE.width, WIDE.height);
+    // A page of nothing but words, to know whether this machine can take a picture of any page at all
+    const plainPage = createServer((_q, r) => { r.setHeader("Content-Type", "text/html"); r.end("<!doctype html><title>x</title><h1>A plain page</h1>"); }).listen(0, "127.0.0.1");
+    await until("a port", () => plainPage.address());
+    await hand.go(`http://127.0.0.1:${plainPage.address().port}/`);
+    await picture(hand, "a-plain-page");
+    plainPage.close();
     hand.cookie = async (c) => { await hand.go(start.url); await hand.ask("POST", `${hand.base}/cookie`, { cookie: { ...c, path: "/", httpOnly: true, sameSite: "Strict" } }); };
     await shorter(hand, TEST, start.sign_in.backup[4], async () => { await hand.size(500, 900); await hand.go(`${APP}/m`); });
   } else {
@@ -607,6 +618,6 @@ try {
   log(`\n${failed.length} steps failed${failed.length ? ": " + failed.join("; ") : ""}`);
   log(`${said.size} different complaints of the pages:`);
   for (const [text, where] of said) log(`  ${text} | ${[...where].slice(0, 4).map(([w, n]) => `${w} ×${n}`).join("; ")}${where.size > 4 ? "; …" : ""}`);
-  writeFileSync(join(out, `walk-${who}.txt`), lines.join("\n") + "\n");
+  writeFileSync(join(out, `walk-${process.env.WALK_NAME || who}.txt`), lines.join("\n") + "\n");
   process.exit(failed.length ? 1 : 0);
 }

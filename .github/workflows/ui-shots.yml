@@ -169,10 +169,15 @@ jobs:
 
   walk-safari:
     if: inputs.only == 'walk'
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       SHOTS_LANG: tr
+      WALK_NAME: safari-${{ matrix.os }}
       TMPDIR: /tmp
     steps:
       - uses: actions/checkout@v7
