@@ -31,6 +31,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: A machine as a server is
+        # GitHub's machines set the runner's own settings folder for every user; a server doesn't
+        run: sudo sed -i '/^XDG_CONFIG_HOME=/d' /etc/environment
       - name: Set the containers up as a deploy does
         # public_ips: any public address, so that the containers get their network and its filters
         run: sudo bash scripts/server/workspace-setup.sh app_slots=4 pool_disk=8g pool_memory=6g public_ips=20.0.0.1
