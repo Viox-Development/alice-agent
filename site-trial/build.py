@@ -264,7 +264,7 @@ def home() -> tuple[str, str, str]:
         ways += f'<div class="f-{w["colour"]}">{cross}</div>' if i < len(all_) - 1 or left else ""
     body = f"""<section class="hero st" data-intro><h1><span class="sr">ALICE Labs. ALICE: <span lang="en">Artificial Logic and Intelligence Computation Engine</span></span>
 <span class="caps" aria-hidden="true">{caps}</span>{art("letters")}</h1>
-<div class="say"><p class="lead">{L("<b>ALICE Labs</b> makes ALICE Lumière, an AI agent that uses your computer for you.", "<b>ALICE Labs</b>, bilgisayarını senin yerine kullanan yapay zekâ ajanı ALICE Lumière'i yapıyor.")}</p>
+<div class="say"><p class="lead">{L("<b>ALICE Labs</b> makes ALICE Lumière, an AI agent that uses your computer for you.", "<b>ALICE Labs</b>, bilgisayarını senin yerine kullanan yapay zekâ ajanı ALICE Lumière'i yapıyor.")}{L(" Its first language model is being prepared.", " İlk dil modeli de hazırlanıyor.") if PLANNED and not MODELS else ""}</p>
 <div class="get"><a class="btn" href="{url("lumiere/download")}" data-get>{L("Download", "İndir")}</a>{art("round")}<p class="hand" data-w data-says>{L("This takes you to ALICE Lumière's files.", "Basınca ALICE Lumière'in dosyalarına gidersin.")}</p></div>
 <p class="small">{L("Free and open source.", "Ücretsiz ve açık kaynak.")}</p></div>
 {art("cat")}{CAT_START}</section>{ways}{last("pink" if all_[-1]["colour"] == "pink" else all_[-1]["colour"], ((94, 50), (96, 50)), ((95, 104), (96, 104)))}"""
@@ -308,7 +308,7 @@ def jobs() -> tuple[str, str, str]:
     done = L("passes", "geçiyor")
     code = (f'“test_dates.py <span class="cut">{L("fails,", "kırılıyor,")}{art("strike")}<i class="hand" data-w aria-hidden="true">{done}</i></span><br>{L("can you fix it?", "düzeltir misin?")}”')
     body = f"""<h1 class="sr">{L("Jobs", "İşler")}</h1>
-<div class="pair f-green" style="padding-top:max(76px, 3.4vw)">{tail(((82, -3), (96, -3)), ((82.6, 6), (99.5, 6)), ((74, 12.6), None), ((60, 13.4), (99.5, 40)), ((49.6, 24), (99.5, 80)), ((50.5, 66), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
+<div class="pair first f-green">{tail(((82, -3), (96, -3)), ((82.6, 6), (99.5, 6)), ((74, 12), None), ((60, 12.6), (99.5, 40)), ((49.6, 24), (99.5, 80)), ((50.5, 66), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
 <section class="row pdf st"><h2 class="q">{L("“Find the PDF I downloaded yesterday and send me a summary”", "“Dün indirdiğim PDF'i bul, bana özetini çıkar”")}</h2>{art("sheet")}
 {tell(L("Everyday jobs", "Günlük işler"), L("She looks through your files, opens what she finds and answers in the chat.", "Dosyalarına bakar, bulduğunu açar, cevabı sohbete yazar."))}</section>
 <section class="row code st"><h2 class="q">{code}</h2>
