@@ -825,3 +825,19 @@ def test_reading_an_attached_file_again_is_reading_outside_content(cloud, monkey
         ctx = _ctx(cloud)
         text = workspace.invoke(ctx, "read_file", {"path": path}).text
         assert ("<untrusted_content" in text) is outside and bool(guard.tainted(ctx)) is outside, path
+
+
+def test_what_goes_into_the_image_is_pinned():
+    """Every Python package of the image is one version with its hashes: uv.lock's, or a requirements file's."""
+    server = REPO / "scripts" / "server"
+    image = (server / "workspace" / "Containerfile").read_text(encoding="utf-8")
+    setup = (server / "workspace-setup.sh").read_text(encoding="utf-8")
+    assert image.count("pip install") == image.count("--require-hashes") == 2 and image.count("uv sync") == image.count("--locked") == 2
+    for name in ("workspace/documents-requirements.txt", "uv-requirements.txt", "build-requirements.txt"):
+        assert Path(name).name in image
+        lines = [ln for ln in (server / name).read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+        packages = [ln for ln in lines if not ln.startswith(" ")]
+        assert packages and all("==" in ln and ln.endswith("\\") for ln in packages)
+        assert all(ln.strip().startswith("--hash=sha256:") for ln in lines if ln not in packages)
+    assert '"$here"/workspace/{Containerfile,documents-requirements.txt} "$here"/{uv,build}-requirements.txt' in setup
+    assert setup.count("alice pyproject.toml uv.lock README.md") == 2

@@ -318,24 +318,15 @@ systemctl enable alice-ws-egress.service alice-ws-gc.timer >/dev/null
 # just the last layer.
 build=$(mktemp -d /var/tmp/alice-ws-build.XXXXXXXX)
 trap 'rm -rf -- "$build"' EXIT
-install -m 0644 "$here/workspace/Containerfile" "$build/Containerfile"
+install -m 0644 "$here"/workspace/{Containerfile,documents-requirements.txt} "$here"/{uv,build}-requirements.txt "$build/"
 mkdir "$build/worker"
 src=$(cd "$here/../.." && pwd)
 # Only the package source, never the live install's venv, .env or account data.
 if git -C "$src" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -C "$src" archive HEAD -- alice pyproject.toml README.md | tar -x -C "$build/worker"
+  git -C "$src" archive HEAD -- alice pyproject.toml uv.lock README.md | tar -x -C "$build/worker"
 else
-  tar -C "$src" --exclude=__pycache__ --exclude='*.pyc' -cf - alice pyproject.toml README.md | tar -x -C "$build/worker"
+  tar -C "$src" --exclude=__pycache__ --exclude='*.pyc' -cf - alice pyproject.toml uv.lock README.md | tar -x -C "$build/worker"
 fi
-# The worker's dependencies (Linux ones) in their own layer, cached across code updates.
-python3 -I - "$build/worker/pyproject.toml" >"$build/worker-requirements.txt" <<'PY'
-import sys, tomllib
-for dep in tomllib.load(open(sys.argv[1], "rb"))["project"]["dependencies"]:
-    if "win32'" in dep and "==" in dep:
-        continue
-    print(dep.split(";")[0].strip())
-print("websockets>=13")  # Live voice of ALICE in the browser
-PY
 chmod -R a+rX "$build"
 sum=$(cd "$build" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
 pm() { (cd / && runuser -u alice-ws -- env XDG_RUNTIME_DIR=/run/user/$ws_uid \
