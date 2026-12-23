@@ -3,12 +3,12 @@
 ["0.8.0"]
 art = "live"
 [ "0.8.0".en ]
-title = "You see what ALICE does on your screen, and stop her"
-text = "ALICE Live came: a small bar on top of every window. From there you give her a job, watch her work and stop her."
+title = "Watch ALICE work, and stop her any time"
+text = "ALICE Live came: a small bar on top of every window. You give her jobs from there."
 points = ["Before a risky step she stops and counts down, waiting for you.", "Pressing Esc twice stops everything and lets go of every key.", "She can work in the background without taking your screen. You turn that on in the settings.", "She looks at the screen again after every step."]
 [ "0.8.0".tr ]
-title = "ALICE'in ekranında ne yaptığını görüyor, onu durdurabiliyorsun"
-text = "ALICE Live geldi: her pencerenin üstünde duran küçük bir çubuk. İşi oradan veriyor, çalışırken izliyor, istediğin an durduruyorsun."
+title = "ALICE'i çalışırken izliyor, istediğin an durduruyorsun"
+text = "ALICE Live geldi: her pencerenin üstünde duran küçük bir çubuk. İşi oradan veriyorsun."
 points = ["Riskli bir adımdan önce durur, geri sayarak seni bekler.", "İki kez Esc'e basınca her şey durur, basılı kalan tuşlar bırakılır.", "Ekranını almadan arka planda da çalışabilir. Bunu ayarlardan sen açarsın.", "Her adımdan sonra ekrana yeniden bakar."]
 ["0.7.1"]
 art = "cloud"

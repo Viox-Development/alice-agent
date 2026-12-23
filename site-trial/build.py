@@ -231,7 +231,7 @@ def arcs(word: str, up: bool = True) -> str:
     for b in range(1, len(mid)):
         for a in range(b - 1, -1, -1):
             half = (mid[b] - mid[a]) / 2
-            h = half * (.96 if up else .62)
+            h = half * (.96 if up else .52)
             deep = max(deep, h)
             cls = "qed" if (a, b) == (0, len(mid) - 1) else "main" if b == len(mid) - 1 else "thin"
             lines.append((cls, mid[a] * 100, mid[b] * 100, half * 100, h * 100))
@@ -267,7 +267,7 @@ def onward(to: str, before: str, *marks: tuple) -> str:
     """The foot of a page that has a next one: that page already shows, with its number, its name and what is on it. The whole of it is the way on."""
     name, what, colour, look = rooms()[to]
     n = list(rooms()).index(to) + 1
-    return f"""<div class="f-{before}"><section class="next f-{colour}">{tail(*marks)}<a href="{url(to)}" data-next><small>{L("Next page", "Sıradaki sayfa")}, {n}/{len(rooms())}</small><span class="name">{name}</span><span class="what">{what}</span><b class="btn">{L(f"Go on to {name}" if name[0:3] != "The" else "Go on to the app", f"{name} sayfasına geç")}</b></a><div class="look" aria-hidden="true">{look}</div></section></div>"""
+    return f"""<div class="f-{before}"><section class="next f-{colour}">{tail(*marks)}<a href="{url(to)}" data-next><small>{L("Next page", "Sıradaki sayfa")}, {n}/{len(rooms())}</small><span class="name">{name}</span><span class="what">{what}</span><b class="btn">{{"lumiere/jobs": L("Go on to Jobs", "İşler sayfasına geç"), "lumiere/app": L("Go on to the app", "Uygulama sayfasına geç"), "lumiere/download": L("Go on to the download", "İndirme sayfasına geç")}[to]}</b></a><div class="look" aria-hidden="true">{look}</div></section></div>"""
 
 
 def last(colour: str, *marks: tuple) -> str:
@@ -529,8 +529,8 @@ def models() -> tuple[str, str, str]:
     lead = L("Language models from ALICE Labs. You can run them on your own computer, with or without ALICE Lumière.", "ALICE Labs'in dil modelleri. Kendi bilgisayarında çalıştırabilirsin, ALICE Lumière ile ya da onsuz.") if MODELS else L("The language models of ALICE Labs will stand here. None is out yet, the first one is being prepared.", "ALICE Labs'in dil modelleri burada duracak. Henüz çıkan yok, ilki hazırlanıyor.")
     beside, over = ideas(PLANNED[0]["short"], False) if PLANNED else (art("cat") + CAT_START, "")
     soon = soon.replace("</a></h2>", over + "</a></h2>", 1)
-    body = f"""<section class="sheet1 line st"><h1>{L("Models", "Modeller")}</h1><p class="lead">{lead}</p>{'' if PLANNED else beside}</section>
-<section class="part line st">{tail(((95, -60), (97, -90)), ((97.6, -20), (99.5, -30)), ((97.6, 40), (99.5, 40)), ((95.5, 84), (99.5, 90)), ((92, 104), (96, 104)))}<ul class="huge">{out}{soon}</ul>{beside if PLANNED else ''}</section>
+    body = f"""<section class="sheet1 line st">{tail(((90, -4), (96, -3)), ((97, 40), (99.5, 50))) if PLANNED else ""}<h1>{L("Models", "Modeller")}</h1><p class="lead">{lead}</p>{"" if PLANNED else beside}</section>
+<section class="part line st">{tail(((97.6, 14), (99.5, 6)), ((97.6, 48), (99.5, 40)), ((95.5, 84), (99.5, 90)), ((92, 104), (96, 104)))}<ul class="huge">{out}{soon}</ul>{beside if PLANNED else ''}</section>
 <section class="line door end">{tail(((90, 40), (96, 40)), ((88, 104), (96, 104)))}{foot()}</section>"""
     return (L("Models", "Modeller"), L("The language models of ALICE Labs.", "ALICE Labs'in dil modelleri."), body)
 
@@ -576,7 +576,7 @@ def model(m: dict) -> tuple[str, str, str]:
 def privacy() -> tuple[str, str, str]:
     note = "" if CFG["privacy_approved"] else f'<p class="note"><mark>{L("Draft", "Taslak")}</mark> {L("Not approved yet. Marked words are blanks to fill in.", "Henüz onaylanmadı. İşaretli yerler doldurulacak.")}</p>'
     body = f"""<section class="sheet1 f-aqua"><h1>{L("Privacy", "Gizlilik")}</h1><p class="lead">{L("What this site, the app and an ALICE account keep, and who can read it.", "Bu sitenin, uygulamanın ve ALICE hesabının ne sakladığı ve kimin okuyabildiği.")}</p>{note}</section>
-<section class="looks f-aqua st"><figure>{art("cat")}<figcaption>{L("The server can read this", "Sunucu bunları okuyabilir")}</figcaption></figure><figure>{art("cat_shut")}<i class="t catend"></i><figcaption>{L("It can't read this", "Bunları okuyamaz")}</figcaption></figure>{tail(((90, 88), (98, 82)))}</section>
+<section class="looks f-aqua st"><figure>{art("cat")}<figcaption>{L("The server can read this", "Sunucu bunları okuyabilir")}</figcaption></figure><figure>{art("cat_shut")}<i class="t catend"></i><figcaption>{L("It can't read this", "Bunları okuyamaz")}</figcaption></figure>{tail(((90, 88), (99.5, 66)))}</section>
 <section class="part f-paper">{tail(((90, 3), (99.5, 3)), ((92, 14), (99.5, 10)), ((86, 30), (99.5, 30)), ((93, 48), (99.5, 50)), ((86, 66), (99.5, 70)), ((92, 84), (99.5, 90)), ((82, 95), (90, 98)))}<div class="text long">{prose((HERE / 'text' / f'privacy.{LANG}.md').read_text('utf-8'))}</div></section>
 {last("aqua")}"""
     return (L("Privacy", "Gizlilik"), L("What this site, the app and an ALICE account keep, and who can read it.", "Bu sitenin, uygulamanın ve ALICE hesabının ne sakladığı ve kimin okuyabildiği."), body)
@@ -584,7 +584,7 @@ def privacy() -> tuple[str, str, str]:
 
 def about() -> tuple[str, str, str]:
     who = e(CFG["maker"])
-    beside, _ = ideas("Lemma")
+    beside = "".join(ideas("Lemma"))
     names = [("ALICE", art("cat"), L('<span lang="en">Artificial Logic and Intelligence Computation Engine</span>. She is the agent: she works on your computer, and you talk to her.', '<span lang="en">Artificial Logic and Intelligence Computation Engine</span>. Ajanın adı bu: bilgisayarında çalışan ve konuştuğun o.'), ""),
              ("Lumière", art("sun"), L("French for light. It is the app you use ALICE in, for Windows, Linux, macOS and Android.", "Fransızca ışık. ALICE'i kullandığın uygulama; Windows, Linux, macOS ve Android için."), f'<a href="{url("lumiere")}">{L(f"It is out, version {VER} is the newest", f"Çıktı, en yenisi {VER} sürümü")}</a>')]
     names += [(e(q["short"]), beside, L("In mathematics, a result you prove on the way to the theorem. It is the name of the first language model.", "Matematikte, asıl teoreme varmadan önce ispatlanan sonuç. İlk dil modelinin adı."), f'<a href="{url("models/" + q["id"])}">{L("It is being prepared", "Hazırlanıyor")}</a>') for q in PLANNED[:1]]
@@ -600,12 +600,12 @@ def about() -> tuple[str, str, str]:
         links.append((L("Anything else", "Başka bir şey"), e(CFG["contact"]), "mailto:" + e(CFG["contact"])))
     body = f"""<section class="maker f-aqua st"><h1>{L(f"{who} makes<br>ALICE Labs", f"ALICE Labs'i<br>{who} yapıyor")}</h1>
 <p class="lead">{L("Two things are made here: an agent that uses your computer for you, and a language model. The agent is out, the model is being prepared.", "Burada iki şey yapılıyor: bilgisayarını senin yerine kullanan bir ajan ve bir dil modeli. Ajan çıktı, model hazırlanıyor.")}</p>{art("cat_tag")}{CAT_START}</section>
-<section class="why f-peach st">{tail(((95.6, 8), (96, 4)), ((98, 40), (99.5, 40)), ((96, 90), (99.5, 95)))}<h2>{L("Not how to do it, but doing it", "Anlatmak değil, yapmak")}</h2>
+<section class="why f-peach st">{tail(((95.6, 8), (96, 4)), ((98, 40), (99.5, 40)), ((96, 90), (99.5, 95)))}<h2>{L("What ALICE does", "ALICE ne yapar")}</h2>
 <p class="lead">{L("You tell ALICE what needs to be done. She doesn't explain the steps and leave them to you: she opens the program, clicks, types and does it, while you watch. That is what ALICE Labs works on.", "ALICE'e ne yapılacağını söylersin. Adımları anlatıp sana bırakmaz: programı açar, tıklar, yazar ve yapar, sen de izlersin. ALICE Labs'in uğraştığı şey bu.")}</p>{art("new_live")}</section>
 <div class="f-peach">{lane(((86, 40), (88, 40)), ((50, 52), (50, 52)), ((14, 60), (12, 60)))}</div>
 <section class="names f-yellow flip">{tail(((2, 5), (.5, 3)), ((1, 50), (.5, 50)), ((2, 95), (.5, 97)))}<h2>{L("What the names mean", "Adların anlamı")}</h2><ul>{rows}</ul></section>
 <div class="f-yellow">{lane(((14, 40), (12, 40)), ((50, 54), (50, 52)), ((86, 40), (88, 50)))}</div>
-<section class="how f-violet">{tail(((97, 4), (99.5, 3)), ((98, 50), (99.5, 50)), ((95, 88), (99.5, 93)), ((84, 97), (92, 98.4)))}<h2>{L("How she is made", "Nasıl yapılıyor")}</h2><ul>{how}</ul></section>
+<section class="how f-violet">{tail(((97, 4), (99.5, 3)), ((98, 50), (99.5, 50)), ((97, 86), (99.5, 93)), ((93, 98), (92, 98.6)))}<h2>{L("How she is made", "Nasıl yapılıyor")}</h2><ul>{how}</ul></section>
 <section class="part reach f-paper"><h2 class="sub">{L("Get in touch", "Ulaşmak istersen")}</h2><ul>{"".join(f'<li>{q}<br><a href="{h}">{t}</a></li>' for q, t, h in links)}</ul></section>
 {last("paper")}"""
     return (L("About ALICE Labs", "ALICE Labs hakkında"), L("Who makes ALICE Labs, what is made here, what the names mean and how it is made.", "ALICE Labs'i kim yapıyor, burada ne yapılıyor, adların anlamı ne ve nasıl yapılıyor."), body)
@@ -673,7 +673,7 @@ def frame(page: str, main: str) -> str:
 <button type="button" class="open" aria-expanded="false" aria-controls="{pid}-dock">{L("Give ALICE a job", "ALICE'e iş ver")}</button><button type="button" class="halt" data-halt>{L("Stop", "Dur")}</button><button type="button" class="wipe" data-wipe hidden>{L("Wipe", "Sil")}</button></div><p class="sr said" role="status"></p>"""
     stops = "".join(f'<li><a href="{url(p)}"{" aria-current=page" if p == page else ""}><i>{i}</i> {v[0]}</a></li>' for i, (p, v) in enumerate(rooms().items(), 1))
     bar = f'<nav class="bar" aria-label="ALICE Lumière"><ol>{stops}</ol></nav>' if page.split("/")[0] == "lumiere" else ""
-    ideas = f"""<div class="try" role="group" aria-label="{L("Drawing for Lemma", "Lemma'nın çizimi")}"><span>{L("Drawing for Lemma", "Lemma'nın çizimi")}</span>{"".join(f'<button type="button" data-idea="{i}">{i}. {t}</button>' for i, t in enumerate((L("Proof", "İspat"), L("Steps", "Basamak"), L("Arcs", "Yay")), 1))}</div>""" if DRAFT and PLANNED and (page == "" or noir) else ""
+    ideas = f"""<div class="try" role="region" aria-label="{L("Drawing for Lemma", "Lemma'nın çizimi")}"><span>{L("Drawing for Lemma", "Lemma'nın çizimi")}</span>{"".join(f'<button type="button" data-idea="{i}">{i}. {t}</button>' for i, t in enumerate((L("Proof", "İspat"), L("Steps", "Basamak"), L("Arcs", "Yay")), 1))}</div>""" if DRAFT and PLANNED and (page == "" or noir) else ""
     inner = f"""<a class="skip" href="#{'main' if not ONE else pid}">{L("Skip to the content", "İçeriğe geç")}</a>
 <header><a class="home" href="{url('')}">{SUN}ALICE Labs</a><button type="button" class="menu" aria-expanded="false">{L("Menu", "Menü")}</button><nav class="all" aria-label="{L('Pages', 'Sayfalar')}">{links}{get}{swap}</nav></header>{bar}
 <main{'' if ONE else ' id="main"'}>{main}</main>{dock}{ideas}"""
@@ -698,7 +698,7 @@ def document(page: str, title: str, desc: str, body: str) -> str:
             {"@context": "https://schema.org", "@type": "Organization", "name": "ALICE Labs", "url": base, "logo": base + "/static/touch.png"} if page == "" else None
     known = f'<script type="application/ld+json">{json.dumps(facts, ensure_ascii=False).replace("</", "<")}</script>' if facts else ""
     return f"""<!DOCTYPE html>
-<html lang="{LANG}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html data-idea="{PLANNED[0].get('idea', 1) if PLANNED else 0}" lang="{LANG}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{full}</title><meta name="description" content="{e(desc)}">{'<meta name="robots" content="noindex">' if DRAFT or page == "404" else ''}
 {alt}<meta property="og:type" content="website"><meta property="og:site_name" content="ALICE Labs"><meta property="og:url" content="{base}{url(page)}"><meta property="og:locale" content="{L("en_US", "tr_TR")}"><meta property="og:title" content="{full}"><meta property="og:description" content="{e(desc)}"><meta property="og:image" content="{base}/static/img/share-{LANG}.jpg"><meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#191919">
@@ -730,7 +730,7 @@ def main() -> None:
             seen.append(CFG["base"] + url(page))
     if ONE:
         (out / "index.html").write_text(
-            '<!DOCTYPE html>\n<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>alicelabs.app taslağı, ALICE Labs</title>'
+            '<!DOCTYPE html>\n<html data-idea="{PLANNED[0].get('idea', 1) if PLANNED else 0}" lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>alicelabs.app taslağı, ALICE Labs</title>'
             '<meta name="claude:search" content="Private draft of the ALICE website in Turkish and English: ALICE Labs as a whole: home page, ALICE Lumière, models, news, about and privacy. Click through it like the real site; the links between pages work.">'
             '<link rel="stylesheet" href="static/site.css"></head><body><script>' + THEME + "</script>\n" + "\n".join(whole) + "\n" + "".join(f'<script src="static/{x}.js"></script>' for x in SCRIPTS) + "</body></html>\n", "utf-8")
         print(f"one page, {len(whole)} views")
