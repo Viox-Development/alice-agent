@@ -36,6 +36,7 @@ RELEASES = data("releases")
 MODELS = data("models") + (data("drafts") if DRAFT else [])
 PRIVACY, ABOUT = CFG["privacy_approved"] or DRAFT, CFG["about_approved"] or DRAFT
 PLANNED = [q for q in CFG.get("planned", []) if not any(q["id"] in m["name"].lower() for m in data("models"))]   # out: its card speaks
+IDEA = PLANNED[0].get("idea", 1) if PLANNED else 0
 NEWS = tomllib.loads((HERE / "text" / "news.toml").read_text("utf-8"))
 if not RELEASES:
     raise SystemExit("data/releases.json is empty: run fetch.py first")
@@ -267,7 +268,8 @@ def onward(to: str, before: str, *marks: tuple) -> str:
     """The foot of a page that has a next one: that page already shows, with its number, its name and what is on it. The whole of it is the way on."""
     name, what, colour, look = rooms()[to]
     n = list(rooms()).index(to) + 1
-    return f"""<div class="f-{before}"><section class="next f-{colour}">{tail(*marks)}<a href="{url(to)}" data-next><small>{L("Next page", "Sıradaki sayfa")}, {n}/{len(rooms())}</small><span class="name">{name}</span><span class="what">{what}</span><b class="btn">{{"lumiere/jobs": L("Go on to Jobs", "İşler sayfasına geç"), "lumiere/app": L("Go on to the app", "Uygulama sayfasına geç"), "lumiere/download": L("Go on to the download", "İndirme sayfasına geç")}[to]}</b></a><div class="look" aria-hidden="true">{look}</div></section></div>"""
+    go = {"lumiere/jobs": L("Go on to Jobs", "İşler sayfasına geç"), "lumiere/app": L("Go on to the app", "Uygulama sayfasına geç"), "lumiere/download": L("Go on to the download", "İndirme sayfasına geç")}[to]
+    return f"""<div class="f-{before}"><section class="next f-{colour}">{tail(*marks)}<a href="{url(to)}" data-next><small>{L("Next page", "Sıradaki sayfa")}, {n}/{len(rooms())}</small><span class="name">{name}</span><span class="what">{what}</span><b class="btn">{go}</b></a><div class="look" aria-hidden="true">{look}</div></section></div>"""
 
 
 def last(colour: str, *marks: tuple) -> str:
@@ -698,7 +700,7 @@ def document(page: str, title: str, desc: str, body: str) -> str:
             {"@context": "https://schema.org", "@type": "Organization", "name": "ALICE Labs", "url": base, "logo": base + "/static/touch.png"} if page == "" else None
     known = f'<script type="application/ld+json">{json.dumps(facts, ensure_ascii=False).replace("</", "<")}</script>' if facts else ""
     return f"""<!DOCTYPE html>
-<html data-idea="{PLANNED[0].get('idea', 1) if PLANNED else 0}" lang="{LANG}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html data-idea="{IDEA}" lang="{LANG}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{full}</title><meta name="description" content="{e(desc)}">{'<meta name="robots" content="noindex">' if DRAFT or page == "404" else ''}
 {alt}<meta property="og:type" content="website"><meta property="og:site_name" content="ALICE Labs"><meta property="og:url" content="{base}{url(page)}"><meta property="og:locale" content="{L("en_US", "tr_TR")}"><meta property="og:title" content="{full}"><meta property="og:description" content="{e(desc)}"><meta property="og:image" content="{base}/static/img/share-{LANG}.jpg"><meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#191919">
@@ -730,7 +732,7 @@ def main() -> None:
             seen.append(CFG["base"] + url(page))
     if ONE:
         (out / "index.html").write_text(
-            '<!DOCTYPE html>\n<html data-idea="{PLANNED[0].get('idea', 1) if PLANNED else 0}" lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>alicelabs.app taslağı, ALICE Labs</title>'
+            '<!DOCTYPE html>\n<html data-idea="' + str(IDEA) + '" lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>alicelabs.app taslağı, ALICE Labs</title>'
             '<meta name="claude:search" content="Private draft of the ALICE website in Turkish and English: ALICE Labs as a whole: home page, ALICE Lumière, models, news, about and privacy. Click through it like the real site; the links between pages work.">'
             '<link rel="stylesheet" href="static/site.css"></head><body><script>' + THEME + "</script>\n" + "\n".join(whole) + "\n" + "".join(f'<script src="static/{x}.js"></script>' for x in SCRIPTS) + "</body></html>\n", "utf-8")
         print(f"one page, {len(whole)} views")
