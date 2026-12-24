@@ -430,6 +430,32 @@ def test_kasa_is_off_in_the_rest_of_the_suite(monkeypatch):
     assert not kasa.enabled()
 
 
+def test_memory_enabled_false_in_config_toml_turns_the_memory_off(monkeypatch):
+    from alice.config import Config
+
+    monkeypatch.delenv("ALICE_KASA", raising=False)
+    monkeypatch.setattr(kasa, "supported", lambda: True)
+    monkeypatch.setattr("alice.places.is_limited", lambda: False)
+    assert not kasa.enabled(Config({"memory": {"enabled": False}}))
+    assert kasa.enabled(Config({"memory": {"enabled": True}}))
+    assert kasa.enabled(Config({}))  # on unless the person turns it off
+    assert not kasa.enabled({"memory": {"enabled": False}})
+
+
+def test_an_agent_whose_config_turns_the_memory_off_gets_no_vault(monkeypatch):
+    from types import SimpleNamespace
+
+    from alice.config import Config
+
+    monkeypatch.delenv("ALICE_KASA", raising=False)
+    monkeypatch.setattr(kasa, "supported", lambda: True)
+    monkeypatch.setattr("alice.places.is_limited", lambda: False)
+    monkeypatch.setattr(kasa, "protocol", lambda: "the vault's protocol")
+    agent = SimpleNamespace(config=Config({"memory": {"enabled": False}}), is_child=False)
+    assert kasa.attach(agent, "chat") is False
+    assert not getattr(agent, "kasa", False)
+
+
 @pytest.mark.skipif(shutil.which("git") is None or sys.platform != "win32", reason="windows only path check")
 def test_inside_only_matches_the_vault(vault):
     assert kasa.inside(vault / "x.md")

@@ -181,10 +181,14 @@ def test_the_first_picture_goes_before_anything_else_and_the_same_screen_only_on
 
 
 def test_never_more_than_one_a_second_not_even_after_a_step():
-    f, sent = feed([picture()], every=0.3)
+    # The gap is measured between the two pictures themselves: timed from after start() returned, a slow start ate
+    # into it and a Windows runner saw 0.25 s (#1822).
+    at = []
+    shots = [picture()]
+    f = ScreenFeed(lambda jpeg: at.append(time.monotonic()), lambda: shots[0], lambda: "", every=0.3)
     f.start()
-    t0 = time.monotonic()
-    assert f.push() and time.monotonic() - t0 > 0.25 and len(sent) == 2
+    assert f.push() and len(at) == 2
+    assert at[1] - at[0] >= 0.29  # a hair under 0.3 for Windows' coarse timer
     f.stop()
 
 

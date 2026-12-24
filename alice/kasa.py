@@ -64,10 +64,23 @@ def supported() -> bool:
     return (UPSTREAM / "scripts" / "install_v3.py").is_file()
 
 
+def _memory_table(config: Any) -> Any:
+    """config.toml's [memory] table. A Config keeps its tables in .data, it has no .memory: reading the attribute
+    alone never saw `enabled = false` (#1792)."""
+    if config is None:
+        return None
+    data = getattr(config, "data", None)
+    if isinstance(data, dict):
+        return data.get("memory")
+    if isinstance(config, dict):
+        return config.get("memory")
+    return getattr(config, "memory", None)
+
+
 def enabled(config: Any = None) -> bool:
     if os.environ.get("ALICE_KASA") == "0":  # the test suite: only tests/test_kasa.py installs a vault
         return False
-    mem = getattr(config, "memory", None) if config is not None else None
+    mem = _memory_table(config)
     on = True
     if isinstance(mem, dict):
         on = bool(mem.get("enabled", True))
