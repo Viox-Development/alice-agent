@@ -46,7 +46,7 @@ FOCUS = 0.5  # s a field has to say that it has the caret
 PRESS, PACE = 0.02, 0.004  # s a key is down; s for a character
 CARET = 1.5  # s an app has to say where the caret is
 WAKES = 3.0  # s Chromium has to build all of a page's accessibility
-READS = 1.0  # s for the app to show what was typed
+READS = 2.0  # s for the app to show what was typed
 FRONT = 0.4  # s after a press in which an app that came to the front is sent back
 
 
@@ -246,8 +246,8 @@ class MacHand(OwnHand):
             self.sleep(0.05)
         if held == before:
             raise ToolError(f"typed, but the field in '{window.app}' says it holds what it held before. Look at the screen before you type it again")
-        if rare:
-            self.sleep(0.2)  # the last of it
+        while held is not None and any(c not in held for c in rare) and self.clock() < end:
+            self.sleep(0.05)  # the last of it is still on its way
             held = self.api.value(caret)
         if held is not None and (lost := "".join(sorted(c for c in rare if c not in held))):  # Chromium drops an emoji that comes as a key
             raise ToolError(f"typed, but '{window.app}' took no {lost} from the keyboard; the field has the rest")
@@ -261,8 +261,12 @@ class MacHand(OwnHand):
             if self._caret is not None and self._caret[0] == window.number and self.api.focused(self._caret[1]):
                 return self._caret[1]
             if self.clock() >= end:
-                return None
+                break
             self.sleep(0.05)
+        # Chromium builds its accessibility anew at times and then answers nothing at all: the field she clicked last still counts
+        if self._caret is not None and self._caret[0] == window.number and self.api.focused(self._caret[1]) is None:
+            return self._caret[1]
+        return None
 
     def _field(self) -> Window:
         self._emergency()
@@ -455,8 +459,10 @@ class MacOS:
     def focus(self, thing: Thing) -> None:
         self.ax.AXUIElementSetAttributeValue(thing.ref, "AXFocused", True)
 
-    def focused(self, thing: Thing) -> bool:
-        return bool(self._get(thing.ref, "AXFocused"))
+    def focused(self, thing: Thing) -> bool | None:
+        """None: no answer."""
+        value = self._get(thing.ref, "AXFocused")
+        return None if value is None else bool(value)
 
     def press(self, thing: Thing) -> bool:
         return self.ax.AXUIElementPerformAction(thing.ref, "AXPress") == 0

@@ -141,7 +141,7 @@ def test_chromiums_answer_about_the_last_point_presses_nothing_and_it_is_asked_a
 def test_an_emoji_the_app_dropped_is_said(world):
     api, hand, _ = world
     hand.click(30, 30)
-    api.holds = ["", "hi ", "hi "]
+    api.holds = [""] + ["hi "] * 60
     with pytest.raises(ToolError, match="no 🙂"):
         hand.text("hi 🙂")
     api.holds = ["", "hi ", "hi 🙂"]
@@ -171,6 +171,9 @@ def test_a_page_of_safari_doesnt_tell_the_caret_so_it_is_the_field_she_clicked(w
     api.focused = lambda thing: False  # she has gone on with Tab
     with pytest.raises(ToolError, match="caret"):
         hand.text("y")
+    api.focused = lambda thing: None  # no answer isn't a no
+    hand.text("z")
+    assert api.sent[-1] == (70, "z")
 
 
 @pytest.mark.parametrize("wakes", [True, False])
