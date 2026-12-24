@@ -23,6 +23,7 @@ class Fake:
         self.has_caret = None
         self.takes_caret, self.accepts, self.comes_up = True, True, False
         self.parents = {}
+        self.holds = None
 
     def cursor(self):
         return self.at
@@ -57,6 +58,9 @@ class Fake:
 
     def caret(self, pid):
         return self.has_caret
+
+    def value(self, pid):
+        return self.holds
 
     def focus(self, thing):
         if self.takes_caret:
@@ -115,6 +119,32 @@ def test_a_password_field_is_known(world):
     assert hand.field() == ("To", "")
     api.has_caret = Thing("pw", "AXTextField", "AXSecureTextField", "Password")
     assert hand.field() == ("Password", "password")
+
+
+def test_chromiums_answer_about_the_last_point_presses_nothing_and_it_is_asked_again(world):
+    api, hand, _ = world
+    old = Thing("delete", "AXButton", actions=frozenset({"AXPress"}), rect=(200, 200, 260, 220))
+    new = Thing("export", "AXButton", actions=frozenset({"AXPress"}), rect=(40, 40, 90, 60))
+    answers = [old, None, new]
+    api.thing_at = lambda pid, x, y: answers.pop(0)
+    hand.click(50, 50)
+    assert api.pressed == ["export"]
+    api.thing_at = lambda pid, x, y: old
+    with pytest.raises(NotOwn):
+        hand.click(50, 50)
+    assert api.pressed == ["export"]
+
+
+def test_an_emoji_the_app_dropped_is_said(world):
+    api, hand, _ = world
+    hand.click(30, 30)
+    api.holds = "hi "
+    with pytest.raises(ToolError, match="no 🙂"):
+        hand.text("hi 🙂")
+    api.holds = "hi 🙂"
+    hand.text("hi 🙂")
+    api.holds = None  # it doesn't say what it holds
+    hand.text("hi 🙂")
 
 
 def test_nothing_is_typed_without_a_caret_or_a_window(world):
