@@ -436,7 +436,8 @@ def s256(verifier):
 def test_signing_in_with_openrouter_with_the_real_app(tmp_path, openrouter):
     def launch(account, root, path, token, lang):
         code = (f"import alice.connect.openrouter as o; o.EXCHANGE = {openrouter.url!r}\n"
-                "from alice.app.server import AppState; AppState._try_key = lambda *a: None\n"  # OpenRouter's model list
+                "from alice.app.server import AppState; AppState._try_key = lambda *a: None\n"  # OpenRouter's key check
+                "from alice.providers.router import Router; Router._fetch_catalog = lambda self, name: []\n"  # and model list
                 f"from alice.app.web_host import main; raise SystemExit(main(['--socket', {str(path)!r}]))")
         return [sys.executable, "-c", code], webapps.process_command(account, root, path, token, lang)[1]
 
@@ -481,11 +482,14 @@ def test_signing_in_with_openrouter_on_a_computer(workdir, monkeypatch, openrout
 
     from alice.app.server import AppState
     from alice.connect import openrouter as signs
+    from alice.providers.router import Router
     from tests.conftest import FakeProvider, make_config
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setattr(signs, "EXCHANGE", openrouter.url)
     monkeypatch.setattr(AppState, "_try_key", lambda *a: None)
+    lists = []  # the new key's model list is read in the background; with the real one it went to openrouter.ai
+    monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: lists.append(name) or [{"id": "some/model:free"}])
     opened = []
 
     def browser(url):
@@ -505,6 +509,8 @@ def test_signing_in_with_openrouter_on_a_computer(workdir, monkeypatch, openrout
         assert said[-1] == {"type": "connect", "name": "openrouter", "ready": True}, said
         assert s256(openrouter.asked[0]["code_verifier"]) == opened[0]["code_challenge"]
         assert os.environ["OPENROUTER_API_KEY"] == "sk-or-v1-test-0000" and "sk-or" not in json.dumps(said)
+        state.router.wait_catalogs()
+        assert lists == ["openrouter"]
     finally:
         os.environ.pop("OPENROUTER_API_KEY", None)
         state.shutdown()
