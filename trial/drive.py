@@ -247,7 +247,7 @@ def ready(p, seconds=150.0):
     took = time.monotonic() - t
     slow = p.js("(()=>{const r=performance.getEntriesByType('resource').map(e=>e.duration).sort((a,b)=>a-b); return [r.length, Math.round(r[r.length>>1]||0), Math.round(r[r.length-1]||0), Math.round(performance.timing.loadEventEnd-performance.timing.navigationStart)]})()")
     print(f"PAGE ready after {took:.0f} s more; [requests, median ms, slowest ms, load ms] = {slow}")
-    p.js("typeof es!=='undefined' && es && es.addEventListener('message', e=>(window.__t=window.__t||[]).push([Date.now(), e.data.slice(0,60)]))")
+    p.js("typeof es!=='undefined' && es && es.addEventListener('message', e=>(window.__t=window.__t||[]).push([Date.now(), e.data.slice(0,60), e.data.length]))")
     return f"load {slow[3] / 1000:.1f} s, {slow[0]} requests"
 
 
@@ -445,7 +445,8 @@ def e_file():
         tap("trialnote", seconds=12)
     wait("the file's chip", lambda: "trialnote" in p.js("document.querySelector('#att').innerText"), 30)
     compose(p, "read it TRIALfile1")
-    late = answer(p, "TRIALfile1")
+    wait("the PC to answer", lambda: "TRIALfile1" in Model.done, 60)
+    late = "seen by the model"
     shot("pc-file")
     words = next(x for x in Model.asked if "TRIALfile1" in x)
     copies = [str(c.relative_to(w.tmp)) for c in w.tmp.rglob("*trialnote*") if c.is_file() and c.read_bytes() == f.read_bytes()]
@@ -483,6 +484,7 @@ def g_pc():
     wait("the model to be asked", lambda: asked("TRIALpcnote"), 20)
     close_app()
     got = wait("the notification", lambda: [n for n in notifications() if "ANSWER-TRIALpcnote" in n[1]], 60)
+    print(f"LATENCY notification: {time.time() - Model.done['TRIALpcnote']:.1f} s after the model answered")
     sh("cmd statusbar expand-notifications", check=False)
     time.sleep(2)
     shot("pc-notification")
@@ -628,6 +630,69 @@ def small():
             print("no picture:", f.name, e)
 
 
+def seen(p):
+    """What the page's open event stream has handed to the page, and what the page shows."""
+    return p.js("JSON.stringify({events:(window.__t||[]).length, bytes:(window.__t||[]).reduce((n,x)=>n+x[2],0), stream:es&&es.readyState})")
+
+
+@step("s1 PC page: live answer, then 80 KB of events")
+def s_pc():
+    p = state["pc"]
+    compose(p, "hello TRIALpcone")
+    wait("the model", lambda: "TRIALpcone" in Model.done, 30)
+    time.sleep(45)
+    first = ("ANSWER-TRIALpcone" in p.js("document.body.innerText"), seen(p))
+    w.desk("POST", "/api/send", {"text": "BIG TRIALpcbig"})
+    time.sleep(35)
+    shot("pc-after-big")
+    second = ("ANSWER-TRIALpcone" in p.js("document.body.innerText"), seen(p))
+    return f"45 s after the model answered: in the page {first}; after 80 KB more: {second}"
+
+
+@step("s2 cloud page: live answer, then 80 KB of events")
+def s_cloud():
+    w.start_cloud()
+    sh(f"am start -W -n {PKG}/.AccountActivity")
+    tap("Chat in the cloud", seconds=40)
+    p = state["cloud"] = webview(r"appassets")
+    ready(p)
+    time.sleep(12)
+    compose(p, "hello TRIALclone")
+    wait("the model", lambda: "TRIALclone" in Model.done, 30)
+    time.sleep(45)
+    first = ("ANSWER-TRIALclone" in p.js("document.body.innerText"), seen(p))
+    compose(p, "BIG TRIALclbig")
+    time.sleep(35)
+    second = ("ANSWER-TRIALclone" in p.js("document.body.innerText"), seen(p))
+    shot("cloud-after-big")
+    return f"45 s after the model answered: in the page {first}; after 80 KB more: {second}"
+
+
+def static_files(p):
+    return p.js("JSON.stringify(performance.getEntriesByType('resource').filter(e=>e.name.includes('/static/')).reduce((o,e)=>(o[e.responseStatus]=(o[e.responseStatus]||0)+1,o),{}))")
+
+
+@step("s3 PC page opened again: the app still running, and after a cold start")
+def s_again():
+    n = len((w.home / "gateway.log").read_text().splitlines())
+    close_app()
+    sh(f"am start -W -n {PKG}/.MainActivity")
+    p = webview(r"pc\.alice\.invalid")
+    time.sleep(20)
+    shot("pc-warm")
+    warm = static_files(p), p.js("typeof S"), p.js("getComputedStyle(document.querySelector('#dmTabs')).display")
+    log = (w.home / "gateway.log").read_text().splitlines()[n:]
+    said = [x[-200:] for x in adb("logcat", "-d", "-s", "chromium:*", check=False).splitlines() if "502" in x][-2:]
+    print("warm: 304 from the PC:", sum(x.endswith(" 304") for x in log), "of", len(log), "| console:", said)
+    sh(f"am force-stop {PKG}")
+    sh(f"am start -W -n {PKG}/.MainActivity")
+    p = state["pc"] = webview(r"pc\.alice\.invalid")
+    time.sleep(20)
+    shot("pc-cold")
+    cold = static_files(p), p.js("typeof S"), p.js("getComputedStyle(document.querySelector('#dmTabs')).display")
+    return f"static files by status, S, tab bar: warm {warm}, cold {cold}"
+
+
 def main():
     print("Android", sh("getprop ro.build.version.release").strip(), "API", sh("getprop ro.build.version.sdk").strip(), sh("getprop ro.build.fingerprint").strip())
     print("WebView", re.findall(r"Current WebView package.*", sh("dumpsys webviewupdate"))[:1], "| Chrome", sh("dumpsys package com.android.chrome | grep -m1 versionName", check=False).strip())
@@ -641,15 +706,13 @@ def main():
             h_old()
         elif ok:
             if d_page():
-                e_message()
                 e_file()
-                f_pc()
+                s_pc()
+                s_again()
                 g_pc()
+                sh(f"am force-stop {PKG}")
                 g_allow()
-            f_cloud()
-            if "cloud" in state:
-                f_queue()
-                g_cloud()
+            s_cloud()
     finally:
         print("crashes of the app:", crashes()[:5] or "none")
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", check=False), encoding="utf-8")

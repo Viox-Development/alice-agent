@@ -44,6 +44,8 @@ class Model(BaseHTTPRequestHandler):
         f = re.search(r"SECRETWORD\w+", words)
         if f:
             said += " file says " + f.group(0)
+        if main and "BIG" in words:
+            said += " " + "word " * 16000
         if main and "SLOW" in words:
             time.sleep(14)
         if main and m:

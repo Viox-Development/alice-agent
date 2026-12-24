@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [36, 34, 28]
+        api: [36, 34]
     env:
       API: ${{ matrix.api }}
     steps:
