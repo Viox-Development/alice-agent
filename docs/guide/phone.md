@@ -60,7 +60,9 @@ computer is off.
    computer.
 
 One mail address is one account, whether you come with Google or with a code. A password or your fingerprint can be
-added later under **How you sign in**, and then opens the account you have.
+added later under **How you sign in**, and then opens the account you have. In the phone app you add this phone's
+fingerprint, face or screen lock there without leaving the app, and sign in with it on the first screen. A phone that
+can't do that goes on in the browser.
 
 You can start on the phone as well: **Continue with your account**, without any computer. A model for the cloud comes from
 a computer, though, because that is where your AI accounts are.

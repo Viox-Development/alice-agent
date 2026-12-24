@@ -162,6 +162,25 @@ def test_android_app_origin_is_accepted_and_assetlinks_are_published(owner):
     assert no_app.assetlinks() is None and no_app.origins == [ORIGIN]
 
 
+def test_the_android_app_adds_one_after_proving_it_with_another(owner):
+    """AccountActivity.passkeyAdd: the server asks who holds the phone, a passkey answers that, and the new one is added."""
+    first = Authenticator()
+    first.enroll(owner, origin=APP_ORIGIN)
+    owner.server._clock.now += 601
+    assert owner.call(BASE + "/register/begin", {}, 403)["code"] == "confirm"
+    owner.access = owner.finish(first.reply(owner.begin(), origin=APP_ORIGIN))["tokens"]["access"]
+    second = Authenticator()
+    second.enroll(owner, origin=APP_ORIGIN)
+    assert len(owner.call(BASE)["passkeys"]) == 2
+    other = Client(owner.server)  # somebody else's passkey proves nothing on this phone
+    other.signup("other")
+    foreign = Authenticator()
+    foreign.enroll(other, origin=APP_ORIGIN)
+    owner.server._clock.now += 601
+    owner.finish(foreign.reply(owner.begin(), origin=APP_ORIGIN), 401)
+    assert owner.call(BASE + "/register/begin", {}, 403)["code"] == "confirm"
+
+
 def test_a_new_device_stays_pending_until_an_approved_one_approves_it(owner):
     auth = Authenticator()
     key = auth.enroll(owner)

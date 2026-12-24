@@ -464,6 +464,28 @@ def test_the_first_computer_of_an_account_made_in_a_browser(site, tmp_path):
     assert other.finish_link(page.link, done["code"])["state"] == "pending"
 
 
+def test_the_first_phone_of_an_account_made_in_a_browser_with_its_own_passkey_call(site, tmp_path):
+    """The Android app asks for the passkey itself, without the page (Passkeys.java): the same people get in at once."""
+    def passkey(app, key):
+        me = {"device": app.keys.public.to_dict(), "device_name": app.name, "kind": "phone"}
+        asked = app._request("POST", "/v1/passkeys/login/begin", me, auth=False)["publicKey"]
+        answer = key.reply(asked, origin=f"https://{HOST}", rp=HOST)
+        return app._request("POST", "/v1/passkeys/login/finish", {**me, **answer}, auth=False)["device"]["state"]
+
+    Browser(site).sign_in()
+    site.clock.now += 1000
+    key, phone = site.keys["ada@example.com"], device(site.server, tmp_path, "phone")
+    stranger = Authenticator()
+    stranger.handle = key.handle
+    with pytest.raises(cl.AccountClientError, match="Passkey verification failed"):
+        passkey(phone, stranger)
+    assert passkey(phone, key) == "approved"
+    assert passkey(device(site.server, tmp_path, "second"), key) == "pending"  # the next one waits, as always
+    eve = Browser(site).sign_in("eve@example.com")
+    site.api.links.second.access.set(eve.session.account, False)  # closed to browsers: nothing says how it began
+    assert passkey(device(site.server, tmp_path, "eve"), site.keys["eve@example.com"]) == "pending"
+
+
 @unix
 def test_deleting_the_account_in_a_browser_needs_a_sign_in_of_now(site):
     Browser(site).sign_in()
