@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from alice import clock, hosts
-from alice.i18n import _, pick
+from alice.i18n import _, language, pick
 import httpx
 
 DAYS = ["pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi", "pazar"]
@@ -28,9 +28,10 @@ def weather(city: str, client: httpx.Client | None = None, auto: bool = False) -
         city, auto = clock.city(), False
     if not city and not auto:
         return _("set [brief] city in the config for the weather")
+    lang = language()  # the description in the interface language, not always Turkish (#1765)
     c = client or httpx.Client(timeout=8)
     try:
-        d = c.get(f"https://wttr.in/{city}", params={"format": "j1", "lang": "tr"}).json()
+        d = c.get(f"https://wttr.in/{city}", params={"format": "j1", "lang": lang}).json()
     except (httpx.HTTPError, ValueError) as e:
         return _("could not get the weather ({error})", error=e.__class__.__name__)
     finally:
@@ -38,7 +39,8 @@ def weather(city: str, client: httpx.Client | None = None, auto: bool = False) -
             c.close()
     try:
         cur = d["current_condition"][0]
-        desc = (cur.get("lang_tr") or cur.get("weatherDesc") or [{"value": ""}])[0]["value"]
+        # wttr.in puts a translation in lang_<code> and keeps the English one in weatherDesc (it sends no lang_en)
+        desc = (cur.get(f"lang_{lang}") or cur.get("weatherDesc") or [{"value": ""}])[0]["value"]
         today = d["weather"][0]
         rain = max(int(h.get("chanceofrain", 0)) for h in today.get("hourly", [{}]))
         if not city:

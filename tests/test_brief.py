@@ -26,12 +26,39 @@ def wttr(data=None, status=200, error: Exception | None = None, seen: list | Non
 
 def test_given_city_is_asked_for_by_name():
     seen: list[httpx.Request] = []
-    data = {"current_condition": [{"temp_C": "14", "lang_tr": [{"value": "Parçalı Bulutlu"}]}], "weather": [TODAY]}
+    data = {"current_condition": [{"temp_C": "14", "weatherDesc": [{"value": "Partly cloudy"}]}], "weather": [TODAY]}
     out = brief.weather("Ankara", wttr(data, seen=seen))
-    assert out == "Ankara: now 14°C, parçalı bulutlu; today low 9°C, high 18°C, chance of rain up to 65%"
+    assert out == "Ankara: now 14°C, partly cloudy; today low 9°C, high 18°C, chance of rain up to 65%"
     (req,) = seen
     assert req.url.host == "wttr.in" and req.url.path == "/Ankara"
-    assert req.url.params["format"] == "j1" and req.url.params["lang"] == "tr"
+    assert req.url.params["format"] == "j1"
+
+
+# wttr.in answers with the English description in weatherDesc and, for lang=xx, a translation in lang_xx (#1765).
+BOTH = {"current_condition": [{"temp_C": "14", "weatherDesc": [{"value": "Partly cloudy"}],
+                               "lang_tr": [{"value": "Parçalı Bulutlu"}]}], "weather": [TODAY]}
+
+
+def test_description_follows_the_interface_language_in_turkish(monkeypatch):
+    monkeypatch.setenv("ALICE_LANG", "tr")
+    seen: list[httpx.Request] = []
+    out = brief.weather("Ankara", wttr(BOTH, seen=seen))
+    assert seen[0].url.params["lang"] == "tr"
+    assert "parçalı bulutlu" in out and "partly cloudy" not in out
+
+
+def test_description_follows_the_interface_language_in_english():
+    seen: list[httpx.Request] = []
+    out = brief.weather("Ankara", wttr(BOTH, seen=seen))
+    assert seen[0].url.params["lang"] == "en"
+    assert out == "Ankara: now 14°C, partly cloudy; today low 9°C, high 18°C, chance of rain up to 65%"
+
+
+def test_description_falls_back_to_english_without_the_translated_field(monkeypatch):
+    monkeypatch.setenv("ALICE_LANG", "tr")
+    data = {"current_condition": [{"temp_C": "14", "weatherDesc": [{"value": "Partly cloudy"}]}], "weather": [TODAY]}
+    out = brief.weather("Ankara", wttr(data))
+    assert "partly cloudy" in out
 
 
 def test_given_city_is_kept_even_when_auto_is_on():
