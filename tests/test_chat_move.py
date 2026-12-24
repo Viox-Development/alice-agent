@@ -6,6 +6,8 @@ signed API (real HTTP) -> the account's core -> a real Agent with a synthetic pr
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -18,6 +20,7 @@ from alice import hosts, moves
 from alice import session as sess
 from alice.account import client as cl
 from alice.app import chat_move, cloud_chats
+from alice.app.server import STATIC
 from alice.providers.openai_compat import ChatResult
 from tests.test_cloud_app import app, no_wait_for_a_sleeping_core  # noqa: F401 - the cloud fixtures
 from tests.test_desktop_cloud_chats import desktop  # noqa: F401
@@ -438,3 +441,124 @@ def test_a_file_read_before_the_move_isnt_read_here(desktop, tmp_path):  # noqa:
         sess.save(sid, [{}, *msgs], tmp_path)
         with desktop.state.at(sid) as chat:
             assert (str(here) in chat.ctx.state.get("read_files", {})) is known
+
+
+# ------------------------------------------------------------------------------------------------- the pages
+DESKTOP = r"""
+const fs = require("fs"), vm = require("vm");
+const log = [], answers = {}, nodes = {};
+const node = (tag, cls, text) => ({ tag, cls, text, id: "", kids: [], on: {}, setAttribute() {}, append(...k) { this.kids.push(...k); },
+  appendChild(k) { this.kids.push(k); return k; }, replaceChildren(...k) { this.kids = k; }, addEventListener(t, f) { this.on[t] = f; },
+  before(k) { nodes["#" + k.id] = k; }, remove() { delete nodes["#" + this.id]; } });
+const classes = new Set();
+nodes["#composer"] = node("div");
+const ctx = { console, Date, JSON, Promise, encodeURIComponent, ALICE_WEB: false, S: { status: {}, pcSessions: [], sessions: [] },
+  IC: {}, app: { dataset: { sec: "chat" }, classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), add() {}, remove() {} } },
+  _: (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v ? v[k] : m)), $: (q) => nodes[q] || null, el: node, atIc: () => node("i"),
+  api: async (path, body) => { log.push(["api", path, body]); const a = answers[path]; return Array.isArray(a) && a.length && a[0].turn ? a.shift().r : a; },
+  toast: (t) => log.push(["toast", t]), confirmDialog: async (t, text) => { log.push(["confirm", text]); return ctx.yes; }, yes: true,
+  menuItem: (m, i, title, sub, f) => m.push([title, f]), openMenu: (a, b) => b(ctx.menu = []), loadSessions() {}, drawSessions() {},
+  resume: async (id) => log.push(["resume", id]), sessionStorage: { getItem: () => null }, setTimeout, clearTimeout };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nvar C = CLOUD; openCloud = async (id) => log_(['openCloud', id]);", Object.assign(ctx, { log_: (x) => log.push(x) }));
+const titles = (s) => { const m = []; ctx.moveItems(m, s); return m.map((x) => x[0]); };
+(async () => {
+  const out = {};
+  out.signedOut = titles({ id: "a" });
+  ctx.C.state = "approved";
+  out.plain = titles({ id: "a" });
+  out.main = titles({ id: "a", main: true });
+  out.moved = titles({ id: "a", moved_to: { host: "cloud", sid: "b" } });
+  out.cloud = titles({ id: "b", host: "cloud", moved_from: { host: "pc:0", sid: "a" } });
+  ctx.ALICE_WEB = true; out.web = titles({ id: "b", host: "cloud" }); ctx.ALICE_WEB = false;
+  const at = "/api/session/move";
+  answers[at] = [{ turn: 1, r: { ok: false, code: "ask", error: "The server can read it" } }, { turn: 1, r: { ok: true, sid: "new" } }];
+  await ctx.moveChat({ id: "a" });
+  out.move = log.splice(0).filter((x) => !String(x[1]).startsWith("/api/cloud/"));
+  ctx.yes = false;
+  answers[at] = { ok: false, code: "ask", error: "The server can read it" };
+  await ctx.moveChat({ id: "a" });
+  out.no = log.splice(0);
+  answers[at] = { ok: false, code: "busy", error: "She works" };
+  await ctx.moveChat({ id: "a" });
+  out.busy = log.splice(0);
+  answers[at] = { ok: true, sid: "here" };
+  await ctx.moveChat({ id: "b", host: "cloud" });
+  out.back = log.splice(0).filter((x) => !String(x[1]).startsWith("/api/cloud/"));
+  ctx.S.status = { session: "a", moved_to: { host: "cloud", sid: "b", name: "" } };
+  ctx.drawMovedLine();
+  out.line = [classes.has("chat-moved"), nodes["#movedLine"].kids.map((k) => k.text)];
+  ctx.S.status.moved_to = null;
+  ctx.drawMovedLine();
+  out.gone = [classes.has("chat-moved"), "#movedLine" in nodes];
+  out.older = ctx.cloudStatus({ session: "x" }).moved_to;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+PHONE = r"""
+const fs = require("fs"), vm = require("vm");
+const src = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
+const from = src.indexOf("function movesHere()"), code = src.slice(from, src.indexOf("async function sessionMenu("));
+const log = [], answers = [];
+const ctx = { AliceBackend: { kind: "pc" }, DM: { main: "m" }, S: { sid: "a" }, _: (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v ? v[k] : m)),
+  api: async (p, b) => { log.push([p, b]); return answers.shift(); }, toast: (t) => log.push(["toast", t]), confirmSheet: async (t, x) => { log.push(["confirm", x]); return true; },
+  openSheet: () => log.push(["sheet"]), pickSheet: async (t, s, rows) => { log.push(["pick", rows]); return rows[0][0]; }, rel: () => "now",
+  dmResume: async (id) => log.push(["open", id]), loadSessions() {}, refreshOwnState() {} };
+vm.createContext(ctx);
+vm.runInContext(code, ctx);
+const titles = (s) => ctx.moveOptions(s).map((o) => o[1]);
+(async () => {
+  const out = { plain: titles({ id: "a" }), main: titles({ id: "m" }), scene: titles({ id: "s", channel: {} }), moved: titles({ id: "a", moved_to: {} }) };
+  answers.push({ ok: false, code: "ask", error: "Reads it" }, { ok: true, sid: "new" });
+  await ctx.moveChat({ id: "a" });
+  out.move = log.splice(0).slice(0, 4);
+  answers.push({ ok: true, signed_in: true, chats: [{ id: "c", title: "T" }] }, { ok: true, sid: "here" });
+  await ctx.cloudChatsSheet();
+  out.back = log.splice(0);
+  ctx.AliceBackend.kind = "cloud";
+  out.cloud = titles({ id: "c" });
+  await ctx.moveChat({ id: "c" });
+  out.how = log.splice(0);
+  ctx.AliceBackend.kind = "web";
+  out.web = titles({ id: "a" });
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def page(script, name, tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node isn't installed")
+    js = tmp_path / "check.js"
+    js.write_text(script, encoding="utf-8")
+    r = subprocess.run([node, str(js), str(STATIC / name)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_the_desktops_menu_and_line(tmp_path):
+    r = page(DESKTOP, "cloud.js", tmp_path)
+    assert r["signedOut"] == r["main"] == r["web"] == []
+    assert r["plain"] == ["Continue in the cloud"] and r["moved"] == ["Open where it continues"]
+    assert r["cloud"] == ["Continue on this PC", "Open the chat it came from"]
+    at = "/api/session/move"
+    assert r["move"] == [["api", at, {"id": "a", "to": "cloud"}], ["confirm", "The server can read it"], ["toast", "Moving the chat…"],
+                         ["api", at, {"id": "a", "to": "cloud", "agree": True}], ["openCloud", "new"]]
+    assert r["no"] == [["api", at, {"id": "a", "to": "cloud"}], ["confirm", "The server can read it"]]
+    assert r["busy"][-1] == ["toast", "She works"]
+    assert r["back"] == [["api", at, {"id": "b", "to": "pc"}], ["resume", "here"]]
+    assert r["line"][0] and "can only be read" in r["line"][1][1] and r["line"][1][2] == "Open it there"
+    assert r["gone"] == [False, False] and r["older"] is None
+
+
+def test_the_phones_menu(tmp_path):
+    r = page(PHONE, "m.js", tmp_path)
+    assert r["plain"] == ["Continue in the cloud"] and r["moved"] == ["Where it continues"]
+    assert r["main"] == r["scene"] == r["web"] == []
+    at = "/api/session/move"
+    assert r["move"] == [[at, {"id": "a", "to": "cloud"}], ["confirm", "Reads it"], ["toast", "Moving the chat…"],
+                         [at, {"id": "a", "to": "cloud", "agree": True}]]
+    assert r["back"] == [[at, None], ["pick", [["c", "T", "now"]]], ["toast", "Moving the chat…"], [at, {"id": "c", "to": "pc"}], ["open", "here"]]
+    assert r["cloud"] == ["Continue on your computer"] and r["how"] == [["sheet"]]

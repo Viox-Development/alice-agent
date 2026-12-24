@@ -69,6 +69,14 @@ With the account the phone also reaches your computer itself from anywhere, encr
 PC from my other devices** on the same page. A cloud chat has files and the web, but not your computer, and commands only
 if whoever runs the server allows them for your account.
 
+**A chat can move.** In a chat's menu press **Continue in the cloud**, for example before you turn the computer off, or
+**Continue on this PC** in a cloud chat's menu. Only the conversation moves: its messages, summary, plan and title. Files
+stay where they are, and the first message after the move names the ones ALICE worked with. The old chat can then only be
+read and has a button to the new one. Moving to the cloud asks first, because the server can read the messages from then
+on. While ALICE works in a chat or waits for your answer, it can't move. Her main chat, scenes and task chats stay on the
+computer. The computer does the move: on the phone, while the app is connected to it, hold a chat in **Chats** to send it to
+the cloud, or open **Cloud chats** there to bring one over.
+
 A computer that was in your account before ALICE asked this gets the question once, at a start or on the **Cloud and
 phone** page. What you chose before stays until you answer.
 
