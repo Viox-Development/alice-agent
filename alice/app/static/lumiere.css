@@ -455,3 +455,4 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-cloud-line svg { flex: none; width: 16px; height: 16px; }
 .lu-cloud-line.is-warn svg { color: var(--at-yellow); }
 .lu-cloud-line .at-btn { flex: none; margin-inline-start: auto; }
+#app.chat-moved #composer, #app.chat-moved #cloudLine { display: none; }  /* it went on elsewhere: #movedLine says where */

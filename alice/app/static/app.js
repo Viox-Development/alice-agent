@@ -119,6 +119,8 @@ const IC = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
   chat: '<path d="M4 5h16v11H8l-4 4z"/>',
+  laptop: '<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"/><path d="M20.054 15.987H3.946"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
   code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
   diff: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M12 11v6"/>',
   gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
@@ -1162,6 +1164,7 @@ function applyStatus(s) {
   if (s.session && !(typeof isCloud === "function" && isCloud())) showsChat(s.session);
   // Session time counts from the chat's first opening (it isn't reset when the page reloads or the app reopens).
   if (s.started) S.started = s.started * 1000;
+  if ("moved_to" in s) drawMovedLine();
   if ("team" in s) renderTeam(s.team);
   if (st.cwd !== undefined) {
     // Only the folder name in the top bar; the full path on hover.
@@ -1385,6 +1388,7 @@ function sessionMenu(anchor, s) {
       await api("/api/session/pin", { id: s.id, pinned: !s.pinned });
       loadSessions();
     });
+    moveItems(m, s);
     menuItem(m, IC.file, _("Export as Markdown"), _("Saves the chat as a .md file"), () => exportSession(s));
     menuItem(m, IC.trash, _("Delete"), _("Permanently from history"), async () => {
       if (!(await confirmDialog(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete")))) return;
