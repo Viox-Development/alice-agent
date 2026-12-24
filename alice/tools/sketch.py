@@ -564,8 +564,10 @@ class Artist:
                         shot = self.shot()
                         if far(shot.getpixel((x, y)), was.getpixel((x, y))) > 8 or time.monotonic() > end:
                             break
-                    if far(shot.getpixel((x, y)), was.getpixel((x, y))) > 8 and _apart(shot.getpixel((x, y)), self.look(colour)) > LIKE \
-                            and self.undo(1, was):  # the app has not taken the colour yet
+                    for again in range(6):  # the app has not taken the colour yet: as `put`, until it has or the pointer rested as long as it gets
+                        if far(shot.getpixel((x, y)), was.getpixel((x, y))) <= 8 or _apart(shot.getpixel((x, y)), self.look(colour)) <= LIKE \
+                                or again and self.hover >= HOVER_LONG or not self.undo(1, was):
+                            break
                         self.again(colour)
                         self.click((self.rect.left + x, self.rect.top + y))
                         self.wait(0.15)

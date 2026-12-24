@@ -468,6 +468,25 @@ def test_a_colour_the_app_did_not_take_is_chosen_again(app, monkeypatch):
     assert share(app, RED)[0] > 0.1 and share(app, GREEN)[0] > 0.1 and share(app, BLACK)[0] < 0.05
 
 
+def test_a_colour_for_the_bucket_is_chosen_again_until_the_app_takes_it(app, monkeypatch):
+    """The computer stood still while the lines were drawn, so the app took each colour at once and nothing was learned about
+    how long the pointer must rest on one. The bucket has to try red more than twice: a red area stayed empty (#1784)."""
+    monkeypatch.setattr(sketch, "HOVER_LONG", 0.06)
+    app.pg.hover = 0.04
+    press = app.pg._press
+
+    def stalled(x, y):  # until the bucket is taken, a colour is taken whatever the pointer did before
+        hover = app.pg.hover
+        app.pg.hover = 0.0 if app.pg.tool != "bucket" else hover
+        try:
+            press(x, y)
+        finally:
+            app.pg.hover = hover
+    monkeypatch.setattr(app.pg, "_press", stalled)
+    draw(app, '<circle cx="50" cy="50" r="35" fill="#ed1c24"/><circle cx="150" cy="50" r="35" fill="#22b14c" stroke="black"/>')
+    assert share(app, RED)[0] > 0.1 and share(app, GREEN)[0] > 0.1 and share(app, BLACK)[0] < 0.05
+
+
 def test_a_first_line_that_can_not_be_seen_is_tried_once_more(app, monkeypatch):
     """Paint lost the click on black after a drawing that ended in white: white on white is nothing."""
     monkeypatch.setattr(sketch, "HOVER_LONG", 0.06)
