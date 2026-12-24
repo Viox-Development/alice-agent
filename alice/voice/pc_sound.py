@@ -250,7 +250,7 @@ class WindowsOutputs:
                 try:
                     self._meters[key] = name, self._devices.meter(key)
                 except OSError:
-                    pass
+                    pass  # unplugged in the meantime
         return list(self._open)
 
     def pieces(self, key: str) -> list[tuple[float, bytes]]:
@@ -269,7 +269,7 @@ class WindowsOutputs:
             try:
                 got[name] = self._devices.level(meter)
             except OSError:
-                pass
+                pass  # unplugged in the meantime: no level for it
         return got
 
     def close(self) -> None:
@@ -312,7 +312,7 @@ class PulseMonitor:
         try:
             got += os.read(out.fileno(), 1 << 16)
         except BlockingIOError:
-            pass
+            pass  # nothing has come yet
         self._odd = got[len(got) // 2 * 2:]
         return got[:len(got) // 2 * 2]
 

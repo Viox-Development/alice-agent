@@ -212,7 +212,7 @@ def main() -> None:
                           "sign_in": {"address": ADDRESS, "codes": str(STATE / "code.txt"), "backup": BACKUP}, "state": str(STATE), "ca": ca}), flush=True)
         threading.Event().wait()
     except KeyboardInterrupt:
-        pass
+        pass  # Ctrl+C is how it is stopped
     finally:
         httpd.shutdown()
         site.push.stop()

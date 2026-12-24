@@ -212,7 +212,7 @@ def watch(seconds: float, out: Path | None = None, poll: float = 0.1) -> list[di
                     with out.open("a", encoding="utf-8") as fh:
                         fh.write(json.dumps(rep, ensure_ascii=False) + "\n")
     except KeyboardInterrupt:
-        pass
+        pass  # Ctrl+C ends the watch; the report follows
     finally:
         user32.UnhookWinEvent(hook)
         stop.set()

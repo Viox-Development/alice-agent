@@ -35,7 +35,7 @@ def _clean():
         try:
             os.remove(p)
         except OSError:
-            pass
+            pass  # never made, or gone already
 
 
 # _alive and read_url

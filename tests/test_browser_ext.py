@@ -196,7 +196,7 @@ def test_browser_tool_works_through_extension(ext):
     assert "opened" in r.text and "[1] a 'Install'" in r.text
     assert ("focus", {"tabId": 2}) in fh.calls  # the open Sonora tab was used; no new tab was opened
     assert any(c == "navigate" and p["tabId"] == 2 for c, p in fh.calls)
-    r = tool.run(ctx, "type", element_id=2, text="nükleer", submit=True)
+    tool.run(ctx, "type", element_id=2, text="nükleer", submit=True)
     assert ("run", {"tabId": 2, "fn": "fill", "args": [2, "nükleer"]}) in fh.calls
     assert ("run", {"tabId": 2, "fn": "key", "args": ["Enter"]}) in fh.calls  # window in background: Enter in page
     tool.run(ctx, "click", element_id=1)
@@ -218,8 +218,8 @@ def test_extension_clicks_with_real_mouse_when_window_is_in_front(ext, monkeypat
     from alice.tools import computer
 
     monkeypatch.setattr(computer, "_dpi_aware", lambda: None)
-    monkeypatch.setattr(computer, "_pyautogui", lambda: type("PG", (), {"click": staticmethod(
-        lambda *a, **k: clicks.append((a, k)))})())
+    monkeypatch.setattr(computer, "_pyautogui", type("PG", (), {"click": staticmethod(
+        lambda *a, **k: clicks.append((a, k)))}))
     monkeypatch.setattr(browser_ext.time, "sleep", lambda s: None)
     b = browser.get_browser(ctx)
     b.locator(1).click()

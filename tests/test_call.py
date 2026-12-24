@@ -198,7 +198,7 @@ class FakeRealtime:
             try:
                 self.frames.append(frames.get(timeout=0.05))
             except queue.Empty:
-                pass
+                pass  # nothing was said
 
     def inject(self, text):
         self.injected.append(text)
@@ -245,7 +245,7 @@ def test_live_call_warns_phone_when_no_mic_audio_arrives(setup):
 
     state, prov, tts, events = setup
     state._calls = call.CallManager(state, tts_factory=lambda: tts,
-                                    live_factory=lambda agent, out: FakeRealtime(agent, out))
+                                    live_factory=FakeRealtime)
     r = state.call_action("start", {})
     c = state.calls.call
     state.calls._mic_check(c, wait=0)

@@ -151,8 +151,6 @@ def _digest(text: str) -> str:
 
 
 def _trusted(path: Path, text: str) -> bool:
-    import json
-
     try:
         data = json.loads(_trust_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -162,8 +160,6 @@ def _trusted(path: Path, text: str) -> bool:
 
 def _trust(path: Path, text: str) -> None:
     """This content was written by ALICE itself (with the user's approval): its allow rules are valid."""
-    import json
-
     tp = _trust_path()
     try:
         data = json.loads(tp.read_text(encoding="utf-8"))
@@ -221,8 +217,6 @@ def project_rules_trusted(cwd: Path | None) -> bool:
 
 
 def _write_project_rules(cwd: Path, rules: dict[str, list[str]]) -> Path:
-    import json
-
     def arr(items: list[str]) -> str:
         return "[" + ", ".join(json.dumps(i, ensure_ascii=False) for i in items) + "]"
 
@@ -293,7 +287,6 @@ def history_path() -> Path:
 def record_answer(tool: Tool, args: dict[str, Any], cwd: Path | None, risk: str, answer: str) -> None:
     """Record the permission asked and the answer: the "artık sorma" (stop asking) suggestion
     for always-approved tasks comes from this."""
-    import json
     import time
 
     row = {"ts": round(time.time()), "tool": tool.name, "rule": suggest_rule(tool, args, cwd), "risk": risk,
@@ -335,8 +328,6 @@ def _atomic_write(path: Path, text: str) -> None:
 def suggestions(cwd: Path | None = None, min_yes: int = 3) -> list[dict[str, Any]]:
     """Suggestions from the history: rules approved at least min_yes times, never rejected, not dangerous or sent to
     others, and not yet allowed. If cwd is given, only those asked in that project."""
-    import json
-
     try:
         text = history_path().read_text(encoding="utf-8", errors="replace")
     except OSError:

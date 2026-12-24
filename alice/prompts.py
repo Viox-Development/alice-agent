@@ -184,7 +184,7 @@ def prune_scratch(days: int = SCRATCH_DAYS) -> int:
         try:
             d.rmdir()  # only empty ones
         except OSError:
-            pass
+            pass  # not empty, or in use
     return gone
 
 

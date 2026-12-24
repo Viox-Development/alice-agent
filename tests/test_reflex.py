@@ -146,8 +146,8 @@ def test_desktop_reflex_frames_click_on_hud(monkeypatch):
 
     seen, clicks = [], []
     monkeypatch.setattr(views, "click_target", lambda x, y, action="click": seen.append((x, y, action)))
-    monkeypatch.setattr(comp, "_pyautogui", lambda: type("PG", (), {"rightClick": staticmethod(
-        lambda *a: clicks.append(a))})())
+    monkeypatch.setattr(comp, "_pyautogui", type("PG", (), {"rightClick": staticmethod(
+        lambda *a: clicks.append(a))}))
     obs = DesktopObserver.__new__(DesktopObserver)
     obs._rect = (100, 50, 1000, 800)
     item = Item("k", "ocr", "text", "Görünüm", rect=(0.4, 0.4, 0.6, 0.5))

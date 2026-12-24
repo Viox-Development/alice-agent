@@ -307,7 +307,7 @@ function dmwChatPage() {
       const line = wvChatLine(state, said.plan, S.pending ? S.pending.size : 0);
       body.replaceChildren(dmwIn(dmwOpen(state, name.kicker, name.title, "", facts,
         [dmwBtn(_("Open the chat"), "is-sm", "chat", () => { pop("pc"); show("chat"); })], line), 0));
-      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items, true); }), wvPlanCount(said.plan)), 1));
+      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items); }), wvPlanCount(said.plan)), 1));
       else if (items) {
         const steps = wvToolSteps(items.filter((it) => it && it.name !== "todo_write").slice(-12), S.busy, (it) => verb(String(it.name || "")));
         if (steps.length) body.appendChild(dmwIn(dmwSec(_("Latest steps"), dmwTimeline(steps, true, null)), 1));
@@ -317,10 +317,10 @@ function dmwChatPage() {
       atParts(body, "chat");
     };
     let last = DMWORK_HIST.sid === S.sid ? DMWORK_HIST.items : null;
-    entry.refresh = async () => { const [items] = await Promise.all([dmwChatHistory(true), dmwPeek()]); last = items; draw(items, true); };
+    entry.refresh = async () => { const [items] = await Promise.all([dmwChatHistory(true), dmwPeek()]); last = items; draw(items); };
     draw(last);
-    dmwChatHistory(true).then((items) => { last = items; draw(items, true); });
-    dmwPeek().then(() => draw(last, true));
+    dmwChatHistory(true).then((items) => { last = items; draw(items); });
+    dmwPeek().then(() => draw(last));
   }, _("Sessions"));
 }
 // Sessions gets the card right under its "This chat" heading

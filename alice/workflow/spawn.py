@@ -349,7 +349,7 @@ class Spawner:
             try:  # a resumed run replays these answers: it has to know where they came from
                 (self.folder / TAINT_FILE).write_text(self.tainted, encoding="utf-8")
             except OSError:
-                pass
+                pass  # the run's folder is gone: nothing is left to resume
         # It may have taken the screen lock in the chat's name: given back when no agent of the run works any more and
         # the chat itself is idle (a working chat releases it at the end of its turn).
         lock = cctx.state.get("desktop_lock")

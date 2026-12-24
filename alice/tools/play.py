@@ -349,7 +349,7 @@ class Down:
             self._button()
             self._button = None
         while self._keys:
-            _name, (up, _count) = self._keys.popitem()
+            up, _count = self._keys.popitem()[1]
             up()
 
 

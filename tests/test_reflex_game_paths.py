@@ -57,7 +57,8 @@ def test_broken_rows_in_the_files_are_skipped(tmp_path):
         f.write("{not json\n[1, 2]\n")
     sess.record("move the 4", "done", 1, "moved it")
     assert [t["turn"] for t in sess.turns()] == [1, 2]
-    assert GameSession.open(tmp_path, "Klondike").turn == 2
+    got = GameSession.open(tmp_path, "Klondike")
+    assert got.turn == 2
 
 
 def test_discovery_without_a_working_model_gives_nothing():

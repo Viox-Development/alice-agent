@@ -106,7 +106,7 @@ def test_mic_users_windows_registry_only_reports_open_streams(monkeypatch):
 
 def test_social_watch_reason_uses_mics_games_and_cache(monkeypatch):
     current = ["discord.exe"]
-    watch = social.SocialWatch(mics=lambda: current, procs=lambda: set(), every=100.0)
+    watch = social.SocialWatch(mics=lambda: current, procs=set, every=100.0)
     assert "Discord" in watch.reason()
     current = []
     assert "Discord" in watch.reason()  # cached
@@ -114,6 +114,6 @@ def test_social_watch_reason_uses_mics_games_and_cache(monkeypatch):
     games = social.SocialWatch(mics=lambda: [], procs=lambda: {"dcs.exe"}, every=0)
     assert "DCS" in games.reason()
 
-    disabled = social.SocialWatch(mics=lambda: ["discord.exe"], procs=lambda: set(), every=0)
+    disabled = social.SocialWatch(mics=lambda: ["discord.exe"], procs=set, every=0)
     disabled.enabled = False
     assert disabled.reason() == ""

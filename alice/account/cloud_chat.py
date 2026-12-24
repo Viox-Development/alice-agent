@@ -124,7 +124,7 @@ def _drop(files: list[dict[str, str]]) -> None:
         try:
             attachments.upload({"id": f["id"], "cancel": True})
         except attachments.UploadError:
-            pass
+            pass  # dropped already, or never arrived whole
 
 
 def _addresses(host: str) -> list[Any]:
@@ -1212,4 +1212,4 @@ def listen(account: str, cfg: Config) -> Iterator[Chats | None]:
             try:
                 (home / name).unlink()
             except OSError:
-                pass
+                pass  # not there: only one of the two is made on each system

@@ -106,7 +106,7 @@ class Foresees:
                     self._written = True
                 self._put(None)
             except GeneratorExit:
-                pass
+                pass  # nobody asks for the rest
             except Exception as e:  # noqa: BLE001 - its plan could not go on
                 if not self._over:
                     self._put(e)

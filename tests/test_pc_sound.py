@@ -58,7 +58,7 @@ def test_each_look_goes_on_where_the_last_one_ended():
 
 
 def test_nothing_playing_is_waited_for_no_longer_than_asked():
-    p = PCSound(lambda: Speakers())
+    p = PCSound(Speakers)
     at = time.monotonic()
     assert p.take(0.3) == b"" and time.monotonic() - at < 2
     p.stop()

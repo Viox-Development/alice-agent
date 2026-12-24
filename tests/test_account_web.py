@@ -568,9 +568,12 @@ def test_nobody_else_can_begin_or_finish_a_sign_in(site, tmp_path):
     b = Browser(site)
     # A form on a page that says "no-referrer" is sent with "Origin: null" by every browser
     assert b.get("/lumiere/signin")[1]["Referrer-Policy"] == "same-origin"
-    assert b.open("POST", "/lumiere/signin/start", b"", Origin="null").status == 403
-    assert b.open("POST", "/lumiere/signin/start", b"", Origin="https://evil.example").status == 403
-    assert b.open("POST", "/lumiere/signin/start", b"", Origin=None).status == 403
+    got = b.open("POST", "/lumiere/signin/start", b"", Origin="null")
+    assert got.status == 403
+    got = b.open("POST", "/lumiere/signin/start", b"", Origin="https://evil.example")
+    assert got.status == 403
+    got = b.open("POST", "/lumiere/signin/start", b"", Origin=None)
+    assert got.status == 403
     assert b.get("/lumiere/signin/start")[0] == 404
     keys = crypto.DeviceKeys.generate()
 
@@ -627,7 +630,8 @@ def test_only_a_page_of_hers_can_come_after_signing_in(site):
     back = b.prove(b.begin()[0])
     kept = b.cookies["__Host-alice-signin"]
     b.cookies["__Host-alice-signin"] = kept.rpartition(".")[0] + "." + crypto.b64(b"//evil.example")
-    assert b.open("GET", back).headers["Location"] == "/lumiere"
+    got = b.open("GET", back)
+    assert got.headers["Location"] == "/lumiere"
 
 
 @unix
@@ -716,12 +720,14 @@ def test_the_phone_page_can_stand_on_the_home_screen(site, ada):
 def test_what_a_browser_kept_goes_when_its_session_is_over(site):
     b = Browser(site, {"__Host-alice-web": "gone"})
     for far in ("cross-site",):  # the cookie may only have stayed away
-        assert b.open("GET", "/lumiere", Sec_Fetch_Site=far).headers["Clear-Site-Data"] is None, far
+        got = b.open("GET", "/lumiere", Sec_Fetch_Site=far)
+        assert got.headers["Clear-Site-Data"] is None, far
     r = b.open("GET", "/lumiere", Sec_Fetch_Site="none")
     assert (r.status, r.headers["Location"], r.headers["Clear-Site-Data"]) == (303, "/lumiere/signin", '"storage"')
     assert "__Host-alice-web" not in b.cookies
     # someone who was never signed in keeps what the public site keeps there
-    assert Browser(site).open("GET", "/lumiere", Sec_Fetch_Site="none").headers["Clear-Site-Data"] is None
+    got = Browser(site).open("GET", "/lumiere", Sec_Fetch_Site="none")
+    assert got.headers["Clear-Site-Data"] is None
 
 
 def test_the_page_s_policy_is_at_least_the_app_s():
@@ -898,7 +904,8 @@ def test_an_upload_goes_through_in_one_piece_and_a_too_large_one_doesn_t(site, a
     assert r.status == 200 and json.loads(r.read())["got"] == len(data)
     r = ada.open("POST", "/lumiere/api/upload", b"", Content_Length=str(MAX_BODY + 1))
     assert r.status == 413
-    assert ada.open("POST", "/lumiere/api/upload", None, Transfer_Encoding="chunked", Content_Length=None).status == 411
+    got = ada.open("POST", "/lumiere/api/upload", None, Transfer_Encoding="chunked", Content_Length=None)
+    assert got.status == 411
 
 
 @unix
@@ -907,7 +914,8 @@ def test_uploads_in_pieces_and_a_live_call_are_never_too_much(site, ada):
     tab = ada.open("GET", "/lumiere/api/events")
     tab.readline()
     for _n in range(20):  # 40 MB as fast as they go, and a call beside them
-        assert ada.open("POST", "/lumiere/api/upload", piece, Content_Type="application/json").status == 200
+        got = ada.open("POST", "/lumiere/api/upload", piece, Content_Type="application/json")
+        assert got.status == 200
         assert ada.post("/lumiere/api/call/audio", {"pcm": "A" * 8000})[0] == 200
     tab.close()
     pace = w._Pace()

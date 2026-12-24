@@ -120,7 +120,7 @@ def line(monkeypatch):
                 try:
                     got.append(json.loads(r.recv(timeout=0.05)))
                 except TimeoutError:
-                    pass
+                    pass  # nothing came: listen on
         except Exception:  # noqa: BLE001 - the end of the test
             pass
 

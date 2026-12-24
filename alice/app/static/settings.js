@@ -344,7 +344,7 @@ function sxPoll(node, fn, ms) {
   const stop = () => { clearTimeout(timer); SX.polls.delete(stop); };
   const tick = async () => {
     if (!node.isConnected) { stop(); return; }
-    let again = true;
+    let again;
     try { again = (await fn()) !== false; } catch { again = true; }
     if (again && node.isConnected) timer = setTimeout(tick, wait());
     else stop();

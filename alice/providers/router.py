@@ -1654,7 +1654,7 @@ class Router:
 
                     set_config_value("agent", key, value)
                 except OSError:
-                    pass
+                    pass  # the config file can't be written: forgotten for this run only
 
     def _penalize(self, ref: str, provider: str, e: ProviderError, had_tools: bool, had_format: bool,
                   est: int = 0, images: bool = False) -> None:

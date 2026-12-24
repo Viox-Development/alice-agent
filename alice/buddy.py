@@ -215,7 +215,7 @@ def _save(data: dict[str, Any], path: Path | None = None) -> None:
         bak_tmp.write_text(payload, encoding="utf-8")
         bak_tmp.replace(bak)
     except OSError:
-        pass
+        pass  # the picture is saved; only the spare copy is missing
     finally:
         bak_tmp.unlink(missing_ok=True)
 

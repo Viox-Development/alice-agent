@@ -94,7 +94,7 @@ class GenerateImage(Tool):
         try:
             work.record_created(files, str(ctx.state.get("session_id") or ""))
         except OSError:
-            pass
+            pass  # the picture is there; only the Work page's list misses it
         preview: list[str] = []
         try:
             from alice.tools.imaging import file_to_png_b64

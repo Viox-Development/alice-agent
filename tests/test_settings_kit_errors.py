@@ -176,8 +176,6 @@ def test_a_disabled_button_an_empty_box_and_two_fields_can_be_told_apart():
 
 
 def test_the_page_after_a_sign_in_uses_the_fonts_this_app_serves():
-    import re
-
     from alice.app import server
 
     fonts = re.findall(r'url\("([^"/]+)"\)', src("linked.css"))

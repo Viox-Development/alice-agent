@@ -329,7 +329,7 @@ def main() -> int:
                     said = chat.click(users)
                     got, other = users.heard(), job.heard(0)
                     check(f"{how}: and clicks there", got == ["click"] and not other, f"{got} {other} | {said[:160]}")
-                    said = chat.do(computer.Look(), screen=j)
+                    chat.do(computer.Look(), screen=j)
                     check(f"{how}: and back", chat.of() == j, f"of {chat.of()}")
                 # the request is over; the user goes to the other monitor and asks for something there
                 user_clicks(users)

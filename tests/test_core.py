@@ -465,8 +465,6 @@ def test_disk_low_rule_by_free_gb(store, tmp_path):
 
 
 def test_later_default_rule_added_to_old_rules_file(tmp_path):
-    import json
-
     from alice.core.rules import RuleSet
 
     p = tmp_path / "rules.json"

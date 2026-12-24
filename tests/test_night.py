@@ -86,10 +86,13 @@ def test_run_writes_report_and_morning_flow(tmp_path, monkeypatch):
     assert st.added[0][1] == "Night report ready"
 
     said = []
-    assert not night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 7))  # not before 8 a.m.
+    got = night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 7))
+    assert not got  # not before 8 a.m.
     assert not night.maybe_tell(lambda t, b: False, now=ts(30, 9))  # silenced in flight mode: does not count as told
-    assert night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 9, 10))
-    assert not night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 10))
+    got = night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 9, 10))
+    assert got
+    got = night.maybe_tell(lambda t, b: said.append(b) or True, now=ts(30, 10))
+    assert not got
     assert len(said) == 1 and said[0].startswith("I found 1 thing overnight") and "Shall I try to fix what I can?" in said[0]
     assert json.loads((night.reports_dir() / "2026-10-30.json").read_text(encoding="utf-8"))["date"] == "2026-10-30"
 
@@ -106,7 +109,7 @@ def test_failed_night_is_retried_three_times(monkeypatch):
         try:
             night.maybe_run(Store([]), now=ts(29, 4, i * 10))
         except ValueError:
-            pass
+            pass  # raised by boom; what counts is how often it was called
     assert len(calls) == 3  # after 3 attempts that night is abandoned
 
 
@@ -140,8 +143,6 @@ def test_single_thread_death_is_reported():
 
 
 def test_struggles_find_loops_repeated_keys_interrupts_and_frustration(tmp_path):
-    import json
-
     from alice import night
 
     call = {"id": "c", "type": "function", "function": {"name": "reflex", "arguments": "{\"goal\": \"kur\"}"}}

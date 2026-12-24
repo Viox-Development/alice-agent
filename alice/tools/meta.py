@@ -130,7 +130,7 @@ class Memory(Tool):
             try:  # beyin prints JSON with \\u escapes: Turkish text costs several times the tokens that way
                 text = json.dumps(json.loads(text), ensure_ascii=False, indent=1)
             except ValueError:
-                pass
+                pass  # not JSON after all: shown as it came
         return ToolResult(text if code == 0 else f"beyin {argv[0] if argv else ''} exit {code}:\n{text}",
                           is_error=code != 0)
 

@@ -52,7 +52,7 @@ def _updated(store: Any, account: str) -> dict[str, float]:
         try:
             out[name] = float(v[1])
         except (TypeError, ValueError, IndexError):
-            pass
+            pass  # an entry without a readable time is left out
     return out
 
 

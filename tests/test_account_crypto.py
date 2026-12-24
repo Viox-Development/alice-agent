@@ -54,7 +54,8 @@ def test_a_signature_verifies_only_for_its_message_key_and_context(alice, bob):
 def test_a_sealed_box_opens_only_for_its_recipient_and_context(alice, bob):
     box = crypto.seal(bob.public, b"secret", "chat", aad=b"session-1")
     assert b"secret" not in box
-    assert bob.open(box, "chat", aad=b"session-1") == b"secret"
+    got = bob.open(box, "chat", aad=b"session-1")
+    assert got == b"secret"
     for attempt in (lambda: alice.open(box, "chat", aad=b"session-1"),
                     lambda: bob.open(box, "other", aad=b"session-1"),
                     lambda: bob.open(box, "chat", aad=b"session-2"),

@@ -17,7 +17,7 @@ def file_lock(path: Path, seconds: float = 3.0) -> Iterator[bool]:
     try:
         f = path.open("a+b")
     except OSError:
-        pass
+        pass  # the caller goes on without the lock
     locked = False
     until = time.monotonic() + seconds
     try:
@@ -52,5 +52,5 @@ def file_lock(path: Path, seconds: float = 3.0) -> Iterator[bool]:
                     f.seek(0)
                     msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
             except (OSError, ImportError):
-                pass
+                pass  # closing the file below gives it back too
             f.close()  # elsewhere closing it gives the lock back

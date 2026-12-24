@@ -256,7 +256,6 @@ def test_the_tool_says_so_when_no_preview_could_be_attached(tmp_path, monkeypatc
 
 def test_antigravity_comes_first_through_the_proxy_and_takes_pictures(tmp_path):
     import base64
-    import json
 
     ref = tmp_path / "boat.png"
     ref.write_bytes(PNG)
@@ -365,7 +364,8 @@ def test_only_real_pictures_leave_the_computer_and_without_their_metadata(tmp_pa
     tagged = tmp_path / "boat.png"
     Image.new("RGB", (4, 4), "red").save(tagged, format="PNG", pnginfo=info)
     ref = imagegen.load_ref(tagged)
-    assert b"Secret" not in ref.data and Image.open(io.BytesIO(ref.data)).format == "PNG"
+    got = Image.open(io.BytesIO(ref.data))
+    assert b"Secret" not in ref.data and got.format == "PNG"
 
 
 def test_an_answer_that_is_not_a_picture_is_not_saved_and_the_next_provider_tries(account):

@@ -543,8 +543,6 @@ def _fence(text: str) -> str:
 def chat_markdown(title: str, items: list[dict[str, Any]], result_chars: int = 1500) -> str:
     """A chat as Markdown, from display_history's items (#573): turns under headings, tool calls as collapsed <details>
     blocks with a trimmed result. display_history has already dropped the system prompt, nudges and screenshots."""
-    import html
-
     out = [f"# {title.strip() or _('ALICE chat')}", ""]
     for it in items:
         kind = it.get("type")
@@ -697,13 +695,12 @@ def connect_new(name: str) -> dict[str, Any]:
     ~/.alice/connect, opened in the editor. One that is already there is opened, never written over."""
     from alice.app.automations import open_file
     from alice.connect import cli as ccli
-    from alice.connect import manifest as mf
 
     name = name.strip()
     try:
         path, created = ccli.new_definition(name), True
     except FileExistsError:
-        path, created = mf.user_dir() / f"{name}.toml", False
+        path, created = ccli.definition_path(name), False
     except (ValueError, OSError) as e:
         return {"ok": False, "error": str(e) or type(e).__name__}
     try:
@@ -1788,7 +1785,7 @@ class AppState:
                     try:
                         set_mode(self.live.ctx, str(meta["live_mode"]))
                     except ValueError:
-                        pass
+                        pass  # a mode this version doesn't have: the default stays
                 if not meta.get("title"):
                     sess.set_meta(sess.LIVE_SID, title="ALICE Live", live=True)
             if not self.live.busy:
@@ -5076,7 +5073,7 @@ def make_handler(state: AppState):
                 try:
                     sock.settimeout(old)
                 except OSError:
-                    pass
+                    pass  # the client closed the connection
 
         def _drain(self) -> None:
             """Read and drop an unread request body before answering early. Closing the socket with body bytes

@@ -109,7 +109,7 @@ class ScreenFeed:
                 new = self._news(frame, force) if frame else None
             except Exception as e:  # noqa: BLE001 - one bad capture: the next one may work
                 self._log(f"live screen: no picture ({type(e).__name__}: {e})")
-                frame = new = None
+                frame = None
             if not frame or new is None:
                 self._last = time.monotonic()  # not four tries a second
                 return False

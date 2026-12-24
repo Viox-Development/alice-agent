@@ -184,7 +184,7 @@ class AccountProxy:
                 if sep:
                     keys[k.strip()] = v.strip()
         except OSError:
-            pass
+            pass  # no keys yet: made below
         if not keys.get("api_key") or not keys.get("management_key"):
             keys = {"api_key": "alice-" + secrets.token_urlsafe(24), "management_key": secrets.token_urlsafe(32)}
             _write_private(path, "".join(f"{k}={v}\n" for k, v in keys.items()))
@@ -201,7 +201,7 @@ class AccountProxy:
             m = PORT_RX.search(self.config_path.read_text(encoding="utf-8"))
             port = int(m.group(1)) if m else 0
         except OSError:
-            pass
+            pass  # no config yet: a free port is chosen below
         if 1024 <= port <= 65535 and not _free(port):
             # a proxy ended just now (a killed core's, ended above) may hold it for a moment while it closes
             end = time.monotonic() + 5
@@ -247,7 +247,7 @@ class AccountProxy:
         try:
             (self.dir / "cliproxy.pid").write_text(str(self.proc.pid), encoding="utf-8")
         except (OSError, AttributeError):
-            pass
+            pass  # without it only a leftover proxy isn't ended at the next start
         self.log(f"[cliproxy] started on 127.0.0.1:{self.port}")
 
     def _install(self, folder: Path) -> None:
@@ -360,7 +360,7 @@ class AccountProxy:
         try:
             (self.dir / "cliproxy.pid").unlink()
         except OSError:
-            pass
+            pass  # already gone
 
     def _rotate(self) -> None:
         """Copy and empty a log over LOG_MAX: the running proxy keeps appending to the same file."""
@@ -376,7 +376,7 @@ class AccountProxy:
             with open(log, "r+b") as f:
                 f.truncate(0)
         except OSError:
-            pass
+            pass  # the log is left as it is; the next look tries again
 
     def _end_stale(self) -> None:
         """A proxy left by a core that was killed outright still holds the port: end it (only if it is ours, the
@@ -401,7 +401,7 @@ class AccountProxy:
         try:
             pidfile.unlink()
         except OSError:
-            pass
+            pass  # already gone
 
 
 def for_account(cfg: Any, home: Path) -> AccountProxy | None:

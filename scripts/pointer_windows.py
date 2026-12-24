@@ -230,7 +230,7 @@ class Check:
         code = ("from alice.hud import window; window.Win32.exclude_from_capture = lambda s, h: True; "
                 f"import sys; sys.exit(window.run({PORT}, {{'opacity': 0.95}}))")
         self.hud = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT)  # noqa: S603
-        until(lambda: taken(), 30, "the HUD did not start")
+        until(taken, 30, "the HUD did not start")
 
     def close_hud(self) -> None:
         if self.hud is not None:
@@ -342,7 +342,6 @@ class Check:
         ALICE.heard(self.cfg)
         time.sleep(1.2)
         self.shot(f"{look}-4-thinking")
-        t0 = time.monotonic()
         ALICE.quiet()
         until(lambda: self.differs(clean, self.grab()) < 60, 3, "the dots stayed")
         time.sleep(0.3)
@@ -558,7 +557,7 @@ class Check:
         ALICE.warm(self.cfg)
         self.say(f"     warm() came back after {1000 * (time.monotonic() - t0):.1f} ms")
         try:
-            until(lambda: taken(), 40, "the HUD did not open")
+            until(taken, 40, "the HUD did not open")
         except TimeoutError:
             sv = ondemand.HUD.sv
             self.say(f"     supervisor: {sv and sv.argv()}, exit {sv and sv.proc and sv.proc.poll()}, started again {sv and sv.restarts} times")

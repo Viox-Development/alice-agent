@@ -238,4 +238,5 @@ def test_a_wide_screen_gets_as_many_pixels_as_another(monkeypatch, size, out):
     monkeypatch.setattr(imaging, "screen_capture", Cap)
     monkeypatch.setattr(computer, "_dpi_aware", lambda: None)
     got = live.screen_frame()
-    assert Image.open(io.BytesIO(base64.b64decode(got))).size == out
+    answer = Image.open(io.BytesIO(base64.b64decode(got)))
+    assert answer.size == out

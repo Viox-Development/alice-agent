@@ -198,7 +198,8 @@ def test_registry_helpers_ignore_unknown_names(monkeypatch):
     assert selftools._update("ghost", disabled=True) is None
     selftools.record("ghost", error="boom")
     assert set(selftools.load_registry()) == {"echo"}
-    assert selftools.remove("ghost") == "ghost: not among the tools I wrote"
+    got = selftools.remove("ghost")
+    assert got == "ghost: not among the tools I wrote"
 
 
 def test_listing_when_nothing_was_written_and_with_a_last_error():
@@ -210,7 +211,8 @@ def test_listing_when_nothing_was_written_and_with_a_last_error():
 
 def test_remove_without_a_file_only_turns_it_off():
     _registered()
-    assert selftools.remove("echo") == "echo removed (the file is in the _kaldirilan folder)"
+    got = selftools.remove("echo")
+    assert got == "echo removed (the file is in the _kaldirilan folder)"
     info = selftools.load_registry()["echo"]
     assert info["disabled"] and info["removed"]
 

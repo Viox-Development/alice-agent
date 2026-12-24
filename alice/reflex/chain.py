@@ -19,7 +19,7 @@ from alice.reflex.target import Spec, norm, parse, resolve
 MAX_ACTS = 8
 MOVED = 0.02  # of the window: a thing whose edges moved more than this is not where it was
 
-_QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|«[^»]*»|(?:(?<=\s)|^)'[^']{1,80}'(?=[\s,;.]|$)")
+_QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|«[^»]*»|(?<!\S)'[^']{1,80}'(?=[\s,;.]|$)")
 _SPLIT = re.compile(r"\s*[,;]\s*(?:(?:ve|sonra|ardından|and|then)\s+)*|"
                     r"\s+(?:ve\s+sonra|ve\s+ardından|ve|sonra|ardından|and\s+then|and|then)\s+", re.I)
 _KEY = r"(?P<key>(?:(?:ctrl|alt|shift|win)\s?\+\s?)*(?:enter|escape|esc|tab|space|boşluk|backspace|delete|home|end|f\d{1,2}|[a-z0-9]))"

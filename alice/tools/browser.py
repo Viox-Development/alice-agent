@@ -7,6 +7,7 @@ brain and the reflex loop use it.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import socket
@@ -124,7 +125,7 @@ def screen_box(info: Any) -> tuple[int, int, int, int] | None:
         v = {k: float(info[k]) for k in ("left", "top", "width", "height", "sx", "sy", "ow", "oh", "iw", "ih", "dpr")}
     except (KeyError, TypeError, ValueError):
         return None
-    if any(x != x or x in (float("inf"), float("-inf")) for x in v.values()) or v["dpr"] <= 0:
+    if not all(math.isfinite(x) for x in v.values()) or v["dpr"] <= 0:
         return None
     if v["iw"] <= 0 or v["ih"] <= 0 or v["ow"] < v["iw"] or v["oh"] < v["ih"]:
         return None

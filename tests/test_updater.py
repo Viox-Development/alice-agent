@@ -295,7 +295,7 @@ def test_broken_update_rolls_back_and_is_skipped(repos, monkeypatch, offline):
     clone, origin = repos
     point_at(monkeypatch, clone)
     old = git(clone, "rev-parse", "HEAD")
-    bad = push(origin, "kırık sürüm", "kirik_mod.py")
+    push(origin, "kırık sürüm", "kirik_mod.py")
     (origin / "kirik_mod.py").write_text("def (:\n", encoding="utf-8")
     git(origin, "commit", "-qam", "gerçekten kırık")
     bad = git(origin, "rev-parse", "HEAD")

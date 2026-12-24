@@ -509,7 +509,7 @@ def _prune(path: Path) -> bool:
         try:
             tmp.unlink()
         except OSError:
-            pass
+            pass  # never made, or in use
         return False
 
 

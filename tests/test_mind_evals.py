@@ -53,6 +53,8 @@ def test_nothing_in_alice_knows_the_requests():
 def test_a_number_is_read_however_it_is_written():
     assert numbers("Toplam 1.840 lira") == [1840] and numbers("1.840,50 TL") == [1840.5] and numbers("2 saat 5 dakika") == [2, 5]
     assert numbers("1840.5") == [1840.5] and numbers("95") == [95]
+    for space in (" ", "\u00a0", "\u202f"):  # plain, no-break and narrow no-break
+        assert numbers(f"1{space}840,50 TL") == [1840.5], repr(space)
 
 
 # ------------------------------------------------------------------ the run with a real model, against one that follows the plan
