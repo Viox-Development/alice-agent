@@ -276,7 +276,7 @@ def test_her_own_keyboard_lets_a_media_key_through_in_background_and_no_other_sy
     def keys(names, *a):
         raise NotOwn(f"{names[0]} is Windows' own", system=True)
     sent = []
-    hand = NS(keys=keys, borrow=None, pointer=None, rest=lambda: None)
+    hand = NS(keys=keys, borrow=None, pointer=None, rest=lambda: None, begin=lambda: None, end=lambda: None)
     with own.using(hand, None):
         assert own.pressed(["playpause"], [0xB3], None, None, lambda: sent.append(own.current()))
         assert sent == [None]  # the real key, and only for that moment
