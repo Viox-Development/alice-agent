@@ -167,6 +167,17 @@ def test_a_button_that_only_tells_that_it_is_enabled_cannot_show_that_the_click_
     assert "(unverified)" in out and "before you repeat it" in out and setup.app.result == "Results for 'kedi'"
 
 
+def test_selecting_what_is_selected_already_is_no_failure(setup, monkeypatch):
+    el = FakeUia(setup.app, SEARCH_BUTTON, setup.api, {"SelectionItem"})
+    el.iface_selection_item = SimpleNamespace(CurrentIsSelected=True)
+    setup.ctx.state["ui_elems"][2] = el
+    assert "it is selected already" in desktop.ui_act(setup.ctx, 2, "select") and setup.app.events == []
+    monkeypatch.setattr(FakeUia, "acc", lambda self: SimpleNamespace(Select=lambda how: setattr(el.iface_selection_item, "CurrentIsSelected", True)))
+    el.iface_selection_item.CurrentIsSelected = False
+    out = desktop.ui_act(setup.ctx, 2, "select")
+    assert "msaa:Select" in out and "unverified" not in out  # it shows itself that it is selected
+
+
 def test_turned_off_background_mode_refuses_every_acting_step(setup):
     with feature_flags.override(background_mode=False):
         with pytest.raises(policy.BackgroundRefusalError, match="turned off"):

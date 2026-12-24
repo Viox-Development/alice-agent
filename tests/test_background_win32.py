@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace as NS
 from typing import Any
 
@@ -110,6 +111,45 @@ def test_set_text_and_invoke_update_the_app_without_touching_the_user():
     assert (r2.status, r2.how) == (OK, "msaa:DefaultAction")
     assert _result(app) == "Results for 'kedi'"
     assert api.fg == USER_WINDOW and api.pos == (640, 360)
+
+
+def test_a_classic_button_gets_a_posted_press_and_one_that_does_not_answer_is_not_waited_for(monkeypatch):
+    app, api, ex = _setup()
+    raw = NS(GetCurrentPropertyValue=lambda p: p in (30031, 30090), CurrentIsEnabled=True, CurrentControlType=50000,
+             CurrentClassName="WindowsForms10.BUTTON.app.0.27e58b9_r8_ad1")
+    info = NS(handle=FIELD_WINDOW, process_id=APP_PID, element=raw)
+    assert ex.invoke(win32.UiaElement(NS(element_info=info), api)).how == "msaa:DefaultAction"
+    assert api.posted == [(FIELD_WINDOW, win32.BM_CLICK, 0, 0)]  # its dialog may stay open: the post has come back
+
+    let_go = threading.Event()
+    acc = NS(CurrentDefaultAction="Press", DoDefaultAction=let_go.wait)
+    monkeypatch.setattr(win32, "_legacy", lambda raw: acc)
+    monkeypatch.setattr(win32, "ANSWERS", 0.05)
+    info.handle = 0
+    r = ex.invoke(win32.UiaElement(NS(element_info=info), api))
+    let_go.set()
+    assert (r.status, r.done) == (OK, None) and "may have opened a dialog" in r.detail
+
+    def not_enabled() -> None:
+        e = OSError("COMError")
+        e.hresult = win32.NOT_ENABLED  # type: ignore[attr-defined]
+        raise e
+
+    acc.DoDefaultAction = not_enabled  # what Chromium says for a page that is covered completely
+    r = ex.invoke(win32.UiaElement(NS(element_info=info), api))
+    assert (r.status, r.done) == (UNSUPPORTED, False) and "other windows cover all of it" in r.detail
+
+
+def test_a_window_that_comes_to_the_front_a_moment_later_is_seen_too():
+    app, api, ex = _setup()
+
+    class Late(Button):
+        def invoke(self) -> None:
+            super().invoke()
+            threading.Timer(0.02, lambda: setattr(api, "fg", APP_WINDOW)).start()
+
+    r = ex.invoke(Late(app))
+    assert (r.status, r.done) == (FOCUS_STOLEN, None) and api.fg == USER_WINDOW
 
 
 def test_wm_char_reaches_the_targets_own_window():

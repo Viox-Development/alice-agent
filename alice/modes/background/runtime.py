@@ -83,7 +83,7 @@ def executor_for(el: Any, ctx: Any) -> tuple[Any, Any, Callable[[], Any], Callab
         if not hwnd or api.window_pid(hwnd) != pid:
             raise _refuse("", "the element's window isn't the one the element list was read from; read it again")
         ex = win32.WinBackgroundExecutor(api, win32.bind(api, hwnd))
-        return ex, win32.UiaElement(el), ex.user_state, ex.give_back
+        return ex, win32.UiaElement(el, api), ex.user_state, ex.give_back
     if sys.platform.startswith("linux"):
         from alice.modes.background import linux
 
@@ -131,6 +131,11 @@ def act(
     cache = focus_guard.cache_for(ctx)
     if action == "select" and read_back is None and callable(getattr(element, "selected", None)):
         read_back = element.selected
+        try:
+            if element.selected():
+                return BackgroundResult(OK, "nothing to do: it is selected already", "", True)
+        except Exception:  # noqa: BLE001 - no such state: the step itself shows what is wrong
+            read_back = None
     cards: list[dict[str, Any]] = []
     g = focus_guard.FocusInvariantGuard(ex, key, name, user_state, cache, give_back=give_back, notify=cards.append)
     if method == "set_text":

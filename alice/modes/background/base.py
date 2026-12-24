@@ -16,6 +16,7 @@ from alice.modes.background import FOCUS_STOLEN, OK, REQUIRES_DRIVE, TARGET_GONE
 
 MODIFIERS = ("ctrl", "control", "alt", "option", "win", "windows", "cmd", "command", "super", "meta")
 SETTLE = 0.3  # s an app gets to show the change: a page or a posted message takes a moment
+WATCH = 0.1  # s the front is still watched after an action that shows nothing to wait for
 UIA_TIMEOUT = -2146233083  # UIA_E_TIMEOUT: the app didn't answer in time, which says nothing about whether it acted
 UserState = tuple[Any, tuple[int, int]]  # (the foreground window or app, the pointer position)
 
@@ -85,7 +86,7 @@ class CheckedExecutor:
             sent = act()
         except Exception as e:  # noqa: BLE001 - an action the element doesn't have, an accessibility error
             failed, unsure = f"{type(e).__name__}: {e}", getattr(e, "hresult", None) == UIA_TIMEOUT
-        moved = self._moved(user)
+        moved = self._moved(user, WATCH if read_back is None and (sent or unsure) else 0.0)
         done: bool | None = None if sent or unsure else False
         if read_back is not None:
             done = self._took_effect(read_back, before_state, wait=sent or unsure or bool(moved))
@@ -100,9 +101,11 @@ class CheckedExecutor:
             UNSUPPORTED, how, "the app shows no change: it ignores background input" if sent else failed, done
         )
 
-    def _moved(self, user: UserState) -> str:
-        """What moved since `user`, "" for nothing. The user's window is given back at once."""
-        now = self.user_state()
+    def _moved(self, user: UserState, watch: float = 0.0) -> str:
+        """What moved since `user`, "" for nothing in `watch` seconds. The user's window is given back at once."""
+        end = time.monotonic() + watch
+        while (now := self.user_state()) == user and time.monotonic() < end:
+            time.sleep(0.01)
         if now[0] != user[0]:
             self.give_back(user)
         return check_focus_preserved(user, now)
