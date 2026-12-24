@@ -147,6 +147,15 @@ class Page:
                     raise AssertionError(r["exceptionDetails"].get("exception", {}).get("description", "js error")[:200])
                 return r["result"].get("value")
 
+    def tap_until(self, expr, shown):
+        for _ in range(4):
+            self.tap(expr)
+            time.sleep(1.5)
+            if self.js(f"!!document.querySelector('{shown}')?.getBoundingClientRect().width"):
+                return
+            print("pressed again:", expr, [(n.get("class"), n.get("bounds")) for n in nodes() if "WebView" in n.get("class", "")])
+        raise AssertionError(f"{expr} didn't open {shown}")
+
     def tap(self, expr, seconds=25.0):
         """A real touch in the middle of the element that the expression names."""
         if not expr.startswith("(") and "document" not in expr:
@@ -159,7 +168,11 @@ class Page:
         wait(expr, where, seconds)
         time.sleep(0.6)  # an animation, the keyboard
         x, y = wait(expr, where, seconds)
-        web = [n for n in nodes() if "WebView" in n.get("class", "")]
+        every = nodes()
+        same = [n for n in every if expr.startswith("document.querySelector(\"#") and n.get("resource-id") == expr[24:-2]]
+        if len(same) == 1 and box(same[0])[2] > box(same[0])[0]:  # Android itself knows where the element is
+            return tap_node(same[0])
+        web = sorted((n for n in every if "WebView" in n.get("class", "")), key=lambda n: -(box(n)[3] - box(n)[1]))
         x0, y0 = box(web[0])[:2] if web else (0, 0)
         sh(f"input tap {int(x + x0)} {int(y + y0)}")
         time.sleep(0.5)
@@ -268,7 +281,7 @@ def b_sign_in():
         tap_node(n)
         time.sleep(2)
     if "v-start" in view:
-        page.tap("#to-password")
+        page.tap_until("#to-password", "#user")
     elif "v-password" not in view:
         page.tap("#to-other")
         page.tap("#password")
@@ -283,7 +296,7 @@ def b_sign_in():
     sh("input keyevent 66")
 
     def back():
-        if find("Last step: say yes on another device"):
+        if find("Last step: say yes on another device") is not None:
             return True
         n = find("Open ALICE|Back to ALICE|Open$|Go back|^Continue$")
         if n is not None:
