@@ -38,6 +38,23 @@ the morning.
 Every note is copied before. **Memory care** on the Memory page shows what she did, and **Undo this run** takes it back.
 **Tidy now** starts it by hand.
 
+She only ever takes back what she wrote herself that night, and never deletes a note.
+
+## When notes disappear
+
+If a great many notes vanish from one device at once, the others keep theirs and ALICE asks you on the Memory page:
+**Keep them** brings them back everywhere, **Delete them** lets them go. What a device deletes for another one stays in
+`~/.alice/sync/memory-trash/` for 30 days.
+
+To put notes back from a copy (one of `~/.alice/backups/kasa-care/`, a day of `memory-trash`, or your own):
+
+```bash
+alice memory restore FOLDER           # says what it would do
+alice memory restore FOLDER --apply   # does it
+```
+
+It overwrites nothing: a note that you have in another version stays, and the copy's goes next to it.
+
 ## Your projects
 
 ALICE also knows the code projects on your computer, so "open my Unity project" is enough. She finds them herself in the

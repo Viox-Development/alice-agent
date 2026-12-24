@@ -62,9 +62,11 @@ def read_list(text: Any, now: float) -> dict[str, Any]:
     at = value.get("updated")
     if type(at) not in (int, float) or not math.isfinite(at) or not 0 <= at <= mem.MAX_MTIME:
         at = now
+    gone = mem.parse_gone(value)
+    sure = sorted(mem.parse_sure(value) & set(gone))
     return {"v": mem.VERSION, "side": SIDE, "updated": at, "files": {k: list(v) for k, v in files.items()},
             "hist": {k: v for k, v in mem.parse_hist(value).items() if k in files},
-            "gone": {k: list(v) for k, v in mem.parse_gone(value).items()}}
+            "gone": {k: list(v) for k, v in gone.items()}, **({"sure": sure} if sure else {})}
 
 
 class WebNotes:

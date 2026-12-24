@@ -45,11 +45,13 @@ class Post:
         mail._queue.join()
 
     def code(self, address):
+        """The code in the newest mail to the address. A mail without a code (the news that Google was added) can be
+        the newest for a moment: the code mail queued after it is still on its way from the mail thread."""
         for _ in range(200):
-            newest = self.sent[-1] if self.sent else ("", None)
-            # Another mail, one without a code, may still be the newest: they go out from a thread of their own
-            if newest[0] == address and (code := re.search(r"\n    (\d{6})\n", newest[1].get_content())):
-                return code.group(1)
+            if self.sent and self.sent[-1][0] == address:
+                found = re.search(r"\n    (\d{6})\n", self.sent[-1][1].get_content())
+                if found:
+                    return found.group(1)
             time.sleep(0.01)
         raise AssertionError("no mail with a code came")
 
@@ -130,6 +132,23 @@ def server(tmp_path):
     s = Server(tmp_path)
     yield s
     s.store.close()
+
+
+def test_the_post_waits_past_a_newer_mail_without_a_code(monkeypatch):
+    """The news that Google was added goes out before the code asked for after it, from the mail thread: for a moment
+    it is the newest mail (#1785)."""
+    made = mailer.Mailer(settings.Mail("smtp.example", 465, "u", "p", "alice@alice.example", 90))
+    post = Post()
+    post.send_message(made.message("ada@example.com", "", "en"), to_addrs=["ada@example.com"])
+    waits = []
+
+    def sleep(seconds):  # the mail thread hands the code mail over while the test waits
+        waits.append(seconds)
+        if len(waits) == 3:
+            post.send_message(made.message("ada@example.com", "123456", "en"), to_addrs=["ada@example.com"])
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    assert post.code("ada@example.com") == "123456" and len(waits) == 3
 
 
 def by_mail(server, app, address="ada@example.com", mode="signin"):

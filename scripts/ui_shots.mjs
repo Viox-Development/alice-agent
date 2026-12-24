@@ -999,13 +999,44 @@ async function liveShots() {
   }
   await ctx.close();
 }
+// The question on the Memory page when very many notes are about to be deleted at once (alice/sync/memory.py), on both pages.
+async function memoryAsked() {
+  const now = Date.now() / 1000;
+  const notes = ["people/Ada.md", "people/Bob.md", "projects/Greenhouse.md", "Shopping.md"].map((path, i) => ({ path, size: 90, mtime: now - 3600 * i }));
+  for (const [name, more, open] of [
+    ["desktop", { viewport: { width: 1440, height: 900 } }, () => showKasa()],
+    ["phone", { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, () => show("mem")]]) {
+    const ctx = await browser.newContext({ ...more, reducedMotion: "reduce", bypassCSP: true });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(`memory ${name}: ${e.message}`));
+    await page.route("**/api/kasa/tree*", (r) => r.fulfill({ json: { ok: true, vault: "", notes, asked: { id: "x", n: 48 } } }));
+    await page.route("**/api/kasa/note?*", (r) => r.fulfill({ json: { ok: true, path: notes[0].path, content: "# Ada\n\nLikes tea without sugar.", sha256: "0", backlinks: [], outgoing: [] } }));
+    let said = null;
+    await page.route("**/api/kasa/asked", (r) => { said = r.request().postDataJSON(); return r.fulfill({ json: { ok: true } }); });
+    await page.goto(name === "desktop" ? `${base}/?desktop&t=${token}` : `${base}/m?t=${token}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((n) => document.readyState === "complete" && (n === "desktop" ? typeof showKasa === "function" : !!document.getElementById("v-mem")), name, { timeout: 30000 });
+    await page.waitForTimeout(1200);
+    await page.evaluate(open);
+    const box = page.locator(name === "desktop" ? ".kasa-asked" : ".mk-asked");
+    await box.waitFor({ timeout: 10000 }).catch(() => errors.push(`memory ${name}: the question does not show`));
+    for (const theme of THEMES) {
+      await setTheme(page, theme);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(out, `${name}-memory-asked-${theme}.jpg`), type: "jpeg", quality: 80 });
+    }
+    await box.locator("button").first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    if (!said || said.keep !== true || said.id !== "x" || await box.count()) errors.push(`memory ${name}: "Keep them" was not said, or the question stayed`);
+    await ctx.close();
+  }
+}
 async function wzLoadForShot(page) {
   await page.evaluate(async () => { await wzLoad(); openWizard(4); });
   await page.waitForTimeout(500);
 }
 
 try {
-  // "account", "cloud", "live", "layers", "desktop", "phone", or some of them with commas: just those pictures (a quick run)
+  // "account", "cloud", "memory", "live", "layers", "desktop", "phone", or some of them with commas: just those pictures (a quick run)
   const only = (process.env.SHOTS_ONLY || "").split(",").filter(Boolean), want = (group) => !only.length || only.includes(group);
   if (want("layers")) { try { await settingsLayers(); } catch (e) { errors.push(`settings layers: ${e.message}`); } }
   if (want("layers")) await layerChecks({ browser, base, token, bundle, out, errors, setTheme });
@@ -1016,6 +1047,7 @@ try {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
     try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
   }
+  if (want("memory")) { try { await memoryAsked(); } catch (e) { errors.push(`memory: ${e.message}`); } }
   if (want("account")) {
     try { await accountShots(); } catch (e) { errors.push(`desktop account: ${e.message}`); }
     if (cloudBase) { try { await signInPage(); } catch (e) { errors.push(`sign-in page: ${e.message}`); } }

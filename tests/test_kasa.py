@@ -473,41 +473,72 @@ def test_an_empty_note_can_be_filled_and_crlf_is_not_added(vault):
     assert kasa.save_note("notes/bos.md", "x", first["sha256"])["status"] == "conflict"
 
 
-def test_night_care_snapshots_limits_and_undoes(vault, monkeypatch):
+def test_night_care_knows_limits_and_undoes_its_own_writes(vault, monkeypatch):
     from alice import kasa_care
+    from alice.tools import ToolContext
+    from alice.tools.base import ToolError
 
     (vault / "notes").mkdir(exist_ok=True)
-    (vault / "notes" / "bakim-a.md").write_text("# A\n\n[[olmayan-not]]\n", encoding="utf-8")
+    for name in "abc":
+        (vault / "notes" / f"bakim-{name}.md").write_text(f"# {name}\n\n[[olmayan-not]]\n", encoding="utf-8")
     monkeypatch.setattr(kasa_care, "findings", lambda: {"broken_links": [{"source": "notes/bakim-a.md"}]})
+    ctx = ToolContext(cwd=vault, config=None)
 
-    def careful(prompt):  # an agent that fixes one note and asks one question
+    def edit(memory, rel, old, new):
+        said = json.loads(memory.run(ctx, ["note-read", rel]).text)
+        return memory.run(ctx, ["note-edit"], json.dumps({"source": rel, "expected_sha256": said["sha256"], "edits": [{"old": old, "new": new}]}))
+
+    def careful(prompt, memory):  # an agent that fixes notes and asks one question, while others write too
         assert "at most 2 notes" in prompt
-        (vault / "notes" / "bakim-a.md").write_text("# A\n\nduzeltildi\n", encoding="utf-8")
+        assert not edit(memory, "notes/bakim-a.md", "[[olmayan-not]]", "duzeltildi").is_error
+        (vault / "notes" / "baskasi.md").write_text("from a chat", encoding="utf-8")
+        assert not memory.run(ctx, ["note-create"], json.dumps({"source": "notes/bakim-yeni.md", "text": "# Yeni\n"})).is_error
+        assert not edit(memory, "notes/bakim-a.md", "duzeltildi", "iyi").is_error  # the same one again counts once
+        with pytest.raises(ToolError, match="most"):
+            edit(memory, "notes/bakim-b.md", "[[olmayan-not]]", "x")
+        for args in (["receipt-forget", "--apply"], ["sync"], ["ingest"], ["companion-compact"], []):
+            with pytest.raises(ToolError):
+                memory.run(ctx, args, "{}")
+        for bad in ("", "[]", '{"source": "../x.md"}', '{"source": 5}'):
+            with pytest.raises(ToolError):
+                memory.run(ctx, ["note-edit"], bad)
+        with pytest.raises(ToolError):
+            memory.run(ctx, ["note-edit", "--file", "x.json"], "{}")
         return '```json\n{"summary": "Kirik baglanti duzeltildi.", "questions": ["Hangisi dogru?"]}\n```'
 
     cfg = type("C", (), {"data": {"memory": {"care_limit": 2}}})()
     rec = kasa_care.run(cfg, agent=careful, force=True)
-    assert rec["status"] == "changed" and [c["path"] for c in rec["changes"]] == ["notes/bakim-a.md"]
+    assert rec["status"] == "changed" and [(c["path"], c["kind"]) for c in rec["changes"]] == [
+        ("notes/bakim-a.md", "changed"), ("notes/bakim-yeni.md", "created")]
     assert rec["questions"] == ["Hangisi dogru?"] and rec["summary"]
     assert kasa_care.for_brief()["questions"] == ["Hangisi dogru?"]
-    assert kasa_care.undo(rec["id"])["restored"] == ["notes/bakim-a.md"]
+    assert kasa_care.undo(rec["id"])["restored"] == ["notes/bakim-a.md", "notes/bakim-yeni.md"]
     assert "olmayan-not" in (vault / "notes" / "bakim-a.md").read_text(encoding="utf-8")
+    assert not (vault / "notes" / "bakim-yeni.md").exists() and list(kasa.trash_dir().rglob("bakim-yeni.md"))
+    assert (vault / "notes" / "baskasi.md").read_text(encoding="utf-8") == "from a chat"
 
-    def wild(prompt):  # changes too much and deletes: the whole run is rolled back
-        for i in range(4):
-            (vault / "notes" / f"bakim-yeni-{i}.md").write_text("x", encoding="utf-8")
-        (vault / "notes" / "bakim-a.md").unlink()
-        return "{}"
 
-    rec = kasa_care.run(cfg, agent=wild, force=True)
-    assert rec["status"] == "rolled_back"
-    assert (vault / "notes" / "bakim-a.md").is_file()
-    assert not any((vault / "notes").glob("bakim-yeni-*.md"))
+def test_night_care_undo_leaves_a_note_that_others_wrote_too(vault, monkeypatch):
+    from alice import kasa_care
+
+    note = vault / "notes" / "ortak.md"
+    note.parent.mkdir(exist_ok=True)
+    note.write_text("bir", encoding="utf-8")
+    memory = kasa_care.CareMemory(kasa_care.snapshot("20261223-120000"), 8)
+    note.write_text("care", encoding="utf-8")
+    memory._wrote("notes/ortak.md", b"bir")
+    note.write_text("care again", encoding="utf-8")
+    memory._wrote("notes/ortak.md", b"a device wrote this in between")
+    change = memory.changes()[0]
+    assert change["shared"] and change["before"] == hashlib.sha256(b"bir").hexdigest()
+    kasa_care._save([{"id": "20261223-120000", "at": 1.0, "own": True, "changes": [change]}])
+    assert kasa_care.undo("20261223-120000")["skipped"] == ["notes/ortak.md"]
+    assert note.read_text(encoding="utf-8") == "care again"
 
 
 def test_night_care_with_nothing_to_fix_makes_no_model_call(vault, monkeypatch):
     from alice import kasa_care
 
     monkeypatch.setattr(kasa_care, "findings", lambda: {})
-    rec = kasa_care.run(None, agent=lambda p: pytest.fail("no model call"), force=True)
+    rec = kasa_care.run(None, agent=lambda p, m: pytest.fail("no model call"), force=True)
     assert rec["status"] == "clean"

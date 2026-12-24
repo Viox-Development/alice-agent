@@ -31,9 +31,10 @@ class Piano:
         self.log: list[tuple[float, str, bool]] = []
         self.at = (0, 0)
         self.on_call = lambda what: None
+        self.clock = time.perf_counter  # what the moment of a note is read from
 
     def note(self, what, down):
-        self.log.append((time.perf_counter(), what, down))
+        self.log.append((self.clock(), what, down))
         self.on_call(what)
 
     def moveTo(self, x, y, _pause=True):
@@ -48,6 +49,78 @@ class Piano:
     def starts(self):
         first = self.log[0][0]
         return [(round(t - first, 3), w) for t, w, d in self.log if d]
+
+
+class Turns:
+    """A clock that goes on only while everybody who uses it sleeps, and then jumps to the first of them to wake up. The tune's
+    thread and the test take turns on it in the same order on every machine: what is checked is the beat that was meant, not
+    how late a busy runner woke up from a sleep (#1798)."""
+
+    STUCK = 10.0  # real s a sleeper waits for somebody who is awake but doesn't use the clock; then time goes on, and the test fails
+
+    def __init__(self):
+        self.t = 100.0
+        self.stuck = 0
+        self._turn = threading.Condition()
+        self._users: dict[threading.Thread, float | None] = {}  # when each wakes up, None while it is awake
+
+    def joins(self, thread):
+        """Somebody who keeps time with it from now on, even before they start."""
+        with self._turn:
+            self._users.setdefault(thread, None)
+
+    def now(self):
+        with self._turn:
+            self._users.setdefault(threading.current_thread(), None)
+            return self.t
+
+    def sleep(self, seconds):
+        with self._turn:
+            me = threading.current_thread()
+            self._users[me] = wake = self.t + max(0.0, seconds)
+            give_up = time.monotonic() + self.STUCK
+            while self.t < wake:
+                gone = [th for th in self._users if th.ident is not None and not th.is_alive()]
+                for th in gone:
+                    del self._users[th]
+                if any(w is None for w in self._users.values()):
+                    if time.monotonic() < give_up:
+                        self._turn.wait(0.002)
+                        continue
+                    self.stuck += 1
+                self.t = max(self.t, min(w for w in self._users.values() if w is not None))
+                for th, w in self._users.items():
+                    if w is not None and w <= self.t:
+                        self._users[th] = None  # awake from here on, before anybody else's turn
+                self._turn.notify_all()
+                give_up = time.monotonic() + self.STUCK
+            self._users[me] = None
+
+    def spin(self, at):
+        self.sleep(at - self.now())
+
+    def wait(self, event, seconds):
+        if not event.is_set():
+            self.sleep(seconds)
+        return event.is_set()
+
+
+@pytest.fixture
+def turns(desk, monkeypatch):
+    """The tune and the test on one clock of their own."""
+    clock = Turns()
+    clock.now()  # the test itself
+    begin = play.Tune.begin
+
+    def joined(tune):  # from before its thread starts: the test's first sleep doesn't run ahead of it
+        clock.joins(tune.thread)
+        begin(tune)
+
+    monkeypatch.setattr(play.Tune, "begin", joined)
+    monkeypatch.setattr(play, "CLOCK", clock)
+    desk.pg.clock = clock.now
+    yield clock
+    assert not clock.stuck, "somebody waited for something else than the clock: the beat depended on the machine again"
 
 
 @pytest.fixture(autouse=True)
@@ -138,14 +211,16 @@ def test_what_can_not_be_played_is_said_before_the_first_note(part, more, says):
         score(part, **more)
 
 
-def test_it_keeps_the_beat(desk):
+def test_it_keeps_the_beat(desk, turns):
+    t = turns.now()
     text = desk.do(parts=["a:1 s:0.5 d:0.5 f+g:1", "q:3"], tempo=300)
     got = desk.pg.starts()
+    assert desk.pg.log[0][0] - t == pytest.approx(play.FIRST, abs=0.001), "the first note waits for its moment too"
     want = [0, 0, 0.2, 0.3, 0.4, 0.4]
     assert sorted(w for _t, w in got) == ["a", "d", "f", "g", "q", "s"]
-    assert all(abs(t - w) < 0.03 for (t, _), w in zip(got, want)), got
+    assert all(abs(t - w) < 0.001 for (t, _), w in zip(got, want)), got
     assert sum(1 if d else -1 for _t, _w, d in desk.pg.log) == 0
-    assert text.startswith("done: played 5 notes in 0.6 s") and "NOT CONFIRMED" in text, "nothing was seen, and there is nothing to hear with"
+    assert text.startswith("done: played 5 notes in 0.6 s, each in time") and "NOT CONFIRMED" in text, "nothing was seen, and there is nothing to hear with"
 
 
 @pytest.mark.parametrize("how", ["cancel", "words", "taken", "window"])
@@ -178,18 +253,18 @@ def test_it_stops_at_once_and_lets_go(desk, monkeypatch, how):
     assert "of 61 notes" in str(e.value)
 
 
-def test_a_long_song_goes_on_between_two_calls(desk, monkeypatch):
+def test_a_long_song_goes_on_between_two_calls(desk, turns, monkeypatch):
     """The next part is asked for before the last one ends, and follows on the same clock."""
     monkeypatch.setattr(play, "AHEAD", 0.4)
-    t = time.perf_counter()
+    t = turns.now()
     first = desk.do(parts=["do re mi do"], keys=["do = a", "re = s", "mi = d"], tempo=300, more=True)
-    assert "send the next part now" in first and time.perf_counter() - t < 0.75
-    time.sleep(0.2)  # the model writes
+    assert "send the next part now" in first and turns.now() - t < 0.75
+    turns.sleep(0.2)  # the model writes
     second = desk.do(parts=["mi re do -:1"], more=True)  # the names and the tempo are known
     last = desk.do(parts=["re"])
     got = desk.pg.starts()
     assert [w for _t, w in got] == ["a", "s", "d", "a", "d", "s", "a", "s"]
-    assert [t for t, _w in got] == pytest.approx([0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.6], abs=0.03)
+    assert [t for t, _w in got] == pytest.approx([0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.6], abs=0.001)
     assert "stood still" not in second + last and "played 8 notes" in last and going_on.now(desk.ctx) is None
 
 

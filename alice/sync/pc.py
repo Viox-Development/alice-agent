@@ -112,7 +112,11 @@ class PcSync:
                  memory: Callable[[], mem.MemorySync | None] = memory_sync,
                  logins: Callable[[], lg.LoginSync | None] | None = None,
                  upload: Callable[[Any], bool] = upload_ok,
-                 choices: Callable[[Any], dict[str, Any]] = upload_choices):
+                 choices: Callable[[Any], dict[str, Any]] = upload_choices,
+                 asks: Callable[[int], None] | None = None):
+        """asks: told once when so many notes are about to be deleted at once that the person is asked first."""
+        self.asks = asks
+        self._asked = ""
         self.client = client
         self.upload = upload
         self.choices = choices
@@ -163,6 +167,8 @@ class PcSync:
             except Exception as e:  # noqa: BLE001
                 self._error("memory", e)
                 out["memory"] = "error"
+            else:
+                self._tell_asked(sync)
             try:
                 ls = self.logins() if self.logins is not None else login_sync(
                     chosen["new_logins"], chosen.get("all_keys") is True)
@@ -172,6 +178,13 @@ class PcSync:
                 self._error("logins", e)
                 out["logins"] = "error"
         return out
+
+    def _tell_asked(self, sync: Any) -> None:
+        asked = mem.ask(sync.home) if isinstance(sync, mem.MemorySync) else None
+        which = asked["id"] if asked else ""
+        if asked and which != self._asked and self.asks is not None:
+            self.asks(len(asked["notes"]))
+        self._asked = which
 
     def _error(self, part: str, e: Exception) -> None:
         now = self.clock()
