@@ -336,6 +336,59 @@ def test_catch_presses_when_it_shows(desk, monkeypatch):
     assert not desk.pg.log
 
 
+class Steps:
+    """A clock that moves only when somebody sleeps: one look at the screen is one step, on every machine."""
+
+    def __init__(self):
+        self.t = 100.0
+
+    def now(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += max(0.0, seconds)
+
+    def spin(self, at):
+        self.t = max(self.t, at)
+
+    def wait(self, event, seconds):
+        self.sleep(seconds)
+        return event.is_set()
+
+
+@pytest.mark.parametrize("hold", [False, True])
+def test_one_odd_picture_inside_a_lit_lamp_is_not_a_new_lamp(desk, monkeypatch, hold):
+    """#1824: five lamps, each with one look in the middle that doesn't show the colour. Five presses, one for each lamp, on the
+    first look that shows it; the fifth lamp is reached, not skipped because a lamp was counted twice."""
+    from PIL import Image
+
+    from alice.reflex import close_up
+
+    clock = Steps()
+    monkeypatch.setattr(play, "CLOCK", clock)
+    desk.pg.clock = clock.now
+    lamp = ["dark"] * 8 + ["green"] * 4 + ["grey"] + ["green"] * 4  # the odd look is neither dark nor green
+    frames = ["dark"] + lamp * 5 + ["dark"] * 400  # the first one is what is there before
+    lit, seen = [], []
+
+    def look(box, *a, **k):
+        what = frames[min(len(seen), len(frames) - 1)]
+        if what == "green" and seen and seen[-1] == "dark":  # a lamp comes on
+            lit.append(clock.now())
+        seen.append(what)
+        colour = {"dark": (0, 0, 0), "green": (0, 255, 0), "grey": (90, 90, 90)}[what]
+        return Image.new("RGB", (box.width, box.height), colour)
+
+    monkeypatch.setattr(close_up, "capture", look)
+    catch = {"at": [500, 500], "press": "space", "colour": "#00ff00", "hold": hold}
+    text = desk.do(catch=[catch], seconds=5, most=5)
+    ups = [t for t, w, d in desk.pg.log if w == "space" and not d]
+    assert [t for t, w, d in desk.pg.log if w == "space" and d] == lit and len(lit) == 5, desk.pg.log
+    assert "pressed 5 times" in text and len(ups) == 5
+    if hold:  # let go once a lamp is off, two looks after its last green one, not at the odd look; the fifth when it stops
+        assert all(t - p > 0.004 * 9 for p, t in zip(lit[:4], ups))
+
+
 def test_the_live_service_gets_all_of_it():
     (d,) = declarations([play.Play().spec()])
     assert d["description"] == play.Play.description, "cut at 1000 letters otherwise"

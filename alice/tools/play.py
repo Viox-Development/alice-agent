@@ -38,6 +38,7 @@ MODIFIERS = ("shift", "ctrl", "alt")
 SILENCE = "-"
 CHANGED = 60  # 0-255: a place has changed when a channel of its colour did by this much
 SPOT = 4  # px each way of the place that is watched
+GONE = 2  # looks in a row without it before a place counts as off again: one odd picture inside a lit lamp is no new lamp (#1824)
 MOST_CATCH = 120.0  # s
 AHEAD = 12.0  # s before a part ends the model is asked for the next one, so that it follows without a gap
 WAITS = 10.0  # s the instrument waits for a next part that was announced and has not come
@@ -420,6 +421,7 @@ class Trap:
     was: tuple[int, ...] = ()
     on: bool = False
     hits: int = 0
+    gone: int = 0  # looks in a row it hasn't shown since it was on
 
     def shows(self, now: tuple[int, ...]) -> bool:
         if self.colour is not None:
@@ -486,6 +488,12 @@ def press_when_seen(clock: Playing, traps: list[Trap], down: Down, screen: Regio
         looked = CLOCK.now()
         for t, now in zip(traps, _colours(traps, box, capture(box))):
             shows = t.shows(now)
+            if shows:
+                t.gone = 0
+            elif t.on:
+                t.gone += 1
+                if t.gone < GONE:
+                    continue  # still on: one look in between that missed it doesn't end it
             if shows and not t.on:
                 hits += 1
                 t.hits += 1
