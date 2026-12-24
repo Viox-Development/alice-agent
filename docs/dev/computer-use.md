@@ -162,10 +162,10 @@ What each system can do (`alice/modes/background/capabilities.py`; a test keeps 
 
 | Action | windows | macos | linux-x11 | linux-wayland |
 |---|---|---|---|---|
-| press a button, link or menu item | UIA Invoke | AXPress | AT-SPI Action | no |
-| switch a check box or toggle | UIA Toggle | AXPress | AT-SPI Action | no |
-| select a list or tab item | UIA SelectionItem | AXPick | AT-SPI Selection | no |
-| set a field's text | UIA Value | AXValue | AT-SPI EditableText | no |
+| press a button, link or menu item | MSAA default action | AXPress | AT-SPI Action | no |
+| switch a check box or toggle | MSAA default action | AXPress | AT-SPI Action | no |
+| select a list or tab item | MSAA Select | AXPick | AT-SPI Selection | no |
+| set a field's text | MSAA value | AXValue | AT-SPI EditableText | no |
 | type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | a keyboard of her own | no |
 | click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | a pointer of her own (XInput 2) | no |
 | scroll the wheel | WM_MOUSEWHEEL to the target's window | no | a pointer of her own | no |
