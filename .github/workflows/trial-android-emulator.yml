@@ -33,18 +33,22 @@ jobs:
           ./gradlew --no-daemon -q assembleDebug
           ls -l app/build/outputs/apk/debug/
       - name: Emulator
+        env:
+          ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
         run: |
+          mkdir -p "$ANDROID_AVD_HOME"
           sudo chmod 666 /dev/kvm; ls -l /dev/kvm
           BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
           IMG="system-images;android-$API;google_apis;x86_64"
           # licences: only those the runner image already accepted; a new question gets no answer and fails here
-          "$BIN/sdkmanager" --install platform-tools emulator "$IMG" < /dev/null | tail -3
+          "$BIN/sdkmanager" --install platform-tools emulator "$IMG" < /dev/null | tr "\r" "\n" | tail -2
           echo no | "$BIN/avdmanager" create avd -n trial -k "$IMG" -d pixel_6 --force
-          mkdir -p out
+          mkdir -p out "$ANDROID_AVD_HOME"; df -h / | tail -1
+          sed -i 's/^disk.dataPartition.size.*/disk.dataPartition.size=4G/' "$ANDROID_AVD_HOME/trial.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd trial -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 4096 -cores 3 > out/emulator.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           ADB="$ANDROID_HOME/platform-tools/adb"
-          timeout 420 "$ADB" wait-for-device
+          timeout 180 "$ADB" wait-for-device || { tail -40 out/emulator.log; exit 1; }
           for i in $(seq 1 200); do [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
           "$ADB" root; sleep 3; "$ADB" wait-for-device
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do "$ADB" shell settings put global $s 0; done
