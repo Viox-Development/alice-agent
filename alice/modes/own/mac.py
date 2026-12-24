@@ -1,0 +1,403 @@
+"""ALICE's own hand on macOS (#1827), in Background mode. The user's pointer, typing and app in front stay as they are.
+
+macOS gives a mouse event only to the app under the one system pointer: what is posted to a single process (`CGEventPostToPid`)
+arrives there when it is a key and is dropped when it is a click, a wheel or a drag (measured on macOS 26 with a Cocoa window
+and Safari behind the user's). So:
+
+- a click presses what lies under the point through Accessibility (`AXPress`), or puts the caret into a text field (`AXFocused`);
+- keys and text go as keyboard events to the process of that window. Plain keys, Shift and letters of any alphabet arrive. Command
+  is refused: the app looks its menus up for the window in front, so Cmd+A does nothing in a window behind.
+- a double click, a right click, the wheel, hovering and drawing are refused (`NotOwn`).
+
+There is a way to send real clicks to a window behind (SkyLight), but it is a private framework of Apple's; it isn't used."""
+
+from __future__ import annotations
+
+import sys
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterator
+
+from alice.modes.own import NotOwn
+from alice.modes.own.base import OwnHand, alices
+from alice.tools.base import ToolError
+
+# Virtual key codes (HIToolbox/Events.h). They name places of an ANSI keyboard; a letter also carries its character
+KEYS = {"enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, "escape": 53, "esc": 53, "delete": 117, "home": 115, "end": 119, "pageup": 116,
+        "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126, "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
+        "f9": 101, "f10": 109, "f12": 111}
+LETTERS = dict(zip("asdfghzxcv", range(10))) | {"b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37,
+                                                "j": 38, "k": 40, "n": 45, "m": 46}
+SHIFT, CTRL, ALT = 0x20000, 0x40000, 0x80000
+FN = 0x800000 | 0x200000  # a real keyboard sets these with the arrows and the keys beside them
+MODIFIERS = {"shift": SHIFT, "ctrl": CTRL, "alt": ALT, "option": ALT}
+ARROWS = frozenset({"left", "right", "up", "down"})
+FAR = ARROWS | {"home", "end", "pageup", "pagedown", "delete"}
+COMMAND = frozenset({"command", "cmd", "win", "winleft", "winright"})
+SYSTEM_KEYS = frozenset({"capslock", "fn", "f11", "volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack", "stop", "sleep", "printscreen"})
+FIELDS = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
+WHOLE = frozenset({"AXApplication", "AXWindow", "AXSheet", "AXWebArea", "AXScrollArea"})  # nothing above these is the thing under the point
+UP = 6  # parents looked at: the words on a button are a thing of their own
+STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
+FOCUS = 0.5  # s a field has to say that it has the caret
+PRESS, PACE = 0.02, 0.004  # s a key is down; s for a character
+FRONT = 0.4  # s after a press in which an app that came to the front is sent back
+
+
+@dataclass(frozen=True)
+class Window:
+    number: int
+    pid: int
+    title: str
+    rect: tuple[int, int, int, int]
+    app: str = ""
+
+
+@dataclass
+class Thing:
+    """What accessibility says lies at a point, or has the caret."""
+
+    ref: Any
+    role: str = ""
+    subrole: str = ""
+    name: str = ""
+    actions: frozenset[str] = field(default_factory=frozenset)
+
+
+class MacHand(OwnHand):
+    only_hers = True
+
+    def __init__(self, api: Any, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                 show: Callable[[int, int], Any] | None = None):
+        super().__init__(api, clock, sleep, show)
+        self._window_since = 0.0
+        self._front_then = 0
+
+    def free(self) -> None:
+        self._grip.clear()
+
+    leave = free
+
+    # ------------------------------------------------------------------ mouse
+    def move(self, x: int, y: int) -> None:
+        """Her pointer on the HUD; the app hears of it only when something is pressed (`hovers`)."""
+        self._emergency()
+        self._moved(x, y)
+
+    def hovers(self, x: int, y: int) -> None:
+        raise NotOwn("on macOS an app shows what lies under the pointer only for the user's own")
+
+    def click(self, x: int, y: int, button: str = "left", clicks: int = 1, interval: float = 0.0) -> None:
+        x, y = int(x), int(y)
+        if clicks <= 0:
+            return self.move(x, y)
+        self._emergency()
+        if button != "left" or clicks > 1:
+            raise NotOwn(f"macOS gives a {'double' if button == 'left' else button} click only to the user's own mouse")
+        if self._grip:
+            raise NotOwn(f"macOS gives a click with {'+'.join(self._grip)} only to the user's own mouse")
+        window = self.api.window_at(x, y)
+        if window is None:
+            raise NotOwn("there is no window at that point")
+        front = self.api.active_pid()
+        thing = self._pressable(window, x, y)
+        self._moved(x, y, show=False)
+        if thing.role in FIELDS:
+            self.api.focus(thing)
+            end = self.clock() + FOCUS
+            while not self.api.focused(thing):
+                if self.clock() >= end:
+                    raise NotOwn("the text field at that point doesn't take the caret while its window is behind")
+                self.sleep(0.02)
+        elif not self.api.press(thing):
+            raise NotOwn("the thing at that point refused to be pressed without the user's own mouse")
+        self._mine(window)
+        self._keep_front(front, window.pid)
+
+    def _pressable(self, window: Window, x: int, y: int) -> Thing:
+        thing = self.api.thing_at(window.pid, x, y)
+        for _ in range(UP):
+            if thing is None or thing.role in WHOLE:
+                break
+            if thing.role in FIELDS or "AXPress" in thing.actions:
+                return thing
+            thing = self.api.parent(thing)
+        raise NotOwn("nothing at that point can be pressed without the user's own mouse: macOS sends no click to a window behind")
+
+    def _keep_front(self, front: int, pid: int) -> None:
+        """An app that brings itself to the front because of her press goes back; not when the user went there."""
+        if not front or front == pid:
+            return
+        end, at = self.clock() + FRONT, self.api.cursor()
+        while self.clock() < end:
+            if self.api.active_pid() == pid and self.api.cursor() == at:
+                self.api.activate(front)
+                return
+            self.sleep(0.02)
+
+    def mouse_down(self, x: int, y: int, button: str = "left") -> None:
+        raise NotOwn("macOS gives a drag or a stroke only to the user's own mouse")
+
+    def mouse_up(self) -> None:
+        self._down = None
+
+    def scroll(self, delta: int, x: int | None = None, y: int | None = None, sideways: bool = False) -> None:
+        raise NotOwn("macOS gives the wheel only to the window under the user's own pointer; pageup and pagedown may do it")
+
+    # ------------------------------------------------------------------ keyboard
+    def hold(self, name: str) -> Callable[[], None]:
+        from alice.safety.killswitch import held_tracker
+
+        self._grip[name] = self.HOLDS[name]
+
+        def up() -> None:
+            held_tracker.unregister_callback(up)
+            self._grip.pop(name, None)
+
+        held_tracker.register_callback(up)
+        return up
+
+    @staticmethod
+    def codes(names: list[str]) -> list[int | None]:
+        """1 for a name that is a key, None for one that is none."""
+        return [1 if len(n) == 1 or n in KEYS or n in MODIFIERS or n in COMMAND or n in SYSTEM_KEYS else None for n in names]
+
+    def keys(self, names: list[str], vks: list[int], seconds: float | None = None, rest: Callable[[float], Any] | None = None) -> None:
+        wanted, said = {*names, *self._grip}, "+".join(names)
+        if wanted & SYSTEM_KEYS:
+            raise NotOwn(f"{said} is macOS' own, not the app's", system=True)
+        if wanted & COMMAND:
+            raise NotOwn(f"an app takes {said} only while its window is in front")
+        flags = sum({MODIFIERS[n] for n in wanted if n in MODIFIERS})
+        plain = [n for n in names if n not in MODIFIERS]
+        if flags & CTRL and (wanted & ARROWS or "space" in wanted):
+            raise NotOwn(f"{said} is macOS' own (Spaces, the input language), not the app's", system=True)
+        if len(plain) != 1:
+            raise NotOwn(f"ALICE's own keyboard on macOS presses one key at a time, with Shift, Option or Control; {said} is not that")
+        window, key = self._field(), plain[0]
+        if len(key) == 1 and not flags & (CTRL | ALT):
+            self.api.text(window.pid, key.upper() if flags & SHIFT else key)
+            return
+        if len(key) == 1 and key.lower() not in LETTERS:
+            raise NotOwn(f"ALICE's own keyboard on macOS has no {said}")
+        code = LETTERS[key.lower()] if len(key) == 1 else KEYS[key]
+        flags |= FN if key in FAR else 0
+        with _hers(*names):
+            self.api.key(window.pid, code, flags, True, key if len(key) == 1 else "")
+            try:
+                (rest or self.sleep)(PRESS if seconds is None else max(PRESS, seconds))
+            finally:
+                self.api.key(window.pid, code, flags, False, key if len(key) == 1 else "")
+
+    def text(self, text: str, pace: float = 0.0) -> None:
+        """Characters as they are, on any keyboard layout. A new line is Enter."""
+        window = self._field()
+        if self.api.caret(window.pid) is None:
+            raise ToolError(f"nothing in '{window.title or window.app}' has the caret; click the field to type into first")
+        for done, c in enumerate(text.replace("\r\n", "\n")):
+            if done % 24 == 0 and not self.api.alive(window.pid):
+                raise ToolError(f"'{window.app}' closed after {done} characters")
+            if c in "\n\t":
+                for down in (True, False):
+                    self.api.key(window.pid, KEYS["enter" if c == "\n" else "tab"], 0, down, "")
+            else:
+                self.api.text(window.pid, c)
+            self.sleep(max(pace, PACE))
+
+    def _field(self) -> Window:
+        self._emergency()
+        window = self.api.window(self.keyboard_window())
+        if window is None:
+            raise ToolError("no window has the keyboard; click where to type first")
+        self._worked = window.number
+        return window
+
+    # ------------------------------------------------------------------ for the checks in front of the hand
+    def _mine(self, window: Window) -> None:
+        self.window = self._worked = window.number
+        self._window_since, self._front_then = self.clock(), self._front()
+
+    def _front(self) -> int:
+        return w.number if (w := self.api.active()) is not None else 0
+
+    def keyboard_window(self) -> int:
+        """The window ALICE types into: the one she clicked last, until the user goes to another one; then the user's. 0: none."""
+        front = self.api.active()
+        number = front.number if front is not None else 0
+        if self.window and self.clock() - self._window_since < STAYS_MINE and number in (self._front_then, self.window) and self.api.window(self.window):
+            return self.window
+        return number if front is not None and not alices(front.title) else 0
+
+    def types_elsewhere(self) -> bool:
+        return self.keyboard_window() != self._front()
+
+    def field(self) -> tuple[str, str]:
+        """The field that gets her keys and its role, for the question before something is typed into a password field."""
+        window = self.api.window(self.keyboard_window())
+        thing = self.api.caret(window.pid) if window is not None else None
+        if thing is None:
+            return "", ""
+        return thing.name, "password" if thing.subrole == "AXSecureTextField" else ""
+
+    def turn_to(self, window: int) -> None:
+        if (found := self.api.window(window)) is not None:
+            self._mine(found)
+
+    def on_top(self, window: int) -> bool:
+        return self.api.window(window) is not None
+
+    def window_now(self) -> tuple[int, ...]:
+        return tuple(w for w in (self.window, self._worked) if w)
+
+    def window_at(self, at: tuple[float, float] | None) -> tuple[int, str] | None:
+        found = self.api.active() if at is None else self.api.window_at(int(at[0]), int(at[1]))
+        return (found.number, found.title) if found is not None else None
+
+    def whose(self, points: list[tuple[int, int]]) -> list[Any]:
+        """The windows at these points, or the one her keys go to: for the apps the user keeps from her ([safety])."""
+        from alice.safety.privacy import WindowInfo
+
+        found = [self.api.window_at(*p) for p in points] if points else [self.api.window(self.keyboard_window())]
+        front = self._front()
+        return [WindowInfo(w.title, w.app, None, w.number == front) for w in found if w is not None]
+
+    def users_window(self) -> tuple[int, int, int, int] | None:
+        front, mine = self.api.active(), self.api.window(self._worked) if self._worked else None
+        return front.rect if front is not None and mine is not None and front.pid != mine.pid else None
+
+    def verdict(self, changed: bool | None) -> None:
+        """There is one way here, so nothing is to be learned."""
+
+    @contextmanager
+    def quietly(self, window: int) -> Iterator[None]:
+        yield
+
+
+@contextmanager
+def _hers(*names: str) -> Iterator[None]:
+    """The kill switch hears her Esc as well; two of them are not the user's double Esc."""
+    from alice.safety.killswitch import global_kill_switch
+
+    with global_kill_switch.own_esc(list(names)):
+        yield
+
+
+class MacOS:
+    """The calls to the system (pyobjc). OSError without the Accessibility permission."""
+
+    WAIT = 1.0  # s an app has to answer an accessibility call
+
+    def __init__(self) -> None:
+        if not sys.platform.startswith("darwin"):
+            raise OSError("macOS only")
+        import AppKit  # type: ignore[import-not-found]
+        import ApplicationServices as ax  # type: ignore[import-not-found]
+        import Quartz  # type: ignore[import-not-found]
+
+        if not ax.AXIsProcessTrusted():
+            raise OSError("ALICE needs the Accessibility permission")
+        self.appkit, self.ax, self.q = AppKit, ax, Quartz
+
+    # -- the user's
+    def cursor(self) -> tuple[int, int]:
+        p = self.q.CGEventGetLocation(self.q.CGEventCreate(None))
+        return int(p.x), int(p.y)
+
+    def corners(self) -> list[tuple[int, int]]:
+        _err, ids, count = self.q.CGGetActiveDisplayList(16, None, None)
+        out = []
+        for d in list(ids or [])[:count]:
+            b = self.q.CGDisplayBounds(d)
+            left, top = int(b.origin.x), int(b.origin.y)
+            right, bottom = left + int(b.size.width) - 1, top + int(b.size.height) - 1
+            out += [(left, top), (right, top), (left, bottom), (right, bottom)]
+        return out
+
+    def active_pid(self) -> int:
+        """Of the app in front. NSWorkspace hears of a change only in a thread with a run loop; the list of windows knows at once."""
+        return front.pid if (front := next(iter(self._windows()), None)) is not None else 0
+
+    def activate(self, pid: int) -> None:
+        app = self.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app is not None:
+            app.activateWithOptions_(0)
+
+    def alive(self, pid: int) -> bool:
+        app = self.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        return app is not None and not app.isTerminated()
+
+    # -- windows, the front one first
+    def _windows(self) -> list[Window]:
+        q, out = self.q, []
+        rows = q.CGWindowListCopyWindowInfo(q.kCGWindowListOptionOnScreenOnly | q.kCGWindowListExcludeDesktopElements, q.kCGNullWindowID)
+        for w in rows or []:
+            if w.get("kCGWindowLayer", 0) != 0 or w.get("kCGWindowAlpha", 1) == 0:
+                continue  # the menu bar, the Dock, a window nobody sees
+            b = w["kCGWindowBounds"]
+            left, top = int(b["X"]), int(b["Y"])
+            app = str(w.get("kCGWindowOwnerName") or "")
+            out.append(Window(int(w["kCGWindowNumber"]), int(w["kCGWindowOwnerPID"]), str(w.get("kCGWindowName") or app),
+                              (left, top, left + int(b["Width"]), top + int(b["Height"])), app))
+        return out
+
+    def window(self, number: int) -> Window | None:
+        return next((w for w in self._windows() if w.number == number), None) if number else None
+
+    def window_at(self, x: int, y: int) -> Window | None:
+        return next((w for w in self._windows() if w.rect[0] <= x < w.rect[2] and w.rect[1] <= y < w.rect[3]), None)
+
+    def active(self) -> Window | None:
+        return next(iter(self._windows()), None)
+
+    # -- accessibility
+    def _get(self, ref: Any, what: str) -> Any:
+        err, value = self.ax.AXUIElementCopyAttributeValue(ref, what, None)
+        return None if err else value
+
+    def _thing(self, ref: Any) -> Thing | None:
+        if ref is None:
+            return None
+        err, names = self.ax.AXUIElementCopyActionNames(ref, None)
+        return Thing(ref, str(self._get(ref, "AXRole") or ""), str(self._get(ref, "AXSubrole") or ""),
+                     str(self._get(ref, "AXTitle") or self._get(ref, "AXDescription") or ""), frozenset(names or ()) if not err else frozenset())
+
+    def _app(self, pid: int) -> Any:
+        app = self.ax.AXUIElementCreateApplication(pid)
+        self.ax.AXUIElementSetMessagingTimeout(app, self.WAIT)
+        return app
+
+    def thing_at(self, pid: int, x: int, y: int) -> Thing | None:
+        err, ref = self.ax.AXUIElementCopyElementAtPosition(self._app(pid), float(x), float(y), None)
+        return None if err else self._thing(ref)
+
+    def parent(self, thing: Thing) -> Thing | None:
+        return self._thing(self._get(thing.ref, "AXParent"))
+
+    def caret(self, pid: int) -> Thing | None:
+        return self._thing(self._get(self._app(pid), "AXFocusedUIElement"))
+
+    def focus(self, thing: Thing) -> None:
+        self.ax.AXUIElementSetAttributeValue(thing.ref, "AXFocused", True)
+
+    def focused(self, thing: Thing) -> bool:
+        return bool(self._get(thing.ref, "AXFocused"))
+
+    def press(self, thing: Thing) -> bool:
+        return self.ax.AXUIElementPerformAction(thing.ref, "AXPress") == 0
+
+    # -- keys, to one process
+    def key(self, pid: int, code: int, flags: int, down: bool, char: str) -> None:
+        event = self.q.CGEventCreateKeyboardEvent(None, code, down)
+        if char:
+            self.q.CGEventKeyboardSetUnicodeString(event, len(char), char)
+        self.q.CGEventSetFlags(event, flags)
+        self.q.CGEventPostToPid(pid, event)
+
+    def text(self, pid: int, char: str) -> None:
+        units = len(char.encode("utf-16-le")) // 2
+        for down in (True, False):
+            event = self.q.CGEventCreateKeyboardEvent(None, 0, down)
+            self.q.CGEventKeyboardSetUnicodeString(event, units, char)
+            self.q.CGEventSetFlags(event, 0)  # no modifier that the user happens to hold
+            self.q.CGEventPostToPid(pid, event)
