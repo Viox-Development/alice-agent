@@ -28,6 +28,7 @@ NAME, PASSWORD = "trialuser", "a long enough password 1"
 
 class Model(BaseHTTPRequestHandler):
     asked: list[str] = []
+    done: dict[str, float] = {}  # a trial word -> when the model had answered it
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -45,6 +46,8 @@ class Model(BaseHTTPRequestHandler):
             said += " file says " + f.group(0)
         if main and "SLOW" in words:
             time.sleep(14)
+        if main and m:
+            Model.done[m.group(1)] = time.time()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if body.get("stream") else "application/json")
         self.end_headers()

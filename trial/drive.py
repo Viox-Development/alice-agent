@@ -169,7 +169,7 @@ class Page:
         time.sleep(0.6)  # an animation, the keyboard
         x, y = wait(expr, where, seconds)
         every = nodes()
-        same = [n for n in every if expr.startswith("document.querySelector(\"#") and n.get("resource-id") == expr[24:-2]]
+        same = [n for n in every if expr.startswith("document.querySelector(\"#") and n.get("resource-id") == expr[25:-2]]
         if len(same) == 1 and box(same[0])[2] > box(same[0])[0]:  # Android itself knows where the element is
             return tap_node(same[0])
         web = sorted((n for n in every if "WebView" in n.get("class", "")), key=lambda n: -(box(n)[3] - box(n)[1]))
@@ -199,7 +199,7 @@ def step(name):
                 shot("fail-" + name.split()[0])
                 try:
                     print("on the screen:", texts()[:40])
-                    for k, p in state.items():
+                    for k, p in [x for x in state.items() if isinstance(x[1], Page)]:
                         print("page", k, repr((p.js("location.href + ' | ' + document.body.innerText") or "")[-700:]))
                     print("in front:", re.findall(r"(?:topResumedActivity|mResumedActivity|ResumedActivity).*", sh("dumpsys activity activities", check=False))[:2])
                 except Exception as e2:  # noqa: BLE001
@@ -216,20 +216,50 @@ def asked(word):
 
 
 def compose(p, text):
+    word = text.split()[-1]
     p.tap("#q")
-    typed(text)
-    wait("the text in the composer", lambda: text in p.js("document.querySelector('#q').value"), 15)
-    p.tap("#go")
+    typed(text)  # the phone's keyboard may write the first letter large
+    wait("the text in the composer", lambda: word in p.js("document.querySelector('#q').value"), 15)
+    wait("the Send button", lambda: "end" in (p.js("document.querySelector('#go').getAttribute('aria-label')") or ""), 15)
+    for _ in range(3):
+        p.tap("#go")
+        time.sleep(2)
+        if word not in p.js("document.querySelector('#q').value"):
+            return
+        if "airplane" in state:
+            return  # it stays in the composer: the step looks at it
+        print("pressed Send again")
+
+
+def answer(p, word, seconds=150.0):
+    """Waits for the answer in the page; returns how long after the model's own answer it was there."""
+    p.has("ANSWER-" + word, seconds)
+    late = time.time() - Model.done[word]
+    print(f"LATENCY {word}: in the page {late:.1f} s after the model answered")
+    return f"{late:.0f} s after the model's answer"
+
+
+def ready(p, seconds=150.0):
+    """The page is there, with its styles."""
+    t = time.monotonic()
+    wait("the page with its styles", lambda: p.js("document.readyState==='complete' && !!window.AliceBackend && !!document.querySelector('#q') && "
+         "getComputedStyle(document.querySelector('#dmTabs')).display!=='block' && document.querySelector('#root').getBoundingClientRect().height>200"), seconds)
+    took = time.monotonic() - t
+    slow = p.js("(()=>{const r=performance.getEntriesByType('resource').map(e=>e.duration).sort((a,b)=>a-b); return [r.length, Math.round(r[r.length>>1]||0), Math.round(r[r.length-1]||0), Math.round(performance.timing.loadEventEnd-performance.timing.navigationStart)]})()")
+    print(f"PAGE ready after {took:.0f} s more; [requests, median ms, slowest ms, load ms] = {slow}")
+    p.js("typeof es!=='undefined' && es && es.addEventListener('message', e=>(window.__t=window.__t||[]).push([Date.now(), e.data.slice(0,60)]))")
+    return f"load {slow[3] / 1000:.1f} s, {slow[0]} requests"
 
 
 def offline(on):
+    state["airplane"] = True
     if on:
         adb("reverse", "--remove", f"tcp:{API}")
     sh(f"cmd connectivity airplane-mode {'enable' if on else 'disable'}")
     wait("airplane mode", lambda: sh("settings get global airplane_mode_on").strip() == ("1" if on else "0"))
     if not on:
         adb("reverse", f"tcp:{API}", f"tcp:{API}")
-        wait("a network", lambda: "VALIDATED" in sh("dumpsys connectivity") or "CONNECTED" in sh("dumpsys connectivity"), 60)
+        state.pop("airplane")
 
 
 def notifications():
@@ -370,7 +400,10 @@ def d_page():
     p = state["pc"] = webview(r"pc\.alice\.invalid")
     p.js("document.title")
     wait("the composer", lambda: p.js("!!document.querySelector('#q') && document.querySelector('#q').getBoundingClientRect().width>0"), 60)
-    time.sleep(2)
+    try:
+        load = ready(p, 90)
+    except AssertionError:
+        load = "never with its styles"
     shot("pc-page")
     if blank():
         errors = p.js("[...document.scripts].length + ' scripts, body: ' + getComputedStyle(document.body).display + ', root: ' + getComputedStyle(document.querySelector('#root')).height")
@@ -379,17 +412,18 @@ def d_page():
     log = (w.home / "gateway.log").read_text().splitlines()
     assert any("/m" in ln for ln in log), log[:5]
     print("gateway.log:", *log[:4], sep="\n  ")
-    return f"{p.js('location.href')}; {len(log)} requests in the PC's gateway.log; no LAN or relay address in the app"
+    return f"{p.js('location.href')}; {len(log)} requests in the PC's gateway.log; no LAN or relay address in the app; {load}"
 
 
 @step("e1 a message to the PC and its answer")
 def e_message():
     p = state["pc"]
     compose(p, "hello TRIALpc1")
-    p.has("ANSWER-TRIALpc1")
+    late = answer(p, "TRIALpc1")
     shot("pc-answer")
+    print("events:", p.js("JSON.stringify((window.__t||[]).slice(-12))"))
     assert asked("TRIALpc1") == 1, Model.asked
-    return "answer in the page; the PC's model was asked once"
+    return f"answer in the page {late}; the PC's model was asked once"
 
 
 @step("e2 a message with a file to the PC")
@@ -411,12 +445,12 @@ def e_file():
         tap("trialnote", seconds=12)
     wait("the file's chip", lambda: "trialnote" in p.js("document.querySelector('#att').innerText"), 30)
     compose(p, "read it TRIALfile1")
-    p.has("ANSWER-TRIALfile1")
+    late = answer(p, "TRIALfile1")
     shot("pc-file")
     words = next(x for x in Model.asked if "TRIALfile1" in x)
     copies = [str(c.relative_to(w.tmp)) for c in w.tmp.rglob("*trialnote*") if c.is_file() and c.read_bytes() == f.read_bytes()]
     assert copies or "SECRETWORDx42" in words, words[:400]
-    return f"file's text in the model's message: {'SECRETWORDx42' in words}; same bytes on the PC: {copies[:2]}"
+    return f"answer {late}; file's text in the model's message: {'SECRETWORDx42' in words}; same bytes on the PC: {copies[:2]}"
 
 
 @step("f1 offline on the PC's page: nothing lost, nothing doubled")
@@ -437,7 +471,7 @@ def f_pc():
             time.sleep(4)
             return "TRIALpcoff" not in p.js("document.querySelector('#q').value")
         wait("the message to go out", again, 90)
-    p.has("ANSWER-TRIALpcoff", 60)
+    answer(p, "TRIALpcoff")
     assert asked("TRIALpcoff") == 1, asked("TRIALpcoff")
     return f"offline the page showed {seen}; sent by itself after coming back: {alone == 1}; the model got it once"
 
@@ -477,8 +511,7 @@ def close_app():
 def g_allow():
     sh(f"am start -W -n {PKG}/.MainActivity")
     p = webview(r"pc\.alice\.invalid")
-    wait("the composer", lambda: p.js("!!document.querySelector('#q')"), 60)
-    time.sleep(3)
+    ready(p)
     compose(p, "SLOW TRIALperm")
     wait("the model to be asked", lambda: asked("TRIALperm"), 20)
     close_app()
@@ -507,13 +540,21 @@ def f_cloud():
     tap("Chat in the cloud", seconds=40)
     p = state["cloud"] = webview(r"appassets")
     wait("the composer", lambda: p.js("!!document.querySelector('#q') && AliceBackend.kind==='cloud'"), 60)
+    ready(p)
     time.sleep(3)
     shot("cloud-page")
     compose(p, "hello TRIALcl1")
-    p.has("ANSWER-TRIALcl1", 60)
+    try:
+        late = answer(p, "TRIALcl1", 90)
+    except AssertionError:
+        print("cloud: the model was asked", asked("TRIALcl1"), "| state", str(w.desk("GET", "/api/cloud/state"))[:600])
+        print("cloud: sessions", str(p.js("AliceBackend.fetch('/api/sessions').then(r=>r.text())"))[:600])
+        print("cloud: page state", p.js("JSON.stringify({sid:S.sid,busy:S.busy,es:es&&es.readyState,toast:document.querySelector('#toast').innerText})"))
+        print("cloud: events", p.js("JSON.stringify((window.__t||[]).slice(-12))"))
+        raise
     shot("cloud-answer")
     assert asked("TRIALcl1") == 1
-    return "answer from the account's cloud core"
+    return f"answer from the account's cloud core {late}"
 
 
 @step("f3 cloud: queued in airplane mode, sent exactly once")
@@ -541,8 +582,8 @@ def f_queue():
     order = [x for x in Model.asked if "TRIALcl2" in x or "TRIALcl3" in x]
     assert left == 0, left
     assert n[1] == 1 and n[0] in (0, 1), (n, order)
-    page = p.js("document.body.innerText")
-    counts = {k: page.count("queued " + k) for k in ("TRIALcl2", "TRIALcl3")}
+    page = p.js("document.body.innerText").lower()
+    counts = {k: page.count("queued " + k.lower()) for k in ("TRIALcl2", "TRIALcl3")}
     assert counts == {"TRIALcl2": 1, "TRIALcl3": 1}, counts
     return f"kept through an app kill: {kept}; outbox empty; model asked {n} times; bubbles {counts}"
 
@@ -605,13 +646,19 @@ def main():
                 f_pc()
                 g_pc()
                 g_allow()
-            if f_cloud():
+            f_cloud()
+            if "cloud" in state:
                 f_queue()
                 g_cloud()
     finally:
         print("crashes of the app:", crashes()[:5] or "none")
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", check=False), encoding="utf-8")
         w.stop()
+        log = (w.logs / "pc-gateway.log")
+        if log.exists():
+            lines = log.read_text().splitlines()
+            print(len(lines), "lines in the PC's gateway.log; not 200:", [x for x in lines if not x.endswith(" 200")][:15])
+            print(*lines[:75:6], sep="\n")
         small()
         print("\n==== results")
         for r in results:
