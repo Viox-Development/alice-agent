@@ -453,9 +453,10 @@ def test_the_modes_let_her_own_hand_through_only_where_she_has_one(monkeypatch):
 
 @pytest.mark.parametrize("value, yes", [(True, True), (None, True), (False, False), ("false", False)])
 def test_the_setting(monkeypatch, value, yes):
-    monkeypatch.setattr(own.sys, "platform", "win32")
-    assert own.wanted(NS(data={"drive": {} if value is None else {"own_pointer": value}})) is yes
-    monkeypatch.setattr(own.sys, "platform", "darwin")
+    for system in ("win32", "darwin"):
+        monkeypatch.setattr(own.sys, "platform", system)
+        assert own.wanted(NS(data={"drive": {} if value is None else {"own_pointer": value}})) is yes
+    monkeypatch.setattr(own.sys, "platform", "freebsd14")
     assert own.wanted(NS(data={})) is False
 
 

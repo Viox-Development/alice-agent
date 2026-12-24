@@ -1,6 +1,7 @@
 """ALICE's own mouse and keyboard: she works while the user's pointer and typing stay theirs. On Windows (#1747) in Drive and
 Background mode, on Linux X11 (#1827) in Background mode, with a second pointer and keyboard the X server gives her
-(alice/modes/own/x11.py). What is common to both is in alice/modes/own/base.py; the rest of this text is about Windows.
+(alice/modes/own/x11.py), on macOS in Background mode with keys and accessibility presses only (alice/modes/own/mac.py).
+What is common to all is in alice/modes/own/base.py; the rest of this text is about Windows.
 
 Windows has one system pointer and one keyboard focus for a desktop, and `SendInput` drives exactly those. This package
 doesn't use it. It gives an input to the window it is meant for, by ways Microsoft documents (`Hand`, alice/modes/own/hand.py):
@@ -53,8 +54,8 @@ _last: Any = None  # the hand that was used last: what the screen showed after a
 
 
 def wanted(config: Any) -> bool:
-    """[drive] own_pointer, on Windows and in an X11 session."""
-    if sys.platform != "win32" and not _x11():
+    """[drive] own_pointer, on Windows, on macOS and in an X11 session."""
+    if sys.platform not in ("win32", "darwin") and not _x11():
         return False
     data = getattr(config, "data", None)
     sec = data.get("drive") if isinstance(data, dict) else None
@@ -76,6 +77,10 @@ def _make() -> Any:
         from alice.modes.own.hand import Hand
 
         return Hand(Win32())
+    if sys.platform == "darwin":
+        from alice.modes.own.mac import MacHand, MacOS
+
+        return MacHand(MacOS())
     from alice.modes.own.x11 import XHand
     from alice.modes.own.x11_api import X11
 
@@ -83,8 +88,8 @@ def _make() -> Any:
 
 
 def hand_for(ctx: Any) -> Any:
-    """The chat's own hand where it has one now: the setting on, on Windows in Drive or Background mode, on Linux X11 in Background
-    mode. Else None."""
+    """The chat's own hand where it has one now: the setting on, on Windows in Drive or Background mode, on macOS and Linux X11 in
+    Background mode. Else None."""
     global _last
     config, state = getattr(ctx, "config", None), getattr(ctx, "state", None)
     if not wanted(config):
@@ -157,7 +162,7 @@ def clean() -> None:
 
 
 def window_at(at: tuple[float, float] | None) -> tuple[int, str] | None:
-    """The window under a point and its title, where only a hand of ALICE's own can tell (X11)."""
+    """The window under a point and its title, where only a hand of ALICE's own can tell (macOS, X11)."""
     look = getattr(_last, "window_at", None)
     return look(at) if look is not None else None
 

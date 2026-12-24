@@ -57,6 +57,10 @@ X11 kullanan Linux'ta bunlar Arka planda var: O çalışırken ekranda ikinci bi
 yolla her programın menüsünü açamaz, pencerelerin başlık çubuğuna basamaz ve masaüstünün kısayollarını kullanamaz. Bir
 program ona yine de menü açarsa kapatıp sana söyler. Arka planda oyun oynamaz, onun için Sür moduna geç.
 
+macOS'ta Arka planda kendi klavyesi vardır, senin pencerenin arkasındaki pencerede düğmeye basar ve bir alana tıklar. Çift
+tıklama, sağ tıklama, kaydırma, sürükleme, çizim ve Command kısayolları orada yalnız senin farenle ve klavyenle çalışır.
+Bunları yapmaz, sana söyler; Sür modunda yapar.
+
 Her şeyde senin fareni kullansın istersen Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve klavyesi**
 seçeneğini kapat.
 

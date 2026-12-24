@@ -212,11 +212,11 @@ def test_wayland_refuses_at_once_with_the_reason(monkeypatch):
     assert capabilities.probe()["supported"] == {}
 
 
-@pytest.mark.parametrize("platform,key", [("win32", "windows"), ("darwin", "macos")])
-def test_probe_names_the_platform_row(monkeypatch, platform, key):
+@pytest.mark.parametrize("platform,key,no", [("win32", "windows", "shortcuts"), ("darwin", "macos", "scroll")])
+def test_probe_names_the_platform_row(monkeypatch, platform, key, no):
     monkeypatch.setattr("sys.platform", platform)
     p = capabilities.probe()
-    assert p["platform"] == key and "invoke" in p["supported"] and "shortcuts" in p["unsupported"]
+    assert p["platform"] == key and "invoke" in p["supported"] and no in p["unsupported"]
 
 
 def test_matrix_is_complete_and_matches_the_docs():
