@@ -23,8 +23,8 @@ from alice.i18n import _
 from alice.providers.router import SAVED_IMAGE, strip_images
 
 VERSION = 1
-MAX_PLAIN = 24_000_000  # bytes of a chat as JSON
-MAX_PACKED = 8_000_000  # and as it travels; as base64 it fits one answer of the account's core (cloud_app.MAX_FRAME)
+MAX_PLAIN = 12_000_000  # bytes of a chat as JSON: its history still fits one answer of the core (cloud_app.MAX_FRAME)
+MAX_PACKED = 8_000_000  # and as it travels; as base64 it fits one too
 MAX_MESSAGES = 50_000
 MAX_TITLE = 200
 MAX_NAME = 60
@@ -151,7 +151,7 @@ def document(sid: str, messages: list[dict[str, Any]], cwd: str, name: str) -> d
 
 
 def pack(doc: dict[str, Any]) -> bytes:
-    raw = json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace")
+    raw = json.dumps(doc).encode()  # escaped, as the core's answers are
     data = zlib.compress(raw, 6) if len(raw) <= MAX_PLAIN else b""
     if not data or len(data) > MAX_PACKED:
         raise MoveError("this chat is too long to move", "too_large")

@@ -76,7 +76,7 @@ def give_out(hub: Any, sid: str) -> tuple[int, Any]:
     if not loaded or not loaded[1]:
         return _no(409, "This chat has no messages yet.", "empty")
     try:
-        data = moves.pack(moves.document(sid, loaded[1], str(sess.load_cwd(sid)), "ALICE"))
+        data = moves.pack(moves.document(sid, loaded[1], sess.load_cwd(sid), ""))
     except moves.MoveError as e:
         return _no(413 if e.code == "too_large" else 500, str(e), e.code)
     return 200, {"ok": True, "sid": sid, "data": base64.b64encode(data).decode("ascii"), "rev": rev,

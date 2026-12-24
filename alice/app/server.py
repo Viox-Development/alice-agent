@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from alice import __version__, hosts, places, traces
+from alice import __version__, hosts, moves, places, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
@@ -897,7 +897,7 @@ class Chat:
                 from alice.tools.files import restore_reads
 
                 saved = (sess.sessions_dir() / f"{self.sid}.json").stat().st_mtime
-                restore_reads(self.ctx, messages, saved)
+                restore_reads(self.ctx, moves.since_move(messages), saved)
             except Exception:  # noqa: BLE001 - if record cannot be restored, fallback to old behavior: must read first
                 pass
         self.agent.on_step = self.save
@@ -1522,6 +1522,7 @@ class AppState:
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
         self.deleted_sids: set[str] = set()
+        self.moving: set[str] = set()  # chats on their way to or from the cloud: nothing is written in them (chat_move.py)
         # client_message_id -> digest of the message it carried, for the last SENT_IDS_MAX sends (send_once, #1273).
         self._sent_ids: OrderedDict[str, str] = OrderedDict()
         self._sent_ids_lock = threading.Lock()
@@ -1905,6 +1906,15 @@ class AppState:
         if not old_busy and old is not chat:
             old.close()
 
+    def read_only(self, sid: str) -> str:
+        """Why nothing can be written in this chat, for the user, or "" when it can: it went on in the cloud, or it is
+        on its way there right now (#1055)."""
+        if sid in self.moving:
+            return _("This chat is moving right now.")
+        if moves.marks(sid)["moved_to"]:
+            return _("This chat goes on in the cloud. Here it can only be read.")
+        return ""
+
     def delete_session(self, sid: str) -> dict[str, Any]:
         """Delete chat from history: file, archive, rewind checkpoints and title. (The memory is the beyin vault: what
         the chat wrote there are notes, which stay; they are deleted on the Memory page.)"""
@@ -1919,7 +1929,7 @@ class AppState:
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
-        sess.set_meta(sid, title="", pinned=False, auto_title="")
+        sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         return {"ok": True}
 
     def clear_session(self, sid: str = "") -> dict[str, Any]:
@@ -1929,6 +1939,8 @@ class AppState:
         sid = sid or self.chat.sid
         if not self._SID_RX.fullmatch(sid or ""):
             return {"ok": False, "error": _("this chat is not open")}
+        if closed := self.read_only(sid):
+            return {"ok": False, "error": closed}
         with self._chats_lock:
             chat = self.find_chat(sid)
             if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
@@ -2256,6 +2268,7 @@ class AppState:
             "branch": git_branch(self.ctx.cwd),
             "busy": a.busy or self._queued,
             "session": self.sid,
+            **moves.marks(sid if sid and self._SID_RX.fullmatch(sid) else self.sid),
             "started": self.chat.started,
             "running": self.running(),
             # Includes chat ID of prompt: UI shouldn't draw background card in foreground. list(): iterating
@@ -3917,6 +3930,8 @@ class AppState:
         (alice/app/live_voice.py).
         timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
         alice/telemetry/request.py)."""
+        if closed := self.read_only(sid or self.chat.sid):
+            return False, closed
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
@@ -4059,7 +4074,7 @@ class AppState:
                 kw["client"] = client
             ok, err = self.send(text, images, sid, mid=mid, **kw)
             if not ok:
-                return 409, {"ok": False, "error": err}
+                return 409, {"ok": False, "error": err, **({"code": "moved"} if moves.marks(sid)["moved_to"] else {})}
             self._sent_ids[mid] = digest
             while len(self._sent_ids) > self.SENT_IDS_MAX:
                 self._sent_ids.popitem(last=False)
@@ -5380,11 +5395,16 @@ def make_handler(state: AppState):
                     if m.get("title"):
                         r["auto_title"], r["title"] = r["title"], m["title"]
                     r["pinned"] = bool(m.get("pinned"))
+                    r["moved_to"], r["moved_from"] = moves.place(m.get("moved_to")), moves.place(m.get("moved_from"))
                     if r["id"] == main:  # Everything: shown as Everything, not again under Sessions
                         r["main"] = True
                     if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Focus, not in Sessions
                         r["task"] = True
                 return self._json(rows)
+            if u.path == "/api/session/move":  # the cloud's chats, to continue one here (alice/app/chat_move.py)
+                from alice.app import chat_move
+
+                return self._json(chat_move.view(state))
             if u.path == "/api/work":
                 # Focus: ALICE's work chats (state, steps, last answer) and her suggestions
                 from alice import work
@@ -6310,6 +6330,8 @@ def make_handler(state: AppState):
                     with state.at(sid, keep=True) as chat:
                         if chat.busy:
                             return self._json({"ok": False, "error": _("stop the current job first")}, 409)
+                        if closed := state.read_only(chat.sid):
+                            return self._json({"ok": False, "error": closed}, 409)
                         return self._change_chat(p, d, chat, sid)
                 if p.startswith("/api/workflows/"):
                     return self._json(*state.workflows_action(p, d))
@@ -6416,6 +6438,11 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": str(e)}, 400)
                     state.publish_status(sid)
                     return self._json({"ok": True, "note": note, **state.status(sid)})
+                if p == "/api/session/move":  # to the account's cloud or back (alice/app/chat_move.py)
+                    from alice.app import chat_move
+
+                    status, answer = chat_move.run(state, d)
+                    return self._json(answer, status)
                 if p == "/api/session/delete":
                     gone = str(d.get("id", ""))
                     live = state.find_chat(gone)
