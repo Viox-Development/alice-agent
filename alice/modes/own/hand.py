@@ -42,6 +42,7 @@ CLOSES = 0.3  # s an app keeps the mouse to itself after a real input before tha
 CAME = 1.0  # s after an input in which her window in front is taken for its doing
 PACE = 0.003  # s for a character
 SETTLED = 0.03  # s an app gets for what it still had of the user's pointer, before a line begins under it
+TOUCHED = 0.3  # s after a finger in which an app may still hear of it: Ctrl+A typed an "a", and after Tab the field had the keyboard back
 PROMOTED = 0.2  # s after a finger in which a pressed mouse button may be what Windows made of it, not the user's
 COMES = 0.4  # s her window has to come to the front for the real keyboard
 GIVE_BACK = 0.08  # s an app has to take a real input before the user's window is in front again
@@ -69,6 +70,7 @@ class Hand(OwnHand):
         self._proven: set[tuple[str, str]] = set()
         self._sent: list[tuple[str, str]] = []  # since the last verdict
         self._lifted = -1.0  # when her finger went up
+        self._keyed = False  # a key since the last click: the cursor or a selection may be anywhere, also in another field
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ which way
@@ -489,15 +491,19 @@ class Hand(OwnHand):
             return self.move(x, y)
         hwnd = self._window(x, y)
         front, way = self._front(), self._way(hwnd, "click")
+        self._keyed = False
         self._moved(x, y, show=False)
         if way != MESSAGE:
             self._no_grip()
         if way == ELEMENT:
             with self._behind(self.api.root(hwnd)):
                 done = clicks == 1 and button == "left" and self.elements.press(x, y)
-                if not done and clicks == 1 and button == "left" and self.elements.focus(x, y):
-                    self._keep_front(front, hwnd)  # a field has the keyboard only if its window was active for a moment
-            if not done:  # it offers nothing to press (a text field, a picture): a finger, now
+                if not done and clicks == 1 and button == "left":
+                    took = self.elements.focus(x, y, lambda: self._wake(self.api.root(hwnd)))
+                    if took is not False:
+                        self._keep_front(front, hwnd)  # some fields have the keyboard only if their window was in front for a moment
+                    done = bool(took)
+            if not done:  # it offers nothing to press (a picture, a field that can't say where its cursor is): a finger, now
                 way = TOUCH
         if way == TOUCH:
             self._lifted = self.clock()
@@ -688,6 +694,15 @@ class Hand(OwnHand):
         behind = next(iter(observers.user_windows()), None)
         return int(getattr(behind, "handle", 0) or 0)
 
+    def _wake(self, hwnd: int) -> None:
+        """Active for its own thread, so that something in it can have the keyboard. The front stays."""
+        shared = self.api.share(hwnd, True)
+        try:
+            self.api.activate(hwnd)
+        finally:
+            if shared:
+                self.api.share(hwnd, False)
+
     def _field(self, what: str) -> tuple[int, int]:
         """(the window the keys go to, its top window)."""
         self._emergency()
@@ -700,12 +715,7 @@ class Hand(OwnHand):
         inner = self.api.child(root, "Windows.UI.Core.CoreWindow") or root  # an app in a frame of the system's
         focus, _capture = self.api.gui(inner)
         if not focus:  # not in front, so nothing in it has the keyboard: active for itself, it gives it to its last field
-            shared = self.api.share(inner, True)
-            try:
-                self.api.activate(inner)
-            finally:
-                if shared:
-                    self.api.share(inner, False)
+            self._wake(inner)
             focus, _capture = self.api.gui(inner)
         self._worked = root
         if self.window == root:
@@ -722,6 +732,9 @@ class Hand(OwnHand):
         self._way(root, "keys")
         vks = [*(vk for vk in self._grip.values() if vk not in vks), *vks]
         mods = [vk & 0xFF for vk in vks if vk & 0xFF in MODIFIERS]
+        self._keyed = True
+        if (left := self._lifted + TOUCHED - self.clock()) > 0:
+            self.sleep(left)
         alt = 0x12 in mods and 0x11 not in mods
         down_msg, up_msg = (w.WM_SYSKEYDOWN, w.WM_SYSKEYUP) if alt else (w.WM_KEYDOWN, w.WM_KEYUP)
         rest = rest or self.sleep
@@ -764,7 +777,7 @@ class Hand(OwnHand):
         front = self._front()
         hwnd, root = self._field("text")
         way = self._way(hwnd, "text")
-        if way == ELEMENT:
+        if way == ELEMENT and not self._keyed:
             with self._behind(root):
                 done = self.elements.write(self.at, text)
             self._keep_front(front, root)

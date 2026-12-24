@@ -3,11 +3,14 @@ a finger well. Each returns False when the thing offers nothing of the kind; not
 
 from __future__ import annotations
 
-from typing import Any
+import time
+from typing import Any, Callable
 
 UP = 5  # a text or an icon inside a button has the button above it
 PAGE = 5  # notches: about a page
 NO_BUTTON = (50004, 50030, 50032, 50033)  # Edit, Document, Window, Pane: a press there is for the place, not for the thing
+TAKE_FOCUS = 1  # SELFLAG_TAKEFOCUS
+TAKES = 0.3  # s a field has to say that it has the keyboard
 FIELDS = (50004, 50030, 50003)  # Edit, Document, ComboBox
 _written: dict[str, Any] = {"at": None, "text": None}  # what ALICE has put into the field so far
 
@@ -64,13 +67,51 @@ def press(x: int, y: int) -> bool:
     return False
 
 
-def focus(x: int, y: int) -> bool:
-    """The keyboard to the field at the point."""
+def _quietly(el: Any, act: Callable[[Any], Any]) -> bool:
+    """Through the pattern that doesn't bring the element's window to the front (#1846). UI Automation's own SetFocus and
+    SetValue do. False: it has no such pattern, or that refused."""
+    from alice.modes.background import win32
+
+    try:
+        act(win32._legacy(el))
+        return True
+    except Exception:  # noqa: BLE001 - then the other way
+        return False
+
+
+def _cursor(el: Any, x: int, y: int) -> bool:
+    """The text cursor to the point."""
+    import ctypes.wintypes as wintypes
+
+    p = _pattern(el, "Text")
+    if p is None:
+        return False
+    try:
+        there = p.RangeFromPoint(wintypes.POINT(int(x), int(y)))
+        there.MoveEndpointByRange(1, there, 0)  # its end to its start: nothing selected
+        there.Select()
+        return True
+    except Exception:  # noqa: BLE001 - it can't say what is there
+        return False
+
+
+def focus(x: int, y: int, wake: Callable[[], None]) -> bool | None:
+    """The keyboard to the field at the point, and the cursor there. wake: makes its window active for itself, without which a
+    WPF field in a window behind doesn't take it. None: it has the keyboard, but where the cursor stands is for a finger to say."""
     try:
         for el in _chain(x, y, up=2):
             if el.CurrentControlType in FIELDS and el.CurrentIsKeyboardFocusable:
+                for _ in range(2):  # a program that has just started may miss the first
+                    wake()
+                    if not _quietly(el, lambda p: p.Select(TAKE_FOCUS)):
+                        break
+                    end = time.monotonic() + TAKES
+                    while time.monotonic() < end:
+                        if el.CurrentHasKeyboardFocus:
+                            return _cursor(el, x, y) or None
+                        time.sleep(0.01)
                 el.SetFocus()
-                return True
+                return None
     except Exception:  # noqa: BLE001
         return False
     return False
@@ -106,9 +147,11 @@ def write(at: tuple[int, int] | None, text: str) -> bool:
             now = str(p.CurrentValue or "")
             if now and not (_written["at"] == at and _written["text"] == now):
                 return False
-            p.SetValue(now + text)
-            _written.update(at=at, text=now + text)
-            return str(p.CurrentValue or "") == now + text
+            whole = now + text
+            if not _quietly(el, lambda quiet, whole=whole: quiet.SetValue(whole)) or str(p.CurrentValue or "") == now:
+                p.SetValue(whole)
+            _written.update(at=at, text=whole)
+            return str(p.CurrentValue or "") == whole
     except Exception:  # noqa: BLE001
         return False
     return False
