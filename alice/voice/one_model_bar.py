@@ -84,6 +84,9 @@ BACKGROUND = """`browser` for sites, `ui_act` for apps. Where those can't do it,
 BACKGROUND_OWN = """You have a mouse and a keyboard of your own there: a point in `reflex` or
   `hands` on the window you see, which stays where it is. A site: `windows` with navigate opens it in the user's browser, behind their
   window. If a step is refused, `hand_over` the request when the reason names the main model; else say why."""
+BACKGROUND_MAC = BACKGROUND_OWN + """
+  On this Mac your hand presses buttons and links, clicks into fields and types, one left click at a time. It has no double or
+  right click, wheel, drag, drawing or Command shortcut: `hand_over` a request that needs one."""
 BACKGROUND_NONE = """You have no mouse of your own on this computer, so there `hand_over` every
   request that needs one, at once: the main model has other ways. Only the media keys you press yourself."""
 BACKGROUND_OFF = """It is off on this computer: under Wayland ALICE can't see which window is
@@ -280,11 +283,15 @@ class BarSession(ScreenSession):
         """What Background mode is on this computer, for the short list."""
         from alice.modes import own, policy
 
-        return BACKGROUND_OFF if policy.off_here() else BACKGROUND_OWN if own.wanted(self.cfg) else BACKGROUND_NONE
+        if policy.off_here():
+            return BACKGROUND_OFF
+        if not own.wanted(self.cfg):
+            return BACKGROUND_NONE
+        return BACKGROUND_MAC if sys.platform == "darwin" else BACKGROUND_OWN
 
     def _for_main(self, calls: list[dict[str, Any]]) -> bool:
         """Is this the main model's? It says so itself with hand_over. With the short list it also is when the bar is in Background
-        mode and these steps need a mouse that ALICE doesn't have of her own here (macOS, Linux): the main model has `ui_act` and
+        mode and these steps need a mouse that ALICE doesn't have of her own here (Wayland, or it is turned off): the main model has `ui_act` and
         `browser` for it. The mode is the chat's, so it holds for that model as well."""
         if any(c.get("name") == "hand_over" for c in calls):
             return True
