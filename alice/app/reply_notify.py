@@ -12,7 +12,9 @@ in front, you get a notification:
   task's notification waits like the other info ones.
 
 A reply that came quickly notifies nothing ([notify] reply_min_seconds): you were most likely still there. Pages say
-whether they are in front with POST /api/focus, so a reply you are watching notifies nothing either.
+whether they are in front with POST /api/focus, so a reply you are watching notifies nothing either. A phone's page often
+can't say that it went away: an app that is swiped out ends at once. So when only a phone was in front, the phone is told
+all the same, and the app, which knows whether it is open, shows the notification or not.
 """
 
 from __future__ import annotations
@@ -57,26 +59,31 @@ class Presence:
 
     def __init__(self, clock: Callable[[], float] = time.monotonic):
         self.clock = clock
-        self._front: dict[str, float] = {}  # page id -> when it last said it is in front
+        self._front: dict[str, tuple[float, str]] = {}  # page id -> when it last said it is in front, and which client it is
         self.last_client = ""  # "desktop" | "phone": where ALICE was last in front
         self._lock = threading.Lock()
 
     def report(self, page: str, client: str, focused: bool) -> None:
         page = str(page or client)[:64]
+        client = "phone" if client == "phone" else "desktop"
         with self._lock:
             if focused:
-                self._front[page] = self.clock()
-                self.last_client = "phone" if client == "phone" else "desktop"
+                self._front[page] = self.clock(), client
+                self.last_client = client
             else:
                 self._front.pop(page, None)
 
     def looking(self) -> bool:
+        return bool(self.where())
+
+    def where(self) -> set[str]:
+        """The clients ("desktop", "phone") that have a page in front."""
         now = self.clock()
         with self._lock:
-            for page, at in list(self._front.items()):
+            for page, (at, _client) in list(self._front.items()):
                 if now - at >= FRESH:
                     del self._front[page]
-            return bool(self._front)
+            return {client for _at, client in self._front.values()}
 
 
 def preview(text: str) -> str:
@@ -116,11 +123,22 @@ def deliver(n: Any) -> bool:
     """Through the core's notifier when it runs in this process (mode policy, HUD card, muted log); otherwise the mode
     from the core's state file decides and the system toast shows it. False: a mode muted it."""
     from alice.core import notify as nt
+
+    if nt.ACTIVE is not None:
+        return nt.ACTIVE.send(n)
+    if not allowed(n):
+        return False
+    nt.desktop_notify(n)
+    return True
+
+
+def allowed(n: Any) -> bool:
+    """Does the mode let it through?"""
+    from alice.core import notify as nt
     from alice.core.modes import Policy
 
-    hub = nt.ACTIVE
-    if hub is not None:
-        return hub.send(n)
+    if nt.ACTIVE is not None:
+        return nt.ACTIVE.policy().allows(n.severity, n.topic)
     try:
         from alice.core.service import read_state
 
@@ -128,19 +146,16 @@ def deliver(n: Any) -> bool:
         pol = Policy(**st["policy"]) if st.get("running") and isinstance(st.get("policy"), dict) else Policy("normal")
     except Exception:  # noqa: BLE001 - a broken state file: act as in normal mode
         pol = Policy("normal")
-    if not pol.allows(n.severity, n.topic):
-        return False
-    nt.desktop_notify(n)
-    return True
+    return pol.allows(n.severity, n.topic)
 
 
 class ReplyNotifier:
     def __init__(self, data: dict[str, Any], publish: Callable[[dict[str, Any]], None],
                  presence: Presence | None = None, idle: Callable[[], float | None] = _idle,
-                 send: Callable[[Any], bool] = deliver):
+                 send: Callable[[Any], bool] = deliver, may: Callable[[Any], bool] = allowed):
         self.data, self.publish = data, publish
         self.presence = presence or Presence()
-        self.idle, self.send = idle, send
+        self.idle, self.send, self.may = idle, send, may
 
     def finished(self, *, sid: str, text: str, seconds: float, task_title: str = "", outcome: str = "done") -> bool:
         """A turn ended. task_title: it was a background task's turn. True if a notification went out."""
@@ -148,7 +163,8 @@ class ReplyNotifier:
 
         s = Settings.from_config(self.data)
         task = bool(task_title)
-        if not wanted(s, task=task, seconds=seconds, looking=self.presence.looking()):
+        where = self.presence.where()
+        if not wanted(s, task=task, seconds=seconds, looking="desktop" in where):
             return False
         body = preview(text)
         if task:
@@ -162,7 +178,10 @@ class ReplyNotifier:
             title = _("ALICE stopped before answering")
         n = Notification(title[:120], body, "info", "task" if task else "chat", kind="task" if task else "reply",
                          spoken=False)
-        if not self.send(n):
+        if where:  # a phone has the page open, or closed it a moment ago: the app knows which
+            if not self.may(n):
+                return False
+        elif not self.send(n):
             return False  # muted by the mode: the core logged it for the summary after the game
         self.publish({"type": "reply_done", "sid": sid, "title": n.title, "text": body, "task": task,
                       "phone": phone_wanted(s, self.presence.last_client, self.idle())})
