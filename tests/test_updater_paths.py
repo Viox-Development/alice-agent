@@ -814,7 +814,7 @@ class Exited(Exception):
 def no_exit(monkeypatch):
     monkeypatch.setattr(updater.time, "sleep", lambda s: None)
     monkeypatch.setattr(updater, "_before_exit", lambda: None)
-    monkeypatch.setattr(updater.os, "_exit", lambda code: (_ for _ in ()).throw(Exited(code)))
+    monkeypatch.setattr(updater.leave, "at_once", lambda code=0: (_ for _ in ()).throw(Exited(code)))
 
 
 def test_restart_starts_detached_child_with_extra_env(monkeypatch, no_exit):

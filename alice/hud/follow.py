@@ -356,9 +356,11 @@ class _Windows:
             import comtypes.client
 
             comtypes.CoInitialize()
+            from alice import uia
             from alice.tools.computer import _dpi_aware
 
             _dpi_aware()
+            uia.made()
             comtypes.client.GetModule("UIAutomationCore.dll")
             from comtypes.gen import UIAutomationClient as api  # type: ignore[import-not-found]
 

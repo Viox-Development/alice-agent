@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import subprocess
 import sys
@@ -23,6 +22,7 @@ from typing import Any
 if __package__ in (None, ""):  # started as a file
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from alice import leave
 from evals.screen import apart, jobs, score
 from evals.screen.cases import JOBS, Job
 from evals.screen.standin import HABITS
@@ -334,4 +334,4 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     code = main()
     sys.stdout.flush()
-    os._exit(code)  # ALICE's own threads don't end by themselves
+    leave.at_once(code)  # ALICE's own threads don't end by themselves
