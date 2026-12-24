@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
-from alice.modes.own import NotOwn
+from alice.modes.own import LetGo, NotOwn
 from alice.modes.own import api as w
 from alice.tools.base import ToolError
 
@@ -31,6 +31,7 @@ SYSTEM_KEYS = frozenset({"win", "winleft", "winright", "command", "printscreen",
                          "volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack", "stop", "sleep"})
 SYSTEM_COMBOS = (frozenset({"alt", "tab"}), frozenset({"alt", "escape"}), frozenset({"ctrl", "escape"}), frozenset({"ctrl", "shift", "escape"}))
 EXTENDED = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E}
+BESIDE = -9  # px from the corner of a window, outside it: a button let go there is not pressed
 PRESS = 0.02  # s a button is down in a click: the app has to look at it while it is
 OVER = 0.005  # s between coming over a thing and pressing it
 KEPT_BACK = 0.25  # s after an input its window is still kept from coming to the front: some do when the finger has gone
@@ -77,6 +78,9 @@ class Hand:
         self._misses: dict[tuple[str, str], tuple[int, float]] = {}  # (kind of window, kind of input) -> inputs that showed nothing, when
         self._proven: set[tuple[str, str]] = set()
         self._sent: list[tuple[str, str]] = []  # since the last verdict
+        self.stands: Callable[[], bool] | None = None  # while the button of a click is down: is what it went down on still there?
+        self.slides = False  # it has just been seen to slide
+        self.many = False  # others look like it: the button that every row has
         self._corner = True  # a pointer that already rests in a corner is no emergency stop
         self._shown = 0.0
         self._lifted = -1.0  # when her finger went up
@@ -181,9 +185,12 @@ class Hand:
                 raise _pyautogui().FailSafeException("the mouse is in a corner of the screen")
         self._corner = there
 
-    def _post(self, hwnd: int, msg: int, wparam: int, lparam: int, may_go: bool = False) -> None:
-        """may_go: the window may be gone by now, because of the press right before: a menu, a message with an OK."""
-        if not self.api.post(hwnd, msg, wparam, lparam) and not (may_go and not self.api.alive(hwnd)):
+    def _post(self, hwnd: int, msg: int, wparam: int, lparam: int, may_go: bool = False, held: tuple[tuple[int, ...], bool] | None = None) -> None:
+        """may_go: the window may be gone by now, because of the press right before: a menu, a message with an OK.
+        held: what counts as down (True) or no longer (False) from this message on."""
+        if not self.api.post(hwnd, msg, wparam, lparam, held) and not (may_go and not self.api.alive(hwnd)):
+            if self.stands is not None and not self.api.alive(hwnd) and self.api.alive(self.api.root(self.api.window_at(*(self.at or (0, 0))))):
+                raise LetGo  # a button of a list that was drawn anew this very moment
             raise ToolError(f"Windows let no input of ALICE's reach '{self.api.title(self.api.root(hwnd))}': it runs as administrator, or it has "
                             "just been closed. Nothing was done; tell the user.")
 
@@ -360,13 +367,16 @@ class Hand:
         return list(self._grip)
 
     def _count(self, vks: tuple[int, ...], down: bool) -> None:
-        self.api.held((*vks, *(k for vk in self._grip.values() for k in MODIFIERS[vk])), down)
+        self.api.held(self._with_grip(*vks), down)
 
-    def _up(self, shared: bool, vk: int) -> None:
+    def _with_grip(self, *vks: int) -> tuple[int, ...]:
+        return (*vks, *(k for vk in self._grip.values() for k in MODIFIERS[vk]))
+
+    @staticmethod
+    def _up(shared: bool, vk: int) -> tuple[tuple[int, ...], bool] | None:
         """The button no longer counts as held, what she holds on the keyboard does. As with a real one before the app takes the
         "up": some ask for the button itself and would miss that it went (Tk opened no menu under the right one)."""
-        if shared:
-            self.api.held((vk,), False)
+        return ((vk,), False) if shared else None
 
     def _tell(self, hwnd: int) -> None:
         """The app hears of a held key as of any other, once, in the window where she works. Not of Alt: that opens the menu."""
@@ -426,23 +436,31 @@ class Hand:
             if both and on_top:  # as it is pressed it raises itself over the shield too
                 self._down = None
                 raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
-            self.api.shield(root, x, y)
-            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
-            if both:
-                self.api.caught_up(hwnd)  # what it had heard of the user's pointer before the shield was there
-                self.sleep(SETTLED)
-            self.sleep(OVER)
-            d["shared"] = self.api.share(hwnd, True)
-            if d["shared"]:
-                self._count((), True)
-                self._tell(hwnd)
-                self._count((vk,), True)
-            # Once more: a button that saw the user's pointer leave as the shield came would forget the press
-            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
-            self._post(hwnd, down, mk, _pack(*self.api.client(hwnd, x, y)))
-            if on_top:
-                self.api.caught_up(hwnd)
-                self.api.shield(root, x, y)  # over it again, in case the user's pointer comes by
+            try:
+                self.api.shield(root, x, y)
+                self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
+                if both:
+                    self.api.caught_up(hwnd)  # what it had heard of the user's pointer before the shield was there
+                    self.sleep(SETTLED)
+                self.sleep(OVER)
+                d["shared"] = self.api.share(hwnd, True)
+                if d["shared"]:
+                    self._count((), True)
+                    self._tell(hwnd)
+                # Once more: a button that saw the user's pointer leave as the shield came would forget the press
+                self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)),
+                           held=(self._with_grip(vk), True) if d["shared"] else None)
+                self._post(hwnd, down, mk, _pack(*self.api.client(hwnd, x, y)))
+                if on_top:
+                    self.api.caught_up(hwnd)
+                    self.api.shield(root, x, y)  # over it again, in case the user's pointer comes by
+            except BaseException:  # the window has gone meanwhile: nobody lets go of a button that never went down
+                self._down = None
+                self.api.shield(0)
+                if d.get("shared"):
+                    self._count((vk,), False)
+                    self.api.share(hwnd, False)
+                raise
         from alice.safety.killswitch import held_tracker
 
         held_tracker.register_callback(self.let_go)  # double Esc lifts it, whatever this thread is doing
@@ -463,8 +481,7 @@ class Hand:
             else:
                 self.api.caught_up(d["hwnd"])
                 self._system_drag(d)
-                self._up(d["shared"], d["vk"])
-                self._post(d["hwnd"], BUTTONS[d["button"]][2], 0, _pack(*self.api.client(d["hwnd"], *d["at"])))
+                self._post(d["hwnd"], BUTTONS[d["button"]][2], 0, _pack(*self.api.client(d["hwnd"], *d["at"])), held=self._up(d["shared"], d["vk"]))
                 self.api.caught_up(d["hwnd"])
         finally:
             d["over"] = True
@@ -539,23 +556,31 @@ class Hand:
             # where the real pointer has gone, and a button that saw that one leave would forget the press.
             root = self.api.root(hwnd)
             users = self.api.root(self.api.window_at(*self.api.cursor())) == root
-            # Two such clicks are none too: a browser counts no press that went up in the same millisecond. So for a double click
-            # the user's pointer is kept out for a moment, as it is while a line is drawn (mouse_down).
-            covered = users and clicks > 1
-            if covered and self.api.stays_on_top(root):  # it raises itself over the shield as it is pressed
+            # Two such clicks are none too: a browser counts no press that went up in the same millisecond. And Tk asks the system
+            # whether a button is down whenever it hears of a pointer, so when it hears of the user's just then, the press is
+            # taken for one at that place, on the empty part of the window. So the user's pointer is kept out for a moment, as it
+            # is while a line is drawn (mouse_down). Not for every click: what shows only under that pointer would go away.
+            stands = self.stands if clicks == 1 and button == "left" else None
+            covered = users and (clicks > 1 or stands is not None and self.slides or any(self.api.cls(h).startswith(TK) for h in (hwnd, root)))
+            pinned = covered and self.api.stays_on_top(root)  # it raises itself over the shield as it is pressed
+            if pinned and clicks > 1:
                 self._sent.pop()
                 raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
-            if covered:
-                self.api.shield(root, x, y)
-                users = False
-            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
-            if covered:
-                self.api.caught_up(hwnd)
-                self.sleep(SETTLED)
+            # A browser goes by the messages alone, so there the button can be down for a moment without any of this. It hears of the
+            # user's pointer meanwhile, and a map takes that for a drag: so only where a slide could put another of its kind there
+            held = stands is not None and self.many and self.api.cls(hwnd).startswith("Chrome_")
+            gone = False
+            try:  # from here on: a sheet that stays where it is would keep the user's own clicks from this window
+                if covered:
+                    self.api.shield(root, x, y)
+                    users = False
                 self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
-            if not users:
-                self.sleep(OVER)
-            try:
+                if covered:
+                    self.api.caught_up(hwnd)
+                    self.sleep(SETTLED)
+                    self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
+                if not users or held:
+                    self.sleep(OVER)
                 for n in range(clicks):
                     if n and interval > PRESS:
                         self.sleep(interval - PRESS)
@@ -564,19 +589,24 @@ class Hand:
                         if shared:
                             self._count((), True)
                             self._tell(hwnd)
-                            self._count((vk,), True)
+                        held_now = (self._with_grip(vk), True) if shared else None
                         if users:
-                            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at)
-                        self._post(hwnd, double if n % 2 else down, mk, at)
-                        if not users:
+                            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at, held=held_now)
+                            held_now = None
+                        self._post(hwnd, double if n % 2 else down, mk, at, held=held_now)
+                        if pinned:
+                            self.api.caught_up(hwnd)
+                            self.api.shield(root, x, y)  # in front of it again
+                        rests = not users or held
+                        if rests:
                             self.sleep(PRESS)
                             self.api.caught_up(hwnd)
-                            self._up(shared, vk)
-                        self._post(hwnd, up, self._mk(), at, True)
+                            if gone := stands is not None and not stands():
+                                at = _pack(BESIDE, BESIDE)
+                        self._post(hwnd, up, self._mk(), at, True, held=self._up(shared, vk) if rests else None)
                         self.api.caught_up(hwnd)
-                        if users and shared:  # both went as one: an app that asks for the button itself sees it go up with the next move
-                            self._up(shared, vk)
-                            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at, True)
+                        if users and shared and not held:  # both went as one: an app that asks for the button itself sees it go up with the next move
+                            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at, True, held=self._up(shared, vk))
                             self.api.caught_up(hwnd)
                     finally:
                         if shared:
@@ -589,6 +619,8 @@ class Hand:
         self._mine(hwnd)
         self._front_then = front
         self._keep_front(front, hwnd)
+        if way == MESSAGE and gone:
+            raise LetGo
 
     def hovers(self, x: int, y: int) -> None:
         """NotOwn: with no button down only the user's own pointer lies over a thing. A window that hears of any other one is told by

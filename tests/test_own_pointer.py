@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from alice.modes import drive, own, policy
-from alice.modes.own import NotOwn
+from alice.modes.own import LetGo, NotOwn
 from alice.modes.own import api as w
 from alice.modes.own.hand import ELEMENT, MESSAGE, MISSES, PRESS, TOUCH, Hand
 from alice.modes.own.pointer import OwnPointer
@@ -74,7 +74,9 @@ class FakeWindows:
     def corners(self) -> list[tuple[int, int]]: return [(0, 0)]
     def user_presses(self) -> bool: return False
 
-    def post(self, h: int, msg: int, wp: int, _lp: int) -> bool:
+    def post(self, h: int, msg: int, wp: int, _lp: int, held: Any = None) -> bool:
+        if held is not None:
+            self.held(*held)
         if h in self.refuses:
             return False
         self.sent.append((h, msg, wp, frozenset(self.state)))
@@ -194,6 +196,48 @@ def test_a_double_click_where_the_users_pointer_lies_too(win, hand, monkeypatch)
     covers.clear()
     hand.click(1050, 60)
     assert not covers  # one click has no need of it
+    win.classes.update({101: "Button", 100: "TkTopLevel"})  # but Tk asks the system whether a button is down whenever it hears of a pointer
+    hand.click(1050, 60)
+    assert covers[0][0] and covers[-1][0] == 0
+
+
+def test_a_click_is_let_go_beside_what_slid_away_under_it(win, hand, monkeypatch):
+    win.pointer_at = (1060, 70)
+    ups, post = [], win.post
+    monkeypatch.setattr(win, "post", lambda h, msg, wp, lp, held=None: post(h, msg, wp, lp, held) and (msg != 0x0202 or ups.append(lp) is None))
+    for there in (True, False):
+        hand.stands, hand.slides = (lambda there=there: win.state and there), True  # it is asked while the button is down
+        with nullcontext() if there else pytest.raises(LetGo):
+            hand.click(1050, 60)
+        assert win.shields[-1] == 0 and not win.state and not win.shared
+    inside, outside = ups
+    assert inside & 0xFFFF == 50 and outside & 0xFFFF == 0x10000 - 9 == outside >> 16
+    ups.clear()
+    hand.stands = lambda: False
+    hand.click(1050, 60, clicks=2)  # not in the middle of two
+    assert len(ups) == 2
+
+
+@pytest.mark.parametrize("users", [(1060, 70), (5, 5)])
+def test_the_button_counts_as_down_only_together_with_its_message(win, hand, monkeypatch, users):
+    """Tk looks for itself now and then: a button that is down before its message came would be taken for one pressed elsewhere."""
+    alone, post, count = [], win.post, win.held
+
+    def together(h: int, msg: int, wp: int, lp: int, held: Any = None) -> bool:
+        if held is not None:
+            count(*held)
+        return post(h, msg, wp, lp)
+
+    monkeypatch.setattr(win, "post", together)
+    monkeypatch.setattr(win, "held", lambda keys, down: (alone.append((keys, down)), count(keys, down)))
+    win.pointer_at = users
+    hand.click(1050, 60)
+    hand.click(1050, 60, clicks=2)
+    hand.mouse_down(1050, 60)
+    hand.mouse_up()
+    assert not [keys for keys, down in alone if down and 0x01 in keys]
+    presses = win.of(0x0201, 0x0203)
+    assert len(presses) == 4 and all(0x01 in m[3] for m in presses) and not win.state
 
 
 def test_only_the_real_pointer_lies_over_a_thing(win, hand):
@@ -474,11 +518,11 @@ def test_a_line_of_a_menu_that_closes_under_the_press_is_done_and_the_keyboard_s
     monkeypatch.setattr(win, "window_at", lambda _x, _y: menu)
     post = win.post
 
-    def closes(h: int, msg: int, wp: int, lp: int) -> bool:
+    def closes(h: int, msg: int, wp: int, lp: int, held: Any = None) -> bool:
         if msg == 0x0201:
             gone.add(h)
-            return post(h, msg, wp, lp)
-        return h not in gone and post(h, msg, wp, lp)
+            return post(h, msg, wp, lp, held)
+        return h not in gone and post(h, msg, wp, lp, held)
     monkeypatch.setattr(win, "post", closes)
     hand.click(1060, 90)  # no "it has just been closed"
     assert hand.keyboard_window() == CHROME
@@ -507,6 +551,46 @@ def test_a_window_that_keeps_itself_on_top_with_the_users_pointer_on_it_gets_the
     with pytest.raises(NotOwn, match="keeps itself on top"):
         hand.mouse_down(1010, 10)
     assert win.shields == [CHROME, CHROME, 0] and hand._down is None
+
+
+@pytest.mark.parametrize("press", ["click", "mouse_down"])
+@pytest.mark.parametrize("last", [0, 1])
+def test_the_sheet_goes_away_also_when_the_window_has_gone_meanwhile(win, hand, monkeypatch, press, last):
+    """It stayed over the window, where nobody sees it, and kept the user's own clicks from it."""
+    n, post = iter(range(9)), win.post
+    monkeypatch.setattr(win, "post", lambda *a: next(n) < last and post(*a))
+    win.pointer_at = (1500, 500)
+    hand.stands, hand.slides = lambda: True, True
+    with pytest.raises(ToolError):
+        getattr(hand, press)(1010, 10)
+    assert win.shields[0] == CHROME and win.shields[-1] == 0 and hand._down is None and not win.state and not win.shared
+
+
+def test_the_users_pointer_is_kept_out_of_a_click_only_where_something_has_just_slid(win, hand, monkeypatch):
+    monkeypatch.setattr(win, "stays_on_top", lambda _h: True)
+    win.pointer_at = (1500, 500)
+    hand.stands = lambda: True
+    hand.click(1010, 10)
+    assert not win.shields, "a menu that the user's pointer holds open would close"
+    hand.slides = True
+    hand.click(1010, 10)
+    assert win.shields == [CHROME, CHROME, 0]
+
+
+def test_a_browser_is_looked_at_with_the_button_down_also_under_the_users_pointer(win, hand, monkeypatch):
+    """No sheet is needed for it, so a menu that the pointer holds open stays."""
+    win.pointer_at = (1500, 500)
+    asked = []
+    hand.stands, hand.many = lambda: not asked.append(len(win.of(0x0202))), True
+    monkeypatch.setattr(win, "cls", lambda _h: "Chrome_RenderWidgetHostHWND")
+    hand.click(1050, 60)
+    assert asked == [0] and len(win.of(0x0202)) == 1 and not win.shields
+    hand.many = False  # a place on a map: the way to the user's pointer would be a drag
+    hand.click(1050, 60)
+    hand.many = True
+    monkeypatch.setattr(win, "cls", lambda _h: "Button")  # one that looks where the real pointer is: down and up go out as one
+    hand.click(1050, 60)
+    assert asked == [0] and not win.shields
 
 
 def test_a_drawn_line_never_moves_the_users_pointer(win, hand, monkeypatch):

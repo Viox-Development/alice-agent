@@ -29,6 +29,11 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
 STATE_KEY = "own_hand"
+sheets: set[int] = set()  # windows of hers that nobody sees: they keep the user's pointer out of the one she presses in
+
+
+class LetGo(Exception):
+    """What was under the button slid away while it was down, so it was let go beside it: nothing was clicked."""
 
 
 class NotOwn(Exception):
@@ -121,6 +126,22 @@ def real_only(ctx: Any, why: str) -> Iterator[None]:
         yield
     finally:
         _real_only.reset(token)
+
+
+@contextmanager
+def while_it_stands(look: Any) -> Iterator[None]:
+    """A click of her own mouse in this block is let go beside the thing (`LetGo`) when that slides away while the button is down.
+    With the user's pointer over the same window that needs a sheet between the two, and a menu or a button that shows only under the
+    pointer would go away with it. So there it is done only for a thing that has just been seen to slide."""
+    hand = _hand.get()
+    if hand is None or look is None:
+        yield
+        return
+    hand.stands, hand.slides, hand.many = look.stands, look.check.slides, look.many
+    try:
+        yield
+    finally:
+        hand.stands, hand.slides, hand.many = None, False, False
 
 
 @contextmanager

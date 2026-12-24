@@ -9,6 +9,8 @@ import time
 from contextlib import contextmanager
 from typing import Any, Iterator
 
+from alice.modes.own import sheets
+
 WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOUSEHWHEEL = 0x0200, 0x020A, 0x020E
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0100, 0x0101, 0x0102, 0x0104, 0x0105
 GA_ROOT, GWL_STYLE, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOPMOST = 2, -16, -20, 0x08000000, 0x8
@@ -104,6 +106,9 @@ class Win32:
         ):
             fn = getattr(u, name)
             fn.restype, fn.argtypes = res, args
+        self.one = C.PyDLL("user32")  # the same calls, and no other thread of ALICE's gets its turn during one or between two
+        for name in ("PostMessageW", "SetKeyboardState"):
+            getattr(self.one, name).restype, getattr(self.one, name).argtypes = getattr(u, name).restype, getattr(u, name).argtypes
         self.dwm = C.WinDLL("dwmapi")  # type: ignore[attr-defined]
         self.g = C.WinDLL("gdi32")  # type: ignore[attr-defined]
         for name, res, args in (("CreateRectRgn", W.HANDLE, [C.c_int] * 4), ("DeleteObject", W.BOOL, [W.HANDLE]),
@@ -203,9 +208,18 @@ class Win32:
         return "edit" in self.cls(hwnd).lower() and bool(int(self.u.GetWindowLongPtrW(hwnd, GWL_STYLE)) & 0x20)
 
     # ------------------------------------------------------------------ messages
-    def post(self, hwnd: int, msg: int, wparam: int, lparam: int) -> bool:
-        """False: Windows doesn't let it through (the window runs as administrator) or the window is gone."""
-        return bool(self.u.PostMessageW(hwnd, msg, wparam, C.c_ssize_t(C.c_int32(lparam & 0xFFFFFFFF).value).value))
+    def post(self, hwnd: int, msg: int, wparam: int, lparam: int, held: tuple[tuple[int, ...], bool] | None = None) -> bool:
+        """False: Windows doesn't let it through (the window runs as administrator) or the window is gone.
+
+        held: what counts as down, or as up again, from this very message on. Tk looks every quarter of a second where the
+        user's pointer is and which buttons are down. If it did that between the two, it would take the press for one at that
+        place, and the message for nothing new. So nothing of ALICE's own runs in between: these two calls keep Python's lock."""
+        lparam = C.c_ssize_t(C.c_int32(lparam & 0xFFFFFFFF).value).value
+        if held is None:
+            return bool(self.u.PostMessageW(hwnd, msg, wparam, lparam))
+        state = self._state(*held)
+        self.one.SetKeyboardState(state)
+        return bool(self.one.PostMessageW(hwnd, msg, wparam, lparam))
 
     def scan(self, vk: int) -> int:
         return int(self.u.MapVirtualKeyW(vk, 0)) & 0xFF
@@ -218,11 +232,14 @@ class Win32:
 
     def held(self, keys: tuple[int, ...], down: bool) -> None:
         """In the shared state only: the real keyboard and mouse and every other window know nothing of it."""
+        self.u.SetKeyboardState(self._state(keys, down))
+
+    def _state(self, keys: tuple[int, ...], down: bool) -> Any:
         state = (C.c_ubyte * 256)()
         self.u.GetKeyboardState(state)
         for key in keys:
             state[key] = 0x80 if down else 0
-        self.u.SetKeyboardState(state)
+        return state
 
     def activate(self, hwnd: int) -> None:
         """Active for its own thread (called while shared): its last field has the focus again, and the front stays."""
@@ -243,6 +260,7 @@ class Win32:
         ALICE's own point (x, y), as some apps look which window is there when the button goes up. root 0: away again."""
         if root and not self.over:
             self.over = _Shield(self.u).hwnd
+            sheets.add(self.over)
         if not self.over:
             return
         if not root:
