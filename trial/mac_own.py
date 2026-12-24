@@ -134,11 +134,11 @@ for prog, cmd in (("TextEdit", ["open", "-g", "-a", "TextEdit", str(note)]), ("S
     signal.alarm(30)
     try:
         for y in range(box[1] + 30, box[1] + 260, 6):
-            thing = api.thing_at(PID, box[0] + 150, y); up, inside = thing, prog == "TextEdit"
+            api.thing_at(PID, box[0] + 150, y); time.sleep(.05); thing = api.thing_at(PID, box[0] + 150, y); up, inside = thing, prog == "TextEdit"
             for _ in range(12):
                 if up is None: break
                 inside = inside or up.role == "AXWebArea"; up = api.parent(up)
-            if y % 24 < 6: print("   at", y, thing and (thing.role, thing.name[:30]), inside)
+            if y % 24 < 6: print("   at", y, thing and (thing.role, thing.name[:30], thing.rect), inside)
             if thing and inside and thing.role in ("AXTextField", "AXTextArea"): found = y + 6; break
     except TimeoutError as e: print(prog, e)
     finally: signal.alarm(0)
@@ -148,6 +148,12 @@ for prog, cmd in (("TextEdit", ["open", "-g", "-a", "TextEdit", str(note)]), ("S
         x = box[0] + 150
         more = () if prog == "TextEdit" else (("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
         w = api.window_at(x, found); print("   on top there", w)
+        if prog != "TextEdit":
+            for dx, dy in ((100, 50), (268, 45), (30, 200)):
+                for _ in range(3):
+                    th = api.thing_at(PID, box[0] + dx, found + dy); chain = []
+                    while th and len(chain) < 5: chain.append((th.role, th.rect, sorted(th.actions)[:4])); th = api.parent(th)
+                    print("   there", dx, dy, chain); time.sleep(.15)
         tries(prog, (x, found), None if prog == "TextEdit" else (box[0] + 420, found), more)
     subprocess.run(["kill", "-9", str(PID)])
 for p in procs.values(): p.kill()
