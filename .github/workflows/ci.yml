@@ -81,7 +81,7 @@ jobs:
       - uses: ./.github/actions/pytest
         with:
           python-version: ${{ matrix.python }}
-          pytest-args: ${{ matrix.coverage && '--cov=alice --cov-report=term --cov-report=xml' || '' }}
+          pytest-args: ${{ matrix.coverage && '--cov --cov-config=.github/coverage.ini --cov-report=term --cov-report=xml' || '' }}
       # Coverage table in the job summary (#452), reusing the XML from the step above.
       - name: Coverage summary
         if: matrix.coverage
@@ -140,12 +140,15 @@ jobs:
   # Coverage badge (#228): on every push to main, the coverage rate from the Python 3.13 test job is written as a
   # shields.io endpoint file (coverage.json) to this repo's own `coverage-badge` branch, with the built-in token.
   # No external service, secret or third-party action. The README badge reads that file.
+  # The same report goes to the repo's Code quality page (Code coverage), from here so that the tests run once and the
+  # test job, which runs a PR's code, needs no write permission.
   coverage-badge:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write  # push the coverage-badge branch
+      code-quality: write  # send the report to the Code quality page
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -163,6 +166,13 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -qm "Coverage for ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" coverage-badge
+      - name: Send the report to the Code quality page
+        uses: actions/upload-code-coverage@v1
+        with:
+          file: coverage.xml
+          language: Python
+          label: code-coverage/pytest
+          fail-on-error: false  # a failed upload is shown as an error on the run, but does not turn main red
 
   # The Linux install the README tells people to run, on a clean Ubuntu.
   linux-install:
