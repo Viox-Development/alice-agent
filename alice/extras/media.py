@@ -18,6 +18,11 @@ VK = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1, "stop": 0xB2, "mute": 
       "volume_up": 0xAF}
 PLAYERCTL = {"play_pause": "play-pause", "next": "next", "previous": "previous", "stop": "stop"}
 
+# The keys of a keyboard, by the names pyautogui has for them -> what they do
+KEYS = {"playpause": "play_pause", "nexttrack": "next", "prevtrack": "previous", "stop": "stop", "volumemute": "mute",
+        "volumedown": "volume_down", "volumeup": "volume_up"}
+MAC_KEYS = {"play_pause": 16, "next": 17, "previous": 18}  # NX_KEYTYPE_PLAY, _NEXT, _PREVIOUS
+
 _timers: dict[str, threading.Timer] = {}
 
 
@@ -38,7 +43,24 @@ def _run(cmd: list[str]) -> bool:
         return False
 
 
+def _mac_key(code: int) -> bool:
+    """A Mac's own media key, down and up. macOS gives it to whichever app plays, a video in a browser too, and brings no
+    window to the front. False: it could not be sent."""
+    try:
+        from AppKit import NSEvent  # type: ignore[import-not-found]
+        from Quartz import CGEventPost  # type: ignore[import-not-found]
+
+        for flags, state in ((0xA00, 0xA), (0xB00, 0xB)):  # down, up
+            event = NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                14, (0, 0), flags, 0, 0, None, 8, (code << 16) | (state << 8), -1)  # NSEventTypeSystemDefined
+            CGEventPost(0, event.CGEvent())
+        return True
+    except Exception:  # noqa: BLE001 - no pyobjc: the caller has another way, or says that it didn't work
+        return False
+
+
 def key(action: str, times: int = 1) -> str:
+    """Touches no window and no text field, on any system: Background mode lets it through (alice/modes/background/quiet.py)."""
     if action not in VK:
         raise ValueError(f"unknown media key: {action}")
     if sys.platform == "win32":
@@ -51,14 +73,25 @@ def key(action: str, times: int = 1) -> str:
         elif action == "mute":
             ok = _run(["osascript", "-e", "set volume output muted not (output muted of (get volume settings))"])
         else:
-            ok = _run(["osascript", "-e", 'tell application "Music" to playpause']) if action == "play_pause" else False
+            ok = action in MAC_KEYS and _mac_key(MAC_KEYS[action])
+            if not ok and action == "play_pause":
+                ok = _run(["osascript", "-e", 'tell application "Music" to playpause'])
         return _("ok") if ok else _("didn't work")
     if action in PLAYERCTL:
-        return _("ok") if shutil.which("playerctl") and _run(["playerctl", PLAYERCTL[action]]) else _("playerctl is missing")
-    if action == "mute":
-        return _("ok") if _run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]) else _("pactl is missing")
+        if not shutil.which("playerctl"):
+            return _("playerctl is missing")
+        return _("ok") if _run(["playerctl", PLAYERCTL[action]]) else _("didn't work")  # nothing plays
     sign = "+" if action == "volume_up" else "-"
-    return _("ok") if _run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{sign}{2 * times}%"]) else _("pactl is missing")
+    cmd = ["set-sink-mute", "@DEFAULT_SINK@", "toggle"] if action == "mute" else ["set-sink-volume", "@DEFAULT_SINK@", f"{sign}{2 * times}%"]
+    if _run(["pactl", *cmd]):
+        return _("ok")
+    return _("didn't work") if shutil.which("pactl") else _("pactl is missing")
+
+
+def tap(name: str) -> str:
+    """One press of a key of KEYS. "" when it was sent, else why not."""
+    said = key(KEYS[name])
+    return "" if said == _("ok") else said
 
 
 def set_volume(percent: int) -> str:

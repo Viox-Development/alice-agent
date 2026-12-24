@@ -50,9 +50,14 @@ REPLAY_SECONDS = 20  # the most of an unanswered request that is said again to t
 
 # What it calls itself. Every tool in the list makes a session slower to open and to answer (69 of them cost 1 to 2 s in
 # ChatGPT's live voice), so the rest is the main model's: `think` for "Hey Alice", `hand_over` in the bar.
+# The bar's (it adds hand_over, rule and think): the full list, and the short one of [live] short_tools (#1828).
 TOOLS = ("reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "ask_user",
          "ui_elements", "ui_act", "look", "hands", "play", "sketch", "draw", "pc_sound")
-VOICE_TOOLS = (*TOOLS, "memory", "computer_task", "task_control")
+SHORT_TOOLS = ("reflex", "hands", "play", "sketch", "look", "pc_sound", "draw", "windows", "web_search", "ask_user")
+# "Hey Alice" has a list of its own: what leaves the bar's stays here. It waits for the results of the first ones (`_setup`).
+VOICE_WAITS = ("reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "ask_user",
+               "ui_elements", "ui_act", "look", "hands", "play", "sketch", "draw", "pc_sound")
+VOICE_TOOLS = (*VOICE_WAITS, "memory", "computer_task", "task_control")
 
 ONE_MODEL_PROMPT = """
 # You see the screen
@@ -815,7 +820,7 @@ class OneModelSession(ScreenSession):
             self.cfg, [ONE_MODEL_PROMPT, voice, *([one_alice.PROMPT] if self.joined else [])], think=False, before=self.history_text())
         self._shape(out["setup"])
         for d in (d for t in out["setup"]["tools"] for d in t["functionDeclarations"]):
-            if d["name"] in TOOLS:  # left to itself the service talks on without the result, and "clicked it" came before the click
+            if d["name"] in VOICE_WAITS:  # left to itself the service talks on without the result, and "clicked it" came before the click
                 d.setdefault("behavior", "BLOCKING")
         return out
 

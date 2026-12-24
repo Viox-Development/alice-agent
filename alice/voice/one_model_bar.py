@@ -26,6 +26,7 @@ import base64
 import json
 import queue
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -43,9 +44,13 @@ from alice.voice.live import LiveError, declarations, screen_frame
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.mixed_in import MixedIn
 from alice.voice.kept_line import shut
-from alice.voice.one_model import (MARK, ONE_MODEL_PROMPT, STEPS, TOOLS, WIPED, ScreenSession, enabled, finished, left_a_picture, seen_args,
-                                   seen_specs, stop_words)
+from alice.voice.one_model import (MARK, ONE_MODEL_PROMPT, SHORT_TOOLS, STEPS, TOOLS, WIPED, ScreenSession, enabled, finished, left_a_picture,
+                                   seen_args, seen_specs, setting, stop_words)
 
+# What only the main model can do, for BAR_PROMPT: with the full list and with the short one ([live] short_tools)
+ELSEWHERE = "files, mail, code, research, a long text to write"
+ELSEWHERE_SHORT = ("files, mail, code, research, a long text to write, a note to keep, how the user is doing today, an exact volume, "
+                   "pausing the music or shutting the computer down after some minutes, what is playing when no player shows it")
 BAR_PROMPT = """
 # The bar
 The user talks to a small bar on their screen, usually in {language}. Do what they ask, step by step, until it is done.
@@ -54,7 +59,7 @@ While there is something to do, answer with a tool call and no words. When it is
 Say that something is done only when a picture or a tool result shows it.
 If they say something while you work: when they want something else, do that from now on and don't repeat steps that are
 already done; when it changes nothing, go on.
-Give the whole request to `hand_over` when it needs a tool that you don't have: files, mail, code, research, a long text to write.
+Give the whole request to `hand_over` when it needs a tool that you don't have: {elsewhere}.
 It is not a failure, ALICE's main model does it with every tool she has, but it takes longer and the job leaves your hands. So never
 for something on the screen, and not because it is hard: what you can see, you do.
 "Until I say stop", "devam et", "dur diyene kadar": keep taking steps, one after the other, and never ask whether to go on. Only
@@ -71,8 +76,25 @@ the user has chosen another one.
 - Guide: never act. Show them where: `draw` a circle or an arrow with a short label on the thing you see, always with its name,
   numbers when there are several steps, and say in one short sentence what to do.
 - Preview: call `reflex` as in Drive. Nothing runs: the steps are shown as a plan, and the user decides.
-- Background: never the user's mouse or the window they are in. `browser` for sites, `ui_act` for apps. Where those can't do it, a
-  point in `reflex` or `hands`: on Windows that is a mouse of your own. If it is refused, say so.
+- Background: never the user's mouse or the window they are in. {background}
+"""
+BACKGROUND = """`browser` for sites, `ui_act` for apps. Where those can't do it, a
+  point in `reflex` or `hands`: on Windows that is a mouse of your own. If it is refused, say so."""
+# The short list has neither of the two. Her own mouse and keyboard are there on Windows only.
+BACKGROUND_OWN = """You have a mouse and a keyboard of your own there: a point in `reflex` or
+  `hands` on the window you see, which stays where it is. A site: `windows` with navigate opens it in the user's browser, behind their
+  window. If a step is refused, `hand_over` the request when the reason names the main model; else say why."""
+BACKGROUND_NONE = """You have no mouse of your own on this computer, so there `hand_over` every
+  request that needs one, at once: the main model has other ways. Only the media keys you press yourself."""
+BACKGROUND_OFF = """It is off on this computer: under Wayland ALICE can't see which window is
+  in front. Do nothing on the screen there and don't hand it over. Say so in one sentence, and that Drive works."""
+SHORT_PROMPT = """
+# Sites, videos, music
+You work as a person at this computer does: by eye, with the mouse and the keyboard, in the user's own browser and apps.
+A site, a video or a song that isn't on the screen: `windows` (navigate: an address or words to search for; open: an app), then
+look at the picture, search there and click the right one. Something is playing: the keys playpause, nexttrack, prevtrack,
+volumeup, volumedown (a few percent each) and volumemute in `reflex`, without `at`. They work whichever window is in front.
+The weather: `web_search`.
 """
 MODE_NAMES = {"drive": "Drive", "guide": "Guide", "dry_run": "Preview", "background": "Background"}
 OPEN_PROMPT = """The user opened the microphone by hand, so what you hear is them talking to you. Answer everything they say: a greeting, a
@@ -117,7 +139,8 @@ class Rules:
         return "; ".join(f"when: {w}, do: {d}" for w, d in self.rows)
 
 
-LOOKS_ONLY = ("look", "ui_elements", "draw", "now", "ask_user")  # what they were given is no sign that anything was done about it
+# What they were given is no sign that anything was done about it. The short list has only some of them; the others are never called then.
+LOOKS_ONLY = ("look", "ui_elements", "draw", "now", "ask_user")
 
 
 class HandOver(LiveError):
@@ -207,6 +230,7 @@ class BarSession(ScreenSession):
         self._closed = False
         self._piece_at = -1e9  # when the last piece of an answer came
         self._half = -1e9  # when the last sound went out that the service still waits for the end of, or has not answered
+        self.short = False  # it was opened with the short list of tools
         self.typed = False  # the turn begins with something typed: connected when it is asked for its first step
         self._mode = "drive"  # what the service knows of the bar's mode
         self._acted = False  # a step was taken for the running request
@@ -231,12 +255,15 @@ class BarSession(ScreenSession):
 
         voice = self.cfg.data.get("voice", {})
         have = getattr(self.agent, "tools", None) or {}
-        tools = declarations([*seen_specs(have, TOOLS), HAND_OVER, RULE, *([live_mind.THINK] if self.can_ask else [])])
+        self.short = setting(self.cfg, "short_tools")
+        tools = declarations([*seen_specs(have, SHORT_TOOLS if self.short else TOOLS), HAND_OVER, RULE, *([live_mind.THINK] if self.can_ask else [])])
         for t in tools:  # their default goes on without the result; here the next step depends on it
             t["behavior"] = "NON_BLOCKING" if t["name"] in ("hand_over", "rule", "think") else "BLOCKING"
         bar = (BAR_PROMPT + (OPEN_PROMPT if self.open_mic else "")).replace("{language}", speech_language_name(voice.get("language", "auto")))
+        bar = bar.replace("{elsewhere}", ELSEWHERE_SHORT if self.short else ELSEWHERE)
+        modes = MODES_PROMPT.replace("{background}", self._background() if self.short else BACKGROUND)
         # Not the chat model's instructions with these behind them: half of those are about tools that aren't here (live_mind.py)
-        system = live_mind.instructions(self.cfg, [ONE_MODEL_PROMPT, MODES_PROMPT, bar], think=self.can_ask, before=self._recent())
+        system = live_mind.instructions(self.cfg, [ONE_MODEL_PROMPT, *([SHORT_PROMPT] if self.short else []), modes, bar], think=self.can_ask, before=self._recent())
         hearing = ({"startOfSpeechSensitivity": "START_SENSITIVITY_HIGH", "prefixPaddingMs": 200,  # a quiet voice, "dur"
                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": self.silence_ms}
                    if self.open_mic else {"disabled": True})  # the key says when they are done: no guess from silence
@@ -248,6 +275,32 @@ class BarSession(ScreenSession):
             "tools": [{"functionDeclarations": tools}],
             "inputAudioTranscription": {}, "outputAudioTranscription": {},
             "realtimeInputConfig": {"automaticActivityDetection": hearing}})}
+
+    def _background(self) -> str:
+        """What Background mode is on this computer, for the short list."""
+        from alice.modes import own, policy
+
+        return BACKGROUND_OFF if policy.off_here() else BACKGROUND_OWN if own.wanted(self.cfg) else BACKGROUND_NONE
+
+    def _for_main(self, calls: list[dict[str, Any]]) -> bool:
+        """Is this the main model's? It says so itself with hand_over. With the short list it also is when the bar is in Background
+        mode and these steps need a mouse that ALICE doesn't have of her own here (macOS, Linux): the main model has `ui_act` and
+        `browser` for it. The mode is the chat's, so it holds for that model as well."""
+        if any(c.get("name") == "hand_over" for c in calls):
+            return True
+        from alice.modes import own, policy
+        from alice.modes.background import quiet
+
+        ctx = getattr(self.agent, "ctx", None)
+        if not self.short or policy.current_mode(ctx) != "background" or policy.off_here() or own.hand_for(ctx) is not None:
+            return False
+
+        def mine(name: str, args: dict[str, Any]) -> bool:
+            if name == "windows":  # a page: only macOS opens one without the browser coming to the front (quiet.py)
+                page = args.get("action") == "navigate" or args.get("action") == "open" and "://" in str(args.get("target"))
+                return sys.platform == "darwin" or not page
+            return name not in ("reflex", "hands") or bool(quiet.media_call(name, args))
+        return not all(mine(str(c.get("name")), c.get("args") or {}) for c in calls)
 
     @property
     def can_ask(self) -> bool:
@@ -453,9 +506,10 @@ class BarSession(ScreenSession):
     def _again(self) -> Any:
         """The connection of the last use, told what was said since."""
         row = self.line.take(lambda r: r.model == MARK + live_models.models(self.cfg)[0] and r.facts.get("how", "") == self._level(
-            r.model.removeprefix(MARK))) if self.line is not None else None
+            r.model.removeprefix(MARK)) and r.facts.get("short", False) == setting(self.cfg, "short_tools")) if self.line is not None else None
         if row is None:
             return None
+        self.short = row.facts.get("short", False)
         self.model, self._mode = row.model, row.facts.get("mode", "drive")
         self.how, self._window = row.facts.get("how", ""), row.facts.get("window")
         before = self._recent()
@@ -474,7 +528,7 @@ class BarSession(ScreenSession):
         if self.lost or self.killed or not enabled(self.cfg) or time.monotonic() - self._half < self.STEP_WAIT or not wire.quiet():
             return False  # (`_half`: the next request would be glued onto what was said of this one)
         self.line.put(wire.ws, self.model, owed=wire.owed, calls=list(wire.calls.items()), said=len(self.agent.messages),
-                      mode=self._mode, how=self.how, window=self.window)
+                      mode=self._mode, how=self.how, window=self.window, short=self.short)
         return True
 
     def look(self) -> None:
@@ -1139,7 +1193,8 @@ class BarSession(ScreenSession):
                 closed = None  # nobody has spoken since the last turn: she goes on with it, and nobody waited since that word
         calls = step.calls
         name = str(calls[0].get("name") or "") if calls else ""
-        if name == "hand_over":
+        if name == "hand_over" or not step.plain and self._for_main(calls):
+            name = "hand_over"
             self._answer(calls, "the main model does it now")
         elif calls:
             swap = on_screen.reroute(name, calls[0].get("args") or {}, words) if self._can_click() and not step.plain else None
@@ -1306,7 +1361,7 @@ class BarSession(ScreenSession):
         if step.heard:
             self._words = " ".join(step.heard.split())
             self.on_words(self._words)
-        if any(c.get("name") == "hand_over" for c in step.calls):
+        if self._for_main(step.calls):
             self._answer(step.calls, "the main model does it now")
             raise HandOver("the job needs the main model")
         msg: dict[str, Any] = {"role": "assistant", "content": step.text.strip()}

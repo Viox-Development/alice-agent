@@ -23,6 +23,7 @@ fall back to Drive.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Any
 
@@ -75,6 +76,16 @@ class BackgroundRefusalError(ModeRefusalError):
 FOREGROUND_TOOLS = frozenset({"computer", "computer_task", "reflex", "hands", "play", "sketch"})
 
 
+def off_here() -> str:
+    """Why Background mode can't work in this session at all: Wayland. "" anywhere else."""
+    if not sys.platform.startswith("linux"):
+        return ""
+    from alice.modes.background.linux import unsupported_reason
+
+    why = unsupported_reason()
+    return f"{why}. Tell the user so" if why else ""
+
+
 def current_mode(ctx: Any) -> str:
     state = getattr(ctx, "state", None)
     mode = state.get(STATE_KEY) if isinstance(state, dict) else None
@@ -109,7 +120,7 @@ class ModePolicy:
     def check_verb(self, tool: str, verb: str) -> None:
         if self.mode == "background":
             if tool in FOREGROUND_TOOLS and (verb or "").strip().lower() not in GUIDE_ALLOWED_VERBS:
-                raise BackgroundRefusalError(tool, verb)
+                raise BackgroundRefusalError(tool, verb, off_here())
             return
         if not self.allows_verb(verb):
             raise ModeRefusalError(tool, verb, self.mode)

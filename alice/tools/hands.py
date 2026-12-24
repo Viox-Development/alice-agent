@@ -1158,6 +1158,7 @@ class Hands(Tool):
         return ", ".join(does[:6]) + (f" (+{len(does) - 6})" if len(does) > 6 else "")
 
     def run(self, ctx: ToolContext, steps: Any = None, expect: str = "", repeat: Any = None, more: Any = None, instead: Any = None) -> ToolResult:
+        from alice.modes.background import quiet
         from alice.modes.policy import guard
         from alice.tools import going_on, stretch
 
@@ -1172,6 +1173,8 @@ class Hands(Tool):
             raise ToolError("steps is a list of steps, e.g. [{\"do\": \"click\", \"points\": [[500, 500]]}]")
         if len(steps) > MAX_STEPS:
             raise ToolError(f"at most {MAX_STEPS} steps in one call; send the first ones and look at the result")
+        if (pressed := quiet.media_keys(ctx, self.name, quiet.media_call("hands", {"steps": steps, "repeat": repeat, "more": more}))) is not None:
+            return pressed
         guard(ctx, self.name, "hands")
         screen, monitor = pictured(ctx)
         plan = read_plan(steps, screen)  # all are checked before the first is sent

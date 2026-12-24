@@ -218,8 +218,13 @@ def pressed(names: list[str], vks: list[int], seconds: float | None, rest: Any, 
     try:
         hand.keys(names, vks, seconds, rest)
     except NotOwn as e:
+        from alice.extras.media import KEYS
         from alice.modes.own.pointer import borrowed
 
+        if hand.borrow is None and len(names) == 1 and names[0] in KEYS:  # Background mode: it goes to no window
+            with real():
+                other()
+            return True
         with borrowed(hand, e, keyboard=True):
             other()
     return True
