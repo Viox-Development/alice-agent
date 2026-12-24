@@ -7,9 +7,10 @@
   capability cache says whether that app already lost Background mode (#1372);
 - click, toggle and select go through the element's own accessibility actions, set_text through its value; the other
   actions (double/right click, focus, type at the cursor, expand) need the real pointer or keyboard and are refused;
-- any result but ok raises `BackgroundRefusalError` with the executor's reason, so the reflex ladder stops at once
-  (#1364) instead of falling back to a real click; a stolen focus also leaves the Drive handoff card in
-  `ctx.state[HANDOFF_KEY]`, which ui_act shows.
+- a step that did nothing raises `BackgroundRefusalError` with the executor's reason, so the reflex ladder stops at once
+  (#1364) instead of falling back to a real click. A stolen focus also leaves the Drive handoff card in
+  `ctx.state[HANDOFF_KEY]`, which ui_act shows. If the action took effect all the same, or that can't be told, it is
+  returned and not raised: "was not done" would have the model do it a second time (#1832). `said(res)` words it.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from __future__ import annotations
 import sys
 from typing import Any, Callable
 
-from alice.modes.background import OK, BackgroundResult
+from alice.modes.background import FOCUS_STOLEN, OK, BackgroundResult
 from alice.modes.background import guard as focus_guard
 
 HANDOFF_KEY = "background_handoff"
@@ -128,6 +129,8 @@ def act(
     pid = element_pid(el) or 0
     key, name = app_of(pid)
     cache = focus_guard.cache_for(ctx)
+    if action == "select" and read_back is None and callable(getattr(element, "selected", None)):
+        read_back = element.selected
     cards: list[dict[str, Any]] = []
     g = focus_guard.FocusInvariantGuard(ex, key, name, user_state, cache, give_back=give_back, notify=cards.append)
     if method == "set_text":
@@ -138,8 +141,25 @@ def act(
         res = g.step("invoke", element, read_back=read_back)
     if cards and isinstance(getattr(ctx, "state", None), dict):
         ctx.state[HANDOFF_KEY] = cards[-1]
-    if res.status != OK:
+    if res.status != OK and not (res.status == FOCUS_STOLEN and res.done is not False):
         raise _refuse(
             action, f"{res.status}" + (f" on {label}" if label else "") + (f": {res.detail}" if res.detail else "")
         )
     return res
+
+
+def said(res: BackgroundResult) -> str:
+    """What the model is told of a step that was sent. "" when there is nothing to add to its being done."""
+    if res.status == FOCUS_STOLEN:
+        what = "the window came to the front" if "foreground" in res.detail else res.detail
+        after = ("The user has their window back. Don't use Background mode on this app again: go on with another way "
+                 "that needs no window, or ask the user to switch this task to Drive mode.")
+        if res.done:
+            return f"done, but {what} ({res.status}). Don't repeat this step. {after}"
+        return (f"(unverified) it may have been done, and {what} ({res.status}). Don't repeat it before you have checked "
+                f"(ui_elements, a screenshot) that it did nothing. {after}")
+    if res.done is None:
+        why = f" ({res.detail})" if res.detail else ""
+        return (f"(unverified) it was sent, but nothing could be read back to confirm it{why}. Check "
+                "(ui_elements, a screenshot) before you repeat it.")
+    return ""

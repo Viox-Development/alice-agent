@@ -132,4 +132,4 @@ class FocusInvariantGuard:
         self.handoff = handoff_card(self.app_name, why)
         if self.notify is not None:
             self.notify(self.handoff)
-        return BackgroundResult(FOCUS_STOLEN, result.how, why)
+        return BackgroundResult(FOCUS_STOLEN, result.how, why, result.done)

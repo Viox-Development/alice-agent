@@ -5,8 +5,10 @@ posted messages without a trace. So nothing here is trusted on its word:
 
 - the executor is bound to one target, `(pid, process creation time, hwnd)`: a window that now belongs to another
   process, or a pid reused by a new process, is `target_gone`;
-- an element action goes through a non-activating pattern (Invoke, Toggle, Value.SetValue, SelectionItem.Select);
-  a click, text or wheel with no such pattern goes as a message (`PostMessageW`: WM_LBUTTONDOWN/UP, WM_CHAR,
+- an element action goes through the element's accessible object (`UiaElement`: its default action, its selection, its
+  value). The patterns made for it (Invoke, Toggle, Value.SetValue) are not called: before each of them UI Automation
+  gives the element the keyboard, and that brings its window to the front (#1832: 50 of 50 times);
+- a click, text or wheel with no such pattern goes as a message (`PostMessageW`: WM_LBUTTONDOWN/UP, WM_CHAR,
   WM_MOUSEWHEEL) to a window that is verified to belong to the target's process;
 - shortcuts with Ctrl, Alt or the Windows key, and the real pointer, are never used: `requires_drive_mode`;
 - every action is checked: the foreground window and the cursor position are read before and after (a change is
@@ -66,8 +68,8 @@ def _lparam(x: int, y: int) -> int:
 class WinBackgroundExecutor(CheckedExecutor):
     """Background actions on one bound Windows target (see CheckedExecutor for elements and read_back)."""
 
-    INVOKE = (("invoke", "uia:Invoke"), ("toggle", "uia:Toggle"), ("select", "uia:SelectionItem"))
-    VALUE = "uia:Value"
+    INVOKE = (("invoke", "msaa:DefaultAction"), ("toggle", "msaa:DefaultAction"), ("select", "msaa:Select"))
+    VALUE = "msaa:Value"
     GONE = "the window no longer belongs to the bound process"
 
     def __init__(self, api: Api, target: Target):
@@ -161,28 +163,56 @@ class Win32:
 
 
 class UiaElement:
-    """A pywinauto UIA wrapper seen through the patterns the executor uses (never click_input or type_keys, which
-    drive the real pointer and keyboard)."""
+    """A pywinauto UIA wrapper seen through the actions the executor uses (never click_input or type_keys, which drive
+    the real pointer and keyboard). UI Automation's patterns say what the element can do; it is done through the
+    LegacyIAccessible pattern, the one that acts without giving the element the keyboard first."""
 
     def __init__(self, wrapper: Any):
         self.w = wrapper
         info = wrapper.element_info
         self.handle = int(getattr(info, "handle", 0) or 0)
         self.pid = int(getattr(info, "process_id", 0) or 0) or None
-        raw = getattr(info, "element", None)
-        self.patterns = {name for name, pattern in _METHODS.items() if _supports(raw, pattern)}
+        self.raw = getattr(info, "element", None)
+        has = {name for name, pattern in _METHODS.items() if _supports(self.raw, pattern)}
+        self.patterns = has if _supports(self.raw, "LegacyIAccessible") else set()
+        if "toggle" in has and (has & {"select"} or _supports(self.raw, "ExpandCollapse")):
+            self.patterns.discard("toggle")  # a line of a tree with a box: its default action is not the box
 
-    def invoke(self) -> None:
-        self.w.iface_invoke.Invoke()
+    def _acc(self) -> Any:
+        if not self.raw.CurrentIsEnabled:
+            raise RuntimeError("the element is disabled now; so is everything in a browser's page while other windows "
+                               "cover all of it")
+        return _legacy(self.raw)
 
-    def toggle(self) -> None:
-        self.w.iface_toggle.Toggle()
+    def _press(self) -> None:
+        acc = self._acc()
+        if not acc.CurrentDefaultAction:
+            raise RuntimeError("the element names no action that can be done without bringing its window to the front")
+        acc.DoDefaultAction()
+
+    invoke = toggle = _press
 
     def select(self) -> None:
-        self.w.iface_selection_item.Select()
+        if self.raw.CurrentControlType == RADIO_BUTTON:
+            return self._press()
+        self._acc().Select(SELFLAG_TAKESELECTION)
+
+    def selected(self) -> bool:
+        return bool(self.w.iface_selection_item.CurrentIsSelected)
 
     def set_value(self, text: str) -> None:
-        self.w.iface_value.SetValue(text)
+        if self.w.iface_value.CurrentIsReadOnly:
+            raise RuntimeError("the field is read-only")
+        self._acc().SetValue(text)
+
+
+def _legacy(element: Any) -> Any:
+    from alice import uia
+
+    uia.ready()
+    from pywinauto.uia_defines import IUIA
+
+    return element.GetCurrentPattern(LEGACY_PATTERN).QueryInterface(IUIA().UIA_dll.IUIAutomationLegacyIAccessiblePattern)
 
 
 def _supports(element: Any, pattern: str) -> bool:
@@ -192,6 +222,8 @@ def _supports(element: Any, pattern: str) -> bool:
         return False
 
 
+LEGACY_PATTERN, RADIO_BUTTON, SELFLAG_TAKESELECTION = 10018, 50013, 2
 _METHODS = {"invoke": "Invoke", "toggle": "Toggle", "set_value": "Value", "select": "SelectionItem"}
 # UIA_Is<Pattern>PatternAvailablePropertyId
-_PATTERN_AVAILABLE = {"Invoke": 30031, "Toggle": 30041, "Value": 30043, "SelectionItem": 30036}
+_PATTERN_AVAILABLE = {"ExpandCollapse": 30028, "Invoke": 30031, "SelectionItem": 30036, "Toggle": 30041, "Value": 30043,
+                      "LegacyIAccessible": 30090}
