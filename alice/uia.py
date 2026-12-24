@@ -28,6 +28,8 @@ def made() -> None:
         return
     import ctypes
 
+    if not hasattr(ctypes, "WinDLL"):  # a test that only says it is Windows
+        return
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p
     for f in (kernel.WaitForSingleObject, kernel.ReleaseMutex, kernel.CloseHandle):
