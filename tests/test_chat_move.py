@@ -109,7 +109,7 @@ def test_a_pc_chat_goes_on_in_the_cloud(desktop, app):  # noqa: F811
     assert page.get("/api/state", params={"sid": OLD}).json()["moved_to"] == to
     assert next(s for s in page.get("/api/sessions").json() if s["id"] == OLD)["moved_to"] == to
     r = page.post("/api/send", json={"sid": OLD, "text": "more"})
-    assert r.status_code == 409 and "goes on in the cloud" in r.json()["error"]
+    assert r.status_code == 409 and "continues in the cloud" in r.json()["error"]
     r = page.post("/api/send", json={"sid": OLD, "text": "more", "client_message_id": str(uuid.uuid4())})
     assert r.status_code == 409 and r.json()["code"] == "moved"
     assert desktop.state.send("[Session finished] x", sid=OLD, background=True)[0] is False

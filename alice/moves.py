@@ -215,9 +215,9 @@ def opening(doc: dict[str, Any], to_cloud: bool) -> list[dict[str, Any]]:
         if more:
             note += f"\n- and {more} more"
     if to_cloud:
-        said = _("This chat goes on here in the cloud. Its files stayed on {name}.", name=name)
+        said = _("This chat continues here in the cloud. Its files stayed on {name}.", name=name)
     else:
-        said = _("This chat goes on here on this PC. Its files stayed in the cloud.")
+        said = _("This chat continues here on this PC. Its files stayed in the cloud.")
     if shown:
         said += "\n\n" + _("Files left there:") + "\n" + "".join(f"\n- `{f.replace('`', '')}`" for f in shown)
         if more:

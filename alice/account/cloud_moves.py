@@ -28,7 +28,7 @@ def refusal(sid: str) -> tuple[int, Any] | None:
     to = moves.marks(sid)["moved_to"]
     if to is None:
         return None
-    return _no(409, f"This chat goes on on {to['name'] or 'your computer'}. Here it can only be read.", "moved", moved_to=to)
+    return _no(409, f"This chat continues on {to['name'] or 'your computer'}. Here it can only be read.", "moved", moved_to=to)
 
 
 def take_in(hub: Any, fid: str) -> tuple[int, Any]:

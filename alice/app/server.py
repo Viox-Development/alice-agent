@@ -1912,7 +1912,7 @@ class AppState:
         if sid in self.moving:
             return _("This chat is moving right now.")
         if moves.marks(sid)["moved_to"]:
-            return _("This chat goes on in the cloud. Here it can only be read.")
+            return _("This chat continues in the cloud. Here it can only be read.")
         return ""
 
     def delete_session(self, sid: str) -> dict[str, Any]:

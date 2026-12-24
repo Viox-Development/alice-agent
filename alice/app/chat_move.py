@@ -72,7 +72,7 @@ def _said(status: int, answer: dict[str, Any]) -> Refused:
 
 
 def _elsewhere(to: dict[str, str]) -> Refused:
-    return Refused(409, _("This chat goes on on {name}. Here it can only be read.", name=to["name"] or _("another computer")),
+    return Refused(409, _("This chat continues on {name}. Here it can only be read.", name=to["name"] or _("another computer")),
                    "moved", moved_to=to)
 
 

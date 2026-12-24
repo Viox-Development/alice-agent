@@ -455,6 +455,7 @@ function refreshOwnState() {
 function applyStatus(st) {
   if (!st) return;
   Object.assign(S.status, st);
+  if (st.session !== undefined) S.status.moved_to = st.moved_to || null;  // the chat went on elsewhere (#1055)
   if (!S.sid && st.session) setSid(st.session);  // first opening: start with the chat open on the computer
   if (st.busy !== undefined || st.running) {
     S.busy = S.sid === st.session ? !!st.busy : (st.running || []).includes(S.sid);
@@ -1233,6 +1234,12 @@ function historySheet() {
     nw.append(svg("plus", "ic"), el("span", "l", _("New chat")));
     nw.addEventListener("click", () => { closeSheet(); newChat(); });
     c.appendChild(nw);
+    if (movesHere()) {
+      const cl = el("button", "opt new");
+      cl.append(svg("cloud", "ic"), el("span", "l", _("Cloud chats")));
+      cl.addEventListener("click", () => { closeSheet(); cloudChatsSheet(); });
+      c.appendChild(cl);
+    }
     const rows = [...S.sessions.filter((s) => s.pinned), ...S.sessions.filter((s) => !s.pinned)];
     if (!rows.length) c.appendChild(el("p", "sub", _("No chats yet.")));
     for (const s of rows) {
@@ -1256,11 +1263,59 @@ function historySheet() {
       o.addEventListener("contextmenu", (e) => { e.preventDefault(); closeSheet(); sessionMenu(s); });
       c.appendChild(o);
     }
-    c.appendChild(el("p", "sub", _("Long-press: rename, pin or delete.")));
+    c.appendChild(el("p", "sub", _("Long-press: rename, pin, move or delete.")));
   });
 }
+/* Moving a chat between the computer and the account's cloud (#1055). The computer does it (/api/session/move,
+   alice/app/chat_move.py), so it works while the phone is connected to her; the cloud alone can only say how. */
+function movesHere() { return AliceBackend.kind !== "cloud" && AliceBackend.kind !== "web"; }
+function moveOptions(s) {
+  if (AliceBackend.kind === "web") return [];
+  const cloud = AliceBackend.kind === "cloud", out = [];
+  if (s.moved_to) { if (!cloud) out.push(["move", _("Where it continues"), _("Here it can only be read")]); }
+  else if (cloud) out.push(["move", _("Continue on your computer"), _("The messages come over; the files stay in the cloud")]);
+  else if (!s.main && !s.channel && !s.task && s.id !== DM.main) out.push(["move", _("Continue in the cloud"), _("It goes on with the computer off; the files stay there")]);
+  return out;
+}
+async function moveChat(s) {
+  if (!movesHere()) {
+    return openSheet((c) => {
+      c.append(el("h3", "", _("Continue on your computer")),
+        el("p", "sub", _("Your computer brings the chat over. On the computer, open this chat's menu and press Continue on this PC. Or connect this app to your computer, then open Chats and Cloud chats.")));
+      const row = el("div", "btns");
+      row.append(btn("btn p", _("OK"), () => closeSheet()));
+      c.append(row);
+    });
+  }
+  let r = await api("/api/session/move", { id: s.id, to: "cloud" });
+  if (r && r.code === "ask") {
+    if (!(await confirmSheet(_("Continue this chat in the cloud?"), r.error, _("Continue in the cloud")))) return;
+    toast(_("Moving the chat…"));
+    r = await api("/api/session/move", { id: s.id, to: "cloud", agree: true });
+  }
+  if (!r || !r.ok) return toast((r && r.error) || _("Could not move the chat"));
+  toast(_("It continues in the cloud: you find it there when this app is connected to the cloud, and on the computer."));
+  if (s.id === S.sid) refreshOwnState();
+  loadSessions();
+}
+// The account's cloud chats, for one to go on on the computer.
+async function cloudChatsSheet() {
+  const all = await api("/api/session/move");
+  if (!all || !all.ok) return toast((all && all.error) || _("Could not load the cloud chats"));
+  if (!all.signed_in) return toast(_("The computer isn't signed in to your ALICE account."));
+  if (!all.chats.length) return toast(_("There are no cloud chats yet."));
+  const id = await pickSheet(_("Cloud chats"), _("Pick one to continue on the computer. In the cloud it can then only be read."),
+    all.chats.map((c) => [c.id, c.title || _("(empty)"), c.moved_to ? _("Continues on {name}", { name: c.moved_to.name || _("your computer") }) : rel(c.updated)]));
+  if (!id) return;
+  toast(_("Moving the chat…"));
+  const r = await api("/api/session/move", { id, to: "pc" });
+  if (!r || !r.ok) return toast((r && r.error) || _("Could not move the chat"));
+  await dmResume(r.sid);
+  loadSessions();
+}
 async function sessionMenu(s) {
-  const v = await pickSheet(s.title || _("(empty)"), "", [["rename", _("Rename")], ["pin", s.pinned ? _("Unpin") : _("Pin")], ["del", _("Delete")]]);
+  const v = await pickSheet(s.title || _("(empty)"), "", [["rename", _("Rename")], ["pin", s.pinned ? _("Unpin") : _("Pin")], ...moveOptions(s), ["del", _("Delete")]]);
+  if (v === "move") moveChat(s);
   if (v === "rename") renameSession(s);
   if (v === "pin") { await api("/api/session/pin", { id: s.id, pinned: !s.pinned }); loadSessions(); }
   if (v === "del" && await confirmSheet(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete"), true)) {
