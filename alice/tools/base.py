@@ -121,12 +121,12 @@ class Tool:
         def guarded(self, ctx, /, *args, **kw):  # positional-only: a tool argument may itself be called "ctx"
             if self.cloud_only or os.environ.get("ALICE_HOST") or os.environ.get("ALICE_SERVER_ROOT"):
                 from alice import workspace
-                from alice.tools.placement import CHAT_CONTROLS
+                from alice.tools.placement import CHAT_CONTROLS, CONNECTIONS
 
                 if not workspace.active():
                     raise ToolError("cloud tool requires an account process")
                 workspace.account()
-                if self.name not in CHAT_CONTROLS:
+                if self.name not in CHAT_CONTROLS | CONNECTIONS:
                     return workspace.invoke(ctx, self.name, _call_args(run, args, kw))
             return run(self, ctx, *args, **kw)
 

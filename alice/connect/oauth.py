@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.server
+import os
 import secrets
 import threading
 import time
@@ -155,6 +156,15 @@ def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", ti
     tok = exchange(auth, name, client_id, client_secret, code, redirect, verifier)
     say(_("connection done"))
     return tok
+
+
+def client(name: str, id_env: str, secret_env: str) -> tuple[str, str]:
+    """(client id, client secret) a connection signs in with: on the server the ones that came with it from the user's
+    computer (alice/sync/connections.py), elsewhere the ones in .env."""
+    row = store.get(name)
+    if row.get("synced") and row.get("client_id"):
+        return str(row["client_id"]), str(row.get("client_secret") or "")
+    return os.environ.get(id_env, "").strip(), (os.environ.get(secret_env, "").strip() if secret_env else "")
 
 
 def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> dict[str, Any]:

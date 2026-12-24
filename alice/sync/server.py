@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from alice.sync import connections as cn
 from alice.sync import items
 from alice.sync import logins as lg
 from alice.sync import memory as mem
@@ -118,6 +119,10 @@ def _run_account(store: Any, root: Path, keys: Any, account: str, clock: Callabl
         out["logins"] = sync.run({"cloud": io}, scope=account).as_dict()
     except Exception as e:  # noqa: BLE001
         errors.append(f"logins: {_what(e)}")
+    try:
+        out["connections"] = cn.pull(io, home)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"connections: {_what(e)}")
     if collect:
         out["garbage"] = mem.collect_garbage(io, _updated(store, account), clock())
     if errors:

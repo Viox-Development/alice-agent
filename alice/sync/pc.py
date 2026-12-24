@@ -2,7 +2,7 @@
 
 One job, at most one run at a time in a background thread: it writes the chat list (chats.py) when it changed, and
 every MEMORY_EVERY seconds syncs the memory (memory.py) when the beyin vault is on and the provider logins and marked
-.env keys (logins.py), once the user said yes to sending them (migration.py, #1050 step 13). It also sends the account's
+.env keys (logins.py) and the Google connections switched on for it (connections.py), once the user said yes to sending them (migration.py, #1050 step 13). It also sends the account's
 devices their vault keys again when a device was let in or removed (AccountClient.share_keys). It uses the account client
 the app's Settings → Connections → Cloud and phone page and the gateway bridge use (account_panel.shared()), so the PC
 refreshes its sign-in in one place only. Nothing runs when the PC isn't signed in and approved.
@@ -17,6 +17,7 @@ import time
 from typing import Any, Callable
 
 from alice.sync import chats, items
+from alice.sync import connections as cn
 from alice.sync import logins as lg
 from alice.sync import memory as mem
 
@@ -75,6 +76,17 @@ def login_sync(new: str = "cloud", every_key: bool = False) -> lg.LoginSync | No
                         every_key=every_key)
 
 
+def send_connections(client: Any) -> dict[str, Any] | None:
+    """The PC's pass over the Google connections switched on for the cloud."""
+    from alice import hosts
+    from alice.config import alice_home
+
+    host = hosts.this_host()
+    if not hosts.is_pc(host):
+        return None
+    return cn.push(_io(client, "cloud"), alice_home() / "sync", str(getattr(client, "account", "") or ""), host, cn.here())
+
+
 def upload_ok(client: Any) -> bool:
     """Did the user say yes to sending this PC's memory and sign-ins to this account (alice/sync/migration.py)?"""
     from alice.config import alice_home
@@ -113,7 +125,8 @@ class PcSync:
                  logins: Callable[[], lg.LoginSync | None] | None = None,
                  upload: Callable[[Any], bool] = upload_ok,
                  choices: Callable[[Any], dict[str, Any]] = upload_choices,
-                 asks: Callable[[int], None] | None = None):
+                 asks: Callable[[int], None] | None = None,
+                 connections: Callable[[Any], dict[str, Any] | None] | None = None):
         """asks: told once when so many notes are about to be deleted at once that the person is asked first."""
         self.asks = asks
         self._asked = ""
@@ -127,6 +140,7 @@ class PcSync:
         self.memory = memory
         self._memory_last = self._keys_last = 0.0
         self.logins = logins
+        self.connections = connections or send_connections
         self._thread: threading.Thread | None = None
         self._last = 0.0
         self._errors: dict[str, float] = {}
@@ -177,6 +191,11 @@ class PcSync:
             except Exception as e:  # noqa: BLE001
                 self._error("logins", e)
                 out["logins"] = "error"
+            try:
+                out["connections"] = self.connections(c)
+            except Exception as e:  # noqa: BLE001
+                self._error("connections", e)
+                out["connections"] = "error"
         return out
 
     def _tell_asked(self, sync: Any) -> None:

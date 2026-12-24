@@ -709,6 +709,45 @@ def test_a_key_synced_into_the_account_env_works_without_a_core_restart(tmp_path
         monkeypatch.delenv("ALICE_E2E_TEST_KEY", raising=False)
 
 
+@pytest.mark.parametrize("limited", [False, True])
+def test_a_gmail_account_switched_on_at_the_computer_works_in_the_next_message(tmp_path, monkeypatch, limited):
+    from alice import workspace
+    from alice.sync import connections as cn
+    from alice.sync import items
+
+    home = cloud.add_account("mailacct", alice_home())
+    monkeypatch.setenv("ALICE_HOME", str(home))
+    cfg = Config({"providers": {"test": {"base_url": "https://1.1.1.1/v1"}}, "roles": {"brain": ["test:fake"]}})
+    chats = cloud_chat.Chats("mailacct", home, cfg, provider_factory=lambda pc: None)
+    monkeypatch.setattr(chats, "limited", lambda: limited)
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    monkeypatch.setattr(cloud_chat, "chat_folder", lambda *a: (folder, True))
+    monkeypatch.setattr(workspace, "active", lambda: True)
+    monkeypatch.setattr(workspace, "account", lambda: "mailacct")
+
+    def tools(sid):
+        chat = cloud_chat.CloudChat(chats, sid)
+        try:
+            return set(chat.agent.tools) & cn.TOOLS
+        finally:
+            chat.close()
+    try:
+        assert tools("c1") == set()
+        io = items.MemoryIO("cloud")
+        fields = {"refresh_token": "rt", "client_id": "cid", "client_secret": "", "scope": "", "email": "a@example.com"}
+        cn.choose(tmp_path / "pc", "mailacct", "gmail:own", True)
+        cn.push(io, tmp_path / "pc", "mailacct", "pc:a", {"gmail:own": fields})
+        cn.pull(io, home)
+        assert chats.refresh_settings() and tools("c2") == {"gmail"}
+        assert not chats.refresh_settings()
+        cn.push(io, tmp_path / "pc", "mailacct", "pc:a", {})  # disconnected there
+        cn.pull(io, home)
+        assert chats.refresh_settings() and tools("c3") == set()
+    finally:
+        chats.close()
+
+
 def test_the_cliproxy_provider_goes_to_the_accounts_own_proxy(tmp_path):
     home = tmp_path / "acct"
     (home / "cliproxy").mkdir(parents=True)

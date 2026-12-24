@@ -75,6 +75,10 @@ WORKER_TOOLS = frozenset({
     "notebook_edit", "read_file", "write_file", "git", "github", "test_run", "web_fetch", "web_search",
     "http_request", "web_crawl",
 })
+# The user's own Google connections, only the ones they switched on for the cloud (alice/sync/connections.py). They run in
+# the account process because it holds the tokens: the model and the workspace never see one, the addresses are the built-in
+# definitions' own, and a step that would ask first (sending mail) is refused in a cloud chat like every other one.
+CONNECTIONS = frozenset({"gmail", "google_calendar", "google_workspace"})
 CLOUD_ENABLED = CHAT_CONTROLS | WORKER_TOOLS | {"run_command"}
 
 
