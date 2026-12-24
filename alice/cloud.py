@@ -596,6 +596,13 @@ def _make_core(cfg: Any) -> Any:
 
 def run_account(account: str, once: bool = False) -> int:
     check_account_env(account)
+    from alice.account import cloud_chat, egress
+
+    with egress.guarded(lambda: cloud_chat.own_proxy_ports(alice_home())):
+        return _run_account(account, once)
+
+
+def _run_account(account: str, once: bool) -> int:
     from alice.config import load_config
     from alice.core import service
 

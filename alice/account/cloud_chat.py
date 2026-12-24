@@ -49,7 +49,7 @@ from urllib.parse import urlsplit, urlunsplit
 from alice import hosts
 from alice import session as sess
 from alice import traces
-from alice.account import cloud_app, cloud_memory
+from alice.account import cloud_app, cloud_memory, egress
 from alice.account.cloud_app import (
     KEEPALIVE,
     MAX_FRAME,
@@ -129,10 +129,8 @@ def _drop(files: list[dict[str, str]]) -> None:
 
 def _addresses(host: str) -> list[Any]:
     """Every address host resolves to (an IP literal is itself); [] when it doesn't resolve."""
-    import ipaddress
-
     try:
-        return [ipaddress.ip_address(host.strip("[]"))]
+        return [egress.plain(host.strip("[]"))]
     except ValueError:
         pass
     try:
@@ -142,13 +140,13 @@ def _addresses(host: str) -> list[Any]:
     out = []
     for info in infos:
         try:
-            out.append(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+            out.append(egress.plain(str(info[4][0])))
         except ValueError:
             continue
     return out
 
 
-def _own_proxy_ports(home: Path | None) -> set[int]:
+def own_proxy_ports(home: Path | None) -> set[int]:
     """Ports of this account's own CLIProxyAPI on the server's loopback (accounts/<id>/cliproxy/config.yaml)."""
     import re
 
@@ -165,9 +163,8 @@ def _own_proxy_ports(home: Path | None) -> set[int]:
 def provider_allowed(base_url: str, own_ports: set[int]) -> bool:
     """Can a cloud chat's model client call base_url? Only public addresses (https or http), or the account's own
     CLIProxyAPI on loopback. Cloud metadata (169.254.169.254), private networks, the server's other loopback services
-    and names that don't resolve are refused, so an account's settings can't make the server call them. (The alice
-    service user is also blocked from those ranges in the kernel by the deploy, which covers a name that resolves
-    differently later.)"""
+    and names that don't resolve are refused, so an account's settings can't make the server call them. This check is
+    for the settings; the connection itself is held to the same rule by alice/account/egress.py."""
     parts = urlsplit(base_url.strip())
     host = parts.hostname or ""
     if parts.scheme not in ("http", "https") or not host or parts.username or parts.password:
@@ -249,7 +246,7 @@ def cloud_config(cfg: Config) -> Config:
     data["buddy"] = {**(data.get("buddy") or {}), "enabled": False}
     data["agent"] = {**(data.get("agent") or {}), "suggestions": False, "quick_replies": False}
     home = cfg.path.parent if cfg.path else None
-    ports = _own_proxy_ports(home)
+    ports = own_proxy_ports(home)
     providers = data.get("providers") or {}
     if len(ports) == 1:
         # The account's own CLIProxyAPI (alice/cloud_proxy.py) listens on its own port, not the PC default 8317: the
