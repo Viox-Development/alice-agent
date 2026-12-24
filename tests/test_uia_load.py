@@ -1,8 +1,10 @@
 """pywinauto brings win32ui with it, which no garbage collection may meet half loaded (#1743, alice/uia.py)."""
 
 import ast
+import ctypes
 import gc
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -37,6 +39,7 @@ class Finder:
 @pytest.fixture
 def windows(monkeypatch):
     monkeypatch.setattr(uia, "_loaded", False)
+    monkeypatch.setattr(uia, "made", lambda: None)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delitem(sys.modules, "win32ui", raising=False)
 
@@ -73,6 +76,40 @@ def test_elsewhere_nothing_is_loaded(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     uia.ready()
     assert "win32ui" not in sys.modules
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_one_process_at_a_time_writes_the_shared_module(monkeypatch, fails):
+    """#1760: started together, one of ALICE's processes read what another was still writing."""
+    did = []
+
+    class Call:
+        def __init__(self, name, gives):
+            self.name, self.gives = name, gives
+
+        def __call__(self, *a):
+            did.append(self.name)
+            return self.gives
+
+    kernel = types.SimpleNamespace(CreateMutexW=Call("mutex", 5), WaitForSingleObject=Call("wait", 0),
+                                   ReleaseMutex=Call("release", 1), CloseHandle=Call("close", 1))
+
+    def module(name):
+        did.append(name)
+        if fails:
+            raise ImportError("cannot import name 'UIAutomationClient'")
+
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: kernel, raising=False)
+    client = types.ModuleType("comtypes.client")
+    client.GetModule = module
+    monkeypatch.setitem(sys.modules, "comtypes", types.ModuleType("comtypes"))
+    sys.modules["comtypes"].client = client
+    monkeypatch.setitem(sys.modules, "comtypes.client", client)
+    monkeypatch.setattr(uia, "_made", False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    uia.made()
+    uia.made()
+    assert did == ["mutex", "wait", "UIAutomationCore.dll", "release", "close"]
 
 
 def _statements(tree):

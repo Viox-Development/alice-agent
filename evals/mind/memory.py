@@ -236,7 +236,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    import os
+    from alice import leave
 
     code = main()
-    os._exit(code)  # ALICE's own threads need no goodbye here
+    leave.at_once(code)  # ALICE's own threads need no goodbye here

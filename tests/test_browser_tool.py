@@ -658,7 +658,7 @@ def test_restart_kills_drivers_before_exit(monkeypatch):
     calls = []
     monkeypatch.setattr(browser, "kill_playwright_drivers", lambda: calls.append("kill") or 0)
     monkeypatch.setattr(updater.subprocess, "Popen", lambda *a, **k: calls.append("popen"))
-    monkeypatch.setattr(updater.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code)))
+    monkeypatch.setattr(updater.leave, "at_once", lambda code=0: (_ for _ in ()).throw(SystemExit(code)))
     with pytest.raises(SystemExit):
         updater.restart(["x"], delay=0)
     assert calls == ["popen", "kill"]
