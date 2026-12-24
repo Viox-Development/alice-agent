@@ -27,6 +27,7 @@ fewer people use it there, so expect rough edges, voice above all.
 - **Sandbox:** `sudo apt install bubblewrap`.
 - **Wayland** doesn't let a program listen for global shortcuts or see which window is in front. Bind a shortcut of your
   desktop to `alice quick --open` for the [quick bar](quick-bar.md). For ALICE Live, use an X11 session.
+  There is only one mouse and one keyboard on Wayland, so ALICE can't work beside you there.
 
 ## macOS
 
