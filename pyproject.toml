@@ -48,7 +48,9 @@ app = ["pywebview>=5.1; sys_platform == 'win32' or sys_platform == 'darwin'"]
 core = ["pystray>=0.19"]
 # faster-whisper is part of voice: the default [voice] config checks "Hey Alice" (wake_local), transcribes without a
 # Groq key (stt "local:") and detects speech (Silero VAD) with it, so voice without it was broken (#1189).
-voice = ["sounddevice>=0.4.6", "pynput>=1.7", "webrtcvad-wheels>=2.0.11", "edge-tts>=7.0", "av>=12", "websockets>=13",
+# av < 19: faster-whisper 1.2.1 passes av.open() an argument PyAV 19 no longer takes, and nothing was transcribed
+# (#1829). Raise it once tests/test_whisper_decodes.py passes with the new versions.
+voice = ["sounddevice>=0.4.6", "pynput>=1.7", "webrtcvad-wheels>=2.0.11", "edge-tts>=7.0", "av>=12,<19", "websockets>=13",
          "sherpa-onnx>=1.12", "faster-whisper>=1.0"]
 home = ["websockets>=13"]
 # Timeline encryption on Linux/macOS (Windows uses DPAPI): key in the OS keyring, Fernet (AES).
@@ -56,7 +58,7 @@ timeline = ["keyring>=24; sys_platform != 'win32'", "cryptography>=42; sys_platf
 # Official Claude API (with a console.anthropic.com key, [providers.anthropic])
 claude = ["anthropic>=2.6"]
 # openWakeWord: only for a custom wake word model ([voice] wake_model).
-voice-local = ["faster-whisper>=1.0", "openwakeword>=0.6"]
+voice-local = ["faster-whisper>=1.0", "av>=12,<19", "openwakeword>=0.6"]
 all = ["alice-harness[computer,browser,app,core,voice,home,claude,timeline]"]
 dev = ["pre-commit>=3", "pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "pyright==1.1.414", "websockets>=13", "keyring>=24", "cryptography>=42",
        "numpy>=1.24"]

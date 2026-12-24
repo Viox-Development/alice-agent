@@ -92,6 +92,22 @@ jobs:
           name: coverage
           path: coverage.xml
 
+  # The suite fakes faster-whisper and PyAV; here the versions uv.lock pins decode a real WAV (#1829).
+  voice-packages:
+    needs: settle
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --python 3.13 --extra voice --extra dev
+      - run: uv run --no-sync python -m pytest -q tests/test_whisper_decodes.py
+        env:
+          ALICE_TEST_VOICE_PACKAGES: "1"
+
   # Windows runs the suite in parallel parts (#1468), and so does macOS (ci-macos.yml): one Windows job took 6 to 7.5 minutes and set the wait
   # time of every PR. tests/conftest.py splits the tests by ALICE_TEST_SHARD so the parts together run each test once.
   #
