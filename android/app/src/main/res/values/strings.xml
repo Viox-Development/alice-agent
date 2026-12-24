@@ -91,6 +91,7 @@
     <string name="update_err_rate_limit">GitHub is limiting requests from this network for now. It will look again tomorrow, or tap Update later.</string>
     <string name="status_connected_cloud">Connected (ALICE cloud) · replies show up here</string>
     <string name="cloud_turn_failed">ALICE (cloud): the reply failed</string>
+    <string name="webview_old">This phone\'s Android System WebView is too old to show ALICE. Update Android System WebView and try again.</string>
     <string name="cloud_needs_ui">The cloud needs the app\'s built-in interface and a newer system WebView. Update Android System WebView and try again.</string>
     <!-- the account and the cloud: SetupActivity, AccountActivity -->
     <string name="setup_title">ALICE Lumière</string>

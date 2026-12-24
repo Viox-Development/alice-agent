@@ -27,7 +27,7 @@ _PASSKEYS = {"/passkeys": "passkeys.html"} | {"/passkeys/" + name: name for name
     "account.js", "passkeys.js", "passkey-page.js", "i18n.js", "atelier.css", "passkeys.css",
 )}
 _ACCOUNT = {link.PAGE: "account.html"} | {link.FILES + "/" + name: name for name in (
-    "account-page.js", "account-page.css", "i18n.js", "atelier.css", "icon.png", "Geist.woff2",
+    "account-page.js", "account-page.css", "old-browser.js", "i18n.js", "atelier.css", "icon.png", "Geist.woff2",
     "SourceSerif4-latin.woff2", "SourceSerif4-latin-ext.woff2",
 )}
 _CODE = Path(__file__).resolve().parent

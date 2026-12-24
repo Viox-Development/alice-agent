@@ -155,6 +155,21 @@ final class CloudWeb {
         }
     }
 
+    /** A cloud chat's event stream for the page (LiveEvents); null when it isn't the bundled UI asking for one. */
+    LiveEvents.Source events(Uri u, String origin, String lastId) throws AccountError {
+        if (!ours(u) || !PhoneUi.ORIGIN.equals(origin) || !AccountHome.cloud(c)) return null;
+        Route route = route("GET", u.getEncodedPath(), u.getEncodedQuery());
+        if (route == null || !route.op.equals("events")) return null;
+        AccountClient a = AccountHome.client(c);
+        if (!a.signedIn() || !"approved".equals(a.state())) return null;
+        AccountClient.Stream s = a.open("GET", route.path, null, 60_000);
+        if (s.status != 200) {
+            s.close();
+            return null;
+        }
+        return new LiveEvents.Source(s.body, s::close);
+    }
+
     private static WebResourceResponse answer(AccountClient.Stream s, boolean events) {
         String type = events ? "text/event-stream" : "application/json";
         Map<String, String> h = cors();
