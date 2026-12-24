@@ -243,6 +243,28 @@ def test_push_to_talk_rejects_a_key_name_pynput_does_not_know(monkeypatch, key):
         listen.PushToTalk(key)
 
 
+# pynput's names on macOS (pynput/keyboard/_darwin.py)
+MAC_KEYS = ("alt alt_l alt_r alt_gr backspace caps_lock cmd cmd_l cmd_r ctrl ctrl_l ctrl_r delete down end enter esc home left "
+            "page_down page_up right shift shift_l shift_r space tab up media_play_pause").split() + [
+    f"f{i}" for i in range(1, 21)]
+
+
+def test_the_default_push_to_talk_key_is_off_on_a_mac(monkeypatch):
+    """#1830: a Mac has no Scroll Lock, so the untouched setting must not name a key pynput will refuse there."""
+    from alice import hotkeys
+    from alice.config import default_config_dict
+
+    default = default_config_dict()["voice"]["ptt_key"]
+    assert listen.key_here(default, "darwin") == ""
+    assert listen.key_here(default, "win32") == listen.key_here(default, "linux") == default
+    monkeypatch.setattr(hotkeys, "IS_WIN", False)
+    _fake_pynput(monkeypatch)
+    monkeypatch.setattr(sys.modules["pynput"].keyboard, "Key", types.SimpleNamespace(**{k: k for k in MAC_KEYS}))
+    assert listen.PushToTalk(listen.key_here("<alt_r>", "darwin"))._target == "alt_r"
+    with pytest.raises(ValueError):
+        listen.PushToTalk(listen.key_here("<pause>", "darwin"))  # chosen by hand: the user is told, see the assistant
+
+
 def test_push_to_talk_polls_the_key_on_windows(monkeypatch):
     from alice import hotkeys
 

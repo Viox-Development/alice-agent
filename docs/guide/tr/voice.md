@@ -15,7 +15,7 @@ Terminalde `alice voice on` aynı işi yapar, `alice voice status` neyin hazır 
 ## Konuş
 
 * **"Hey Alice" de** ve ne istediğini söyle, tek nefeste ya da ara vererek.
-* **Ya da Scroll Lock tuşuna basılı tut** ve konuş. Başka bir tuş seçebilirsin.
+* **Ya da Scroll Lock tuşuna basılı tut** ve konuş. Başka bir tuş seçebilirsin. Mac'te Scroll Lock yok, orada önce bir tuş seç.
 * Cevabından sonra birkaç saniye "Hey Alice" demeden **devam et**.
 * İstediğin an **sözünü kes**. Susar ve dinler.
 
