@@ -113,6 +113,59 @@ def test_long_answers_and_streams_come_in_chunks(pair, monkeypatch):
     assert stream.calls[0][4] is True
 
 
+def test_the_end_of_an_answer_does_not_wait_for_the_next_event(pair, monkeypatch):
+    """#1835: a piece that came right after the last send stayed on the PC until the stream said something again."""
+    monkeypatch.setattr(gb, "STREAM_FLUSH", 0.1)
+    phone, pc = pair
+    more, closed = threading.Event(), threading.Event()
+
+    def forward(method, path, headers, body, stream):
+        def it():
+            try:
+                time.sleep(0.15)
+                yield b"data: first\n\n"
+                yield b"data: end\n\n"
+                more.wait(20)
+                yield b": ping\n\n"
+            finally:
+                closed.set()
+
+        return 200, {"Content-Type": "text/event-stream"}, it()
+
+    b = bridge(pc, forward)
+    phone.send(pc.keys.device_id, "message", request(rid="s", p="/api/events"))
+    b.poll_once(pc, wait=0)
+    got = b""
+    for _ in range(200):
+        opened, _refused = phone.receive(wait=0)
+        got += b"".join(base64.b64decode(json.loads(o.payload)["b"]) for o in opened)
+        if b"end" in got:
+            break
+        time.sleep(0.02)
+    assert got == b"data: first\n\ndata: end\n\n" and not more.is_set()
+    phone.send(pc.keys.device_id, "stop", json.dumps({"rid": "s"}).encode())
+    b.poll_once(pc, wait=0)
+    for _ in range(100):  # a request that was stopped ends at once, also while the stream says nothing
+        if not b._running:
+            break
+        time.sleep(0.02)
+    assert not b._running
+    more.set()
+    assert closed.wait(5)
+
+
+def test_a_stream_that_breaks_ends_the_answer_as_before(pair):
+    def chunks():
+        yield b"data: 1\n\n"
+        raise OSError("connection reset")
+
+    got = []
+    with pytest.raises(OSError):
+        for data in gb._with_pauses(chunks(), 5):
+            got.append(data)
+    assert got == [b"data: 1\n\n"]
+
+
 def test_a_stop_cancels_a_running_request(pair):
     phone, pc = pair
     gate = threading.Event()
