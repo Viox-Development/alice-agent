@@ -1,4 +1,6 @@
-"""ALICE's own mouse and keyboard on Windows (#1747): she works while the user's pointer and typing stay theirs.
+"""ALICE's own mouse and keyboard: she works while the user's pointer and typing stay theirs. On Windows (#1747) in Drive and
+Background mode, on Linux X11 (#1827) in Background mode, with a second pointer and keyboard the X server gives her
+(alice/modes/own/x11.py). What is common to both is in alice/modes/own/base.py; the rest of this text is about Windows.
 
 Windows has one system pointer and one keyboard focus for a desktop, and `SendInput` drives exactly those. This package
 doesn't use it. It gives an input to the window it is meant for, by ways Microsoft documents (`Hand`, alice/modes/own/hand.py):
@@ -51,8 +53,8 @@ _last: Any = None  # the hand that was used last: what the screen showed after a
 
 
 def wanted(config: Any) -> bool:
-    """[drive] own_pointer, on Windows."""
-    if sys.platform != "win32":
+    """[drive] own_pointer, on Windows and in an X11 session."""
+    if sys.platform != "win32" and not _x11():
         return False
     data = getattr(config, "data", None)
     sec = data.get("drive") if isinstance(data, dict) else None
@@ -60,8 +62,29 @@ def wanted(config: Any) -> bool:
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _x11() -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    from alice.modes.own.x11_api import session
+
+    return session()
+
+
+def _make() -> Any:
+    if sys.platform == "win32":
+        from alice.modes.own.api import Win32
+        from alice.modes.own.hand import Hand
+
+        return Hand(Win32())
+    from alice.modes.own.x11 import XHand
+    from alice.modes.own.x11_api import X11
+
+    return XHand(X11())
+
+
 def hand_for(ctx: Any) -> Any:
-    """The chat's own hand where it has one now: Windows, the setting on, Drive or Background mode. Else None."""
+    """The chat's own hand where it has one now: the setting on, on Windows in Drive or Background mode, on Linux X11 in Background
+    mode. Else None."""
     global _last
     config, state = getattr(ctx, "config", None), getattr(ctx, "state", None)
     if not wanted(config):
@@ -72,17 +95,16 @@ def hand_for(ctx: Any) -> Any:
     from alice.modes.policy import current_mode
 
     mode = current_mode(ctx)
-    if mode not in ("drive", "background"):
-        return None
     hand = state.get(STATE_KEY)
+    if mode not in (("drive", "background") if sys.platform == "win32" else ("background",)):
+        if hand is not None:
+            hand.leave()
+        return None
     if hand is None:
         try:
-            from alice.modes.own.api import Win32
-            from alice.modes.own.hand import Hand
-
-            hand = state[STATE_KEY] = Hand(Win32())
+            hand = state[STATE_KEY] = _make()
             atexit.register(hand.free)
-        except Exception:  # noqa: BLE001 - a Windows without these calls: the real mouse and keyboard, as before
+        except Exception:  # noqa: BLE001 - a system without these calls: the real mouse and keyboard, as before
             return None
     return hand
 
@@ -98,14 +120,46 @@ def using(hand: Any, borrow: Callable[[], Any] | None) -> Iterator[None]:
     keyboard, for what can't be ALICE's own; None where that is not allowed (Background mode)."""
     global _last
     _last, hand.borrow = hand, borrow
+    hand.begin()
     token = _hand.set(hand)
     try:
         yield
     finally:
         _hand.reset(token)
-        if hand.pointer is not None:
-            hand.pointer.over()
-        hand.rest()
+        try:
+            if hand.pointer is not None:
+                hand.pointer.over()
+            hand.rest()
+        finally:
+            hand.end()
+
+
+def turn_over(ctx: Any) -> None:
+    """The turn has ended, or was stopped: a pointer of hers that the user can see goes."""
+    state = getattr(ctx, "state", None)
+    if isinstance(state, dict) and (hand := state.get(STATE_KEY)) is not None:
+        hand.leave()
+
+
+def clean() -> None:
+    """At the start of ALICE: the second pointer that one before left behind when it crashed."""
+    try:
+        if _x11():
+            from alice.modes.own.x11_api import X11
+
+            api = X11()
+            try:
+                api.clean()
+            finally:
+                api.close()
+    except Exception:  # noqa: BLE001 - no X server, no XInput 2: there is none then
+        pass
+
+
+def window_at(at: tuple[float, float] | None) -> tuple[int, str] | None:
+    """The window under a point and its title, where only a hand of ALICE's own can tell (X11)."""
+    look = getattr(_last, "window_at", None)
+    return look(at) if look is not None else None
 
 
 @contextmanager

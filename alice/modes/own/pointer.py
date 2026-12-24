@@ -8,8 +8,9 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
 from alice.modes.own import NotOwn, real
-from alice.modes.own.hand import Hand
 
+# What pyautogui sends with the user's own mouse and keyboard and `OwnPointer` has no way of its own for
+SENDS = frozenset({"moveRel", "move", "dragRel", "drag", "tripleClick", "vscroll", "write", "typewrite", "press", "keyDown", "keyUp", "hotkey", "hold"})
 STEP = 0.012  # s between two places of a move that takes time
 
 
@@ -21,7 +22,7 @@ def refuse(why: str) -> Exception:
 
 
 @contextmanager
-def borrowed(hand: Hand, why: NotOwn, keyboard: bool = False) -> Iterator[None]:
+def borrowed(hand: Any, why: NotOwn, keyboard: bool = False) -> Iterator[None]:
     """One input with the user's real mouse and keyboard, or the refusal. The keys go to the window ALICE works in, and the user
     gets their window and their pointer's place back."""
     if hand.borrow is None:
@@ -44,12 +45,14 @@ def borrowed(hand: Hand, why: NotOwn, keyboard: bool = False) -> Iterator[None]:
 class OwnPointer:
     own = True  # what sends to the system without pyautogui asks for this first (alice/tools/mouse.py)
 
-    def __init__(self, hand: Hand, pg: Any):
+    def __init__(self, hand: Any, pg: Any):
         self._hand, self._pg = hand, pg
         self._way: list[tuple[int, int]] = []  # of a drag, for the real mouse to do again if it has to take over
         self._lent: Any = None  # the rest of this drag is the real mouse's
 
     def __getattr__(self, name: str) -> Any:
+        if name in SENDS and getattr(self._hand, "only_hers", False):
+            raise refuse(f"ALICE's own hand has no '{name}'")
         return getattr(self._pg, name)
 
     def _do(self, own: Callable[[], Any], other: Callable[[], Any]) -> Any:

@@ -76,7 +76,7 @@ again before any input call.
 | Drive | the takeover guard and the kill switch must be there |
 | Guide | everything that writes, runs, sends or touches the screen is refused with `guide_mode_refusal` |
 | Preview (`dry_run`) | the same tools record each step in a `PreviewPlan` right before the input call instead of making it (`dry_run.py`) |
-| Background | only actions that need no focus, pointer or keyboard of the user's; anything else is `background_mode_refusal`. On Windows `hands`, `sketch` and a click on a point use ALICE's own mouse |
+| Background | only actions that need no focus, pointer or keyboard of the user's; anything else is `background_mode_refusal`. On Windows and Linux X11 `hands`, `sketch` and a click on a point use ALICE's own mouse |
 
 ### Drive
 
@@ -103,6 +103,37 @@ The window is kept from coming to the front, and one that does goes back. A way 
 followed by the next. `NotOwn` is raised for what can't be hers: drag and drop between two things (Windows carries it with
 its one pointer), dragging in WPF and Tk, a full-screen game, side buttons, keys held through other steps, the Windows key.
 Drive then uses the real mouse for that stroke and gives it back; Background refuses with the reason. All the checks lie in front of both.
+
+#### Linux X11
+
+In Background mode the X server gives her a second pointer and a second keyboard (XInput 2, `XIChangeHierarchy`), with a
+place, a focus and grabs of their own. `x11_api.py` has the calls, `x11.py` the hand, `base.py` what it shares with the
+Windows one. Drive uses the user's mouse there, as before. What was measured decides how it is done:
+
+- **A press is replayed from the window it is for.** A window manager listens for presses in every window that isn't in
+  front and brings it there, and the user's typing goes with it. ALICE catches her own press first and lets it on with
+  `ReplayPointer`, which passes over everything above that window.
+- **Her keys go to the window under her pointer,** so her keyboard takes no window's focus. The app alone is told that it
+  has the keyboard; Qt asks to be brought to the front at every press otherwise. A window that others cover completely
+  gets no keys, and the answer says so.
+- **An app keeps the user's pair as its own** (`XISetClientPointer` is used for ALICE's connection only). Xlib and GTK 3
+  would remember her keyboard by its number and be ended by an X error once it is gone.
+- **Letters the layout lacks** are put on keys that aren't in use, and stay there until ALICE closes: a window manager reads
+  its shortcuts anew at every change.
+- **The pair goes** at the end of the turn, at Stop, after 20 seconds without an input and when ALICE closes; `own.clean()`
+  removes one that a crash left at the next start. Before that her pointer is parked in a window nobody sees and every app
+  has answered a ping: GTK ends an app that still asks for a pointer that has gone. If an app hangs, the pair waits for it.
+
+Refused with the reason: menus of Qt, GTK 4 and Tk, which catch every pointer on the screen or the user's (she closes them
+within a tenth of a second), title bars, and the desktop's shortcuts (Win, Alt+Tab, Alt+F4, Ctrl+Alt combinations and any the
+window manager has registered). When her click opens a new window, the window manager puts it in front; the user's comes back
+at once, but a letter typed in that moment can be lost.
+
+#### Games
+
+`play` stays off in Background mode on every system. It presses keys at an exact moment and watches what comes of it, and
+most games read the keyboard and mouse themselves, from the devices, so input meant for one window doesn't reach them. On
+X11 they would also see the user's own mouse. Use Drive mode for a game.
 
 ### Guide
 
@@ -135,15 +166,15 @@ What each system can do (`alice/modes/background/capabilities.py`; a test keeps 
 | switch a check box or toggle | MSAA default action | AXPress | AT-SPI Action | no |
 | select a list or tab item | MSAA Select | AXPick | AT-SPI Selection | no |
 | set a field's text | MSAA value | AXValue | AT-SPI EditableText | no |
-| type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | no | no |
-| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | no | no |
-| scroll the wheel | WM_MOUSEWHEEL to the target's window | no | no | no |
-| press keys | no | no | no | no |
-| shortcuts with Ctrl, Alt, Command or Win | no | no | no | no |
+| type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | a keyboard of her own | no |
+| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | a pointer of her own (XInput 2) | no |
+| scroll the wheel | WM_MOUSEWHEEL to the target's window | no | a pointer of her own | no |
+| press keys | no | no | a keyboard of her own | no |
+| shortcuts with Ctrl, Alt, Command or Win | no | no | a keyboard of her own; not the desktop's shortcuts | no |
 
 - **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported, and so does a browser's page while other windows cover all of it.
 - **macos:** ALICE needs the Accessibility permission.
-- **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on.
+- **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
 
 **Why there is no mouse of her own on Wayland.** A program may send input there only through the compositor, and it adds

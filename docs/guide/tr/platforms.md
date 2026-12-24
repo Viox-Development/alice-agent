@@ -12,6 +12,7 @@ ALICE Windows'ta yazılıyor, orada her şey çalışır. Linux'ta her gün kull
 | Programlardaki düğme ve alanları bulma | var | var, AT-SPI ister | var, Erişilebilirlik ister |
 | Fare ve klavye, ALICE Live | var | X11'de var | var, Erişilebilirlik ister |
 | ALICE Live'da Arka plan modu | var | yalnız X11 | var, daha az işlem |
+| Kendi faresi ve klavyesi | var | X11, Arka plan modunda | yok |
 | Ses ve "Hey Alice" | var | var | denenmedi ([#549](https://github.com/Viox-Development/alice-agent/issues/549)) |
 | Genel kısayollar | var | X11; Wayland için aşağıya bak | var, Erişilebilirlik ister |
 | Ekran katmanı (HUD) | var | compositor'lı X11 | var |
@@ -25,6 +26,8 @@ ALICE Windows'ta yazılıyor, orada her şey çalışır. Linux'ta her gün kull
 * **Düğme ve alanları bulma:** `sudo apt install python3-gi gir1.2-atspi-2.0`. Ekrandan yazı okumak için
   `tesseract-ocr` kur.
 * **Sandbox:** `sudo apt install bubblewrap`.
+* **Kendi faresi** Arka plan modunda XInput 2 olan bir X sunucusu ve `xkbcomp` programı ister. X11 kullanan her
+  masaüstünde ikisi de var.
 * **Wayland** bir programın genel kısayol dinlemesine ve öndeki pencereyi görmesine izin vermez.
   [Hızlı çubuk](quick-bar.md) için masaüstünün bir kısayolunu `alice quick --open` komutuna bağla. ALICE Live için X11
   oturumu aç. Wayland'de tek fare ve tek klavye var, bu yüzden ALICE orada senin yanında çalışamaz.

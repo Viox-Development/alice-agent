@@ -57,7 +57,7 @@ def _side(button: str, flag: int) -> None:
 def sideways(pg: Any, notches: int) -> None:
     """The wheel to the right, or with a minus to the left."""
     if getattr(pg, "own", False) is True:  # ALICE's own mouse (alice/modes/own/)
-        pg.hscroll(NOTCH * notches)
+        pg.hscroll((NOTCH if WINDOWS else 1) * notches)
     elif WINDOWS:  # pyautogui's own turns the wheel down there
         _event(_HWHEEL, data=NOTCH * notches)
     else:

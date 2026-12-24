@@ -455,7 +455,7 @@ def test_the_modes_let_her_own_hand_through_only_where_she_has_one(monkeypatch):
 def test_the_setting(monkeypatch, value, yes):
     monkeypatch.setattr(own.sys, "platform", "win32")
     assert own.wanted(NS(data={"drive": {} if value is None else {"own_pointer": value}})) is yes
-    monkeypatch.setattr(own.sys, "platform", "linux")
+    monkeypatch.setattr(own.sys, "platform", "darwin")
     assert own.wanted(NS(data={})) is False
 
 
