@@ -37,12 +37,14 @@ FAR = ARROWS | {"home", "end", "pageup", "pagedown", "delete"}
 COMMAND = frozenset({"command", "cmd", "win", "winleft", "winright"})
 SYSTEM_KEYS = frozenset({"capslock", "fn", "f11", "volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack", "stop", "sleep", "printscreen"})
 FIELDS = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
+PRESSES = frozenset({"AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab"})
 WHOLE = frozenset({"AXApplication", "AXWindow", "AXSheet", "AXWebArea", "AXScrollArea"})  # nothing above these is the thing under the point
 UP = 6  # parents looked at: the words on a button are a thing of their own
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 ANSWERS = 0.6  # s an app has to say what lies at a point: Chromium gives its last answer first and looks meanwhile
 FOCUS = 0.5  # s a field has to say that it has the caret
 PRESS, PACE = 0.02, 0.004  # s a key is down; s for a character
+WAKES = 1.5  # s Chromium has to build all of a page's accessibility
 READS = 0.2  # s for the app to show what was typed
 FRONT = 0.4  # s after a press in which an app that came to the front is sent back
 
@@ -79,6 +81,7 @@ class MacHand(OwnHand):
         super().__init__(api, clock, sleep, show)
         self._window_since = 0.0
         self._front_then = 0
+        self._caret: tuple[int, Thing] | None = None  # the field she clicked, and its window
 
     def free(self) -> None:
         self._grip.clear()
@@ -116,7 +119,8 @@ class MacHand(OwnHand):
                 if self.clock() >= end:
                     raise NotOwn("the text field at that point doesn't take the caret while its window is behind")
                 self.sleep(0.02)
-        elif not self.api.press(thing):
+            self._caret = window.number, thing
+        elif not self.api.press(thing) and not self._awake(window, x, y):
             raise NotOwn("the thing at that point refused to be pressed without the user's own mouse")
         self._mine(window)
         self._keep_front(front, window.pid)
@@ -126,15 +130,28 @@ class MacHand(OwnHand):
         while True:
             thing = self.api.thing_at(window.pid, x, y)
             for _ in range(UP):
-                if thing is None or thing.role in WHOLE or not thing.holds(x, y):
-                    break  # beside the point: an answer about where was asked before
-                if thing.role in FIELDS or "AXPress" in thing.actions:
-                    return thing
+                if thing is None or thing.role in WHOLE:
+                    break
+                if thing.role in FIELDS | PRESSES or "AXPress" in thing.actions:
+                    if thing.holds(x, y):
+                        return thing
+                    break  # beside the point: an answer about the one asked before
                 thing = self.api.parent(thing)
             if self.clock() >= end:
                 break
             self.sleep(0.1)
         raise NotOwn("nothing at that point can be pressed without the user's own mouse: macOS sends no click to a window behind")
+
+    def _awake(self, window: Window, x: int, y: int) -> bool:
+        """Chromium presses nothing for accessibility until something asks for all of it."""
+        if not self.api.wake(window.pid):
+            return False
+        end = self.clock() + WAKES
+        while self.clock() < end:
+            self.sleep(0.1)
+            if self.api.press(self._pressable(window, x, y)):
+                return True
+        return False
 
     def _keep_front(self, front: int, pid: int) -> None:
         """An app that brings itself to the front because of her press goes back; not when the user went there."""
@@ -204,9 +221,10 @@ class MacHand(OwnHand):
     def text(self, text: str, pace: float = 0.0) -> None:
         """Characters as they are, on any keyboard layout. A new line is Enter."""
         window = self._field()
-        if self.api.caret(window.pid) is None:
+        caret = self._caret_in(window)
+        if caret is None:
             raise ToolError(f"nothing in '{window.title or window.app}' has the caret; click the field to type into first")
-        rare = {c for c in text if ord(c) > 0xFFFF}
+        rare, before = {c for c in text if ord(c) > 0xFFFF}, self.api.value(caret)
         for done, c in enumerate(text.replace("\r\n", "\n")):
             if done % 24 == 0 and not self.api.alive(window.pid):
                 raise ToolError(f"'{window.app}' closed after {done} characters")
@@ -216,11 +234,26 @@ class MacHand(OwnHand):
             else:
                 self.api.text(window.pid, c)
             self.sleep(max(pace, PACE))
-        if rare:  # Chromium drops an emoji that comes as a key
-            self.sleep(READS)
-            held = self.api.value(window.pid)
-            if held is not None and (lost := "".join(sorted(c for c in rare if c not in held))):
-                raise ToolError(f"typed, but '{window.app}' took no {lost} from the keyboard; the field has the rest")
+        if before is None or not text or "\n" in text or "\t" in text:
+            return  # it doesn't say what it holds, or the caret has gone on from there
+        self.sleep(READS)
+        held = self.api.value(caret)
+        if held == before:
+            raise ToolError(f"typed, but the field in '{window.app}' says it holds what it held before. Look at the screen before you type it again")
+        if held is not None and (lost := "".join(sorted(c for c in rare if c not in held))):  # Chromium drops an emoji that comes as a key
+            raise ToolError(f"typed, but '{window.app}' took no {lost} from the keyboard; the field has the rest")
+
+    def _caret_in(self, window: Window) -> Thing | None:
+        """The field with the caret. Safari doesn't tell for a page while its window is behind: there it is the one she clicked."""
+        end = self.clock() + FOCUS
+        while True:
+            if (thing := self.api.caret(window.pid)) is not None:
+                return thing
+            if self._caret is not None and self._caret[0] == window.number and self.api.focused(self._caret[1]):
+                return self._caret[1]
+            if self.clock() >= end:
+                return None
+            self.sleep(0.05)
 
     def _field(self) -> Window:
         self._emergency()
@@ -252,7 +285,7 @@ class MacHand(OwnHand):
     def field(self) -> tuple[str, str]:
         """The field that gets her keys and its role, for the question before something is typed into a password field."""
         window = self.api.window(self.keyboard_window())
-        thing = self.api.caret(window.pid) if window is not None else None
+        thing = self._caret_in(window) if window is not None else None
         if thing is None:
             return "", ""
         return thing.name, "password" if thing.subrole == "AXSecureTextField" else ""
@@ -405,12 +438,9 @@ class MacOS:
     def caret(self, pid: int) -> Thing | None:
         return self._thing(self._get(self._app(pid), "AXFocusedUIElement"))
 
-    def value(self, pid: int) -> str | None:
-        """What the field with the caret holds. None: it doesn't say, or it is a password."""
-        ref = self._get(self._app(pid), "AXFocusedUIElement")
-        if ref is None or self._get(ref, "AXSubrole") == "AXSecureTextField":
-            return None
-        value = self._get(ref, "AXValue")
+    def value(self, thing: Thing) -> str | None:
+        """What a field holds. None: it doesn't say, or it is a password."""
+        value = self._get(thing.ref, "AXValue") if thing.subrole != "AXSecureTextField" else None
         return str(value) if value is not None else None
 
     def focus(self, thing: Thing) -> None:
@@ -421,6 +451,11 @@ class MacOS:
 
     def press(self, thing: Thing) -> bool:
         return self.ax.AXUIElementPerformAction(thing.ref, "AXPress") == 0
+
+    def wake(self, pid: int) -> bool:
+        """Ask an app of Chromium's for all of its accessibility (the attribute that Electron documents for it)."""
+        app = self._app(pid)
+        return any([self.ax.AXUIElementSetAttributeValue(app, what, True) == 0 for what in ("AXManualAccessibility", "AXEnhancedUserInterface")])
 
     # -- keys, to one process
     def key(self, pid: int, code: int, flags: int, down: bool, char: str) -> None:
