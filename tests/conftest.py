@@ -422,6 +422,24 @@ def no_real_package_install(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_google_calls(monkeypatch, tmp_path):
+    """A Gemini Live call (alice/app/call_gemini.py, alice/voice/live.py) asks Google in the background which models the
+    key has, and makes its filler sounds with Gemini TTS. With the test key both went to the real Google. The model
+    list now comes back as if offline, and fillers are made with no voice. tests/test_one_model.py passes its own
+    `get` to live_models.look."""
+    import httpx
+
+    from alice.voice import fillers, live_models
+
+    def offline(*_a, **_kw):
+        raise httpx.ConnectError("tests never reach Google")
+
+    look = live_models.look
+    monkeypatch.setattr(live_models, "look", lambda key, get=None: look(key, get or offline))
+    monkeypatch.setattr(fillers, "gemini_fillers", lambda cfg, voice, key: fillers.Fillers(voice, None, tmp_path))
+
+
+@pytest.fixture(autouse=True)
 def no_real_readiness_preflight(monkeypatch):
     """Screen tools ask the OS for permissions before a task (#1380); on a CI runner the answer is about the runner,
     not the test. tests/test_readiness.py turns it back on with fakes."""
