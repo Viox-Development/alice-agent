@@ -78,5 +78,6 @@ So that Tab completes `alice` commands, add one of these to your shell's start f
 ```bash
 eval "$(alice completion bash)"                               # ~/.bashrc
 source <(alice completion zsh)                                # ~/.zshrc, after compinit
+alice completion fish | source                                # ~/.config/fish/config.fish
 alice completion powershell | Out-String | Invoke-Expression  # $PROFILE
 ```

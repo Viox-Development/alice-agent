@@ -9,7 +9,7 @@
   alice doctor [--json]      test keys, models, and optional dependencies (--json: for bug reports, no keys)
   alice doctor --computer-use  screen control readiness: OS permissions and where to turn them on
   alice config get|set|list  read and change settings in config.toml (secrets are shown as ***)
-  alice completion bash|zsh|powershell   shell completion script for the alice command
+  alice completion bash|zsh|fish|powershell   shell completion script for the alice command
   alice models [--refresh] [--write]  benchmark/rank free models live; --write sets roles to auto
   alice reflex "goal"        run Jev/System One reflex loop standalone
   alice app                  open desktop application
@@ -1299,7 +1299,7 @@ def _main_parser() -> TrArgumentParser:
 
 
 def completion_cmd(argv: list[str]) -> int:
-    """`alice completion <bash|zsh|powershell>`: print the completion script, built from SUBCOMMANDS."""
+    """`alice completion <bash|zsh|fish|powershell>`: print the completion script, built from SUBCOMMANDS."""
     from alice import completion
     from alice.config_cli import ACTIONS
 
