@@ -763,6 +763,7 @@ class _Field:
     def SetFocus(self) -> None: self.loud, self.CurrentHasKeyboardFocus = self.loud + 1, True
 
     def SetValue(self, text: str) -> None: self.loud, self.CurrentValue = self.loud + 1, text
+    def RangeFromPoint(self, at: Any) -> Any: return NS(MoveEndpointByRange=lambda *_a: None, Select=lambda: setattr(self, "cursor", (at.x, at.y)))
 
 
 @pytest.mark.parametrize("legacy, takes, loud", [(True, True, 0), (True, False, 1), (False, True, 1)])
@@ -786,21 +787,25 @@ def test_a_field_gets_the_keyboard_and_its_text_without_coming_to_the_front(monk
             raise OSError("no such pattern")
         return Quiet()
 
+    monkeypatch.setattr(elements, "TAKES", 0.02)
     monkeypatch.setattr(elements, "_chain", lambda *_a, **_k: [el])
     monkeypatch.setattr(elements, "_pattern", lambda _el, _name: el)
     monkeypatch.setattr(win32, "_legacy", pattern)
     monkeypatch.setitem(elements._written, "at", None)
-    assert elements.focus(5, 5, lambda: awake.append(1)) and el.CurrentHasKeyboardFocus and el.loud == loud
+    assert elements.focus(5, 6, lambda: awake.append(1)) is (None if loud else True) and el.CurrentHasKeyboardFocus and el.loud == loud
+    assert getattr(el, "cursor", None) == (None if loud else (5, 6))
     assert elements.write((5, 5), "ış") and elements.write((5, 5), "ık") and el.CurrentValue == "ışık" and el.loud == 3 * loud
 
 
-def test_a_click_on_a_wpf_field_wakes_its_window_only_for_itself(win, hand):
+@pytest.mark.parametrize("took, finger", [(True, False), (None, True), (False, True)])
+def test_a_click_on_a_wpf_field_wakes_its_window_only_for_itself(win, hand, took, finger):
+    # An app may take half a second for its first finger, and comes to the front after it: none where the cursor can be put there
     hand.elements.offers = False
-    hand.elements.focus = lambda x, y, wake: wake() or True
+    hand.elements.focus = lambda x, y, wake: wake() or took
     woken: list[int] = []
     win.activate = woken.append
     hand.click(3500, 100)
-    assert woken == [WPF] and win.front == USER
+    assert woken == [WPF] and win.front == USER and bool(win.fingers) is finger
 
 
 def test_text_goes_where_the_keys_have_led_and_not_back_to_the_field_that_was_clicked(win, hand):

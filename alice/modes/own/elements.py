@@ -3,12 +3,14 @@ a finger well. Each returns False when the thing offers nothing of the kind; not
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable
 
 UP = 5  # a text or an icon inside a button has the button above it
 PAGE = 5  # notches: about a page
 NO_BUTTON = (50004, 50030, 50032, 50033)  # Edit, Document, Window, Pane: a press there is for the place, not for the thing
 TAKE_FOCUS = 1  # SELFLAG_TAKEFOCUS
+TAKES = 0.3  # s a field has to say that it has the keyboard
 FIELDS = (50004, 50030, 50003)  # Edit, Document, ComboBox
 _written: dict[str, Any] = {"at": None, "text": None}  # what ALICE has put into the field so far
 
@@ -77,16 +79,39 @@ def _quietly(el: Any, act: Callable[[Any], Any]) -> bool:
         return False
 
 
-def focus(x: int, y: int, wake: Callable[[], None]) -> bool:
-    """The keyboard to the field at the point. wake: makes its window active for itself, without which a WPF field in a window
-    behind doesn't take it."""
+def _cursor(el: Any, x: int, y: int) -> bool:
+    """The text cursor to the point."""
+    import ctypes.wintypes as wintypes
+
+    p = _pattern(el, "Text")
+    if p is None:
+        return False
+    try:
+        there = p.RangeFromPoint(wintypes.POINT(int(x), int(y)))
+        there.MoveEndpointByRange(1, there, 0)  # its end to its start: nothing selected
+        there.Select()
+        return True
+    except Exception:  # noqa: BLE001 - it can't say what is there
+        return False
+
+
+def focus(x: int, y: int, wake: Callable[[], None]) -> bool | None:
+    """The keyboard to the field at the point, and the cursor there. wake: makes its window active for itself, without which a
+    WPF field in a window behind doesn't take it. None: it has the keyboard, but where the cursor stands is for a finger to say."""
     try:
         for el in _chain(x, y, up=2):
             if el.CurrentControlType in FIELDS and el.CurrentIsKeyboardFocusable:
-                wake()
-                if not _quietly(el, lambda p: p.Select(TAKE_FOCUS)) or not el.CurrentHasKeyboardFocus:
-                    el.SetFocus()
-                return True
+                for _ in range(2):  # a program that has just started may miss the first
+                    wake()
+                    if not _quietly(el, lambda p: p.Select(TAKE_FOCUS)):
+                        break
+                    end = time.monotonic() + TAKES
+                    while time.monotonic() < end:
+                        if el.CurrentHasKeyboardFocus:
+                            return _cursor(el, x, y) or None
+                        time.sleep(0.01)
+                el.SetFocus()
+                return None
     except Exception:  # noqa: BLE001
         return False
     return False

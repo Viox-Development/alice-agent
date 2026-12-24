@@ -535,9 +535,12 @@ class Hand:
         if way == ELEMENT:
             with self._behind(self.api.root(hwnd)):
                 done = clicks == 1 and button == "left" and self.elements.press(x, y)
-                if not done and clicks == 1 and button == "left" and self.elements.focus(x, y, lambda: self._wake(self.api.root(hwnd))):
-                    self._keep_front(front, hwnd)  # some fields have the keyboard only if their window was in front for a moment
-            if not done:  # it offers nothing to press (a text field, a picture): a finger, now
+                if not done and clicks == 1 and button == "left":
+                    took = self.elements.focus(x, y, lambda: self._wake(self.api.root(hwnd)))
+                    if took is not False:
+                        self._keep_front(front, hwnd)  # some fields have the keyboard only if their window was in front for a moment
+                    done = bool(took)
+            if not done:  # it offers nothing to press (a picture, a field that can't say where its cursor is): a finger, now
                 way = TOUCH
         if way == TOUCH:
             self._lifted = self.clock()
