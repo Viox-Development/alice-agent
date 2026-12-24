@@ -274,11 +274,11 @@ def no_own_mouse(request, monkeypatch):
     """On Windows ALICE's own mouse is on by default and sends to the windows that are really there, past the fake
     pyautogui of a test, and the user's pointer may then move without being a takeover (#1747). Tests are about the real
     mouse, as on every other OS. tests/test_own_pointer.py has the own one, over a fake of the Windows calls, and
-    tests/test_own_pointer_x11.py the one for X11."""
+    tests/test_own_pointer_x11.py and tests/test_own_pointer_mac.py the ones for X11 and macOS."""
     from alice.modes import own
 
     monkeypatch.setattr(own, "_last", None)  # the hand of an earlier test isn't asked for its window
-    if request.path.name not in ("test_own_pointer.py", "test_own_pointer_x11.py"):
+    if request.path.name not in ("test_own_pointer.py", "test_own_pointer_mac.py", "test_own_pointer_x11.py"):
         monkeypatch.setattr(own, "wanted", lambda config: False)
         monkeypatch.setattr(own, "_x11", lambda: False)  # nor does the start of ALICE look for one on the screen that is really there
 

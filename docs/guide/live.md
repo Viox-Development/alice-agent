@@ -57,6 +57,10 @@ done. She can't open the menus of every program that way, press the title bar of
 shortcuts. If a program has already shown her a menu, she closes it and tells you. She doesn't play games in Background;
 switch to Drive for that.
 
+On macOS she has a keyboard of her own in Background, and she can press a button or click into a field in a window behind
+yours. A double or right click, scrolling, dragging, drawing and shortcuts with Command work there only with your mouse and
+keyboard, so she says so and leaves them; Drive has them.
+
 To use your mouse for everything, turn off **A mouse and keyboard of her own** in Settings → ALICE → Computer control.
 
 ### What Background does with a site or a song

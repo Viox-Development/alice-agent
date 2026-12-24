@@ -76,7 +76,7 @@ again before any input call.
 | Drive | the takeover guard and the kill switch must be there |
 | Guide | everything that writes, runs, sends or touches the screen is refused with `guide_mode_refusal` |
 | Preview (`dry_run`) | the same tools record each step in a `PreviewPlan` right before the input call instead of making it (`dry_run.py`) |
-| Background | only actions that need no focus, pointer or keyboard of the user's; anything else is `background_mode_refusal`. On Windows and Linux X11 `hands`, `sketch` and a click on a point use ALICE's own mouse |
+| Background | only actions that need no focus, pointer or keyboard of the user's; anything else is `background_mode_refusal`. On Windows, macOS and Linux X11 `hands`, `sketch` and a click on a point use ALICE's own hand |
 
 ### Drive
 
@@ -129,6 +129,22 @@ within a tenth of a second), title bars, and the desktop's shortcuts (Win, Alt+T
 window manager has registered). When her click opens a new window, the window manager puts it in front; the user's comes back
 at once, but a letter typed in that moment can be lost.
 
+#### macOS
+
+`mac.py`, in Background mode. macOS gives a mouse event only to the app under the one system pointer. Posted to one process
+(`CGEventPostToPid`) while another app was in front, measured on macOS 26 with a simulated user typing and moving the mouse:
+
+| Input | An app behind |
+|---|---|
+| characters, Turkish letters and emoji too; Enter, Tab, Backspace, arrows, Shift with an arrow | arrive |
+| Command shortcuts | the menu's own item may hear them, the field doesn't: Cmd+A then typing replaced nothing, in TextEdit neither |
+| click, double and right click, wheel, stroke | nothing arrives, with the window's number set neither |
+| `AXPress` on what lies at a point, `AXFocused` on a text field | work, and the app stays behind |
+
+So a left click presses what lies there or puts the caret into a field, her keyboard goes to that window's process, and the rest is
+refused with the reason. An app that brings itself to the front because of a press goes back. SkyLight could send real clicks,
+but it is a private framework of Apple's and isn't used.
+
 #### Games
 
 `play` stays off in Background mode on every system. It presses keys at an exact moment and watches what comes of it, and
@@ -167,13 +183,13 @@ What each system can do (`alice/modes/background/capabilities.py`; a test keeps 
 | select a list or tab item | MSAA Select | AXPick | AT-SPI Selection | no |
 | set a field's text | MSAA value | AXValue | AT-SPI EditableText | no |
 | type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | a keyboard of her own | no |
-| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | a pointer of her own (XInput 2) | no |
+| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | AXPress or the caret, on what lies there; one left click | a pointer of her own (XInput 2) | no |
 | scroll the wheel | WM_MOUSEWHEEL to the target's window | no | a pointer of her own | no |
-| press keys | no | no | a keyboard of her own | no |
-| shortcuts with Ctrl, Alt, Command or Win | no | no | a keyboard of her own; not the desktop's shortcuts | no |
+| press keys | no | CGEventPostToPid | a keyboard of her own | no |
+| shortcuts with Ctrl, Alt, Command or Win | no | with Shift, Option or Control; not Command | a keyboard of her own; not the desktop's shortcuts | no |
 
 - **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported, and so does a browser's page while other windows cover all of it.
-- **macos:** ALICE needs the Accessibility permission.
+- **macos:** ALICE needs the Accessibility permission. Clicks at a position, keys and shortcuts are the hands tool (`alice/modes/own/mac.py`), not ui_act. macOS gives a double or right click, the wheel and a drag only to the window under the user's own pointer, so they are refused.
 - **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
 

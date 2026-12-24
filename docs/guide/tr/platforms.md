@@ -12,7 +12,7 @@ ALICE Windows'ta yazılıyor, orada her şey çalışır. Linux'ta her gün kull
 | Programlardaki düğme ve alanları bulma | var | var, AT-SPI ister | var, Erişilebilirlik ister |
 | Fare ve klavye, ALICE Live | var | X11'de var | var, Erişilebilirlik ister |
 | ALICE Live'da Arka plan modu | var | yalnız X11 | var, daha az işlem |
-| Kendi faresi ve klavyesi | var | X11, Arka plan modunda | yok |
+| Kendi faresi ve klavyesi | var | X11, Arka plan modunda | Arka plan modunda: tuşlar, düğmeler ve alanlar |
 | Ses ve "Hey Alice" | var | var | denenmedi ([#549](https://github.com/Viox-Development/alice-agent/issues/549)) |
 | Genel kısayollar | var | X11; Wayland için aşağıya bak | var, Erişilebilirlik ister |
 | Ekran katmanı (HUD) | var | compositor'lı X11 | var |
