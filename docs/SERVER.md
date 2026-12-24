@@ -102,7 +102,7 @@ the script, because it writes `/etc/apt/apt.conf.d/52alice-unattended-upgrades` 
 | Services | `alice-api` (accounts, on 127.0.0.1:8445) and `alice-server` (one core per account) |
 | HTTPS | Caddy with Let's Encrypt, no admin port, uploads up to 5 MB (32 MB for ALICE in the browser) and 3 minutes. Its log has no query and no header, and of a page only which one it was: no chat, no note's name, no preview key |
 | Your own site | `/var/lib/alice-site/live`, its source in `/opt/alice-site/current`, when you gave one |
-| Egress filter | `alice-egress.service`: the `alice` user can't reach private networks or the cloud's metadata service; port 25 is closed. Without it `alice-api` and `alice-server` don't start |
+| Egress filter | `alice-egress.service`: the `alice` user can't reach private networks or the cloud's metadata service; port 25 is closed. Without it `alice-api` and `alice-server` don't start. An account's core also refuses, at the moment it connects, every address that isn't public except its own CLIProxyAPI (`alice/account/egress.py`) |
 | Logs | `journalctl -u alice-api -u alice-server -u caddy` |
 
 ### What each service may see

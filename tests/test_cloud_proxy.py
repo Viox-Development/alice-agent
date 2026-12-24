@@ -88,7 +88,7 @@ def test_config_is_private_loopback_and_has_the_port_line_the_chat_reads(tmp_pat
     p = make(tmp_path)
     port = p.prepare(cfg())
     text = p.config_path.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^port:\s*(\d{1,5})\s*$", text)  # alice/account/cloud_chat.py: _own_proxy_ports
+    m = re.search(r"(?m)^port:\s*(\d{1,5})\s*$", text)  # alice/account/cloud_chat.py: own_proxy_ports
     assert m and int(m.group(1)) == port
     assert 'host: "127.0.0.1"' in text
     assert f'auth-dir: "{(p.home / "cliproxy" / "auths").as_posix()}"' in text
