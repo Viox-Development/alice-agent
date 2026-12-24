@@ -1783,7 +1783,7 @@ def test_no_barge_in_while_gaming_or_on_discord():
 def test_mic_closed_to_alice_while_on_discord_unless_ptt():
     agent, sp = FakeAgent(), FakeSpeaker()
     reason = ["Discord sesli konuşmada"]
-    va = VoiceAssistant(agent, sp, stt=None, ptt_key="<scroll_lock>", social=lambda: reason[0], social_ptt=True)
+    va = VoiceAssistant(agent, sp, stt=None, ptt_key="<f12>", social=lambda: reason[0], social_ptt=True)
     assert va._social_skip()  # social_mode = "ptt": no sentence goes through
     reason[0] = ""
     assert not va._social_skip()
