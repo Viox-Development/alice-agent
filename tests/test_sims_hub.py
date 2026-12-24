@@ -201,11 +201,15 @@ def test_start_both_sources_and_stop(fake_sims):
     dcs_part.args[3]([("dcs.alt", 1.0, None)])
     assert hb.store.rows == [("dcs.alt", 1.0, None)]
 
-    # The War Thunder "çalışıyor mu" (is it running?) check looks for aces.exe (case-insensitive)
+    # The War Thunder "çalışıyor mu" (is it running?) check: aces.exe on Windows, aces on Linux (#1831)
     running = wt_part.kw["running"]
     assert running() is False
-    procs.add("ACES.EXE")
-    assert running() is True
+    for name in ("ACES.EXE", "aces"):
+        procs.add(name)
+        assert running() is True, name
+        procs.remove(name)
+    procs.add("aces_launcher")
+    assert running() is False
 
     hb.stop()
     assert all(p.stopped for p in FakePart.instances)

@@ -54,9 +54,9 @@ def status() -> dict[str, Any]:
                 out[name] = _last(store, key)
             fg = store.last("pc.foreground")
             if fg and time.time() - fg[0] < 120 and fg[2]:
-                from alice.now import APP_NAMES
+                from alice.now import app_name
 
-                out["app"] = APP_NAMES.get(fg[2].lower(), fg[2].rsplit(".", 1)[0])
+                out["app"] = app_name(fg[2])
             # In-game flight warnings (SAM, missile, lock) don't go to the phone: the game already speaks them aloud,
             # and the phone app used to notify for each one (7 Nov: dozens of "Füze atıldı!" in one fight). So during
             # a fight these warnings are looked up more widely and filtered afterwards, so they don't fill recent events.

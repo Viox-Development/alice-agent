@@ -63,6 +63,16 @@ def test_snapshot_collects_state_and_shot_from_six():
     assert "Your heart rate is 131." in text and "Sitting out a match might help." in text
 
 
+def test_the_game_is_seen_under_its_linux_name():
+    """#1831: on Linux War Thunder's process is "aces", without ".exe"."""
+    now = ts(20, 22)
+    st = Store(last={"pc.foreground": (now - 10, None, "aces"), "pc.proc.aces.cpu": (now - 5, 3.0, None)},
+               series={"pc.proc.aces.cpu": [(ts(d, 21) + i * 15, 3.0) for d in range(12, 20) for i in range(40)]})
+    s = snapshot(st, now=ts(20, 22), flights=[], state={"mode": "flight"})
+    assert (s.app, s.in_game) == ("War Thunder", True)
+    assert datetime.fromtimestamp(s.next_game).strftime("%d %H:%M") == "21 21:00"
+
+
 def test_snapshot_is_quiet_with_no_data():
     s = snapshot(Store(), now=ts(20, 12), flights=[], state={})
     assert line(s) == "" and describe(s) == "Nothing notable right now." and s.advice == []
