@@ -21,11 +21,12 @@ def test_notes_add_search_undo():
 
 
 def test_weather_parsing():
-    data = {"current_condition": [{"temp_C": "14", "lang_tr": [{"value": "Parçalı Bulutlu"}]}],
+    # The interface is English here, so the description is wttr.in's English weatherDesc (#1765)
+    data = {"current_condition": [{"temp_C": "14", "weatherDesc": [{"value": "Partly cloudy"}]}],
             "weather": [{"mintempC": "9", "maxtempC": "18", "hourly": [{"chanceofrain": "10"}, {"chanceofrain": "65"}]}]}
     c = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data)))
     out = brief.weather("Istanbul", c)
-    assert out == "Istanbul: now 14°C, parçalı bulutlu; today low 9°C, high 18°C, chance of rain up to 65%"
+    assert out == "Istanbul: now 14°C, partly cloudy; today low 9°C, high 18°C, chance of rain up to 65%"
     assert "set [brief] city" in brief.weather("")
 
 
