@@ -79,5 +79,6 @@ Tab tuşu `alice` komutlarını tamamlasın istersen kabuğunun açılış dosya
 ```bash
 eval "$(alice completion bash)"                               # ~/.bashrc
 source <(alice completion zsh)                                # ~/.zshrc, compinit'ten sonra
+alice completion fish | source                                # ~/.config/fish/config.fish
 alice completion powershell | Out-String | Invoke-Expression  # $PROFILE
 ```

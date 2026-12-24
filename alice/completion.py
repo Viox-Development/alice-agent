@@ -1,4 +1,4 @@
-"""`alice completion <bash|zsh|powershell>`: a shell completion script for the alice command.
+"""`alice completion <bash|zsh|fish|powershell>`: a shell completion script for the alice command.
 
 The script is built from the real lists (SUBCOMMANDS and the main parser's options in alice/cli.py), so it can't drift
 from the commands that exist. It completes the sub-command names and the main options, and the second word of the
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Iterable, Mapping
 
-SHELLS = ("bash", "zsh", "powershell")
+SHELLS = ("bash", "zsh", "fish", "powershell")
 
 
 def _words(items: Iterable[str]) -> str:
@@ -55,6 +55,26 @@ compdef _alice alice
 """
 
 
+def fish(commands: Iterable[str], options: Iterable[str], second: Mapping[str, Iterable[str]]) -> str:
+    # Own helpers instead of __fish_use_subcommand / __fish_seen_subcommand_from: those also fire after options and
+    # further words, while the other shells complete exactly the first and the second word. Past those, fish falls
+    # back to file names, like bash's `-o default`.
+    lines = "\n".join(f"complete -c alice -n '__alice_second {cmd}' -f -a '{_words(words)}'"
+                       for cmd, words in sorted(second.items()))
+    return f"""# alice fish completion: alice completion fish | source
+function __alice_first
+    test (count (commandline -opc)) -eq 1
+end
+function __alice_second -a cmd
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = "$cmd"
+end
+complete -c alice -e
+complete -c alice -n __alice_first -f -a '{_words(commands)} {_words(options)}'
+{lines}
+"""
+
+
 def _ps_list(items: Iterable[str]) -> str:
     return "@(" + ", ".join(f"'{w}'" for w in sorted(dict.fromkeys(items))) + ")"
 
@@ -86,7 +106,7 @@ Register-ArgumentCompleter -Native -CommandName alice, alice.exe -ScriptBlock {{
 def script(shell: str, commands: Iterable[str], options: Iterable[str],
            second: Mapping[str, Iterable[str]]) -> str:
     """The completion script for `shell`. ValueError for a shell it doesn't know."""
-    makers = {"bash": bash, "zsh": zsh, "powershell": powershell}
+    makers = {"bash": bash, "zsh": zsh, "fish": fish, "powershell": powershell}
     if shell not in makers:
         raise ValueError(shell)
     return makers[shell](list(commands), list(options), {k: list(v) for k, v in second.items()})
