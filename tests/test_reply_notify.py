@@ -7,6 +7,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import pytest
+
 from alice.app import reply_notify as rn
 from alice.app.reply_notify import Presence, ReplyNotifier, Settings, phone_wanted, preview, wanted
 from alice.core import notify as nt
@@ -106,6 +108,18 @@ def test_finished_reply_skipped_when_quick_watched_or_empty():
     r, sent3, _ = _notifier()
     assert not r.finished(sid="s", text="  ", seconds=60)  # only a reaction: nothing to read
     assert sent == sent2 == sent3 == []
+
+
+@pytest.mark.parametrize("may, told", [(True, True), (False, False)])
+def test_a_phone_in_front_is_told_and_decides_itself(may, told):
+    # Swiped out of the recent apps, its page ends without saying so, and the reply was lost for the next 75 s
+    r, sent, events = _notifier()
+    r.may = lambda n: may  # the mode
+    r.presence.report("m1", "phone", True)
+    assert r.finished(sid="s", text="cevap", seconds=60) is told
+    assert sent == [] and [e["phone"] for e in events] == [True] * told  # nothing on the computer's screen
+    r.presence.report("w1", "desktop", True)
+    assert not r.finished(sid="s", text="cevap", seconds=60) and len(events) == told
 
 
 def test_finished_task_and_a_stopped_turn():

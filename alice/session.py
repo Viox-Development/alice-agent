@@ -458,20 +458,22 @@ def load_checkpoints(session_id: str) -> dict[int, dict[str, bytes | None]]:
     return out
 
 
-def saved_cwd(session_id: str) -> Path | None:
-    """The working folder the session was saved in (if it still exists). A chat reopened from disk in the background
-    (e.g. the PR watch's fix job) should run in its own repo, not in the app's current folder."""
+def load_cwd(session_id: str) -> str:
+    """The working folder as the session's file has it, also when it isn't there any more; "" without one."""
     try:
         data = json.loads(_read_text(sessions_dir() / f"{session_id}.json"))
     except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    raw = data.get("cwd")
-    if not isinstance(raw, str) or not raw:  # a number or list here used to raise TypeError in Path()
-        return None
-    cwd = Path(raw)
-    return cwd if cwd.is_dir() else None
+        return ""
+    raw = data.get("cwd") if isinstance(data, dict) else None
+    return raw if isinstance(raw, str) else ""  # a number or list here used to raise TypeError in Path()
+
+
+def saved_cwd(session_id: str) -> Path | None:
+    """The working folder the session was saved in (if it still exists). A chat reopened from disk in the background
+    (e.g. the PR watch's fix job) should run in its own repo, not in the app's current folder."""
+    raw = load_cwd(session_id)
+    cwd = Path(raw) if raw else None
+    return cwd if cwd is not None and cwd.is_dir() else None
 
 
 # The user's name and pin for a chat. Kept separate because the session file is rewritten from scratch at every step:

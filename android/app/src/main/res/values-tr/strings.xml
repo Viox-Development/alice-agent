@@ -91,6 +91,7 @@
     <string name="update_err_rate_limit">GitHub şu an bu ağdan gelen istekleri sınırlıyor. Yarın yeniden bakılacak, ya da biraz sonra Güncelle\'ye dokun.</string>
     <string name="status_connected_cloud">Bağlı (ALICE bulutu) · yanıtlar burada görünür</string>
     <string name="cloud_turn_failed">ALICE (bulut): yanıt verilemedi</string>
+    <string name="webview_old">Bu telefondaki Android System WebView, ALICE\'i gösteremeyecek kadar eski. Android System WebView\'ı güncelle ve yeniden dene.</string>
     <string name="cloud_needs_ui">Bulut, uygulamanın yerleşik arayüzünü ve daha yeni bir sistem WebView\'ı ister. Android System WebView\'ı güncelle ve yeniden dene.</string>
     <!-- the account and the cloud: SetupActivity, AccountActivity -->
     <string name="setup_title">ALICE Lumière</string>

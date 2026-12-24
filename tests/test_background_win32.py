@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from types import SimpleNamespace as NS
 from typing import Any
 
 from alice.modes.background import FOCUS_STOLEN, OK, REQUIRES_DRIVE, TARGET_GONE, UNSUPPORTED
@@ -72,6 +74,18 @@ class Button:
         self.app.click(SEARCH_BUTTON)
 
 
+class Stubborn:
+    """A field that comes to the front and takes no text."""
+
+    pid = APP_PID
+
+    def __init__(self, api: FakeWin32):
+        self.api = api
+
+    def set_value(self, text: str) -> None:
+        self.api.fg = APP_WINDOW
+
+
 class FieldWindow:
     """A field with no Value pattern: characters can only go as WM_CHAR to its own window."""
 
@@ -93,10 +107,49 @@ def test_set_text_and_invoke_update_the_app_without_touching_the_user():
     app, api, ex = _setup()
     r1 = ex.set_text(Field(app), "kedi", read_back=lambda: app.query)
     r2 = ex.invoke(Button(app), read_back=lambda: _result(app))
-    assert (r1.status, r1.how) == (OK, "uia:Value")
-    assert (r2.status, r2.how) == (OK, "uia:Invoke")
+    assert (r1.status, r1.how) == (OK, "msaa:Value")
+    assert (r2.status, r2.how) == (OK, "msaa:DefaultAction")
     assert _result(app) == "Results for 'kedi'"
     assert api.fg == USER_WINDOW and api.pos == (640, 360)
+
+
+def test_a_classic_button_gets_a_posted_press_and_one_that_does_not_answer_is_not_waited_for(monkeypatch):
+    app, api, ex = _setup()
+    raw = NS(GetCurrentPropertyValue=lambda p: p in (30031, 30090), CurrentIsEnabled=True, CurrentControlType=50000,
+             CurrentClassName="WindowsForms10.BUTTON.app.0.27e58b9_r8_ad1")
+    info = NS(handle=FIELD_WINDOW, process_id=APP_PID, element=raw)
+    assert ex.invoke(win32.UiaElement(NS(element_info=info), api)).how == "msaa:DefaultAction"
+    assert api.posted == [(FIELD_WINDOW, win32.BM_CLICK, 0, 0)]  # its dialog may stay open: the post has come back
+
+    let_go = threading.Event()
+    acc = NS(CurrentDefaultAction="Press", DoDefaultAction=let_go.wait)
+    monkeypatch.setattr(win32, "_legacy", lambda raw: acc)
+    monkeypatch.setattr(win32, "ANSWERS", 0.05)
+    info.handle = 0
+    r = ex.invoke(win32.UiaElement(NS(element_info=info), api))
+    let_go.set()
+    assert (r.status, r.done) == (OK, None) and "may have opened a dialog" in r.detail
+
+    def not_enabled() -> None:
+        e = OSError("COMError")
+        e.hresult = win32.NOT_ENABLED  # type: ignore[attr-defined]
+        raise e
+
+    acc.DoDefaultAction = not_enabled  # what Chromium says for a page that is covered completely
+    r = ex.invoke(win32.UiaElement(NS(element_info=info), api))
+    assert (r.status, r.done) == (UNSUPPORTED, False) and "other windows cover all of it" in r.detail
+
+
+def test_a_window_that_comes_to_the_front_a_moment_later_is_seen_too():
+    app, api, ex = _setup()
+
+    class Late(Button):
+        def invoke(self) -> None:
+            super().invoke()
+            threading.Timer(0.02, lambda: setattr(api, "fg", APP_WINDOW)).start()
+
+    r = ex.invoke(Late(app))
+    assert (r.status, r.done) == (FOCUS_STOLEN, None) and api.fg == USER_WINDOW
 
 
 def test_wm_char_reaches_the_targets_own_window():
@@ -117,8 +170,52 @@ def test_a_target_that_drops_messages_is_background_unsupported():
 def test_a_pattern_that_activates_the_window_is_focus_stolen_and_focus_goes_back():
     app, api, ex = _setup()
     r = ex.invoke(Button(app, api, activates=True), read_back=lambda: _result(app))
-    assert r.status == FOCUS_STOLEN
+    assert r.status == FOCUS_STOLEN and r.done is True  # it took effect all the same (#1832)
     assert api.fg == USER_WINDOW
+    assert ex.invoke(Button(app, api, activates=True)).done is None  # nothing to read back: it can't be told
+    app.query = "the same"
+    assert ex.set_text(Stubborn(api), "x", read_back=lambda: app.query).done is False
+
+
+def test_an_action_that_ran_into_a_timeout_may_have_been_done():
+    app, api, ex = _setup()
+
+    class Busy(Button):  # a click that opens a dialog: the call comes back only when that is closed
+        def invoke(self) -> None:
+            app.click(SEARCH_BUTTON)
+            e = OSError("timed out")
+            e.hresult = -2146233083  # type: ignore[attr-defined]
+            raise e
+
+    app.query = "kedi"
+    r = ex.invoke(Busy(app), read_back=lambda: _result(app))
+    assert (r.status, r.done) == (OK, True)
+    r = ex.invoke(Busy(app), read_back=lambda: "nothing new")
+    assert (r.status, r.done) == (OK, None) and "timed out" in r.detail
+
+
+def test_a_change_that_shows_a_moment_later_counts():
+    app, _api, ex = _setup()
+    seen: list[int] = []
+    r = ex.invoke(Button(app), read_back=lambda: seen.append(1) or len(seen) > 3)
+    assert (r.status, r.done) == (OK, True)
+
+
+def test_the_accessible_object_is_used_and_not_the_patterns_that_raise(monkeypatch):
+    done: list[Any] = []
+    acc = NS(CurrentDefaultAction="Press", DoDefaultAction=lambda: done.append("default"), Select=lambda f: done.append(f))
+    monkeypatch.setattr(win32, "_legacy", lambda raw: acc)
+
+    def el(kind: int, *has: int) -> win32.UiaElement:
+        raw = NS(GetCurrentPropertyValue=lambda p: p in has, CurrentIsEnabled=True, CurrentControlType=kind)
+        return win32.UiaElement(NS(element_info=NS(handle=0, process_id=APP_PID, element=raw)))
+
+    line, radio, box = el(50007, 30036, 30090), el(50013, 30036, 30090), el(50002, 30041, 30090)
+    assert line.patterns == {"select"} and box.patterns == {"toggle"}
+    line.select(), radio.select(), box.toggle()
+    assert done == [2, "default", "default"]
+    assert el(50024, 30041, 30028, 30090).patterns == set()  # a line of a tree with a box: its default action opens it
+    assert el(50000, 30031).patterns == set()  # no accessible object: only the pattern that raises is left
 
 
 def test_modifier_shortcuts_need_drive_mode():

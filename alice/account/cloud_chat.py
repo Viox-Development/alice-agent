@@ -49,7 +49,8 @@ from urllib.parse import urlsplit, urlunsplit
 from alice import hosts
 from alice import session as sess
 from alice import traces
-from alice.account import cloud_app, cloud_memory, egress
+from alice import moves
+from alice.account import cloud_app, cloud_memory, cloud_moves, egress
 from alice.account.cloud_app import (
     KEEPALIVE,
     MAX_FRAME,
@@ -522,22 +523,31 @@ class Chats:
     def _create(self) -> str:
         """A new chat; the newest one is reused while it is still empty, so "new chat" pressed again and again (or a
         client in a loop) can't fill the account's disk with empty chats."""
-        empty = self.db.execute("SELECT id FROM chats c WHERE NOT EXISTS (SELECT 1 FROM turns t WHERE t.sid = c.id) "
-                                "ORDER BY created DESC LIMIT 1").fetchone()
+        empty = next((r for r in self.db.execute(
+            "SELECT id FROM chats c WHERE NOT EXISTS (SELECT 1 FROM turns t WHERE t.sid = c.id) ORDER BY created DESC")
+            if not moves.marks(r[0])["moved_from"]), None)  # a chat that came from a PC isn't empty (#1055)
         if empty is not None:
             with self.db:  # a new chat begins with the account's default model
                 self.db.execute("UPDATE chats SET model = NULL WHERE id = ?", (empty[0],))
             return empty[0]
         sid = sess.new_session_id()
+        self._keep(sid, "")
+        return sid
+
+    def _keep(self, sid: str, title: str) -> None:
         now = time.time()
         with self.db:
-            self.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, ?, ?)", (sid, now, now))
-        return sid
+            self.db.execute("INSERT INTO chats (id, created, updated, title) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE "
+                            "SET updated = excluded.updated, title = excluded.title", (sid, now, now, title))
+
+    def _turns(self, sid: str) -> int:
+        """The number of the chat's last message, 0 for none: it changes when something is written."""
+        return self.db.execute("SELECT coalesce(max(rowid), 0) FROM turns WHERE sid = ?", (sid,)).fetchone()[0]
 
     def _latest(self) -> str:
         """The chat most recently written to; a new one when there is none (so the phone always has a chat open)."""
-        row = self.db.execute("SELECT id FROM chats ORDER BY updated DESC, created DESC LIMIT 1").fetchone()
-        return row[0] if row else self._create()
+        rows = self.db.execute("SELECT id FROM chats ORDER BY updated DESC, created DESC").fetchall()
+        return next((r[0] for r in rows if not moves.marks(r[0])["moved_to"]), None) or self._create()
 
     def _running(self) -> list[str]:
         rows = self.db.execute("SELECT DISTINCT sid FROM turns WHERE state IN ('queued', 'running')").fetchall()
@@ -565,6 +575,8 @@ class Chats:
                 return 400, {"ok": False, "error": "Bad chat id.", "code": "bad_request"}
             self.delete(sid)
             return 200, {"ok": True}
+        if op == "move/in":
+            return cloud_moves.take_in(self, str(args.get("file") or ""))
         with self.lock:
             if op == "new":
                 sid = self._create()
@@ -583,6 +595,13 @@ class Chats:
             return 200, self.history(sid, bool(args.get("brief")))
         if op == "resume":
             return 200, {"ok": True, "error": None, "sid": sid, "history": self.history(sid, True), **self.status(sid)}
+        if op == "move/out" and sid:
+            return cloud_moves.give_out(self, sid)
+        if op == "move/done" and sid:
+            to = moves.place(args.get("to"))
+            if to is None or not hosts.is_pc(to["host"]) or type(args.get("rev")) is not int:
+                return 400, {"ok": False, "error": "Bad move.", "code": "bad_request"}
+            return cloud_moves.gone(self, sid, to, args["rev"])
         if op == "models":
             return 200, self.models(sid)
         if op == "model":
@@ -609,13 +628,16 @@ class Chats:
         meta = sess.load_meta()
         with self.lock:
             rows = self.db.execute(
-                "SELECT c.id, c.title, c.updated FROM chats c WHERE EXISTS (SELECT 1 FROM turns t WHERE t.sid = c.id) "
+                "SELECT c.id, c.title, c.updated, EXISTS (SELECT 1 FROM turns t WHERE t.sid = c.id) FROM chats c "
                 "ORDER BY c.updated DESC LIMIT 100").fetchall()
         out = []
-        for sid, title, updated in rows:
+        for sid, title, updated, used in rows:
             m = meta.get(sid) or {}
+            if not used and not m.get("moved_from"):
+                continue  # still empty
             out.append({"id": sid, "title": m.get("title") or m.get("auto_title") or title, "updated": updated,
-                        "cwd": "cloud", "pinned": bool(m.get("pinned")), "host": hosts.CLOUD})
+                        "cwd": "cloud", "pinned": bool(m.get("pinned")), "host": hosts.CLOUD,
+                        "moved_to": moves.place(m.get("moved_to")), "moved_from": moves.place(m.get("moved_from"))})
         return out
 
     def _router_for(self, sid: str) -> Any:
@@ -698,7 +720,7 @@ class Chats:
         return {"host": hosts.CLOUD, "account": self.account, "main": "", "version": __version__,
                 "mode": agent.permissions.mode if agent else MODE, "ctx_tokens": agent.context_tokens() if agent else 0,
                 "ctx_limit": agent.compact_at if agent else 0, "cwd": "cloud", "branch": "",
-                "busy": sid in running, "session": sid, "started": chat.started if chat else 0, "running": running,
+                "busy": sid in running, "session": sid, **moves.marks(sid), "started": chat.started if chat else 0, "running": running,
                 "pending": [], "model": ref, "served_model": router.last_ref.get("brain") or "", "ctx_window": window,
                 "brain_chain": [], "brain_pinned": "brain" in router.role_overrides, "model_menu": True, "model_ready": bool(ref),
                 "thinking": router.thinking_level("brain"), "ultracode": False,
@@ -765,6 +787,9 @@ class Chats:
                     return 409, {"ok": False, "error": "That client_message_id was already used for another message.",
                                  "code": "id_reused"}
                 return 200, {**ok, "duplicate": True}
+            moved = cloud_moves.refusal(sid)
+            if moved:
+                return moved
             if full:
                 return 507, {"ok": False, "error": full, "code": "full"}
             if self.db.execute("SELECT count(*) FROM turns WHERE created > ?",
@@ -830,7 +855,7 @@ class Chats:
             sess.checkpoints_path(sid).unlink(missing_ok=True)
             traces.delete(sid)
         try:
-            sess.set_meta(sid, title="", pinned=False, auto_title="")
+            sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         except Exception:  # noqa: BLE001 - a broken title file never keeps the chat
             _log()
         ws = workspace()

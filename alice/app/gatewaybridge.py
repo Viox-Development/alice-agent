@@ -24,6 +24,7 @@ import binascii
 import http.client
 import json
 import os
+import queue
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -298,6 +299,8 @@ class GatewayBridge:
     def _send_answer(self, c: Any, to: str, rid: str, status: int, headers: dict[str, str], chunks: Iterator[bytes],
                      stream: bool, cancelled: threading.Event) -> None:
         n, total, pending, last = 0, 0, b"", time.monotonic()
+        if stream:
+            chunks = _with_pauses(chunks, STREAM_FLUSH)
         try:
             for data in chunks:
                 if cancelled.is_set():
@@ -306,7 +309,7 @@ class GatewayBridge:
                 if not stream and total > MAX_ANSWER:
                     break
                 pending += data
-                if len(pending) >= CHUNK or (stream and time.monotonic() - last >= STREAM_FLUSH):
+                if len(pending) >= CHUNK or (stream and pending and time.monotonic() - last >= STREAM_FLUSH):
                     if not self._answer(c, to, rid, n, status, headers, pending[:CHUNK], False):
                         return
                     n, pending, last = n + 1, pending[CHUNK:], time.monotonic()
@@ -315,6 +318,52 @@ class GatewayBridge:
             close = getattr(chunks, "close", None)
             if close is not None:
                 close()
+
+
+def _with_pauses(chunks: Iterator[bytes], pause: float) -> Iterator[bytes]:
+    """The chunks as they come, and b"" after each pause without one. An event stream is quiet for as long as nothing
+    happens, and the end of an answer used to wait in _send_answer for the next event or keep-alive (#1835). A thread
+    of its own reads: a read can't be given up halfway."""
+    got: queue.Queue[bytes | BaseException | None] = queue.Queue(maxsize=64)
+    left = threading.Event()
+
+    def put(item: bytes | BaseException | None) -> bool:
+        while not left.is_set():
+            try:
+                got.put(item, timeout=1.0)
+                return True
+            except queue.Full:
+                pass  # the server takes the answer more slowly than it comes
+        return False
+
+    def read() -> None:
+        end: BaseException | None = None
+        try:
+            for data in chunks:
+                if not put(data):
+                    return
+        except Exception as e:  # noqa: BLE001 - raised again where the answer is sent
+            end = e
+        finally:
+            close = getattr(chunks, "close", None)
+            if close is not None:
+                close()
+            put(end)
+
+    threading.Thread(target=read, daemon=True, name="alice-gateway-read").start()
+    try:
+        while True:
+            try:
+                item = got.get(timeout=pause)
+            except queue.Empty:
+                item = b""
+            if item is None:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        left.set()  # the reader ends at the next event or keep-alive
 
 
 current: GatewayBridge | None = None  # the running bridge, for Settings → Connections → Cloud and phone

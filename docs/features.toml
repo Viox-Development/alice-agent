@@ -451,6 +451,14 @@ settings = ["Connections → Cloud and phone"]
 docs = ["docs/SERVER.md", "docs/guide/phone.md#away-from-home"]
 
 [[feature]]
+id = "chat-move"
+name = "Move a chat between the PC and the cloud"
+area = "Server"
+summary = "Continue a PC chat in the cloud or a cloud chat on the PC: the conversation moves, the files stay."
+code = ["alice/moves.py", "alice/app/chat_move.py", "alice/account/cloud_moves.py"]
+docs = ["docs/guide/phone.md#away-from-home"]
+
+[[feature]]
 id = "config"
 name = "Configuration"
 area = "Using ALICE"

@@ -281,6 +281,10 @@ account's `config.toml` turns it off. A deleted or replaced note is kept for 30 
 Attached files come in pieces: at most 100 MB each and 500 MB for an account. They wait three days for their message and
 then go into the chat's workspace. The server itself never opens them.
 
+A chat can [move](guide/phone.md#away-from-home) between a PC and the cloud: the PC packs the conversation, without files,
+and hands it to the account's core as an upload, or fetches it (`move/in`, `move/out`, `move/done`,
+`alice/account/cloud_moves.py`). A PC chat's messages are readable on the server from then on, like any cloud chat's.
+
 To try it with a throwaway account:
 
 ```bash
