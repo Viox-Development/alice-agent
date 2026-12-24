@@ -146,6 +146,21 @@ What each system can do (`alice/modes/background/capabilities.py`; a test keeps 
 - **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on.
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
 
+**Why there is no mouse of her own on Wayland.** A program may send input there only through the compositor, and it adds
+what comes in to the one pointer and the one keyboard of the session. Measured with a script that played both the user and
+ALICE, each over a session of its own, with two GTK 4 windows and no screen:
+
+| | GNOME (Mutter 46.2) | KDE (KWin 5.27) |
+|---|---|---|
+| sent through | `org.gnome.Mutter.RemoteDesktop`, which the portal uses | `org_kde_kwin_fake_input`, which the portal uses |
+| pointers and keyboards a program sees | 1 | 1 |
+| ALICE moves by 60 px | the user's pointer moves by 60 px, and their next move goes on from there | the same |
+| ALICE types | the letter lands in the user's text | the same |
+| ALICE clicks in another window | that window is in front, and the user's next letter lands there | the same, also with a finger |
+
+So Background stays off on Wayland, and ALICE says so instead of taking the user's mouse. Newer versions and other
+compositors were not tried.
+
 ## Several chats at once
 
 `alice/tools/scoped_lock.py` gives each resource one owner: the real mouse, keyboard and focus (`physical_hid`), each
