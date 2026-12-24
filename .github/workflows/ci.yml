@@ -176,18 +176,16 @@ jobs:
 
   # TEMPORARY: proves the upload on this PR; removed before the merge.
   coverage-upload-trial:
+    needs: test
     if: github.event_name == 'pull_request' && github.head_ref == 'ci/upload-code-coverage'
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      contents: read
       code-quality: write
     steps:
-      # the report of this PR's previous run, so the trial need not wait for the tests
       - uses: actions/download-artifact@v8
         with:
           name: coverage
-          run-id: 51540990000
-          github-token: ${{ github.token }}
       - run: head -c 900 coverage.xml
       - uses: actions/upload-code-coverage@v1
         with:
