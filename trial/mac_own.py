@@ -145,7 +145,7 @@ for prog, cmd in (("Safari", ["open", "-g", "-a", "Safari", url]), ("Google Chro
     if found:
         # out of the way of the user's window: whatever lies on top is hers to press
         x = box[0] + 150
-        more = () if prog == "TextEdit" else (("raw press", lambda: AX.AXUIElementPerformAction(api.thing_at(PID, box[0] + 100, found + 50).ref, "AXPress")), ("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
+        more = () if prog == "TextEdit" else (("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the button again", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
         w = api.window_at(x, found); print("   on top there", w)
         if prog != "TextEdit":
             for dx, dy in ((100, 50), (268, 45)):
