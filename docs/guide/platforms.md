@@ -12,6 +12,7 @@ fewer people use it there, so expect rough edges, voice above all.
 | Finding buttons and fields in programs | yes | yes, needs AT-SPI | yes, needs Accessibility |
 | Mouse and keyboard, ALICE Live | yes | yes on X11 | yes, needs Accessibility |
 | Background mode in ALICE Live | yes | X11 only | yes, fewer actions |
+| A mouse and keyboard of her own | yes | X11, in Background mode | no |
 | Voice and "Hey Alice" | yes | yes | not tested ([#549](https://github.com/Viox-Development/alice-agent/issues/549)) |
 | Global shortcuts | yes | X11; on Wayland see below | yes, needs Accessibility |
 | On-screen layer (HUD) | yes | X11 with a compositor | yes |
@@ -25,6 +26,8 @@ fewer people use it there, so expect rough edges, voice above all.
 - **Finding buttons and fields:** `sudo apt install python3-gi gir1.2-atspi-2.0`. For reading text from the screen,
   install `tesseract-ocr`.
 - **Sandbox:** `sudo apt install bubblewrap`.
+- **A mouse of her own** in Background mode needs an X server with XInput 2 and the `xkbcomp` program. Every desktop on
+  X11 comes with both.
 - **Wayland** doesn't let a program listen for global shortcuts or see which window is in front. Bind a shortcut of your
   desktop to `alice quick --open` for the [quick bar](quick-bar.md). For ALICE Live, use an X11 session.
   There is only one mouse and one keyboard on Wayland, so ALICE can't work beside you there.

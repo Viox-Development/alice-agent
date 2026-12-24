@@ -796,7 +796,7 @@ SX_DRAW.computer = async () => {
   drive.append(
     sxLine(_("Let ALICE use the mouse and keyboard"), _("Off: ALICE shows you the steps instead and never clicks or types itself"),
       sxOnOff(v, "drive", "allow_drive_mode", _("Let ALICE use the mouse and keyboard"))),
-    sxLine(_("A mouse and keyboard of her own"), _("Windows: yours stay free while ALICE works. In an app that doesn't take hers, she uses yours for that step"),
+    sxLine(_("A mouse and keyboard of her own"), _("Yours stay free while ALICE works: on Windows, and on Linux (X11) in Background mode. In an app that doesn't take hers, she uses yours for that step on Windows"),
       sxOnOff(v, "drive", "own_pointer", _("A mouse and keyboard of her own"))),
     sxLine(_("Speed"), _("Deliberate shows each click longer before it happens and types slower"),
       sxOptions([["deliberate", _("Deliberate")], ["balanced", _("Balanced")], ["fast", _("Fast")]], v["drive.speed"] || "balanced",

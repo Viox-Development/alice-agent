@@ -14,6 +14,8 @@ from typing import Any, Callable, Iterator
 
 from alice.modes.own import LetGo, NotOwn
 from alice.modes.own import api as w
+from alice.modes.own.base import OwnHand
+from alice.modes.own.base import alices as _alices
 from alice.tools.base import ToolError
 
 MESSAGE, TOUCH, ELEMENT, REAL = "message", "touch", "element", "real"
@@ -48,41 +50,24 @@ MISSES = 2  # times in a row that a way showed nothing before the next one is tr
 FORGOTTEN = 120.0  # s after which an app that took nothing is tried again
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 REPEAT_AFTER, REPEAT = 0.4, 0.033  # s: a held key, as a keyboard repeats it
-SHOWN_EVERY = 0.04  # s between two places of the pointer on the HUD
 
 
-class Hand:
-    HOLDS = {"shift": 0x10, "ctrl": 0x11, "alt": 0x12}  # what she can keep down while she does something else
-
+class Hand(OwnHand):
     def __init__(self, api: Any, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  elements: Any = None, show: Callable[[int, int], Any] | None = None):
-        self.api, self.clock, self.sleep = api, clock, sleep
+        super().__init__(api, clock, sleep, show)
         if elements is None:
             from alice.modes.own import elements
         self.elements = elements
-        self.show = show or _show
-        self.borrow: Callable[[], Any] | None = None
-        self.pointer: Any = None  # pyautogui as this hand (alice/modes/own/pointer.py)
-        self.at: tuple[int, int] | None = None  # where ALICE's pointer is
-        self.window = 0  # the top window of her last click: her keyboard goes there
         self._below = 0  # the one a menu or a list opened from, while she works in that
         self._window_since = 0.0
         self._front_then = 0  # the user's window at that moment
-        self.whole = False  # a stroke is under way that the real mouse would do again from the start (own.stroke)
-        self._worked = 0  # the top window of her last input, mouse or keyboard
         self._kept: dict[int, Any] = {}  # windows kept from coming to the front -> (how it ends, when)
-        self._grip: dict[str, int] = {}  # keys that stay down through the inputs that come (alice/tools/held.py)
         self._told: dict[str, int] = {}  # which of them an app has heard of -> its window
         self._users: tuple[int, set[int], float, int] = (0, set(), 0.0, 0)  # the user's window, the processes she touched, when, which window
-        self._down: dict[str, Any] | None = None  # a press that hasn't ended
         self._misses: dict[tuple[str, str], tuple[int, float]] = {}  # (kind of window, kind of input) -> inputs that showed nothing, when
         self._proven: set[tuple[str, str]] = set()
         self._sent: list[tuple[str, str]] = []  # since the last verdict
-        self.stands: Callable[[], bool] | None = None  # while the button of a click is down: is what it went down on still there?
-        self.slides = False  # it has just been seen to slide
-        self.many = False  # others look like it: the button that every row has
-        self._corner = True  # a pointer that already rests in a corner is no emergency stop
-        self._shown = 0.0
         self._lifted = -1.0  # when her finger went up
         self._lock = threading.Lock()
 
@@ -173,18 +158,6 @@ class Hand:
             raise ToolError(f"'{self.api.title(self.api.root(hwnd))}' does not respond; nothing was sent. Wait, then look again.")
         return hwnd
 
-    def _emergency(self) -> None:
-        """The user's pointer pushed into a corner of the screen stops ALICE, on this way too."""
-        x, y = self.api.cursor()
-        there = any(abs(x - cx) <= 1 and abs(y - cy) <= 1 for cx, cy in self.api.corners())
-        if there and not self._corner:
-            self._corner = True
-            from alice.tools.computer import _pyautogui
-
-            with _real():
-                raise _pyautogui().FailSafeException("the mouse is in a corner of the screen")
-        self._corner = there
-
     def _post(self, hwnd: int, msg: int, wparam: int, lparam: int, may_go: bool = False, held: tuple[tuple[int, ...], bool] | None = None) -> None:
         """may_go: the window may be gone by now, because of the press right before: a menu, a message with an OK.
         held: what counts as down (True) or no longer (False) from this message on."""
@@ -202,13 +175,6 @@ class Hand:
             self._below = self.window  # a menu, a list that dropped down: the keyboard is back there when that is gone
         self.window, self._window_since, self._front_then = root, self.clock(), self._front()
         self._worked = self.window
-
-    def _moved(self, x: int, y: int, show: bool = True) -> None:
-        """show: false for a click, whose place the HUD shows already (views.Aim)."""
-        self.at = (int(x), int(y))
-        if show and self.clock() - self._shown >= SHOWN_EVERY:
-            self._shown = self.clock()
-            self.show(int(x), int(y))
 
     # ------------------------------------------------------------------ the front stays the user's
     @contextmanager
@@ -362,9 +328,6 @@ class Hand:
 
         held_tracker.register_callback(up)
         return up
-
-    def held_now(self) -> list[str]:
-        return list(self._grip)
 
     def _count(self, vks: tuple[int, ...], down: bool) -> None:
         self.api.held(self._with_grip(*vks), down)
@@ -856,39 +819,6 @@ class Hand:
         self.window, self._window_since, self._front_then = root, self.clock(), front
         self._worked = root
 
-    # ------------------------------------------------------------------ the end of a step
-    def rest(self) -> None:
-        """Nothing stays down when a step is over, however it ended."""
-        if self._down is not None:
-            try:
-                self.mouse_up()
-            except (NotOwn, ToolError):
-                pass  # not hers to let go any more
-
-
-def _real() -> Any:
-    from alice.modes import own
-
-    return own.real()
-
-
-def _alices(title: str) -> bool:
-    import re
-
-    return re.search(r"\bALICE\b", title) is not None
-
 
 def _pack(x: int, y: int) -> int:
     return ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
-
-
-def _show(x: int, y: int) -> None:
-    """ALICE's pointer on the screen goes where her input goes."""
-    from alice.hud import views
-
-    try:
-        views.pointer_at(x, y)
-    except Exception:  # noqa: BLE001 - a picture: no HUD, no pointer
-        pass
-
-
