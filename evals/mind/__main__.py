@@ -2,6 +2,7 @@
 
     python -m evals.mind                 # what can be told without a model: a minute, no key
     python -m evals.mind --gemini        # the real model with your own Gemini key: about five minutes
+    python -m evals.mind --gemini --tools both --times 3     # the 22 tools of ALICE Live against the 13 of [live] short_tools
 
 `--gemini` doesn't touch the mouse, the keyboard or any window, and sends nothing of your screen or your words: the requests and the
 windows are made up. The key is read where ALICE reads it and is never printed.
@@ -45,9 +46,13 @@ def real(args: argparse.Namespace) -> int:
     if not key:
         print("No Gemini key found where ALICE looks for it (Settings > Model keys and accounts).")
         return 2
-    from evals.mind.live import WAYS, Asker, Ran, ask, without
+    from evals.mind.live import WAYS, Asker, Ran, ask, with_tools, without
 
-    ways = [w for w in WAYS if not args.way or w.name in args.way]
+    chosen = args.way or (["now"] if args.tools == "both" else None)
+    ways = with_tools([w for w in WAYS if not chosen or w.name in chosen], args.tools)
+    if not ways:
+        print("The way \"before\" has only its own list of tools: choose \"now\" or \"now+low\".")
+        return 2
     cases = [c for c in CASES if not args.only or c.id in args.only or c.kind in args.only]
     n = len(ways) * len(cases) * args.times
     print(f"{len(cases)} hard requests, asked in {len(ways)} ways: {n} short sessions, about {max(1, round(n * 7 / BESIDE / 60))} minutes.\n"
@@ -139,7 +144,30 @@ def report(ways: list[Any], cases: list[Hard], rows: dict[Any, Any], times: int)
     lost = [r.why for r in rows.values() if r.why]
     if lost:
         out.append(f"{len(lost)} could not be tried, the first because: {lost[0]}")
-    return "\n".join(out + ["", advice(ways, cases, rows, times)]).rstrip()
+    return "\n".join(out + ["", lists(ways, cases, rows, times), advice(ways, cases, rows, times)]).rstrip()
+
+
+def lists(ways: list[Any], cases: list[Hard], rows: dict[Any, Any], times: int) -> str:
+    """The full list of tools against the short one, request by request: where they differ, and what was called."""
+    out = []
+    for w, s in ((w, s) for w in ways for s in ways if s.name == f"{w.name}/13"):
+        apart = 0
+        for c in cases:
+            both = [[r for t in range(times) if not (r := rows[x.name, c.id, t]).why] for x in (w, s)]
+            if not all(both):
+                continue
+            (full, few), (n, m) = ([sum(r.done for r in b) for b in both], [len(b) for b in both])
+            if full * m == few * n:
+                continue
+            if c.apart:
+                apart += 1
+                continue
+            used = [", ".join(dict.fromkeys(line.split(" ", 1)[0] for r in b for line in r.log)) or "nothing" for b in both]
+            out.append(f"  {c.id}: {full}/{n} with 22 tools ({used[0]}), {few}/{m} with 13 ({used[1]})")
+        if apart:
+            out.append(f"  and {apart} that are kept apart")
+        out.insert(0, "Not the same with both lists:" if out else "Every request came out the same with both lists of tools.")
+    return "\n".join([*out, ""]) if out else ""
 
 
 def advice(ways: list[Any], cases: list[Hard], rows: dict[Any, Any], times: int) -> str:
@@ -162,6 +190,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gemini", action="store_true", help="the real model, with your own key")
     ap.add_argument("--yes", action="store_true", help="don't ask before it starts")
     ap.add_argument("--way", action="append", choices=["before", "now", "now+low"])
+    ap.add_argument("--tools", choices=["long", "short", "both"], default="long",
+                    help="the 22 tools of ALICE Live, the 13 of [live] short_tools, or both side by side")
     ap.add_argument("--only", action="append", metavar="REQUEST_OR_KIND")
     ap.add_argument("--model", action="append", help="default: gemini-live-1, and gemini-4-live when that one doesn't answer")
     ap.add_argument("--seed", type=int, default=1, help="which names, values and places")

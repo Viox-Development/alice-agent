@@ -59,6 +59,16 @@ switch to Drive for that.
 
 To use your mouse for everything, turn off **A mouse and keyboard of her own** in Settings → ALICE → Computer control.
 
+### What Background does with a site or a song
+
+No window comes to the front, so your own stays where it is.
+
+- **A site** opens in your browser behind your window, on Windows and macOS. If you are in the browser yourself, she says
+  so and leaves it alone.
+- **Pause, next, previous and volume** work, whichever window you are in.
+- **What would bring a window to the front** she doesn't do, for example starting a program on Windows. She tells you.
+- **On Linux** with Wayland, Background is off.
+
 ### Take over
 
 Click or press a key in the window ALICE works in and she lets go. While she uses your mouse, moving it is enough. When you have been still for 2.5 seconds, she looks at the
@@ -109,6 +119,10 @@ A second switch, **"Hey Alice" and the bar are one**, joins the two: what you sa
 "Hey Alice" answers aloud and opens no window. "Stop" to either stops both.
 
 Turn a switch off and everything is as before from your next request on.
+
+There is also a trial: with `alice config set live.short_tools true` the live model works only as a person does, by eye,
+mouse and keyboard, in your own browser and apps. Notes, an exact volume and other things without a button go to
+the main model, which takes a little longer. "Hey Alice" stays as it is. It is off until it has been compared with today's way.
 
 ## Settings
 

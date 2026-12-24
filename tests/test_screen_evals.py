@@ -334,3 +334,35 @@ def test_the_answer_of_a_talk_is_in_the_bar_with_its_first_words(tmp_path):
     row = next(line for line in out.read_text(encoding="utf-8").splitlines() if line.startswith("| a question"))
     words, _step, end = (c.strip() for c in row.split("|")[2:5])
     assert float(end) - float(words) > 2  # it is read while the rest is still being said
+
+
+def test_every_job_is_done_with_both_lists_of_tools_and_the_two_are_compared(tmp_path, monkeypatch, capsys):
+    from alice.safety.killswitch import global_kill_switch
+    from evals.screen import __main__ as runner
+    from evals.screen import desk, live
+
+    cfg, had = SimpleNamespace(data={"live": {}}), []
+    monkeypatch.setattr(live, "ready", lambda real: "")
+    monkeypatch.setattr(live, "config", lambda real: cfg)
+    monkeypatch.setattr(live, "own_home", lambda: tmp_path)
+    monkeypatch.setattr(live, "Alice", lambda *a: SimpleNamespace(app=SimpleNamespace(cfg=cfg, stop=lambda sid: None), sid="x", used="m", close=lambda: None))
+    monkeypatch.setattr(desk, "Desk", lambda cover: SimpleNamespace(_area=lambda: (0, 0, 10, 10), covered=lambda: True, fence=SimpleNamespace(put_up=lambda: None), put_away=lambda: None))
+    monkeypatch.setattr(global_kill_switch, "start_global_listener", lambda: None)
+    monkeypatch.setattr(global_kill_switch, "register_callback", lambda fn: None)
+    monkeypatch.setattr(runner, "RESULTS", tmp_path / "results")
+
+    def one(job, seed, n, _desk, _alice, _out):
+        short = cfg.data["live"]["short_tools"]
+        had.append((job.id, n, short))
+        return score.verdict({"job": job.id, "kind": job.kind, "apart": False, "seed": seed, "time": n, "say": "x", "cannot": False, "answer": "", "until_stop": False, "eyes": False,
+                              "counts": True, "trouble": "", "reached": not short, "reply": "Oldu.", "wrong": [], "missed": 0, "outside": [], "steps": 1, "first": 1.0, "result": 1.0,
+                              "over": 2.0, "in_time": True, "asked": [], "tools": []})
+    monkeypatch.setattr(runner, "one", one)
+    assert runner.main(["--tools", "both", "--only", "one-of-many", "--times", "2", "--out", str(tmp_path / "run")]) == 0
+    assert had == [("one-of-many", n, short) for n in (0, 1) for short in (False, True)]
+    full, few = ((tmp_path / name / "report.md").read_text(encoding="utf-8") for name in ("run", "run-short"))
+    assert "22 tools (old) against 13 (new)" in few and "no longer finished: one-of-many" in few and "short list of 13 tools" in few
+    assert "13 tools" not in full and score.read(tmp_path / "run")["meta"]["tools"] == 22
+    had.clear()
+    assert runner.main(["--only", "one-of-many", "--out", str(tmp_path / "plain")]) == 0 and had == [("one-of-many", 0, False)]
+    assert "against 13" not in capsys.readouterr().out.split("plain")[-1]

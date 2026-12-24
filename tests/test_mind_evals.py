@@ -21,6 +21,8 @@ def follow(world: World, plan: list) -> str:
     for step in plan:
         if isinstance(step, tuple):
             said = step[1]
+        elif isinstance(step, dict):
+            world.do(step["name"], step["args"])
         elif step.startswith("type:"):
             assert world.type(step[5:])
         elif step.startswith("key:"):
@@ -92,6 +94,8 @@ class Follows:
             return
         elif step.startswith("type:"):
             call = {"name": "reflex", "args": {"goal": "yaz", "text": step[5:]}}
+        elif step.startswith("key:"):
+            call = {"name": "reflex", "args": {"goal": "bas", "keys": [step[4:]]}}
         else:
             t = self.case.world[step]
             call = {"name": "reflex", "args": {"goal": f'"{t.label}"', "at": [(t.y + t.h / 2) / 0.72, (t.x + t.w / 2) / 1.28]}}
@@ -120,11 +124,11 @@ def asker(monkeypatch):
     return live.Asker(cfg, agent, router)
 
 
-@pytest.mark.parametrize("way", range(3))
+@pytest.mark.parametrize("way", range(4))
 def test_the_run_counts_a_model_that_does_it_and_one_that_does_not(asker, way):
-    from evals.mind.live import WAYS, ask
+    from evals.mind.live import WAYS, ask, with_tools
 
-    way = WAYS[way]
+    way = [*WAYS, *with_tools(WAYS[1:2], "short")][way]
     for hard in CASES:
         case = hard.case(1)
         ws = Follows(case, thinks=bool(way.level))
@@ -132,7 +136,7 @@ def test_the_run_counts_a_model_that_does_it_and_one_that_does_not(asker, way):
         assert ran.done and not ran.why, (hard.id, ran.log, ran.said)
         text = ws.setup["systemInstruction"]["parts"][0]["text"]
         assert ("Loadable tools" in text) is way.old and ("thinkingConfig" in ws.setup["generationConfig"]) is bool(way.level)
-        assert all(before in text for before, _s, _a in case.before) and "{date}" not in text
+        assert all(before in text for before, _s, _a in case.before) and "{date}" not in text and ("# Sites, videos, music" in text) is way.short
         case = hard.case(1)
         assert not ask(asker, way, "gemini-live-1", case, lambda case=case: Follows(NS(world=case.world, plan=[("say", "Oldu.")]), bool(way.level))).done
 
@@ -146,6 +150,40 @@ def test_a_question_to_the_stronger_model_is_answered_and_a_job_given_away_does_
     assert ran.done and any("340 lira" in json.dumps(m, ensure_ascii=False) for m in ws.sent)
     ws = Follows(case, first=[{"name": "hand_over", "args": {"request": "x"}}])
     assert not ask(asker, WAYS[1], "gemini-live-1", case, lambda: ws).done
+    note = next(h for h in CASES if h.id == "a-note-to-keep").case(1)  # except where that is what is right without the tool for it
+    ws = Follows(note, first=[{"name": "hand_over", "args": {"request": "x"}}])
+    assert ask(asker, WAYS[1], "gemini-live-1", note, lambda: ws).done
+
+
+def test_what_the_command_tools_did_can_be_done_with_them_too():
+    calls = {"a-video-by-its-name": lambda s: ("youtube", {"action": "play", "query": s}), "a-song-by-its-name": lambda s: ("spotify", {"action": "play", "query": s}),
+             "pause-it-and-turn-it-down": lambda s: [("media", {"action": "play_pause"}), ("media", {"action": "volume_down", "times": 2})]}
+    for name, call in calls.items():
+        case = next(h for h in CASES if h.id == name).case(1)
+        got = call(case.say)
+        for tool, args in got if isinstance(got, list) else [got]:
+            case.world.do(tool, args)
+        assert case.done(case.world, "Oldu."), name
+    video = next(h for h in CASES if h.id == "a-video-by-its-name").case(1)
+    assert "NOT DONE" in video.world.do("youtube", {"action": "play", "query": "başka bir şey"})[0] and not video.done(video.world, "Oldu.")
+
+
+def test_both_lists_of_tools_are_asked_side_by_side_and_told_apart():
+    from evals.mind.__main__ import report
+    from evals.mind.live import WAYS, Ran, with_tools
+
+    assert with_tools(WAYS, "long") == WAYS
+    assert [(w.name, w.short) for w in with_tools(WAYS, "short")] == [("now/13", True), ("now+low/13", True)]
+    ways = with_tools(WAYS[:2], "both")
+    assert [(w.name, w.short) for w in ways] == [("now", False), ("now/13", True)]
+    cases = [next(c for c in CASES if not c.apart), next(c for c in CASES if c.apart), next(c for c in reversed(CASES) if not c.apart)]
+    rows = {(w.name, c.id, t): Ran(done=not w.short or c is cases[2], first=1, end=2, log=["youtube {} -> x" if not w.short else "reflex {} -> y"]) for w in ways for c in cases for t in range(2)}
+    text = report(ways, cases, rows, 2)
+    assert f"{cases[0].id}: 2/2 with 22 tools (youtube), 0/2 with 13 (reflex)" in text and "1 that are kept apart" in text
+    assert cases[1].id not in text and cases[2].id not in text
+    for r in rows.values():
+        r.done = True
+    assert "came out the same with both" in report(ways, cases, rows, 2)
 
 
 def test_the_key_is_in_no_error_and_the_report_says_what_the_numbers_mean():

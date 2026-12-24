@@ -177,6 +177,24 @@ What each system can do (`alice/modes/background/capabilities.py`; a test keeps 
 - **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
 
+Two things pass without a hand of ALICE's own (`alice/modes/background/quiet.py`):
+
+- **Media keys**: play and pause, next, previous, stop, mute, volume. A `reflex` or `hands` call that is nothing else goes to
+  `alice/extras/media.py`: virtual keys on Windows, the Mac's own media keys and `osascript` for the volume, `playerctl` and `pactl`
+  on Linux. None of them reaches a window.
+- **`windows`**, as long as nothing comes to the front:
+
+| Action | windows | macos | linux |
+|---|---|---|---|
+| list, find, minimize, close, a download | as ever | as ever | as ever |
+| navigate, open a page | a new tab by her own keyboard, in a browser window that is open and isn't the user's; else refused | `open -g`, unless the user is in the browser | refused |
+| open a program that runs | says that it is open, leaves it where it is | the same | the same |
+| open another program or a file | refused | `open -g` | refused |
+| focus, maximize, restore, switch_tab | refused | refused | refused |
+
+On Windows the address is typed only after the new tab has shown in the window's title, and the page counts as open only when the
+title has changed again.
+
 **Why there is no mouse of her own on Wayland.** A program may send input there only through the compositor, and it adds
 what comes in to the one pointer and the one keyboard of the session. Measured with a script that played both the user and
 ALICE, each over a session of its own, with two GTK 4 windows and no screen:

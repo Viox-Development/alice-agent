@@ -60,6 +60,16 @@ program ona yine de menü açarsa kapatıp sana söyler. Arka planda oyun oynama
 Her şeyde senin fareni kullansın istersen Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve klavyesi**
 seçeneğini kapat.
 
+### Arka planda site ve müzik
+
+Hiçbir pencere öne gelmez, senin penceren yerinde kalır.
+
+* **Bir site**, Windows'ta ve macOS'ta tarayıcında, pencerenin arkasında açılır. O sırada tarayıcıda sen çalışıyorsan bunu
+  söyler ve dokunmaz.
+* **Duraklat, sonraki, önceki ve ses** hangi pencerede olursan ol çalışır.
+* **Bir pencereyi öne getirecek işi** yapmaz, örneğin Windows'ta program başlatmaz. Bunu sana söyler.
+* **Linux'ta** Wayland kullanıyorsan Arka plan kapalıdır.
+
 ### Kontrolü al
 
 ALICE'in çalıştığı pencerede bir yere tıkla ya da bir tuşa bas, bırakır. Senin fareni kullanırken fareyi oynatman yeter. 2,5 saniye bir şeye dokunmazsan ekrana yeniden bakıp devam
@@ -107,6 +117,10 @@ Senin için ne değişir:
 Çubuk yazıyla, "Hey Alice" pencere açmadan sesle cevap verir. Birine "dur" dersen ikisi de durur.
 
 Düğmeyi kapatırsan sonraki isteğinden itibaren her şey eskisi gibi olur.
+
+Bir de deneme var: `alice config set live.short_tools true` dersen canlı model yalnız bir insan gibi çalışır, gözle, fareyle
+ve klavyeyle, senin tarayıcında ve uygulamalarında. Not almak, sesi tam bir değere getirmek gibi düğmesi olmayan işler ana
+modele gider, bu biraz daha uzun sürer. "Hey Alice" aynı kalır. Bugünkü yolla karşılaştırılana kadar kapalıdır.
 
 ## Ayarlar
 

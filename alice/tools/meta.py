@@ -506,7 +506,13 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
     if mode not in ("drive", "background") or not plan.mutating:
         return instant.run_instant(plan, title=title, allow_irreversible=allowed, goal=goal, mode=mode)
     if mode == "background":
-        guard(ctx, "reflex", plan.kind)  # these keys go to the window the user works in
+        from alice.modes.background import quiet
+
+        times = instant.VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1
+        if plan.kind == "key" and (sent := quiet.media_keys(ctx, "reflex", quiet.only_media(plan.arg) * times)) is not None:
+            return sent
+        if plan.kind != "media":  # that goes to the player itself
+            guard(ctx, "reflex", plan.kind)  # these keys go to the window the user works in
     front = instant.front_window() if not title and plan.kind in ("scroll", "key", "window", "again") else None
     behind = front is not None and not front.foreground  # the bar is in front of the window that is meant
     declined = f"instant command ({plan.describe()}): declined: {{}} [0 model calls]"

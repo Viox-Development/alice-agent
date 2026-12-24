@@ -395,8 +395,20 @@ def _by_her_own_hand(names: list[str], seconds: float | None, rest: Any, other: 
     return own.pressed(names, vks, seconds, rest, other)
 
 
+def _media_key(names: list[str]) -> bool:
+    """A media or volume key, sent as one. As a hardware scan code it would be a letter (play is the G key's code with a mark in
+    front), and pyautogui has no such keys on macOS and Linux and says nothing about it."""
+    from alice.extras import media
+
+    if len(names) != 1 or names[0] not in media.KEYS:
+        return False
+    if why := media.tap(names[0]):
+        raise ToolError(f"the {names[0]} key: {why}")
+    return True
+
+
 def press_keys(keys: str) -> None:
-    if _by_her_own_hand(split_keys(keys, KEY_NAMES), None, None, lambda: press_keys(keys)):
+    if _by_her_own_hand(split_keys(keys, KEY_NAMES), None, None, lambda: press_keys(keys)) or _media_key(split_keys(keys, KEY_NAMES)):
         return
     pg = _pyautogui()
     parts = split_keys(keys, KEY_NAMES)
@@ -520,7 +532,7 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
     repeats of a held key when the hold is over, also where rest wakes late.
     Elsewhere: pyautogui (press_keys / hold_keys)."""
     if _by_her_own_hand(split_keys(keys, KEY_NAMES), seconds, None if rest is _hold else rest,
-                        lambda: press_keys_game(keys, seconds, rest, clock)):
+                        lambda: press_keys_game(keys, seconds, rest, clock)) or _media_key(split_keys(keys, KEY_NAMES)):
         return
     if not SCANCODES:
         if seconds is None:

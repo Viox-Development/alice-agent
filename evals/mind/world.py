@@ -45,6 +45,7 @@ class World:
     things: list[Thing]
     pressed: Callable[["World", Thing], None] | None = None  # what a press does beyond the usual
     keyed: Callable[["World", str], None] | None = None
+    other: Callable[["World", str, dict[str, Any]], str | None] | None = None  # what a tool that is no hand comes to here (None: the usual)
     at: Thing | None = None  # has the keyboard
     log: list[str] = field(default_factory=list)  # what was done, in order: ids, "key:enter", "type:..."
     missed: int = 0
@@ -200,6 +201,8 @@ class World:
                 return "ERROR: box needs four numbers", None
             return "The close-up comes with this.", self.jpeg(box)
         self.log.append(f"{name}:{low(' '.join(str(v) for v in args.values()))}")
+        if self.other is not None and (said := self.other(self, name, args)) is not None:
+            return said, None
         if name == "ask_user":
             return "The user hasn't answered yet.", None
         if name == "windows":

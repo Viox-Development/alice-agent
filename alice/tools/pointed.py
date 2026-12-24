@@ -301,9 +301,12 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     is a point of. Click the point, then press, type and press again: whichever of them were given, in this order."""
     from alice.agent import CLICK_DONE, CLICKED
     from alice.modes import dry_run, own
+    from alice.modes.background import quiet
     from alice.modes.policy import current_mode, guard
     from alice.reflex.observers import user_windows
 
+    if at in (None, [], "") and not text and not press_first and (sent := quiet.media_keys(ctx, "reflex", quiet.only_media(keys))) is not None:
+        return sent
     guard(ctx, "hands", "hands")  # it sends through hands: Background mode allows that where ALICE has a mouse of her own
     hand = own.hand_for(ctx)
     theirs = next((w for w in user_windows() if norm(title) in norm(str(w.title))), None) if title and hand is not None else None

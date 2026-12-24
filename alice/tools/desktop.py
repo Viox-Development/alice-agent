@@ -1188,6 +1188,13 @@ class Windows(Tool):
         title = str(title).strip() if title is not None else None
         target = str(target).strip() if target is not None else None
         new_tab = None if new_tab is None else as_bool(new_tab, "new_tab")
+        from alice.modes.policy import current_mode
+
+        if current_mode(ctx) == "background":  # no window comes to the front (#1828)
+            from alice.modes.background import quiet
+
+            if (said := quiet.windows(ctx, action, title, target)) is not None:
+                return ToolResult(said)
         if action == "list":
             return ToolResult("\n".join(list_windows()) or "no windows")
         if action == "find":
