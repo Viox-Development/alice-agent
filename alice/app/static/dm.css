@@ -125,8 +125,9 @@ body.dm .lu-taps button { padding: 9px 14px; }
 .dm-dock { flex: none; padding: 0 12px 8px; }
 body.dm #chips:empty { display: none; }
 /* where a cloud chat runs (dmCloudLine); amber while it has no model to answer with */
-body.dm #cloudLine { display: flex; align-items: center; gap: 8px; padding: 0 6px 8px; font-size: var(--at-fs-small); line-height: 1.4; color: var(--at-text-2); }
-body.dm #cloudLine svg { flex: none; width: 16px; height: 16px; }
+body.dm.chat-moved #composer, body.dm.chat-moved #cloudLine { display: none; }
+body.dm #cloudLine, body.dm #movedLine { display: flex; align-items: center; gap: 8px; padding: 0 6px 8px; font-size: var(--at-fs-small); line-height: 1.4; color: var(--at-text-2); }
+body.dm #cloudLine svg, body.dm #movedLine svg { flex: none; width: 16px; height: 16px; }
 body.dm #cloudLine[data-state="none"] svg { color: var(--at-yellow); }
 body.dm #cloudLine:not([data-state="none"]) > span { flex: none; white-space: nowrap; }
 body.dm .dm-cloud-model { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 60%; min-height: 36px; margin: -8px 0 -8px auto; padding: 0 6px; border: 0; border-radius: var(--at-r-md); background: none; color: var(--at-text); font: inherit; }

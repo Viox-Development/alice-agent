@@ -112,11 +112,12 @@ class SimHub:
             except OSError as e:
                 self.store.add_event("error", _("The DCS listener did not start"), str(e), "warn", "flight")
         if self.cfg.get("warthunder", True):
+            from alice.core.modes import program_name
             from alice.sims.warthunder import WarThunderPoller
 
             comp = self.companion("warthunder")
             tracker = TouchdownTracker(comp)
-            running = lambda: any(p.lower() == "aces.exe" for p in self.processes())  # noqa: E731
+            running = lambda: any(program_name(p) == "aces" for p in self.processes())  # noqa: E731 - Linux: no ".exe"
 
             vision = self._missile_vision()
 

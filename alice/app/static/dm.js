@@ -590,7 +590,24 @@ drawChips = function () {
   }
   chips.replaceChildren();
   dmCloudLine();
+  dmMovedLine();
 };
+// A chat that went on elsewhere (#1055) can only be read: one line says where, and the message box is gone.
+function dmMovedLine() {
+  const to = S.status.moved_to;
+  document.body.classList.toggle("chat-moved", !!to);
+  let l = $("#movedLine");
+  if (!to) { if (l) l.remove(); return; }
+  if (!l) {
+    l = el("div");
+    l.id = "movedLine";
+    l.setAttribute("role", "status");
+    $("#chips").before(l);
+  }
+  const cloud = to.host === "cloud";
+  l.replaceChildren(atIc(cloud ? "cloud" : "laptop"), el("span", "", cloud ? _("This chat continues in the cloud. Here it can only be read.")
+    : _("This chat continues on {name}. Here it can only be read.", { name: to.name || _("your computer") })));
+}
 /* Over the composer while the phone chats with the account's cloud: where the chat runs, and what it still needs (the
    desktop says the same, cloud.js). A PC's chat has no such line. */
 function dmCloudLine() {

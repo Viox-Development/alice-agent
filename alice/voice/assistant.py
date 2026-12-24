@@ -22,7 +22,8 @@ from alice.tools.base import ToolResult
 from alice.voice.audio import Audio, Microphone, refresh_devices
 from alice.voice.errors import describe
 from alice.voice.lang import correction
-from alice.voice.listen import (FOLLOW_MAX, PushToTalk, WakeWord, is_goodbye, is_hush, is_yes, make_vad, strip_wake,
+from alice.voice.listen import (FOLLOW_MAX, PushToTalk, WakeWord, is_goodbye, is_hush, is_yes, key_here, make_vad,
+                                strip_wake,
                                utterances)
 from alice.voice.speaker import Speaker
 from alice.voice.stt import STTError, is_hallucination
@@ -293,7 +294,10 @@ class VoiceAssistant:
         self.social = social or (lambda: "")
         # social_ptt (social_mode = "ptt"): on Discord/in a game the mic never reaches ALICE, only push-to-talk.
         # Off by default: the voice print already filters every sentence, and "Alice naber" also went unanswered.
-        self.social_ptt = social_ptt and bool(ptt_key)
+        self.ptt_key = key_here(ptt_key)
+        if ptt_key and not self.ptt_key:
+            voice_log(f"push-to-talk is off: this system has no {ptt_key} key")
+        self.social_ptt = social_ptt and bool(self.ptt_key)
         self._not_called: deque[float] = deque(maxlen=8)  # when a sentence without her name was heard (`_room_talks`)
         self.keep_recent = False  # the core turns this on (so tests don't write to disk)
         self._social_noted = ""
@@ -346,7 +350,6 @@ class VoiceAssistant:
         self.speaker = speaker
         self.stt = stt
         self.mic_factory = mic_factory
-        self.ptt_key = ptt_key
         self.wake_model = wake_model
         self.wake_phrase = wake_phrase
         self.barge_in = barge_in
@@ -1322,7 +1325,7 @@ class VoiceAssistant:
     # ------------------------------------------------------------------ loop
     def run(self) -> None:
         self.ui.ask = self.ask_yes_no
-        ptt = PushToTalk(self.ptt_key) if self.ptt_key else None
+        ptt = self._push_to_talk()
         wake = WakeWord(self.wake_model) if self.wake_model else None
         self.wake_phrase = self.wake_phrase and wake is None
         keep_warm = getattr(self.live, "keep_warm", None)
@@ -1347,6 +1350,20 @@ class VoiceAssistant:
         finally:
             if ptt is not None:
                 ptt.stop()
+
+    def _push_to_talk(self) -> PushToTalk | None:
+        """The key held down to speak, or None. A key that can't be used turns off push-to-talk only: it used to end the
+        voice thread, and "Hey Alice" with it, without a word in voice.log (#1830)."""
+        if not self.ptt_key:
+            return None
+        try:
+            return PushToTalk(self.ptt_key)
+        except Exception as e:  # noqa: BLE001 - a name pynput doesn't know, or no way to read keys on this desktop
+            voice_log(f"push-to-talk is off, {self.ptt_key} cannot be used: {e!r}")
+            self._trouble(_("push-to-talk is off: the key {key} can't be used here. Choose another in Settings → Voice",
+                            key=self.ptt_key))
+            self.ptt_key, self.social_ptt = "", False  # or the microphone would stay closed with no key to open it
+            return None
 
     def _open_mic(self, retry: float = 5.0):
         """Open the microphone. If the device is missing/busy, instead of dying with a stack trace (in the core the

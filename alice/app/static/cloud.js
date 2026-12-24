@@ -12,7 +12,9 @@
      the PC's own events only say when one of its chats finished or waits (onBackground);
    - history, state, send and stop go to /api/cloud/...; the PC's folder, mode and commands don't apply to it;
    - its model is the chat's own, from what the account can use in the cloud (cloudModelMenu).
-   Opening any of the PC's chats (or a new one) leaves the cloud chat (leaveCloud). */
+   Opening any of the PC's chats (or a new one) leaves the cloud chat (leaveCloud).
+   A chat can move between the two (#1055, moveChat): the PC's server does it (/api/session/move, alice/app/chat_move.py),
+   and the chat it left can only be read. */
 
 const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true };
 const CLOUD_IMAGE = 700 * 1024;  // bytes of one picture the cloud takes (alice/account/cloud_app.py MAX_IMAGE)
@@ -26,6 +28,7 @@ function cloudStatus(s) {
   const out = { ...(s || {}) };
   if ("model_ready" in out && out.model_ready !== CLOUD.model) { CLOUD.model = !!out.model_ready; drawCloudLine(); }
   if ("model_menu" in out) app.classList.toggle("cloud-model", !!out.model_menu && !!out.model_ready);  // an older server has none
+  if ("session" in out) out.moved_to = out.moved_to || null;  // an older server doesn't say; the chat shown before may have
   for (const k of CLOUD_NOT_SHOWN) delete out[k];
   delete out.type;
   return out;
@@ -135,8 +138,55 @@ async function cloudModelMenu(anchor, full) {
     menuItem(m, null, _("More models ({n})", { n: rest }), "", () => cloudModelMenu(anchor, true));
   }, "right", anchor instanceof Element);
 }
+/* ------------------------------------------------------------------ moving a chat */
+// In a chat's menu: where it can go on, or where it went. ALICE's main chat, scenes and tasks stay on the PC.
+function moveItems(m, s) {
+  if (ALICE_WEB) return;  // the PC does it, and there is none behind this page
+  const cloud = s.host === "cloud", stays = s.main || s.channel || s.task;
+  if (s.moved_to) menuItem(m, cloud ? IC.laptop : IC.cloud, _("Open where it continues"), _("Here it can only be read"), () => moveChat(s));
+  else if (cloud) menuItem(m, IC.laptop, _("Continue on this PC"), _("The messages come over; the files stay in the cloud"), () => moveChat(s));
+  else if (CLOUD.state === "approved" && !stays) menuItem(m, IC.cloud, _("Continue in the cloud"), _("It goes on with this PC off; the files stay here"), () => moveChat(s));
+  const from = s.moved_from;
+  if (from) menuItem(m, IC.chat, _("Open the chat it came from"), "", () => (from.host === "cloud" ? openCloud : resume)(from.sid));
+}
+// Asked again, a move opens the chat it made before (alice/app/chat_move.py), so this is the link to it too.
+async function moveChat(s) {
+  const cloud = s.host === "cloud", to = cloud ? "pc" : "cloud";
+  let r = await api("/api/session/move", { id: s.id, to });
+  if (r && r.code === "ask") {
+    if (!(await confirmDialog(_("Continue this chat in the cloud?"), r.error, _("Continue in the cloud")))) return;
+    toast(_("Moving the chat…"));
+    r = await api("/api/session/move", { id: s.id, to, agree: true });
+  }
+  if (!r || !r.ok) return toast((r && r.error) || _("Could not move the chat"));
+  await (cloud ? resume(r.sid) : openCloud(r.sid));
+  refreshCloudSessions(true);
+  loadSessions();
+}
+// A chat that went on elsewhere: one line with the way there takes the composer's place.
+function drawMovedLine() {
+  const to = S.status.moved_to;
+  app.classList.toggle("chat-moved", !!to);
+  let l = $("#movedLine");
+  if (!to) { if (l) l.remove(); return; }
+  if (!l) {
+    l = el("div", "lu-cloud-line");
+    l.id = "movedLine";
+    l.setAttribute("role", "status");
+    $("#composer").before(l);
+  }
+  const cloud = to.host === "cloud", id = S.status.session;
+  l.replaceChildren(atIc(cloud ? "cloud" : "laptop"), el("span", "", cloud ? _("This chat continues in the cloud. Here it can only be read.")
+    : _("This chat continues on {name}. Here it can only be read.", { name: to.name || _("your computer") })));
+  if (ALICE_WEB) return;
+  const b = el("button", "at-btn is-sm", _("Open it there"));
+  b.type = "button";
+  b.addEventListener("click", () => moveChat({ id, host: cloud ? "" : "cloud" }));
+  l.appendChild(b);
+}
 function cloudMenu(anchor, s) {
   openMenu(anchor, (m) => {
+    moveItems(m, s);
     menuItem(m, IC.trash, _("Delete"), _("From your account, on every device"), async () => {
       if (!(await confirmDialog(_("Delete the chat?"), _("\"{title}\" will be deleted from your account permanently.", { title: s.title || _("(empty)") }), _("Delete")))) return;
       const r = await api("/api/cloud/session/delete", { id: s.id });

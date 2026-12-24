@@ -9,7 +9,7 @@ Every feature of ALICE in one list: what it does, where it lives in the code, wh
 - [Always on](#always-on): [Background core](#background-core), [KAIROS](#kairos), [Night review](#night-review), [Health and resources](#health-and-resources), [Memory vault](#memory-vault), [Welcome back](#welcome-back), [Gmail and Google](#gmail-and-google), [Doctor](#doctor), [Voice](#voice)
 - [Connecting things](#connecting-things): [Connections](#connections), [Feeds](#feeds), [App recipes](#app-recipes), [Plugins](#plugins), [Phone app and remote access](#phone-app-and-remote-access), [Smartwatch](#smartwatch), [Home: computer, Wi-Fi, TV and phone](#home-computer-wi-fi-tv-and-phone)
 - [Extras](#extras): [DCS and War Thunder](#dcs-and-war-thunder), [Notes, morning brief, weekly report, music](#notes-morning-brief-weekly-report-music), [Anticipation](#anticipation), [On-screen HUD](#on-screen-hud), [Timeline memory](#timeline-memory), [Making pictures](#making-pictures), [BUDDY](#buddy)
-- [Server](#server): [ALICE server and account](#alice-server-and-account)
+- [Server](#server): [ALICE server and account](#alice-server-and-account), [Move a chat between the PC and the cloud](#move-a-chat-between-the-pc-and-the-cloud)
 
 ## Core
 
@@ -504,3 +504,12 @@ A headless server that keeps every account's cloud chats, the ALICE account and 
 | Code | [`alice/cloud.py`](../alice/cloud.py), [`alice/workspace.py`](../alice/workspace.py), [`alice/account/`](../alice/account/), [`alice/sync/`](../alice/sync/) |
 | Commands | `alice server` |
 | Settings | Connections → Cloud and phone |
+
+### Move a chat between the PC and the cloud
+
+Continue a PC chat in the cloud or a cloud chat on the PC: the conversation moves, the files stay.
+
+| | |
+|---|---|
+| Docs | [guide/phone.md#away-from-home](guide/phone.md#away-from-home) |
+| Code | [`alice/moves.py`](../alice/moves.py), [`alice/app/chat_move.py`](../alice/app/chat_move.py), [`alice/account/cloud_moves.py`](../alice/account/cloud_moves.py) |

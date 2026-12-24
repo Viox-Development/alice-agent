@@ -26,6 +26,11 @@ account can't reach another account's core. The answers have the shapes of the P
                                      {ok, id, got, done}; a file of any kind in pieces of at most MAX_PIECE bytes
                                      (base64), as the PC's /api/upload (alice/app/attachments.py)
   POST stop     {sid?}               {ok}
+  POST move/in {file}, move/out {sid}, move/done {sid, to, rev}
+                                     a chat that moves to or from a PC of the account (alice/account/cloud_moves.py)
+
+A chat that went on on a PC can only be read: its state and its row carry moved_to {host, sid, name}, and a send is refused
+with 409 "moved". A chat that came from one carries moved_from.
 
 Errors are {"ok": false, "error": "<words for the user>", "code": "<machine code>"} with 400 (bad request), 401/403
 (alice/account/api.py), 404 (no such op or chat), 409 (client_message_id reused for another text), 413, 429 and 503
@@ -56,7 +61,8 @@ GET_OPS: dict[str, set[str]] = {"hello": set(), "sessions": set(), "state": {"si
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
                                  "send": {"sid", "text", "client_message_id", "images", "files"},
                                  "upload": {"id", "name", "size", "offset", "data", "cancel"},
-                                 "session/delete": {"id"}, "model": {"sid", "ref"}}
+                                 "session/delete": {"id"}, "model": {"sid", "ref"},
+                                 "move/in": {"file"}, "move/out": {"sid"}, "move/done": {"sid", "to", "rev"}}
 REF_RX = re.compile(r"[A-Za-z0-9_.-]{1,64}:[^\s\x00-\x1f]{1,200}")  # provider:model
 # Chat ids are alice.session.new_session_id()'s: 20261217-170000-k3f9 (older ones end in -2, -3 or nothing).
 SID_RX = re.compile(r"[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,8})?")
@@ -135,10 +141,14 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
         return None
     if op == "upload":
         return {"op": op, "sid": "", "upload": check_piece(data)}
+    if op == "move/in":
+        if not isinstance(data.get("file"), str) or not FILE_RX.fullmatch(data["file"]):
+            raise BadRequest("file is a finished upload.")
+        return {"op": op, "sid": "", "file": data["file"]}
     sid = data.get("id" if op in ("resume", "session/delete") else "sid", "")
     if not isinstance(sid, str) or (sid and not SID_RX.fullmatch(sid)):
         raise BadRequest("Bad chat id.")
-    if not sid and op in ("resume", "send", "session/delete", "model"):
+    if not sid and op in ("resume", "send", "session/delete", "model", "move/out", "move/done"):
         raise BadRequest("A chat id is required.")
     args: dict[str, Any] = {"op": op, "sid": sid}
     if op == "model":
@@ -146,6 +156,12 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
         if not isinstance(ref, str) or (ref and not REF_RX.fullmatch(ref)):
             raise BadRequest("ref is a model from the list, or empty for the default.")
         args["ref"] = ref
+    if op == "move/done":
+        to = data.get("to")
+        if not isinstance(to, dict) or to.keys() != {"host", "sid", "name"} or not all(isinstance(v, str) for v in to.values()) \
+                or not hosts.is_pc(to["host"]) or not SID_RX.fullmatch(to["sid"]) or type(data.get("rev")) is not int:
+            raise BadRequest("to is the chat on the PC, and rev what move/out said.")
+        args.update(to={**to, "name": to["name"][:60]}, rev=data["rev"])
     if op == "history":
         args["brief"] = data.get("brief") == "1"
     if op == "send":
