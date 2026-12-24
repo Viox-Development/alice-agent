@@ -10,6 +10,7 @@ python-xlib is there with pyautogui and pynput; the few requests it doesn't know
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import struct
@@ -22,6 +23,7 @@ from typing import Any, NamedTuple
 NAME = re.compile(r"^ALICE (\d+)\.(\d+) pointer$")  # the process that made the pair, and when that started
 SETTLED = 0.15  # s an app gets for what it still had of her pointer, after it has answered: GTK looks at it with its next frame
 ANSWERS = 1.0  # s
+MUTE = 0.4  # s for an app that has never been asked before
 HUNG = 5.0  # s an answer counts
 SPARE = 24  # keys at most that are given characters the layout has not
 # Letters whose keysym in a layout is older than Unicode. Any other character goes by its Unicode keysym on a spare key.
@@ -42,6 +44,22 @@ def session() -> bool:
     return sys.platform.startswith("linux") and bool(os.environ.get("DISPLAY")) and not wayland_session()
 
 
+def _one_at_a_time(cls: type) -> type:
+    """python-xlib mixes up the answers when two threads ask on one connection, and the watch over the user's hand has its own."""
+    def locked(fn: Any) -> Any:
+        @functools.wraps(fn)
+        def call(self: Any, *a: Any, **kw: Any) -> Any:
+            with self.lock:
+                return fn(self, *a, **kw)
+        return call
+
+    for name, fn in list(vars(cls).items()):
+        if callable(fn) and not name.startswith("_"):
+            setattr(cls, name, locked(fn))
+    return cls
+
+
+@_one_at_a_time
 class X11:
     def __init__(self) -> None:
         import psutil
@@ -53,8 +71,8 @@ class X11:
         self.lock = threading.RLock()
         self.name = f"ALICE {os.getpid()}.{int(psutil.Process().create_time())}"
         self._probe = self.root.create_window(0, 0, 1, 1, 0, 0, window_class=2)  # InputOnly, never shown
-        self._answered: dict[int, float] = {}
-        self._taken: dict[int, int] = {}  # app -> a window of it whose core grabs and questions are answered with her pair
+        self._answered: dict[int, float] = {}  # when
+        self._answers: dict[int, bool] = {}  # whether it does at all
         self._rows: list[list[int]] = []
         self._first = self.u.display.info.min_keycode
         self._spare: dict[str, int] = {}  # character -> the key it lies on
@@ -96,42 +114,40 @@ class X11:
 
     def ensure(self) -> bool:
         """Is there a pair now? It is made at the first input, after what a crash left behind is gone. True: it is new."""
-        with self.lock:
-            if self.pair is not None:
-                return False
-            self.clean()
-            self.h = self._open()
-            name = self.name.encode()
-            size = 2 + (len(name) + 3) // 4
-            self._hierarchy(self.h, struct.pack("=HHHBB", 1, size, len(name), 1, 1) + name + b"\0" * (-len(name) % 4))
-            found = {n: i for i, _use, _to, n in self.devices()}
-            pointer, keyboard = found.get(f"{self.name} pointer"), found.get(f"{self.name} keyboard")
-            if pointer is None or keyboard is None:
-                raise OSError("the X server made no second pointer")
-            self.pair = (pointer, keyboard)
-            self._client_pointer(0, pointer)
-            self.h.set_input_focus(1, 1, 0)  # PointerRoot: her keys go to the window under her pointer, and no window hears of a focus
-            self._copy_layout()
-            self.h.sync()
-            return True
+        if self.pair is not None:
+            return False
+        self.clean()
+        self.answer(self.clients())  # who answers now has to answer before the pair goes
+        self.h = self._open()
+        name = self.name.encode()
+        size = 2 + (len(name) + 3) // 4
+        self._hierarchy(self.h, struct.pack("=HHHBB", 1, size, len(name), 1, 1) + name + b"\0" * (-len(name) % 4))
+        found = {n: i for i, _use, _to, n in self.devices()}
+        pointer, keyboard = found.get(f"{self.name} pointer"), found.get(f"{self.name} keyboard")
+        if pointer is None or keyboard is None:
+            raise OSError("the X server made no second pointer")
+        self.pair = (pointer, keyboard)
+        self._client_pointer(pointer, self.h)
+        self.h.set_input_focus(1, 1, 0)  # PointerRoot: her keys go to the window under her pointer, and no window hears of a focus
+        self._copy_layout()
+        self.h.sync()
+        return True
 
     def drop(self) -> bool:
         """The pair is gone from the screen again. False: an app doesn't answer; the pair stays till it does, as an app of GTK's
         that asks for a pointer that is no more is ended by its own toolkit."""
-        with self.lock:
-            if self.pair is None:
-                return True
-            for app in list(self._taken):
-                self.give_back(app)
-            if not self._remove(self.h, self.pair[0]):
-                return False
-            self.pair, (h, self.h) = None, (self.h, None)
-            for number in self._spare.values():
-                self._bind(self.u, number, 0)
-            self._spare.clear()
-            self.u.sync()
-            h.close()
+        if self.pair is None:
             return True
+        self.forget()
+        if not self._remove(self.h, self.pair[0]):
+            return False
+        self.pair, (h, self.h) = None, (self.h, None)
+        for number in self._spare.values():
+            self._bind(self.u, number, 0)
+        self._spare.clear()
+        self.u.sync()
+        h.close()
+        return True
 
     def clean(self) -> list[str]:
         """Pairs of an ALICE that is no more (a crash) are removed."""
@@ -150,7 +166,7 @@ class X11:
                 continue
             d = self._open()
             try:
-                self._client_pointer(0, number, d)
+                self._client_pointer(number, d)
                 if self._remove(d, number):
                     gone.append(name)
             finally:
@@ -181,9 +197,10 @@ class X11:
         _requests().Hierarchy(display=d.display, opcode=d.xi, n=1, data=list(change))
         d.sync()
 
-    def _client_pointer(self, window: int, pointer: int, d: Any = None) -> None:
-        d = d or self.h or self.u
-        _requests().ClientPointer(display=d.display, opcode=d.xi, window=window, device=pointer)
+    def _client_pointer(self, pointer: int, d: Any) -> None:
+        """For this connection alone. An app's own must stay the user's: Xlib and GTK then read the keyboard's keys from her keyboard,
+        go on asking for that one by its number, and the app is ended by its toolkit once the pair has gone (measured, #1827)."""
+        _requests().ClientPointer(display=d.display, opcode=d.xi, window=0, device=pointer)
         d.sync()
 
     # ------------------------------------------------------------------ windows
@@ -271,7 +288,18 @@ class X11:
         return 0
 
     def answer(self, windows: list[int], wait: float = ANSWERS) -> bool:
-        """Do these apps go through their events? (`_NET_WM_PING`; one that doesn't know it counts as answering.)"""
+        """Have these apps gone through their events? (`_NET_WM_PING`.) Only one that has answered before can fail to: Qt says that it
+        knows the question and never answers it."""
+        if new := [xid for xid in windows if xid not in self._answers]:
+            mute = self._ask(new, min(wait, MUTE))
+            self._answers.update((xid, xid not in mute) for xid in new)
+        left = self._ask([xid for xid in windows if self._answers[xid] and xid not in new], wait)
+        return not any(self.alive(xid) for xid in left)
+
+    def _ask(self, windows: list[int], wait: float) -> set[int]:
+        """The ones that did not answer in this time."""
+        if not windows:
+            return set()
         from Xlib.protocol import event
 
         ping, protocols = self.u.intern_atom("_NET_WM_PING"), self.u.intern_atom("WM_PROTOCOLS")
@@ -295,9 +323,9 @@ class X11:
                     if e.type == 33 and e.data[0] == 32 and int(e.data[1][0]) == ping and int(e.data[1][1]) == self._serial:
                         open_.discard(int(e.data[1][2]))
                 if open_ and time.monotonic() > end:
-                    return all(not self.alive(xid) for xid in open_)
+                    break
                 time.sleep(0.002)
-            return True
+            return open_
         finally:
             d.close()
 
@@ -309,22 +337,19 @@ class X11:
         self._answered[xid] = time.monotonic()
         return False
 
-    # ------------------------------------------------------------------ whose app it is
-    def take(self, xid: int) -> None:
-        """This app's own grabs (a menu) and its questions where the pointer is are about hers from now on."""
-        if self.app(xid) not in self._taken:
-            self._taken[self.app(xid)] = xid
-            self._client_pointer(xid, self.pair[0] if self.pair else 2)
+    # ------------------------------------------------------------------ the keyboard, as apps see it
+    def bring_back(self, xid: int) -> None:
+        """The user's window in front again, as a taskbar asks for it."""
+        from Xlib.protocol import event
 
-    def give_back(self, app: int) -> None:
-        """The app belongs to the user's pointer again, and no longer thinks it is in front."""
-        xid = self._taken.pop(app, 0)
-        if not xid:
-            return
-        for told in [w for w in self._told if self.app(w) == app]:
+        ask = event.ClientMessage(window=self._window(xid), client_type=self.u.intern_atom("_NET_ACTIVE_WINDOW"), data=(32, [2, 0, 0, 0, 0]))
+        self.root.send_event(ask, event_mask=0x180000)  # SubstructureRedirect | SubstructureNotify
+        self.u.sync()
+
+    def forget(self, app: int = 0) -> None:
+        """This app (0: every one) no longer thinks that it has the keyboard."""
+        for told in [w for w in self._told if not app or self.app(w) == app]:
             self.focus(told, False)
-        users = min((i for i, use, *_ in self.devices() if use == 1), default=2)
-        self._client_pointer(xid, users)
 
     def focus(self, xid: int, on: bool) -> None:
         """Tells the app alone that it has the keyboard. The window manager hears nothing of it, so the user's window stays in front.
@@ -342,6 +367,17 @@ class X11:
         w = self.h.create_resource_object("window", xid)
         w.send_event((event.FocusIn if on else event.FocusOut)(window=w, detail=3, mode=0), event_mask=0)
         self.h.sync()
+
+    def tell_escape(self, xid: int, code: int) -> None:
+        """Escape as a message to this app's window, for a menu that has caught the user's keyboard and reads no other."""
+        from Xlib.protocol import event
+
+        focus = self.u.get_input_focus().focus
+        w = self._window(xid if isinstance(focus, int) or self.app(focus.id) != self.app(xid) else focus.id)
+        for kind in (event.KeyPress, event.KeyRelease):
+            w.send_event(kind(time=0, root=self.root, window=w, same_screen=1, child=0, root_x=0, root_y=0, event_x=0, event_y=0, state=0,
+                              detail=code), event_mask=0)
+        self.u.sync()
 
     # ------------------------------------------------------------------ her pointer
     def move(self, x: int, y: int) -> None:
@@ -396,6 +432,13 @@ class X11:
 
     def user_presses(self) -> bool:
         return bool(self.root.query_pointer().mask & 0x1F00)
+
+    def caught(self) -> bool:
+        """Has an app caught hers? A menu of GTK's is open then."""
+        if self.h is None:
+            return False
+        w = self.h.create_resource_object("window", self._probe.id)
+        return w.grab_pointer(False, 0, 1, 1, 0, 0, 0) == 1
 
     def users_caught(self) -> bool:
         """Has a program caught the user's pointer? Asked with a window that isn't shown, so that nothing is ever caught by asking."""

@@ -32,6 +32,8 @@ CATCHES = 0.2  # s an app has to open a menu that takes the user's mouse too
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 IDLE = 20.0  # s without an input of hers after which her pointer leaves the screen
 AGAIN = 3.0  # s until an app that didn't answer is asked again, so that the pair can go
+WATCH_FRONT = 0.8  # s after an input in which a window it opened is sent back behind the user's
+BACK = 0.5  # s the user's window has to be in front again
 NOTCHES = 60  # of the wheel in one input
 BESIDE = 9  # px outside a window: a button let go there is not pressed
 
@@ -46,6 +48,7 @@ class XHand(OwnHand):
         self._front_then = 0
         self._busy = threading.RLock()  # held while a step is under way: the pair doesn't go in the middle of one
         self._timer: threading.Timer | None = None
+        self._watch = 0
         self._codes: dict[str, int] = {}  # of the keys that are held
 
     # ------------------------------------------------------------------ the pair comes and goes
@@ -74,6 +77,11 @@ class XHand(OwnHand):
                 self._timer.cancel()
                 self._timer = None
             self._let_all_go()
+            for _ in range(3):
+                if not self.api.caught():
+                    break
+                self._tap("escape")  # a menu she left open
+                self.sleep(0.05)
             if not self.api.drop():
                 self._later(AGAIN)
         except Exception:  # noqa: BLE001 - the X server has gone, and the pair with it
@@ -115,11 +123,9 @@ class XHand(OwnHand):
 
     def _mine(self, client: int, clicked: bool = True) -> None:
         """She works in this window from now on. clicked: and her keyboard stays there."""
-        api, app = self.api, self.api.app(client)
+        api, app, front = self.api, self.api.app(client), self.api.active()
         if self._worked and api.app(self._worked) != app:
-            api.give_back(api.app(self._worked))
-        api.take(client)
-        front = api.active()
+            api.forget(api.app(self._worked))
         if api.managed(client):
             if clicked or client == self.window:
                 self.window, self._window_since = client, self.clock()
@@ -130,6 +136,29 @@ class XHand(OwnHand):
                 api.focus(client, True)
         elif not self._worked or api.app(self._worked) != app:
             self._worked = client
+
+    def _keep_front(self, front: int) -> None:
+        """A window that opens because of her input comes to the front as any new one, and the user would type into it: theirs is
+        brought back. Not when they clicked somewhere themselves, nor for a window of the app they are in."""
+        app = self.api.app(self._worked)
+        if not front or self.api.app(front) == app:
+            return
+        self._watch += 1
+        mine = self._watch
+
+        def watch() -> None:
+            end = time.monotonic() + WATCH_FRONT
+            try:
+                while time.monotonic() < end and mine == self._watch and not self.api.user_presses():
+                    now = self.api.active()
+                    if now != front and now and self.api.app(now) == app and self.api.alive(front):
+                        self.api.bring_back(front)
+                        time.sleep(0.03)
+                    time.sleep(0.004)
+            except Exception:  # noqa: BLE001 - the X server has gone
+                pass
+
+        threading.Thread(target=watch, name="alice-front", daemon=True).start()
 
     # ------------------------------------------------------------------ mouse
     def move(self, x: int, y: int) -> None:
@@ -156,6 +185,7 @@ class XHand(OwnHand):
         x, y = int(x), int(y)
         if clicks <= 0:
             return self.move(x, y)
+        front = self.api.active()
         place, code = self._go(x, y), BUTTONS[button]
         self._moved(x, y, show=False)
         caught = self.api.users_caught()
@@ -178,15 +208,17 @@ class XHand(OwnHand):
             if gone:
                 self.api.move(x, y)
                 raise LetGo
-        self._catches(caught)
+        self._keep_front(front)
+        self._catches(caught, front)
 
     def mouse_down(self, x: int, y: int, button: str = "left") -> None:
         if self._down is not None:
             self.mouse_up()
         x, y = int(x), int(y)
+        front = self.api.active()
         place = self._go(x, y)
         self._moved(x, y)
-        self._down = {"button": BUTTONS[button], "caught": self.api.users_caught()}
+        self._down = {"front": front, "button": BUTTONS[button], "caught": self.api.users_caught()}
         self.sleep(OVER)
         self._press(BUTTONS[button], place)
 
@@ -200,7 +232,8 @@ class XHand(OwnHand):
                 raise NotOwn("the app carries this with every mouse on the screen, the user's too, so it was taken back")
         finally:
             self._release(d["button"])
-        self._catches(d["caught"])
+        self._keep_front(d["front"])
+        self._catches(d["caught"], d["front"])
 
     def let_go(self) -> None:
         """An abort, from any thread: what is down goes up now."""
@@ -209,9 +242,9 @@ class XHand(OwnHand):
             d["lifted"] = True
             self.api.release(d["button"])
 
-    def _catches(self, before: bool) -> None:
-        """Qt opens a menu by catching every pointer there is. The user's would then belong to the menu until that closes, so it is
-        closed at once, and said."""
+    def _catches(self, before: bool, front: int) -> None:
+        """Some toolkits open a menu by catching every pointer there is (Qt), or the one they take for the only one (Tk), and the
+        keyboard with it. The user's would then belong to the menu until that closes, so it is closed at once, and said."""
         if before:
             return  # it was caught already: the user has a menu open, or a button down
         end = self.clock() + CATCHES
@@ -220,14 +253,21 @@ class XHand(OwnHand):
                 return  # theirs
             if self.api.users_caught():
                 break
-            self.sleep(0.01)
+            self.sleep(0.004)
         else:
             return
-        for _ in range(4):
-            self._tap("escape")
-            self.sleep(0.05)
+        for n in range(6):
+            if n % 2:  # it may read only the keyboard it has caught, and that is the user's: told by a message then, no key of theirs
+                self.api.tell_escape(self._worked, self._code("escape")[0])
+            else:
+                self._tap("escape", quick=True)
+            self.sleep(0.03)
             if not self.api.users_caught():
                 break
+        end = self.clock() + BACK
+        while front and self.clock() < end and (self.api.active() != front or self.api.users_caught()):
+            self.api.bring_back(front)  # a menu that took the keyboard gives it to its own window
+            self.sleep(0.03)
         raise NotOwn("the menus of this app take every mouse on the screen, the user's too, so it was closed again. "
                      "A shortcut of the app may do the same")
 
@@ -280,11 +320,12 @@ class XHand(OwnHand):
             raise NotOwn(f"the user's keyboard layout has no key '{name}'")
         return found
 
-    def _tap(self, name: str) -> None:
+    def _tap(self, name: str, quick: bool = False) -> None:
         code, _shift = self._code(name)
         with _hers(name):
             self.api.key(code, True)
-            self.sleep(OVER)
+            if not quick:
+                self.sleep(OVER)
             self.api.key(code, False)
 
     def keyboard_window(self) -> int:
@@ -337,7 +378,7 @@ class XHand(OwnHand):
             plan.append(code)
         if self.api.wm_takes(plan[-1], mods):
             raise NotOwn(f"{said} is a shortcut of the desktop, not the app's", system=True)
-        caught = self.api.users_caught()
+        caught, front = self.api.users_caught(), self.api.active()
         with _hers(*names):
             try:
                 for code in plan:
@@ -347,8 +388,9 @@ class XHand(OwnHand):
             finally:
                 for code in reversed(down):
                     self.api.key(code, False)
+        self._keep_front(front)
         if mods & 8 or wanted & MENUS:
-            self._catches(caught)
+            self._catches(caught, front)
 
     def text(self, text: str, pace: float = 0.0) -> None:
         """Characters as they are, on any keyboard layout. A new line is Enter."""
