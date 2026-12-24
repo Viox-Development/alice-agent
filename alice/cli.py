@@ -59,7 +59,7 @@ from alice.config import Config, alice_home, init_home, load_config, refresh_hom
 from alice.i18n import _, language
 from alice.notes import level_of
 from alice.decider import Decider
-from alice import kasa
+from alice import kasa, traces
 from alice.permissions import MODES, Permissions
 from alice.providers.router import Router, is_ready, parse_ref, reason_text
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup
@@ -483,6 +483,7 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
                 sess.save(sid, agent.messages, ctx.cwd)
                 sess.archive_path(sid).unlink(missing_ok=True)
                 sess.checkpoints_path(sid).unlink(missing_ok=True)
+                traces.delete(sid)
             except OSError:
                 pass  # saved again after the next message
         console.print(_("[green]Conversation cleared[/]"))

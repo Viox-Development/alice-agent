@@ -401,6 +401,15 @@ extra = "timeline"
 docs = ["docs/guide/timeline.md"]
 
 [[feature]]
+id = "traces"
+name = "Model call traces"
+area = "Core"
+summary = "Keeps a local record of every model request of a chat, retries and switches included, with secrets masked. Off at first."
+code = ["alice/traces.py"]
+config = ["traces"]
+docs = ["docs/guide/models.md#a-record-of-each-model-call"]
+
+[[feature]]
 id = "images"
 name = "Making pictures"
 area = "Extras"

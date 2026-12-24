@@ -520,6 +520,14 @@ every = 30          # seconds
 keep_days = 30
 # exclude = ["whatsapp", "bank"]   # program names or words in the title
 
+# Model call traces (#1779): a local record of every model request of a chat, for finding out which model answered
+# after a fallback and what it was sent. One file per chat in ~/.alice/traces/; the system prompt and tool definitions
+# are kept once each, by hash. Keys, tokens, e-mail addresses and phone numbers are masked before anything is written;
+# hidden reasoning is never kept. Nothing leaves the computer. Deleting a chat deletes its trace.
+[traces]
+enabled = false
+retention_days = 14  # traces not written to for this many days are deleted; 0 = keep them
+
 # Giving back memory ALICE isn't using (#1175): seconds without use before each part is closed or unloaded; it comes
 # back by itself the next time it is needed. 0 = keep it running. `python -m alice.resources` shows what each part uses.
 [resources]

@@ -4,7 +4,7 @@
 
 Every feature of ALICE in one list: what it does, where it lives in the code, which settings and commands belong to it, and which page describes it. The source is [features.toml](features.toml); [CONTRIBUTING.md](../CONTRIBUTING.md#documentation) says how to keep it current.
 
-- [Core](#core): [Agent and tools](#agent-and-tools), [Models, router and providers](#models-router-and-providers), [Subscription proxy](#subscription-proxy), [Reflex (System One)](#reflex-system-one), [Computer control](#computer-control), [Browser automation](#browser-automation)
+- [Core](#core): [Agent and tools](#agent-and-tools), [Models, router and providers](#models-router-and-providers), [Subscription proxy](#subscription-proxy), [Reflex (System One)](#reflex-system-one), [Computer control](#computer-control), [Browser automation](#browser-automation), [Model call traces](#model-call-traces)
 - [Using ALICE](#using-alice): [Desktop app](#desktop-app), [First run and optional features](#first-run-and-optional-features), [Terminal](#terminal), [Plan mode, hooks, skills, subagents, MCP](#plan-mode-hooks-skills-subagents-mcp), [Evals](#evals), [GitHub](#github), [Projects (agent teams)](#projects-agent-teams), [Review council](#review-council), [Permissions and safety](#permissions-and-safety), [Quick bar](#quick-bar), [ALICE Live](#alice-live), [Automatic updates](#automatic-updates), [Configuration](#configuration)
 - [Always on](#always-on): [Background core](#background-core), [KAIROS](#kairos), [Night review](#night-review), [Health and resources](#health-and-resources), [Memory vault](#memory-vault), [Welcome back](#welcome-back), [Gmail and Google](#gmail-and-google), [Doctor](#doctor), [Voice](#voice)
 - [Connecting things](#connecting-things): [Connections](#connections), [Feeds](#feeds), [App recipes](#app-recipes), [Plugins](#plugins), [Phone app and remote access](#phone-app-and-remote-access), [Smartwatch](#smartwatch), [Home: computer, Wi-Fi, TV and phone](#home-computer-wi-fi-tv-and-phone)
@@ -78,6 +78,16 @@ A real browser with a persistent profile, and an extension for working in your o
 | Code | [`alice/tools/browser.py`](../alice/tools/browser.py), [`alice/tools/browser_ext.py`](../alice/tools/browser_ext.py), [`alice/extension/`](../alice/extension/) |
 | Config | [`[resources]`](reference/config.md#resources) |
 | Install | `pip install "alice-harness[browser]"` (or pick it in the setup wizard) |
+
+### Model call traces
+
+Keeps a local record of every model request of a chat, retries and switches included, with secrets masked. Off at first.
+
+| | |
+|---|---|
+| Docs | [guide/models.md#a-record-of-each-model-call](guide/models.md#a-record-of-each-model-call) |
+| Code | [`alice/traces.py`](../alice/traces.py) |
+| Config | [`[traces]`](reference/config.md#traces) |
 
 ## Using ALICE
 

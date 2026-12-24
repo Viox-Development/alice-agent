@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit
 
+from alice import traces
 from alice.config import Config, ProviderConfig, alice_home
 from alice.i18n import _
 from alice.notes import Note
@@ -1296,14 +1297,18 @@ class Router:
         stream: "StreamSink | None" = None,
         gemini_extra: dict[str, Any] | None = None,
         cache: dict[str, Any] | None = None,
+        trace: Any = None,
     ) -> ChatResult:
         """If stream is given, the reply flows piece by piece into stream.on_delta. If a model fails mid-stream,
         stream.on_reset() is called and the next model starts over.
         cache: prompt cache hints for clients that place markers themselves (Claude API): {"ttl": "5m"|"1h",
         "mode": "write"|"read_only"|"none"}. Other providers ignore them.
-        A streamed light turn asks a second model beside a slow first one ([routing] hedge_after, #1585)."""
+        A streamed light turn asks a second model beside a slow first one ([routing] hedge_after, #1585).
+        trace: a traces.CallScope ([traces] on): every model the request goes to is recorded as an attempt (#1779)."""
         kw: dict[str, Any] = dict(tools=tools, temperature=temperature, max_tokens=max_tokens,
                                   response_format=response_format, gemini_extra=gemini_extra, cache=cache)
+        if trace is not None:
+            kw["trace"] = trace
         after = self.hedge_after(role) if stream is not None else 0.0
         if not after or stream is None:
             return self._ask_chain(role, messages, stream=stream, **kw)
@@ -1362,6 +1367,7 @@ class Router:
         gemini_extra: dict[str, Any] | None = None,
         cache: dict[str, Any] | None = None,
         only: str = "",
+        trace: Any = None,
     ) -> ChatResult:
         """chat() without the second model: the models of the chain one after another. `only`: that model, once."""
         if not self._lists_checked:
@@ -1383,12 +1389,14 @@ class Router:
             now = time.monotonic()
             for i, ref in enumerate(chain):
                 if stream is not None and stream.cancelled():
+                    traces.done(trace, "cancelled")
                     raise StreamCancelled()
                 ok, why = self.available(ref, now, pinned=ref in chosen)
                 if not ok and relaxed and why.startswith("cooling down"):
                     ok = True
                 if not ok:
                     errors.append(f"{ref}: {why}")
+                    traces.skip(trace, ref, why)
                     continue
                 tried = True
                 p, model = parse_ref(ref)
@@ -1396,16 +1404,20 @@ class Router:
                 limit = self.context_limit(ref)
                 if est > limit:
                     errors.append(f"{ref}: request ~{est} tokens, model limit {limit}")
+                    traces.skip(trace, ref, errors[-1].partition(": ")[2])
                     continue
                 if tools and self.tools_off(ref):
                     errors.append(f"{ref}: does not support tools")
+                    traces.skip(trace, ref, errors[-1].partition(": ")[2])
                     continue
                 if est > self.size_limit.get(ref, 10**9):
                     errors.append(f"{ref}: request ~{est} tokens, this model earlier rejected anything over "
                                   f"~{self.size_limit[ref]}")
+                    traces.skip(trace, ref, errors[-1].partition(": ")[2])
                     continue
                 if trying is not None and not trying(ref):
                     errors.append(f"{ref}: asked beside this one already")
+                    traces.skip(trace, ref, errors[-1].partition(": ")[2])
                     continue
                 vision = pc.supports_vision(model) and ref not in self.no_vision
                 if not vision and _has_images(messages):
@@ -1487,10 +1499,35 @@ class Router:
                         stream.on_delta(r.text)
                     return r
 
+                # Each request to a model is one traced attempt, the same model's retry included (#1779). The box holds
+                # the open attempt and whether it ended in an answer (one rejected later is closed again as an error).
+                box: list[Any] = [None, False]
+                run: Callable[..., ChatResult] = call
+                if trace is not None:
+                    def traced(retry: bool = False, _call=call, _ref=ref, _kw=kw, _box=box, _emitted=emitted) -> ChatResult:
+                        prev = _box[0]
+                        effort = {k: v for k, v in (_kw.get("extra") or {}).items() if not str(k).startswith("_")}
+                        att = _box[0] = traces.start(trace, _ref, effort, prev.id if retry and prev is not None else "")
+                        _box[1] = False
+                        try:
+                            r = _call()
+                        except ProviderError as e:
+                            traces.end(att, "interrupted" if _emitted[0] else "error", error=e)
+                            raise
+                        except BaseException as e:
+                            gone = isinstance(e, StreamCancelled) or (stream is not None and stream.cancelled())
+                            traces.end(att, "cancelled" if gone else "error", error=e)
+                            raise
+                        traces.end(att, "success", r)
+                        _box[1] = True
+                        return r
+
+                    run = traced
+
                 refused: tuple[list[str], str] | None = None
                 try:
                     try:
-                        res = call()
+                        res = run()
                     except ProviderError as e:
                         if emitted[0]:
                             raise
@@ -1510,7 +1547,7 @@ class Router:
                                       f"{kw['max_tokens']}")
                         else:
                             raise
-                        res = call()
+                        res = run(True) if trace is not None else run()
                         if refused and self._real_clients:
                             # The same request without the fields went through: it was the setting, not the input.
                             # Remember that past a restart, so a model behind a strict server is not asked again.
@@ -1521,6 +1558,8 @@ class Router:
                     if looks_garbled(res.text):
                         raise ProviderError("garbled", "the model produced garbled text mixing several languages")
                 except ProviderError as e:
+                    if box[1]:  # an answer arrived and was rejected (garbled text)
+                        traces.end(box[0], "error", error=e, note="answer rejected after it arrived")
                     if getattr(stream, "lost", False):  # the other lane has the turn: whatever ended this one is no failure
                         raise StreamCancelled() from e
                     if emitted[0]:
@@ -1535,6 +1574,7 @@ class Router:
                         self._tell_signed_out(ref)
                     continue
                 if getattr(stream, "lost", False):
+                    traces.end(box[0], "cancelled", note="another model answered first")
                     raise StreamCancelled()  # answered, but too late: the turn belongs to the other lane
                 self.usage.record(ref, res.usage, ok=True)
                 self._log_cache(role, ref, res.usage, msgs, tools)
@@ -1549,9 +1589,11 @@ class Router:
                 if self.last_ref.get(role) != ref and not role.startswith(("team:", "council:")):  # the panel shows this
                     self.on_event(f"{role} -> {ref}")
                 self.last_ref[role] = ref
+                traces.done(trace, "success", box[0])
                 return res
 
             if only or getattr(stream, "lost", False):
+                traces.done(trace, "cancelled" if getattr(stream, "lost", False) else "error")
                 raise AllProvidersFailed(role, errors)
             # All failed. Wait only if a model is paused briefly by a rate limit.
             # Pinned models (e.g. pinned_brain) or proxy pools should wait longer rather than bailing immediately.
@@ -1588,6 +1630,7 @@ class Router:
                 if chain:
                     continue
             self._log(f"{role} ALL MODELS FAILED: " + " | ".join(errors))
+            traces.done(trace, "error")
             pinned_only = (is_pinned and not self.config.agent.get("pinned_fallback", False)
                            and not (role == "brain" and getattr(self, "task_fallback", False)))
             raise AllProvidersFailed(role, errors, pinned=pinned_only)

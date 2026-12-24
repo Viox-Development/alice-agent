@@ -58,6 +58,26 @@ the first message that reaches it, and that one answer takes a little longer.
 If nothing is left, she says when it goes on. With **Wait and go on** (Models → **Usage limits**), a chat waits for a
 short limit and continues by itself.
 
+## A record of each model call
+
+To find out which model answered after a switch, and what it was sent, turn on traces in `config.toml`:
+
+```toml
+[traces]
+enabled = true
+retention_days = 14
+```
+
+Each chat then gets a file in `~/.alice/traces/` with one line per event: every model request with the model that was
+asked and the one the provider says answered (`unknown` when it doesn't say), each retry and switch, how it ended
+(answered, error, stopped, or cut off mid-answer), the tools' results with the shell a command ran in, and where the
+conversation was summarized or shortened. The system prompt and tool definitions are kept once each in
+`~/.alice/traces/snapshots/`.
+
+Keys, tokens, passwords, e-mail addresses and phone numbers are masked before anything is written, and a model's hidden
+reasoning is never kept. Nothing leaves your computer. A trace not written to for `retention_days` days is deleted
+(0 keeps them), and deleting or clearing a chat deletes its trace. Chats from before you turned it on have none.
+
 ## What the providers give for free
 
 As of October 2026. Their own pages have the exact numbers.

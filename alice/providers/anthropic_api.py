@@ -560,8 +560,10 @@ class AnthropicProvider:
         self._check(msg)
         out, usage = from_message(msg)
         self._keep_thinking(out, msg, messages, tools)
-        return ChatResult(out, self.name, getattr(msg, "model", None) or model, usage, time.monotonic() - t0,
-                          finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "")
+        reported = getattr(msg, "model", None)
+        return ChatResult(out, self.name, reported or model, usage, time.monotonic() - t0,
+                          finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "",
+                          reported_model=reported if isinstance(reported, str) else "")
 
     def chat_stream(self, model: str, messages: list[dict[str, Any]], on_delta: Callable[[str], None],
                     tools: list[dict[str, Any]] | None = None, temperature: float | None = None,
@@ -619,8 +621,10 @@ class AnthropicProvider:
         self._check(msg)
         out, usage = from_message(msg)
         self._keep_thinking(out, msg, messages, tools)
-        return ChatResult(out, self.name, getattr(msg, "model", None) or model, usage, time.monotonic() - t0,
-                          finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "")
+        reported = getattr(msg, "model", None)
+        return ChatResult(out, self.name, reported or model, usage, time.monotonic() - t0,
+                          finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "",
+                          reported_model=reported if isinstance(reported, str) else "")
 
     def list_models(self) -> list[dict[str, Any]]:
         try:
