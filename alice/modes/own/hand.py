@@ -80,6 +80,7 @@ class Hand:
         self._sent: list[tuple[str, str]] = []  # since the last verdict
         self.stands: Callable[[], bool] | None = None  # while the button of a click is down: is what it went down on still there?
         self.slides = False  # it has just been seen to slide
+        self.many = False  # others look like it: the button that every row has
         self._corner = True  # a pointer that already rests in a corner is no emergency stop
         self._shown = 0.0
         self._lifted = -1.0  # when her finger went up
@@ -562,8 +563,9 @@ class Hand:
             if pinned and clicks > 1:
                 self._sent.pop()
                 raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
-            # A browser goes by the messages alone, so there the button can be down for a moment without any of this
-            held = stands is not None and self.api.cls(hwnd).startswith("Chrome_")
+            # A browser goes by the messages alone, so there the button can be down for a moment without any of this. It hears of the
+            # user's pointer meanwhile, and a map takes that for a drag: so only where a slide could put another of its kind there
+            held = stands is not None and self.many and self.api.cls(hwnd).startswith("Chrome_")
             gone = False
             try:  # from here on: a sheet that stays where it is would keep the user's own clicks from this window
                 if covered:

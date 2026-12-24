@@ -549,3 +549,14 @@ def test_the_sheet_that_keeps_the_users_pointer_out_is_no_other_window(place, mo
     assert look.slid(pressed=True) is None, "all of it lies under another window"
     monkeypatch.setattr(own, "sheets", {99})
     assert look.slid(pressed=True) == pytest.approx((0, STEP), abs=1)
+
+
+@pytest.mark.parametrize("k", [1.0, 0.667])
+def test_the_button_of_a_row_is_one_of_many_and_a_name_is_not(k):
+    img = rows(NAMES[:6])
+    small = img.resize((round(img.width * k), round(img.height * k)))
+    x, y = row(2)
+    assert moved.one_of_many(small, round(x * k), round(y * k), k)
+    assert not moved.one_of_many(small, round(215 * k), round(y * k), k), "its name"
+    assert not moved.one_of_many(small, round(600 * k), round(y * k), k), "nothing at all"
+    assert not moved.one_of_many(small, 3, 3, k), "the corner of the screen"

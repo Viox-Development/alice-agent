@@ -486,6 +486,7 @@ class Look:
         self.img: Any = None
         self.after: Any = None  # as it was right after the press
         self.stood = False  # it was still there while the button was down
+        self.many = False  # others look like it
         s, p = check.screen, self.part
         try:
             if whole is None and check.looked is not None and _in(check.looked[0], x, y):
@@ -540,6 +541,15 @@ class Look:
         if isinstance(to, str):
             return None if pressed else LOOKS
         return (round(to[0] / k), round(to[1] / k)) if to is not None else None
+
+    def compare(self) -> None:
+        """Is it one of many? Only then can a slide put another one of its kind under the point."""
+        if self.img is not None:
+            try:
+                k = self.img.width / self.part.width
+                self.many = moved.one_of_many(self.img, round((self.at[0] - self.part.left) * k), round((self.at[1] - self.part.top) * k), k)
+            except Exception:  # noqa: BLE001 - it is pressed as any other
+                pass
 
     def stands(self) -> bool:
         """While the button is down: is it still there? Looked at twice, because a slow app hears of the press in its new order while the

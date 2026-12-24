@@ -557,10 +557,13 @@ def test_a_browser_is_looked_at_with_the_button_down_also_under_the_users_pointe
     """No sheet is needed for it, so a menu that the pointer holds open stays."""
     win.pointer_at = (1500, 500)
     asked = []
-    hand.stands = lambda: not asked.append(len(win.of(0x0202)))
+    hand.stands, hand.many = lambda: not asked.append(len(win.of(0x0202))), True
     monkeypatch.setattr(win, "cls", lambda _h: "Chrome_RenderWidgetHostHWND")
     hand.click(1050, 60)
     assert asked == [0] and len(win.of(0x0202)) == 1 and not win.shields
+    hand.many = False  # a place on a map: the way to the user's pointer would be a drag
+    hand.click(1050, 60)
+    hand.many = True
     monkeypatch.setattr(win, "cls", lambda _h: "Button")  # one that looks where the real pointer is: down and up go out as one
     hand.click(1050, 60)
     assert asked == [0] and not win.shields

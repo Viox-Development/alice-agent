@@ -262,6 +262,18 @@ class _Pair:
         return min(apart(mine, self.now.lines(b, d if to[0] else 0.0, 0.0 if to[0] else d)) for d in PARTS)
 
 
+def one_of_many(img: Any, x: int, y: int, k: float) -> bool:
+    """Do others in this grey picture look like the thing at this point: the button that every row has?"""
+    w, h = max(12, round(PART[0] * k)), max(9, round(PART[1] * k))
+    box = x - w // 2, y - h // 2, x - w // 2 + w, y - h // 2 + h
+    reach = max(0, x - round(WIDE * k)), max(0, y - round(HIGH * k)), min(img.width, x + round(WIDE * k)), min(img.height, y + round(HIGH * k))
+    if box[0] < reach[0] or box[1] < reach[1] or box[2] > reach[2] or box[3] > reach[3]:
+        return False
+    view = View(img)
+    mine = view.lines(box)
+    return _strength(mine) >= PLAIN and not _only_lines(mine) and _Pair(view, view, reach).has_twin(box)
+
+
 def shift(was: Any, now: View, x: int, y: int, k: float, skip: Iterable[Box] = (), busy: Callable[[Box], bool] | None = None,
           within: Box | None = None, foreign: Callable[[Box], bool] | None = None, itself_too: bool = True) -> Shift | str | None:
     """`was`: the grey picture of the whole screen the step was chosen on; `now`: the screen round the point right before the step.

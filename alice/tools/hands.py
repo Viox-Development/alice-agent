@@ -1511,6 +1511,8 @@ class Hands(Tool):
             if not (step.hold and not i):
                 call.landing(stroke, n, not i, aimed)  # it takes about half of the gap
             look = call.ready(stroke)
+            if look is not None and hand is not None:
+                look.compare()
             # Also before the first: Stop may have come while the user was asked
             _rest(ctx, beat[0] + i * step.every if step.every else gap)
             aim.settle(pause)

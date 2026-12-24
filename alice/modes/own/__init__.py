@@ -137,11 +137,11 @@ def while_it_stands(look: Any) -> Iterator[None]:
     if hand is None or look is None:
         yield
         return
-    hand.stands, hand.slides = look.stands, look.check.slides
+    hand.stands, hand.slides, hand.many = look.stands, look.check.slides, look.many
     try:
         yield
     finally:
-        hand.stands, hand.slides = None, False
+        hand.stands, hand.slides, hand.many = None, False, False
 
 
 @contextmanager
