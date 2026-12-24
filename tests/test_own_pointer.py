@@ -74,7 +74,9 @@ class FakeWindows:
     def corners(self) -> list[tuple[int, int]]: return [(0, 0)]
     def user_presses(self) -> bool: return False
 
-    def post(self, h: int, msg: int, wp: int, _lp: int) -> bool:
+    def post(self, h: int, msg: int, wp: int, _lp: int, held: Any = None) -> bool:
+        if held is not None:
+            self.held(*held)
         if h in self.refuses:
             return False
         self.sent.append((h, msg, wp, frozenset(self.state)))
@@ -201,8 +203,8 @@ def test_a_double_click_where_the_users_pointer_lies_too(win, hand, monkeypatch)
 
 def test_a_click_is_let_go_beside_what_slid_away_under_it(win, hand, monkeypatch):
     win.pointer_at = (1060, 70)
-    ups = []
-    monkeypatch.setattr(win, "post", lambda h, msg, wp, lp: msg != 0x0202 or ups.append(lp) is None)
+    ups, post = [], win.post
+    monkeypatch.setattr(win, "post", lambda h, msg, wp, lp, held=None: post(h, msg, wp, lp, held) and (msg != 0x0202 or ups.append(lp) is None))
     for there in (True, False):
         hand.stands, hand.slides = (lambda there=there: win.state and there), True  # it is asked while the button is down
         with nullcontext() if there else pytest.raises(LetGo):
@@ -214,6 +216,28 @@ def test_a_click_is_let_go_beside_what_slid_away_under_it(win, hand, monkeypatch
     hand.stands = lambda: False
     hand.click(1050, 60, clicks=2)  # not in the middle of two
     assert len(ups) == 2
+
+
+@pytest.mark.parametrize("users", [(1060, 70), (5, 5)])
+def test_the_button_counts_as_down_only_together_with_its_message(win, hand, monkeypatch, users):
+    """Tk looks for itself now and then: a button that is down before its message came would be taken for one pressed elsewhere."""
+    alone, post, count = [], win.post, win.held
+
+    def together(h: int, msg: int, wp: int, lp: int, held: Any = None) -> bool:
+        if held is not None:
+            count(*held)
+        return post(h, msg, wp, lp)
+
+    monkeypatch.setattr(win, "post", together)
+    monkeypatch.setattr(win, "held", lambda keys, down: (alone.append((keys, down)), count(keys, down)))
+    win.pointer_at = users
+    hand.click(1050, 60)
+    hand.click(1050, 60, clicks=2)
+    hand.mouse_down(1050, 60)
+    hand.mouse_up()
+    assert not [keys for keys, down in alone if down and 0x01 in keys]
+    presses = win.of(0x0201, 0x0203)
+    assert len(presses) == 4 and all(0x01 in m[3] for m in presses) and not win.state
 
 
 def test_only_the_real_pointer_lies_over_a_thing(win, hand):
@@ -494,11 +518,11 @@ def test_a_line_of_a_menu_that_closes_under_the_press_is_done_and_the_keyboard_s
     monkeypatch.setattr(win, "window_at", lambda _x, _y: menu)
     post = win.post
 
-    def closes(h: int, msg: int, wp: int, lp: int) -> bool:
+    def closes(h: int, msg: int, wp: int, lp: int, held: Any = None) -> bool:
         if msg == 0x0201:
             gone.add(h)
-            return post(h, msg, wp, lp)
-        return h not in gone and post(h, msg, wp, lp)
+            return post(h, msg, wp, lp, held)
+        return h not in gone and post(h, msg, wp, lp, held)
     monkeypatch.setattr(win, "post", closes)
     hand.click(1060, 90)  # no "it has just been closed"
     assert hand.keyboard_window() == CHROME

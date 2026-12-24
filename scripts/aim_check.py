@@ -8,7 +8,8 @@ one that has opened this very moment, and windows of four toolkits. Does the but
 `slide`: a list whose rows all have the same button gets a row more, or one less, above the one she presses, in the quarter of
 a second round the press. Which row was pressed, and if it was another one: was that said?
 
-No model and no network. ALICE_FROM: the folder of another version of ALICE, to put the two beside each other.
+AIM_BUSY=1: while two other threads of the same Python are at work, as in the app. No model and no network. ALICE_FROM: the
+folder of another version of ALICE, to put the two beside each other.
 """
 
 from __future__ import annotations
@@ -312,6 +313,11 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
     return found
 
 
+def busy() -> None:
+    while True:
+        sum(range(20000))
+
+
 def pin(x: int, y: int) -> None:
     """The window there stays before all others from now on."""
     from ctypes import wintypes as t
@@ -457,6 +463,9 @@ def main() -> int:
 
     _dpi_aware()
     print("ALICE from", Path(alice.__file__).parent, flush=True)
+    if os.environ.get("AIM_BUSY"):
+        for _ in range(2):
+            threading.Thread(target=busy, daemon=True).start()
     found = (pointer if what == "pointer" else slide)(out, count)
     (out / f"{what}.txt").write_text(json.dumps(found, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
