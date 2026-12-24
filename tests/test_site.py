@@ -79,7 +79,7 @@ def test_screenshot_server_hides_secrets_even_when_escaped(tmp_path):
     try:  # Symlinks need privileges on Windows; otherwise that part is skipped
         (tmp_path / "link.txt").symlink_to(tmp_path / ".env")
     except OSError:
-        pass
+        pass  # no right to make links: the rest is tested
     httpd, base = serve(tmp_path)
     try:
         assert httpx.get(base + "index.html").text == "ok"

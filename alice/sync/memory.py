@@ -319,7 +319,7 @@ def each_manifest(io: items.VaultIO, names: list[str], listing: dict[str, int], 
                 try:
                     value = json.loads(raw)
                 except (ValueError, RecursionError):
-                    pass
+                    pass  # not JSON: passed on as None, like one that is missing
         yield name, value
 
 
@@ -403,7 +403,7 @@ def _make_dirs(folder: Path, private: bool) -> None:
         try:
             d.mkdir(mode=0o700 if private else 0o777)
         except FileExistsError:
-            pass
+            pass  # made by someone else in the meantime
         if private and _POSIX:
             os.chmod(d, 0o700)
 

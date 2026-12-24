@@ -4,7 +4,7 @@
 
 Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as `alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); `alice config get|set|list` changes it from the command line.
 
-Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[live]`](#live), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
+Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[traces]`](#traces), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[live]`](#live), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
 
 ## File header
 
@@ -601,6 +601,20 @@ enabled = false
 every = 30          # seconds
 keep_days = 30
 # exclude = ["whatsapp", "bank"]   # program names or words in the title
+```
+
+## traces
+
+Feature: [Model call traces](../FEATURES.md#model-call-traces)
+
+```toml
+# Model call traces (#1779): a local record of every model request of a chat, for finding out which model answered
+# after a fallback and what it was sent. One file per chat in ~/.alice/traces/; the system prompt and tool definitions
+# are kept once each, by hash. Keys, tokens, e-mail addresses and phone numbers are masked before anything is written;
+# hidden reasoning is never kept. Nothing leaves the computer. Deleting a chat deletes its trace.
+[traces]
+enabled = false
+retention_days = 14  # traces not written to for this many days are deleted; 0 = keep them
 ```
 
 ## resources

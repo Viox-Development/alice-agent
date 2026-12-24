@@ -86,7 +86,7 @@ def list_created(include_archived: bool = False) -> list[dict[str, Any]]:
                 try:
                     _backfill()
                 except OSError:
-                    pass
+                    pass  # the list starts empty
     out = []
     for r in _load("created.json"):
         if r.get("archived") and not include_archived:
@@ -184,7 +184,7 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
                             act = {"kind": "tool", "text": _call_text(c)}
                         plan = _plan_of(c) or plan
         except (OSError, ValueError, AttributeError):
-            pass
+            pass  # being written or damaged: listed without its steps
         if act is not None:  # the file is saved after every step: its time is the step's (#1396)
             act["at"] = updated
         rows.append({"id": sid, "title": str(m.get("title") or m.get("auto_title") or ""), "parent": t.get("parent", ""),

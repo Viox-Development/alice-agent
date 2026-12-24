@@ -47,19 +47,26 @@ description = "Search phrase"
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,29}")
 
 
+def definition_path(name: str) -> Path:
+    """Where the user's definition for name is (or would be) in ~/.alice/connect. ValueError for a name that isn't one
+    plain word, or whose file is a link to somewhere else."""
+    wrong = _("the name may only use small letters, digits, - and _ (e.g. weather)")
+    if not NAME.fullmatch(name):
+        raise ValueError(wrong)
+    # the name check already keeps it a plain word; resolving and checking the folder says so to a reader (and
+    # to CodeQL) without trusting the regex alone
+    root = os.path.realpath(mf.user_dir())
+    full = os.path.realpath(os.path.join(root, f"{name}.toml"))
+    if not full.startswith(root + os.sep):
+        raise ValueError(wrong)
+    return Path(full)
+
+
 def new_definition(name: str) -> Path:
     """Write an empty definition for name in ~/.alice/connect, never over an existing one (FileExistsError).
     `alice connect <name> --new` and Services → Add a service (#1158) both make one this way."""
-    if not NAME.fullmatch(name):
-        raise ValueError(_("the name may only use small letters, digits, - and _ (e.g. weather)"))
-    d = mf.user_dir()
-    d.mkdir(parents=True, exist_ok=True)
-    # the name check already keeps it a plain word; resolving and checking the folder says so to a reader (and
-    # to CodeQL) without trusting the regex alone
-    root = os.path.realpath(d)
-    p = Path(os.path.realpath(os.path.join(root, f"{name}.toml")))
-    if not str(p).startswith(root + os.sep):
-        raise ValueError(_("the name may only use small letters, digits, - and _ (e.g. weather)"))
+    p = definition_path(name)
+    p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists():
         raise FileExistsError(str(p))
     env = re.sub(r"[^A-Z0-9_]", "_", name.upper())

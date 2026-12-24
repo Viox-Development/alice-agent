@@ -606,7 +606,7 @@ def test_team_tool_actions(team_ctx):
 
     out = t.run(team_ctx, action="wait", timeout=1).text
     assert second.calls[-1] == ("wait", 5, False) and "Time ran out" in out
-    out = t.run(team_ctx, action="wait", timeout=99999).text
+    t.run(team_ctx, action="wait", timeout=99999)
     assert second.calls[-1][1] == 1800
     second.state = "done"
     assert t.run(team_ctx, action="wait").text.endswith("özet metni")

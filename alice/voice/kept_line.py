@@ -131,7 +131,7 @@ class Line:
                         row.owed = False
                     continue
                 except TimeoutError:
-                    pass
+                    pass  # nothing came: look at the clocks below
                 now = time.time()
                 if now - row.at > self.LIVES:
                     row.dead = True

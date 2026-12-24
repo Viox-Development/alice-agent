@@ -422,6 +422,24 @@ def no_real_package_install(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_google_calls(monkeypatch, tmp_path):
+    """A Gemini Live call (alice/app/call_gemini.py, alice/voice/live.py) asks Google in the background which models the
+    key has, and makes its filler sounds with Gemini TTS. With the test key both went to the real Google. The model
+    list now comes back as if offline, and fillers are made with no voice. tests/test_one_model.py passes its own
+    `get` to live_models.look."""
+    import httpx
+
+    from alice.voice import fillers, live_models
+
+    def offline(*_a, **_kw):
+        raise httpx.ConnectError("tests never reach Google")
+
+    look = live_models.look
+    monkeypatch.setattr(live_models, "look", lambda key, get=None: look(key, get or offline))
+    monkeypatch.setattr(fillers, "gemini_fillers", lambda cfg, voice, key: fillers.Fillers(voice, None, tmp_path))
+
+
+@pytest.fixture(autouse=True)
 def no_real_readiness_preflight(monkeypatch):
     """Screen tools ask the OS for permissions before a task (#1380); on a CI runner the answer is about the runner,
     not the test. tests/test_readiness.py turns it back on with fakes."""
@@ -605,10 +623,11 @@ def make_config(roles: dict[str, list[str]], providers: dict[str, dict] | None =
     data["models"] = {}
     data["decider"]["chain"] = ["llm:fast"]
     # Background jobs that call the model must not take the fake model's scripted replies: memory extraction, BUDDY
-    # chatter, suggestions.
+    # chatter, suggestions. Set, not setdefault: the default config has suggestions on, so a setdefault left them on and
+    # a suggestion thread asked the fake model after every turn, even after its test had ended (#1819).
     data.setdefault("memory", {})["auto_extract"] = False
     data.setdefault("buddy", {})["chatter"] = False
-    data.setdefault("agent", {}).setdefault("suggestions", False)
+    data.setdefault("agent", {})["suggestions"] = False
     data.setdefault("voice", {})["call_live"] = False  # calls must not connect to the real Realtime proxy
     data["agent"]["verify_claims"] = False  # the claim check would take the fake model's replies too: tests turn it on
     data["agent"].update(agent)

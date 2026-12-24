@@ -18,7 +18,6 @@ function clock() {
 const memory = (start) => { const s = { items: start || [], saves: 0 }; return Object.assign(s, {
   load: () => s.items.slice(), save: (x) => { s.items = x.slice(); s.saves++; } }); };
 const settle = () => new Promise((r) => setImmediate(r));
-async function idle(box) { await settle(); await box.kick(); await settle(); }
 
 const tests = {
   async "a message restored after a restart is tried again on the timer, without a kick"() {

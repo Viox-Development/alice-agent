@@ -6,6 +6,7 @@ The window (window.py) only reads this, so the protocol and lifetime rules can b
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -82,7 +83,7 @@ def _num(value: Any) -> float | None:
         v = float(value)
     except (TypeError, ValueError):
         return None
-    return v if v == v and v not in (float("inf"), float("-inf")) else None
+    return v if math.isfinite(v) else None
 
 
 def points_of(value: Any) -> list[tuple[float, float]]:

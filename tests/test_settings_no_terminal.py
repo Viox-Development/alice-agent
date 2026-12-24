@@ -61,6 +61,23 @@ def test_the_command_line_still_makes_one(tmp_path, monkeypatch):
     assert not (tmp_path / "up.toml").exists()
 
 
+def test_a_definition_that_is_a_link_to_another_place_is_not_opened(tmp_path, monkeypatch):
+    from alice.app import server
+
+    home = tmp_path / "connect"
+    home.mkdir()
+    monkeypatch.setattr(mf, "user_dir", lambda: home)
+    (tmp_path / "other.toml").write_text("x = 1", encoding="utf-8")
+    try:
+        (home / "notion.toml").symlink_to(tmp_path / "other.toml")
+    except OSError:
+        pytest.skip("no right to make links here")
+    opened = []
+    monkeypatch.setattr("alice.app.automations.open_file", opened.append)
+    assert server.connect_new("notion")["ok"] is False and not opened
+    assert (tmp_path / "other.toml").read_text(encoding="utf-8") == "x = 1"
+
+
 class _State:
     """Just what the endpoint uses."""
 

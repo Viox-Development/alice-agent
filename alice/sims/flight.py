@@ -421,7 +421,6 @@ class FlightCompanion:
         prev = self.last_state
         if prev is not None and s.t + 5 < prev.t:  # mission restarted
             self.reset()
-            prev = None
         self.last_state = s
         self._phase(s)
         if self.phase != "air":

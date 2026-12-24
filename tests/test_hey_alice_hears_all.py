@@ -72,7 +72,7 @@ def talk(script, **voice):
     try:
         s.converse("", queue.Queue(), threading.Event())
     except NoAnswer:
-        pass
+        pass  # some of these conversations end without an answer
     return s, bool(ran), bool(stops), logs
 
 

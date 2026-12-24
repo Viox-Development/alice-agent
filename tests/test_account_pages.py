@@ -50,7 +50,7 @@ def test_the_page_and_everything_it_loads_come_from_here_under_a_strict_policy(w
     assert head["cache-control"] == "no-store" and head["referrer-policy"] == "no-referrer"
     assert head["x-content-type-options"] == "nosniff" and "max-age=" in head["strict-transport-security"]
     text = body.decode()
-    assert not re.search(r"<script>|\son\w+=|style=", text)
+    assert not re.search(r"<script(?![^>]*\s(?:src=|type=\"application/json\"))|\son\w+=|style=", text, re.I)
     loaded = re.findall(r'(?:src|href)="(/account/[^"]+)"', text)
     css = web("/account/page/account-page.css")[2].decode() + web("/account/page/atelier.css")[2].decode()
     assert len(loaded) >= 5

@@ -37,6 +37,8 @@ HOST_SECTIONS = frozenset({
     "drive",
     # Local model servers: the address means this machine.
     "providers.ollama", "providers.cliproxy",
+    # Model call traces (#1779) are local only: turning them on on one machine records nothing on another.
+    "traces",
 })
 
 # Keys inside account sections that still stay on the machine.

@@ -191,7 +191,7 @@ def _png(w=30, h=20):
 
 
 def test_a_picked_area(monkeypatch):
-    monkeypatch.setattr(privacy, "current_policy", lambda: privacy.CapturePolicy())
+    monkeypatch.setattr(privacy, "current_policy", privacy.CapturePolicy)
     asked = []
 
     def run(answer):

@@ -863,7 +863,7 @@ class Hand:
             try:
                 self.mouse_up()
             except (NotOwn, ToolError):
-                pass
+                pass  # not hers to let go any more
 
 
 def _real() -> Any:

@@ -1,4 +1,4 @@
-"""alice completion bash|zsh|powershell (#545)."""
+"""alice completion bash|zsh|fish|powershell (#545, #1766)."""
 
 from __future__ import annotations
 
@@ -23,18 +23,18 @@ def test_every_subcommand_is_in_each_script(shell, capsys):
         assert word in out
 
 
-@pytest.mark.parametrize("argv", [["fish"], [], ["bash", "zsh"]])
+@pytest.mark.parametrize("argv", [["tcsh"], [], ["bash", "zsh"]])
 def test_unknown_or_missing_shell_is_a_clear_error(argv, capsys):
     assert cli.main(["completion", *argv]) == 2
     err = capsys.readouterr().err
-    assert "usage: alice completion <bash|zsh|powershell>" in err
+    assert "usage: alice completion <bash|zsh|fish|powershell>" in err
     if argv:
         assert "unknown shell" in err
 
 
 def test_script_refuses_an_unknown_shell():
     with pytest.raises(ValueError):
-        completion.script("fish", ["doctor"], [], {})
+        completion.script("tcsh", ["doctor"], [], {})
 
 
 def test_shell_name_is_case_insensitive(capsys):
@@ -66,6 +66,29 @@ def test_zsh_script_parses():
     script = completion.script("zsh", cli.SUBCOMMANDS, ["--yolo"], {"config": ACTIONS})
     r = subprocess.run(["zsh", "-n", "-c", script], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+
+
+def _fish_complete(script: str, line: str) -> list[str]:
+    # `complete -C` asks fish what Tab would offer for the line, without a terminal.
+    prog = script + f"\ncomplete -C{line!r}\n"
+    r = subprocess.run(["fish", "--no-config", "-c", prog], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return [row.split("\t")[0] for row in r.stdout.splitlines()]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("fish"), reason="needs fish")
+def test_fish_script_completes_names_and_second_words(tmp_path):
+    script = completion.script("fish", cli.SUBCOMMANDS, ["--yolo"], {"config": ACTIONS, "completion": completion.SHELLS})
+    r = subprocess.run(["fish", "--no-config", "-n", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert _fish_complete(script, "alice doc") == ["doctor"]
+    assert _fish_complete(script, "alice co") == ["completion", "config", "connect", "core"]
+    assert _fish_complete(script, "alice --yo") == ["--yolo"]
+    assert _fish_complete(script, "alice config s") == ["set"]
+    assert _fish_complete(script, "alice completion f") == ["fish"]
+    # Only the second word: a third word, or a second word after another command, gets no fixed words.
+    assert "set" not in _fish_complete(script, "alice config set s")
+    assert _fish_complete(script, "alice doctor zz") == []
 
 
 @pytest.mark.skipif(not shutil.which("pwsh"), reason="needs PowerShell 7")

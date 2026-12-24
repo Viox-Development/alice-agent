@@ -845,7 +845,7 @@ def test_login_screen_is_left_to_the_user():
         "WhatsApp'ta Que Mal isimli kişiye “amk” mesajını gönder")
     assert res.status == "needs_login" and "giriş" in res.reason and obs.acts == []
     obs = LoginPage()  # if the user explicitly asked to log in, it may touch the page
-    res = ScreenAgent(obs, ProbBrain([{"probs": {"i1": 0.9, "i2": 0.1}}, {"done": 0.95}]), settle=0).run(
+    ScreenAgent(obs, ProbBrain([{"probs": {"i1": 0.9, "i2": 0.1}}, {"done": 0.95}]), settle=0).run(
         "WhatsApp'a telefon numarasıyla giriş yap")
     assert obs.acts and obs.acts[0][1] == "Telefon numarası kullanarak giriş yapın"
 

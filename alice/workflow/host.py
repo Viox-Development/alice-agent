@@ -672,7 +672,7 @@ def _limit():
         try:
             resource.setrlimit(getattr(resource, name), (value, value))
         except (AttributeError, ValueError, OSError):
-            pass
+            pass  # not on this system, or a lower limit is set already
 
 
 def main():
@@ -694,7 +694,7 @@ def main():
     try:
         host.run()
     except BrokenPipeError:
-        pass
+        pass  # ALICE is gone: nobody is left to tell
     except BaseException as e:  # noqa: BLE001 - the engine shows stderr when the process ends without a result
         code = 1
         try:

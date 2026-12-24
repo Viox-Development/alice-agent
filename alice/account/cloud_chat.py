@@ -48,6 +48,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from alice import hosts
 from alice import session as sess
+from alice import traces
 from alice.account import cloud_app, cloud_memory
 from alice.account.cloud_app import (
     KEEPALIVE,
@@ -123,7 +124,7 @@ def _drop(files: list[dict[str, str]]) -> None:
         try:
             attachments.upload({"id": f["id"], "cancel": True})
         except attachments.UploadError:
-            pass
+            pass  # dropped already, or never arrived whole
 
 
 def _addresses(host: str) -> list[Any]:
@@ -830,6 +831,7 @@ class Chats:
             f.unlink(missing_ok=True)
             sess.archive_path(sid).unlink(missing_ok=True)
             sess.checkpoints_path(sid).unlink(missing_ok=True)
+            traces.delete(sid)
         try:
             sess.set_meta(sid, title="", pinned=False, auto_title="")
         except Exception:  # noqa: BLE001 - a broken title file never keeps the chat
@@ -1210,4 +1212,4 @@ def listen(account: str, cfg: Config) -> Iterator[Chats | None]:
             try:
                 (home / name).unlink()
             except OSError:
-                pass
+                pass  # not there: only one of the two is made on each system

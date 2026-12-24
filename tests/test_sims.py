@@ -245,7 +245,7 @@ def test_kneeboard_pages(miz, tmp_path, isolated_home):
     assert len(pages) == 3 and pages[0].size == (768, 1024)
     out = kneeboard.write(pages, [tmp_path / "Kneeboard"])
     assert [p.name for p in out] == ["ALICE_01.png", "ALICE_02.png", "ALICE_03.png"]
-    out = kneeboard.write(pages[:1], [tmp_path / "Kneeboard"])
+    kneeboard.write(pages[:1], [tmp_path / "Kneeboard"])
     assert sorted(p.name for p in (tmp_path / "Kneeboard").iterdir()) == ["ALICE_01.png"]
 
 
@@ -665,8 +665,6 @@ def test_dcs_fraction_fuel_unknown_aircraft_is_guess():
 
 
 def test_cruise_fuel_is_learned_from_flights(tmp_path, monkeypatch):
-    import json
-
     from alice.sims import flight
 
     def series(n, burn, ias=400, alt=20000, g=1.0):
@@ -690,8 +688,6 @@ def test_cruise_fuel_is_learned_from_flights(tmp_path, monkeypatch):
 
 
 def test_coach_compares_with_previous_flights(tmp_path):
-    import json
-
     from alice.sims.flight import Debrief, coach, load_history
 
     def deb(**k):

@@ -379,8 +379,6 @@ def test_refs(router, name: str, pc: Any, explicit: str = "", limit: int = 3) ->
 
 def short_err(err: str, limit: int = 160) -> str:
     """Short readable text from a provider error: the "message" inside instead of raw JSON; known cases in plain words."""
-    import re
-
     kind = ""
     m = re.match(r"\[(\w+)\]\s*", err)
     if m:

@@ -252,7 +252,7 @@ def test_mic_start_failure_closes_the_stream_and_exit_ignores_errors(monkeypatch
     with pytest.raises(OSError, match="device busy"):
         Microphone(device=0).__enter__()
     assert sd.closed == 1
-    sd = _fake_input_sd(monkeypatch, DEVICES, [MME], stop_fails=True)
+    _fake_input_sd(monkeypatch, DEVICES, [MME], stop_fails=True)
     mic = Microphone(device=0).__enter__()
     mic.__exit__(None, None, None)  # stop() raising must not escape
     assert mic._stream is None

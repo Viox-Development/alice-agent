@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from alice import __version__, hosts, places
+from alice import __version__, hosts, places, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
@@ -543,8 +543,6 @@ def _fence(text: str) -> str:
 def chat_markdown(title: str, items: list[dict[str, Any]], result_chars: int = 1500) -> str:
     """A chat as Markdown, from display_history's items (#573): turns under headings, tool calls as collapsed <details>
     blocks with a trimmed result. display_history has already dropped the system prompt, nudges and screenshots."""
-    import html
-
     out = [f"# {title.strip() or _('ALICE chat')}", ""]
     for it in items:
         kind = it.get("type")
@@ -697,13 +695,12 @@ def connect_new(name: str) -> dict[str, Any]:
     ~/.alice/connect, opened in the editor. One that is already there is opened, never written over."""
     from alice.app.automations import open_file
     from alice.connect import cli as ccli
-    from alice.connect import manifest as mf
 
     name = name.strip()
     try:
         path, created = ccli.new_definition(name), True
     except FileExistsError:
-        path, created = mf.user_dir() / f"{name}.toml", False
+        path, created = ccli.definition_path(name), False
     except (ValueError, OSError) as e:
         return {"ok": False, "error": str(e) or type(e).__name__}
     try:
@@ -1788,7 +1785,7 @@ class AppState:
                     try:
                         set_mode(self.live.ctx, str(meta["live_mode"]))
                     except ValueError:
-                        pass
+                        pass  # a mode this version doesn't have: the default stays
                 if not meta.get("title"):
                     sess.set_meta(sess.LIVE_SID, title="ALICE Live", live=True)
             if not self.live.busy:
@@ -1921,6 +1918,7 @@ class AppState:
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="")
         return {"ok": True}
 
@@ -1947,6 +1945,7 @@ class AppState:
                 chat._ckpt_sig = (0, 0)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        traces.delete(sid)
         sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
         if chat is not None:
             chat.save()
@@ -5074,7 +5073,7 @@ def make_handler(state: AppState):
                 try:
                     sock.settimeout(old)
                 except OSError:
-                    pass
+                    pass  # the client closed the connection
 
         def _drain(self) -> None:
             """Read and drop an unread request body before answering early. Closing the socket with body bytes

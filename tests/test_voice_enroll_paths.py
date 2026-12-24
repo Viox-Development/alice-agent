@@ -277,7 +277,8 @@ def test_remove_while_enrolling_is_refused(voice):
     s = EnrollSession(mic=Waiting, vad=LoudVAD, embedder=FakeEmbedder, listen_seconds=0.05)
     s.start()
     try:
-        assert s.remove() == {"ok": False, "error": "enrollment is in progress"}
+        got = s.remove()
+        assert got == {"ok": False, "error": "enrollment is in progress"}
     finally:
         s.cancel()
         gate.set()
@@ -286,7 +287,8 @@ def test_remove_while_enrolling_is_refused(voice):
 
 def test_remove_without_a_profile_is_fine(voice):
     s = EnrollSession()
-    assert s.remove() == {"ok": True}
+    got = s.remove()
+    assert got == {"ok": True}
     assert "turned off" in s.view()["message"]
 
 

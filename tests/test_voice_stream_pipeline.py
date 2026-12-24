@@ -272,7 +272,7 @@ def test_capture_errors_are_not_fatal(tmp_path):
 def test_six_clocks_row_for_the_utterance(tmp_path):
     from alice.telemetry.clocks import load_traces
 
-    p, res, *_ = overlapped("alice-saat.wav", ["press ", "clear"], tmp_path=tmp_path)
+    overlapped("alice-saat.wav", ["press ", "clear"], tmp_path=tmp_path)
     rows = [r for r in load_traces(tmp_path) if r.get("task_type") == "voice_stream"]
     assert rows
     row = rows[-1]

@@ -381,8 +381,7 @@ final class Updater {
                 File prev = new File(c.getFilesDir(), "update.log.1");
                 //noinspection ResultOfMethodCallIgnored
                 prev.delete();
-                //noinspection ResultOfMethodCallIgnored
-                f.renameTo(prev);
+                if (!f.renameTo(prev)) Log.w(TAG, "update.log could not be moved aside; it goes on growing");
             }
             try (FileWriter w = new FileWriter(f, true)) {
                 w.write(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + " " + line + "\n");

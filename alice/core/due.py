@@ -9,6 +9,7 @@ looks somewhere again and again (feeds, watched pull requests, tasks on GitHub o
 
 from __future__ import annotations
 
+import math
 import time
 import zlib
 from collections.abc import Callable, Iterator
@@ -105,7 +106,7 @@ def next_due(cfg: Any, now: float | None = None) -> float | None:
     found: list[float] = []
     for source in SOURCES:
         try:
-            found += [t for t in source(cfg, now) if t == t]  # not NaN
+            found += [t for t in source(cfg, now) if not math.isnan(t)]
         except Exception:  # noqa: BLE001 - a broken file of the person's: the others still count
             continue
     return max(now, min(found)) if found else None

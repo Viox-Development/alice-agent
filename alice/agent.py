@@ -31,6 +31,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, S
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
+from alice import traces
 from alice.telemetry import request
 from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
@@ -558,6 +559,9 @@ class Agent:
         self.on_step: Any = None
         self.on_compact: Any = None  # messages dropped from the context during summarization are passed here (the app writes them to the archive)
         self.on_usage: Any = None  # usage info of every model reply (tokens, cost if any) is also reported here
+        # [traces] on (#1779): the chat's per-call trace, (session id, Tracer or None), and the running turn's id.
+        self._trace_pair: tuple[str, Any] = ("", None)
+        self._trace_turn = ""
         self.memory_channel = ""
         # The memory vault (alice.kasa, beyin): True once kasa.attach() put its protocol in the system prompt; ALICE
         # then delivers beyin's lifecycle hooks for this chat. False in tests, subagents and unattended tasks.
@@ -1228,6 +1232,7 @@ class Agent:
         kasa_from = 0  # where the memory vault's reminder went: its round is hidden and leaves the history (#1074)
         self._turn_start = len(self.messages) - 1
         self.stats["turns"] += 1
+        self._trace_begin_turn(user_text)
         stop_hooks = 3  # the Stop hook can send the agent back at most this many times (no endless loop)
         kasa_stops = KASA_STOPS  # the memory vault's "write the receipt" reminder, likewise bounded
         self._kasa_turn()
@@ -1274,7 +1279,8 @@ class Agent:
                 self._beside, self.meanwhile = self.meanwhile, None
                 try:
                     res = self._interruptible(ask, self.role, list(self.messages), tools=specs, give_up=over,
-                                              stream=sink if streams else None, cache=self._cache_hint())
+                                              stream=sink if streams else None, cache=self._cache_hint(),
+                                              **self._trace_kw(specs))
                 except _Overtaken:
                     sink.dead = True  # the call that was given up must not write into this one's answer
                     sink = self._new_sink()
@@ -1293,7 +1299,7 @@ class Agent:
                     self._cache_before(specs)
                     res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
                                               stream=sink if self.stream and not hidden and not held else None,
-                                              cache=self._cache_hint())
+                                              cache=self._cache_hint(), **self._trace_kw(specs))
                 self._count_call(res, t_call, sink.first_at)
                 self._time_call(res, t_call, sink.first_at)
                 self._mark_read()
@@ -2102,6 +2108,54 @@ class Agent:
         return text, restored
 
     # ------------------------------------------------------------------- tools
+    # ------------------------------------------------------------------ traces (#1779)
+    def _tracer(self) -> Any:
+        """This chat's trace when [traces] is on, else None. Opened again when the chat's id changes."""
+        try:
+            sid = self._kasa_sid()
+            if not sid or not traces.settings(self.config)[0]:
+                return None
+            if self._trace_pair[0] != sid or self._trace_pair[1] is None:  # turned on mid-chat, or another chat id
+                self._trace_pair = (sid, traces.open_tracer(self.config, sid))
+            return self._trace_pair[1]
+        except Exception:  # noqa: BLE001 - tracing never breaks a turn
+            log.debug("tracer not available", exc_info=True)
+            return None
+
+    def _trace_begin_turn(self, text: str) -> None:
+        tracer = self._tracer()
+        self._trace_turn = tracer.begin_turn(text) if tracer is not None else ""
+
+    def _trace_kw(self, specs: list[dict[str, Any]] | None) -> dict[str, Any]:
+        """{"trace": scope} for the router when tracing is on, else nothing (the router's call stays as it was)."""
+        tracer = self._tracer()
+        if tracer is None:
+            return {}
+        try:
+            if not self._trace_turn:
+                self._trace_turn = tracer.begin_turn("")
+            system = self.messages[0].get("content") if self.messages and self.messages[0].get("role") == "system" else ""
+            return {"trace": tracer.begin_call(self._trace_turn, self.role, system, specs or [], len(self.messages))}
+        except Exception:  # noqa: BLE001
+            log.debug("trace call not opened", exc_info=True)
+            return {}
+
+    def _trace_result(self, call: dict[str, Any], name: str, text: str, result: ToolResult) -> None:
+        shell = str(self.ctx.state.pop(traces.SHELL_KEY, "") or "")
+        tracer = self._tracer()
+        if tracer is None:
+            return
+        tid = str(call.get("id") or "")
+        tracer.tool_result(tid, name, text, result.is_error, shell)
+        if result.text and len(text) < len(result.text) and not text.startswith(result.text):
+            tracer.marker("truncation", True, what="tool output", tool_call_id=tid, original_chars=len(result.text),
+                          sent_chars=len(text))
+
+    def _trace_marker(self, kind: str, model_input: bool, **detail: Any) -> None:
+        tracer = self._tracer()
+        if tracer is not None:
+            tracer.marker(kind, model_input, **detail)
+
     def _run_tools(self, calls: list[dict[str, Any]]) -> None:
         # A tool from an unsent group was called (the model knows it from the system prompt): keep the group open.
         self._enable_groups_for(tool_names=tuple(c["function"]["name"] for c in calls))
@@ -2121,6 +2175,7 @@ class Agent:
                 else:
                     text += "\n\n[image description - vision model]\n" + self._describe_images(result.images)
             tool_msg: dict[str, Any] = {"role": "tool", "tool_call_id": call["id"], "name": name, "content": text}
+            self._trace_result(call, name, text, result)
             tu = self.usage_tools.setdefault(name, {"calls": 0, "tokens": 0, "errors": 0})
             tu["calls"] += 1
             tu["tokens"] += max(1, len(text) // 4)  # approximate tokens the result adds to the context
@@ -2870,6 +2925,8 @@ class Agent:
             if len(c) > OLD_OUTPUT_CHARS * 1.5:
                 self.messages[i] = {**self.messages[i], "content": "[old output, shortened to save space; "
                                     "call the tool again if needed]\n" + truncate(c, OLD_OUTPUT_CHARS)}
+        self._trace_marker("truncation", True, what="old tool outputs", outputs=len(todo), kept_chars=OLD_OUTPUT_CHARS,
+                           tool_call_ids=[str(self.messages[i].get("tool_call_id") or "") for i in todo])
 
     # -------------------------------------------------------------- context
     @property
@@ -2995,6 +3052,10 @@ class Agent:
                 self.on_compact(old)  # let the UI keep showing the old messages (session archive)
             except Exception:  # noqa: BLE001 - failing to write the archive must not stop compaction
                 log.debug("on_compact hata verdi", exc_info=True)
+            # The archive keeps only the start of long outputs: what the chat shows, not what any model was sent.
+            self._trace_marker("archive_shortened", False, messages=len(old))
+        self._trace_marker("compaction", True, summarized=len(old), kept=len(self.messages) - cut,
+                           narrow_limit=limit or 0)
         ask = _last_request(old) if not any(_is_request(m) for m in self.messages[cut:]) else ""
         if ask:
             # The cut was made at an assistant step (a long tool chain): the user's ongoing request survived only in the

@@ -57,6 +57,25 @@ biraz uzun sürer.
 Hiçbiri kalmazsa ne zaman devam edebileceğini söyler. **Bekle ve devam et** açıksa (Modeller → **Kullanım sınırları**)
 sohbet kısa bir limiti bekler, sonra kendiliğinden sürer.
 
+## Her model çağrısının kaydı
+
+Bir geçişten sonra hangi modelin cevap verdiğini ve ona ne gönderildiğini görmek için `config.toml` içinde kaydı aç:
+
+```toml
+[traces]
+enabled = true
+retention_days = 14
+```
+
+Her sohbetin `~/.alice/traces/` içinde bir dosyası olur, her olay bir satır: istenen model ve sağlayıcının cevap verdi
+dediği model (söylemezse `unknown`), her yeniden deneme ve geçiş, nasıl bittiği (cevap, hata, durduruldu ya da cevabın
+ortasında kesildi), araçların sonuçları ve bir komutun çalıştığı kabuk, sohbetin özetlendiği ya da kısaltıldığı yerler.
+Sistem istemi ve araç tanımları `~/.alice/traces/snapshots/` içinde birer kez saklanır.
+
+Anahtarlar, tokenlar, şifreler, e-posta adresleri ve telefon numaraları yazılmadan önce gizlenir; modelin gizli
+düşünmesi hiç saklanmaz. Hiçbir şey bilgisayarından çıkmaz. `retention_days` gün yazılmayan kayıt silinir (0 hepsini
+tutar), bir sohbeti silmek ya da temizlemek onun kaydını da siler. Açmadan önceki sohbetlerin kaydı yoktur.
+
 ## Sağlayıcılar ücretsiz ne veriyor
 
 Ekim 2026'daki durum. Kesin sayılar kendi sayfalarında.

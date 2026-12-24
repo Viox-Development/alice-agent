@@ -519,8 +519,8 @@ def test_screen_act_frames_click_on_hud(monkeypatch):
     monkeypatch.setattr(client, "active", True)
     monkeypatch.setattr(client, "send", lambda msg: True)
     monkeypatch.setattr(views, "click_target", lambda x, y, action="click": seen.append((x, y, action)))
-    monkeypatch.setattr(comp, "_pyautogui", lambda: type("PG", (), {"click": staticmethod(
-        lambda *a, **k: clicks.append(a))})())
+    monkeypatch.setattr(comp, "_pyautogui", type("PG", (), {"click": staticmethod(
+        lambda *a, **k: clicks.append(a))}))
     shot = ca.Shot("", 0, 0, 1000, 1000, [], "")
     ca.Screen(None).act({"action": "right_click", "point": [500, 250]}, shot)
     assert seen == [(250, 500, "right_click")] and clicks == [(250, 500)]

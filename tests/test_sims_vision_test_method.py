@@ -53,7 +53,7 @@ def test_text_method_gets_the_cropped_region(monkeypatch, tmp_path):
 def test_vision_test_command_uses_the_text_reader_by_default(monkeypatch, tmp_path, capsys):
     import alice.config
 
-    monkeypatch.setattr(alice.config, "load_config", lambda: type("C", (), {"data": {"sims": {}}})())
+    monkeypatch.setattr(alice.config, "load_config", type("C", (), {"data": {"sims": {}}}))
     monkeypatch.setattr(vision, "read_rwr", lambda a, cfg: TextDetection(clock=2, launch=True, track=False))
     monkeypatch.setattr(vision, "detect", lambda *a: pytest.fail("red detector used"))
     assert vision.vision_cmd(["test", str(sample(tmp_path))]) == 0

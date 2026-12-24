@@ -70,7 +70,8 @@ def test_replay_and_import_survive_non_object_state_in_the_manifest(tmp_path):
 def test_relabel_and_remove_report_an_unknown_id(tmp_path):
     corpus.add(_audio(), "uyanmaliydi", case_id="20261212-090000-001", base=tmp_path)
     assert corpus.relabel("nope", tmp_path, label="belirsiz") is False
-    assert corpus.remove("nope", tmp_path) is False
+    got = corpus.remove("nope", tmp_path)
+    assert got is False
     assert [c.label for c in corpus.load_manifest(tmp_path)] == ["uyanmaliydi"]
 
 
@@ -157,7 +158,8 @@ def test_replay_stand_ins_do_nothing():
     assert spk.say("hi", "calm", wait=True) is True and spk.stop() is None and spk.wait(1) is None
     assert spk.speaking is False and spk.last_cut is None
     assert live.available and live.names() == ["Ece"]
-    assert live.prefetch("x") is None and live.discard() is None and live.converse(1, a=2) is None
+    got = live.discard()
+    assert live.prefetch("x") is None and got is None and live.converse(1, a=2) is None
     assert sink.put("job") is None
 
 

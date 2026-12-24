@@ -497,7 +497,7 @@ def _exchange(ctx, argv, data, timeout):
                 else:
                     pipe.write(data)
         except BrokenPipeError:
-            pass
+            pass  # the program ended without reading all of it
 
     pop = subprocess.Popen(argv, cwd="/", env=HELPER_ENV, stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -523,7 +523,7 @@ def _exchange(ctx, argv, data, timeout):
                 try:
                     pop.wait(timeout=0.1)
                 except subprocess.TimeoutExpired:
-                    pass
+                    pass  # still running: look at the limits again
             for thread in threads:
                 thread.join(2)
             if overflow.is_set() or any(t.is_alive() for t in threads):

@@ -304,7 +304,7 @@ def test_a_tool_that_reaches_beyond_the_windows_does_nothing():
             try:
                 tool.run(None, **kw)
             except ToolError:
-                pass
+                pass  # refused, as some of these should be
     assert ran == [("windows", {"action": "list"}), ("hands", {"action": "open"}), ("hands", {"action": "list"})]
     assert fence.outside == ["browser", "browser", "windows"]
 
