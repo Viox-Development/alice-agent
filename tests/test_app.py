@@ -839,6 +839,32 @@ def test_next_message_suggestions(app):
     assert sug and sug[-1]["items"] == ["Evet, testleri koş", "Önce diff göster"]
 
 
+@pytest.mark.parametrize("error", [ProviderError("server", "overloaded", 529), RuntimeError("a bug in the provider")])
+def test_a_failed_suggestion_call_leaves_no_buttons_and_does_not_end_the_thread(app, monkeypatch, error):
+    """#1819: the suggestions run in their own thread after a turn; a model that fails there costs the person only the
+    buttons, never an exception nobody catches."""
+    state, _srv, _client, prov = app
+    chat = state.chat
+    chat.agent.messages[1:] = [{"role": "user", "content": "dosyayı yaz"},
+                               {"role": "assistant", "content": "Yazdım. Test edeyim mi?"}]
+    published = []
+    monkeypatch.setattr(chat.ui, "publish", published.append)
+
+    def fails(*a, **kw):
+        raise error
+
+    prov.script = fails
+    assert state._suggest(chat) == []
+    assert prov.calls and not [e for e in published if e.get("type") == "suggest"]
+
+
+def test_a_test_model_is_not_asked_for_suggestions_unless_the_test_turns_them_on():
+    """#1819: make_config meant to turn suggestions off, but the default config already has them on, so a test's fake
+    model was asked in a thread after every turn: it took scripted replies, or failed a check of the next test."""
+    assert make_config({"brain": ["a:m"]}).agent["suggestions"] is False
+    assert make_config({"brain": ["a:m"]}, suggestions=True).agent["suggestions"] is True
+
+
 def test_a_chat_switched_away_from_a_detached_session_does_not_report_to_itself(app, monkeypatch):
     """The front chat was a detached session (it reports to its parent); switching it to the parent's chat must drop
     that link, or the parent sends "[Session finished]" to itself after every turn and each one starts a new turn."""
