@@ -1017,7 +1017,7 @@ class BarSession(ScreenSession):
                 if self._meant(step):
                     break
             except queue.Empty:
-                pass
+                pass  # nothing yet: look at what is still coming in
             if plain and (step := self._plain()) is not None:
                 break
             if plain and self._may_show(step := self._now):

@@ -181,7 +181,7 @@ def write(row: dict[str, Any]) -> None:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source=live "
                     + " ".join(f"{k}={v}" for k, v in row.items()) + "\n")
     except OSError:
-        pass
+        pass  # a log line must not stop the answer
     seen = visible_at(row)
     if seen is not None:  # nothing was shown (stopped at once): there is no wait to measure
         latency.record("bar", seen / 1000, **row)

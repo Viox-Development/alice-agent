@@ -159,7 +159,8 @@ def test_a_run_becomes_pictures_that_survive_the_log(tmp_path, monkeypatch, caps
     out = tmp_path / "send"
     names = sorted(f.name for f in out.iterdir())
     assert names == [*[f"pair-p{i}-dark.jpg" for i in range(5)], "report.txt", "sheet-desktop-dark-01.jpg", "sheet-desktop-dark-02.jpg", "table.txt"]
-    assert Image.open(out / "sheet-desktop-dark-01.jpg").width == 1600
+    got = Image.open(out / "sheet-desktop-dark-01.jpg")
+    assert got.width == 1600
     assert sum(f.stat().st_size for f in out.glob("*.jpg")) <= 6_000_000
 
     monkeypatch.setattr(sys, "argv", ["x", str(out)])

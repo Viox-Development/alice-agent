@@ -189,7 +189,8 @@ def test_a_sign_in_under_way_ends_when_browsers_are_turned_off(tmp_path):
         b = Browser(site)
         back = b.prove(b.begin()[0])
         pc.web_access(False)
-        assert b.open("GET", back.removeprefix(ORIGIN), Sec_Fetch_Site="same-site").status == 400
+        got = b.open("GET", back.removeprefix(ORIGIN), Sec_Fetch_Site="same-site")
+        assert got.status == 400
         assert "__Host-alice-web" not in b.cookies and site.web.browsers.of(pc.account) == []
     finally:
         site.close()

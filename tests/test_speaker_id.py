@@ -85,7 +85,7 @@ def test_gate_load_needs_profile_package_and_model(tmp_path, monkeypatch):
     assert "sherpa-onnx" in logs[-1] and "not checked" in g.last_note
     monkeypatch.setattr(sid, "available", lambda: True)
     assert g.check(b"\1\0" * 16000) and "no voice recognition model" in logs[-1]
-    monkeypatch.setattr(sid, "Embedder", lambda: FakeEmbedder())
+    monkeypatch.setattr(sid, "Embedder", FakeEmbedder)
     (tmp_path / "models").mkdir()
     sid.model_path().write_bytes(b"x")
     g.make_embedder = sid.Embedder
@@ -103,7 +103,7 @@ def test_enroll_command_records_saves_and_verifies(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(sid, "voice_dir", lambda: tmp_path)
     monkeypatch.setattr(sid, "available", lambda: True)
     monkeypatch.setattr(sid, "download_model", lambda emit=None: tmp_path / "m.onnx")
-    monkeypatch.setattr(sid, "Embedder", lambda: FakeEmbedder())
+    monkeypatch.setattr(sid, "Embedder", FakeEmbedder)
 
     class Mic:
         def __enter__(self):
@@ -128,7 +128,7 @@ def test_social_watch_reads_mic_users_and_games():
 
     logs = []
     mics = [r"C:#Users#kresu#AppData#Local#Discord#app-1.0.9#Discord.exe", r"C:#Python311#python.exe"]
-    w = SocialWatch(None, mics=lambda: mics, procs=lambda: set(), every=0, log=logs.append)
+    w = SocialWatch(None, mics=lambda: mics, procs=set, every=0, log=logs.append)
     assert w.reason() == "in a Discord voice call" and "selective wake" in logs[-1]
     mics = []
     assert w.reason() == "" and logs[-1] == "selective wake off"

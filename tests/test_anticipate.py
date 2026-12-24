@@ -114,7 +114,7 @@ def test_game_update_prep_does_not_erase_dnd_note_written_meanwhile(tmp_path, mo
     monkeypatch.setattr(a, "prep_game_update", prep)
     events = []
     core = object.__new__(service.Core)
-    core._processes = lambda: set()
+    core._processes = set
     core.notifier = SimpleNamespace(send=lambda n: q.mode("flight"))
     core.store = SimpleNamespace(add_event=lambda *x: events.append(x))
     core._prep_game_update()

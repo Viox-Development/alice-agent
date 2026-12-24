@@ -131,7 +131,7 @@ def test_preview_reports_server_that_dies(monkeypatch, workdir):
 
     monkeypatch.setattr("alice.tools.shell.RunCommand.run", fake_run)
     ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
-    ctx.state["builtin_browser"] = lambda: FakeBB()
+    ctx.state["builtin_browser"] = FakeBB
     with pytest.raises(ToolError, match="port 5173 dolu"):
         Preview().run(ctx, "open", url="http://localhost:5173", command="npm run dev", wait=10)
 

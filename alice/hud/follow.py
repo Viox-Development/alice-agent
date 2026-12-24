@@ -147,7 +147,7 @@ class Follower:
                 self._take(self._asks.get(timeout=EVERY))
                 continue
             except queue.Empty:
-                pass
+                pass  # nothing new was asked: look at what is marked
             try:
                 self.look()
             except Exception:  # noqa: BLE001 - one bad look: the drawing still ends with its time

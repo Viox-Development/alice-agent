@@ -678,7 +678,7 @@ class AccountStore:
                 if time.time() - copy.stat().st_mtime > 14 * 24 * 3600:  # the copies kept before a schema change
                     copy.unlink()
             except OSError:
-                pass
+                pass  # in use or already gone: the next tidy looks again
 
     def account_id(self, name: str) -> str | None:
         row = self._row("SELECT id FROM accounts WHERE name = ?", (name.strip().lower(),))

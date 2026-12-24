@@ -96,7 +96,7 @@ def spawn(account: str, root: Path) -> Proc:
         if log.stat().st_size > 2_000_000:
             log.replace(log.with_suffix(".log.1"))
     except OSError:
-        pass
+        pass  # no log yet, or it can't be moved: it is written on
     with open(log, "a", encoding="utf-8") as out:
         return subprocess.Popen([sys.executable, "-m", "alice", "server", "account", account], env=child_env(account, root),
                                 cwd=str(home), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
@@ -208,7 +208,7 @@ def empty_account(account: str, root: Path, wait: float = EMPTY_WAIT) -> bool:
             if marker.read_text(encoding="utf-8") == DONE:
                 return True
         except OSError:
-            pass
+            pass  # not written yet
         if time.monotonic() >= end:
             return False
         time.sleep(0.2)
@@ -640,7 +640,7 @@ def _server_lock(root: Path) -> bool:
         if pid != os.getpid() and psutil.pid_exists(pid):
             return False
     except (OSError, ValueError):
-        pass
+        pass  # no lock file, or nothing readable in it: nobody holds it
     lock.write_text(str(os.getpid()))
     return True
 
@@ -657,14 +657,14 @@ def run_server(scan: float = SCAN) -> int:
     try:
         sup.run_forever(scan)
     except KeyboardInterrupt:
-        pass
+        pass  # Ctrl+C is how it is stopped
     finally:
         sup.stop()
         try:
             if (root / "server.pid").read_text().strip() == str(os.getpid()):
                 (root / "server.pid").unlink()
         except OSError:
-            pass
+            pass  # already gone
     return 0
 
 

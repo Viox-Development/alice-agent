@@ -20,6 +20,7 @@ interface without the pill), the answer is Cancel too.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import time
@@ -209,7 +210,7 @@ class SafetyGate:
         except Exception as e:  # noqa: BLE001 - a failed risk check must ask, never let the click through
             log.debug("tier 2 risk check failed: %s", e)
             return GateVerdict(CONFIRM, "the risk check failed, so it asks", 2, "ambiguous", 1.0)
-        if risk != risk:  # NaN
+        if math.isnan(risk):
             risk = 1.0
         risk = max(0.0, min(1.0, risk))
         if risk >= self.threshold:

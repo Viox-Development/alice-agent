@@ -184,7 +184,8 @@ def page(*boxes, size=(1000, 600)):
 def test_it_goes_on_the_moment_the_thing_is_there_and_gives_up_at_the_limit():
     looks = [False, False, True]
     slept = []
-    assert until.wait("there", "Kaydet", SCREEN, pictures(page()), None, 5, slept.append, lambda: looks.pop(0)) is True
+    got = until.wait("there", "Kaydet", SCREEN, pictures(page()), None, 5, slept.append, lambda: looks.pop(0))
+    assert got is True
     began = time.monotonic()
     assert until.wait("there", "Kaydet", SCREEN, pictures(page()), None, 0.2, time.sleep, lambda: False) is False
     assert time.monotonic() - began < 0.6
@@ -196,7 +197,8 @@ def test_one_that_is_there_already_costs_no_wait():
 
 def test_gone_waits_for_a_thing_that_has_not_come_yet():
     looks = [False, True, True, False]
-    assert until.wait("gone", "Loading", SCREEN, pictures(page()), None, 5, lambda s: None, lambda: looks.pop(0)) is True and not looks
+    got = until.wait("gone", "Loading", SCREEN, pictures(page()), None, 5, lambda s: None, lambda: looks.pop(0))
+    assert got is True and not looks
 
 
 def test_what_cannot_be_told_is_not_said_to_be_so():
@@ -209,7 +211,8 @@ def test_still_is_not_the_quiet_before_the_page_begins_to_load():
     rows = [before] * 6 + [page((100, 100, 300, 300))] * 2 + [page((100, 100, 300, 300), (400, 100, 700, 500))]
     looked = []
     shots = pictures(*rows)
-    assert until.rest_until(lambda: looked.append(1) or shots(), before, 99, lambda s: clock.__setitem__(0, clock[0] + s), by=lambda: clock[0])
+    got = until.rest_until(lambda: looked.append(1) or shots(), before, 99, lambda s: clock.__setitem__(0, clock[0] + s), by=lambda: clock[0])
+    assert got
     assert 1.2 <= clock[0] < 2 and len(looked) > 9
 
 
@@ -419,9 +422,9 @@ def test_a_button_with_the_keyboard_takes_no_text_and_a_field_that_is_late_is_wa
 
 def test_the_field_that_was_clicked_is_the_one_that_gets_the_text():
     other = field(rect=(0, 100, 300, 140))
-    assert "another field" in typed.ready((10, 120), lambda: field(), lambda at: other, time.sleep)[1]
-    assert not typed.ready((10, 20), lambda: field(), lambda at: pytest.fail("no need to ask"), time.sleep)[1]
-    assert not typed.ready((10, 120), lambda: field(), lambda at: typed.Focus(kind=50033), time.sleep)[1]  # a label beside it
+    assert "another field" in typed.ready((10, 120), field, lambda at: other, time.sleep)[1]
+    assert not typed.ready((10, 20), field, lambda at: pytest.fail("no need to ask"), time.sleep)[1]
+    assert not typed.ready((10, 120), field, lambda at: typed.Focus(kind=50033), time.sleep)[1]  # a label beside it
 
 
 def test_where_nobody_says_what_has_the_keyboard_nothing_is_refused(keyed):
@@ -514,7 +517,8 @@ def test_a_click_on_a_toolbar_button_leaves_the_keyboard_in_the_field_and_anothe
     f, wrong = typed.ready((20, 20), lambda: doc, lambda at: bold, time.sleep)
     assert f is doc and not wrong
     looks = [doc, doc, bold]
-    assert "button" in typed.ready((20, 20), lambda: looks.pop(0) if len(looks) > 1 else looks[0], lambda at: bold, time.sleep)[1]
+    got = typed.ready((20, 20), lambda: looks.pop(0) if len(looks) > 1 else looks[0], lambda at: bold, time.sleep)
+    assert "button" in got[1]
 
 
 def test_one_picture_serves_all_places_of_a_moment(look, monkeypatch):

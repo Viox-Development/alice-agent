@@ -192,7 +192,7 @@ def test_dcs_cmd_install_status_and_kneeboard(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setenv("COLUMNS", "500")                       # rich wraps long tmp paths otherwise
     monkeypatch.setattr(dcs, "saved_games_dirs", lambda: [tmp_path])
-    monkeypatch.setattr(config, "load_config", lambda: type("C", (), {"data": {"sims": {}}})())
+    monkeypatch.setattr(config, "load_config", type("C", (), {"data": {"sims": {}}}))
     assert dcs.dcs_cmd(["status"]) == 0
     assert "not installed (alice dcs install)" in capsys.readouterr().out
     assert dcs.dcs_cmd(["install"]) == 0

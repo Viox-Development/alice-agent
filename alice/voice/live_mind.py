@@ -196,9 +196,6 @@ class Window:
         self.slid = False
 
 
-_NAME = re.compile(r"[\"“]([^\"”]{1,60})[\"”]")
-
-
 def _step(call: dict[str, Any], result: str | None) -> str:
     """One step in a few words: "reflex \"Kaydet\" düğmesine tıkla"."""
     from alice.voice import deeds

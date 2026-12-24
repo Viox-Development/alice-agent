@@ -255,7 +255,8 @@ def _saved_settings(sid):
     enough: the task's turn saves it again at every step, and on Windows a read that lands while a save replaces the
     file fails, so load_extra gives {} for that moment. The value returned is the read that had them."""
     reads: list[dict] = []
-    assert _wait(lambda: "settings" in (reads.append(sess.load_extra(sid)) or reads[-1]))
+    got = _wait(lambda: "settings" in (reads.append(sess.load_extra(sid)) or reads[-1]))
+    assert got
     return reads[-1]["settings"]
 
 

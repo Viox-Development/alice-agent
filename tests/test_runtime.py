@@ -24,7 +24,8 @@ def test_core_from_other_python_restarts_with_remembered_one(monkeypatch, tmp_pa
     other.write_text("")
     runtime.remember(other)
     started = []
-    assert runtime.redirect_core(["run", "--tray"], popen=lambda cmd, **k: started.append((cmd, k["env"])))
+    got = runtime.redirect_core(["run", "--tray"], popen=lambda cmd, **k: started.append((cmd, k["env"])))
+    assert got
     cmd, env = started[0]
     assert cmd == [str(other), "-m", "alice", "core", "run", "--tray"] and env[runtime.REEXEC_ENV] == "1"
     monkeypatch.setenv(runtime.REEXEC_ENV, "1")  # the restarted process does not redirect again (no loop)

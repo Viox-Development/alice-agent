@@ -260,8 +260,6 @@ def _resolve_lnks(lnks: list[Path]) -> dict[Path, str]:
 
 
 def _steam_libraries() -> list[Path]:
-    import re
-
     roots = [Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam",
              Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Steam"]
     libs: list[Path] = []

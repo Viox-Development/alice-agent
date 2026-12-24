@@ -61,10 +61,10 @@ def rows(names: list[str], x: int = 80, y: int = 180, w: int = 620, **kw: Any) -
 
 
 def numbers(text: str) -> list[float]:
-    """"1.840,50" and "1840.5" are the same number."""
+    """"1.840,50" and "1840.5" are the same number, and so is "1 840,50" with any of the spaces numbers are written with."""
     out = []
-    for m in re.finditer(r"\d+(?:[.,  ]\d{3})*(?:[.,]\d{1,2})?(?!\d)", text):
-        raw = m.group(0).replace(" ", "").replace(" ", "")
+    for m in re.finditer(r"\d+(?:[., \u00a0\u202f]\d{3})*(?:[.,]\d{1,2})?(?!\d)", text):
+        raw = re.sub(r"\s", "", m.group(0))
         head, _sep, tail = raw.replace(",", ".").rpartition(".")
         out.append(float(head.replace(".", "") + "." + tail) if head and len(tail) < 3 else float(re.sub(r"[.,]", "", raw)))
     return out

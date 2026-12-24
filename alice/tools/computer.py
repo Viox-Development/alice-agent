@@ -8,6 +8,7 @@ immediately aborts ALICE's mouse/keyboard actions.
 from __future__ import annotations
 
 import contextlib
+import math
 import re
 import sys
 import threading
@@ -46,7 +47,7 @@ def as_number(value: Any, name: str, kind: type = float) -> Any:
         num = float(str(value).strip()) if isinstance(value, str) else float(value)
     except (TypeError, ValueError):
         raise ToolError(f"{name} must be a number, got '{value}'") from None
-    if num != num or num in (float("inf"), float("-inf")):
+    if not math.isfinite(num):
         raise ToolError(f"{name} must be a finite number, got '{value}'")
     return int(num) if kind is int else num
 

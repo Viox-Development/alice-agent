@@ -75,7 +75,8 @@ def test_write_carries_on_when_permissions_and_replace_fail(monkeypatch):
 
 
 def test_remove_of_an_unknown_account_and_of_the_last_one(monkeypatch):
-    assert chatgpt.remove("nobody") is False
+    got = chatgpt.remove("nobody")
+    assert got is False
     chatgpt.save_auth(tokens())
     real_unlink = type(chatgpt.auth_path()).unlink
 
@@ -84,7 +85,8 @@ def test_remove_of_an_unknown_account_and_of_the_last_one(monkeypatch):
         raise FileNotFoundError("already removed")
 
     monkeypatch.setattr(type(chatgpt.auth_path()), "unlink", gone)
-    assert chatgpt.remove() is True and not chatgpt.logged_in()
+    got = chatgpt.remove()
+    assert got is True and not chatgpt.logged_in()
 
 
 def test_update_of_a_missing_account_changes_nothing():
@@ -352,7 +354,7 @@ def test_login_shows_the_providers_error_escaped(monkeypatch):
 
 
 def test_login_times_out_when_the_browser_never_comes_back(monkeypatch):
-    _pages, _open = _login_with(monkeypatch, lambda state: [])
+    _login_with(monkeypatch, lambda state: [])
     with pytest.raises(ProviderError, match="timed out"):
         chatgpt.login(open_url=lambda url: None, timeout=0.05)
 

@@ -46,7 +46,8 @@ def test_report_waits_for_morning_and_retries_when_muted(tmp_path):
     assert hr.report(None, store, lambda t, b: False, now=_now(), **kw)  # flight mode: muted
     hr.report(None, store, lambda t, b: sent.append(b) or True, now=_now() + 600, **kw)
     assert sent and "Takvim: 404" in sent[0]  # the same report goes out without repeating the check
-    assert hr.report(None, store, lambda t, b: sent.append(b) or True, now=_now() + 1200, **kw) is None
+    got = hr.report(None, store, lambda t, b: sent.append(b) or True, now=_now() + 1200, **kw)
+    assert got is None
 
 
 def test_summary_now_when_all_good():
@@ -124,7 +125,8 @@ def test_a_check_with_nothing_new_or_fixed_says_nothing_but_remembers_the_run(tm
     path = tmp_path / "st.json"
     sent = []
     kw = dict(doctor_checks=lambda: [], usage={}, path=path)
-    assert hr.report(None, None, lambda t, b: sent.append(t) or True, now=_now(), **kw) is None
+    got = hr.report(None, None, lambda t, b: sent.append(t) or True, now=_now(), **kw)
+    assert got is None
     assert sent == [] and hr._load(path) == {"last_run": _now(), "said": {}}
 
 

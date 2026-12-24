@@ -207,7 +207,8 @@ def test_the_pause_route(app, monkeypatch):  # noqa: F811
     assert http.post("/api/live/pause", json=body).status_code == 409
     monkeypatch.setattr(live, "early_ms", lambda cfg: 150)
     got = http.post("/api/live/pause", json=body).json()
-    assert got.pop("stt_ms") >= 0  # goes into the request's own record (#1584)
+    answer = got.pop("stt_ms")
+    assert answer >= 0  # goes into the request's own record (#1584)
     assert got == {"ok": True, "text": "Spotify'ı aç ve", "pause": "open"}
 
 

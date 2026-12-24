@@ -589,7 +589,7 @@ class AccountClient:
             try:
                 self.sign_out()
             except AccountClientError:
-                pass
+                pass  # signed out here either way; the refusal below says why
             raise AccountClientError("The server showed another account than the code did. Don't trust this server.")
         if answer.get("code"):
             note = json.dumps({"code": answer["code"], "fingerprint": fingerprint(self.keys.public)}).encode()

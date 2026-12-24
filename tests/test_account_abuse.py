@@ -121,7 +121,7 @@ def test_a_request_that_trickles_in_is_cut_off(server, monkeypatch):
                         s.sendall(b"x")  # always something, never enough
                         time.sleep(0.05)
                 except OSError:
-                    pass
+                    pass  # cut off, as it should be
                 assert time.monotonic() - t < 5
         assert b" 200 " in talk(port, b"GET /v1/server HTTP/1.0\r\n\r\n")
 
@@ -151,7 +151,7 @@ def test_connections_and_large_bodies_are_capped(server, monkeypatch):
                 if b" 200 " in talk(port, b"GET /v1/server HTTP/1.0\r\n\r\n"):
                     break
             except OSError:
-                pass
+                pass  # no place free yet: ask again
         else:
             raise AssertionError("the places weren't given back")
     crowd = ap._Crowd()

@@ -12,6 +12,7 @@ import sys
 import tarfile
 import textwrap
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -385,7 +386,8 @@ def test_a_real_child_answers_models_with_the_accounts_key_and_ends_with_it(tmp_
         pid = p.proc.pid
     finally:
         p.stop()
-    assert wait_for(lambda: not os.path.exists(f"/proc/{pid}") or open(f"/proc/{pid}/stat").read().split()[2] == "Z", 5)
+    got = wait_for(lambda: not os.path.exists(f"/proc/{pid}") or Path(f"/proc/{pid}/stat").read_text().split()[2] == "Z", 5)
+    assert got
     assert not (p.dir / "cliproxy.pid").exists()
 
 

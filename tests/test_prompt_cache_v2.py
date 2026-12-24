@@ -2,6 +2,7 @@
 compaction that shares the main thread's cached prefix."""
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 from alice.prompts import build_system_prompt
@@ -281,7 +282,7 @@ def test_diff_masks_memory_section(tmp_path):
     d.after(40000, "a:m", 300)
     d.before(_msgs("kurallar v2\n<memory>\nbaşka not\n</memory>"), TOOLS, "a:m")
     brk = d.after(0, "a:m", 300)
-    text = open(brk.diff_path, encoding="utf-8").read()
+    text = Path(brk.diff_path).read_text(encoding="utf-8")
     assert "gizli notu" not in text and "başka not" not in text and "kurallar v2" in text
     # only memory changed: no diff file at all
     d.before(_msgs("kurallar v2\n<memory>\nüçüncü not\n</memory>"), TOOLS, "a:m")

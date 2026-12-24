@@ -203,8 +203,6 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
 
 def render_notebook(p: Path) -> str:
     """Convert a Jupyter notebook into readable text cell by cell (source + text outputs)."""
-    import json
-
     try:
         nb = json.loads(_read_text(p))
     except ValueError as e:
@@ -306,7 +304,6 @@ def require_read(ctx: ToolContext, p: Path) -> None:
 def _find_symbol_range(lines: list[str], symbol: str) -> tuple[int, int]:
     """Finds the start and end line indices (0-based) of a symbol/function/class definition in the text.
     Supports Python, JS/TS, Rust and C-style languages."""
-    import re
     symbol_pat = re.escape(symbol)
     patterns = [
         re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+" + symbol_pat + r"\b"),  # Python/Ruby

@@ -83,10 +83,12 @@ def test_remove_an_existing_case_and_a_missing_one(tmp_path):
     ]
     corpus.save_manifest(cases, tmp_path)
 
-    assert corpus.remove("two", tmp_path) is True
+    got = corpus.remove("two", tmp_path)
+    assert got is True
     assert [c.id for c in corpus.load_manifest(tmp_path)] == ["one"]
     assert not (audio / "two.wav").exists()
     assert (audio / "one.wav").exists()
 
-    assert corpus.remove("two", tmp_path) is False
+    got = corpus.remove("two", tmp_path)
+    assert got is False
     assert [c.id for c in corpus.load_manifest(tmp_path)] == ["one"]

@@ -327,7 +327,8 @@ def test_an_account_keeps_at_most_its_item_count_in_both_vaults_together(world):
         put(world, "cloud", "c")
     assert set(world.store.items(world.account, "cloud")) == {"b"}  # the refused write left nothing
     put(world, "devices", "a", b"rewritten")  # a full account can still change what it has
-    assert world.open(world.phone, "devices", "a") == b"rewritten"
+    got = world.open(world.phone, "devices", "a")
+    assert got == b"rewritten"
     world.store.delete_item(world.account, world.phone.device_id, "devices", "a")
     put(world, "cloud", "c")
 
@@ -342,7 +343,8 @@ def test_an_account_keeps_at_most_its_bytes_in_both_vaults_together(world):
     with pytest.raises(st.QuotaError):
         put(world, "cloud", "c", b"x" * 100, by=st.SERVER)  # the server's own writes count for the account too
     put(world, "cloud", "b", b"x" * 105)
-    assert world.open(world.phone, "cloud", "b") == b"x" * 105
+    got = world.open(world.phone, "cloud", "b")
+    assert got == b"x" * 105
 
 
 def test_one_account_full_doesnt_stop_another(world, tmp_path):

@@ -40,7 +40,7 @@ function mxSwitch(on, label, change, disabled) {
     const v = t.getAttribute("aria-checked") !== "true";
     t.setAttribute("aria-checked", v ? "true" : "false");
     t.disabled = true;
-    let ok = true;
+    let ok;
     try { ok = (await change(v)) !== false; } catch (e) { ok = false; }
     t.disabled = false;
     if (!ok) t.setAttribute("aria-checked", v ? "false" : "true");

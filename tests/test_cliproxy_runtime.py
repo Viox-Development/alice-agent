@@ -447,15 +447,18 @@ def test_cancel_login(mgmt):
 
 @pytest.mark.parametrize("name", ["", "a.txt", "x/claude.json", "x\\claude.json", "..claude.json"])
 def test_remove_refuses_odd_names(mgmt, name):
-    assert cliproxy.remove(name) == {"ok": False, "error": "invalid account name"}
+    got = cliproxy.remove(name)
+    assert got == {"ok": False, "error": "invalid account name"}
     assert mgmt["paths"] == []
 
 
 def test_remove(mgmt):
-    assert cliproxy.remove("claude-a@b.com.json") == {"ok": True}
+    got = cliproxy.remove("claude-a@b.com.json")
+    assert got == {"ok": True}
     assert mgmt["paths"] == [("DELETE", "/v8/management/credentials?name=claude-a%40b.com.json")]
     mgmt["fail"] = RuntimeError("proxy 404: none")
-    assert cliproxy.remove("claude-a@b.com.json") == {"ok": False, "error": "proxy 404: none"}
+    got = cliproxy.remove("claude-a@b.com.json")
+    assert got == {"ok": False, "error": "proxy 404: none"}
 
 
 def test_settings_reads_the_port_and_key(proxy_home):

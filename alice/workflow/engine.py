@@ -96,7 +96,7 @@ def _clean(value: Any) -> Any:
 
 
 def _count(value: Any) -> int:
-    return max(0, int(value)) if isinstance(value, (int, float)) and value == value and abs(value) < 1e15 else 0
+    return max(0, int(value)) if isinstance(value, (int, float)) and abs(value) < 1e15 else 0  # NaN fails this too
 
 
 def _key(prompt: str, opts: dict[str, Any]) -> str:
@@ -357,7 +357,7 @@ class Run:
                     proc.kill()
                     proc.wait(10)
                 except (OSError, subprocess.TimeoutExpired):
-                    pass
+                    pass  # ended by itself, or doesn't end: the run is over either way
             for t in helpers:
                 t.join(GRACE)
             if proc is not None and proc.stdout is not None:
@@ -387,7 +387,7 @@ class Run:
             try:
                 proc.stdin.close()
             except OSError:
-                pass
+                pass  # the process is gone
 
     def _drain(self, proc: subprocess.Popen[bytes]) -> None:
         assert proc.stderr is not None
@@ -395,7 +395,7 @@ class Run:
             while chunk := os.read(proc.stderr.fileno(), 65536):
                 self._stderr = (self._stderr + chunk)[-4000:]
         except (OSError, ValueError):
-            pass
+            pass  # the process is gone, or its pipe was closed
         finally:
             proc.stderr.close()
 

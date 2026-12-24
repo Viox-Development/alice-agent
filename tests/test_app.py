@@ -76,8 +76,6 @@ def test_pages_load_their_styles_icons_and_fonts_from_the_repo(app):
 def test_phone_chat_gives_back_the_tab_bar_room_while_typing():
     # #966: while the keyboard is open the tab bar is hidden, but the chat panel kept its bottom padding for the bar,
     # so a large empty gap sat between the composer and the keyboard.
-    import re
-
     from alice.app.server import STATIC
 
     page = (STATIC / "m.html").read_text(encoding="utf-8")
@@ -134,8 +132,6 @@ console.log(JSON.stringify(out));
 
 def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
     """#986: the drawer's Archived opened Sessions and the computer (show("pc")) and listed nothing archived."""
-    import re
-
     from alice.app.server import STATIC
 
     js = (STATIC / "dm.js").read_text(encoding="utf-8")

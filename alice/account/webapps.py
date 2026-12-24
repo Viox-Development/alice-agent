@@ -236,7 +236,7 @@ class Process:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
-                pass
+                pass  # nothing of its group is left
         (self.root / "web-run" / account / "app.sock").unlink(missing_ok=True)
 
     remove = stop  # the rest is in the account's folder

@@ -177,7 +177,7 @@ def test_a_clearing_that_was_cut_off_goes_on(server, tmp_path, monkeypatch):  # 
     try:
         migration.clear_memory(s.io, s.home)
     except OSError:
-        pass
+        pass  # cut off in the middle, which is the point
     monkeypatch.setattr(items, "remove", real)
     assert migration.FORGET in s.io.list()
     migration.clear_memory(s.io, s.home)

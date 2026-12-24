@@ -626,7 +626,7 @@ class _SlowSSE:
                         self.wfile.flush()
                     self.wfile.write(b"0\r\n\r\n")
                 except OSError:
-                    pass
+                    pass  # the reader went away
 
             def log_message(self, *a):
                 pass

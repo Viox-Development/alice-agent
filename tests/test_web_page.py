@@ -81,7 +81,8 @@ const answer = async (url, body) => {{
     r = subprocess.run([str(NODE), "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=110)
     assert r.returncode == 0, r.stderr[-3000:]
     out = json.loads(r.stdout)
-    assert out.pop("errors") == []
+    got = out.pop("errors")
+    assert got == []
     return out
 
 

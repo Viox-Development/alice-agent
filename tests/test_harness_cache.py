@@ -146,9 +146,6 @@ def test_catalog_is_not_rewritten_while_the_cache_is_warm(workdir):
                        {"role": "user", "content": "x"}]
     agent._last_call_at = time.monotonic()
 
-    class Extra:
-        name = "mcp__yeni__x"
-
     agent.tools["mcp__yeni__x"] = agent.tools["read_file"]  # e.g. an MCP server connected mid-chat
     agent.sync_catalog()
     assert agent.messages[0]["content"] == system
