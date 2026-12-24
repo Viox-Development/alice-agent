@@ -1,8 +1,8 @@
 """ALICE's own hand on macOS (#1827), in Background mode. The user's pointer, typing and app in front stay as they are.
 
 macOS gives a mouse event only to the app under the one system pointer: what is posted to a single process (`CGEventPostToPid`)
-arrives there when it is a key and is dropped when it is a click, a wheel or a drag (measured on macOS 26 with a Cocoa window
-and Safari behind the user's). So:
+arrives there when it is a key and is dropped when it is a click, a wheel or a drag (measured on macOS 26 with a Cocoa window,
+TextEdit, Safari and Chrome behind the user's). So:
 
 - a click presses what lies under the point through Accessibility (`AXPress`), or puts the caret into a text field (`AXFocused`);
 - keys and text go as keyboard events to the process of that window. Plain keys, Shift and letters of any alphabet arrive. Command
@@ -40,8 +40,10 @@ FIELDS = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
 WHOLE = frozenset({"AXApplication", "AXWindow", "AXSheet", "AXWebArea", "AXScrollArea"})  # nothing above these is the thing under the point
 UP = 6  # parents looked at: the words on a button are a thing of their own
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
+ANSWERS = 0.6  # s an app has to say what lies at a point: Chromium gives its last answer first and looks meanwhile
 FOCUS = 0.5  # s a field has to say that it has the caret
 PRESS, PACE = 0.02, 0.004  # s a key is down; s for a character
+READS = 0.2  # s for the app to show what was typed
 FRONT = 0.4  # s after a press in which an app that came to the front is sent back
 
 
@@ -63,6 +65,10 @@ class Thing:
     subrole: str = ""
     name: str = ""
     actions: frozenset[str] = field(default_factory=frozenset)
+    rect: tuple[int, int, int, int] | None = None  # None: the app doesn't say
+
+    def holds(self, x: int, y: int) -> bool:
+        return self.rect is None or self.rect[0] <= x < self.rect[2] and self.rect[1] <= y < self.rect[3]
 
 
 class MacHand(OwnHand):
@@ -116,13 +122,18 @@ class MacHand(OwnHand):
         self._keep_front(front, window.pid)
 
     def _pressable(self, window: Window, x: int, y: int) -> Thing:
-        thing = self.api.thing_at(window.pid, x, y)
-        for _ in range(UP):
-            if thing is None or thing.role in WHOLE:
+        end = self.clock() + ANSWERS
+        while True:
+            thing = self.api.thing_at(window.pid, x, y)
+            for _ in range(UP):
+                if thing is None or thing.role in WHOLE or not thing.holds(x, y):
+                    break  # beside the point: an answer about where was asked before
+                if thing.role in FIELDS or "AXPress" in thing.actions:
+                    return thing
+                thing = self.api.parent(thing)
+            if self.clock() >= end:
                 break
-            if thing.role in FIELDS or "AXPress" in thing.actions:
-                return thing
-            thing = self.api.parent(thing)
+            self.sleep(0.1)
         raise NotOwn("nothing at that point can be pressed without the user's own mouse: macOS sends no click to a window behind")
 
     def _keep_front(self, front: int, pid: int) -> None:
@@ -195,6 +206,7 @@ class MacHand(OwnHand):
         window = self._field()
         if self.api.caret(window.pid) is None:
             raise ToolError(f"nothing in '{window.title or window.app}' has the caret; click the field to type into first")
+        rare = {c for c in text if ord(c) > 0xFFFF}
         for done, c in enumerate(text.replace("\r\n", "\n")):
             if done % 24 == 0 and not self.api.alive(window.pid):
                 raise ToolError(f"'{window.app}' closed after {done} characters")
@@ -204,6 +216,11 @@ class MacHand(OwnHand):
             else:
                 self.api.text(window.pid, c)
             self.sleep(max(pace, PACE))
+        if rare:  # Chromium drops an emoji that comes as a key
+            self.sleep(READS)
+            held = self.api.value(window.pid)
+            if held is not None and (lost := "".join(sorted(c for c in rare if c not in held))):
+                raise ToolError(f"typed, but '{window.app}' took no {lost} from the keyboard; the field has the rest")
 
     def _field(self) -> Window:
         self._emergency()
@@ -360,7 +377,16 @@ class MacOS:
             return None
         err, names = self.ax.AXUIElementCopyActionNames(ref, None)
         return Thing(ref, str(self._get(ref, "AXRole") or ""), str(self._get(ref, "AXSubrole") or ""),
-                     str(self._get(ref, "AXTitle") or self._get(ref, "AXDescription") or ""), frozenset(names or ()) if not err else frozenset())
+                     str(self._get(ref, "AXTitle") or self._get(ref, "AXDescription") or ""), frozenset(names or ()) if not err else frozenset(),
+                     self._rect(ref))
+
+    def _rect(self, ref: Any) -> tuple[int, int, int, int] | None:
+        at, size = self._get(ref, "AXPosition"), self._get(ref, "AXSize")
+        if at is None or size is None:
+            return None
+        ok, p = self.ax.AXValueGetValue(at, self.ax.kAXValueCGPointType, None)
+        good, s = self.ax.AXValueGetValue(size, self.ax.kAXValueCGSizeType, None)
+        return (int(p.x), int(p.y), int(p.x + s.width) + 1, int(p.y + s.height) + 1) if ok and good else None
 
     def _app(self, pid: int) -> Any:
         app = self.ax.AXUIElementCreateApplication(pid)
@@ -369,6 +395,8 @@ class MacOS:
 
     def thing_at(self, pid: int, x: int, y: int) -> Thing | None:
         err, ref = self.ax.AXUIElementCopyElementAtPosition(self._app(pid), float(x), float(y), None)
+        if err or ref is None:  # a page of Safari belongs to a process of its own; this window is the top one there (window_at)
+            err, ref = self.ax.AXUIElementCopyElementAtPosition(self.ax.AXUIElementCreateSystemWide(), float(x), float(y), None)
         return None if err else self._thing(ref)
 
     def parent(self, thing: Thing) -> Thing | None:
@@ -376,6 +404,14 @@ class MacOS:
 
     def caret(self, pid: int) -> Thing | None:
         return self._thing(self._get(self._app(pid), "AXFocusedUIElement"))
+
+    def value(self, pid: int) -> str | None:
+        """What the field with the caret holds. None: it doesn't say, or it is a password."""
+        ref = self._get(self._app(pid), "AXFocusedUIElement")
+        if ref is None or self._get(ref, "AXSubrole") == "AXSecureTextField":
+            return None
+        value = self._get(ref, "AXValue")
+        return str(value) if value is not None else None
 
     def focus(self, thing: Thing) -> None:
         self.ax.AXUIElementSetAttributeValue(thing.ref, "AXFocused", True)
