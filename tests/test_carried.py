@@ -9,30 +9,52 @@ from alice.tools import carried, hands
 from tests.test_hands import desk  # noqa: F401  (the fixture)
 
 
+class Clock:
+    """The clock of the drags and of Windows here: it goes on only when ALICE waits, so a slow machine is not a late pick-up,
+    and how long a call took is how long it waited."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    perf_counter = monotonic
+
+    def sleep(self, seconds: float) -> None:
+        self.now += max(seconds, 0.0)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 @pytest.fixture
 def windows(desk, monkeypatch):  # noqa: F811
     """`late[n]`: s after the press until the n-th thing is picked up; None: never, like a slider."""
     state = {"press": 0.0, "n": -1, "up": 0.0, "dropped": []}
     late: list = []
+    clock = Clock()
 
     def on(name):
         if name == "down":
-            state.update(press=time.monotonic(), n=state["n"] + 1, up=0.0)
+            state.update(press=clock.now, n=state["n"] + 1, up=0.0)
         elif name == "up":
             if carrying():
                 state["dropped"].append(state["n"])
-            state["up"] = time.monotonic()
+            state["up"] = clock.now
 
     def carrying():
         wait = late[state["n"]] if 0 <= state["n"] < len(late) else None
-        return wait is not None and not state["up"] and time.monotonic() - state["press"] >= wait
+        return wait is not None and not state["up"] and clock.now - state["press"] >= wait
 
     desk.pg.on_call = on
     monkeypatch.setattr(carried, "carrying", carrying)
+    monkeypatch.setattr(carried, "time", clock)
+    monkeypatch.setattr(hands, "time", clock)
     pictures = iter(range(1000))
     monkeypatch.setattr(hands, "picture", lambda monitor: next(pictures))
     monkeypatch.setattr(hands, "what_changed", lambda *a, **k: True)
-    desk.late, desk.dropped = late, state["dropped"]
+    desk.late, desk.dropped, desk.clock = late, state["dropped"], clock
     return desk
 
 
@@ -60,11 +82,18 @@ def test_a_thing_that_stayed_behind_does_not_come_back_as_done(windows, late, wh
     assert windows.ctx.state["last_outcome"].unverified
 
 
-def test_lines_and_sliders_are_not_waited_for(windows):
+def test_lines_and_sliders_are_not_waited_for(windows, monkeypatch):
+    """Nothing is picked up when she draws a line or moves a slider: the call takes as long as where nothing can be seen. On the
+    controlled clock, so that a slow machine is not taken for waiting (#1790)."""
     windows.late[:] = [None] * 6
-    start = time.monotonic()
+    start = windows.clock.now
     text = windows.do(*[card(n) for n in range(1, 7)])
-    assert time.monotonic() - start < 2 and hands.CHANGED in text and "picked up" not in text
+    took = windows.clock.now - start
+    assert hands.CHANGED in text and "picked up" not in text
+    monkeypatch.setattr(carried, "carrying", lambda: None)
+    start = windows.clock.now
+    windows.do(*[card(n) for n in range(1, 7)])
+    assert took == pytest.approx(windows.clock.now - start, abs=0.01) and took < 2
 
 
 def test_elsewhere_than_on_windows_a_drag_is_as_it_was(desk, monkeypatch):  # noqa: F811

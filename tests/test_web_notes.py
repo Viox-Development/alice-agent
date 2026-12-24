@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -17,6 +18,9 @@ from alice.sync import items, migration, server
 from alice.sync import memory as mem
 
 unix = pytest.mark.skipif(os.name != "posix", reason="Unix sockets")
+# The account server runs on Linux only, like test_account_web.py. On macOS the real app's socket sits under pytest's
+# long folder, past the 104 bytes an AF_UNIX address may have there, and the app never answers (#1797).
+server_linux = pytest.mark.skipif(sys.platform != "linux", reason="the server runs on Linux")
 RULES = "🔮 850-Companion/Core.md"
 
 
@@ -133,7 +137,7 @@ def test_a_list_of_hers_is_read_as_a_stranger_s():
             web_notes.read_list(bad, 9.0)
 
 
-@unix
+@server_linux
 def test_one_memory_on_the_computer_in_the_cloud_and_in_the_browser(tmp_path, monkeypatch):
     from tests.test_account_web import Browser, Site, signed_up
 
