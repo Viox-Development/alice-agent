@@ -605,10 +605,11 @@ def make_config(roles: dict[str, list[str]], providers: dict[str, dict] | None =
     data["models"] = {}
     data["decider"]["chain"] = ["llm:fast"]
     # Background jobs that call the model must not take the fake model's scripted replies: memory extraction, BUDDY
-    # chatter, suggestions.
+    # chatter, suggestions. Set, not setdefault: the default config has suggestions on, so a setdefault left them on and
+    # a suggestion thread asked the fake model after every turn, even after its test had ended (#1819).
     data.setdefault("memory", {})["auto_extract"] = False
     data.setdefault("buddy", {})["chatter"] = False
-    data.setdefault("agent", {}).setdefault("suggestions", False)
+    data.setdefault("agent", {})["suggestions"] = False
     data.setdefault("voice", {})["call_live"] = False  # calls must not connect to the real Realtime proxy
     data["agent"]["verify_claims"] = False  # the claim check would take the fake model's replies too: tests turn it on
     data["agent"].update(agent)
