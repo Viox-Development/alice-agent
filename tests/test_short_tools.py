@@ -191,6 +191,9 @@ def test_under_wayland_the_refusal_says_that_background_is_off(monkeypatch):
     monkeypatch.setattr(linux, "unsupported_reason", lambda: "")
     with pytest.raises(policy.BackgroundRefusalError, match="never moves the user's mouse"):
         policy.guard(NS(state={"execution_mode": "background"}), "hands", "hands")
+    monkeypatch.setattr(linux, "unsupported_reason", lambda: linux.WAYLAND)
+    with pytest.raises(policy.BackgroundRefusalError, match="Background mode is off in this session"):
+        quiet.windows(NS(state={"execution_mode": "background"}), "navigate", None, "example.com")
     monkeypatch.setattr(policy, "sys", NS(platform="win32"))
     assert policy.off_here() == ""
 

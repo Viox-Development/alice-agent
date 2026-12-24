@@ -807,6 +807,11 @@ one_model_thinking = "auto"
 # The stronger model it may ask in the bar while it goes on listening: a plan for a long job, a dense screen, a sum. Always one of
 # Google's, with the same key. "" = none.
 one_model_advisor = "gemini:gemini-flash"
+# The bar's live model works like a person at the computer (#1828): by eye, mouse and keyboard, in your own browser and apps, with
+# 13 tools. Without ALICE's internal browser and the shortcuts for YouTube, Spotify, music, weather, notes and window elements;
+# what needs one of those goes to the main model, which has them all. "Hey Alice" keeps its tools. false: 22 tools, as before.
+# Off until the two have been compared on the real model: `python -m evals.mind --gemini --tools both --times 3`.
+short_tools = false
 # Start while you are still talking (#1555): the bar sends what you have said so far every two seconds, shows what it
 # heard and gets ALICE's tools ready for it; nothing is done before you finish. Each of those is one more
 # speech-to-text call (Groq's free plan allows 100 a day). false: the recording is sent once, when you finish.

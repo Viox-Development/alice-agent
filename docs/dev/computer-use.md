@@ -116,6 +116,24 @@ the pointer around every step. A change is `focus_stolen`: the user's window com
 program, and the chat offers to switch the mode. An action the program ignores is `background_unsupported`, never a false
 "ok".
 
+Two things pass without a hand of ALICE's own (`alice/modes/background/quiet.py`):
+
+- **Media keys**: play and pause, next, previous, stop, mute, volume. A `reflex` or `hands` call that is nothing else goes to
+  `alice/extras/media.py`: virtual keys on Windows, the Mac's own media keys and `osascript` for the volume, `playerctl` and `pactl`
+  on Linux. None of them reaches a window.
+- **`windows`**, as long as nothing comes to the front:
+
+| Action | windows | macos | linux |
+|---|---|---|---|
+| list, find, minimize, close, a download | as ever | as ever | as ever |
+| navigate, open a page | a new tab by her own keyboard, in a browser window that is open and isn't the user's; else refused | `open -g`, unless the user is in the browser | refused |
+| open a program that runs | says that it is open, leaves it where it is | the same | the same |
+| open another program or a file | refused | `open -g` | refused |
+| focus, maximize, restore, switch_tab | refused | refused | refused |
+
+On Windows the address is typed only after the new tab has shown in the window's title, and the page counts as open only when the
+title has changed again.
+
 What each system can do (`alice/modes/background/capabilities.py`; a test keeps this table equal to the code):
 
 | Action | windows | macos | linux-x11 | linux-wayland |

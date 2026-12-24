@@ -16,6 +16,7 @@ import time
 from typing import Any
 from urllib.parse import quote_plus
 
+from alice.modes import policy
 from alice.modes.policy import BackgroundRefusalError, current_mode, guard
 from alice.tools.base import ToolError, ToolResult
 
@@ -81,6 +82,8 @@ def windows(ctx: Any, action: str, title: str | None, target: str | None) -> str
     """`windows` in Background mode: what came of it. None: this action brings nothing to the front, do it as ever."""
     if action in STAYS_BEHIND or action in ("open", "navigate") and not target:
         return None
+    if off := policy.off_here():
+        raise BackgroundRefusalError("windows", action, off)
     if action == "open":
         return _open(ctx, str(target), title)
     if action == "navigate":

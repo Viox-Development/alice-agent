@@ -14,6 +14,7 @@ From the ALICE folder (the git clone):
 python -m evals.screen                 # a stand-in for the model: no key, no network, about 6 minutes
 python -m evals.screen --gemini        # the real model: your key, your mouse, about 25 minutes (Windows)
 python -m evals.screen --gemini --only drag --only draw     # some kinds only
+python -m evals.screen --gemini --tools both --times 2      # each job with the 22 tools of ALICE Live and with the 13 of [live] short_tools
 python -m evals.screen --compare OLD NEW                    # two runs side by side
 ```
 

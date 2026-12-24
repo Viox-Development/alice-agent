@@ -38,6 +38,12 @@ One Gemini Live session gets the microphone as 16 kHz sound and the screen as pi
   answers in several turns, and is over only when the service says it is idle.
 - **A stronger model beside it**: in the bar it may ask a second Gemini model of the same key (`[live] one_model_advisor`) for a
   plan or a close read. The conversation doesn't wait for it, and after 12 seconds it goes on without.
+- **Which tools** (`one_model.py`): the bar has `TOOLS`, plus `hand_over`, `rule` and `think`, 22 in all. With `[live] short_tools`
+  it has `SHORT_TOOLS` and those three, 13: no internal browser, no `ui_elements`/`ui_act`, no shortcuts for YouTube, Spotify,
+  media, weather, notes and `now`. `one_model_bar.py` then tells it to use the user's own browser and apps, the media keys, and
+  `hand_over` for the rest. "Hey Alice" has a list of its own (`VOICE_TOOLS`) that this doesn't touch. `tests/test_short_tools.py` pins all three.
+- **The short list in Background**: a mouse of ALICE's own exists on Windows only. Elsewhere a `reflex`, `hands` or page step is handed
+  over in code (`BarSession._for_main`), because the main model still has `ui_act` and `browser`. The mode belongs to the chat, so it holds for that model too.
 - **Which model** (`live_models.py`): the newest one the key has that hears, sees and uses tools; at its limit, the next
   newest. `[live] one_model_name` fixes one.
 - **Usage** (`live_usage.py`): `~/.alice/voice/live-usage.jsonl`, numbers only.
@@ -48,6 +54,9 @@ Work that isn't about the screen goes to the chat model.
 changed. It says first how many sessions it needs, and starts with `--yes`.
 
 `python -m evals.mind` measures how much it understands and keeps in mind ([evals/mind](../../evals/mind/README.md)).
+
+The two lists of tools are compared with `python -m evals.mind --gemini --tools both --times 3` (made-up windows, nothing is
+clicked) and `python -m evals.screen --gemini --tools both --times 2` (Windows, it takes your mouse). No screen job has a Background case yet.
 
 ## "Hey Alice"
 
