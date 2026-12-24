@@ -14,7 +14,8 @@ model does: through the `draw` tool, with boxes that are a few pixels off. Then 
 - none of it is in ALICE's own screenshots;
 - on the widest screen this computer offers, in a real browser with many tabs: the tab that was named gets the mark though the
   box is a whole tab off, and a click goes to it;
-- how long it takes from the first word to the first pixel, and what the HUD costs while nothing moves.
+- how long it takes from the first word to the first pixel, and what the HUD costs while nothing moves;
+- her own mouse and keyboard click and type in a WPF text field, and the user's window stays in front all the while (#1846).
 
 The HUD keeps itself out of every screenshot, so for the pictures in OUT_FOLDER one is started that does not; the last
 part uses an ordinary one. No model and no account is used. Exits with 1 when a check fails."""
@@ -59,6 +60,16 @@ for ($i = 1; $i -le 30; $i++) {
 $f.Controls.Add($p)
 $f.Add_Shown({ $f.Activate(); Set-Content -Path "$Log.ready" -Value 1 })
 [void]$f.ShowDialog()
+"""
+
+# Two text fields as programs in WPF have them
+FIELDS = r"""
+Add-Type -AssemblyName PresentationFramework
+[xml]$x = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="ALICE WPF" Width="420" Height="260" Left="990" Top="60">
+<StackPanel><TextBox Height="40"/><TextBox Height="60" AcceptsReturn="True"/></StackPanel></Window>
+'@
+[void][Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x)).ShowDialog()
 """
 
 
@@ -586,6 +597,53 @@ class Check:
                  f"{sum(p.memory_info().rss for p in both) / 1e6:.0f} MB")
         ondemand.HUD.sv.stop()
 
+    def fields(self) -> None:
+        import win32gui
+        from pywinauto import Desktop
+
+        from alice.modes import own
+        from alice.modes.own.api import Win32
+        from alice.modes.own.hand import Hand
+
+        script = HOME / "fields.ps1"
+        script.write_text(FIELDS, encoding="utf-8-sig")
+        p = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-WindowStyle", "Hidden", "-File", str(script)])  # noqa: S603, S607
+        hand = Hand(Win32())
+        try:
+            win = Desktop(backend="uia").window(title="ALICE WPF")
+            win.wait("exists visible", timeout=60)
+            time.sleep(1.0)
+            boxes = win.descendants(control_type="Edit")[:2]
+            self.win.set_focus()
+            time.sleep(0.5)
+            users, away, over = win32gui.GetForegroundWindow(), [0], threading.Event()
+
+            def watch() -> None:
+                while not over.is_set():
+                    away[0] += win32gui.GetForegroundWindow() != users
+                    time.sleep(0.001)
+
+            t = threading.Thread(target=watch, daemon=True)
+            t.start()
+            try:
+                with own.using(hand, None):
+                    for n in range(6):
+                        r = boxes[n % 2].rectangle()
+                        hand.click((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                        time.sleep(0.2)
+                        hand.keys(["end"], [0x23])
+                        hand.text(f"ışık{n} ")
+                        time.sleep(0.6)
+            finally:
+                over.set()
+                t.join()
+            got = [b.iface_value.CurrentValue for b in boxes]
+            self.expect(got == ["ışık0 ışık2 ışık4 ", "ışık1 ışık3 ışık5 "], f"fields: each text is in the WPF field that was clicked ({got})")
+            self.expect(away[0] == 0, f"fields: the user's window stays in front while she clicks and types there (away in {away[0]} looks)")
+        finally:
+            hand.free()
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)  # noqa: S603, S607
+
     def run(self) -> None:
         from alice.tools.computer import _dpi_aware
 
@@ -606,6 +664,7 @@ class Check:
                 self.written(look)
                 if look == "light":
                     self.live()
+                    self.fields()
                 else:
                     self.cost()
             finally:

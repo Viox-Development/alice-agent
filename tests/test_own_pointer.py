@@ -749,3 +749,82 @@ def test_nothing_goes_over_a_thing_first_when_the_mouse_is_her_own(monkeypatch):
     assert not hands.drives(ctx)
     with own.real_only(ctx, "a step for the real one"):
         assert hands.drives(ctx)
+
+
+# ------------------------------------------------------------------ a field that UI Automation gives the keyboard to
+class _Field:
+    """A text field. UI Automation's own SetFocus and SetValue bring its window to the front (`loud`)."""
+
+    CurrentControlType, CurrentIsKeyboardFocusable, CurrentIsReadOnly = 50004, True, False
+
+    def __init__(self, legacy: bool = True, takes: bool = True) -> None:
+        self.legacy, self.takes, self.loud, self.CurrentValue, self.CurrentHasKeyboardFocus = legacy, takes, 0, "", False
+
+    def SetFocus(self) -> None: self.loud, self.CurrentHasKeyboardFocus = self.loud + 1, True
+
+    def SetValue(self, text: str) -> None: self.loud, self.CurrentValue = self.loud + 1, text
+
+
+@pytest.mark.parametrize("legacy, takes, loud", [(True, True, 0), (True, False, 1), (False, True, 1)])
+def test_a_field_gets_the_keyboard_and_its_text_without_coming_to_the_front(monkeypatch, legacy, takes, loud):
+    from alice.modes.background import win32
+    from alice.modes.own import elements
+
+    el, awake = _Field(legacy, takes), []
+
+    class Quiet:
+        def Select(self, flag: int) -> None:
+            assert flag == elements.TAKE_FOCUS and awake
+            el.CurrentHasKeyboardFocus = el.takes
+
+        def SetValue(self, text: str) -> None:
+            if el.takes:
+                el.CurrentValue = text
+
+    def pattern(_el: Any) -> Quiet:
+        if not el.legacy:
+            raise OSError("no such pattern")
+        return Quiet()
+
+    monkeypatch.setattr(elements, "_chain", lambda *_a, **_k: [el])
+    monkeypatch.setattr(elements, "_pattern", lambda _el, _name: el)
+    monkeypatch.setattr(win32, "_legacy", pattern)
+    monkeypatch.setitem(elements._written, "at", None)
+    assert elements.focus(5, 5, lambda: awake.append(1)) and el.CurrentHasKeyboardFocus and el.loud == loud
+    assert elements.write((5, 5), "ış") and elements.write((5, 5), "ık") and el.CurrentValue == "ışık" and el.loud == 3 * loud
+
+
+def test_a_click_on_a_wpf_field_wakes_its_window_only_for_itself(win, hand):
+    hand.elements.offers = False
+    hand.elements.focus = lambda x, y, wake: wake() or True
+    woken: list[int] = []
+    win.activate = woken.append
+    hand.click(3500, 100)
+    assert woken == [WPF] and win.front == USER
+
+
+def test_text_goes_where_the_keys_have_led_and_not_back_to_the_field_that_was_clicked(win, hand):
+    # Tab went to the next field and the text into the first; after Ctrl+A it was added instead of taking the place of the old
+    written: list[str] = []
+    hand.elements.write = lambda at, text: written.append(text) or True
+    hand.click(3500, 100)
+    hand.text("name")
+    hand.keys(["tab"], [0x09])
+    hand.text("no")
+    assert written == ["name"] and [chr(m[2]) for m in win.sent if m[1] == w.WM_CHAR] == ["n", "o"]
+    hand.click(3500, 200)
+    hand.text("again")
+    assert written == ["name", "again"]
+
+
+def test_a_key_waits_until_the_app_is_done_with_her_finger(win):
+    now, slept = [100.0], []
+    h = Hand(win, clock=lambda: now[0], sleep=slept.append, elements=Elements(), show=lambda x, y: None)
+    h.elements.offers, h.window = False, WPF
+    h._window_since, h._front_then, h._lifted = 100.0, USER, 99.9
+    h.keys(["ctrl", "a"], [0x11, 0x41])
+    assert max(slept) == pytest.approx(0.2)
+    now[0] += 1
+    slept.clear()
+    h.keys(["tab"], [0x09])
+    assert max(slept) < 0.1
