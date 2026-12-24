@@ -112,7 +112,6 @@ print("cursor", api.cursor(), "corners", api.corners(), "active", api.active(), 
 step("Cocoa: press the button", lambda: hand.click(*at["button"]))
 for name, do in (("double click", lambda: hand.click(*at["button"], clicks=2)), ("right click", lambda: hand.click(*at["button"], button="right")), ("the grey pad", lambda: hand.click(*at["pad"])),
                  ("wheel", lambda: hand.scroll(-3, *at["pad"])), ("Cmd+A", lambda: hand.keys(["command", "a"], [1, 1]))): step("Cocoa: " + name, do)
-tries("Cocoa", at["field"], (ox + 300, oy + 76))
 page = T / "a.html"
 page.write_text("""<title>page</title><body style="margin:0;height:3000px"><input id=i style="position:fixed;left:20px;top:20px;width:300px;height:30px"><input id=j style="position:fixed;left:340px;top:20px;width:200px;height:30px"><button id=b style="position:fixed;left:20px;top:70px;width:200px;height:30px">Export</button><a href="#there" style="position:fixed;left:260px;top:70px">link</a>
 <script>let s=[];const t=w=>{if(s[s.length-1]!=w)s.push(w);document.title='page '+s.slice(-6).join(' ')};b.onclick=e=>t('clicked'+(e.isTrusted?'':'?'));i.oninput=()=>t('i['+i.value+']');j.oninput=()=>t('j['+j.value+']');onscroll=()=>t('scroll');onhashchange=()=>t('link')</script>""")
@@ -122,7 +121,7 @@ url = f"http://127.0.0.1:{web.server_port}/a.html"
 note = T / "note.txt"; note.write_text("one two three\n")
 def pid_of(name): return next((w.pid for w in api._windows() if w.app == name), 0)
 CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={T/'chrome'}", url]
-for prog, cmd in (("TextEdit", ["open", "-g", "-a", "TextEdit", str(note)]), ("Safari", ["open", "-g", "-a", "Safari", url]), ("Google Chrome", CHROME)):
+for prog, cmd in (("Safari", ["open", "-g", "-a", "Safari", url]), ("Google Chrome", CHROME)):
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(40):
         time.sleep(1)
@@ -146,14 +145,20 @@ for prog, cmd in (("TextEdit", ["open", "-g", "-a", "TextEdit", str(note)]), ("S
     if found:
         # out of the way of the user's window: whatever lies on top is hers to press
         x = box[0] + 150
-        more = () if prog == "TextEdit" else (("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
+        more = () if prog == "TextEdit" else (("raw press", lambda: AX.AXUIElementPerformAction(api.thing_at(PID, box[0] + 100, found + 50).ref, "AXPress")), ("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
         w = api.window_at(x, found); print("   on top there", w)
         if prog != "TextEdit":
-            for dx, dy in ((100, 50), (268, 45), (30, 200)):
-                for _ in range(3):
+            for dx, dy in ((100, 50), (268, 45)):
+                for _ in range(1):
                     th = api.thing_at(PID, box[0] + dx, found + dy); chain = []
                     while th and len(chain) < 5: chain.append((th.role, th.rect, sorted(th.actions)[:4])); th = api.parent(th)
                     print("   there", dx, dy, chain); time.sleep(.15)
         tries(prog, (x, found), None if prog == "TextEdit" else (box[0] + 420, found), more)
+    if found and prog != "TextEdit":
+        for dx, dy in ((100, 50), (268, 45)):
+            th = api.thing_at(PID, box[0] + dx, found + dy); print("   after", th and (th.role, th.rect, sorted(th.actions)))
+        step(f"{prog}: click the field again, type", lambda: (hand.click(x, found), hand.text("son")))
+        print("     value", repr(value((x, found))), title())
+        for a_ in ("AXManualAccessibility", "AXEnhancedUserInterface"): print("   ", a_, AX.AXUIElementCopyAttributeValue(AX.AXUIElementCreateApplication(PID), a_, None))
     subprocess.run(["kill", "-9", str(PID)])
 for p in procs.values(): p.kill()
