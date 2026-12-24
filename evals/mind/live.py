@@ -1,7 +1,8 @@
 """One hard request with a real Gemini Live session: ALICE's own instructions, tools and results, a window that is only a picture.
 
 Three ways of asking the same model are compared: `before` is what ALICE told it until 23 December 2026 (kept in before.json),
-`now` is what she tells it today, and `now+low` the same with the model's thinking on. Words go in as text, so what the microphone
+`now` is what she tells it today, and `now+low` the same with the model's thinking on. `--tools` asks with the short list of tools
+(`now/13`), or with both lists side by side. Words go in as text, so what the microphone
 and the understanding of speech add is not in it. Neither are ALICE's own checks of what the model claims (alice/voice/deeds.py).
 """
 
@@ -12,7 +13,7 @@ import json
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -28,6 +29,15 @@ class Way:
     name: str
     old: bool = False
     level: str = ""  # "LOW", ...
+    short: bool = False  # with the 13 tools of [live] short_tools
+
+
+def with_tools(ways: list[Way], tools: str) -> list[Way]:
+    """These ways with the full list of tools ("long"), the short one, or each with both. The old way has only its own list."""
+    if tools == "long":
+        return ways
+    short = [replace(w, name=f"{w.name}/13", short=True) for w in ways if not w.old]
+    return short if tools == "short" else [x for w, s in zip([w for w in ways if not w.old], short) for x in (w, s)]
 
 
 WAYS = [Way("before", old=True), Way("now"), Way("now+low", level="LOW")]
@@ -84,6 +94,7 @@ class Asker:
         else:
             with self._lock:
                 self.agent.messages[1:] = told[1:]
+                self.cfg.data.setdefault("live", {})["short_tools"] = way.short
                 s = BarSession(self.cfg, self.agent, open_mic=True)
                 s._level = lambda model: way.level  # type: ignore[method-assign]
                 setup = copy.deepcopy(s._setup(model)["setup"])
@@ -149,6 +160,7 @@ def ask(asker: Asker, way: Way, model: str, case: Case, connect: Callable[[], An
                 close = None
                 if name == "hand_over":
                     handed, result = True, "the main model does it now"
+                    world.do(name, args)
                 elif name == "think":
                     result = _think(asker, args, world, made, case)
                 else:
@@ -172,7 +184,7 @@ def ask(asker: Asker, way: Way, model: str, case: Case, connect: Callable[[], An
                 say([{"text": into}], True)
                 wish, into, cut = f"{wish} / {into}", "", True
         ran.end = time.monotonic() - asked
-        ran.done = "[handed over]" not in ran.said and bool(case.done(world, ran.said))
+        ran.done = ("[handed over]" not in ran.said or case.over) and bool(case.done(world, ran.said))
     finally:
         try:
             ws.close()

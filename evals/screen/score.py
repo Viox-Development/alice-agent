@@ -85,7 +85,7 @@ def report(result: dict[str, Any]) -> str:
     parts = {"open": [r for r in rows if not r["apart"]], "kept apart": [r for r in rows if r["apart"]]}
     sums = {k: totals(v) for k, v in parts.items() if v}
     out = [f"# ALICE's screen jobs, {meta['started']}", "", used(meta), "",
-           f"ALICE {meta['version']} ({meta['commit'] or 'no git'}), seed {meta['seed']}, {meta['screen']}." + (f" Stopped early: {meta['stopped']}." if meta.get("stopped") else ""), "",
+           f"ALICE {meta['version']} ({meta['commit'] or 'no git'}), seed {meta['seed']}, {meta['screen']}." + (" With the short list of 13 tools." if meta.get("tools") == 13 else "") + (f" Stopped early: {meta['stopped']}." if meta.get("stopped") else ""), "",
            *_table(["", *sums], [[NAMES[k], *(f"{s[k]} of {s['jobs']}" if k == "finished" else s[k] for s in sums.values())] for k in NAMES])]
     if parts["kept apart"]:
         out += ["", "Of the jobs kept apart only the totals are shown: nobody tunes on them (evals/screen/apart.py)."]

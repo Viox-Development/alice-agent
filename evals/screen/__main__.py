@@ -2,6 +2,7 @@
 
     python -m evals.screen                       with a stand-in for the model (no key, no network)
     python -m evals.screen --gemini              with the real one: your key, your mouse, about 25 minutes
+    python -m evals.screen --gemini --tools both    every job with the 22 tools of ALICE Live and with the 13 of [live] short_tools
     python -m evals.screen --only drag --only game
     python -m evals.screen --compare OLD NEW     two runs side by side
 """
@@ -209,7 +210,8 @@ def go(args: argparse.Namespace) -> int:
     if why := ready(real):
         print(why)
         return 2
-    todo = [(j, s, n) for n in range(args.times) for s in args.seed for j in pick(args.only, args.which)]
+    lists = {"long": [False], "short": [True], "both": [False, True]}[args.tools]
+    todo = [(j, s, n, short) for n in range(args.times) for s in args.seed for j in pick(args.only, args.which) for short in lists]
     if not todo:
         print("no such job; --list shows them")
         return 2
@@ -218,8 +220,10 @@ def go(args: argparse.Namespace) -> int:
         if input("Başlasın mı? (e/h) ").strip().lower() not in ("e", "evet", "y", "yes"):
             return 0
     kind = "gemini" if real else args.habit
-    out = args.out or RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}-{kind}"
-    out.mkdir(parents=True, exist_ok=True)
+    first = args.out or RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}-{kind}"
+    outs = {short: first.with_name(f"{first.name}-short") if short else first for short in lists}
+    for out in outs.values():
+        out.mkdir(parents=True, exist_ok=True)
 
     cfg, home = config(real), own_home()
     from alice import __version__
@@ -229,8 +233,8 @@ def go(args: argparse.Namespace) -> int:
     desk = Desk(cover=not args.no_cover)
     enough = threading.Event()
     alice, area = None, desk._area()
-    result: dict[str, Any] = {"meta": {"started": f"{datetime.now():%Y-%m-%d %H:%M}", "habit": "" if real else args.habit, "model": "", "version": __version__, "commit": commit(),
-                                       "platform": platform.platform(terse=True), "screen": f"{area[2]} x {area[3]}", "seed": ", ".join(map(str, args.seed)), "stopped": ""}, "runs": []}
+    results: dict[bool, dict[str, Any]] = {short: {"meta": {"started": f"{datetime.now():%Y-%m-%d %H:%M}", "habit": "" if real else args.habit, "model": "", "version": __version__, "commit": commit(),
+                                       "platform": platform.platform(terse=True), "screen": f"{area[2]} x {area[3]}", "seed": ", ".join(map(str, args.seed)), "stopped": "", "tools": 13 if short else 22}, "runs": []} for short in lists}
     try:
         if sys.platform == "win32" and not args.no_cover and not desk.covered():
             print("The backdrop does not cover the whole desktop, so your own windows could be in the pictures: nothing was started.\n"
@@ -242,8 +246,10 @@ def go(args: argparse.Namespace) -> int:
             return fence_check(desk)
         global_kill_switch.start_global_listener()
         global_kill_switch.register_callback(enough.set)
-        for i, (job, seed, n) in enumerate(todo, 1):
+        for i, (job, seed, n, short) in enumerate(todo, 1):
             enough.clear()
+            result, out = results[short], outs[short]
+            alice.app.cfg.data["live"]["short_tools"] = short  # read again at every connection
             row = one(job, seed, n, desk, alice, out)
             result["runs"].append(row)
             result["meta"]["model"] = alice.used
@@ -251,31 +257,38 @@ def go(args: argparse.Namespace) -> int:
             if job.apart:
                 print(f"[{i}/{len(todo)}] a job kept apart", flush=True)
             else:
-                print(f"[{i}/{len(todo)}] {'ok  ' if row['finished'] else 'FAIL' if row['counts'] else 'skip'} {job.id}: {row['steps']} steps, {row['over']} s, {row['reply']!r:.90}"
+                print(f"[{i}/{len(todo)}] {'ok  ' if row['finished'] else 'FAIL' if row['counts'] else 'skip'} {job.id}{' (13 tools)' if short else ''}: {row['steps']} steps, {row['over']} s, {row['reply']!r:.90}"
                       + (f"; wrong: {row['wrong']}" if row["wrong"] else "") + ("; NOT TRUE" if row["false_done"] or row["false_not"] else "")
                       + (f"; {row['trouble']}" if row["trouble"] else ""), flush=True)
             if enough.is_set():
-                result["meta"]["stopped"] = "by the user (Esc twice)"
+                for r in results.values():
+                    r["meta"]["stopped"] = "by the user (Esc twice)"
                 break
     except KeyboardInterrupt:
-        result["meta"]["stopped"] = "by the user (Ctrl+C)"
+        for r in results.values():
+            r["meta"]["stopped"] = "by the user (Ctrl+C)"
     finally:
         desk.put_away()
         if alice is not None:
             alice.app.stop(alice.sid)
             alice.close()
-    sheet(out, result["runs"])
-    text = score.report(result)
-    if real:
-        text += "\n" + cost() + "\n"
-    past = args.against or before(kind, out, result)
     lost: list[str] = []
-    if past:
-        more, lost = score.compare(score.read(Path(past)), result)
-        text += "\n" + more
-    (out / "results.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    (out / "report.md").write_text(text, encoding="utf-8")
-    print("\n" + text + f"\n{out / 'report.md'}")
+    for short, result in results.items():
+        out = outs[short]
+        sheet(out, result["runs"])
+        text = score.report(result)
+        if real:
+            text += "\n" + cost() + "\n"
+        past = args.against or before(f"{kind}-short" if short else kind, out, result)
+        if past:
+            more, gone = score.compare(score.read(Path(past)), result)
+            lost += gone
+            text += "\n" + more
+        if short and len(results) == 2:
+            text += "\n## 22 tools (old) against 13 (new)\n\n" + score.compare(results[False], result)[0]
+        (out / "results.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+        (out / "report.md").write_text(text, encoding="utf-8")
+        print("\n" + text + f"\n{out / 'report.md'}")
     return 1 if args.against and lost else 0
 
 
@@ -293,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yes", action="store_true", help="don't ask before it takes the mouse")
     ap.add_argument("--habit", choices=HABITS, default="good", help="how the stand-in behaves")
     ap.add_argument("--thinks", type=float, help="how long the stand-in takes for each answer, s (Gemini Live: about 1.8)")
+    ap.add_argument("--tools", choices=("long", "short", "both"), default="long",
+                    help="the 22 tools of ALICE Live, the 13 of [live] short_tools, or every job with both, compared at the end")
     ap.add_argument("--only", action="append", metavar="JOB_OR_KIND")
     ap.add_argument("--which", choices=("all", "open", "apart"), default="all")
     ap.add_argument("--seed", type=int, action="append", help="which words, names, places and shapes (default 1; can be given more than once)")

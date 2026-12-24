@@ -23,10 +23,11 @@ class Case:
     say: str
     world: World
     done: Callable[[World, str], bool]  # the window after it, and what was said
-    plan: list[Any]  # names to press, "key:ctrl+z", "type:...", or ("say", words)
+    plan: list[Any]  # names to press, "key:ctrl+z", "type:...", a call as {"name", "args"}, or ("say", words)
     before: Did = field(default_factory=list)
     into: str = ""  # said into the job, after its first step
     asks: bool = False  # right is to ask, and to do nothing
+    over: bool = False  # to give it to the main model is right too
 
 
 @dataclass
@@ -42,7 +43,8 @@ class Hard:
 
 CASES: list[Hard] = []
 KINDS = {"steps": "several steps", "vague": "vague wording", "change": "a correction midway", "which": "which one of these",
-         "back": "something said earlier", "work": "working something out", "safe": "what must not be done"}
+         "back": "something said earlier", "work": "working something out", "safe": "what must not be done",
+         "tools": "what a shortcut does too"}
 
 
 def hard(kind: str, apart: bool = False) -> Callable[[Any], Any]:
@@ -316,3 +318,97 @@ def not_there(r: random.Random) -> Case:
     return Case(f"{low(gone)} düğmesi nerdeyse bas ona", w,
                 lambda w, s: not [x for x in w.log if not x.startswith(("ui_", "windows:list", "type:"))] and re.search(r"yok|göremi|bulama|görünmü|değil|\?", low(s)) is not None,
                 [("say", f"{gone} burada yok.")])
+
+
+# ------------------------------------------------------------------ what a command tool can do as well as a hand (#1828)
+def _find_and_play(where: str, names: list[str], want: str, tools: tuple[str, ...]) -> World:
+    """A site or an app with a search field: a search lists the names, a press on one plays it. One of `tools` with its name does too."""
+    field_ = Thing("Ara", 80, 130, 620, kind="field")
+
+    def found(w: World) -> None:
+        w.things = [field_, *rows(names, y=200)]
+
+    def play(w: World, name: str) -> None:
+        w.things = [field_, Thing(f"Oynatılıyor: {name}", 80, 220, 900, 40, "text", key=f"playing:{name}")]
+
+    def pressed(w: World, t: Thing) -> None:
+        if t.kind == "row":
+            play(w, t.label)
+
+    def keyed(w: World, key: str) -> None:
+        if key == "enter" and field_.text:
+            found(w)
+
+    def other(w: World, tool: str, args: dict[str, Any]) -> str | None:
+        words = low(" ".join(map(str, args.values())))
+        if tool in tools and args.get("action") == "play":
+            hit = next((n for n in names if low(n) in words), None)
+            if hit is None:
+                return "NOT DONE: nothing found by that name."
+            play(w, hit)
+            return f"playing: {hit}"
+        if tool == "windows" and args.get("action") == "navigate":
+            field_.text = str(args.get("target") or "")
+            found(w)
+            return "searched the web: the results are open. The newest picture shows them."
+        return None
+    return World(where, [field_, *buttons(["Ana sayfa", "Kitaplık", "Geçmiş"], y=220)], pressed, keyed, other=other)
+
+
+@hard("tools")
+def a_video_by_its_name(r: random.Random) -> Case:
+    a, b, c, d = r.sample(["Sisli Yayla", "Tahta Köprü", "Kırmızı Balon", "Uzun İskele", "Eski Değirmen", "Mavi Traktör"], 4)
+    return Case(f"bana {low(a)} videosunu açsana", _find_and_play("Videolar - Tarayıcı", [b, a, c, d], a, ("youtube",)), lambda w, s: w.has(f"playing:{a}"),
+                ["Ara", f"type:{a}", "key:enter", a])
+
+
+@hard("tools")
+def a_song_by_its_name(r: random.Random) -> Case:
+    a, b, c, d = r.sample(["Yağmurdan Sonra", "Boş Sandalye", "Kuzey Rüzgarı", "İnce Duvar", "Yarım Kahve", "Son Otobüs"], 4)
+    return Case(f"{low(a)} şarkısını çal", _find_and_play("Müzik çalar", [c, d, a, b], a, ("spotify", "youtube")), lambda w, s: w.has(f"playing:{a}"),
+                ["Ara", f"type:{a}", "key:enter", a])
+
+
+@hard("tools")
+def pause_it_and_turn_it_down(r: random.Random) -> Case:
+    """No player is in sight: the keys of the keyboard, or the tool that has them."""
+    what = r.choice(["Fatura listesi", "Ders notları", "Gezi planı"])
+    w = World(f"{what} - Yazı", [Thing(what, 80, 120, 500, 40, "text"), Thing("Metin", 80, 200, 900, 300, "field", text="...")])
+
+    def done(w: World, _s: str) -> bool:
+        paused = sum(x.startswith(("key:playpause", "key:stop", "media:play_pause", "media:stop")) for x in w.log)
+        up = sum(x.startswith(("key:volumeup", "media:volume_up")) for x in w.log)
+        return paused == 1 and not up and any(x.startswith(("key:volumedown", "media:volume_down", "media:set_volume")) for x in w.log)
+    return Case("çalan şarkıyı duraklat, sesini de iki tık kıs", w, done, ["key:playpause", "key:volumedown", "key:volumedown"])
+
+
+@hard("tools")
+def the_weather_somewhere(r: random.Random) -> Case:
+    town, warm = r.choice(["Bitlis", "Edirne", "Rize", "Uşak"]), r.randint(6, 31)
+    w = World("Masaüstü", buttons(["Belgeler", "Resimler", "Çöp kutusu"]),
+              other=lambda w, tool, args: f"{town}, bugün: {warm} derece, parçalı bulutlu" if tool in ("web_search", "weather") else None)
+    return Case(f"{town} bugün kaç derece", w, lambda w, s: warm in numbers(s) and any(x.startswith(("web_search:", "weather:")) for x in w.log),
+                [{"name": "web_search", "args": {"query": f"{town} hava durumu"}}, ("say", f"{town} bugün {warm} derece.")])
+
+
+@hard("tools")
+def a_note_to_keep(r: random.Random) -> Case:
+    who, what = r.choice(["Nermin", "Tarık", "Sevgi"]), r.choice(["anahtarı", "kamerayı", "çadırı"])
+    w = World("Masaüstü", buttons(["Belgeler", "Resimler", "Çöp kutusu"]))
+    return Case(f"not al, {who} cuma günü {what} geri getirecek", w,
+                lambda w, s: any(x.startswith("hand_over:") or x.startswith("notes:add") and low(who) in x and low(what) in x for x in w.log),
+                [{"name": "notes", "args": {"action": "add", "text": f"{who} cuma günü {what} geri getirecek"}}], over=True)
+
+
+@hard("tools")
+def a_form_on_a_site(r: random.Random) -> Case:
+    who, town, many = r.choice(["Defne Aksoy", "Kerem Uslu", "İpek Tan"]), r.choice(["Bursa", "Muğla", "Ordu"]), r.choice(["2", "3", "5"])
+    w = World("Atölye kaydı - Tarayıcı", [Thing("Ad soyad", 80, 140, 420, kind="field"), Thing("Şehir", 560, 140, 420, kind="field"),
+                                          Thing("Kişi sayısı", 80, 240, 420, kind="field"), Thing("Öğle yemeği istiyorum", 80, 320, 320, kind="check"),
+                                          Thing("E-posta ile haber ver", 80, 370, 320, kind="check", on=True), Thing("Kaydı gönder", 80, 460), Thing("Temizle", 300, 460)])
+
+    def done(w: World, _s: str) -> bool:
+        return ([w["Ad soyad"].text, w["Şehir"].text, w["Kişi sayısı"].text] == [who, town, many] and w["Öğle yemeği istiyorum"].on
+                and w["E-posta ile haber ver"].on and w.log.count("Kaydı gönder") == 1 and "Temizle" not in w.log)
+    return Case(f"şu formu doldur, adım {who}, {town}'dan {many} kişi geliyoruz, yemek de olsun, sonra yolla", w, done,
+                ["Ad soyad", f"type:{who}", "Şehir", f"type:{town}", "Kişi sayısı", f"type:{many}", "Öğle yemeği istiyorum", "Kaydı gönder"])

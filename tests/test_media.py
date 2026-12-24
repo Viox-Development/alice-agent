@@ -11,7 +11,7 @@ from alice.extras import media
 @pytest.fixture
 def env(monkeypatch):
     """Fake the platform, command execution and key presses."""
-    st = SimpleNamespace(runs=[], presses=[], ok=True, which="/usr/bin/playerctl")
+    st = SimpleNamespace(runs=[], presses=[], ok=True, which="/usr/bin/playerctl", mac=[], mac_ok=False)
 
     def fake_run(cmd):
         st.runs.append(cmd)
@@ -19,6 +19,7 @@ def env(monkeypatch):
 
     monkeypatch.setattr(media, "_run", fake_run)
     monkeypatch.setattr(media, "_press", lambda vk, times=1: st.presses.append((vk, times)))
+    monkeypatch.setattr(media, "_mac_key", lambda code: (st.mac.append(code), st.mac_ok)[1])
     monkeypatch.setattr(media.shutil, "which", lambda name: st.which)
 
     def platform(p):
@@ -88,7 +89,8 @@ def test_key_linux_missing_tools(env):
     assert media.key("mute") == "pactl is missing"
     assert media.key("volume_up") == "pactl is missing"
     env.which = "/usr/bin/playerctl"
-    assert media.key("play_pause") == "playerctl is missing"  # command failed
+    assert media.key("play_pause") == "didn't work"  # it is there, and nothing plays
+    assert media.key("mute") == "didn't work"
 
 
 def test_key_macos(env):
@@ -102,10 +104,28 @@ def test_key_macos(env):
     assert media.key("play_pause") == "ok"
     assert env.runs[-1] == ["osascript", "-e", 'tell application "Music" to playpause']
     n = len(env.runs)
-    assert media.key("next") == "didn't work"  # not supported on macOS, no command is run
+    assert media.key("next") == "didn't work"  # the key could not be sent, and no command is run
     assert len(env.runs) == n
     env.ok = False
     assert media.key("mute") == "didn't work"
+
+
+def test_on_a_mac_the_media_keys_go_to_whatever_plays(env):
+    env.platform("darwin")
+    env.mac_ok = True
+    assert [media.key(a) for a in ("play_pause", "next", "previous")] == ["ok"] * 3
+    assert env.mac == [16, 17, 18] and env.runs == []  # Music isn't started for a video that plays in a browser
+
+
+def test_a_key_by_its_name_on_every_system(env):
+    env.platform("linux")
+    assert [media.tap(k) for k in media.KEYS] == [""] * 7
+    assert [c[:2] for c in env.runs] == [["playerctl", "play-pause"], ["playerctl", "next"], ["playerctl", "previous"], ["playerctl", "stop"],
+                                         ["pactl", "set-sink-mute"], ["pactl", "set-sink-volume"], ["pactl", "set-sink-volume"]]
+    env.which = None
+    assert media.tap("playpause") == "playerctl is missing"
+    env.platform("win32")
+    assert media.tap("playpause") == "" and env.presses == [(0xB3, 1)]
 
 
 # --------------------------------------------------------------- set_volume
