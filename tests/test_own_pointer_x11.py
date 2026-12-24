@@ -109,7 +109,9 @@ class FakeX:
 
     def wm_takes(self, _code: int, _mods: int) -> bool: return self.takes
     def layout(self) -> None: self.note("layout")
+    def tidy(self) -> None: self.note("tidy")
     def find(self, keysym: int, _text: str = "") -> tuple[int, bool] | None: return (KEYS[keysym], False) if keysym in KEYS else None
+    def parts(self, text: str) -> list[str]: return [text]
     def char(self, c: str, _window: int) -> tuple[int, bool]: return 1000 + ord(c.lower()), c.isupper()
 
 
@@ -418,6 +420,12 @@ def test_what_she_held_is_let_go_when_it_goes(x, hand):
     assert ("up", 1) in x.log and x.did("key")[-1] == ("key", 37, False) and not x.pair
 
 
+def test_the_end_of_alice(x, hand):
+    hand.click(1200, 300)
+    hand.free()
+    assert [e[0] for e in x.log[-2:]] == ["gone", "tidy"] and not x.pair
+
+
 def test_without_a_pair_the_reason_is_said(x, hand):
     x.fails = "this X server has no XInput 2"
     with pytest.raises(NotOwn, match="no XInput 2"):
@@ -581,20 +589,49 @@ def test_two_pairs_at_work_at_once(server):
         hand.text("aŞ щ")
         hand.keys(["ctrl", "s"], [1, 1])
         hand.end()
-        hers.listen()  # while the letters its layout has not are on their keys
         assert api.cursor() == (100, 200)
         hand.leave()
         assert not _alices(api) and api.pair is None
+        assert len(api._spare) == 2
+        hers.listen()  # while the letters its layout has not are on their keys
     finally:
         stop.set()
         t.join()
-        hand.leave()
+        hand.free()
+    assert not api._spare and not api.find(0x1000449)
     assert hers.only("down") == [1, 1, 3, 5, 5, 1] == hers.only("up")
     assert len(hers.only("move")) >= 20
     letters = [k for k in hers.only("key") if k < 0xFFE0 or k > 0xFFEE]
     assert letters == [ord("a"), 0x100015E, 0x20, 0x1000449, ord("s")]
     time.sleep(0.1)
     assert mine.only("key") == [ord("u")] * typed[0] and typed[0] > 20 and "blur" not in [k for k, _v in mine.heard]
+
+
+def test_more_strange_letters_than_there_are_keys_for(server):
+    hers = App("Paint", 400)
+    hand = XHand(x11_api.X11(), show=lambda *_: None)
+    text = "".join(chr(0x430 + n) for n in range(32)) * 2  # the Cyrillic alphabet, on an American keyboard
+    stop = threading.Event()
+
+    def reads() -> None:  # as an app does, all the time
+        while not stop.is_set():
+            hers.listen()
+            time.sleep(0.005)
+
+    t = threading.Thread(target=reads)
+    t.start()
+    try:
+        hand.begin()
+        hand.click(500, 200)
+        hand.text(text)
+        hand.end()
+        time.sleep(0.3)
+    finally:
+        stop.set()
+        t.join()
+        hand.free()
+    heard = [k for k in hers.only("key") if k < 0xFFE0 or k > 0xFFEE]
+    assert len(hand.api._free) < 32 and heard == [0x1000000 | ord(c) for c in text]
 
 
 def test_what_a_crash_left_behind_goes_at_the_next_start(server):

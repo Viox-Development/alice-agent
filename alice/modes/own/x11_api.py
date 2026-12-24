@@ -142,12 +142,15 @@ class X11:
         if not self._remove(self.h, self.pair[0]):
             return False
         self.pair, (h, self.h) = None, (self.h, None)
-        for number in self._spare.values():
-            self._bind(self.u, number, 0)
-        self._spare.clear()
-        self.u.sync()
         h.close()
         return True
+
+    def tidy(self) -> None:
+        """The keys the layout did not use are empty again. At the end of ALICE, not with each pair: a window manager reads all its
+        shortcuts anew at every change (Openbox for 60 ms, and it holds the user's clicks meanwhile)."""
+        for code in self._spare.values():
+            self._bind(code, 0)
+        self._spare.clear()
 
     def clean(self) -> list[str]:
         """Pairs of an ALICE that is no more (a crash) are removed."""
@@ -487,8 +490,8 @@ class X11:
         """Her keyboard has the user's keys: a new one comes with the server's own layout, and an app that read that would go on
         reading the user's typing by it."""
         self._rows = self._mapping()
-        self._spare.clear()
-        self._free = [self._first + n for n, row in enumerate(self._rows) if not any(row)][-SPARE:]
+        self._spare = {c: code for c, code in self._spare.items() if self._rows[code - self._first][0] == _keysym(c)}
+        self._free = [self._first + n for n, row in enumerate(self._rows) if not any(row) or self._first + n in self._spare.values()][-SPARE:]
         where, keyboard = self.u.get_display_name(), self.pair[1] if self.pair else 0
         users = min((i for i, use, *_ in self.devices() if use == 2), default=3)
         mine = [keyboard, *(i for i, use, to, _n in self.devices() if use == 4 and to == keyboard)]
@@ -520,11 +523,23 @@ class X11:
                     return self._first + n, shift
         return None
 
+    def parts(self, text: str) -> list[str]:
+        """The text in pieces that need no more letters the layout has not than there are keys free for them."""
+        out: list[str] = [""]
+        new: set[str] = set()
+        for c in text:
+            if c not in "\n\t" and c not in new and self.find(_keysym(c), c) is None:
+                if len(new) == len(self._free) and out[-1]:
+                    out.append("")
+                    new.clear()
+                new.add(c)
+            out[-1] += c
+        return out
+
     def char(self, c: str, window: int) -> tuple[int, bool]:
-        """The key for a character. One the layout has not is put on a key that is not in use, for both keyboards, since some apps ask
-        only for the user's; it is taken away again with the pair."""
-        cp = ord(c)
-        keysym = cp if 0x20 <= cp <= 0x7E or 0xA0 <= cp <= 0xFF else 0x1000000 | cp
+        """The key for a character. One the layout has not is put on a key that is not in use, in the user's keyboard: that is the one
+        apps read whoever has pressed. It stays there for the next time (`tidy`)."""
+        keysym = _keysym(c)
         if found := self.find(keysym, c):
             return found
         if (code := self._spare.pop(c, None)) is None:
@@ -535,15 +550,19 @@ class X11:
                 code = self._spare.pop(next(iter(self._spare)))
             else:
                 raise OSError("no key is free for a character the layout has not")
-            for d in (self.u, self.h):
-                self._bind(d, code, keysym)
+            self._bind(code, keysym)
             time.sleep(0.02)
         self._spare[c] = code  # the one used last comes last
         return code, False
 
-    def _bind(self, d: Any, code: int, keysym: int) -> None:
-        d.change_keyboard_mapping(code, [[keysym] * max(2, len(self._rows[0]) if self._rows else 2)])
-        d.sync()
+    def _bind(self, code: int, keysym: int) -> None:
+        self.u.change_keyboard_mapping(code, [[keysym] * max(2, len(self._rows[0]) if self._rows else 2)])
+        self.u.sync()
+
+
+def _keysym(c: str) -> int:
+    cp = ord(c)
+    return cp if 0x20 <= cp <= 0x7E or 0xA0 <= cp <= 0xFF else 0x1000000 | cp
 
 
 _made: Any = None

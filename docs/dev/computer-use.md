@@ -118,7 +118,8 @@ Windows one. Drive uses the user's mouse there, as before. What was measured dec
   gets no keys, and the answer says so.
 - **An app keeps the user's pair as its own** (`XISetClientPointer` is used for ALICE's connection only). Xlib and GTK 3
   would remember her keyboard by its number and be ended by an X error once it is gone.
-- **Letters the layout lacks** are put on keys that aren't in use, and taken away with the pair.
+- **Letters the layout lacks** are put on keys that aren't in use, and stay there until ALICE closes: a window manager reads
+  its shortcuts anew at every change.
 - **The pair goes** at the end of the turn, at Stop, after 20 seconds without an input and when ALICE closes; `own.clean()`
   removes one that a crash left at the next start. Before that her pointer is parked in a window nobody sees and every app
   has answered a ping: GTK ends an app that still asks for a pointer that has gone. If an app hangs, the pair waits for it.

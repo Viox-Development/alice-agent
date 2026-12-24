@@ -28,6 +28,7 @@ MENUS = frozenset({"enter", "space", "apps", "menu", "f4", "f10", "down"})  # ke
 PRESS = 0.02  # s a button is down in a click
 OVER = 0.01  # s between coming over a thing and pressing it
 PACE = 0.004  # s for a character
+READS = 0.3  # s for what is still on its way to the app
 CATCHES = 0.2  # s an app has to open a menu that takes the user's mouse too
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 IDLE = 20.0  # s without an input of hers after which her pointer leaves the screen
@@ -89,7 +90,13 @@ class XHand(OwnHand):
         finally:
             self._busy.release()
 
-    free = leave
+    def free(self) -> None:
+        """ALICE closes."""
+        self.leave()
+        try:
+            self.api.tidy()
+        except Exception:  # noqa: BLE001 - the X server has gone
+            pass
 
     def _let_all_go(self) -> None:
         self.let_go()
@@ -397,23 +404,31 @@ class XHand(OwnHand):
     def text(self, text: str, pace: float = 0.0) -> None:
         """Characters as they are, on any keyboard layout. A new line is Enter."""
         root = self._field()
-        top, shift = self.api.top(), self._code("shift")[0]
-        for n, c in enumerate(text.replace("\r\n", "\n"), 1):
-            code, upper = self._code({"\n": "enter", "\t": "tab"}.get(c, c))
-            if self.api.top() != top:
-                if not self._is_over(root):
-                    raise ToolError(f"another window came over '{self.api.title(root)}' after {n - 1} characters, so the rest was not typed. Look again.")
-                top = self.api.top()  # a list of suggestions of its own
-            if upper:
-                self.api.key(shift, True)
-            self.api.key(code, True)
-            self.api.key(code, False)
-            if upper:
-                self.api.key(shift, False)
-            self.sleep(max(pace, PACE))
-            if n % 24 == 0:  # no faster than the app reads: what waits in it would still appear after "dur"
-                self.api.answer([root])
-        self.api.answer([root])
+        top, shift, done = self.api.top(), self._code("shift")[0], 0
+        for part in self.api.parts(text.replace("\r\n", "\n")):
+            if done:  # letters of the next part take the keys of this one, which the app has to have read
+                self.sleep(READS)
+            for c in dict.fromkeys(part):
+                if c not in "\n\t":
+                    self.api.char(c, root)  # all it needs first, so that the desktop is not busy with new keys in the middle
+            for c in part:
+                code, upper = self._code({"\n": "enter", "\t": "tab"}.get(c, c))
+                if self.api.top() != top:
+                    if not self._is_over(root):
+                        raise ToolError(f"another window came over '{self.api.title(root)}' after {done} characters, so the rest was not typed. "
+                                        "Look again.")
+                    top = self.api.top()  # a list of suggestions of its own
+                if upper:
+                    self.api.key(shift, True)
+                self.api.key(code, True)
+                self.api.key(code, False)
+                if upper:
+                    self.api.key(shift, False)
+                self.sleep(max(pace, PACE))
+                done += 1
+                if done % 24 == 0:  # no faster than the app reads: what waits in it would still appear after "dur"
+                    self.api.answer([root])
+            self.api.answer([root])
 
     # ------------------------------------------------------------------ for the checks in front of the hand
     def verdict(self, changed: bool | None) -> None:
