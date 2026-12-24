@@ -549,6 +549,18 @@ def test_a_google_client_of_the_computer_says_what_google_wants_here(server, rea
     assert ("Web application" in out["text"]) is not ready and out["address"] is not ready
 
 
+def test_a_chat_with_answers_in_it_is_drawn_as_in_a_browser(server):
+    """The page opens on the chat the server has: an answer of ALICE's is Markdown read through a <template>, and its
+    code gets a box with a copy button. The macOS runner once had an answer there and the stand-in DOM failed (#1811)."""
+    out = page(server, """
+      out.text = p.text("#messages"); out.boxes = p.$$("#messages .codeblock").length;
+      out.copy = p.$$("#messages .codeblock button").map((b) => b.dataset.copy);
+    """, before="""answers["/api/history"] = () => [{ type: "user", text: "show me" },
+      { type: "assistant", text: "Here it is:<pre><code class=\\"language-python\\">print(1)</code></pre>" }];""")
+    assert "show me" in out["text"] and "Here it is:" in out["text"] and "print(1)" in out["text"]
+    assert out["boxes"] == 1 and out["copy"] == ["code"]
+
+
 def test_no_choice_that_would_make_every_command_fail(server):
     """The computer's own sandbox isn't in the container: "Always" would refuse each command."""
     look = 'await p.settings("permissions", 200); out.always = !!button("Always", p.$("#setRows")); out.text = p.text("#setRows");'

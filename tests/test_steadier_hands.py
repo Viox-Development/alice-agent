@@ -601,9 +601,24 @@ def test_a_held_key_repeats_itself_like_on_a_keyboard(monkeypatch):
     sent = []
     monkeypatch.setattr(computer, "SCANCODES", True)
     monkeypatch.setattr(computer, "_scan_codes", lambda names: ([ord(n) for n in names], lambda vk, up: sent.append((chr(vk), up))))
-    computer.press_keys_game("a+b", 0.7)
+    now, waits = [0.0], []
+
+    def rest(seconds, late=0.0):  # the test's own clock: no real wait, so a slow machine sends the same keys (#1794)
+        waits.append(seconds)
+        now[0] += seconds + late
+
+    computer.press_keys_game("a+b", 0.7, rest, lambda: now[0])
     assert sent[:2] == [("a", False), ("b", False)] and sent[-2:] == [("b", True), ("a", True)]
-    assert len(sent) > 6 and set(sent[2:-2]) == {("b", False)}
+    # down after LATE, then one repeat of the last key every AGAIN for the other 0.2 s: 7 of them
+    assert len(sent) == 2 + 7 + 2 and set(sent[2:-2]) == {("b", False)}
+    assert waits[0] == computer.LATE and sum(waits) == pytest.approx(0.7) and now[0] == pytest.approx(0.7)
+    # a machine that wakes 0.08 s late from each wait sends fewer repeats and still lifts the keys when the hold is over
+    sent.clear()
+    waits.clear()
+    now[0] = 0.0
+    computer.press_keys_game("a+b", 0.7, lambda s: rest(s, 0.08), lambda: now[0])
+    assert sent == [("a", False), ("b", False), ("b", False), ("b", False), ("b", True), ("a", True)]
+    assert len(waits) == 3 and now[0] - 0.7 < computer.AGAIN + 0.08
     sent.clear()
     grip = held.Grip(None)
     grip.change(["b"])

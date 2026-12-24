@@ -622,6 +622,49 @@ def test_no_filler_after_model_already_spoke():
     assert played == [b"pcm"]
 
 
+def test_second_tool_timer_does_not_play_a_filler_while_the_first_is_loading():
+    # #1782: each tool call has its own timer; when loading the sound took longer than the gap between two timers,
+    # both passed the check and the user heard "bir saniye" twice in one turn.
+    s = LiveSession.__new__(LiveSession)
+    s.fillers_on = True
+    s.log = lambda m: None
+    loading, release, calls, played = threading.Event(), threading.Event(), [], []
+
+    def get(kind, tone="calm"):
+        calls.append(kind)
+        loading.set()
+        release.wait(5)
+        return b"pcm"
+
+    s.fillers = lambda: SimpleNamespace(get=get)
+    out = SimpleNamespace(playing=False, put=played.append)
+    state = {"spoke": False, "asked": 1.0}
+    first = threading.Thread(target=s._fill, args=(state, out, {"name": "weather"}))
+    first.start()
+    assert loading.wait(5)  # the first timer is loading its sound
+    second = threading.Thread(target=s._fill, args=(state, out, {"name": "weather"}))
+    second.start()
+    second.join(5)
+    assert not second.is_alive() and calls == ["tool"]  # the second timer saw the turn already claimed
+    release.set()
+    first.join(5)
+    assert played == [b"pcm"] and state["filled"] == 1.0 and state["fills"] == 1
+
+
+def test_filler_claim_is_given_back_when_there_is_no_sound():
+    s = LiveSession.__new__(LiveSession)
+    s.fillers_on = True
+    s.log = lambda m: None
+    sounds, played = [None, b"pcm"], []
+    s.fillers = lambda: SimpleNamespace(get=lambda kind, tone="calm": sounds.pop(0))
+    out = SimpleNamespace(playing=False, put=played.append)
+    state = {"spoke": False, "asked": 1.0}
+    s._fill(state, out, {"name": "weather"})  # no sound ready yet: nothing played and the turn stays unfilled
+    assert played == [] and "filled" not in state and "fills" not in state and "filled_at" not in state
+    s._fill(state, out, {"name": "weather"})  # the next tool call of the same turn may still fill the silence
+    assert played == [b"pcm"] and state["fills"] == 1
+
+
 def test_fillers_generate_in_background_and_do_not_repeat(tmp_path):
     from alice.voice.audio import Audio
     from alice.voice.fillers import Fillers
