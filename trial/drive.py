@@ -51,7 +51,7 @@ def wait(what, test, seconds=30.0, every=0.7):
     while time.monotonic() < end:
         try:
             got = test()
-            if got:
+            if isinstance(got, ET.Element) or got:  # an Element without children is falsy
                 return got
         except Exception as e:  # noqa: BLE001
             last = e
@@ -174,6 +174,8 @@ def step(name):
                 shot("fail-" + name.split()[0])
                 try:
                     print("on the screen:", texts()[:40])
+                    for k, p in state.items():
+                        print("page", k, repr((p.js("location.href + ' | ' + document.body.innerText") or "")[-700:]))
                     print("in front:", re.findall(r"(?:topResumedActivity|mResumedActivity|ResumedActivity).*", sh("dumpsys activity activities", check=False))[:2])
                 except Exception as e2:  # noqa: BLE001
                     print("no dump:", e2)
@@ -533,6 +535,24 @@ def h_old():
     return n.get("text")
 
 
+def small():
+    """The pictures in the log too, small: where the artifact can't be fetched (as scripts/ui_shots_log.py)."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    for f in sorted(OUT.glob("*.png")):
+        try:
+            im = Image.open(f).convert("RGB")
+            im.thumbnail((420, 900))
+            b = io.BytesIO()
+            im.save(b, "JPEG", quality=55)
+            print(f"SHOT {f.stem}.jpg 1/1 {base64.b64encode(b.getvalue()).decode()}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("no picture:", f.name, e)
+
+
 def main():
     print("Android", sh("getprop ro.build.version.release").strip(), "API", sh("getprop ro.build.version.sdk").strip(), sh("getprop ro.build.fingerprint").strip())
     print("WebView", re.findall(r"Current WebView package.*", sh("dumpsys webviewupdate"))[:1], "| Chrome", sh("dumpsys package com.android.chrome | grep -m1 versionName", check=False).strip())
@@ -558,6 +578,7 @@ def main():
         print("crashes of the app:", crashes()[:5] or "none")
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", check=False), encoding="utf-8")
         w.stop()
+        small()
         print("\n==== results")
         for r in results:
             print("RESULT |", " | ".join(r))
