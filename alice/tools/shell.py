@@ -422,6 +422,10 @@ class RunCommand(Tool):
             command = "python -"
         else:
             argv = shell_argv(command)
+        # The program that really runs the command, for the trace (#1779): read from argv, not guessed from the OS.
+        from alice import traces
+
+        ctx.state[traces.SHELL_KEY] = traces.shell_label(argv[0])
         env = _env()
         from alice import sandbox
 

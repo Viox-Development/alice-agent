@@ -882,6 +882,7 @@ class ChatGPTProvider(OpenAICompatProvider):
         closed: set[str] = set()  # calls whose arguments are complete (output_item.done received)
         usage: dict[str, Any] = {}
         served = model
+        reported = ""  # the model the response named, "" if it named none (#1779)
         finish = ""
         got_data = False
         completed = False
@@ -990,7 +991,8 @@ class ChatGPTProvider(OpenAICompatProvider):
                         details = resp.get("incomplete_details")
                         if isinstance(details, dict) and details.get("reason") == "max_output_tokens":
                             finish = "length"
-                        served = resp.get("model") or served
+                        if isinstance(resp.get("model"), str) and resp["model"]:
+                            served = reported = resp["model"]
                         u = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
                         cached = u.get("input_tokens_details")
                         usage = {"prompt_tokens": u.get("input_tokens", 0), "completion_tokens": u.get("output_tokens", 0),
@@ -1026,7 +1028,8 @@ class ChatGPTProvider(OpenAICompatProvider):
             msg["tool_calls"] = list(calls.values())
         if not msg["content"] and not calls:
             raise ProviderError("server", "ChatGPT returned an empty answer")
-        return ChatResult(normalize_message(msg), self.name, served, usage, time.monotonic() - t0, finish=finish)
+        return ChatResult(normalize_message(msg), self.name, served, usage, time.monotonic() - t0, finish=finish,
+                          reported_model=reported)
 
 
 def _abort_stream(r: httpx.Response) -> None:

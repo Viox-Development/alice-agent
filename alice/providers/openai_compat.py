@@ -86,6 +86,10 @@ class ChatResult:
     finish: str = ""  # "length": the response hit the output limit and was cut short
     reasoned: bool = False  # the answer carried reasoning (reasoning_content, reasoning, <think>): the model thinks
     raced: str = ""  # a second model was asked beside a slow first one (race.py), and which of them this is from
+    # What the provider itself said served the request ("" = it did not say). `model` falls back to the requested name;
+    # these don't, so a trace can tell a reported model from a copy of the request (#1779).
+    reported_model: str = ""
+    reported_provider: str = ""
 
     @property
     def text(self) -> str:
@@ -397,6 +401,8 @@ class OpenAICompatProvider:
             message=normalize_message(msg),
             provider=self.name,
             model=data.get("model") or model,
+            reported_model=data.get("model") if isinstance(data.get("model"), str) else "",
+            reported_provider=data.get("provider") if isinstance(data.get("provider"), str) else "",
             usage=data.get("usage") if isinstance(data.get("usage"), dict) else {},
             latency=latency,
             finish=str(choices[0].get("finish_reason") or ""),
@@ -451,6 +457,7 @@ class OpenAICompatProvider:
         announced: set[int] = set()  # calls (completed) already reported via on_call
         usage: dict[str, Any] = {}
         served_model = model
+        reported, upstream = "", ""
         finish = None
         think = ThinkFilter()
         reasoned = False
@@ -497,7 +504,9 @@ class OpenAICompatProvider:
                     if chunk.get("error"):
                         raise _inline_error(chunk["error"])
                     if isinstance(chunk.get("model"), str) and chunk["model"]:
-                        served_model = chunk["model"]
+                        served_model = reported = chunk["model"]
+                    if isinstance(chunk.get("provider"), str) and chunk["provider"]:
+                        upstream = chunk["provider"]  # OpenRouter: which upstream provider served it
                     if isinstance(chunk.get("usage"), dict) and chunk["usage"]:
                         usage = merge_usage(usage, chunk["usage"])
                     choices = chunk.get("choices")
@@ -560,7 +569,8 @@ class OpenAICompatProvider:
         if not text and not calls and finish == "length":
             raise ProviderError("too_large", "the answer hit max_tokens, no content")
         return ChatResult(normalize_message(msg), self.name, served_model, usage, time.monotonic() - t0,
-                          finish=str(finish or ""), reasoned=reasoned)
+                          finish=str(finish or ""), reasoned=reasoned, reported_model=reported,
+                          reported_provider=upstream)
 
     def list_models(self) -> list[dict[str, Any]]:
         try:

@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from alice import __version__, hosts, places
+from alice import __version__, hosts, places, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
@@ -1921,6 +1921,7 @@ class AppState:
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="")
         return {"ok": True}
 
@@ -1947,6 +1948,7 @@ class AppState:
                 chat._ckpt_sig = (0, 0)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        traces.delete(sid)
         sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
         if chat is not None:
             chat.save()
