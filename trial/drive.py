@@ -59,6 +59,18 @@ def wait(what, test, seconds=30.0, every=0.7):
     raise AssertionError(f"waited {seconds:g} s for {what}; last error: {last!r}")
 
 
+def blank():
+    """Nothing is drawn on the screen (below the status bar)."""
+    import io
+
+    from PIL import Image
+
+    im = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))).convert("L")
+    im = im.crop((0, im.height // 10, im.width, im.height * 9 // 10))
+    lo, hi = im.getextrema()
+    return hi - lo < 12
+
+
 # ---- native screens
 def nodes():
     sh("uiautomator dump /sdcard/ui.xml", check=False)
@@ -121,7 +133,7 @@ class Page:
             tabs = json.loads(opener.open(f"http://127.0.0.1:{port}/json", timeout=5).read())
             return next((t for t in tabs if t.get("type") == "page" and re.search(match, t.get("url", ""))), None)
         t = wait(f"a page {match}", look, 60)
-        self.ws = connect(re.sub(r"ws://[^/]+", f"ws://127.0.0.1:{port}", t["webSocketDebuggerUrl"]), origin=None, max_size=None, proxy=None)
+        self.ws = connect(re.sub(r"ws://[^/]+", f"ws://127.0.0.1:{port}", t["webSocketDebuggerUrl"]), origin=None, max_size=None, proxy=None, ping_interval=None)
         self.n = 0
 
     def js(self, code):
@@ -250,6 +262,11 @@ def b_sign_in():
     shot("browser")
     view = page.js("[...document.querySelectorAll('section')].filter(s=>!s.hidden).map(s=>s.id).join()")
     print("the page shows", view, "| browser:", page.js("navigator.userAgent"))
+    time.sleep(3)
+    n = find("^No thanks$")
+    if n is not None:  # Chrome's own question about its notifications
+        tap_node(n)
+        time.sleep(2)
     if "v-start" in view:
         page.tap("#to-password")
     elif "v-password" not in view:
@@ -342,6 +359,10 @@ def d_page():
     wait("the composer", lambda: p.js("!!document.querySelector('#q') && document.querySelector('#q').getBoundingClientRect().width>0"), 60)
     time.sleep(2)
     shot("pc-page")
+    if blank():
+        errors = p.js("[...document.scripts].length + ' scripts, body: ' + getComputedStyle(document.body).display + ', root: ' + getComputedStyle(document.querySelector('#root')).height")
+        said = adb("logcat", "-d", "-s", "chromium:*", check=False).splitlines()
+        raise AssertionError(f"the page is loaded but the screen is blank ({errors}); " + " / ".join(x[-230:] for x in said if "CONSOLE" in x)[:900])
     log = (w.home / "gateway.log").read_text().splitlines()
     assert any("/m" in ln for ln in log), log[:5]
     print("gateway.log:", *log[:4], sep="\n  ")
