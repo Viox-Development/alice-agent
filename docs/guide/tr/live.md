@@ -50,7 +50,8 @@ bekler.
 
 Windows'ta ALICE'in kendi faresi ve klavyesi var. O bir pencerede tıklayıp yazarken sen başka bir pencerede çalışmaya
 devam et. Bazı adımlarda kısa süre seninkini kullanır: bir dosyayı ya da kartı sürüklemek, çoğu oyun, Windows tuşu.
-Hemen ardından fareni ve pencereni geri verir. Arka planda seninkini hiç almaz, yapamadığı adımı söyler.
+Hemen ardından fareni ve pencereni geri verir. Arka planda seninkini hiç almaz, yapamadığı adımı söyler. Üstü başka
+pencerelerle tamamen örtülü bir web sayfası hiçbir şey kabul etmez, o yüzden tarayıcının bir köşesi görünsün.
 
 X11 kullanan Linux'ta bunlar Arka planda var: O çalışırken ekranda ikinci bir imleç görünür, işi bitince gider. Bu
 yolla her programın menüsünü açamaz, pencerelerin başlık çubuğuna basamaz ve masaüstünün kısayollarını kullanamaz. Bir

@@ -25,10 +25,10 @@ ACTIONS = {
 
 MATRIX: dict[str, dict[str, str]] = {
     "windows": {
-        "invoke": "UIA Invoke",
-        "toggle": "UIA Toggle",
-        "select": "UIA SelectionItem",
-        "set_text": "UIA Value",
+        "invoke": "MSAA default action",
+        "toggle": "MSAA default action",
+        "select": "MSAA Select",
+        "set_text": "MSAA value",
         "type_fallback": "WM_CHAR to the target's own window",
         "click_point": "WM_LBUTTONDOWN/UP to the target's window",
         "scroll": "WM_MOUSEWHEEL to the target's window",
@@ -61,7 +61,8 @@ MATRIX: dict[str, dict[str, str]] = {
 }
 
 NOTES = {
-    "windows": "Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.",
+    "windows": "Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported, and so does a "
+    "browser's page while other windows cover all of it.",
     "macos": "ALICE needs the Accessibility permission.",
     "linux-x11": "GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch "
     "tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.",

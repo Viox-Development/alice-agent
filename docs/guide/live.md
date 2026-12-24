@@ -49,7 +49,8 @@ With **Ask before each step** in the mode menu, Drive and Background wait for yo
 
 On Windows ALICE has her own mouse and keyboard. Go on working in another window while she clicks and types in hers. For
 some steps she needs yours for a moment: dragging a file or a card, many games, the Windows key. She gives the mouse and
-your window back right after. In Background she never takes them, and tells you which step she couldn't do.
+your window back right after. In Background she never takes them, and tells you which step she couldn't do. A web page
+takes nothing while other windows cover all of it, so leave a corner of the browser in sight for her.
 
 On Linux with X11 she has them in Background: a second pointer shows on the screen while she works, and goes when she is
 done. She can't open the menus of every program that way, press the title bar of a window or use your desktop's

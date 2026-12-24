@@ -33,7 +33,7 @@ def test_a_step_that_activates_the_app_stops_background_and_offers_the_handoff()
     app, api, guard, cards = _guarded()
     assert guard.step("set_text", Field(app), "kedi", read_back=lambda: app.query).status == OK
     r = guard.step("invoke", Button(app, api, activates=True), read_back=lambda: _result(app))
-    assert r.status == FOCUS_STOLEN
+    assert r.status == FOCUS_STOLEN and r.done is True
     assert api.fg == USER_WINDOW  # given back
     assert guard.halted and guard.cache.requires_drive("fixture.exe")
     assert cards and cards[0]["options"] == ["Switch to Drive", "Guide me", "Cancel"]

@@ -3,16 +3,21 @@
 An OS executor says how to read the user's state (the foreground window or app, and the pointer), how to give the
 foreground back, whether its target is still the bound process, and which accessibility actions an element offers.
 `CheckedExecutor._checked` then runs one action between two reads of the user's state and the target's own read-back:
-the user's focus or pointer moved is `focus_stolen`, an app that shows no change is `background_unsupported`.
+the user's focus or pointer moved is `focus_stolen`, an app that shows no change is `background_unsupported`. Whether the
+action took effect is a question of its own (`BackgroundResult.done`): an app can do it and come to the front (#1832).
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable
 
 from alice.modes.background import FOCUS_STOLEN, OK, REQUIRES_DRIVE, TARGET_GONE, UNSUPPORTED, BackgroundResult
 
 MODIFIERS = ("ctrl", "control", "alt", "option", "win", "windows", "cmd", "command", "super", "meta")
+SETTLE = 0.3  # s an app gets to show the change: a page or a posted message takes a moment
+WATCH = 0.1  # s the front is still watched after an action that shows nothing to wait for
+UIA_TIMEOUT = -2146233083  # UIA_E_TIMEOUT: the app didn't answer in time, which says nothing about whether it acted
 UserState = tuple[Any, tuple[int, int]]  # (the foreground window or app, the pointer position)
 
 
@@ -73,24 +78,54 @@ class CheckedExecutor:
 
     def _checked(self, how: str, act: Callable[[], bool], read_back: Callable[[], Any] | None) -> BackgroundResult:
         if not self.bound():
-            return BackgroundResult(TARGET_GONE, how, self.GONE)
+            return BackgroundResult(TARGET_GONE, how, self.GONE, False)
         before_state = read_back() if read_back is not None else None
         user = self.user_state()
+        sent, failed, unsure = False, "the action was not delivered", False
         try:
             sent = act()
         except Exception as e:  # noqa: BLE001 - an action the element doesn't have, an accessibility error
-            return BackgroundResult(UNSUPPORTED, how, f"{type(e).__name__}: {e}")
-        after = self.user_state()
-        moved = check_focus_preserved(user, after)
+            failed, unsure = f"{type(e).__name__}: {e}", getattr(e, "hresult", None) == UIA_TIMEOUT
+        moved = self._moved(user, WATCH if read_back is None and (sent or unsure) else 0.0)
+        done: bool | None = None if sent or unsure else False
+        if read_back is not None:
+            done = self._took_effect(read_back, before_state, wait=sent or unsure or bool(moved))
+            if unsure and not done:
+                done = None
+            moved = moved or self._moved(user)  # an app that came to the front while it showed the change
         if moved:
-            if after[0] != user[0]:
-                self.give_back(user)
-            return BackgroundResult(FOCUS_STOLEN, how, moved)
-        if not sent:
-            return BackgroundResult(UNSUPPORTED, how, "the action was not delivered")
-        if read_back is not None and read_back() == before_state:
-            return BackgroundResult(UNSUPPORTED, how, "the app shows no change: it ignores background input")
-        return BackgroundResult(OK, how)
+            return BackgroundResult(FOCUS_STOLEN, how, moved, done)
+        if done or (done is None and (sent or unsure)):
+            return BackgroundResult(OK, how, failed if unsure else "", done)
+        return BackgroundResult(
+            UNSUPPORTED, how, "the app shows no change: it ignores background input" if sent else failed, done
+        )
+
+    def _moved(self, user: UserState, watch: float = 0.0) -> str:
+        """What moved since `user`, "" for nothing in `watch` seconds. The user's window is given back at once."""
+        end = time.monotonic() + watch
+        while (now := self.user_state()) == user and time.monotonic() < end:
+            time.sleep(0.01)
+        if now[0] != user[0]:
+            self.give_back(user)
+        return check_focus_preserved(user, now)
+
+    @staticmethod
+    def _took_effect(read_back: Callable[[], Any], before: Any, wait: bool) -> bool | None:
+        """Is the target's own state another one now? None when it can't be read any more (the element has gone)."""
+        end = time.monotonic() + (SETTLE if wait else 0.0)
+        while True:
+            try:
+                now = read_back()
+            except Exception:  # noqa: BLE001
+                return None
+            if now is None:
+                return None
+            if now != before:
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.02)
 
     def invoke(self, element: Any, read_back: Callable[[], Any] | None = None) -> BackgroundResult:
         """A button, a link, a menu item, through the element's own actions. Never a real click."""

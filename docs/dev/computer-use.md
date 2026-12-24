@@ -147,6 +147,17 @@ the pointer around every step. A change is `focus_stolen`: the user's window com
 program, and the chat offers to switch the mode. An action the program ignores is `background_unsupported`, never a false
 "ok".
 
+Whether the step took effect is asked separately, from the element's own state (`BackgroundResult.done`). A step that was
+done is told as done even when the window came to the front, with the word not to repeat it. One that can't be read back
+"may have been done". "Was not done" is only said when nothing happened, or a button would be pressed twice.
+
+On Windows UI Automation gives an element the keyboard before each Invoke, Toggle or SetValue, and its window comes to
+the front with it. `UiaElement` reads there what the element can do, and does it through its accessible object
+(LegacyIAccessible), which leaves the window where it is. A classic button gets a posted `BM_CLICK`. A call that hasn't
+come back after 2 seconds (the button opened a dialog) counts as "may have been done". An element without an accessible
+object is refused before anything is sent. Chromium takes nothing for a page that other windows cover completely, and
+the answer says that.
+
 What each system can do (`alice/modes/background/capabilities.py`; a test keeps this table equal to the code):
 
 | Action | windows | macos | linux-x11 | linux-wayland |
@@ -161,7 +172,7 @@ What each system can do (`alice/modes/background/capabilities.py`; a test keeps 
 | press keys | no | no | a keyboard of her own | no |
 | shortcuts with Ctrl, Alt, Command or Win | no | no | a keyboard of her own; not the desktop's shortcuts | no |
 
-- **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.
+- **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported, and so does a browser's page while other windows cover all of it.
 - **macos:** ALICE needs the Accessibility permission.
 - **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.

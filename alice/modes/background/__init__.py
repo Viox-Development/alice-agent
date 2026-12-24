@@ -18,8 +18,9 @@ TARGET_GONE = "target_gone"
 @dataclass(frozen=True)
 class BackgroundResult:
     status: str  # OK | UNSUPPORTED | REQUIRES_DRIVE | FOCUS_STOLEN | TARGET_GONE
-    how: str = ""  # uia:<pattern> | message:<kind>
+    how: str = ""  # msaa:<action> | message:<kind> | ax:, atspi: ...
     detail: str = ""
+    done: bool | None = None  # did the action take effect? None: nothing could be read back to tell (#1832)
 
     @property
     def ok(self) -> bool:
