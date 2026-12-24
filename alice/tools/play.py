@@ -12,6 +12,7 @@ sound came, and which key gave which note.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
@@ -41,6 +42,30 @@ MOST_CATCH = 120.0  # s
 AHEAD = 12.0  # s before a part ends the model is asked for the next one, so that it follows without a gap
 WAITS = 10.0  # s the instrument waits for a next part that was announced and has not come
 NAMES = "tune_names"  # what the last call called its keys and places: the next part needn't say it again
+
+
+class Clock:
+    """The time a tune is played by: the machine's own. Everything here asks this one, so that a test can put a clock of its own in
+    `CLOCK` and check the beat itself, not how late a busy machine wakes up from a sleep. alice/tools/heard.py times the sound with
+    time.perf_counter(), which is what this one says too."""
+
+    def now(self) -> float:
+        return time.perf_counter()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    def spin(self, at: float) -> None:
+        """Wait for this moment awake: the last millisecond or so before a note, which a sleep would overshoot."""
+        while time.perf_counter() < at:
+            pass
+
+    def wait(self, event: threading.Event, seconds: float) -> bool:
+        """Until the event is set, or at most this long."""
+        return event.wait(seconds)
+
+
+CLOCK = Clock()
 
 _NOTE = re.compile(r"([A-Ga-g])([#♯b♭]?)(-?\d)$")
 _WHITE = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
@@ -340,7 +365,7 @@ class Playing:
     front: int = 0
     late: float = 0.0
     done: int = 0  # notes that have begun
-    began: float = 0.0  # time.perf_counter() of the first note
+    began: float = 0.0  # CLOCK.now() of the first note
     _look: float = 0.0
 
     def go_on(self) -> None:
@@ -350,7 +375,7 @@ class Playing:
         it = going_on.now(self.ctx)
         if it is not None and it.dropped:
             raise hands._Stopped
-        now = time.perf_counter()
+        now = CLOCK.now()
         if now < self._look:
             return
         self._look = now + LOOKS
@@ -366,11 +391,10 @@ class Playing:
 
     def until(self, at: float) -> None:
         """Wait for this moment of the clock. Windows sleeps to a millisecond or so, and the rest is waited out awake."""
-        while (left := at - time.perf_counter()) > SPIN:
+        while (left := at - CLOCK.now()) > SPIN:
             self.go_on()
-            time.sleep(min(left - SPIN, 0.015))
-        while time.perf_counter() < at:
-            pass
+            CLOCK.sleep(min(left - SPIN, 0.015))
+        CLOCK.spin(at)
 
     def play(self, score: Score, down: Down, start: float) -> None:
         last = -1
@@ -378,7 +402,7 @@ class Playing:
             self.until(start + e.at)
             down.send(e)
             if e.down and e.note >= 0:
-                self.late = max(self.late, time.perf_counter() - start - e.at)
+                self.late = max(self.late, CLOCK.now() - start - e.at)
                 if e.note != last:
                     last, self.done = e.note, self.done + 1
         self.until(start + score.seconds)
@@ -452,14 +476,14 @@ def press_when_seen(clock: Playing, traps: list[Trap], down: Down, screen: Regio
     box = around([t.at for t in traps], screen)
     for t, now in zip(traps, _colours(traps, box, capture(box))):
         t.was = now
-    clock.began = time.perf_counter()
+    clock.began = CLOCK.now()
     end, hits, ups = clock.began + seconds, 0, []
-    while (now_at := time.perf_counter()) < end:
+    while (now_at := CLOCK.now()) < end:
         clock.go_on()
         for when, key in [u for u in ups if u[0] <= now_at]:
             down.key(key, False)
             ups.remove((when, key))
-        looked = time.perf_counter()
+        looked = CLOCK.now()
         for t, now in zip(traps, _colours(traps, box, capture(box))):
             shows = t.shows(now)
             if shows and not t.on:
@@ -468,20 +492,20 @@ def press_when_seen(clock: Playing, traps: list[Trap], down: Down, screen: Regio
                 clock.done = hits
                 if t.thing.at is not None:
                     down.button(t.thing.at, True)
-                    time.sleep(CLICK)
+                    CLOCK.sleep(CLICK)
                     down.button(t.thing.at, False)
                 else:
                     for k in t.thing.keys:
                         down.key(k, True)
                         if not t.hold:
-                            ups.append((time.perf_counter() + 0.04, k))
+                            ups.append((CLOCK.now() + 0.04, k))
             elif t.on and not shows and t.hold and t.thing.at is None:
                 for k in t.thing.keys:
                     down.key(k, False)
             t.on = shows
         if hits >= most > 0:
             break
-        time.sleep(max(0.0, 0.004 - (time.perf_counter() - looked)))
+        CLOCK.sleep(max(0.0, 0.004 - (CLOCK.now() - looked)))
     return hits
 
 
@@ -500,39 +524,39 @@ class Tune(going_on.Going):
         self.gap = 0.0  # s it had to wait for one
         self.stopped = ""
         self.ears: heard.Listener | None = None
-        self.ends = float("inf")  # time.perf_counter() at which all that is there has been played
+        self.ends = float("inf")  # CLOCK.now() at which all that is there has been played
 
     def add(self, score: Score, more: bool) -> None:
         with self.changed:
             self.parts.append(score)
             self.more = more
             if self.ends < float("inf"):
-                self.ends = max(self.ends, time.perf_counter()) + score.seconds
+                self.ends = max(self.ends, CLOCK.now()) + score.seconds
             self.changed.notify_all()
 
     def left(self) -> float:
-        return max(0.0, self.ends - time.perf_counter()) if self.ends < float("inf") else sum(p.seconds for p in self.parts)
+        return max(0.0, self.ends - CLOCK.now()) if self.ends < float("inf") else sum(p.seconds for p in self.parts)
 
     def wait(self) -> None:
         """Until it is over, or, when more of it is to come, until it is time to write that."""
-        while not self.over.wait(0.02):
-            if self.more and self.ends - time.perf_counter() <= AHEAD:
+        while not CLOCK.wait(self.over, 0.02):
+            if self.more and self.ends - CLOCK.now() <= AHEAD:
                 return
 
     def _next(self, n: int, down: Down) -> Score | None:
         """The part after those that were played."""
-        since, end = time.perf_counter(), time.perf_counter() + WAITS
+        since, end = CLOCK.now(), CLOCK.now() + WAITS
         while True:
             with self.changed:
                 if len(self.parts) > n and not self.dropped:
                     break
-                if not self.more or time.perf_counter() > end:
+                if not self.more or CLOCK.now() > end:
                     self.over.set()  # under the lock: a part that comes now begins a new tune
                     return None
             self.clock.go_on()
-            time.sleep(0.005)
+            CLOCK.sleep(0.005)
         if n:
-            self.gap += time.perf_counter() - since
+            self.gap += CLOCK.now() - since
         return self.parts[n]
 
     def work(self) -> None:
@@ -571,7 +595,7 @@ class Tune(going_on.Going):
     def _all(self, down: Down) -> None:
         n, start = 0, 0.0
         while (score := self._next(n, down)) is not None:
-            now = time.perf_counter()
+            now = CLOCK.now()
             if not n:
                 start = self.clock.began = now + FIRST
             elif now > start + LEGATO:
@@ -727,7 +751,7 @@ class Play(Tool):
                     down.all_up()
         ended(ctx, stopped, f"{clock.done} were caught until then")
         ctx.state["last_outcome"] = verified("click", "something showed there") if hits else unverified("click", "nothing showed there")
-        return ToolResult(f"done: watched for {time.perf_counter() - clock.began:.0f} s and pressed {hits} times" if hits else
+        return ToolResult(f"done: watched for {CLOCK.now() - clock.began:.0f} s and pressed {hits} times" if hits else
                           f"{hands.NOT_SEEN}: nothing changed at these places in {seconds:.0f} s, so nothing was pressed. Look where it shows up.")
 
     @staticmethod
@@ -744,14 +768,14 @@ class Play(Tool):
         goes_on = not tune.over.is_set()
         late = f"; one came {tune.clock.late * 1000:.0f} ms late" if tune.clock.late > LATE else ", each in time"
         if goes_on:
-            said = [f"done: this part is being played{late}. It ends in {max(0.0, tune.ends - time.perf_counter()):.0f} s: send the next part now, it "
+            said = [f"done: this part is being played{late}. It ends in {max(0.0, tune.ends - CLOCK.now()):.0f} s: send the next part now, it "
                     "follows without a gap. The last one goes without more."]
         else:
             said = [f"done: played {of} notes in {sum(p.seconds for p in tune.parts):.1f} s{late}"]
         if tune.gap > 0.05:
             said.append(f"It stood still for {tune.gap:.1f} s, waiting for a part: send longer ones.")
         ears = tune.ears
-        now = time.perf_counter() - tune.clock.began
+        now = CLOCK.now() - tune.clock.began
         report = ears.report([n for n in tune.notes if n[0] + min(n[1], heard.WINDOW) + heard.AFTER < now], tune.clock.began) if ears is not None else heard.Report()
         if report.text:
             said.append(report.text)
