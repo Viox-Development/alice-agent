@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -156,6 +157,19 @@ final class PhoneUi {
 
     /** window.ALICE_BACKEND for the page (backend.js): the PC's addresses and key, and this app's version. */
     static String script(Context c) {
+        return backend(c) + "\n" + asset(c, LiveEvents.ASSET);
+    }
+
+    private static String asset(Context c, String name) {
+        try (InputStream in = c.getAssets().open(name)) {
+            return new String(TunnelWeb.readAll(in), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            Log.w(TAG, "not in the app: " + name);
+            return "";
+        }
+    }
+
+    private static String backend(Context c) {
         JSONObject o = new JSONObject();
         try {
             if (Prefs.cloud(c)) return "window.ALICE_BACKEND = Object.freeze(" + cloudConfig(c) + ");";

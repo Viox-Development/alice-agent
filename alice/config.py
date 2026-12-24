@@ -456,7 +456,8 @@ language = "auto"
 # Volume (0-1): ALICE's speech and the flight/game alerts (War Thunder, DCS) are separate.
 volume = 1.0
 alert_volume = 0.5
-# Push-to-talk key (pynput name: <scroll_lock>, <f13>, <pause>...). Empty = off.
+# Push-to-talk key (pynput name: <scroll_lock>, <f13>, <pause>...). Empty = off. A Mac has no Scroll Lock key: there
+# push-to-talk is off until you choose another one, such as <f13> or <alt_r>.
 ptt_key = "<scroll_lock>"
 # openWakeWord model (.onnx). If empty, "Hey Alice" is understood with Whisper when speech is detected.
 wake_model = ""

@@ -1057,16 +1057,14 @@ def _ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = N
 
         if action == "set_text":
             read_back: Any = lambda: _edit_value(el)  # noqa: E731
-        else:  # a button with no readable state can't prove the click: done, but reported unverified
-            read_back = (lambda: _element_state(el, item)) if _element_state(el, item) is not None else None
+        else:  # a button with no state but "enabled" can't show that the click did nothing: sent, reported unverified
+            state = _element_state(el, item)
+            tells = any(name != "is_enabled" for name, _v in state or ())
+            read_back = (lambda: _element_state(el, item)) if tells else None
         res = runtime.act(ctx, el, action, text, label=label, read_back=read_back)
-        done = f"{action} -> {label} (background, {res.how})"
-        if read_back is None:
-            ctx.state["last_outcome"] = unverified(action, f"no element state could be read to confirm {action} on "
-                                                           f"{label}")
-            return f"{done}\n({ctx.state['last_outcome'].status}) {ctx.state['last_outcome'].evidence}"
-        ctx.state["last_outcome"] = None
-        return done
+        note = runtime.said(res)
+        ctx.state["last_outcome"] = unverified(action, note) if res.done is None else None
+        return f"{action} -> {label} (background, {res.how})" + (f"\n{note}" if note else "")
     textual = action in ("set_text", "type")
     before_value = _edit_value(el) if textual else None
     state_before = None if textual else _element_state(el, item)
@@ -1319,13 +1317,15 @@ class UIAct(Tool):
         try:
             request.acted(ctx)
             request.acting(ctx)
-            return ToolResult(ui_act(ctx, element_id, action, text))
+            ctx.state.pop("background_handoff", None)
+            said = ui_act(ctx, element_id, action, text)
+            # The app took the focus in Background mode, whether the step was done or not: the user picks Drive mode,
+            # a guided walk-through or Cancel (#1372).
+            return ToolResult(said, card=ctx.state.pop("background_handoff", None) or {})
         except ToolError as e:
             card = ctx.state.pop("background_handoff", None)
             if card is None:
                 raise
-            # The app took the focus in Background mode: the step is not done, and the user picks Drive mode, a
-            # guided walk-through or Cancel (#1372).
             return ToolResult(str(e), is_error=True, card=card)
 
 

@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from alice import pkgupdate
+from alice import leave, pkgupdate
 from alice.config import alice_home
 from alice.i18n import _
 from alice import runtime
@@ -1018,11 +1018,11 @@ def restart(argv: list[str] | None = None, delay: float = 0.3, env: dict[str, st
     except (OSError, subprocess.SubprocessError):
         pass  # could not start the new process; this one still exits as asked
     _before_exit()
-    os._exit(0)
+    leave.at_once()
 
 
 def _before_exit() -> None:
-    """os._exit does not run atexit: an orphaned Playwright driver must not dump an EPIPE trace into core.log."""
+    """leave.at_once does not run atexit: an orphaned Playwright driver must not dump an EPIPE trace into core.log."""
     try:
         from alice.tools.browser import kill_playwright_drivers
 
@@ -1072,7 +1072,7 @@ def startup_update(cfg: Any = None, emit: Callable[[str], None] | None = None,
         return info
     if info.handoff:  # the full installer is running; it stops ALICE and opens the new version itself
         _before_exit()
-        os._exit(0)
+        leave.at_once()
     say(_("restarting with the latest version…"))
     args = restart_argv if restart_argv is not None else [sys.executable, "-m", "alice", *sys.argv[1:]]
     # The new process must not check again at startup and loop: the flag is set only in the child's environment.

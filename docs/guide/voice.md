@@ -15,7 +15,7 @@ In a terminal, `alice voice on` does the same and `alice voice status` shows wha
 ## Talk
 
 - **Say "Hey Alice"** and what you want, in one go or after a breath.
-- **Or hold Scroll Lock** and speak. You can choose another key.
+- **Or hold Scroll Lock** and speak. You can choose another key. A Mac has no Scroll Lock, so choose one there first.
 - **Go on** without "Hey Alice" for a few seconds after she answers.
 - **Interrupt her** whenever you like. She goes quiet and listens.
 

@@ -116,21 +116,32 @@ the pointer around every step. A change is `focus_stolen`: the user's window com
 program, and the chat offers to switch the mode. An action the program ignores is `background_unsupported`, never a false
 "ok".
 
+Whether the step took effect is asked separately, from the element's own state (`BackgroundResult.done`). A step that was
+done is told as done even when the window came to the front, with the word not to repeat it. One that can't be read back
+"may have been done". "Was not done" is only said when nothing happened, or a button would be pressed twice.
+
+On Windows UI Automation gives an element the keyboard before each Invoke, Toggle or SetValue, and its window comes to
+the front with it. `UiaElement` reads there what the element can do, and does it through its accessible object
+(LegacyIAccessible), which leaves the window where it is. A classic button gets a posted `BM_CLICK`. A call that hasn't
+come back after 2 seconds (the button opened a dialog) counts as "may have been done". An element without an accessible
+object is refused before anything is sent. Chromium takes nothing for a page that other windows cover completely, and
+the answer says that.
+
 What each system can do (`alice/modes/background/capabilities.py`; a test keeps this table equal to the code):
 
 | Action | windows | macos | linux-x11 | linux-wayland |
 |---|---|---|---|---|
-| press a button, link or menu item | UIA Invoke | AXPress | AT-SPI Action | no |
-| switch a check box or toggle | UIA Toggle | AXPress | AT-SPI Action | no |
-| select a list or tab item | UIA SelectionItem | AXPick | AT-SPI Selection | no |
-| set a field's text | UIA Value | AXValue | AT-SPI EditableText | no |
+| press a button, link or menu item | MSAA default action | AXPress | AT-SPI Action | no |
+| switch a check box or toggle | MSAA default action | AXPress | AT-SPI Action | no |
+| select a list or tab item | MSAA Select | AXPick | AT-SPI Selection | no |
+| set a field's text | MSAA value | AXValue | AT-SPI EditableText | no |
 | type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | no | no |
 | click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | no | no |
 | scroll the wheel | WM_MOUSEWHEEL to the target's window | no | no | no |
 | press keys | no | no | no | no |
 | shortcuts with Ctrl, Alt, Command or Win | no | no | no | no |
 
-- **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.
+- **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported, and so does a browser's page while other windows cover all of it.
 - **macos:** ALICE needs the Accessibility permission.
 - **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on.
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
@@ -152,6 +163,21 @@ Two things pass without a hand of ALICE's own (`alice/modes/background/quiet.py`
 
 On Windows the address is typed only after the new tab has shown in the window's title, and the page counts as open only when the
 title has changed again.
+
+**Why there is no mouse of her own on Wayland.** A program may send input there only through the compositor, and it adds
+what comes in to the one pointer and the one keyboard of the session. Measured with a script that played both the user and
+ALICE, each over a session of its own, with two GTK 4 windows and no screen:
+
+| | GNOME (Mutter 46.2) | KDE (KWin 5.27) |
+|---|---|---|
+| sent through | `org.gnome.Mutter.RemoteDesktop`, which the portal uses | `org_kde_kwin_fake_input`, which the portal uses |
+| pointers and keyboards a program sees | 1 | 1 |
+| ALICE moves by 60 px | the user's pointer moves by 60 px, and their next move goes on from there | the same |
+| ALICE types | the letter lands in the user's text | the same |
+| ALICE clicks in another window | that window is in front, and the user's next letter lands there | the same, also with a finger |
+
+So Background stays off on Wayland, and ALICE says so instead of taking the user's mouse. Newer versions and other
+compositors were not tried.
 
 ## Several chats at once
 

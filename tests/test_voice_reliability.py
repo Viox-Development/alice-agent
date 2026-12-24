@@ -8,6 +8,7 @@ import json
 import queue
 import sys
 import threading
+import types
 import time
 from types import ModuleType, SimpleNamespace
 
@@ -506,6 +507,39 @@ def test_assistant_retries_mic_open_and_reports_clearly(monkeypatch):
     assert not t.is_alive() and tries[0] == 3 and mic.exited
     assert sum("could not open the microphone" in e for e in emitted) == 1  # announced once, retried silently
     assert any("microphone opened" in m for m in logs)
+
+
+def test_a_push_to_talk_key_that_does_not_work_leaves_hey_alice_on(monkeypatch):
+    """#1830: one key pynput doesn't know ended the voice thread, and nothing said why."""
+    from alice.voice import assistant
+    from alice.voice.assistant import VoiceAssistant
+
+    def refuse(key):
+        raise ValueError(f"could not understand the key: {key}")
+
+    logs, emitted, listened = [], [], []
+    monkeypatch.setattr(assistant, "voice_log", logs.append)
+    monkeypatch.setattr(assistant, "PushToTalk", refuse)
+    va = VoiceAssistant(types.SimpleNamespace(ui=None), None, None, ptt_key="<pause>", social=lambda: "Discord", social_ptt=True, emit=emitted.append)
+    mic = types.SimpleNamespace(__exit__=lambda *a: None)
+    monkeypatch.setattr(va, "_open_mic", lambda: (mic, mic))
+    monkeypatch.setattr(va, "_listen", lambda m, ptt, wake: listened.append(ptt))
+    va.run()
+    assert listened == [None]
+    assert any("<pause>" in x for x in logs) and any("<pause>" in x for x in emitted)
+    assert va.ptt_key == "" and va._social_skip() is False  # no key left to open a closed microphone with
+
+
+def test_the_untouched_key_on_a_mac_is_noted_and_nothing_else(monkeypatch):
+    from alice.voice import assistant, listen
+    from alice.voice.assistant import VoiceAssistant
+
+    logs = []
+    monkeypatch.setattr(assistant, "voice_log", logs.append)
+    monkeypatch.setattr(assistant, "key_here", lambda key: listen.key_here(key, "darwin"))
+    va = VoiceAssistant(types.SimpleNamespace(ui=None), None, None, ptt_key="<scroll_lock>", social_ptt=True)
+    assert va.ptt_key == "" and not va.social_ptt and va._push_to_talk() is None
+    assert len(logs) == 1 and "<scroll_lock>" in logs[0]
 
 
 def test_assistant_reports_missing_sounddevice(monkeypatch):

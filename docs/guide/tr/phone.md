@@ -67,6 +67,14 @@ Hesapla telefon bilgisayarına da her yerden, uçtan uca şifreli ulaşır: ayn�
 kullan**'ı aç. Bulut sohbetinde dosyalar ve internet vardır ama bilgisayarın yoktur. Komutları da yalnız sunucuyu
 çalıştıran kişi hesabın için açarsa çalıştırır.
 
+**Bir sohbet taşınabilir.** Bir sohbetin menüsünde **Bulutta devam et**'e bas, örneğin bilgisayarı kapatmadan önce. Bulut
+sohbetinin menüsünde de **Bu bilgisayarda devam et** vardır. Yalnız konuşma taşınır: mesajları, özeti, planı ve başlığı.
+Dosyalar olduğu yerde kalır, taşındıktan sonraki ilk mesaj ALICE'in çalıştığı dosyaları adlarıyla söyler. Eski sohbet
+artık yalnızca okunabilir ve üstünde yenisini açan bir düğme vardır. Buluta taşımadan önce sorar, çünkü sunucu mesajları
+bundan sonra okuyabilir. ALICE bir sohbette çalışırken ya da cevabını beklerken o sohbet taşınmaz. Ana sohbeti, sahneler ve
+görev sohbetleri bilgisayarda kalır. Taşımayı bilgisayar yapar: telefonda, uygulama bilgisayara bağlıyken **Sohbetler**'de
+bir sohbete uzun basıp buluta gönder ya da oradaki **Bulut sohbetleri**'nden birini bilgisayara al.
+
 ALICE bunu sormadan önce hesabına girmiş bir bilgisayar soruyu bir kez görür, açılışta ya da **Bulut ve telefon**
 sayfasında. Sen cevap verene kadar önceki seçimlerin durur.
 

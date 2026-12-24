@@ -12,6 +12,7 @@
   p { color: var(--muted); margin: 0 0 8px; }
   ul { color: var(--muted); padding-left: 20px; margin: 8px 0 24px; }
   button { width: 100%; padding: 15px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: 600 16px system-ui; margin-top: 10px; }
+  [hidden] { display: none; }
   button.p { background: var(--accent); border-color: var(--accent); color: #fff; }
   small { color: var(--muted); font-size: 12px; margin-top: 16px; word-break: break-all; }
 </style>
@@ -19,12 +20,14 @@
 <body>
   <h1 data-t="title">Can't reach the computer</h1>
   <p id="host"></p>
-  <ul>
+  <p id="old" hidden></p>
+  <ul id="ask">
     <li data-t="on">Is the computer on and ALICE running?</li>
     <li data-t="wifi">Are the phone and the computer on the same Wi-Fi?</li>
     <li data-t="ip">The computer's IP address may have changed: set up the connection again.</li>
   </ul>
-  <button class="p" data-t="retry" onclick="AliceNative.retry()">Try again</button>
+  <button class="p" id="update" data-t="update" onclick="AliceNative.updateWebView()" hidden>Update Android System WebView</button>
+  <button class="p" id="retry" data-t="retry" onclick="AliceNative.retry()">Try again</button>
   <button data-t="change" onclick="AliceNative.reconfigure()">Change the connection</button>
   <small id="why"></small>
   <script>
@@ -35,6 +38,8 @@
       wifi: "Telefon ve bilgisayar aynı Wi-Fi'de mi?",
       ip: "Bilgisayarın IP adresi değişmiş olabilir: bağlantıyı yeniden kur.",
       retry: "Yeniden dene",
+      update: "Android System WebView'ı güncelle",
+      old: "Önce bir güncelleme gerekiyor",
       change: "Bağlantıyı değiştir",
       address: "Adres: ",
     };
@@ -44,9 +49,17 @@
       document.querySelectorAll("[data-t]").forEach(el => { el.textContent = TR[el.dataset.t]; });
     }
     const q = new URLSearchParams(location.search);
+    const $ = (id) => document.getElementById(id), old = q.get("old") === "1";
+    if (old) {  // the computer is not the matter: this phone can't draw ALICE's pages yet
+      document.querySelector("h1").textContent = tr ? TR.old : "One update first";
+      $("old").textContent = q.get("why") || "";
+      $("old").hidden = $("update").hidden = false;
+      $("ask").hidden = $("why").hidden = $("host").hidden = true;
+      $("retry").className = "";
+    }
     document.getElementById("host").textContent = q.get("host") ? (tr ? TR.address : "Address: ") + q.get("host") : "";
     document.getElementById("why").textContent = q.get("why") || "";
-    setTimeout(() => AliceNative.retry(), 15000);
+    if (!old) setTimeout(() => AliceNative.retry(), 15000);
   </script>
 </body>
 </html>

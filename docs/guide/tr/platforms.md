@@ -27,7 +27,7 @@ ALICE Windows'ta yazılıyor, orada her şey çalışır. Linux'ta her gün kull
 * **Sandbox:** `sudo apt install bubblewrap`.
 * **Wayland** bir programın genel kısayol dinlemesine ve öndeki pencereyi görmesine izin vermez.
   [Hızlı çubuk](quick-bar.md) için masaüstünün bir kısayolunu `alice quick --open` komutuna bağla. ALICE Live için X11
-  oturumu aç.
+  oturumu aç. Wayland'de tek fare ve tek klavye var, bu yüzden ALICE orada senin yanında çalışamaz.
 
 ## macOS
 

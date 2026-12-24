@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private String pendingSpeech;
     private String pendingCall;  // a call opened from a notification: handed to the page once it loads
     private WebViewAssetLoader assets;
+    private LiveEvents events;
     private ScriptHandler backendScript;  // window.ALICE_BACKEND for the bundled UI
 
     @Override
@@ -133,6 +134,10 @@ public class MainActivity extends Activity {
     /** Pick the address, then the bundled UI or the PC's page (network requests: off the main thread). */
     private void open(String tab) {
         new Thread(() -> {
+            if (WebViewAge.tooOld(this)) {  // every page of ALICE's would stay blank
+                ui.post(() -> showOffline(getString(R.string.webview_old), true));
+                return;
+            }
             Prefs.pick(this);
             boolean bundled = PhoneUi.use(this);
             if (Prefs.cloud(this) && !bundled) {  // the cloud has no page of its own to fall back to
@@ -196,6 +201,8 @@ public class MainActivity extends Activity {
         tunnelWeb = new TunnelWeb(this);
         web.addJavascriptInterface(tunnelWeb.bodies, "AliceTunnel");
         cloudWeb = new CloudWeb(this, tunnelWeb.bodies);
+        events = new LiveEvents(tunnelWeb::events, cloudWeb::events);
+        events.attach(web);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -305,11 +312,14 @@ public class MainActivity extends Activity {
     }
 
     /** The computer couldn't be reached: the app's small built-in error page (retry / change the address). */
-    private void showOffline(String why) {
-        if (pageFailed) return;
+    private void showOffline(String why) { showOffline(why, false); }
+
+    /** old: it isn't the computer, the phone's WebView has to be updated first. */
+    private void showOffline(String why, boolean old) {
+        if (pageFailed || web == null) return;
         pageFailed = true;
         String host = Uri.parse(Prefs.base(this)).getHost();
-        web.loadUrl("file:///android_asset/offline.html?host=" + Uri.encode(host == null ? "" : host) + "&why=" + Uri.encode(why));
+        web.loadUrl("file:///android_asset/offline.html?host=" + Uri.encode(host == null ? "" : host) + "&why=" + Uri.encode(why) + (old ? "&old=1" : ""));
         web.getSettings().setAllowFileAccess(true);
     }
 
@@ -347,6 +357,7 @@ public class MainActivity extends Activity {
         if (mic != null) mic.stop();
         if (tts != null) tts.shutdown();
         Calls.ring(this, false);
+        if (events != null) events.stop();
         if (web != null) web.destroy();
         super.onDestroy();
     }
@@ -543,6 +554,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void retry() {
             if (!bridgeAllowed()) return;
             ui.post(() -> open(null));
+        }
+
+        // From the offline page, when the WebView is too old for ALICE's pages.
+        @JavascriptInterface public void updateWebView() {
+            if (!bridgeAllowed()) return;
+            ui.post(() -> WebViewAge.update(MainActivity.this));
         }
     }
 

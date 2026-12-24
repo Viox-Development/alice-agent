@@ -34,13 +34,14 @@
        408, 429, 5xx: the backend or the way to it is in trouble          -> {down}
        401, 403: signed out or the phone's key no longer valid            -> {down, why: "auth"} (back after sign-in)
        409 id_reused: this id already carried another message              -> {error}
+       409 moved: the chat goes on somewhere else (#1055)                  -> {error}
        409 otherwise: the PC is busy (a job running, the background limit) -> {down, why: "busy"} (a few tries)
        anything else (400, 404, 413, ...)                                  -> {error} */
   function sendResult(status, body) {
     const error = (body && body.error) || "HTTP " + status;
     if (DOWN(status) || status === 408 || status === 429 || status >= 500) return { down: true, error };
     if (status === 401 || status === 403) return { down: true, why: "auth", error };
-    if (status === 409) return body && body.code === "id_reused" ? { error } : { down: true, why: "busy", error };
+    if (status === 409) return body && (body.code === "id_reused" || body.code === "moved") ? { error } : { down: true, why: "busy", error };
     return { error };
   }
 

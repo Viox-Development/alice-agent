@@ -20,9 +20,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
+from alice.core.modes import program_name
 from alice.i18n import _
 
 GAME_KEY = "pc.proc.aces.exe.cpu"   # the core writes this every 15 s while War Thunder is open
+GAME_KEYS = (GAME_KEY, "pc.proc.aces.cpu")  # on Linux the game's process has no ".exe" (#1831)
 SESSION_GAP = 2 * 3600.0            # new session if it is reopened after a break this long
 SIX_BEFORE_DEATH = 45.0             # "Arkanda düşman" (enemy behind) said this long before the end: hit from behind
 HR_HIGH = 120.0
@@ -32,6 +34,7 @@ MIN_SESSIONS = 3
 APP_NAMES = {"aces.exe": "War Thunder", "dcs.exe": "DCS", "opera.exe": "Opera", "chrome.exe": "Chrome",
              "discord.exe": "Discord", "code.exe": "VS Code", "claude.exe": "Claude", "spotify.exe": "Spotify",
              "steam.exe": "Steam", "whatsapp.root.exe": "WhatsApp", "blender.exe": "Blender"}
+_BY_PROGRAM = {program_name(k): v for k, v in APP_NAMES.items()}
 MODE_NAMES = {"normal": "normal", "dev": "development", "flight": "flight", "quiet": "quiet"}
 
 
@@ -49,6 +52,11 @@ class Snapshot:
     hr: float | None = None
     next_game: float | None = None  # expected War Thunder launch based on habit
     advice: list[str] = field(default_factory=list)
+
+
+def app_name(process: str) -> str:
+    """The name people know a program by, from its process name with or without ".exe"."""
+    return _BY_PROGRAM.get(program_name(process), process.rsplit(".", 1)[0])
 
 
 # ------------------------------------------------------------------ habit
@@ -84,7 +92,7 @@ def _habit_at(starts: list[float], day: datetime) -> float:
 
 
 def game_times(store: Any, now: float, days: int = 28) -> list[float]:
-    return [t for t, _v in store.series(GAME_KEY, since=now - days * 86400)]
+    return sorted(t for key in GAME_KEYS for t, _v in store.series(key, since=now - days * 86400))
 
 
 # ---------------------------------------------------------------------- now
@@ -98,9 +106,8 @@ def snapshot(store: Any, now: float | None = None, flights: list[dict[str, Any]]
     snap = Snapshot(at=now, mode=MODE_NAMES.get(str(state.get("mode") or ""), str(state.get("mode") or "")))
     fg = store.last("pc.foreground")
     if fg and now - fg[0] < 120 and fg[2]:
-        snap.app = APP_NAMES.get(fg[2].lower(), fg[2].rsplit(".", 1)[0])
-    game = store.last(GAME_KEY)
-    snap.in_game = bool(game and now - game[0] < 60)
+        snap.app = app_name(fg[2])
+    snap.in_game = any(game and now - game[0] < 60 for game in map(store.last, GAME_KEYS))
     hr = store.last("watch.hr")
     if hr and now - hr[0] < 120 and hr[1]:
         snap.hr = float(hr[1])

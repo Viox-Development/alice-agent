@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from alice import leave
 from evals.mind.cases import CASES, KINDS, Hard
 
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "mind"
@@ -215,4 +216,4 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     code = main()
     sys.stdout.flush()
-    os._exit(code)  # ALICE's own threads don't end by themselves
+    leave.at_once(code)  # ALICE's own threads don't end by themselves
