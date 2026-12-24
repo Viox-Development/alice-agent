@@ -122,7 +122,10 @@ done is told as done even when the window came to the front, with the word not t
 
 On Windows UI Automation gives an element the keyboard before each Invoke, Toggle or SetValue, and its window comes to
 the front with it. `UiaElement` reads there what the element can do, and does it through its accessible object
-(LegacyIAccessible), which leaves the window where it is. An element without one is refused before anything is sent.
+(LegacyIAccessible), which leaves the window where it is. A classic button gets a posted `BM_CLICK`. A call that hasn't
+come back after 2 seconds (the button opened a dialog) counts as "may have been done". An element without an accessible
+object is refused before anything is sent. Chromium takes nothing for a page that other windows cover completely, and
+the answer says that.
 
 What each system can do (`alice/modes/background/capabilities.py`; a test keeps this table equal to the code):
 

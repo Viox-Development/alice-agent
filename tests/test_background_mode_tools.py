@@ -152,7 +152,7 @@ def test_an_element_that_offers_nothing_quiet_is_refused_before_it_is_touched(se
         desktop.ui_act(setup.ctx, 2, "click")
     setup.button.action = "Press"
     setup.button.element_info.element.CurrentIsEnabled = False  # a browser's page that is covered completely says so too
-    with pytest.raises(policy.BackgroundRefusalError, match="disabled now"):
+    with pytest.raises(policy.BackgroundRefusalError, match="other windows cover all of it"):
         desktop.ui_act(setup.ctx, 2, "click")
     setup.ctx.state["ui_elems"][1].iface_value.CurrentIsReadOnly = True
     with pytest.raises(policy.BackgroundRefusalError, match="read-only"):
