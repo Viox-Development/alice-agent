@@ -49,6 +49,21 @@ def test_a_note_opens_when_the_home_is_reached_through_a_link(installed, tmp_pat
         kasa.note_path("../outside.md")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs a right there")
+def test_a_link_in_the_vault_that_leads_out_of_it_is_refused(vault, tmp_path):
+    """Also into a folder beside the vault whose name begins with the vault's own."""
+    beside = vault.with_name(vault.name + "-other")
+    for i, place in enumerate((tmp_path, beside)):
+        place.mkdir(exist_ok=True)
+        (place / "secret.md").write_text("secret", encoding="utf-8")
+        (vault / f"way{i}").symlink_to(place, target_is_directory=True)
+        try:
+            with pytest.raises(ValueError):
+                kasa.read_note(f"way{i}/secret.md")
+        finally:
+            (vault / f"way{i}").unlink()
+
+
 def test_the_bundled_engine_is_the_release_with_its_license():
     assert (kasa.UPSTREAM / "LICENSE").read_text(encoding="utf-8").startswith("MIT License")
     assert kasa.upstream_version().count(".") == 2

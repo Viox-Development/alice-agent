@@ -178,7 +178,7 @@ function matches(n, q, root) {
 const plain = (s) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 function parse(html, into, doc) {
   let here = into;
-  for (const m of html.matchAll(/<!--[^]*?-->|<!doctype[^>]*>|<script([^>]*)>([^]*?)<\/script>|<style[^>]*>[^]*?<\/style>|<\/([\w-]+)>|<([\w-]+)((?:\s+[\w:-]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]*))?)*)\s*(\/?)>|([^<]+)/gi)) {
+  for (const m of html.matchAll(/<!--[^]*?-->|<!doctype[^>]*>|<script([^>]*)>([^]*?)<\/script>|<style[^>]*>[^]*?<\/style>|<\/([\w-]+)>|<([\w-]+)((?:\s+[\w:-]+(?:=(?:"[^"]*"|'[^']*'|[^\s"'>][^\s>]*)?)?)*)\s*(\/?)>|([^<]+)/gi)) {
     if (m[7] !== undefined) { if (m[7].trim()) here.append(plain(m[7].replace(/\s+/g, " "))); continue; }
     if (m[3]) { for (let n = here; n && n !== into; n = n.parentNode) if (n.tagName === m[3].toUpperCase()) { here = n.parentNode; break; } continue; }
     const script = m[2] !== undefined, tag = script ? "script" : m[4];

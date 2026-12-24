@@ -104,14 +104,20 @@ def _extract(archive: Path, dest: Path) -> None:
                 if hasattr(tarfile, "data_filter"):
                     # "data" filter: rejects absolute paths, "..", links outside folder, device files, and setuid.
                     t.extractall(out, filter="data")
-                else:  # pragma: no cover - older Python without filter: perform the same checks manually
+                else:  # Python 3.11.0 to 3.11.3 have no filter: the same checks by hand, and each entry written here
                     root = out.resolve()
                     for m in t.getmembers():
                         target = (out / m.name).resolve()
                         if (not (m.isfile() or m.isdir()) or os.path.isabs(m.name)
                                 or (target != root and root not in target.parents)):
                             raise ValueError(f"unsafe entry in the archive: {m.name}")
-                    t.extractall(out)
+                        if m.isdir():
+                            target.mkdir(parents=True, exist_ok=True)
+                            continue
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        with t.extractfile(m) as src, open(target, "wb") as f:  # type: ignore[union-attr]
+                            shutil.copyfileobj(src, f)
+                        target.chmod(0o755 if m.mode & 0o100 else 0o644)  # runnable stays runnable, nothing else (no setuid)
         entries = list(out.iterdir())
         top = entries[0] if len(entries) == 1 and entries[0].is_dir() else out
         # Copy over what is there: files are replaced, folders are merged, nothing already in dest is removed.

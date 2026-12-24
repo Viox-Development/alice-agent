@@ -224,7 +224,8 @@ function show(tab) {
   S.tab = tab;
   $$("#views .view").forEach((v) => { v.hidden = v.dataset.tab !== tab; });
   try { localStorage.setItem("alice-tab", tab); } catch (e) { /* private window */ }
-  RENDER[tab]();
+  const draw = RENDER[tab];
+  if (typeof draw === "function") draw();
 }
 // Opens a detail page over a tab (project, agent, automations...). The Android back key and "‹" close it.
 function push(tab, title, build, backLabel) {

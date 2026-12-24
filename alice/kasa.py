@@ -483,11 +483,14 @@ def note_path(rel: str) -> Path:
     rel = (rel or "").replace("\\", "/").strip().lstrip("/")
     if not rel:
         raise ValueError("no path")
-    vault = vault_dir().resolve()
-    path = (vault / rel).resolve()
-    if not path.is_relative_to(vault) or path == vault or not _visible(path.relative_to(vault)):
+    root = os.path.realpath(vault_dir())
+    full = os.path.realpath(os.path.join(root, rel))
+    if not full.startswith(root + os.sep):  # links are followed first, so one that leads out of the vault is refused too
         raise ValueError("not a vault note")
-    return vault_dir() / path.relative_to(vault)  # as _notes() names it, also when the home is reached through a link
+    inside = Path(full).relative_to(root)
+    if not _visible(inside):
+        raise ValueError("not a vault note")
+    return vault_dir() / inside  # as _notes() names it, also when the home is reached through a link
 
 
 def _notes() -> list[Path]:

@@ -368,7 +368,12 @@ class SetupPanel:
             return {"ok": False, "error": _("the name must use lowercase letters, digits, - or _ and start with a letter")}
         folder = plugins.plugin_dir()
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{name.replace('-', '_')}.py"
+        # the name is one plain word already; the folder check doesn't rest on that alone
+        root = os.path.realpath(folder)
+        full = os.path.realpath(os.path.join(root, f"{name.replace('-', '_')}.py"))
+        if not full.startswith(root + os.sep):
+            return {"ok": False, "error": _("the name must use lowercase letters, digits, - or _ and start with a letter")}
+        path = folder / os.path.basename(full)
         if path.exists():
             return {"ok": False, "error": _("already exists: {path}", path=path)}
         path.write_text(plugins.TEMPLATE.format(name=name.replace("-", "_")), encoding="utf-8")

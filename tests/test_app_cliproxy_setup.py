@@ -189,6 +189,41 @@ def test_a_flat_tar_is_left_as_it_is(tmp_path):
     assert (dest / "cli-proxy-api").read_bytes() == b"ELF"
 
 
+def _tar(path, *entries):
+    with tarfile.open(path, "w:gz") as t:
+        for name, more in entries:
+            info = tarfile.TarInfo(name)
+            body = more.pop("body", b"")
+            info.size = len(body)
+            for k, v in more.items():
+                setattr(info, k, v)
+            t.addfile(info, io.BytesIO(body))
+    return path
+
+
+def test_a_python_without_the_tar_filter_unpacks_the_same(tmp_path, monkeypatch):
+    """Python 3.11.0 to 3.11.3 have no tarfile.data_filter."""
+    monkeypatch.delattr(tarfile, "data_filter")
+    archive = _tar(tmp_path / "a.tar.gz", ("docs", {"type": tarfile.DIRTYPE}), ("docs/README.md", {"body": b"r", "mode": 0o644}),
+                   ("cli-proxy-api", {"body": b"ELF", "mode": 0o4755}))
+    dest = tmp_path / "out"
+    cs._extract(archive, dest)
+    assert (dest / "docs" / "README.md").read_bytes() == b"r" and (dest / "cli-proxy-api").read_bytes() == b"ELF"
+    if os.name != "nt":
+        assert (dest / "cli-proxy-api").stat().st_mode & 0o7777 == 0o755  # runnable, and the setuid bit is dropped
+        assert (dest / "docs" / "README.md").stat().st_mode & 0o7777 == 0o644
+
+
+@pytest.mark.parametrize("entry", [("../out.txt", {"body": b"x"}), ("/out.txt", {"body": b"x"}),
+                                   ("link", {"type": tarfile.SYMTYPE, "linkname": "/etc/passwd"})])
+def test_a_python_without_the_tar_filter_refuses_what_leaves_the_folder(tmp_path, monkeypatch, entry):
+    monkeypatch.delattr(tarfile, "data_filter")
+    archive = _tar(tmp_path / "a.tar.gz", (entry[0], dict(entry[1])))
+    with pytest.raises(ValueError, match="unsafe entry"):
+        cs._extract(archive, tmp_path / "out")
+    assert not (tmp_path / "out.txt").exists() and not list((tmp_path / "out").iterdir())
+
+
 # ---------------------------------------------------------------- keys and config
 
 
