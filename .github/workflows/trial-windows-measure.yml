@@ -1,0 +1,41 @@
+name: Trial windows-measure
+# Temporary trial for #1175 on branch trial/windows-measure: idle use of the core and the window. Not for main.
+on:
+  push:
+    branches: [trial/windows-measure]
+permissions:
+  contents: read
+jobs:
+  idle:
+    name: idle (${{ matrix.kind }})
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [fresh, long]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[all]" pillow
+      - name: The computer
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, TotalVisibleMemorySize | Format-List
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
+          Get-CimInstance Win32_VideoController | Select-Object Name, AdapterRAM, DriverVersion | Format-List
+          (Get-Counter -ListSet "GPU Process Memory" -ErrorAction SilentlyContinue | Out-String)
+      - name: Idle for 15 minutes
+        env:
+          PYTHONUTF8: "1"
+          KIND: ${{ matrix.kind }}
+        run: python -u trial/idle_measure.py out $env:KIND 15
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: trial-idle-${{ matrix.kind }}
+          path: out/
+          retention-days: 14
