@@ -248,3 +248,16 @@ def test_platform_changes_reads_the_git_diff(tmp_path):
     with contextlib.redirect_stdout(out):
         pc.main(head, run("rev-parse", "HEAD").strip())
     assert out.getvalue().strip() == "true"  # a deleted file is read as it was
+
+
+def test_the_coverage_report_reaches_the_code_quality_page_without_a_second_test_run():
+    jobs = _ci_jobs()
+    upload = jobs["coverage-badge"]
+    assert "uses: actions/upload-code-coverage@v1\n" in upload and "code-quality: write" in upload
+    assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n" in upload
+    assert "pytest" not in upload.replace("code-coverage/pytest", "")
+    # the job that runs a PR's code asks for no write permission
+    assert ": write" not in jobs["test"]
+    # by package, the report names files by their path in the repo; `--cov=alice` drops the leading alice/
+    assert "--cov --cov-config=.github/coverage.ini " in jobs["test"]
+    assert "source_pkgs = alice\n" in (ROOT / ".github" / "coverage.ini").read_text(encoding="utf-8")
