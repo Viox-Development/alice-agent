@@ -344,10 +344,6 @@ def isolated_home(tmp_path, monkeypatch):
     # start a real core. Tests of handed_to_core call the real function they imported before this patch.
     monkeypatch.setattr(app_attach, "handed_to_core", lambda: False)
     monkeypatch.delenv("ALICE_OPEN_WINDOW", raising=False)
-    from alice.app import cliproxy
-
-    # A test that builds the app server must not download CLIProxyAPI from GitHub and start it.
-    monkeypatch.setattr(cliproxy, "start_in_background", lambda install=False, version="": None)
     from alice.providers import chatgpt
 
     # A saved ChatGPT model list without a date counts as old and is read again from chatgpt.com in the background,
@@ -437,6 +433,38 @@ def no_google_calls(monkeypatch, tmp_path):
     look = live_models.look
     monkeypatch.setattr(live_models, "look", lambda key, get=None: look(key, get or offline))
     monkeypatch.setattr(fillers, "gemini_fillers", lambda cfg, voice, key: fillers.Fillers(voice, None, tmp_path))
+
+
+class _OfflineHttpx(types.ModuleType):
+    """httpx as alice/app/cliproxy_setup.py sees it in tests: a request to GitHub fails the test that made it.
+    Everything else is httpx's own, and a test's fake Client or stream (monkeypatch.setattr(cs.httpx, ...)) wins."""
+
+    def __getattr__(self, name: str) -> Any:
+        import httpx
+
+        return getattr(httpx, name)
+
+    @staticmethod
+    def Client(*_a: Any, **_kw: Any) -> Any:  # noqa: N802 - httpx's own name
+        raise AssertionError("a test asked GitHub for CLIProxyAPI: fake the release, the checksums and the download")
+
+    @staticmethod
+    def stream(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("a test downloaded CLIProxyAPI from GitHub: fake the download")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def no_cliproxy_download():
+    """A test that builds the app server must not download CLIProxyAPI from GitHub and start it. Session-wide, so a
+    server that a module- or class-scoped fixture starts (before any test's own fixtures run) is covered too: the one of
+    tests/test_web_page.py asked GitHub for the release (#1818). Tests of start_in_background keep the real one, taken
+    at import time; tests of the installer fake httpx's Client and stream, or the release and download, themselves."""
+    from alice.app import cliproxy, cliproxy_setup
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cliproxy, "start_in_background", lambda install=False, version="": None)
+        mp.setattr(cliproxy_setup, "httpx", _OfflineHttpx("httpx"))
+        yield
 
 
 @pytest.fixture(autouse=True)
