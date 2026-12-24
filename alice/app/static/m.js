@@ -1289,7 +1289,7 @@ async function moveChat(s) {
   }
   let r = await api("/api/session/move", { id: s.id, to: "cloud" });
   if (r && r.code === "ask") {
-    if (!(await confirmSheet(_("Continue this chat in the cloud?"), (r && r.error) || "", _("Continue in the cloud")))) return;
+    if (!(await confirmSheet(_("Continue this chat in the cloud?"), r.error || "", _("Continue in the cloud")))) return;
     toast(_("Moving the chat…"));
     r = await api("/api/session/move", { id: s.id, to: "cloud", agree: true });
   }

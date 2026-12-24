@@ -248,7 +248,8 @@ def drop(sid: str) -> None:
 
 
 def kept(sid: str) -> bool:
-    return (sess.sessions_dir() / f"{sid}.json").is_file()
+    """Is there such a chat here? Asked of the folder, so an id from outside never becomes a path."""
+    return any(f.stem == sid for f in sess.sessions_dir().glob("*.json"))
 
 
 def came_from(host: str, sid: str) -> str:
