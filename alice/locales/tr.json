@@ -3236,6 +3236,7 @@
  "This browser can't record.": "Bu tarayıcı ses kaydedemiyor.",
  "This browser can't show notifications.": "Bu tarayıcı bildirim gösteremiyor.",
  "This browser can't use your fingerprint or face here. Choose another way.": "Bu tarayıcı burada parmak izini ya da yüzünü kullanamıyor. Başka bir yol seç.",
+ "This browser is too old for this page. Update it and open the page again. On Android, update Chrome and Android System WebView.": "Bu tarayıcı bu sayfa için çok eski. Güncelle ve sayfayı yeniden aç. Android'de Chrome'u ve Android System WebView'ı güncelle.",
  "This browser's notification service isn't one that ALICE can use.": "Bu tarayıcının bildirim hizmeti ALICE'in kullanabildiklerinden biri değil.",
  "This chat": "Bu sohbet",
  "This chat handed work to {n} agents, and none is working now.": "Bu sohbet {n} ajana iş verdi, şu an hiçbiri çalışmıyor.",

@@ -508,3 +508,26 @@ def test_the_password_as_the_second_step_goes_back_to_the_choice():
         await back("password");
         eq(view(), "second");
         """)
+
+
+def test_an_old_browser_is_told_to_update():
+    """#1837: scripts it can't read left the page without a button and without a word."""
+    page = (STATIC / "account.html").read_text(encoding="utf-8")
+    assert page.index("/old-browser.js") < page.index("/i18n.js") < page.index("/account-page.js")  # it has to be there first
+    assert re.search(r'<p [^>]*id="old" hidden', page)
+    own = (STATIC / "old-browser.js").read_text(encoding="utf-8")
+    assert not re.search(r"=>|\b(let|const|class)\b|`|\?\.|\?\?", own)  # words an old browser knows
+    script = """
+        const on = {}, note = { hidden: true };
+        globalThis.window = { addEventListener: (t, f) => { on[t] = f; } };
+        globalThis.document = { readyState: "loading", getElementById: (id) => (id === "old" ? note : null),
+          addEventListener: (t, f) => { on[t] = f; } };
+        %s
+        on.error({ message: "Script error." });
+        if (on.DOMContentLoaded) throw new Error("another error isn't about the browser's age");
+        on.error({ message: "Uncaught SyntaxError: Unexpected token ." });
+        on.DOMContentLoaded();
+        if (note.hidden) throw new Error("nothing was said");
+    """ % own
+    r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-2000:]

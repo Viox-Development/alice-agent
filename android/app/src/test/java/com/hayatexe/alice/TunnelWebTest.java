@@ -9,7 +9,11 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 
 public class TunnelWebTest {
     private static final String TAG = "<script src=\"/_alice/tunnel.js\"></script>";
@@ -20,6 +24,18 @@ public class TunnelWebTest {
                 TunnelWeb.withScript("<!doctype html><html><head lang=\"en\"><meta charset=\"utf-8\"></head>"));
         assertEquals("<HTML><HEAD>" + TAG + "<title>x</title>", TunnelWeb.withScript("<HTML><HEAD><title>x</title>"));
         assertEquals(TAG + "<p>no head</p>", TunnelWeb.withScript("<p>no head</p>"));
+    }
+
+    @Test
+    public void aFileIsAlwaysAskedForWhole() {  // #1836: a 304 can't be given to the page
+        Map<String, String> sent = new HashMap<>();
+        sent.put("Accept", "*/*");
+        sent.put("If-None-Match", "\"abc\"");
+        sent.put("if-modified-since", "Thu, 24 Dec 2026 10:00:00 GMT");
+        sent.put("Range", "bytes=0-1");
+        sent.put("X-Alice-Token", "mine");
+        Map<String, String> passed = TunnelWeb.passedOn(sent);
+        assertEquals(new HashSet<>(Arrays.asList("Accept", "Range")), passed.keySet());
     }
 
     private static String b64(String s) {
