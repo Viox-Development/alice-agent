@@ -628,6 +628,7 @@ def _close(ws) -> None:
 
 class LiveSession(CutIn):
     _bg_lock = threading.Lock()  # for (test) objects built with __new__; __init__ sets its own lock
+    _fill_lock = threading.Lock()  # likewise; guards the turn's filler claim between the tool calls' timers
     # Calls that wait their turn, when the user has moved on (#1606). `_n` numbers them as they come.
     STOP_SETTLE = 0.35  # s after the last piece of "dur": "kes" may still become "kesinlikle"
     STOP_LONGEST = 1.5  # s: ...and with somebody still heard, no longer than this
@@ -679,6 +680,7 @@ class LiveSession(CutIn):
         self._tools_q: queue.Queue | None = None  # the tool thread's queue
         self._bg = 0  # a running think: don't close the conversation until the answer comes (at most think_timeout)
         self._bg_lock = threading.Lock()  # _bg is changed from two threads (+= is not atomic)
+        self._fill_lock = threading.Lock()  # each tool call's filler timer runs on a thread of its own
         # At most this many tools per request: the model sometimes called run_command 40 times in a row without ever
         # getting back to the user, staying silent for two minutes. At the limit it is told to say what it has and ask
         # whether to continue.
@@ -1628,23 +1630,34 @@ class LiveSession(CutIn):
         """If the model called a tool this turn before speaking, play a short "bir saniye". If the tool chain runs
         long and nothing was heard for FILL_QUIET sec, play one more (some requests once waited 8-16 sec in silence)."""
         name = fc.get("name", "")
-        last = max(state.get("sound_at", 0.0), state.get("filled_at", 0.0))
-        quiet = bool(last) and time.monotonic() - last > self.FILL_QUIET
-        first = not state.get("spoke") and state.get("filled") != state.get("asked")
-        if (not getattr(self, "fillers_on", False) or name in self.NO_FILLER or out.playing
-                or not (first or (quiet and state.get("fills", 0) < 2))):
-            return
+        # Each tool call has a timer of its own (#1782): the turn is claimed under the lock before the sound is
+        # loaded, or a second timer passes the check while the first is still loading and both play.
+        with self._fill_lock:
+            last = max(state.get("sound_at", 0.0), state.get("filled_at", 0.0))
+            quiet = bool(last) and time.monotonic() - last > self.FILL_QUIET
+            first = not state.get("spoke") and state.get("filled") != state.get("asked")
+            if (not getattr(self, "fillers_on", False) or name in self.NO_FILLER or out.playing
+                    or not (first or (quiet and state.get("fills", 0) < 2))):
+                return
+            before = {k: state[k] for k in ("filled", "filled_at", "fills") if k in state}
+            state["filled"], state["filled_at"] = state.get("asked"), time.monotonic()
+            state["fills"] = state.get("fills", 0) + 1
         from alice.voice.fillers import user_tone
 
         try:
             pcm = self.fillers().get("think" if name == "think" else "tool", user_tone("".join(state.get("heard") or [])[-200:]))
         except Exception:  # noqa: BLE001 - no filler: stay silent, don't break the conversation
             pcm = None
-        if pcm:
-            state["filled"], state["filled_at"] = state.get("asked"), time.monotonic()
-            state["fills"] = state.get("fills", 0) + 1
-            out.put(pcm)
-            self.log(f"live filler played ({name})")
+        if not pcm:  # nothing to play: give the turn back, so a later tool call may still fill the silence
+            with self._fill_lock:
+                for k in ("filled", "filled_at", "fills"):
+                    if k in before:
+                        state[k] = before[k]
+                    else:
+                        state.pop(k, None)
+            return
+        out.put(pcm)
+        self.log(f"live filler played ({name})")
 
     def _run_background(self, ws, fc: dict[str, Any]) -> None:
         name = fc.get("name", "")
