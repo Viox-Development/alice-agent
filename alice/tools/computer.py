@@ -85,7 +85,7 @@ def _pyautogui():
         pyautogui.FAILSAFE_POINTS = corners
     from alice.modes import own
 
-    return own.wrap(pyautogui)  # ALICE's own mouse while she sends with it (Windows, #1747)
+    return own.wrap(pyautogui)  # ALICE's own mouse while she sends with it (#1747, #1827)
 
 
 def mouse_position() -> tuple[int, int] | None:
@@ -382,11 +382,14 @@ def _by_her_own_hand(names: list[str], seconds: float | None, rest: Any, other: 
     """The keys by ALICE's own keyboard, where she sends with that (alice/modes/own/). False: the caller presses them."""
     from alice.modes import own
 
-    if own.current() is None:
+    if (hand := own.current()) is None:
         return False
-    from pyautogui import _pyautogui_win as pw
+    if (codes := getattr(hand, "codes", None)) is not None:  # X11 (#1827)
+        vks = codes(names)
+    else:
+        from pyautogui import _pyautogui_win as pw
 
-    vks = [pw.keyboardMapping.get(n) for n in names]
+        vks = [pw.keyboardMapping.get(n) for n in names]
     if not names or not all(vks):
         return False  # the caller says which name is wrong
     return own.pressed(names, vks, seconds, rest, other)

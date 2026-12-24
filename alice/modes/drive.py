@@ -204,9 +204,12 @@ def _let_go() -> None:
 
 
 def _window_at(at: tuple[float, float] | None = None) -> tuple[int, str] | None:
-    """Windows: the window under `at` (None: the one with the keyboard) and its title. None: no answer, or another system."""
+    """The window under `at` (None: the one with the keyboard) and its title. None: no answer, or a system that can't tell: outside
+    Windows only X11 can, while ALICE has a hand of her own there."""
     if sys.platform != "win32":
-        return None
+        from alice.modes import own
+
+        return own.window_at(at)
     try:
         import ctypes
         import ctypes.wintypes as wintypes
@@ -740,6 +743,10 @@ def turn_over(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
         from alice.tools import going_on
 
         going_on.stop(ctx)
+    if not screen_task_running():
+        from alice.modes import own
+
+        own.turn_over(ctx)
     m = mon or monitor
     if m.driver in (0, _job(ctx)) and not screen_task_running():
         from alice.tools import screens
