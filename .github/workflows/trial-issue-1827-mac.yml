@@ -1,0 +1,22 @@
+name: Trial issue-1827 mac
+# Temporary: what an app that isn't in front takes on macOS (#1827). Not for main.
+on:
+  push:
+    branches: [trial/issue-1827-mac]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install -q pyobjc-framework-Quartz pyobjc-framework-Cocoa pyobjc-framework-ApplicationServices
+          pip install -q -e .
+          sw_vers; ls /Applications | grep -iE "chrome|firefox|edge|safari" || true
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where service in ('kTCCServiceAccessibility','kTCCServicePostEvent','kTCCServiceScreenCapture')" || true
+      - run: perl -e "alarm 600; exec @ARGV" python -u trial/mac_own.py

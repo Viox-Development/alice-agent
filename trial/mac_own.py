@@ -1,0 +1,153 @@
+"""What does an app that isn't in front take from CGEventPostToPid, while the user types and moves the mouse? (#1827)"""
+import os, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+import Quartz as Q
+import ApplicationServices as AX
+from AppKit import NSWorkspace, NSRunningApplication
+
+print("trusted", AX.AXIsProcessTrusted(), "may post", Q.CGPreflightPostEventAccess())
+T = Path(tempfile.mkdtemp())
+logs = {n: T / f"{n}.log" for n in ("target", "user")}
+procs = {n: subprocess.Popen([sys.executable, "trial/app.py", n, str(x), "100", str(logs[n])]) for n, x in (("target", 40), ("user", 520))}
+time.sleep(6)
+def front(): Q.CFRunLoopRunInMode(Q.kCFRunLoopDefaultMode, 0.01, False); a = NSWorkspace.sharedWorkspace().frontmostApplication(); return a.processIdentifier() if a else 0
+def top():  # the window list tells it without a run loop
+    for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements, 0):
+        if w["kCGWindowLayer"] == 0: return w["kCGWindowOwnerPID"]
+def windows(pid): return [(w["kCGWindowNumber"], dict(w["kCGWindowBounds"])) for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly, 0) if w["kCGWindowOwnerPID"] == pid and w["kCGWindowLayer"] == 0]
+def back(pid): NSRunningApplication.runningApplicationWithProcessIdentifier_(pid).activateWithOptions_(3); time.sleep(.6)
+P, U = procs["target"].pid, procs["user"].pid
+print("target", P, windows(P), "user", U, windows(U), "in front", front(), top())
+for n, p in logs.items(): print(n, p.read_text().replace("\n", " | "))
+if not windows(P) or not windows(U):
+    print([(w["kCGWindowOwnerName"], w["kCGWindowLayer"], dict(w["kCGWindowBounds"])) for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionAll, 0)][:30]); sys.exit("no windows")
+wid, box = windows(P)[0]
+ox, oy = box["X"], box["Y"] + box["Height"] - 300  # top left of the content
+at = {"field": (ox + 200, oy + 38), "button": (ox + 80, oy + 75), "pad": (ox + 100, oy + 200), "eager": (ox + 290, oy + 200)}
+src = Q.CGEventSourceCreate(Q.kCGEventSourceStatePrivate)
+
+def mouse(kind, xy, how, button=0, n=1):
+    e = Q.CGEventCreateMouseEvent(src, kind, xy, button)
+    Q.CGEventSetIntegerValueField(e, Q.kCGMouseEventClickState, n)
+    if "window" in how:
+        Q.CGEventSetIntegerValueField(e, Q.kCGMouseEventWindowUnderMousePointer, wid)
+        Q.CGEventSetIntegerValueField(e, Q.kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, wid)
+    Q.CGEventPostToPid(P, e)
+def click(xy, how, button=0, n=1):
+    down, up = ((1, 2), (3, 4))[button]
+    mouse(5, xy, how); time.sleep(.02)
+    for i in range(1, n + 1):
+        mouse(down, xy, how, button, i); time.sleep(.03); mouse(up, xy, how, button, i); time.sleep(.03)
+def key(code, flags=0, text=None):
+    for d in (True, False):
+        e = Q.CGEventCreateKeyboardEvent(src, code, d); Q.CGEventSetFlags(e, flags)
+        if text: Q.CGEventKeyboardSetUnicodeString(e, len(text), text)
+        Q.CGEventPostToPid(P, e); time.sleep(.01)
+def text(s):
+    for ch in s: key(0, 0, ch)
+def ax_app(): return AX.AXUIElementCreateApplication(P)
+def ax_focus():
+    err, ws = AX.AXUIElementCopyAttributeValue(ax_app(), "AXWindows", None)
+    if err or not ws: return f"no windows ({err})"
+    err, kids = AX.AXUIElementCopyAttributeValue(ws[0], "AXChildren", None)
+    f = next(k for k in kids if AX.AXUIElementCopyAttributeValue(k, "AXRole", None)[1] == "AXTextField")
+    return AX.AXUIElementSetAttributeValue(f, "AXFocused", True), AX.AXUIElementSetAttributeValue(ws[0], "AXMain", True)
+
+def step(name, do):
+    for p in logs.values(): p.write_text("")
+    if front() != U: back(U)
+    if front() != U: print("STEP", name, "- the user's app would not come back"); return
+    typed, stop, moved, away, places = [0], threading.Event(), [0], set(), [0]
+    real = Q.CGEventSourceCreate(Q.kCGEventSourceStateHIDSystemState)
+    def user():
+        i = 0
+        while not stop.is_set():
+            for d in (True, False):
+                e = Q.CGEventCreateKeyboardEvent(real, 32, d); Q.CGEventSetFlags(e, 0); Q.CGEventPost(Q.kCGHIDEventTap, e)
+            typed[0] += 1; i += 1
+            want = (700 + i % 40, 520 + i % 25)
+            Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(real, 5, want, 0)); time.sleep(.02)
+            got = Q.CGEventGetLocation(Q.CGEventCreate(None))
+            if abs(got.x - want[0]) > 1 or abs(got.y - want[1]) > 1: places[0] += 1
+            if top() != U: away.add(top())
+            time.sleep(.01)
+    t = threading.Thread(target=user); t.start(); time.sleep(.3)
+    try: said = do()
+    except Exception as e: said = f"{type(e).__name__}: {e}"
+    time.sleep(.6); stop.set(); t.join(); time.sleep(.3)
+    lines = [l.split(" ", 1)[1] for l in logs["target"].read_text().splitlines()]
+    mine = [l for l in logs["user"].read_text().splitlines() if "field text" in l]
+    users = [l.split(" ", 1)[1] for l in logs["user"].read_text().splitlines() if "field text" not in l]
+    print(f"STEP {name:44s} target heard {lines[:14]}{'...' + str(len(lines)) if len(lines) > 14 else ''} | said {said} | user typed {typed[0]} arrived {len(mine)}, pointer elsewhere {places[0]}, other app in front {away or 'never'}, front at the end {'user' if front() == U else front()} {users[:6]}", flush=True)
+    if front() != U: back(U)
+
+import signal
+signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("took too long")))
+sys.path.insert(0, os.getcwd())
+import functools, http.server
+from alice.modes.own.mac import MacHand, MacOS
+api = MacOS(); hand = MacHand(api, show=lambda x, y: None)
+def value(xy):
+    err, el = AX.AXUIElementCopyElementAtPosition(AX.AXUIElementCreateApplication(PID), *xy, None)
+    return None if err else AX.AXUIElementCopyAttributeValue(el, "AXValue", None)[1]
+def title(): return [w.title for w in api._windows() if w.pid == PID]
+def tries(where, xy, second=None, more=()):
+    signal.alarm(90)
+    try:
+        for name, do in (("click the field, type", lambda: (hand.click(*xy), hand.text("ışık Ğ 🙂"))),
+                         ("backspace, left, type", lambda: (hand.keys(["backspace"], [1]), hand.keys(["left"], [1]), hand.text("z"))),
+                         ("shift+left twice, type", lambda: (hand.keys(["shift", "left"], [1, 1]), hand.keys(["shift", "left"], [1, 1]), hand.text("s"))),
+                         ("ctrl+a, type", lambda: (hand.keys(["ctrl", "a"], [1, 1]), hand.text("A"))),
+                         ("ctrl+e, type", lambda: (hand.keys(["ctrl", "e"], [1, 1]), hand.text("E"))),
+                         ("alt+left, type", lambda: (hand.keys(["alt", "left"], [1, 1]), hand.text("o"))),
+                         ("alt+backspace", lambda: hand.keys(["alt", "backspace"], [1, 1])),
+                         ("end, shift+home, type", lambda: (hand.keys(["end"], [1]), hand.keys(["shift", "home"], [1, 1]), hand.text("new"))),
+                         ("tab, type", lambda: (hand.keys(["tab"], [1]), hand.text("tab"))), *more):
+            step(f"{where}: {name}", do)
+            print("     value", repr(value(xy)), "" if second is None else "second " + repr(value(second)), "titles", title(), "keyboard", hand.keyboard_window(), "field", hand.field(), flush=True)
+    except TimeoutError as e: print("STEP", where, e, flush=True)
+    finally: signal.alarm(0)
+PID = P
+print("cursor", api.cursor(), "corners", api.corners(), "active", api.active(), "user", U, "windows", api._windows())
+step("Cocoa: press the button", lambda: hand.click(*at["button"]))
+for name, do in (("double click", lambda: hand.click(*at["button"], clicks=2)), ("right click", lambda: hand.click(*at["button"], button="right")), ("the grey pad", lambda: hand.click(*at["pad"])),
+                 ("wheel", lambda: hand.scroll(-3, *at["pad"])), ("Cmd+A", lambda: hand.keys(["command", "a"], [1, 1]))): step("Cocoa: " + name, do)
+tries("Cocoa", at["field"], (ox + 300, oy + 76))
+page = T / "a.html"
+page.write_text("""<title>page</title><body style="margin:0;height:3000px"><input id=i style="position:fixed;left:20px;top:20px;width:300px;height:30px"><input id=j style="position:fixed;left:340px;top:20px;width:200px;height:30px"><button id=b style="position:fixed;left:20px;top:70px;width:200px;height:30px">Export</button><a href="#there" style="position:fixed;left:260px;top:70px">link</a>
+<script>let s=[];const t=w=>{if(s[s.length-1]!=w)s.push(w);document.title='page '+s.slice(-6).join(' ')};b.onclick=e=>t('clicked'+(e.isTrusted?'':'?'));i.oninput=()=>t('i['+i.value+']');j.oninput=()=>t('j['+j.value+']');onscroll=()=>t('scroll');onhashchange=()=>t('link')</script>""")
+web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(T)))
+threading.Thread(target=web.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{web.server_port}/a.html"
+note = T / "note.txt"; note.write_text("one two three\n")
+def pid_of(name): return next((w.pid for w in api._windows() if w.app == name), 0)
+CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={T/'chrome'}", url]
+for prog, cmd in (("TextEdit", ["open", "-g", "-a", "TextEdit", str(note)]), ("Safari", ["open", "-g", "-a", "Safari", url]), ("Google Chrome", CHROME)):
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(40):
+        time.sleep(1)
+        if any(w.app == prog and w.rect[3] - w.rect[1] > 200 and (prog == "TextEdit" or "page" in w.title or _ > 25) for w in api._windows()): break
+    PID = pid_of(prog); back(U)
+    if not PID: print(prog, "has no window", [(w.app, w.title) for w in api._windows()]); continue
+    box = next(w.rect for w in api._windows() if w.pid == PID)
+    found = None
+    signal.alarm(30)
+    try:
+        for y in range(box[1] + 30, box[1] + 260, 6):
+            thing = api.thing_at(PID, box[0] + 150, y); up, inside = thing, prog == "TextEdit"
+            for _ in range(12):
+                if up is None: break
+                inside = inside or up.role == "AXWebArea"; up = api.parent(up)
+            if y % 24 < 6: print("   at", y, thing and (thing.role, thing.name[:30]), inside)
+            if thing and inside and thing.role in ("AXTextField", "AXTextArea"): found = y + 6; break
+    except TimeoutError as e: print(prog, e)
+    finally: signal.alarm(0)
+    print("APP", prog, PID, box, "field at", found, title(), flush=True)
+    if found:
+        # out of the way of the user's window: whatever lies on top is hers to press
+        x = box[0] + 150
+        more = () if prog == "TextEdit" else (("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
+        w = api.window_at(x, found); print("   on top there", w)
+        tries(prog, (x, found), None if prog == "TextEdit" else (box[0] + 420, found), more)
+    subprocess.run(["kill", "-9", str(PID)])
+for p in procs.values(): p.kill()
