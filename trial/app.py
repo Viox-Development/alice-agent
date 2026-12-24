@@ -11,6 +11,7 @@ def say(*a): print(f"{time.time():.3f}", *a, file=f)
 class Pad(NSView):
     def acceptsFirstMouse_(self, e): return False  # as most views
     def acceptsFirstResponder(self): return True
+    @objc.python_method
     def p(self, e):
         q = self.convertPoint_fromView_(e.locationInWindow(), None)
         return f"{q.x:.0f},{q.y:.0f} n{e.clickCount()} win {e.windowNumber()}"

@@ -19,7 +19,8 @@ def back(pid): NSRunningApplication.runningApplicationWithProcessIdentifier_(pid
 P, U = procs["target"].pid, procs["user"].pid
 print("target", P, windows(P), "user", U, windows(U), "in front", front(), top())
 for n, p in logs.items(): print(n, p.read_text().replace("\n", " | "))
-if not windows(P) or not windows(U): sys.exit("no windows")
+if not windows(P) or not windows(U):
+    print([(w["kCGWindowOwnerName"], w["kCGWindowLayer"], dict(w["kCGWindowBounds"])) for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionAll, 0)][:30]); sys.exit("no windows")
 wid, box = windows(P)[0]
 ox, oy = box["X"], box["Y"] + box["Height"] - 300  # top left of the content
 at = {"field": (ox + 200, oy + 38), "button": (ox + 80, oy + 75), "pad": (ox + 100, oy + 200), "eager": (ox + 290, oy + 200)}
