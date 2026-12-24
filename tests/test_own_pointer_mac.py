@@ -23,7 +23,7 @@ class Fake:
         self.has_caret = None
         self.takes_caret, self.accepts, self.comes_up = True, True, False
         self.parents = {}
-        self.holds, self.wakes, self.woken = [], False, False
+        self.holds, self.woken = [], None
 
     def cursor(self):
         return self.at
@@ -62,9 +62,8 @@ class Fake:
     def value(self, thing):
         return self.holds.pop(0) if self.holds else None
 
-    def wake(self, pid):
-        self.woken = True
-        return self.wakes
+    def wake(self, pid, on=True):
+        self.woken = on
 
     def focus(self, thing):
         if self.takes_caret:
@@ -142,10 +141,10 @@ def test_chromiums_answer_about_the_last_point_presses_nothing_and_it_is_asked_a
 def test_an_emoji_the_app_dropped_is_said(world):
     api, hand, _ = world
     hand.click(30, 30)
-    api.holds = ["", "hi "]
+    api.holds = ["", "hi ", "hi "]
     with pytest.raises(ToolError, match="no 🙂"):
         hand.text("hi 🙂")
-    api.holds = ["", "hi 🙂"]
+    api.holds = ["", "hi ", "hi 🙂"]
     hand.text("hi 🙂")
     api.holds = []  # it doesn't say what it holds
     hand.text("hi 🙂")
@@ -154,7 +153,7 @@ def test_an_emoji_the_app_dropped_is_said(world):
 def test_a_field_that_holds_what_it_held_is_said_and_a_line_that_was_sent_is_not(world):
     api, hand, _ = world
     hand.click(30, 30)
-    api.holds = ["old", "old"]
+    api.holds = ["old"] * 40
     with pytest.raises(ToolError, match="held before"):
         hand.text("new")
     api.holds = ["", ""]
@@ -177,15 +176,16 @@ def test_a_page_of_safari_doesnt_tell_the_caret_so_it_is_the_field_she_clicked(w
 @pytest.mark.parametrize("wakes", [True, False])
 def test_chromium_is_asked_for_all_of_its_accessibility_before_it_presses(world, wakes):
     api, hand, _ = world
-    api.things[(50, 50)] = Thing("link", "AXLink")
-    api.wakes = wakes
-    api.press = lambda thing: api.woken and not api.pressed.append(thing.ref)
+    api.thing_at = lambda pid, x, y: Thing("link", "AXLink", actions=frozenset({"AXPress"} if api.woken and wakes else ()))
     if wakes:
         hand.click(50, 50)
-        assert api.pressed == ["link"]
+        assert api.pressed == ["link"] and api.woken
     else:
-        with pytest.raises(NotOwn, match="refused"):
+        with pytest.raises(NotOwn, match="no way to press"):
             hand.click(50, 50)
+        assert not api.pressed  # it would have said that all went well
+    hand.leave()
+    assert api.woken is False
 
 
 def test_nothing_is_typed_without_a_caret_or_a_window(world):
