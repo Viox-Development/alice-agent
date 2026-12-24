@@ -145,7 +145,7 @@ for prog, cmd in (("Safari", ["open", "-g", "-a", "Safari", url]), ("Google Chro
     if found:
         # out of the way of the user's window: whatever lies on top is hers to press
         x = box[0] + 150
-        more = () if prog == "TextEdit" else (("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the button again", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
+        more = () if prog == "TextEdit" else (("press the button", lambda: hand.click(box[0] + 100, found + 50)), ("press the button again", lambda: hand.click(box[0] + 100, found + 50)), ("press the link", lambda: print("   link3", chain(268, 45)) or hand.click(box[0] + 268, found + 45)), ("pagedown", lambda: hand.keys(["pagedown"], [1])))
         w = api.window_at(x, found); print("   on top there", w)
         if prog != "TextEdit":
             for dx, dy in ((100, 50), (268, 45)):
@@ -153,6 +153,12 @@ for prog, cmd in (("Safari", ["open", "-g", "-a", "Safari", url]), ("Google Chro
                     th = api.thing_at(PID, box[0] + dx, found + dy); chain = []
                     while th and len(chain) < 5: chain.append((th.role, th.rect, sorted(th.actions)[:4])); th = api.parent(th)
                     print("   there", dx, dy, chain); time.sleep(.15)
+        def chain(dx, dy):
+            th = api.thing_at(PID, box[0] + dx, found + dy); out = []
+            while th and len(out) < 4: out.append((th.role, th.rect, th.holds(box[0] + dx, found + dy), sorted(th.actions)[:1])); th = api.parent(th)
+            return out
+        print("   link0", chain(268, 45)); step(f"{prog}: press the link first", lambda: hand.click(box[0] + 268, found + 45)); print("   link1", chain(268, 45), title())
+        print("   link2", chain(268, 48), chain(262, 50))
         tries(prog, (x, found), None if prog == "TextEdit" else (box[0] + 420, found), more)
     if found and prog != "TextEdit":
         for dx, dy in ((100, 50), (268, 45)):
