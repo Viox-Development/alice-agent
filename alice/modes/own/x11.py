@@ -444,7 +444,10 @@ class XHand(OwnHand):
         return tuple(w for w in (self.window, self._worked) if w)
 
     def window_at(self, at: tuple[float, float] | None) -> tuple[int, str] | None:
-        """The window under a point (None: the one with the user's keyboard) and its title."""
+        """The window under a point (None: the one with the user's keyboard) and its title. Asked only while she works here: in Drive
+        mode nothing on this system looks it up."""
+        if not self.api.pair:
+            return None
         xid = self.api.active() if at is None else self.api.client(top) if (top := self.api.top_at(int(at[0]), int(at[1]))) else 0
         return (xid, self.api.title(xid)) if xid else None
 

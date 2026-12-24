@@ -11,6 +11,7 @@ python-xlib is there with pyautogui and pynput; the few requests it doesn't know
 from __future__ import annotations
 
 import functools
+import itertools
 import os
 import re
 import struct
@@ -20,7 +21,8 @@ import threading
 import time
 from typing import Any, NamedTuple
 
-NAME = re.compile(r"^ALICE (\d+)\.(\d+) pointer$")  # the process that made the pair, and when that started
+NAME = re.compile(r"^ALICE (\d+)\.(\d+)\.\d+ pointer$")  # the process that made the pair, and when that started
+COUNT = itertools.count(1)  # two chats may each have a pair
 SETTLED = 0.15  # s an app gets for what it still had of her pointer, after it has answered: GTK looks at it with its next frame
 ANSWERS = 1.0  # s
 MUTE = 0.4  # s for an app that has never been asked before
@@ -69,7 +71,7 @@ class X11:
         self.h: Any = None
         self.pair: tuple[int, int] | None = None  # (pointer, keyboard) while there is one
         self.lock = threading.RLock()
-        self.name = f"ALICE {os.getpid()}.{int(psutil.Process().create_time())}"
+        self.name = f"ALICE {os.getpid()}.{int(psutil.Process().create_time())}.{next(COUNT)}"
         self._probe = self.root.create_window(0, 0, 1, 1, 0, 0, window_class=2)  # InputOnly, never shown
         self._answered: dict[int, float] = {}  # when
         self._answers: dict[int, bool] = {}  # whether it does at all

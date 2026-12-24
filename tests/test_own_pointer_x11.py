@@ -474,6 +474,10 @@ def test_the_users_hand_in_her_window_is_seen(monkeypatch, x, hand):
     hand.click(1200, 300)
     monkeypatch.setattr(own, "_last", hand)
     assert drive._window_at((1200, 300)) == (APP, "Paint") and drive._window_at() == (USER, "Letter")
+    x.title = lambda w: "ALICE Live"
+    monkeypatch.setattr("alice.reflex.observers.BAR_TITLE", "ALICE Live")
+    with pytest.raises(ToolError, match="own bar"), drive.clear_of_bar((1200, 300)):
+        pass
     mon = drive.UserTakeoverMonitor(on_takeover=lambda: None)
     mon.within = hand.window_now
     mon.arm((0, 0))
@@ -649,4 +653,6 @@ def test_the_pair_of_another_alice_that_runs_is_left_alone(server):
     one, two = x11_api.X11(), x11_api.X11()
     one.ensure()
     assert two.clean() == [] and _alices(two)
+    two.ensure()  # nor do two chats get into each other's way
+    assert len(_alices(two)) == 8 and one.pair != two.pair and two.drop() and len(_alices(two)) == 4
     assert one.drop() and one.drop() and not _alices(two)

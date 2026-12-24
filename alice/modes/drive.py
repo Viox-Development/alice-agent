@@ -271,6 +271,9 @@ def clear_of_bar(*points: tuple[float, float] | None) -> Iterator[None]:
     if not hwnd:
         yield
         return
+    if sys.platform != "win32":  # X11, with ALICE's own mouse: the bar is not taken away there
+        raise ToolError("ALICE's own bar lies over that place, so nothing was sent there. Scroll so that the target is elsewhere, or ask "
+                        "the user to drag the bar away.")
     try:
         _show_window(hwnd, False)
         end = time.monotonic() + BAR_GOES
