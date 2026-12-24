@@ -607,6 +607,14 @@ class WakeWord:
         return hit
 
 
+def key_here(key: str, platform: str = "") -> str:
+    """[voice] ptt_key as this system can use it. The default is Scroll Lock, a key no Mac has: there push-to-talk is
+    off until another key is chosen, instead of an error that took the whole of voice with it (#1830)."""
+    if (platform or sys.platform) == "darwin" and key.strip().strip("<>").lower() == "scroll_lock":
+        return ""
+    return key
+
+
 class PushToTalk:
     """Global hotkey: pressed is True while it is held down. Key polling without a hook on Windows, pynput elsewhere."""
 
