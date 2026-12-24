@@ -174,25 +174,6 @@ jobs:
           label: code-coverage/pytest
           fail-on-error: false  # a failed upload is shown as an error on the run, but does not turn main red
 
-  # TEMPORARY: proves the upload on this PR; removed before the merge.
-  coverage-upload-trial:
-    needs: test
-    if: github.event_name == 'pull_request' && github.head_ref == 'ci/upload-code-coverage'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      code-quality: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: coverage
-      - run: head -c 900 coverage.xml
-      - uses: actions/upload-code-coverage@v1
-        with:
-          file: coverage.xml
-          language: Python
-          label: code-coverage/pytest
-
   # The Linux install the README tells people to run, on a clean Ubuntu.
   linux-install:
     needs: settle
