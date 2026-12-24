@@ -52,6 +52,10 @@ Windows'ta ALICE'in kendi faresi ve klavyesi var. O bir pencerede tıklayıp yaz
 devam et. Bazı adımlarda kısa süre seninkini kullanır: bir dosyayı ya da kartı sürüklemek, çoğu oyun, Windows tuşu.
 Hemen ardından fareni ve pencereni geri verir. Arka planda seninkini hiç almaz, yapamadığı adımı söyler.
 
+X11 kullanan Linux'ta bunlar Arka planda var: O çalışırken ekranda ikinci bir imleç görünür, işi bitince gider. Bu
+yolla her programın menüsünü açamaz, pencerelerin başlık çubuğuna basamaz ve masaüstünün kısayollarını kullanamaz. Bir
+program ona yine de menü açarsa kapatıp sana söyler. Arka planda oyun oynamaz, onun için Sür moduna geç.
+
 Her şeyde senin fareni kullansın istersen Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve klavyesi**
 seçeneğini kapat.
 

@@ -51,6 +51,11 @@ On Windows ALICE has her own mouse and keyboard. Go on working in another window
 some steps she needs yours for a moment: dragging a file or a card, many games, the Windows key. She gives the mouse and
 your window back right after. In Background she never takes them, and tells you which step she couldn't do.
 
+On Linux with X11 she has them in Background: a second pointer shows on the screen while she works, and goes when she is
+done. She can't open the menus of every program that way, press the title bar of a window or use your desktop's
+shortcuts. If a program has already shown her a menu, she closes it and tells you. She doesn't play games in Background;
+switch to Drive for that.
+
 To use your mouse for everything, turn off **A mouse and keyboard of her own** in Settings → ALICE → Computer control.
 
 ### Take over

@@ -251,8 +251,10 @@ class XHand(OwnHand):
         while self.clock() < end:
             if self.api.user_presses():
                 return  # theirs
-            if self.api.users_caught():
-                break
+            if self.api.users_caught() and not self.api.user_presses():
+                self.sleep(0.004)
+                if self.api.users_caught() and not self.api.user_presses():  # not a click of theirs between two looks
+                    break
             self.sleep(0.004)
         else:
             return
@@ -430,6 +432,14 @@ class XHand(OwnHand):
         """The window under a point (None: the one with the user's keyboard) and its title."""
         xid = self.api.active() if at is None else self.api.client(top) if (top := self.api.top_at(int(at[0]), int(at[1]))) else 0
         return (xid, self.api.title(xid)) if xid else None
+
+    def whose(self, points: list[tuple[int, int]]) -> list[Any]:
+        """The windows at these points, or the one her keys go to: for the apps the user keeps from her ([safety])."""
+        from alice.safety.privacy import WindowInfo
+
+        found = [self.api.client(top) if (top := self.api.top_at(*p)) else 0 for p in points] if points else [self.api.dialog(self.keyboard_window())]
+        front = self.api.active()
+        return [WindowInfo(self.api.title(w), self.api.process(w), None, w == front) for w in found if w]
 
     def users_window(self) -> tuple[int, int, int, int] | None:
         front = self.api.active()

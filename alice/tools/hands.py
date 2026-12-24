@@ -402,6 +402,8 @@ def _off_limits(ctx: ToolContext, step: Step, hand: Any = None) -> None:
                 found += [front] if front is not None else []
                 continue
             found += [w for w in windows if w.rect and w.rect[0] <= x < w.rect[2] and w.rect[1] <= y < w.rect[3]][:1]
+        if (whose := getattr(hand, "whose", None)) is not None:  # X11: the server says which window is on top there, whose place no list tells
+            found = whose([step.points[0], step.points[-1]] if step.points else [])
         for w in found:
             app = privacy.excluded_app(w, pol, front.title if front is not None else "")
             if app:

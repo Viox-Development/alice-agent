@@ -64,6 +64,12 @@ def core_cmd(argv: list[str]) -> int:
         # always be aborted. A failure is kept in global_kill_switch.problem; live/drive mode refuses to start then.
         if "--once" not in argv and not global_kill_switch.start_global_listener():
             print(f"[safety] {global_kill_switch.problem}", flush=True)
+        if "--once" not in argv:
+            import threading
+
+            from alice.modes import own
+
+            threading.Thread(target=own.clean, name="alice-own-clean", daemon=True).start()  # a pointer a crash left on the screen (X11)
         core = service.Core(cfg, decider=Decider.from_config(cfg, router), run_agent=service.make_agent_runner(cfg))
         core.prime()  # is DCS open: voice module chooses whether to use GPU based on this
         announce_update(core, updater)

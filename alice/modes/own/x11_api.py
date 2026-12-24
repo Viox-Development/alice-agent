@@ -254,6 +254,14 @@ class X11:
         except Exception:  # noqa: BLE001
             return False
 
+    def process(self, xid: int) -> str:
+        import psutil
+
+        try:
+            return psutil.Process(self._numbers(xid, "_NET_WM_PID")[0]).name()
+        except (IndexError, psutil.Error):
+            return ""
+
     def title(self, xid: int) -> str:
         for name in ("_NET_WM_NAME", "WM_NAME"):
             try:

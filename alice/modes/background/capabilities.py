@@ -51,11 +51,11 @@ MATRIX: dict[str, dict[str, str]] = {
         "toggle": "AT-SPI Action",
         "select": "AT-SPI Selection",
         "set_text": "AT-SPI EditableText",
-        "type_fallback": NO,
-        "click_point": NO,
-        "scroll": NO,
-        "keys": NO,
-        "shortcuts": NO,
+        "type_fallback": "a keyboard of her own",
+        "click_point": "a pointer of her own (XInput 2)",
+        "scroll": "a pointer of her own",
+        "keys": "a keyboard of her own",
+        "shortcuts": "a keyboard of her own; not the desktop's shortcuts",
     },
     "linux-wayland": {a: NO for a in ACTIONS},
 }
@@ -63,7 +63,8 @@ MATRIX: dict[str, dict[str, str]] = {
 NOTES = {
     "windows": "Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.",
     "macos": "ALICE needs the Accessibility permission.",
-    "linux-x11": "GTK4 apps can show an empty accessibility tree: nothing to act on.",
+    "linux-x11": "GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch "
+    "tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.",
     "linux-wayland": "No way to check the front window or to stop ALICE with a global shortcut without a portal.",
 }
 
