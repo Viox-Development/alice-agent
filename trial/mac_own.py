@@ -81,59 +81,75 @@ def step(name, do):
     print(f"STEP {name:44s} target heard {lines[:14]}{'...' + str(len(lines)) if len(lines) > 14 else ''} | said {said} | user typed {typed[0]} arrived {len(mine)}, pointer elsewhere {places[0]}, other app in front {away or 'never'}, front at the end {'user' if front() == U else front()} {users[:6]}", flush=True)
     if front() != U: back(U)
 
-for how in ("plain", "window"):
-    for where in ("button", "pad", "eager", "field"):
-        step(f"click {where} ({how})", lambda: click(at[where], how))
-    step(f"double click eager ({how})", lambda: click(at["eager"], how, 0, 2))
-    step(f"right click eager ({how})", lambda: click(at["eager"], how, 1))
-    def drag():
-        x, y = at["eager"]; mouse(1, (x - 60, y), how)
-        for i in range(30): mouse(6, (x - 60 + 4 * i, y + 2 * (i % 5)), how); time.sleep(.008)
-        mouse(2, (x + 60, y), how)
-    step(f"stroke eager ({how})", drag)
-    def wheel():
-        e = Q.CGEventCreateScrollWheelEvent(src, 1, 1, -3); Q.CGEventSetLocation(e, at["eager"])
-        if how == "window": Q.CGEventSetIntegerValueField(e, 91, wid); Q.CGEventSetIntegerValueField(e, 92, wid)
-        Q.CGEventPostToPid(P, e)
-    step(f"wheel eager ({how})", wheel)
-step("text, nothing done before", lambda: text("ışık Ğ"))
-step("AX focus on the field, text", lambda: (ax_focus(), time.sleep(.1), text("ışık Ğ"))[0])
-step("click the field (window), text", lambda: (click(at["field"], "window"), time.sleep(.1), text("abc")))
-step("click eager (window), then keys", lambda: (click(at["eager"], "window"), time.sleep(.1), text("abc")))
-step("Cmd+K", lambda: key(40, Q.kCGEventFlagMaskCommand))
-step("AX focus, Cmd+A, text", lambda: (ax_focus(), time.sleep(.1), key(0, Q.kCGEventFlagMaskCommand), text("new"))[0])
-
-# real programs: a page in each browser that says in its title what it hears
-page = T / "a.html"
-page.write_text("""<title>page</title><body style="margin:0;height:3000px"><input id=i style="position:fixed;left:20px;top:20px;width:300px;height:30px"><canvas id=c width=300 height=200 style="position:fixed;left:20px;top:100px;background:#aaa"></canvas>
-<script>let s=[];const t=w=>{if(s[s.length-1]!=w)s.push(w);document.title='page '+s.join(' ')};c.onmousedown=e=>t('down'+e.button);c.onmousemove=e=>e.buttons&&t('drag');c.onmouseup=()=>t('up');c.ondblclick=()=>t('dbl');c.oncontextmenu=()=>t('menu');i.oninput=()=>t('['+i.value+']');i.onfocus=()=>t('focus');onscroll=()=>t('scroll');onkeydown=e=>e.metaKey&&t('cmd'+e.key)</script>""")
+import signal
+signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("took too long")))
+CMD, SHIFT = Q.kCGEventFlagMaskCommand, Q.kCGEventFlagMaskShift
+def get(el, what): err, v = AX.AXUIElementCopyAttributeValue(el, what, None); return None if err else v
+def put(el, what, v): return AX.AXUIElementSetAttributeValue(el, what, v)
+def under(xy):
+    a = ax_app(); AX.AXUIElementSetMessagingTimeout(a, 2.0)
+    err, el = AX.AXUIElementCopyElementAtPosition(a, *xy, None)
+    return el
+def names(el): return None if el is None else (get(el, "AXRole"), AX.AXUIElementCopyActionNames(el, None)[1])
+def press(xy): el = under(xy); return names(el), None if el is None else AX.AXUIElementPerformAction(el, "AXPress")
+def focus(xy): el = under(xy); r = put(el, "AXFocused", True); time.sleep(.15); return names(el), r, get(el, "AXFocused")
+def value(xy): el = under(xy); return None if el is None else get(el, "AXValue")
+def select(xy, a_, n): el = under(xy); return put(el, "AXSelectedTextRange", AX.AXValueCreate(AX.kAXValueCFRangeType, (a_, n)))
+def bounded(do):
+    def f():
+        return do()
+    return f
+def tries(where, pre, xy, field2=None):
+    signal.alarm(75)
+    try:
+        for name, do in (("focus, text", lambda: (focus(xy), text("ışık Ğ"))),
+                         ("Backspace, Left, text", lambda: (key(51), key(123), text("z"))),
+                         ("select all by range, text", lambda: (select(xy, 0, 99), time.sleep(.1), text("new"))),
+                         ("Cmd+A, text", lambda: (key(0, CMD), time.sleep(.1), text("all"))),
+                         ("Shift+Left twice, text", lambda: (key(123, SHIFT), key(123, SHIFT), text("s"))),
+                         ("Tab, text", lambda: (key(48), time.sleep(.1), text("tab")))):
+            step(f"{where}: {name}", do)
+            print("     field", repr(value(xy)), "" if field2 is None else "second " + repr(value(field2)), "title", pre(), flush=True)
+    except TimeoutError as e: print("STEP", where, e, flush=True)
+    finally: signal.alarm(0)
+time.sleep(.2)
+at["second"] = (ox + 300, oy + 76)
+step("Cocoa: press the button by its place", lambda: press(at["button"]))
+tries("Cocoa", lambda: "", at["field"], at["second"])
 def title(pid):
-    err, ws = AX.AXUIElementCopyAttributeValue(AX.AXUIElementCreateApplication(pid), "AXWindows", None)
-    return [AX.AXUIElementCopyAttributeValue(w, "AXTitle", None)[1] for w in (ws or [])]
-for prog in ("Safari", "Google Chrome", "Firefox"):
-    if not os.path.exists(f"/Applications/{prog}.app"): print("not here:", prog); continue
-    subprocess.run(["open", "-g", "-a", prog, str(page)]); time.sleep(9)
-    app = next((a for a in NSWorkspace.sharedWorkspace().runningApplications() if a.localizedName() == prog), None)
-    if app is None: print(prog, "did not start"); continue
-    P = app.processIdentifier(); ws = [w for w in windows(P) if w[1]["Height"] > 200]
-    if not ws: print(prog, "has no window", title(P)); continue
-    wid, box = ws[0]
-    err, el = AX.AXUIElementCopyElementAtPosition(ax_app(), box["X"] + 200, box["Y"] + box["Height"] - 60, None)
-    web = None
-    while el is not None and not err:
-        if AX.AXUIElementCopyAttributeValue(el, "AXRole", None)[1] == "AXWebArea": web = el; break
-        err, el = AX.AXUIElementCopyAttributeValue(el, "AXParent", None)
-    top_ = box["Y"] + (87 if prog != "Safari" else 52)
-    if web is not None:
-        err, pos = AX.AXUIElementCopyAttributeValue(web, "AXPosition", None)
-        if not err: ok, pt = AX.AXValueGetValue(pos, AX.kAXValueCGPointType, None); top_ = pt.y
-    print(prog, P, box, "page at", top_, title(P))
-    c, i = (box["X"] + 150, top_ + 200), (box["X"] + 150, top_ + 35)
-    for how in ("plain", "window"):
-        for what, do in (("click canvas", lambda: click(c, how)), ("double click", lambda: click(c, how, 0, 2)), ("right click", lambda: click(c, how, 1)), ("click field, text", lambda: (click(i, how), time.sleep(.2), text("ışık"))),
-                         ("Cmd+A", lambda: key(0, Q.kCGEventFlagMaskCommand))):
-            before = title(P)
-            step(f"{prog}: {what} ({how})", do)
-            print("     title", before, "->", title(P), flush=True)
-    app.terminate()
+    a = AX.AXUIElementCreateApplication(pid); AX.AXUIElementSetMessagingTimeout(a, 2.0)
+    return [get(w, "AXTitle") for w in (get(a, "AXWindows") or [])]
+page = T / "a.html"
+page.write_text("""<title>page</title><body style="margin:0;height:3000px"><input id=i style="position:fixed;left:20px;top:20px;width:300px;height:30px"><input id=j style="position:fixed;left:340px;top:20px;width:200px;height:30px"><button id=b style="position:fixed;left:20px;top:70px;width:200px;height:30px">Export</button>
+<script>let s=[];const t=w=>{if(s[s.length-1]!=w)s.push(w);document.title='page '+s.slice(-6).join(' ')};b.onclick=()=>t('clicked');i.oninput=()=>t('i['+i.value+']');j.oninput=()=>t('j['+j.value+']');onscroll=()=>t('scroll')</script>""")
+note = T / "note.txt"; note.write_text("one two three\n")
+def running(name): return next((a for a in NSWorkspace.sharedWorkspace().runningApplications() if a.localizedName() == name), None)
+for prog, args in (("TextEdit", [str(note)]), ("Safari", [str(page)]), ("Google Chrome", [])):
+    if prog == "Google Chrome":
+        subprocess.Popen(["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", f"--user-data-dir={T/'chrome'}", page.as_uri()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else: subprocess.run(["open", "-g", "-a", prog, *args])
+    time.sleep(8)
+    app = running(prog)
+    ws = [w for w in windows(app.processIdentifier()) if w[1]["Height"] > 200] if app else []
+    if not ws: print(prog, "has no window", app and title(app.processIdentifier())); continue
+    P = app.processIdentifier(); wid, box = ws[0]
+    signal.alarm(20); top_ = None
+    try:
+        for y in range(int(box["Y"]) + 30, int(box["Y"]) + 260, 6):  # the first text field of the page, from the top
+            el = under((box["X"] + 150, y)); role = get(el, "AXRole") if el is not None else None
+            up = el; web = prog == "TextEdit"
+            for _ in range(6):
+                if up is None: break
+                if get(up, "AXRole") == "AXWebArea": web = True
+                up = get(up, "AXParent")
+            if web and role in ("AXTextField", "AXTextArea"): top_ = y; break
+    except TimeoutError as e: print(prog, e)
+    finally: signal.alarm(0)
+    print("APP", prog, P, dict(box), "field at", top_, title(P), flush=True)
+    if top_ is None: app.terminate(); continue
+    xy = (box["X"] + 150, top_ + 6)
+    tries(prog, lambda: title(P), xy, None if prog == "TextEdit" else (box["X"] + 420, top_ + 6))
+    if prog != "TextEdit":
+        step(f"{prog}: press the button by its place", lambda: press((box["X"] + 100, top_ + 55))); print("     title", title(P), flush=True)
+    app.forceTerminate()
 for p in procs.values(): p.kill()

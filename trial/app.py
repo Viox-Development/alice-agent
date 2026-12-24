@@ -30,7 +30,7 @@ class Eager(Pad):
 class D(NSObject):
     def hit_(self, s): say("button pressed")
     def cut_(self, s): say("menu shortcut Cmd+K")
-    def controlTextDidChange_(self, n): say("field text", repr(self.field.stringValue()))
+    def controlTextDidChange_(self, n): say("second text" if n.object() is self.second else "field text", repr(n.object().stringValue()))
     def windowDidBecomeKey_(self, n): say("window key")
     def windowDidResignKey_(self, n): say("window not key")
     def applicationDidBecomeActive_(self, n): say("app active")
@@ -47,6 +47,7 @@ H = NSScreen.mainScreen().frame().size.height
 w = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(X, H - Y - 300, 400, 300), 15, NSBackingStoreBuffered, False)
 w.setTitle_(name); w.setDelegate_(d); c = w.contentView()
 d.field = NSTextField.alloc().initWithFrame_(NSMakeRect(20, 250, 360, 24)); d.field.setDelegate_(d); c.addSubview_(d.field)
+d.second = NSTextField.alloc().initWithFrame_(NSMakeRect(150, 212, 230, 24)); d.second.setDelegate_(d); c.addSubview_(d.second)
 b = NSButton.alloc().initWithFrame_(NSMakeRect(20, 210, 120, 30)); b.setTitle_("Export"); b.setBezelStyle_(1); b.setTarget_(d); b.setAction_("hit:"); c.addSubview_(b)
 c.addSubview_(Pad.alloc().initWithFrame_(NSMakeRect(20, 20, 170, 170)))
 c.addSubview_(Eager.alloc().initWithFrame_(NSMakeRect(210, 20, 170, 170)))

@@ -8,7 +8,7 @@ permissions:
 jobs:
   mac:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -18,4 +18,4 @@ jobs:
           pip install -q pyobjc-framework-Quartz pyobjc-framework-Cocoa pyobjc-framework-ApplicationServices
           sw_vers; ls /Applications | grep -iE "chrome|firefox|edge|safari" || true
           sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where service in ('kTCCServiceAccessibility','kTCCServicePostEvent','kTCCServiceScreenCapture')" || true
-      - run: python -u trial/mac_own.py
+      - run: perl -e "alarm 420; exec @ARGV" python -u trial/mac_own.py
