@@ -8,6 +8,7 @@ permissions:
 jobs:
   idle:
     name: idle (${{ matrix.kind }})
+    if: contains(github.event.head_commit.message, '[idle]')
     runs-on: windows-latest
     timeout-minutes: 50
     strategy:
@@ -39,3 +40,25 @@ jobs:
           name: trial-idle-${{ matrix.kind }}
           path: out/
           retention-days: 14
+  background:
+    # For #1351: does Background mode leave the user's window and pointer alone on real windows, and the offline bench on Windows
+    if: contains(github.event.head_commit.message, '[background]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev,computer]"
+      - name: Background mode on real windows
+        env:
+          PYTHONUTF8: "1"
+        run: python -X faulthandler -u trial/background_focus.py 50
+      - name: The offline bench on Windows
+        if: always()
+        env:
+          PYTHONUTF8: "1"
+        run: python -m tests.bench.bench_speed
