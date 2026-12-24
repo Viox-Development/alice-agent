@@ -73,10 +73,25 @@ def until(what, timeout=5.0):
     raise AssertionError("it did not happen")
 
 
+class Clock:
+    """`Renewing`'s clock: it stands still until the test moves it, so a runner that wakes late can't pass for quiet."""
+
+    def __init__(self):
+        self.t = 100.0
+
+    def monotonic(self):
+        return self.t
+
+    def go(self, s):
+        self.t += s
+
+
 @pytest.fixture
 def line(monkeypatch):
     monkeypatch.setattr(renew, "CALM", 0.15)
     monkeypatch.setattr(renew, "LOOK", 0.02)
+    clock = Clock()
+    monkeypatch.setattr(renew, "time", NS(monotonic=clock.monotonic))
     old, new, asked, got = Service(), Service(), [], []
 
     def reopen(h, leave):
@@ -90,6 +105,14 @@ def line(monkeypatch):
         return new
 
     r = Renewing(old, reopen)
+    looks = []
+    now = r._now
+    r._now = lambda: looks.append(clock.t) or now()  # a look for a quiet moment, made while a goodbye waits
+
+    def looked():
+        """Wait until it has looked again, or has nothing left to look for: whatever the test did before is seen by then."""
+        n = len(looks)
+        until(lambda: len(looks) >= n + 2 or (r._away is None and asked))
 
     def read():
         try:
@@ -102,7 +125,7 @@ def line(monkeypatch):
             pass
 
     threading.Thread(target=read, daemon=True).start()
-    yield NS(r=r, old=old, new=new, asked=asked, got=got)
+    yield NS(r=r, old=old, new=new, asked=asked, got=got, clock=clock, looked=looked)
     old.say(ConnectionError("end"))
     new.say(ConnectionError("end"))
 
@@ -119,19 +142,25 @@ def test_nobody_is_cut_off_in_the_middle_of_a_sentence(line):
     line.old.say(handle())
     line.r.send(sound(LOUD))
     line.old.say(bye())
-    for _ in range(10):
-        time.sleep(0.03)
+    line.looked()
+    for _ in range(10):  # a word every 30 ms, and a look for a quiet moment between every two
+        line.clock.go(0.03)
         line.r.send(sound(LOUD))
+        line.looked()
     assert not line.asked and len(line.old.sent) == 11
+    line.clock.go(renew.CALM - 0.01)
+    line.looked()
+    assert not line.asked  # a pause shorter than CALM is still the same sentence
+    line.clock.go(0.02)
     until(lambda: line.asked)
 
 
 def test_a_step_and_its_answer_come_first(line):
     line.old.say(handle(), {"toolCall": {"functionCalls": [{"id": "c1", "name": "reflex"}]}}, bye())
-    time.sleep(0.3)
+    line.looked()
     assert not line.asked
     line.r.send(json.dumps({"toolResponse": {"functionResponses": [{"id": "c1", "name": "reflex", "response": {}}]}}))
-    time.sleep(0.3)
+    line.looked()
     assert not line.asked and line.old.sent  # answered once, there
     line.old.say({"serverContent": {"turnComplete": True}})
     until(lambda: line.r.ws is line.new)
@@ -155,7 +184,12 @@ def test_what_is_said_while_it_opens_is_sent_afterwards(line):
 
 def test_when_it_cannot_be_renewed_the_goodbye_is_passed_on(line):
     line.new.on = OSError("no network")
-    line.old.say(handle(), bye("1.5s"))
+    line.old.say(handle(), bye("1.5s"))  # taken as 2 s
+    until(lambda: line.asked)
+    line.clock.go(0.9)
+    line.looked()
+    assert not line.got  # the old connection still works for a moment
+    line.clock.go(0.2)
     until(lambda: line.got)
     assert "goAway" in line.got[0] and line.asked == ["h1"] and line.r.ws is line.old
 
@@ -163,7 +197,7 @@ def test_when_it_cannot_be_renewed_the_goodbye_is_passed_on(line):
 def test_refused_after_the_old_one_is_gone_it_is_told_at_once(line):
     line.new.on = ValueError("no such session")
     line.old.say(handle(), bye("50s"))
-    until(lambda: line.got, 1)
+    until(lambda: line.got)  # the clock stands still: at once
     assert "goAway" in line.got[0] and line.old.closed and line.asked == ["h1"]
 
 
@@ -197,7 +231,13 @@ def test_without_a_handle_the_goodbye_is_passed_on_at_once(line):
 def test_a_session_that_never_rests_is_renewed_before_it_is_cut(line, monkeypatch):
     monkeypatch.setattr(renew, "MARGIN", 1.0)
     line.old.say(handle(), {"serverContent": {"inputTranscription": {"text": "x"}}}, bye("2.3s"))
-    until(lambda: line.r.ws is line.new, 3)
+    line.looked()
+    line.clock.go(1.25)
+    line.looked()
+    assert line.r.ws is line.old and not line.asked  # an answer is coming, and there is still time
+    line.clock.go(0.1)
+    until(lambda: line.r.ws is line.new)
+    assert len(line.got) == 1 and "goAway" not in line.got[0]
 
 
 def test_hey_alice_goes_on_over_the_next_connection(monkeypatch):

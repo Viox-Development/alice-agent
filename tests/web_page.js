@@ -49,7 +49,8 @@ class Node_ {
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
   set textContent(v) { this.replaceChildren(...(v === "" || v == null ? [] : [String(v)])); }
   get innerHTML() { return this.textContent; }
-  set innerHTML(v) { this.replaceChildren(); parse(String(v), this, this.ownerDocument); }
+  // a <template>'s markup goes to its content, a fragment apart from the page, as in a browser (renderMd in app.js)
+  set innerHTML(v) { const into = this.tagName === "TEMPLATE" ? this.content : this; into.replaceChildren(); parse(String(v), into, this.ownerDocument); }
   insertAdjacentHTML(_where, v) { parse(String(v), this, this.ownerDocument); }
   _put(at, nodes) {
     const all = nodes.flatMap((n) => (n && n.nodeType === 11 ? [...n.childNodes] : [n])).map((n) => (n && n.nodeType ? n : new Text_(String(n))));
@@ -119,6 +120,16 @@ class Node_ {
 for (const p of PROPS) {
   Object.defineProperty(Node_.prototype, p, { configurable: true, get() { return this.attrs[p] || ""; }, set(v) { this.attrs[p] = String(v); } });
 }
+const contentAttr = Object.getOwnPropertyDescriptor(Node_.prototype, "content");
+Object.defineProperty(Node_.prototype, "content", {
+  configurable: true,
+  get() {
+    if (this.tagName !== "TEMPLATE") return contentAttr.get.call(this);  // <meta content>
+    if (!this._content) { this._content = new Node_("fragment", this.ownerDocument); this._content.nodeType = 11; }
+    return this._content;
+  },
+  set(v) { contentAttr.set.call(this, v); },
+});
 class Text_ {
   constructor(t) { this.nodeType = 3; this.textContent = t; this.parentNode = null; }
   remove() { if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this); this.parentNode = null; }

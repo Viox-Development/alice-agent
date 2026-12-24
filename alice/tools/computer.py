@@ -509,12 +509,15 @@ def key_down(name: str) -> Callable[[], None]:
     return release
 
 
-def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[float], Any] = _hold) -> None:
+def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[float], Any] = _hold,
+                    clock: Callable[[], float] = time.monotonic) -> None:
     """Press keys as hardware scan codes (Windows). Games read raw input/DirectInput and ignore the virtual-key
     events pyautogui sends; scan codes reach them like a real keyboard. seconds: hold that long (None = a tap).
-    rest: the wait while they are down; what it raises lifts them.
+    rest: the wait while they are down; what it raises lifts them. clock: the time rest waits by, which ends the
+    repeats of a held key when the hold is over, also where rest wakes late.
     Elsewhere: pyautogui (press_keys / hold_keys)."""
-    if _by_her_own_hand(split_keys(keys, KEY_NAMES), seconds, None if rest is _hold else rest, lambda: press_keys_game(keys, seconds, rest)):
+    if _by_her_own_hand(split_keys(keys, KEY_NAMES), seconds, None if rest is _hold else rest,
+                        lambda: press_keys_game(keys, seconds, rest, clock)):
         return
     if not SCANCODES:
         if seconds is None:
@@ -538,11 +541,11 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
         try:
             for vk in vks:
                 send(vk, False)
-            end = time.monotonic() + hold
+            end = clock() + hold
             if hold > LATE:  # a key held on a keyboard repeats itself, and a held arrow or backspace is held for that
                 rest(LATE)
                 left = hold - LATE
-                while left > 0 and time.monotonic() < end and not global_kill_switch.aborted:
+                while left > 0 and clock() < end and not global_kill_switch.aborted:
                     send(vks[-1], False)
                     rest(min(left, AGAIN))
                     left -= AGAIN
