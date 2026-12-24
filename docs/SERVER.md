@@ -513,12 +513,15 @@ Problems show in the log as `sync for account ... failed`.
 
 With `[server] public_host` set, people can sign in with a passkey, on the account page. While ALICE in the browser is off there is
 also a page of its own, `https://<public_host>/passkeys`.
-A passkey signs in; it never approves a new device, which an approved device has to do.
+The Android app makes and uses passkeys itself, through Android's Credential Manager; on a phone that can't, it opens the
+account page in the browser. It takes only questions for the name of the server it talks to.
+A passkey signs in; it never approves a new device, which an approved device has to do. The one exception is the first
+device of an account that was made in a browser.
 
 | Setting | |
 |---|---|
 | `public_host` | the name passkeys belong to. If it changes, the old ones are useless: sign in another way and add a new one ([A new name](#a-new-name)). |
-| `android_cert_sha256` | for passkeys in the Android app: the fingerprint from `python -m alice.app.apk_cert ALICE.apk` |
+| `android_cert_sha256` | for passkeys in the Android app: the fingerprint from `python -m alice.app.apk_cert ALICE.apk`. Without it, or with another APK's, the app goes on in the browser |
 
 The calls are `/v1/passkeys` (list), `/register/begin` and `/finish`, `/remove`, `/login/begin` and `/finish`. A question
 is valid once and for five minutes, and failures count like a wrong password.

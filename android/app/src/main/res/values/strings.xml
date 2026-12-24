@@ -180,6 +180,12 @@
     <string name="way_password">Name and password</string>
     <string name="way_remove" formatted="true">Remove %1$s</string>
     <string name="way_remove_text">You can\'t sign in with it any more. Your devices stay as they are.</string>
+    <string name="passkey_use">Use my fingerprint, face or screen lock</string>
+    <string name="passkey_add">Add this phone\'s fingerprint, face or screen lock</string>
+    <string name="passkey_asking">Asking your phone…</string>
+    <string name="passkey_added">Added. From now on you can sign in with it.</string>
+    <string name="passkey_there">This phone already has it for your account.</string>
+    <string name="passkey_stopped">Nothing was changed. You can try again, or go on in your browser.</string>
     <string name="account_fingerprint_help">The same on every device of this account: compare it with Settings, Cloud and phone on the computer.</string>
     <string name="leave_title">This account</string>
     <string name="space_used" formatted="true">%1$s of %2$s used</string>

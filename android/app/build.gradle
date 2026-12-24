@@ -106,6 +106,10 @@ dependencies {
     // The bundled phone UI (#1214): WebViewAssetLoader serves it from https://appassets.androidplatform.net, and a
     // document-start script hands it its backend for that origin only.
     implementation "androidx.webkit:webkit:1.12.1"
+    // Passkeys without the browser (Passkeys, #1054): Android's Credential Manager, and the provider in Google Play
+    // services that it needs below Android 14.
+    implementation "androidx.credentials:credentials:1.6.0"
+    implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
     // Plain JVM tests of the self-update's decisions (src/test, UpdateFlowTest): run in CI before the APK is built.
     testImplementation "junit:junit:4.13.2"
     // The account tests parse JSON; android.jar's org.json is only stubs in plain JVM tests.

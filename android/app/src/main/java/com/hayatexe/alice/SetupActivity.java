@@ -48,7 +48,7 @@ public class SetupActivity extends Activity {
             v.button(R.string.setup_account, true, x -> startActivity(new Intent(this, AccountActivity.class)));
             v.button(R.string.setup_scan, false, x -> scanner.scan(R.string.scan_prompt_wifi));
         } else {
-            v.door(this::withAccount, () -> scanner.scan(R.string.scan_prompt_pc));
+            v.door(this::withAccount, this::withPasskey, () -> scanner.scan(R.string.scan_prompt_pc));
         }
         status = v.text("", 14, false, R.color.muted);
         status.setPadding(0, v.dp(14), 0, 0);
@@ -77,6 +77,11 @@ public class SetupActivity extends Activity {
     private void withAccount(String server) {
         AccountActivity.begin = server;
         startActivity(new Intent(this, AccountActivity.class));
+    }
+
+    private void withPasskey(String server) {
+        AccountActivity.beginPasskey = true;
+        withAccount(server);
     }
 
     /** A web page or another app asks the phone to use this computer: name it, and what it would replace. */

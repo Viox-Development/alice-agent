@@ -140,13 +140,14 @@ final class Views {
         col.addView(logo, lp);
     }
 
-    /** The first screen, the same wherever nobody is signed in: go on with an account (on whose server), or scan the
-     *  computer's code. The own server stays behind a quiet line. */
-    void door(Consumer<String> go, Runnable scan) {
+    /** The first screen, the same wherever nobody is signed in: go on with an account (on whose server), with a passkey of
+     *  this phone's, or scan the computer's code. The own server stays behind a quiet line. */
+    void door(Consumer<String> go, Consumer<String> passkey, Runnable scan) {
         face();
         title(R.string.setup_title);
         para(a.getString(R.string.door_text));
         button(R.string.door_continue, true, x -> go.accept(Prefs.DEFAULT_SERVER));
+        button(R.string.passkey_use, false, x -> passkey.accept(Prefs.DEFAULT_SERVER));
         button(R.string.door_scan, false, x -> scan.run());
         note(R.string.door_scan_help);
     }

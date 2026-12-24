@@ -569,6 +569,59 @@ public final class AccountClient {
         return "";
     }
 
+    // ------------------------------------------------------------------------ this phone's own passkeys, without the browser
+    /** The server's question for the phone's Credential Manager (WebAuthn options as JSON): add asks for a new passkey of the
+     *  account the phone is in, otherwise it signs in with one. In a browser the page's address keeps a passkey for the
+     *  server it belongs to. Here only this check does: a server that hands on another one's question would get an answer
+     *  that signs it in there. Code "passkey": not with a passkey here, the browser page is the way. */
+    public String passkeyQuestion(boolean add) throws AccountError {
+        if (!add) serverKeys();
+        JSONObject asked = passkeyCall(add ? "register/begin" : "login/begin", add ? new JSONObject() : withDevice(), add)
+                .optJSONObject("publicKey");
+        JSONObject rp = asked == null || !add ? null : asked.optJSONObject("rp");
+        String name = asked == null ? "" : add ? rp == null ? "" : rp.optString("id") : asked.optString("rpId");
+        if (asked == null || asked.optString("challenge").isEmpty() || !name.equals(host(url))) {
+            throw new AccountError("The account server's passkeys belong to another address.", 0, "passkey");
+        }
+        return asked.toString();
+    }
+
+    /** Sign in with what the Credential Manager answered. Like every other way it lets a new phone only wait, and for a
+     *  phone that is in the account already it counts as proof of who holds it. Returns the state. */
+    public String passkeySignIn(String answer) throws AccountError {
+        return enter(passkeyCall("login/finish", withDevice("credential", credential(answer)), false));
+    }
+
+    /** The account gets the passkey that the Credential Manager made. */
+    public void passkeyAdd(String answer) throws AccountError {
+        passkeyCall("register/finish", json("credential", credential(answer)), true);
+    }
+
+    private static JSONObject credential(String answer) throws AccountError {
+        try {
+            return new JSONObject(answer);
+        } catch (JSONException e) {
+            throw new AccountError("The phone gave no usable passkey.", 0, "passkey");
+        }
+    }
+
+    private JSONObject passkeyCall(String action, JSONObject data, boolean signedIn) throws AccountError {
+        try {
+            return request("POST", "/v1/passkeys/" + action, data, signedIn, true, TIMEOUT_MS);
+        } catch (AccountError e) {
+            // 404: the server has none. 403: they belong to another name of it. At a sign-in 400 and 401: it refuses this
+            // one, or this phone's keys, and only its page says which.
+            boolean page = e.status == 404 || e.status == 403 || (!signedIn && (e.status == 400 || e.status == 401));
+            throw page && e.code.isEmpty() ? new AccountError(e.getMessage(), e.status, "passkey") : e;
+        }
+    }
+
+    /** The name in an address, without its port. "" when url is no address. */
+    static String host(String url) {
+        String at = origin(url);
+        return at.substring(at.indexOf("://") < 0 ? 0 : at.indexOf("://") + 3).replaceAll(":\\d+$", "");
+    }
+
     // -------------------------------------------------------------------------------- a new account's first device
     /** Finish a new account on its first device: the device log and the vaults. Returns the recovery code, which the user
      *  must write down, or "" when the vaults are there already. Goes on where an earlier try stopped (client.set_up). */

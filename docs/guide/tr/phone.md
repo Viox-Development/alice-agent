@@ -58,7 +58,9 @@ cevap veren ikinci bir ALICE.
    **Ekle**'ye bas.
 
 Google ile de gelsen kodla da gelsen bir mail adresi bir hesaptır. Parolayı ya da parmak izini sonradan **Nasıl giriş
-yapıyorsun** altından eklersin, onlar var olan hesabını açar.
+yapıyorsun** altından eklersin, onlar var olan hesabını açar. Telefon uygulamasında bu telefonun parmak izini, yüzünü ya
+da ekran kilidini **Giriş yolların** altından uygulamadan çıkmadan ekler, ilk ekranda da onunla giriş yaparsın. Bunu
+yapamayan telefon tarayıcıda devam eder.
 
 Telefondan da başlayabilirsin: **Hesabınla devam et**, bilgisayar gerekmez. Yalnız bulutun modeli bir bilgisayardan gelir,
 çünkü yapay zeka hesapların orada.
