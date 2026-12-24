@@ -13,13 +13,17 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -33,8 +37,11 @@ import java.util.zip.GZIPInputStream;
 final class TunnelWeb {
     static final String SCRIPT_PATH = "/_alice/tunnel.js";
     /** Headers the browser adds that mean nothing to the PC, or that the PC sets itself (the phone key). */
-    private static final String[] DROP = {"origin", "referer", "cookie", "host", "x-alice-token", "x-alice-body",
-            "accept-encoding", "connection", "content-length"};
+    private static final Set<String> DROP = new HashSet<>(Arrays.asList("origin", "referer", "cookie", "host", "x-alice-token",
+            "x-alice-body", "accept-encoding", "connection", "content-length",
+            // The PC would answer 304 to these, which an intercepted request can't be given: WebView then got an error in
+            // place of the file, and the page came up without its styles and scripts (#1836).
+            "if-none-match", "if-modified-since"));
     private static final Map<String, String> REASONS = new HashMap<>();
 
     static {
@@ -115,15 +122,9 @@ final class TunnelWeb {
         String path = u.getEncodedPath() == null || u.getEncodedPath().isEmpty() ? "/" : u.getEncodedPath();
         if (SCRIPT_PATH.equals(path)) return script();
         if (u.getEncodedQuery() != null) path += "?" + u.getEncodedQuery();
-        Map<String, String> headers = new LinkedHashMap<>();
+        Map<String, String> headers = passedOn(r.getRequestHeaders());
         String bodyId = null;
-        for (Map.Entry<String, String> e : r.getRequestHeaders().entrySet()) {
-            String k = e.getKey().toLowerCase(Locale.ROOT);
-            if (k.equals("x-alice-body")) bodyId = e.getValue();
-            boolean drop = false;
-            for (String d : DROP) if (d.equals(k)) drop = true;
-            if (!drop) headers.put(e.getKey(), e.getValue());
-        }
+        for (Map.Entry<String, String> e : r.getRequestHeaders().entrySet()) if (e.getKey().equalsIgnoreCase("x-alice-body")) bodyId = e.getValue();
         byte[] body = bodyId == null ? null : bodies.take(bodyId);
         String method = r.getMethod() == null ? "GET" : r.getMethod().toUpperCase(Locale.ROOT);
         if (bodyId != null && body == null) return plain(400, "The request's body was lost on the way. Try again.");
@@ -134,6 +135,30 @@ final class TunnelWeb {
             if (r.isForMainFrame() && mainFrameFailed != null) mainFrameFailed.run();
             return plain(502, e.getMessage() == null ? "The computer couldn't be reached." : e.getMessage());
         }
+    }
+
+    /** The headers of a page's request that go to the PC. */
+    static Map<String, String> passedOn(Map<String, String> sent) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : sent.entrySet()) {
+            if (!DROP.contains(e.getKey().toLowerCase(Locale.ROOT))) headers.put(e.getKey(), e.getValue());
+        }
+        return headers;
+    }
+
+    /** The PC's event stream for the page (LiveEvents); null when it isn't the PC's page asking for one. */
+    LiveEvents.Source events(Uri u, String origin, String lastId) throws AccountError, IOException {
+        if (!ours(u) || !AccountHome.ORIGIN.equals(origin) || !"/api/events".equals(u.getEncodedPath())) return null;
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Accept", "text/event-stream");
+        if (!lastId.isEmpty()) headers.put("Last-Event-ID", lastId);
+        String path = u.getEncodedPath() + (u.getEncodedQuery() == null ? "" : "?" + u.getEncodedQuery());
+        Tunnel.Response res = AccountHome.tunnel(c).request("GET", path, headers, null).idle(90);
+        if (res.status != 200) {
+            res.close();
+            return null;
+        }
+        return new LiveEvents.Source(res.body, res::close);
     }
 
     private WebResourceResponse answer(Tunnel.Response res, boolean mainFrame) throws IOException {
@@ -189,7 +214,7 @@ final class TunnelWeb {
 
     private WebResourceResponse script() {
         try {
-            InputStream in = c.getAssets().open("tunnel.js");
+            InputStream in = new SequenceInputStream(c.getAssets().open("tunnel.js"), c.getAssets().open(LiveEvents.ASSET));
             Map<String, String> h = new HashMap<>();
             h.put("Cache-Control", "no-store");
             h.put("X-Content-Type-Options", "nosniff");
@@ -207,7 +232,7 @@ final class TunnelWeb {
                 new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
     }
 
-    private static byte[] readAll(InputStream in) throws IOException {
+    static byte[] readAll(InputStream in) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         int n;
