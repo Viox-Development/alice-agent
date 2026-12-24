@@ -179,6 +179,12 @@
     <string name="way_password">Ad ve parola</string>
     <string name="way_remove" formatted="true">Kaldır: %1$s</string>
     <string name="way_remove_text">Bununla artık giriş yapamazsın. Cihazların olduğu gibi kalır.</string>
+    <string name="passkey_use">Parmak izimi, yüzümü ya da ekran kilidimi kullan</string>
+    <string name="passkey_add">Bu telefonun parmak izini, yüzünü ya da ekran kilidini ekle</string>
+    <string name="passkey_asking">Telefonuna soruluyor…</string>
+    <string name="passkey_added">Eklendi. Artık bununla da giriş yapabilirsin.</string>
+    <string name="passkey_there">Bu telefonda hesabın için zaten var.</string>
+    <string name="passkey_stopped">Hiçbir şey değişmedi. Yeniden deneyebilir ya da tarayıcında devam edebilirsin.</string>
     <string name="account_fingerprint_help">Bu hesabın her cihazında aynıdır: bilgisayardaki Ayarlar, Bulut ve telefon sayfasındakiyle karşılaştır.</string>
     <string name="leave_title">Bu hesap</string>
     <string name="space_used" formatted="true">%2$s alanın %1$s kadarı dolu</string>

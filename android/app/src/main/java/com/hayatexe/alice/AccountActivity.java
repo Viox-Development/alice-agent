@@ -35,9 +35,9 @@ import java.util.Map;
 
 /**
  * The phone's ALICE account (#1054, #1126). Signing in happens on the server's page in the browser, which comes back here
- * (alice://linked), or with the QR code a computer shows (alice://join). A new account gets its recovery code here; a phone
- * new to an account waits here until another device lets it in. Then: the cloud and the computers to chat with, letting other
- * devices in, how to sign in, the recovery code, leaving.
+ * (alice://linked), with a passkey this phone has (Passkeys), or with the QR code a computer shows (alice://join). A new
+ * account gets its recovery code here; a phone new to an account waits here until another device lets it in. Then: the cloud
+ * and the computers to chat with, letting other devices in, how to sign in, the recovery code, leaving.
  *
  * Other apps can open this screen (its alice:// addresses come from the browser and the camera), so an address alone never
  * does anything: alice://linked must match the sign-in this phone started, alice://join asks first, and alice://approve is
@@ -49,6 +49,8 @@ public class AccountActivity extends Activity {
     /** The server to sign in to at once: "Continue with your account" was pressed on another screen (SetupActivity). Inside
      *  the app only, like scanned: another app that opens this screen starts nothing. */
     static volatile String begin;
+    /** ... and that sign-in is to use a passkey of this phone's (Passkeys), not the browser. */
+    static volatile boolean beginPasskey;
 
     private static final int REQ_SAVE = 23;
     /** How long the browser has to come back before the code is asked for: the page shows it after about as long. */
@@ -134,11 +136,15 @@ public class AccountActivity extends Activity {
     /* ---------------------------------------------------------------- where to begin */
     private void start() {
         String text = scanned, server = begin;
+        boolean passkey = beginPasskey;
         scanned = begin = null;
+        beginPasskey = false;
         if (text != null) { onScanned(text); return; }
         if (server != null) {
             AccountHome.setLink(this, "", "", "");
-            if (enter()) openLink("signin", server);
+            if (!enter()) return;
+            if (passkey) passkeySignIn(server);
+            else openLink("signin", server);
             return;
         }
         if (!AccountHome.link(this).isEmpty()) showLinking();
@@ -174,6 +180,10 @@ public class AccountActivity extends Activity {
 
     /** Do job off the main thread, then hand its result to the screen that asked, or say on it what went wrong. */
     private <T> void work(int saying, Job<T> job, Then<T> then) {
+        work(saying, job, then, e -> failed(e, () -> work(saying, job, then)));
+    }
+
+    private <T> void work(int saying, Job<T> job, Then<T> then, Then<Exception> wrong) {
         int mine = screen;
         if (saying != 0) status.setText(getString(saying));
         new Thread(() -> {
@@ -181,7 +191,7 @@ public class AccountActivity extends Activity {
             try {
                 result = job.run();
             } catch (AccountError | RuntimeException e) {
-                ui.post(() -> { if (mine == screen) failed(e, () -> work(saying, job, then)); });
+                ui.post(() -> { if (mine == screen) wrong.accept(e); });
                 return;
             }
             ui.post(() -> { if (mine == screen) then.accept(result); });
@@ -193,7 +203,7 @@ public class AccountActivity extends Activity {
         String code = e instanceof AccountError ? ((AccountError) e).code : "";
         if ("confirm".equals(code)) {
             afterConfirm = again;
-            openLink("confirm", AccountHome.server(this));
+            confirm();
             return;
         }
         if ("device_keys".equals(code) || "other_account".equals(code)) {  // keys belong to one account: these are spent
@@ -245,7 +255,7 @@ public class AccountActivity extends Activity {
         reset(0);
         v.centered = true;
         status.setGravity(Gravity.CENTER_HORIZONTAL);
-        v.door(server -> openLink("signin", server), () -> scanner.scan(R.string.scan_prompt_pc));
+        v.door(server -> openLink("signin", server), this::passkeySignIn, () -> scanner.scan(R.string.scan_prompt_pc));
         v.col.addView(status);
         v.ownServer(server -> openLink("signin", server));
     }
@@ -303,6 +313,7 @@ public class AccountActivity extends Activity {
         String mode = AccountHome.linkMode(this);
         v.para(getString(mode.equals("confirm") ? R.string.link_confirm : mode.equals("add") ? R.string.link_add : R.string.link_signin));
         v.button(R.string.link_again, false, x -> browse(AccountHome.linkUrl(this)));
+        if (mode.equals("signin")) v.link(R.string.passkey_use, x -> passkeySignIn(AccountHome.server(this)));  // also at an own server
         v.col.addView(status);
         int at = v.col.getChildCount();
         v.link(R.string.cancel, x -> leaveLink());
@@ -376,6 +387,75 @@ public class AccountActivity extends Activity {
                 if (next != null) next.run();
             }
         });
+    }
+
+    /* ---------------------------------------------------------------- ... or a passkey of this phone's, without the browser */
+    private void passkeySignIn(String server) {
+        passkey(() -> AccountHome.start(this, server), false, () -> {
+            AccountHome.setLink(this, "", "", "");
+            signedIn();
+        }, () -> openLink("signin", server), () -> status.setText(getString(R.string.passkey_stopped)));
+    }
+
+    /** Prove once more who holds the phone, for what waits in afterConfirm: with a passkey when the phone has one, else on
+     *  the page in the browser. Someone who closes the sheet is asked before the browser opens. */
+    private void confirm() {
+        Runnable page = () -> openLink("confirm", AccountHome.server(this));
+        passkey(() -> AccountHome.client(this), true, () -> {
+            status.setText("");
+            Runnable next = afterConfirm;
+            afterConfirm = null;
+            if (next != null) next.run();
+        }, page, () -> {
+            status.setText("");
+            Views.ask(this, getString(R.string.link_title), getString(R.string.link_confirm), R.string.go_on, page, () -> afterConfirm = null);
+        });
+    }
+
+    /** One sign-in with a passkey: the server's question, the system's sheet, the server's check. done: the phone is signed
+     *  in. page: the browser is the way after all. stopped: the user closed the sheet. */
+    private void passkey(Job<AccountClient> who, boolean onlyHere, Runnable done, Runnable page, Runnable stopped) {
+        Then<Exception> wrong = e -> {
+            if (PasskeyEnd.browser(e)) page.run();
+            else failed(e, null);
+        };
+        work(R.string.passkey_asking, () -> who.run().passkeyQuestion(false), question -> {
+            int mine = screen;
+            Passkeys.use(this, question, onlyHere, ui::post, answer -> {
+                if (mine != screen) return;
+                work(R.string.account_signing_in, () -> AccountHome.client(this).passkeySignIn(answer), st -> done.run(), wrong);
+            }, end -> {
+                if (mine != screen) return;
+                if (end == PasskeyEnd.STOPPED) stopped.run();
+                else page.run();
+            });
+        }, wrong);
+    }
+
+    /** Give the account a passkey of this phone's. Only shortly after a sign-in: the server asks for one first ("confirm"). */
+    private void passkeyAdd() {
+        Runnable page = () -> openLink("add", "");
+        Then<Exception> wrong = e -> {
+            if (PasskeyEnd.browser(e)) page.run();
+            else failed(e, this::passkeyAdd);
+        };
+        work(R.string.passkey_asking, () -> AccountHome.client(this).passkeyQuestion(true), question -> {
+            int mine = screen;
+            Passkeys.make(this, question, ui::post, answer -> {
+                if (mine != screen) return;
+                work(R.string.connecting, () -> {
+                    AccountHome.client(this).passkeyAdd(answer);
+                    return true;
+                }, ok -> {
+                    showManage();
+                    status.setText(getString(R.string.passkey_added));
+                }, wrong);
+            }, end -> {
+                if (mine != screen) return;
+                if (end == PasskeyEnd.BROWSER) page.run();
+                else status.setText(getString(end == PasskeyEnd.THERE ? R.string.passkey_there : R.string.passkey_stopped));
+            });
+        }, wrong);
     }
 
     /** An alice:// address from the browser or the phone's camera. false: there was none. */
@@ -805,6 +885,7 @@ public class AccountActivity extends Activity {
         v.head(R.string.ways_title);
         TextView waysText = v.para(getString(R.string.ways_text));
         int at = v.col.getChildCount();
+        TextView passkey = v.button(R.string.passkey_add, false, x -> passkeyAdd());
         TextView add = v.button(R.string.ways_add, false, x -> openLink("add", ""));
         v.head(R.string.recovery_title);
         v.para(getString(R.string.recovery_lost));
@@ -828,6 +909,7 @@ public class AccountActivity extends Activity {
         work(0, () -> AccountHome.client(this).accountInfo(), info -> {
             if (info.optBoolean("old")) {
                 waysText.setText(getString(R.string.server_old));
+                passkey.setVisibility(TextView.GONE);
                 add.setVisibility(TextView.GONE);
                 delete.setVisibility(TextView.GONE);
                 return;

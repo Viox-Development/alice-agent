@@ -2,7 +2,8 @@
 
 A passkey replaces the password and the authenticator code, never a device's approval: the device still sends its
 own keys and signs the request, and a device the account doesn't know yet stays pending until an approved device
-approves it, exactly as after a password sign-in. Only an approved device (a signed request) adds a passkey.
+approves it, exactly as after a password sign-in (the one exception, as on the sign-in page: the first device of an account
+that was made in a browser). Only an approved device (a signed request) adds a passkey.
 
 The relying party is the server's public name: `[server] public_host` in <ALICE_SERVER_ROOT or ALICE_HOME>/config.toml,
 or ALICE_PUBLIC_HOST when the config has none. Without one, passkeys are off and the routes say so. Allowed origins:
@@ -339,7 +340,10 @@ class Passkeys:
             raise store.SignInError(FAILED)
         account = self.verify_login(data, binding, keys.device_id, address)
         try:
-            _, device, tokens = self.store.admit(account, "passkey", keys, name, kind, address, data["credential"]["id"])
+            # The first device of an account that a browser made has nobody to wait for: a passkey is enough for it, as on
+            # the sign-in page (second.py). Every other new device waits.
+            _, device, tokens = self.store.admit(account, "passkey", keys, name, kind, address, data["credential"]["id"],
+                                                 first=self.api.links.second.access.no_device_yet(account))
         except store.AccountError:  # a revoked device, or another account's
             self.store._failed(account, keys.device_id, address, self.api._clock(), "passkey")
             raise store.SignInError(FAILED) from None
