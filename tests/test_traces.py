@@ -407,6 +407,14 @@ def test_deletion_covers_linked_snapshots():
     assert not traces.delete("../etc") and traces.trace_path("../x") is None
 
 
+def test_a_cleared_chat_writes_its_snapshots_again():
+    tracer = traces.Tracer(SID)
+    ref = tracer._snapshot("system", "sys")
+    assert traces.delete_all() == 0  # no trace yet: only the snapshot, which no trace uses
+    assert tracer._snapshot("system", "sys") == ref
+    assert (traces.snapshots_dir() / f"{ref.partition(':')[2]}.json").exists()
+
+
 def test_deleting_a_chat_in_the_app_deletes_its_trace():
     from alice import session as sess
 

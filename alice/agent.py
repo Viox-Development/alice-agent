@@ -2113,12 +2113,11 @@ class Agent:
         """This chat's trace when [traces] is on, else None. Opened again when the chat's id changes."""
         try:
             sid = self._kasa_sid()
-            if not sid:
+            if not sid or not traces.settings(self.config)[0]:
                 return None
-            if self._trace_pair[0] != sid:
+            if self._trace_pair[0] != sid or self._trace_pair[1] is None:  # turned on mid-chat, or another chat id
                 self._trace_pair = (sid, traces.open_tracer(self.config, sid))
-            tracer = self._trace_pair[1]
-            return tracer if tracer is not None and traces.settings(self.config)[0] else None
+            return self._trace_pair[1]
         except Exception:  # noqa: BLE001 - tracing never breaks a turn
             log.debug("tracer not available", exc_info=True)
             return None

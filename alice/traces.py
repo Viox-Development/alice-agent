@@ -210,6 +210,7 @@ class Tracer:
         self.clock = clock
         self._lock = threading.Lock()
         self._turn_last: dict[str, dict[str, str]] = {}  # turn id -> the snapshot refs of its previous call
+        self._known: dict[str, str] = {}  # hash of a raw snapshot -> its reference, once it is on disk
         self._started = False
 
     # The one place a line is written; a full disk or a bad value only costs the trace.
@@ -231,7 +232,15 @@ class Tracer:
             log.debug("trace line not written", exc_info=True)
 
     def _snapshot(self, kind: str, body: Any) -> str:
-        """Store a sanitized snapshot once, by its hash; return its reference."""
+        """Store a sanitized snapshot once, by its hash; return its reference. The same prompt or tool list again (most
+        calls of a chat) is looked up by the hash of its raw text instead of being redacted again."""
+        try:
+            raw = hashlib.sha256(json.dumps([kind, body], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        except (TypeError, ValueError):
+            raw = ""
+        known = self._known.get(raw) if raw else None
+        if known and (snapshots_dir() / f"{known.partition(':')[2]}.json").exists():  # a cleared chat took it away
+            return known
         clean = safe(self.redactor, body)
         ref = _digest({"kind": kind, "body": clean})
         try:
@@ -244,6 +253,9 @@ class Tracer:
                 os.replace(tmp, path)
         except Exception:  # noqa: BLE001 - the call is still traced, its snapshot is missing
             log.debug("trace snapshot not written", exc_info=True)
+            return ref
+        if raw:
+            self._known[raw] = ref
         return ref
 
     def begin_turn(self, text: str = "") -> str:
