@@ -1,0 +1,25 @@
+name: Trial X11
+on:
+  push:
+    branches: [trial/issue-1827-x11]
+permissions:
+  contents: read
+jobs:
+  x11:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -qy openbox xfwm4 metacity mutter kwin-x11 xvfb x11-xkb-utils python3-tk dbus-x11 x11-utils >/dev/null 2>&1; pip install -q -e ".[computer]" python-xlib 2>&1 | tail -1
+          which openbox xfwm4 metacity mutter kwin_x11 Xvfb google-chrome firefox; google-chrome --version; firefox --version
+      - run: |
+          cd trial; export ALICE_HOME=/tmp/home
+          for wm in openbox xfwm4 metacity kwin mutter; do (timeout -k 3 150 python run3.py $wm ${{ matrix.browser }} n > $wm.txt 2>&1 </dev/null) & done; wait
+          for wm in openbox xfwm4 metacity kwin mutter; do echo "#### $wm"; grep -v "XErr\|X protocol" $wm.txt | tail -32 | cut -c1-420; done; tail -5 err_browser
