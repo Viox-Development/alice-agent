@@ -18,8 +18,8 @@ class TodoWrite(Tool):
         "things to do, and after new instructions. Not for a single straightforward task or for "
         "conversation.\n"
         "- Send the WHOLE list every time. Mark a step in_progress BEFORE beginning it, only one at a"
-        " time, and completed as soon as it is finished.\n"
-        "- ONLY mark it completed when it is FULLY done: never with failing tests, a partial "
+        " time, and done as soon as it is finished.\n"
+        "- ONLY mark it done when it is FULLY finished: never with failing tests, a partial "
         "implementation or an unresolved error. When blocked, keep it in_progress and add a step for "
         "what has to be resolved."
     )
