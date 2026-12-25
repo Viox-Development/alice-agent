@@ -137,6 +137,16 @@ else:
         def bar(): b = attr(attr(area, "AXParent"), "AXVerticalScrollBar"); return round(float(attr(b, "AXValue") or 0), 3) if b else None
         x, y = w.rect[0] + 40, w.rect[1] + 160
         def see(): return {"selected": attr(area, "AXSelectedText"), "bar": bar(), "menus": menus(w.pid), "start": (attr(area, "AXValue") or "")[:0], "n": len(attr(area, "AXValue") or "")}
+        whole = attr(area, "AXValue")
+        def menu_():
+            for n_ in range(12):
+                hand.click(x + 200, y - 30); hand.keys(["command", "a"], [1, 1])
+                try: hand.click(x, y, "right")
+                except Exception as e: said_ = str(e)[:60]
+                else: said_ = "no menu"
+                time.sleep(.3)
+                if attr(area, "AXValue") != whole: print("LOST: the document changed", n_, repr(attr(area, "AXValue"))[:40], said_); break
+        step("textedit: 12 menus over all selected", menu_); print("DOCUMENT", "same" if attr(area, "AXValue") == whole else "CHANGED", flush=True)
         run("textedit", w, (("click", lambda h: h.click((x, y))), ("double", lambda h: h.click((x, y), n=2)), ("wheel", lambda h: h.wheel((x, y), -3)), ("wheel back", lambda h: h.wheel((x, y), 9)), ("draw", lambda h: h.draw((x, y), (x + 80, y + 40))),
             ("click, type", lambda h: (h.click((x, y)), h.text("aŞ"))), ("cmd+A, type", lambda h: (h.click((x, y)), h.cmd(0), time.sleep(.2))), ("right", lambda h: h.click((x, y), 1))), see)
     else:
