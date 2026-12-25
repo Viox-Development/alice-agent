@@ -37,6 +37,14 @@ class Way:
         if "rec" in n: record(s.w.pid, s.w.number, True)
         if "key" in n: keywindow(s.w.pid, s.w.number)
         if len(n) > 1: time.sleep(.05)
+        if "prime" in n:
+            r, s.w = s.w, s.w
+            for k in (1, 2):
+                e = Q.CGEventCreateMouseEvent(src, k, (-1, -1), 0); Q.CGEventSetIntegerValueField(e, 1, 1)
+                for f in (51, 91, 92): Q.CGEventSetIntegerValueField(e, f, s.w.number)
+                Q.CGEventSetIntegerValueField(e, 58, 1); Q.CGEventSetIntegerValueField(e, 40, s.w.pid); setloc(raw(e), PT(-1, -1)); s.post(e); time.sleep(.01)
+            time.sleep(.04)
+        s.front_ = attr(AX.AXUIElementCreateApplication(s.w.pid), "AXFrontmost")
         return s
     def __exit__(s, *_):
         n = s.name.split("+"); time.sleep(.15)
@@ -108,7 +116,7 @@ def run(where, w, acts, see):
             lt = threading.Thread(target=look_)
             def go():
                 nonlocal_t = lt.start()
-                with Way(way, w) as h: do(h)
+                with Way(way, w) as h: got["f"] = h.front_; do(h)
                 if "up" in way.split("+"): raise_user()
                 time.sleep(.25); got["see"] = see()
             import io, contextlib
@@ -121,13 +129,13 @@ def run(where, w, acts, see):
             for h_ in list(heard):
                 if h_.startswith("drag") and ev and ev[-1].startswith("drag"): ev[-1] = h_
                 else: ev.append(h_)
-            print(f"{where:9}|{way:11}|{name:12}| {got.get('see')} {ev[:7]}{'' if len(ev) < 10 else '+' + str(len(ev))} {'' if said == 'None' else said} | ORDER first {'over' if before else 'under'} {over} | {tail}", flush=True)
+            print(f"{where:9}|{way:11}|{name:12}| F={got.get('f')} {got.get('see')} {ev[:7]}{'' if len(ev) < 10 else '+' + str(len(ev))} {'' if said == 'None' else said} | ORDER first {'over' if before else 'under'} {over} | {tail}", flush=True)
             if menus(w.pid):
                 for _ in range(2):
                     for d in (True, False): api.key(w.pid, 53, 0, d, "")
                     time.sleep(.2)
                 print("          menu left open" if menus(w.pid) else "          menu closed with escape")
-WAYS = os.environ.get("WAYS", "pid,key,rec,rec+key,rec+key+up").split(",")
+WAYS = os.environ.get("WAYS", "rec+prime,rec+sl+prime,prime").split(",")
 which = sys.argv[1]
 NAMES = {"cocoa": None, "textedit": "TextEdit", "safari": "Safari", "chrome": "Google Chrome", "electron": "Electron", "firefox": "Firefox"}
 if which == "cocoa":
