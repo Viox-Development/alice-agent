@@ -49,7 +49,7 @@ def set_env(path: Path, key: str, value: str) -> None:
     """Change the KEY=... line in `.env`, or append it at the end; don't touch other lines."""
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
-    except OSError:
+    except FileNotFoundError:  # only then: a file that can't be read right now still holds every other key
         lines = []
     rx = re.compile(rf"^\s*{re.escape(key)}\s*=")
     for i, line in enumerate(lines):
@@ -59,10 +59,12 @@ def set_env(path: Path, key: str, value: str) -> None:
     else:
         lines.append(f"{key}={value}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     from alice.config import make_private
 
-    make_private(path)  # holds the OAuth client secret
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    make_private(tmp)  # holds the OAuth client secret
+    tmp.replace(path)
     os.environ[key] = value
 
 

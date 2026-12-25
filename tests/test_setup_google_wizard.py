@@ -191,6 +191,24 @@ def test_an_earlier_setup_is_told_how_to_make_it_last(tmp_path, monkeypatch):
     assert "Publish app" in said and "/auth/audience" in said and "drive.googleapis.com" in said
 
 
+def test_an_unreadable_env_file_keeps_its_keys(tmp_path, monkeypatch):
+    """It was taken for an empty file, and saving the Google client wrote over every model key."""
+    env = tmp_path / ".env"
+    env.write_text("GEMINI_API_KEY=sk-test-0000\n", encoding="utf-8")
+    real = Path.read_text
+
+    def locked(self, *a, **k):
+        if self == env:
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    with pytest.raises(PermissionError):
+        setup_google.set_env(env, "GOOGLE_CLIENT_ID", CID)
+    monkeypatch.undo()
+    assert env.read_text(encoding="utf-8") == "GEMINI_API_KEY=sk-test-0000\n"
+
+
 # --- run(): getting the client -------------------------------------------------------------------------------------
 
 
