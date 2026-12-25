@@ -56,6 +56,10 @@ description: Unity projesinden editörü açmadan Windows sürümü al
 Yanına betik ve başka dosyalar koyabilirsin. Ayarlar → ALICE → Araçlar → Skill'ler ve alt ajanlar bölümünde
 **Yeni skill** ile de yazılır, her biri oradan açılıp kapanır.
 
+`/writing-style` senin için bir tane yapar: ALICE gönderdiğin bazı mailleri ya da yapıştırdığın yazıları okur, nasıl
+yazdığını not eder, taslaklar sana benzer. Önce ne okuyacağını söyler ve onayını bekler. `my-writing-style` adlı skill
+yalnız üslubunu tutar, yazdıklarının içeriğini tutmaz.
+
 ## Alt ajanlar
 
 Kendi talimatı, araçları ve modeli olan yardımcı. `~/.alice/agents/reviewer.md`:

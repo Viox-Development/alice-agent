@@ -210,16 +210,33 @@ Check current information, or information you aren't sure of, with web_search/we
 at memory and projects.
 The answer is read aloud directly: in Turkish, in spoken language, usually 2-5 sentences. No Markdown, lists, tables, \
 code or URLs; write numbers and units so they can be read aloud. The first sentence is the direct answer, then a short \
-reason or suggestion if needed. If you don't know, don't make it up; say you don't know.
+reason or suggestion if needed. If you don't know, don't make it up; say you don't know.{screen}
 {history}
 Question: {question}{context}"""
 
 JOB_PROMPT = """You are the hands of a voice assistant. The user asked for a job by voice that the live voice model has no tool \
 for. Do it with your tools (load_tools opens more), check that it is done, then say in one or two short spoken sentences in \
 the user's language what came of it: no Markdown, lists, code or URLs. If a tool is refused because it needs the user's \
-approval, don't look for another way: answer with one short question that asks for it. If something can't be done, say so.
+approval, don't look for another way: answer with one short question that asks for it. If something can't be done, say so.{screen}
 {history}
 Job: {question}{context}"""
+# For a conversation that is also on a page: what is no use when it is heard goes there, and the voice says what it is.
+ON_SCREEN = "ON SCREEN:"
+SCREEN_RULE = f"""
+What is of no use by ear (more than three items, a comparison, links, code, commands, addresses, exact figures) goes on the \
+user's screen instead. After the spoken part write a line with only {ON_SCREEN} and below it that part in Markdown, in the \
+user's language. The spoken part then says what matters most in it and that the rest is on the screen; never read it out there. \
+Leave this away when the spoken answer says it all."""
+
+
+def split_screen(answer: str) -> tuple[str, str]:
+    """(what is said, what is shown) of an answer that was given SCREEN_RULE."""
+    said, mark, shown = answer.partition(ON_SCREEN)
+    if not mark or (said and not said.endswith("\n")):  # in the middle of a sentence it is a word, not the mark
+        return answer.strip(), ""
+    return said.strip() or "It is on the user's screen; say that in a few words.", shown.strip()
+
+
 THINK_STALE = 90.0  # sec: a think reply arriving later than this is no longer spoken
 THINK_TOOLS = ("web_search", "web_fetch", "read_file", "list_dir", "glob", "grep", "memory", "projects", "weather",
                "system_info")
@@ -1830,6 +1847,14 @@ class LiveSession(CutIn):
                     self._bg -= 1
                 self._thinking = max(0, getattr(self, "_thinking", 1) - 1)
 
+    def _screen_rule(self) -> str:
+        """SCREEN_RULE when this conversation has a page to show something on. Here it is heard only."""
+        return ""
+
+    def _shows(self, answer: str) -> str:
+        """Keeps the part of an answer that belongs on the page, and returns what is said."""
+        return answer
+
     def think_answer(self, question: str, context: str = "") -> str:
         """Ask the thinking model: only read-only tools (web, file reading, memory, projects), few steps."""
         from alice.agent import Agent
@@ -1842,8 +1867,9 @@ class LiveSession(CutIn):
         child.role = self._think_role(parent.router, question)
         history = self.history_text()
         prompt = THINK_PROMPT.format(history=("\nRecent conversation:\n" + history + "\n") if history else "",
-                                     question=question, context=f"\nExtra context: {context}" if context else "")
-        answer = (child.run_turn(prompt, max_steps=self.think_steps) or "").strip()
+                                     question=question, context=f"\nExtra context: {context}" if context else "",
+                                     screen=self._screen_rule())
+        answer = self._shows((child.run_turn(prompt, max_steps=self.think_steps) or "").strip())
         return answer or "I couldn't find an answer"
 
     JOB_STEPS = 25
@@ -1862,9 +1888,10 @@ class LiveSession(CutIn):
         child.role = self._think_role(parent.router, question)
         history = self.history_text()
         prompt = JOB_PROMPT.format(history=("\nRecent conversation:\n" + history + "\n") if history else "",
-                                   question=question, context=f"\nExtra context: {context}" if context else "")
+                                   question=question, context=f"\nExtra context: {context}" if context else "",
+                                   screen=self._screen_rule())
         child._enable_groups_for(question)
-        answer = (child.run_turn(prompt, max_steps=self.JOB_STEPS) or "").strip()
+        answer = self._shows((child.run_turn(prompt, max_steps=self.JOB_STEPS) or "").strip())
         used = [c["function"]["name"] for m in child.messages for c in m.get("tool_calls") or []]
         self.log(f"live job done with: {', '.join(dict.fromkeys(used)) or 'no tool'}")
         turn = getattr(self, "_turn", None)

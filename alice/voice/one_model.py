@@ -37,7 +37,7 @@ from alice.tools import screens, stale
 from alice.tools.base import ToolResult
 from alice.voice import deeds, live_mind, live_models, live_usage, one_alice
 from alice.voice.kept_line import Line, Row, shut
-from alice.voice.live import LiveError, LiveSession, LiveUI, screen_frame
+from alice.voice.live import SCREEN_RULE, LiveError, LiveSession, LiveUI, screen_frame, split_screen
 from alice.voice.moment import Moment
 from alice.voice.screen_feed import ScreenFeed
 
@@ -788,6 +788,7 @@ class OneModelSession(ScreenSession):
         self.chat: Any = None  # ...while this conversation has it
         self.aside = False  # the bar goes on with it
         self._did: list[tuple[dict[str, Any], str]] = []  # steps since the last words that went into the chat
+        self._for_page: list[str] = []  # what an answer had for the eye, until the words that speak of it are written there
         self._shown = False  # the request these belong to is on the page
         self.tool_budget = max(self.tool_budget, 25)  # a step on the screen is a call
         self._clean()
@@ -854,6 +855,19 @@ class OneModelSession(ScreenSession):
             return super().history_text(limit)
         return live_mind.story(self.shared.chat().agent.messages, one_alice.RECENT)
 
+    def _screen_rule(self) -> str:
+        return SCREEN_RULE if self.chat is not None and self.joined else ""
+
+    def _shows(self, answer: str) -> str:
+        said, shown = split_screen(answer)
+        if shown and self.chat is not None:
+            self._for_page = [*self._for_page, shown]  # it goes there with the sentence that speaks of it
+        elif shown and self.shared is not None:  # the conversation ended while this was worked out
+            chat = self.shared.chat()
+            self.shared.write(chat, "", [], shown)
+            chat.ui.publish({"type": "live_said", "text": shown})
+        return said
+
     def _ui(self) -> LiveUI:
         return one_alice.SharedUI(self.agent.ui, self._show_words) if self.chat is not None else super()._ui()
 
@@ -873,6 +887,8 @@ class OneModelSession(ScreenSession):
         steps, self._did = self._did, []
         if heard:
             self._show_words(heard)
+        shown, self._for_page = self._for_page, []
+        said = "\n\n".join(p for p in (said, *shown) if p)
         self.shared.write(self.chat, one_alice.request(heard), steps, doubt + said)
         if said:
             self.chat.ui.publish({"type": "live_said", "text": said})
@@ -1018,7 +1034,7 @@ class OneModelSession(ScreenSession):
 
         self._clean()
         self._talked = time.time()
-        self.aside, self._did, self._shown = False, [], False
+        self.aside, self._did, self._for_page, self._shown = False, [], [], False
         mind = self.agent
         self.chat = self.shared.begin(self) if self.shared is not None else None
         if self.chat is not None:  # the chat's hands; the prompt and the memory vault stay the voice agent's

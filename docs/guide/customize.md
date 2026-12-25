@@ -56,6 +56,10 @@ description: Make a Windows build of a Unity project without opening the editor
 Scripts and other files can lie next to it. You can also write one in Settings → ALICE → Tools → Skills and subagents,
 with **New skill**, and switch each on or off there.
 
+`/writing-style` makes one about you: ALICE reads some mails you sent, or texts you paste, and writes down how you write, so
+drafts sound like you. She tells you first what she would read and waits for your yes. The skill, `my-writing-style`, holds
+your style and nothing from the contents.
+
 ## Subagents
 
 A helper with its own instructions, tools and model. `~/.alice/agents/reviewer.md`:

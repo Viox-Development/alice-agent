@@ -39,6 +39,7 @@ These work in the terminal and in the app.
 | `/rewind` | go back to before a message, with the files |
 | `/compact`, `/clear` | shorten the conversation, start over |
 | `/sessions`, `/resume` | earlier chats |
+| `/writing-style` | let ALICE learn [how you write](customize.md#skills) |
 | `/deep-research` | [research a question](coding.md#deep-research) with many agents |
 | `/review`, `/security-review`, `/simplify`, `/verify` | [review, clean up or try out](coding.md#reviews) the changes |
 | `/kurul` | ask the [review council](council.md) |

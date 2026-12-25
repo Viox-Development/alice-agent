@@ -18,6 +18,7 @@ def test_split_heard_kelime_ortasindan_bolmez():
     assert split_heard(text, 0.0) == ("", text)
     assert cut_note("Ankara", "kısa") == ""  # the unheard part is very short: no note needed
     note = cut_note("Ankara'da hava kapalı.", "Akşam yağmur bekleniyor, şemsiye almayı unutma.")
+    assert "it isn't lost" in note
     assert "Part they heard" in note and "şemsiye" in note and "devam et" in note
 
 
