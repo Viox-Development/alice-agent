@@ -262,6 +262,7 @@ class MacHand(OwnHand):
             if self.clock() >= end:
                 return
             self.sleep(0.01)
+        self.api.real().tell(window.pid, window.number, False)  # first: else the user's next letters go into this app once the menu has closed
         for _ in range(5):
             for down in (True, False):
                 self.api.key(window.pid, KEYS["escape"], 0, down, "")

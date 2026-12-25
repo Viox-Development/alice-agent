@@ -58,9 +58,10 @@ yolla her programın menüsünü açamaz, Chrome'da çizemez ve sürükleyemez, 
 masaüstünün kısayollarını kullanamaz. Bir program ona yine de menü açarsa kapatıp sana söyler. Arka planda oyun oynamaz,
 onun için Sür moduna geç.
 
-macOS'ta Arka planda kendi klavyesi vardır, senin pencerenin arkasındaki pencerede düğmeye basar ve bir alana tıklar. Çift
-tıklama, sağ tıklama, kaydırma, sürükleme, çizim, bir resmin belli bir noktasına tıklama ve Command kısayolları orada
-yalnız senin farenle ve klavyenle çalışır. Bunları yapmaz, sana söyler; Sür modunda yapar.
+macOS'ta da Arka planda bunlar var: senin pencerenin arkasındaki pencerede tıklar, kaydırır, çizer, yazar ve kısayol
+kullanır. O pencere bir an seninkinin üstünde görünebilir. Açılan bir menü klavyeni alacağı için onu kapatıp sana söyler.
+Senin de içinde olduğun programın başka bir penceresinde yalnız düğmeye basar ve alan doldurur. Bir macOS güncellemesinden
+sonra fare bu yolla çalışmayabilir; o zaman sana söyler, Sür modunda yine çalışır.
 
 Her şeyde senin fareni kullansın istersen Ayarlar → ALICE → Bilgisayar kontrolü içinde **Kendi faresi ve klavyesi**
 seçeneğini kapat.

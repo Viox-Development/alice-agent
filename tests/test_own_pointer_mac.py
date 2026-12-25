@@ -332,6 +332,7 @@ def test_a_menu_that_takes_the_users_keyboard_is_closed_and_said(world, real):
     with pytest.raises(NotOwn, match="menu"):
         hand.click(20, 20, "right")
     assert api.menus == 0 and [s[1] for s in api.sent] == [mac.KEYS["escape"]] * 4 and not real.active
+    assert real.log[-2:] == [("inactive", 7)] * 2  # once before the menu goes
 
 
 def test_a_stroke_is_one_press_and_ends_when_it_is_cut_off(world, real):
