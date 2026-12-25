@@ -502,7 +502,17 @@ def test_a_first_line_is_not_tried_for_ever(app, monkeypatch):
     monkeypatch.setattr(sketch.Artist, "step", lambda self, line: tried.append(line) or step(self, line))
     with pytest.raises(ToolError, match="left nothing"):
         draw(app, '<circle cx="100" cy="50" r="35" stroke="black" fill="none"/>')
-    assert len(tried) == 2
+    assert len(tried) == 3
+
+
+def test_an_app_that_was_still_loading_the_pen_gets_the_colour_in_the_end(app, monkeypatch):
+    """Paint took a pencil's lines, then a brush, and lost the click on black twice: the longest rest was 0.08 s."""
+    monkeypatch.setattr(sketch, "HOVER_LONG", 0.01)
+    monkeypatch.setattr(sketch, "HOVER_BUSY", 0.12)
+    app.pg.colour, app.pg.hover = WHITE, 0.08
+    draw(app, '<circle cx="100" cy="50" r="35" stroke="black" fill="none"/>')
+    left, _top, right, _bottom = share(app, BLACK)[1]
+    assert right - left > 150
 
 
 # ------------------------------------------------------------- the user decides
