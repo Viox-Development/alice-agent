@@ -126,7 +126,7 @@ else:
     # to the left, so the user's window lies over nothing that is pressed
     ax = attr(AX.AXUIElementCreateApplication(w.pid), "AXWindows")[0]
     AX.AXUIElementSetAttributeValue(ax, "AXPosition", AX.AXValueCreate(AX.kAXValueCGPointType, Q.CGPoint(0, 80))); AX.AXUIElementSetAttributeValue(ax, "AXSize", AX.AXValueCreate(AX.kAXValueCGSizeType, Q.CGSize(900, 600))); time.sleep(1)
-    w = api.window(w.number); print(which, w, heard[:6])
+    w = api.window(w.number); print(which, w, heard[:6]); started = list(heard)
     if which == "textedit":
         area = None
         def look(el, d=0):
@@ -148,6 +148,8 @@ else:
             Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, 5, (200, 450), 0)); api.activate(w.pid); time.sleep(1)
             for d in range(60): Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, 5, (200 + d, 450 + d % 20), 0)); time.sleep(.03)
             time.sleep(1); o = next((h_ for h_ in heard if h_.startswith("origin")), None); print("origin in front", o, heard[:5]); back(U)
+        if o is None:  # Electron in front hears no pointer here: by the size of its frame
+            z = [float(v) for v in next(h_ for h_ in started if h_.startswith("zero")).split(" ")[1].split(",")]; o = f"origin {w.rect[0]},{w.rect[1] + z[3]}"; print("origin from the frame", o)
         ox, oy = (float(v) for v in o.split(" ")[1].split(","))
         p = lambda a, b: (ox + a, oy + b)
         run(which, w, (("click", lambda h: h.click(p(60, 170))), ("button", lambda h: h.click(p(100, 85))), ("double", lambda h: h.click(p(60, 170), n=2)), ("middle", lambda h: h.click(p(60, 170), 2)),
