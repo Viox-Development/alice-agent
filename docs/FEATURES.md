@@ -120,7 +120,7 @@ The `alice` REPL, one-shot runs for scripts, slash commands, shell completion an
 | | |
 |---|---|
 | Docs | [guide/terminal.md](guide/terminal.md) |
-| Code | [`alice/cli.py`](../alice/cli.py), [`alice/commands.py`](../alice/commands.py), [`alice/completion.py`](../alice/completion.py), [`alice/config_cli.py`](../alice/config_cli.py) |
+| Code | [`alice/cli.py`](../alice/cli.py), [`alice/termui.py`](../alice/termui.py), [`alice/commands.py`](../alice/commands.py), [`alice/completion.py`](../alice/completion.py), [`alice/config_cli.py`](../alice/config_cli.py) |
 | Commands | `alice config`, `alice completion` |
 
 ### Plan mode, hooks, skills, subagents, MCP

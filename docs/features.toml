@@ -104,7 +104,7 @@ id = "terminal"
 name = "Terminal"
 area = "Using ALICE"
 summary = "The `alice` REPL, one-shot runs for scripts, slash commands, shell completion and config from the command line."
-code = ["alice/cli.py", "alice/commands.py", "alice/completion.py", "alice/config_cli.py"]
+code = ["alice/cli.py", "alice/termui.py", "alice/commands.py", "alice/completion.py", "alice/config_cli.py"]
 commands = ["config", "completion"]
 docs = ["docs/guide/terminal.md"]
 

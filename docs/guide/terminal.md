@@ -49,9 +49,15 @@ These work in the terminal and in the app.
 | `/copy`, `/export`, `/rename` | copy the answer, save the chat, name it |
 | `/cwd` | change the folder |
 | `/doctor`, `/config`, `/update` | check the setup, find the settings file, update |
-| `/exit` | quit |
+| `/exit` | quit; `exit` and `quit` do the same |
 
 `/btw`, `/permissions`, `/tasks` and `/theme` are only in the app. You can [add your own](customize.md#commands).
+
+The first screen shows your last chats and the state of the folder, and says so when no model can answer. The light
+(`✦`) twinkles while she works, is gold when she waits for you and red after an error.
+
+Type `/` and the matching commands are listed under the input: Tab or the arrow keys pick one, Enter runs it. The line
+below shows the permission mode, the model, how full the context is and the folder.
 
 `@path/to/file` in a message adds that file. Alt+Enter or Ctrl+J starts a new line. Ctrl+C stops the job.
 

@@ -49,10 +49,16 @@ Terminalde de uygulamada da çalışırlar.
 | `/copy`, `/export`, `/rename` | cevabı kopyala, sohbeti kaydet, adlandır |
 | `/cwd` | klasörü değiştir |
 | `/doctor`, `/config`, `/update` | kurulumu dene, ayar dosyasını bul, güncelle |
-| `/exit` | çık |
+| `/exit` | çık; `exit` ve `quit` de aynı işi görür |
 
 `/btw`, `/permissions`, `/tasks` ve `/theme` yalnız uygulamada var. [Kendi komutunu](customize.md#komutlar) da
 ekleyebilirsin.
+
+Açılış ekranı son sohbetlerini ve klasörün durumunu gösterir, cevap verebilecek model yoksa bunu söyler. Işık (`✦`)
+ALICE çalışırken yanıp söner, seni beklerken altın sarısı, hatadan sonra kırmızı olur.
+
+`/` yazınca uyan komutlar giriş satırının altında listelenir: Tab ya da ok tuşlarıyla seç, Enter ile çalıştır. Alttaki
+satır izin modunu, modeli, bağlamın ne kadar dolu olduğunu ve klasörü gösterir.
 
 Mesajın içinde `@path/to/file` o dosyayı ekler. Alt+Enter ya da Ctrl+J alt satıra geçer. Ctrl+C işi durdurur.
 

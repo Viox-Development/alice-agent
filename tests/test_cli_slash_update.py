@@ -130,7 +130,7 @@ def test_ask_choice_maps_numbers_to_options(out, monkeypatch, answer, multi, exp
     _answers(monkeypatch, answer)
     assert cli.RichUI().ask_choice("Which one?", ["alpha", "beta", "gamma"], multi=multi) == expected
     text = out()
-    assert "? Which one?" in text and "1 alpha" in text and "3 gamma" in text
+    assert "✦ Which one?" in text and "1 alpha" in text and "3 gamma" in text
 
 
 # ------------------------------------------------------------------------------------------- alice update
