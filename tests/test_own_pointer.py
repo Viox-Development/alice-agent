@@ -28,6 +28,7 @@ class FakeWindows:
     """The user is in window USER at the left; ALICE's targets are at the right."""
 
     def __init__(self) -> None:
+        self.patience: list[float] = []  # how long each wait for a busy window may take
         self.classes = {USER: "Notepad", CHROME: "Chrome_WidgetWin_1", 101: "Chrome_RenderWidgetHostHWND", PAINT: "MSPaintApp",
                         201: "Microsoft.UI.Content.DesktopChildSiteBridge", WPF: "HwndWrapper[App;;1]", DIALOG: "#32770", 999: "CLIPBRDWNDCLASS"}
         self.places = {CHROME: 101, PAINT: 201, WPF: WPF, USER: USER}
@@ -63,7 +64,9 @@ class FakeWindows:
     def raise_quietly(self, h: int) -> None: self.raised.append(h)
     def confines(self, _h: int) -> bool: return self.keeps
     def scan(self, _vk: int) -> int: return 30
-    def caught_up(self, _h: int) -> None: pass
+    def caught_up(self, _h: int, patience: float = 0.5) -> bool:
+        self.patience.append(patience)
+        return True
 
     def shield(self, root: int, _x: int = 0, _y: int = 0) -> None:
         self.shields.append(root)
@@ -836,3 +839,46 @@ def test_a_key_waits_until_the_app_is_done_with_her_finger(win):
     slept.clear()
     h.keys(["tab"], [0x09])
     assert max(slept) < 0.1
+
+
+# ---------------------------------------------------------------------- an app that is too busy to look
+
+
+class Busy:
+    """user32 with a window that answers only the n-th time it is asked."""
+
+    def __init__(self, answers_at: int, there: bool = True) -> None:
+        self.asked, self.answers_at, self.there = 0, answers_at, there
+
+    def IsWindow(self, _h: int) -> bool:  # noqa: N802
+        return self.there
+
+    def SendMessageTimeoutW(self, *_a: Any) -> int:  # noqa: N802
+        self.asked += 1
+        return int(self.asked >= self.answers_at)
+
+
+def asked(user32: Busy, patience: float) -> bool:
+    api = object.__new__(w.Win32)
+    api.u = user32
+    return api.caught_up(1, patience)
+
+
+def test_a_busy_window_is_waited_for_until_it_has_looked():
+    busy = Busy(answers_at=9)
+    assert asked(busy, 5.0) and busy.asked == 10  # two answers, after eight times none
+
+
+def test_the_wait_ends_with_its_patience_or_the_window():
+    assert not asked(Busy(answers_at=10**9), 0.02)
+    gone = Busy(answers_at=10**9, there=False)  # Ctrl+W closed it
+    assert not asked(gone, 60.0) and gone.asked == 0
+
+
+def test_ctrl_stays_down_longer_for_a_busy_app_than_a_wait_between_letters(win, hand):
+    from alice.modes.own.hand import HELD_FOR
+
+    hand.click(1050, 60)
+    win.patience.clear()
+    hand.keys(["ctrl", "t"], [0x11, 0x54])
+    assert win.patience == [HELD_FOR]

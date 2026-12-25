@@ -51,6 +51,7 @@ MISSES = 2  # times in a row that a way showed nothing before the next one is tr
 FORGOTTEN = 120.0  # s after which an app that took nothing is tried again
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 REPEAT_AFTER, REPEAT = 0.4, 0.033  # s: a held key, as a keyboard repeats it
+HELD_FOR = 3.0  # s Ctrl stays down for an app that is too busy to look: a Firefox that had just started took Ctrl+T for a T
 
 
 class Hand(OwnHand):
@@ -755,7 +756,7 @@ class Hand(OwnHand):
             if seconds is None or seconds <= REPEAT_AFTER or last in MODIFIERS:
                 rest(PRESS if seconds is None else max(PRESS, seconds))
                 if len(done) > 1:
-                    self.api.caught_up(hwnd)  # it asks for Ctrl when it comes to the other key
+                    self.api.caught_up(hwnd, HELD_FOR)  # it asks for Ctrl when it comes to the other key
             else:
                 rest(REPEAT_AFTER)
                 end = self.clock() + seconds - REPEAT_AFTER

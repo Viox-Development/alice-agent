@@ -245,13 +245,18 @@ class Win32:
         """Active for its own thread (called while shared): its last field has the focus again, and the front stays."""
         self.u.SetActiveWindow(hwnd)
 
-    def caught_up(self, hwnd: int) -> None:
+    def caught_up(self, hwnd: int, patience: float = 0.5) -> bool:
         """The window has taken what was posted to it: it answers only between two messages, and the second answer comes after
-        the ones that waited at the first. An app that is busy gets a moment, so that the button is still down when it looks."""
-        answer = C.c_size_t()
-        for _ in range(2):
-            self.u.SendMessageTimeoutW(hwnd, 0, 0, 0, 2, 250, C.byref(answer))
+        the ones that waited at the first. An app that is busy gets a moment, so that the button is still down when it looks.
+        patience: s for both answers. False: they didn't come."""
+        answer, came, end = C.c_size_t(), 0, time.monotonic() + patience
+        while came < 2:
+            left = end - time.monotonic()
+            if left <= 0 or not self.u.IsWindow(hwnd):  # Ctrl+W may have closed it
+                return False
+            came += bool(self.u.SendMessageTimeoutW(hwnd, 0, 0, 0, 2, max(1, min(250, int(left * 1000))), C.byref(answer)))
             time.sleep(0.002)
+        return True
 
     # ------------------------------------------------------------------ the front and the user's pointer
     def shield(self, root: int, x: int = 0, y: int = 0) -> None:
