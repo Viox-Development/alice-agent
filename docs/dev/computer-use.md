@@ -124,8 +124,11 @@ Windows one. Drive uses the user's mouse there, as before. What was measured dec
   removes one that a crash left at the next start. Before that her pointer is parked in a window nobody sees and every app
   has answered a ping: GTK ends an app that still asks for a pointer that has gone. If an app hangs, the pair waits for it.
 
-Refused with the reason: menus of Qt, GTK 4 and Tk, which catch every pointer on the screen or the user's (she closes them
-within a tenth of a second), title bars, and the desktop's shortcuts (Win, Alt+Tab, Alt+F4, Ctrl+Alt combinations and any the
+- **Her pointer leaves a window once between a press and the wheel.** Firefox hears no wheel after a press until it has.
+
+Refused with the reason: menus of Qt, GTK 4, Tk and Chrome, which catch every pointer on the screen or the user's (she closes them
+within a tenth of a second), a stroke or a drag in Chrome and Electron, which hold every pointer while a button is down (it is let
+go at once), title bars, and the desktop's shortcuts (Win, Alt+Tab, Alt+F4, Ctrl+Alt combinations and any the
 window manager has registered). When her click opens a new window, the window manager puts it in front; the user's comes back
 at once, but a letter typed in that moment can be lost.
 
@@ -143,7 +146,11 @@ at once, but a letter typed in that moment can be lost.
 
 Chrome names no `AXPress` for the things on a page until all of its accessibility is on, and until then answers a press with success
 and does nothing. So it is turned on (`AXEnhancedUserInterface`) before the first press and off again when her turn ends. Chrome
-also drops an emoji that comes as a key, and Safari doesn't tell where the caret of a page is.
+also drops an emoji that comes as a key, and Safari doesn't tell where the caret of a page is. Firefox names its whole window as what
+has the caret, so the field she clicked counts until she presses Tab.
+
+A canvas or a large picture names one press for all of it: Chrome and Electron then put it at its corner, Firefox in its middle. A
+click at a point in one is refused.
 
 So a left click presses what lies there or puts the caret into a field, her keyboard goes to that window's process, and the rest is
 refused with the reason. An app that brings itself to the front because of a press goes back. SkyLight could send real clicks,
@@ -255,6 +262,7 @@ These need a real Windows screen. All but the ones marked *by hand* also run as 
 | Script | |
 |---|---|
 | `scripts/hands_check.py` | every kind of step `hands` can do |
+| `scripts/background_check.py` | Background mode in Chrome, Edge and Firefox: open a site, fill in its form, scroll and press, while a user types in another window. Every letter of theirs, the front window and the pointer are watched |
 | `scripts/steady_check.py` | the helpers above, and what they cost in time |
 | `scripts/aim_check.py` | where a press lands when a list slides in that moment, or the user's pointer lies on the same window; `ALICE_FROM` puts an older version beside it, *by hand* |
 | `scripts/screens_check.py` | whether she stays on the monitor of the job; needs two monitors, *by hand* |

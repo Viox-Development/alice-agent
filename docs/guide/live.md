@@ -53,13 +53,13 @@ your window back right after. In Background she never takes them, and tells you 
 takes nothing while other windows cover all of it, so leave a corner of the browser in sight for her.
 
 On Linux with X11 she has them in Background: a second pointer shows on the screen while she works, and goes when she is
-done. She can't open the menus of every program that way, press the title bar of a window or use your desktop's
-shortcuts. If a program has already shown her a menu, she closes it and tells you. She doesn't play games in Background;
-switch to Drive for that.
+done. She can't open the menus of every program that way, draw or drag in Chrome, press the title bar of a window or use
+your desktop's shortcuts. If a program has already shown her a menu, she closes it and tells you. She doesn't play games
+in Background; switch to Drive for that.
 
 On macOS she has a keyboard of her own in Background, and she can press a button or click into a field in a window behind
-yours. A double or right click, scrolling, dragging, drawing and shortcuts with Command work there only with your mouse and
-keyboard, so she says so and leaves them; Drive has them.
+yours. A double or right click, scrolling, dragging, drawing, a click at a point in a picture and shortcuts with Command work
+there only with your mouse and keyboard, so she says so and leaves them; Drive has them.
 
 To use your mouse for everything, turn off **A mouse and keyboard of her own** in Settings → ALICE → Computer control.
 
