@@ -2,7 +2,8 @@
 
 Setup (uses the same OAuth client as Google Calendar):
   1) console.cloud.google.com → enable "Gmail API" in your project (the one you opened for Calendar may be fine)
-  2) On the OAuth consent screen, add yourself as a test user; create an OAuth client of type Desktop app
+  2) On the OAuth consent screen press "Publish app" (in "Testing" Google ends each sign-in after 7 days); create an
+     OAuth client of type Desktop app
   3) ~/.alice/.env: GOOGLE_CLIENT_ID=..., GOOGLE_CLIENT_SECRET=...
   4) alice connect gmail --account kisisel      (pick that account in the browser)
      alice connect gmail --account okul         (second account: pick the other account in the browser)

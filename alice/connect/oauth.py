@@ -278,6 +278,18 @@ def needs_sign_in(name: str) -> bool:
     return bool(rt) and row.get("refresh_dead") == _fingerprint(rt)
 
 
+def newly_ended() -> list[str]:
+    """Connections whose sign-in ended and that the user hasn't been told about: what works in the background (mail
+    notices, feeds) stops without a word otherwise. Each is named once."""
+    out = []
+    for name in store.names():
+        dead = store.get(name).get("refresh_dead")
+        if dead and needs_sign_in(name) and store.get(name).get("ended_told") != dead:
+            store.save(name, ended_told=dead)
+            out.append(name)
+    return out
+
+
 GOOGLE_CONNECTIONS = ("google_", "gmail:")  # Connections using Google's OAuth client
 
 
@@ -287,8 +299,11 @@ def dead_message(name: str, why: str = "") -> str:
     text = _("{name}: the sign-in is invalid; sign in again (the provider doesn't accept the refresh token{why}). ALICE "
              "can't renew it itself. Connect again: {cmd}.", name=name, why=f": {why}" if why else "", cmd=way(cmd))
     if name.startswith(GOOGLE_CONNECTIONS):
-        text += _(" If this happens every week: while the OAuth app in Google Cloud is in 'Testing', Google "
-                  "invalidates refresh tokens after 7 days; the lasting fix is to move the app to 'In production'.")
+        from alice.setup_google import PUBLISH_STEP, STEPS
+
+        text += _(" If this happens every week, the OAuth app in Google Cloud is still in 'Testing', where Google ends "
+                  "every sign-in after 7 days: open {url}, press 'Publish app' so that it says 'In production', then "
+                  "connect once more.", url=STEPS[PUBLISH_STEP][1])
     return text
 
 

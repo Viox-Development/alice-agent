@@ -21,21 +21,25 @@ from alice.i18n import _
 STEPS = [
     ("Project", "https://console.cloud.google.com/projectcreate",
      "Enter 'ALICE' as the project name and click Create. Make sure the project is selected at the top right."),
-    ("Calendar API", "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com",
-     "Click 'Enable'."),
-    ("Gmail API", "https://console.cloud.google.com/apis/library/gmail.googleapis.com",
-     "Click 'Enable'."),
+    ("APIs", "https://console.cloud.google.com/apis/enableflow?apiid=calendar-json.googleapis.com,"
+     "gmail.googleapis.com,drive.googleapis.com,docs.googleapis.com,sheets.googleapis.com",
+     "Choose the ALICE project, then Next and Enable. This turns on Calendar, Gmail, Drive, Docs and Sheets at once."),
     ("Consent screen", "https://console.cloud.google.com/auth/branding",
      "Get started: app name 'ALICE', support e-mail your own address; Audience: External; contact e-mail your "
      "own address again; save."),
-    ("Test users", "https://console.cloud.google.com/auth/audience",
-     "Under 'Test users', use 'Add users' to add EVERY Gmail address you will connect (school, personal...). If "
-     "you don't, sign-in fails with 'access blocked'."),
+    ("Publish", "https://console.cloud.google.com/auth/audience",
+     "Under 'Publishing status', press 'Publish app' and confirm, so that it says 'In production'. Left in 'Testing', "
+     "Google ends every sign-in after 7 days. You don't have to send the app for verification: only you use it."),
     ("Client", "https://console.cloud.google.com/auth/clients/create",
      "Application type: Desktop app, name: ALICE, Create. In the window that opens, download the file with "
      "'Download JSON' (or copy the Client ID and Client secret)."),
 ]
 
+
+# What someone who made the client earlier may still have to do: each is a step above.
+API_STEP, PUBLISH_STEP = 1, 3
+UNVERIFIED = ("Google may show 'Google hasn't verified this app'. It is the app you just made yourself: press Advanced, "
+              "then 'Go to ALICE'.")
 
 # Yes answers to [Y/n] prompts, in both languages ("" = the default, yes).
 YES = ("", "y", "yes", "e", "evet")
@@ -93,6 +97,8 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
     say(_("Google Calendar + Gmail setup. Each step opens a page in the browser; press Enter when you're done."))
     if os.environ.get("GOOGLE_CLIENT_ID", "").strip():
         say(_("The Google client is already set up; skipping the Cloud steps."))
+        say(_("Do you have to sign in again every week? Open {url} and press 'Publish app'.", url=STEPS[PUBLISH_STEP][1]))
+        say(_("Does Drive say an API is off? Turn them all on here: {url}", url=STEPS[API_STEP][1]))
     else:
         for i, (title, url, how) in enumerate(STEPS, 1):
             say(f"\n{i}/{len(STEPS)} {_(title)}: {_(how)}")
@@ -131,6 +137,7 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
             set_env(env_path, "GOOGLE_CLIENT_SECRET", secret)
         say(_("Client saved: {path}", path=env_path))
 
+    say(_(UNVERIFIED))
     if ask(_("\nConnect Google Calendar? [Y/n] > ")).strip().lower() in YES:
         ok = connect_calendar() if connect_calendar else False
         say(_("Calendar connected.") if ok else _("Calendar could not connect; try again later: alice connect google_calendar"))
@@ -142,7 +149,7 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
         if not re.fullmatch(r"[a-z0-9_-]{1,30}", acc):
             say(_("Use only letters, digits, - and _ (no accented letters), e.g. school."))
             continue
-        say(_("Pick that account in the browser (it must be one of the addresses you added as test users)."))
+        say(_("Pick that account in the browser."))
         email = connect_gmail(acc) if connect_gmail else ""
         if email is None:
             continue

@@ -187,10 +187,12 @@ def check_calendar(cfg, network: bool = True) -> Check:
     from alice.connect import oauth
 
     if oauth.needs_sign_in(m.name):
+        from alice.setup_google import PUBLISH_STEP, STEPS
+
         # Was connected, but Google rejects the sign-in: not "off" (disabled), but something the user must fix.
         return Check(name, "fail", _("the Google sign-in is invalid; ALICE can't refresh the token itself"),
-                     _connect_calendar() + _(". If it happens every week, set the OAuth app to 'In production' in "
-                                            "Google Cloud"))
+                     _connect_calendar() + _(". If it happens every week, first press 'Publish app' at {url}, so that "
+                                            "it says 'In production'", url=STEPS[PUBLISH_STEP][1]))
     fix = _google("alice setup google") if "GOOGLE_CLIENT_ID" in why or \
         not os.environ.get("GOOGLE_CLIENT_ID") else _connect_calendar()
     return Check(name, "off", why, fix)

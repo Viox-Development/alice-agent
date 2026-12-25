@@ -175,6 +175,22 @@ def test_blank_client_id_in_the_environment_does_not_count(tmp_path, monkeypatch
     assert len(w.opened) == 1
 
 
+def test_the_steps_make_a_sign_in_that_lasts_and_turn_on_every_api():
+    """In 'Testing' Google ends each sign-in after 7 days, and Drive needs three APIs the wizard used to leave off."""
+    publish, apis = setup_google.STEPS[setup_google.PUBLISH_STEP], setup_google.STEPS[setup_google.API_STEP]
+    assert "Publish app" in publish[2] and publish[1].endswith("/auth/audience")
+    for api in ("calendar-json", "gmail", "drive", "docs", "sheets"):
+        assert f"{api}.googleapis.com" in apis[1]
+
+
+def test_an_earlier_setup_is_told_how_to_make_it_last(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", CID)
+    w = Wizard(tmp_path, ["n", ""])
+    assert w.run() == 0
+    said = "\n".join(w.said)
+    assert "Publish app" in said and "/auth/audience" in said and "drive.googleapis.com" in said
+
+
 # --- run(): getting the client -------------------------------------------------------------------------------------
 
 
