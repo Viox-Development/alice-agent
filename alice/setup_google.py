@@ -30,10 +30,13 @@ STEPS = [
      "Google's; from 1 February 2027 Google asks every AI agent to."),
     ("Consent screen", "https://console.cloud.google.com/auth/branding",
      "Get started: app name 'ALICE', support e-mail your own address; Audience: External; contact e-mail your "
-     "own address again; save."),
+     "own address again; save. Then open Branding and enter the home page https://alicelabs.app, the privacy policy "
+     "https://alicelabs.app/privacy and the authorized domain alicelabs.app; no logo. Save."),
     ("Publish", "https://console.cloud.google.com/auth/audience",
      "Under 'Publishing status', press 'Publish app' and confirm, so that it says 'In production'. Left in 'Testing', "
-     "Google ends every sign-in after 7 days. You don't have to send the app for verification: only you use it."),
+     "Google ends every sign-in after 7 days. You don't have to send the app for verification: only you use it. If the button "
+     "is grey, Branding still lacks the home page (https://alicelabs.app) or the privacy policy "
+     "(https://alicelabs.app/privacy)."),
     ("Client", "https://console.cloud.google.com/auth/clients",
      "Create client: application type Desktop app, name ALICE, and tick 'Use this client for an AI-powered agent'. Create. "
      "In the window that opens, download the file with 'Download JSON' (or copy the Client ID and Client secret)."),
