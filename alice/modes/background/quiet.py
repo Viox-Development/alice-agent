@@ -21,7 +21,7 @@ from alice.modes.policy import BackgroundRefusalError, current_mode, guard
 from alice.tools.base import ToolError, ToolResult
 
 STAYS_BEHIND = frozenset({"list", "find", "minimize", "close"})  # of `windows`: nothing comes to the front with these
-NEW_TAB = 2.0  # s a browser has to show its new tab
+NEW_TAB = 5.0  # s a browser has to show its new tab: one that has just started took longer than 2, and opened it after the refusal
 OPENED = 6.0  # s a page has to put its name into the window's title
 MAC_BROWSERS = ("safari", "chrome", "firefox", "opera", "edge", "brave", "vivaldi", "yandex", "arc", "duckduckgo", "zen")
 ELSE = ("ALICE's main model has a browser of her own (`browser`) that the user doesn't see: do it there, or give the request to the main model. "
@@ -185,8 +185,6 @@ def _by_her_own_keyboard(ctx: Any, action: str, url: str, title: str | None) -> 
         press_keys("ctrl+t")
     # Until the new tab is there the address would go into the page, perhaps into a chat somebody is writing in
     if not blank(began) and not shows(lambda t: t != began, NEW_TAB):
-        g = hand.api.gui(window)
-        print("TRIAL no new tab: title", repr(hand.api.title(window)), "began", repr(began), "gui", g, [hand.api.cls(x) for x in g if x], "cls", hand.api.cls(window), "waits", shows(lambda t: t != began, 6), flush=True)
         raise _refuse(action, f"{name} took no new tab from ALICE's own keyboard. {ELSE}")
     tab = hand.api.title(window)
     with drive.driving(ctx):
