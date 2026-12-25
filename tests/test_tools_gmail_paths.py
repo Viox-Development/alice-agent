@@ -117,6 +117,18 @@ def test_request_401_asks_to_connect_again():
         gmail._get("okul", "/x", Client([("GET", "/x", Resp({}, 401))]))
 
 
+def test_request_401_renews_once_and_goes_again(monkeypatch):
+    from alice.connect import oauth
+
+    connect_account(refresh_token="RT")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setattr(oauth, "refresh", lambda *a: {"access_token": "fresh"})
+    answers = [Resp({}, 401), Resp({"ok": 1})]
+    client = Client([("GET", "/x", lambda path: answers.pop(0))])
+    assert gmail._get("okul", "/x", client) == {"ok": 1}
+    assert [c["headers"]["Authorization"] for c in client.calls] == ["Bearer tok-okul", "Bearer fresh"]
+
+
 def test_request_error_shows_status_and_text():
     connect_account()
     with pytest.raises(ToolError, match="okul: Gmail HTTP 500: boom"):

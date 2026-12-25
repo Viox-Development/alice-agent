@@ -27,6 +27,10 @@ from alice.connect.manifest import Auth
 from alice.localhttp import LocalThreadingHTTPServer
 from alice.places import way
 
+SIGN_IN_WAIT = 600.0  # seconds: choosing an account, a second factor and Google's warning page take their time
+RETRY_AFTER = (1.0, 3.0)  # seconds between tries when the service doesn't answer a renewal
+_sleep = time.sleep  # so tests don't wait
+
 PAGE = ("<!doctype html><meta charset=utf-8><title>ALICE</title>"
         "<body style='font:16px system-ui;background:#16161a;color:#eee;display:grid;place-items:center;height:100vh'>"
         "<div style='text-align:center'><h2>{title}</h2><p>{text}</p></div>")
@@ -43,6 +47,7 @@ def _pkce() -> tuple[str, str]:
 
 
 class _Catcher(http.server.BaseHTTPRequestHandler):
+    """Takes the service's answer. ask_browser makes a subclass for each sign-in: two at once must not share a result."""
     result: dict[str, str] = {}
     want_state = ""
     done = threading.Event()
@@ -63,6 +68,10 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
         state = (q.get("state") or [""])[0]
         err = (q.get("error") or [""])[0]
         ok = bool(code) and secrets.compare_digest(state, type(self).want_state)
+        if state and not secrets.compare_digest(state, type(self).want_state) and not type(self).result:
+            # Not the answer to this sign-in: an old tab, or another page trying the address. The real one can still come.
+            self._page(_("Failed"), _("the state did not match"))
+            return
         if "code" in type(self).result:  # same URL opened a second time (refresh): keep initial result
             title, text = _("Connected"), _("You can close this tab and go back to ALICE.")
         elif ok:
@@ -72,6 +81,9 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
             type(self).result = {"error": err or (_("the state did not match") if code else _("the code did not come back"))}
             title, text = _("Failed"), type(self).result["error"]
         type(self).done.set()
+        self._page(title, text)
+
+    def _page(self, title: str, text: str) -> None:
         body = PAGE.format(title=title, text=text).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -113,39 +125,56 @@ def ask_browser(page: Callable[[str, str, str], str], port: int, timeout: float,
                 say: Callable[[str], None], host: str = "127.0.0.1") -> tuple[str, str, str]:
     """Open page(redirect, state, challenge) in the browser and wait on a port of this computer until it comes back:
     (code, redirect, verifier). port: 0 for any free one. host: how the service wants this computer written."""
+    catcher = type("_Catcher", (_Catcher,), {"result": {}, "want_state": secrets.token_urlsafe(16), "done": threading.Event()})
+    _make_room(port)
     try:
         # Each connection in a separate thread: if the browser opens an idle pre-connection first, a single-thread
         # server hangs on it, leaving Google's redirect unanswered and freezing the consent page after "Devam Et".
-        srv = LocalThreadingHTTPServer(("127.0.0.1", port), _Catcher)
+        srv = LocalThreadingHTTPServer(("127.0.0.1", port), catcher)
         srv.daemon_threads = True
     except OSError as e:
         raise OAuthError(_("could not open the redirect address (port {port}): {error}. Close the program using that port and try again.", port=port, error=e)) from e
     redirect = f"http://{host}:{srv.server_address[1]}/callback"
-    state = secrets.token_urlsafe(16)
-    _Catcher.want_state = state
-    _Catcher.result = {}
-    _Catcher.done = threading.Event()
     verifier, challenge = _pkce()
-    url = page(redirect, state, challenge)
+    url = page(redirect, catcher.want_state, challenge)
 
     t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
     t.start()
     say(_("redirect address: {url}  (must be registered in the service's app settings)", url=redirect))
     say(_("opening the permission page in the browser: {url}", url=url.partition("?")[0]))
+    closed = threading.Event()
+    if port:
+        _waiting[port] = (catcher, closed)
     try:
         open_browser(url)
-        _Catcher.done.wait(timeout)
+        catcher.done.wait(timeout)
     finally:
         srv.shutdown()
         srv.server_close()
-    if not _Catcher.result:
+        if port and _waiting.get(port, (None,))[0] is catcher:
+            del _waiting[port]
+        closed.set()
+    if not catcher.result:
         raise OAuthError(_("time ran out waiting for permission ({s} s). You can open the address by hand: {url}", s=int(timeout), url=url))
-    if "error" in _Catcher.result:
-        raise OAuthError(_("authorization failed: {error}", error=_Catcher.result["error"]))
-    return _Catcher.result["code"], redirect, verifier
+    if "error" in catcher.result:
+        raise OAuthError(_("authorization failed: {error}", error=catcher.result["error"]))
+    return catcher.result["code"], redirect, verifier
 
 
-def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", timeout: float = 240.0,
+# A service that wants a fixed port (Spotify): the sign-in that waits on it, and when that one has let go of it.
+_waiting: dict[int, tuple[type[_Catcher], threading.Event]] = {}
+
+
+def _make_room(port: int) -> None:
+    """Pressing Connect again after closing the first page must work: end the sign-in that still waits on this port."""
+    old = _waiting.get(port) if port else None
+    if old:
+        old[0].result = old[0].result or {"error": _("a newer sign-in was started")}
+        old[0].done.set()
+        old[1].wait(5)
+
+
+def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", timeout: float = SIGN_IN_WAIT,
               open_browser: Callable[[str], Any] = webbrowser.open,
               emit: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Obtain authorization in browser, store and return token. Raises OAuthError on failure."""
@@ -168,10 +197,17 @@ def client(name: str, id_env: str, secret_env: str) -> tuple[str, str]:
 
 
 def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> dict[str, Any]:
-    """Refresh access token using refresh token. Raises OAuthError if missing or unsuccessful."""
-    import httpx
+    """Refresh access token using refresh token. Raises OAuthError if missing or unsuccessful. When someone else (the
+    app, the core, another chat) renewed it while this one waited its turn, theirs is the answer."""
+    had = store.get(name).get("access_token")
+    with store.renewing(name):
+        row = store.get(name)
+        if row.get("access_token") and row["access_token"] != had and not store.expired(row):
+            return row
+        return _refresh(auth, name, row, client_id, client_secret)
 
-    row = store.get(name)
+
+def _refresh(auth: Auth, name: str, row: dict[str, Any], client_id: str, client_secret: str) -> dict[str, Any]:
     rt = str(row.get("refresh_token") or "")
     if not rt:
         raise OAuthError(_("{name}: no refresh token; connect again: {how}", name=name, how=way(f"alice connect {name}")))
@@ -182,10 +218,10 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
     data = {"grant_type": "refresh_token", "refresh_token": rt, "client_id": client_id}
     if client_secret:
         data["client_secret"] = client_secret
-    try:
-        r = httpx.post(auth.token_url, data=data, headers={"Accept": "application/json"}, timeout=30)
-    except Exception as e:  # noqa: BLE001
-        raise OAuthError(_("could not refresh the token: {error}", error=e)) from e
+    r = _post_patiently(auth.token_url, data)
+    if r.status_code in PASSING:
+        raise OAuthError(_("{name}: the service isn't answering right now (HTTP {code}). The sign-in is still good; try "
+                           "again in a few minutes.", name=name, code=r.status_code))
     if r.status_code >= 400:
         # Only invalid_grant indicates token death. Errors like unauthorized_client are client ID/config issues:
         # no permanent lock is placed, the real error is shown each time (resolves once config is fixed).
@@ -195,6 +231,37 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
             raise OAuthError(dead_message(name, why))
         raise OAuthError(_("could not refresh the token (HTTP {code}): {text}. Connect again: {how}", code=r.status_code, text=r.text[:200], how=way(f"alice connect {name}")))
     return _save(name, _json(r), keep_refresh=rt)
+
+
+PASSING = (429, 500, 502, 503, 504)  # the service's trouble, not the sign-in's
+
+
+def _post_patiently(url: str, data: dict[str, str]) -> Any:
+    """Ask for a new token, again after a pause while the network or the service is in trouble."""
+    import httpx
+
+    for wait in (*RETRY_AFTER, None):
+        try:
+            r = httpx.post(url, data=data, headers={"Accept": "application/json"}, timeout=15)
+        except Exception as e:  # noqa: BLE001
+            if wait is None:
+                raise OAuthError(_("could not refresh the token: {error}", error=e)) from e
+        else:
+            if wait is None or r.status_code not in PASSING:
+                return r
+        _sleep(wait)
+    raise AssertionError("the last try returns or raises")
+
+
+def renewed(auth: Auth, name: str, client_id: str, client_secret: str, refused: str) -> str:
+    """A fresh access token after a service answered 401 to `refused`, or "" when there is none to be had: a service can
+    end an access token before its time, and that alone is no reason to sign in again. Raises OAuthError."""
+    row = store.get(name)
+    if row.get("access_token") and row["access_token"] != refused and not store.expired(row):
+        return str(row["access_token"])  # renewed since the request went out
+    if not row.get("refresh_token") or not client_id:
+        return ""
+    return str(refresh(auth, name, client_id, client_secret)["access_token"])
 
 
 def _fingerprint(token: str) -> str:

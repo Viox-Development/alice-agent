@@ -368,8 +368,8 @@ def test_oauth_state_uyusmazsa_reddeder(monkeypatch):
         threading.Thread(target=lambda: urllib.request.urlopen(
             q["redirect_uri"][0] + "?code=KOD&state=baska", timeout=5).read()).start()
 
-    with pytest.raises(oauth.OAuthError, match="state"):
-        oauth.authorize(auth, "servis", "cid", open_browser=browser, timeout=20)
+    with pytest.raises(oauth.OAuthError, match="time ran out"):  # refused, and the real answer never came
+        oauth.authorize(auth, "servis", "cid", open_browser=browser, timeout=1)
     assert store.get("servis") == {}
 
 

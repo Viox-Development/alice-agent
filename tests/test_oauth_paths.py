@@ -4,6 +4,8 @@ server is faked where the test is not about it."""
 from __future__ import annotations
 
 import socket
+import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -35,6 +37,7 @@ class FakeServer:
 
     def __init__(self, addr, handler):
         self.server_address = ("127.0.0.1", 5999)
+        FakeServer.handler = handler
 
     def serve_forever(self, poll_interval=0.5):
         pass
@@ -55,8 +58,8 @@ def _browser(result, seen=None):
     def open_browser(url):
         if seen is not None:
             seen.append(url)
-        oauth._Catcher.result = result
-        oauth._Catcher.done.set()
+        FakeServer.handler.result = result
+        FakeServer.handler.done.set()
     return open_browser
 
 
@@ -101,6 +104,38 @@ def test_a_callback_without_a_code_says_so(catcher):
 def test_the_provider_error_is_shown_and_other_paths_get_404(catcher):
     assert _get(catcher, "/favicon.ico")[0] == 404 and not oauth._Catcher.done.is_set()
     assert "access_denied" in _get(catcher, "/callback?error=access_denied&state=S1")[1]
+
+
+def test_an_answer_to_another_sign_in_does_not_end_this_one(catcher):
+    assert "the state did not match" in _get(catcher, "/callback?code=X&state=OLD-TAB")[1]
+    assert not oauth._Catcher.done.is_set() and not oauth._Catcher.result
+    assert "Connected" in _get(catcher, "/callback?code=K1&state=S1")[1]
+    assert oauth._Catcher.result == {"code": "K1"}
+
+
+def test_connecting_again_takes_over_the_fixed_port(monkeypatch):
+    """The first page was closed; pressing Connect again must not say that the port is in use."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    opened, first = threading.Event(), []
+
+    def wait_for_ever():
+        try:
+            oauth.ask_browser(lambda *a: "u", port, 60, lambda u: opened.set(), lambda s: None)
+        except oauth.OAuthError as e:
+            first.append(str(e))
+
+    t = threading.Thread(target=wait_for_ever)
+    t.start()
+    assert opened.wait(10)
+
+    def browser(url):
+        threading.Thread(target=_get, args=(port, "/callback?code=K2&state=" + url)).start()
+
+    code, redirect, _v = oauth.ask_browser(lambda redirect, state, challenge: state, port, 20, browser, lambda s: None)
+    t.join(10)
+    assert code == "K2" and f":{port}/" in redirect and "newer sign-in" in first[0] and not oauth._waiting
 
 
 def test_the_callback_page_follows_the_language(catcher):
@@ -211,10 +246,57 @@ def test_refresh_endpoint_unreachable(monkeypatch):
     def down(*a, **k):
         raise httpx.ConnectError("no route")
 
+    waits: list = []
+    monkeypatch.setattr(oauth, "_sleep", waits.append)
     monkeypatch.setattr(httpx, "post", down)
     with pytest.raises(oauth.OAuthError, match="^could not refresh the token: no route$"):
         oauth.refresh(AUTH, "svc", "cid")
-    assert not oauth.needs_sign_in("svc")
+    assert not oauth.needs_sign_in("svc") and waits == list(oauth.RETRY_AFTER)
+
+
+def test_a_passing_error_is_tried_again_and_never_asks_for_a_new_sign_in(monkeypatch):
+    monkeypatch.setattr(oauth, "_sleep", lambda s: None)
+    store.save("svc", refresh_token="RT")
+    answers = [Resp(503), Resp(200, {"access_token": "new", "expires_in": 3600})]
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: answers.pop(0))
+    assert oauth.refresh(AUTH, "svc", "cid")["access_token"] == "new"
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Resp(503))
+    with pytest.raises(oauth.OAuthError, match="still good") as e:
+        oauth.refresh(AUTH, "svc", "cid")
+    assert "alice connect" not in str(e.value) and not oauth.needs_sign_in("svc")
+
+
+def test_two_renewals_at_once_use_the_refresh_token_once(monkeypatch):
+    """Spotify and others may give a new refresh token each time and refuse the old one."""
+    store.save("svc", access_token="old", refresh_token="RT1", expires_at=1.0)
+    sent, both = [], threading.Barrier(2)
+
+    def post(url, data=None, **k):
+        sent.append(data["refresh_token"])
+        time.sleep(0.2)
+        if data["refresh_token"] != "RT1" or len(sent) > 1:
+            return Resp(400, text='{"error":"invalid_grant"}')
+        return Resp(200, {"access_token": "new", "refresh_token": "RT2", "expires_in": 3600})
+
+    monkeypatch.setattr(httpx, "post", post)
+    got: list = []
+
+    def renew():
+        both.wait()
+        got.append(oauth.refresh(AUTH, "svc", "cid")["access_token"])
+
+    threads = [threading.Thread(target=renew) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sent == ["RT1"] and got == ["new", "new"] and not oauth.needs_sign_in("svc")
+
+
+def test_a_refused_access_token_is_renewed_or_the_newer_one_used(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Resp(200, {"access_token": "new", "expires_in": 3600}))
+    assert oauth.renewed(AUTH, "svc", "cid", "", "old") == ""  # not connected
+    store.save("svc", access_token="old", refresh_token="RT", expires_at=0.0)
+    assert oauth.renewed(AUTH, "svc", "cid", "", "older") == "old"  # someone renewed it in the meantime
+    assert oauth.renewed(AUTH, "svc", "cid", "", "old") == "new"
 
 
 @pytest.mark.parametrize("text, why", [

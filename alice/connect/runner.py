@@ -208,7 +208,8 @@ def _request(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeou
 
     req = build(m, act, args)
     c = client or httpx
-    for attempt in (0, 1):
+    renewed = False
+    for attempt in (0, 1, 2):
         try:
             r = c.request(req["method"], req["url"], params=req["params"], headers=req["headers"],
                           json=req["json"], timeout=timeout)
@@ -217,6 +218,11 @@ def _request(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeou
                 _sleep(1.0)
                 continue
             raise ConnectError(_("{label}: the request failed: {error}", label=m.label, error=e)) from e
+        if r.status_code == 401 and not renewed and m.auth.kind == "oauth2":
+            renewed = True  # once; a refused request wasn't carried out, so a writing one can go again too
+            if fresh := _token_after_401(m, req["headers"]):
+                req["headers"] = {**req["headers"], "Authorization": f"Bearer {fresh}"}
+                continue
         if attempt == 0 and r.status_code in RETRY_STATUSES and (safe or r.status_code == 429):
             wait = _retry_wait(r)
             if wait is not None:
@@ -235,6 +241,16 @@ def _request(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeou
         return r.json()
     except ValueError:
         return r.text
+
+
+def _token_after_401(m: Manifest, headers: dict[str, str]) -> str:
+    from alice.connect import oauth
+
+    cid, secret = oauth.client(m.name, m.auth.client_id_env, m.auth.client_secret_env)
+    try:
+        return oauth.renewed(m.auth, m.name, cid, secret, headers.get("Authorization", "").removeprefix("Bearer "))
+    except oauth.OAuthError as e:
+        raise ConnectError(str(e)) from e
 
 
 # ------------------------------------------------------------------------------------- response

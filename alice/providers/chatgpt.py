@@ -34,6 +34,7 @@ import httpx
 
 from alice.i18n import _
 from alice.config import ProviderConfig, alice_home
+from alice.filelock import file_lock
 from alice.keyfile import KeyFile
 from alice.localhttp import LocalHTTPServer
 from alice.mediatype import sniff_b64
@@ -464,8 +465,9 @@ def refresh(client: httpx.Client | None = None, key: str | None = None) -> dict[
         if client is None:
             c.close()
     if r.status_code != 200:
-        kind = "auth" if r.status_code in (400, 401, 403) else "server"
-        raise ProviderError(kind, f"could not renew the ChatGPT session ({r.status_code}); sign in again", r.status_code)
+        if r.status_code not in (400, 401, 403):  # their trouble, not the sign-in's: don't send the user to sign in
+            raise ProviderError("server", f"could not renew the ChatGPT session right now ({r.status_code})", r.status_code)
+        raise ProviderError("auth", f"could not renew the ChatGPT session ({r.status_code}); sign in again", r.status_code)
     return save_auth(r.json(), key=key)
 
 
@@ -475,7 +477,8 @@ def access(client: httpx.Client | None = None, key: str | None = None) -> dict[s
         raise ProviderError("auth", "not signed in to ChatGPT (Connections → Model keys and accounts → ChatGPT account)")
     if float(a.get("expires_at") or 0) - REFRESH_EARLY < time.time():
         key = key or _store()["active"]
-        with _refresh_lock:
+        # Also one process at a time: the app and the core both answer with this account.
+        with _refresh_lock, file_lock(auth_path().with_name("chatgpt-renew.lock"), 35.0):
             a = load_auth(key)  # another request may have refreshed while we waited: don't spend the same refresh_token again
             if float(a.get("expires_at") or 0) - REFRESH_EARLY < time.time():
                 a = refresh(client, key)
