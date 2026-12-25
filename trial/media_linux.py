@@ -14,9 +14,10 @@ def tool(mod,name):
         if isinstance(v,type) and getattr(v,"name",None)==name: return v()
 ctx=ToolContext(cwd=Path.cwd(),config=load_config(),state={"agent":SimpleNamespace(cancel=threading.Event(),interjection=None,session=None)})
 policy.set_mode(ctx,"background")
+ctx.state["close_looks"]=[]
 print("start",now())
 for k in ("volumeup","volumeup","volumedown","volumemute","volumemute","playpause","playpause","nexttrack","prevtrack","stop"):
-    for name,mod,args in (("hands",H,{"steps":[{"do":"key","keys":k}]}),) if k!="volumedown" else (("reflex",P,{"keys":k}),):
+    for name,mod,args in (("hands",H,{"steps":[{"do":"key","keys":k}]}),) if k!="volumedown" else (("reflex",P,{"goal":"lower the volume","keys":[k]}),("reflex",P,{"goal":"volume down"})):
         t=tool(mod,name)
         try: said=t.run(ctx,**args).text
         except Exception as e: said=f"{type(e).__name__}: {e}"
