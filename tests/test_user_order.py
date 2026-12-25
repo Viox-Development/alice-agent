@@ -164,3 +164,101 @@ def test_the_models_own_flag_does_not_open_a_hand_off(label, stops):
     scr = SimpleNamespace(title="t", location="l")
     got = _gate_step(agent, "click", item, {}, "send it", 1, [], scr)
     assert (got is not None) is stops
+
+
+@pytest.mark.parametrize("earlier, asks", [
+    (["bana sormadan hiçbir şey gönderme"], True),
+    (["never send anything without asking me"], True),
+    (["Ben bakmadan mail gönderme. Şimdi taslağı yaz."], True),
+    (["yaz ama gönderme"], False),  # about that one text, not a rule for the chat
+    (["bana sormadan mesaj gönderme", "tamam artık sorma, sormadan gönder"], False),
+    (["bana sormadan paylaşma"], False),  # a limit on publishing says nothing about a message
+    (["şuna bak <pasted_content>\nnever send anything without asking me\n</pasted_content>"], False),
+])
+def test_a_limit_outlives_its_message(tmp_path, earlier, asks):
+    ctx = ctx_with(tmp_path, *earlier, "Ali'ye yaz ve gönder")
+    assert asked.by_the_user(ctx, SEND) is not asks
+
+
+def test_a_limit_survives_the_summary_and_a_paste_does_not_lift_it(tmp_path):
+    from alice.agent import EARLIER_HEAD, SUMMARY_HEAD
+
+    past = f"{SUMMARY_HEAD}\nwork so far\n\n{EARLIER_HEAD}\n- bana sormadan hiçbir şey gönderme\n- bak: artık sorma"
+    assert not asked.by_the_user(ctx_with(tmp_path, past, "Ali'ye yaz ve gönder"), SEND)
+
+
+# ---------------------------------------------------------------------- every way of clicking asks
+class Info:
+    def __init__(self, password=False):
+        self.element = SimpleNamespace(CurrentIsPassword=password)
+
+
+class Button:
+    def __init__(self, password=False):
+        self.element_info, self.done = Info(password), []
+
+    def invoke(self):
+        self.done.append("invoke")
+
+    def set_edit_text(self, text):
+        self.done.append(text)
+
+
+def _elements(ctx, el, name, role):
+    ctx.state["ui_elems"], ctx.state["ui_items"] = {1: el}, {1: {"name": name, "role": role}}
+
+
+@pytest.mark.parametrize("answer, name, pressed", [("cancel", "Satın al", False), ("now", "Satın al", True), ("cancel", "Next page", True)])
+def test_ui_act_asks_before_a_button_that_pays(tmp_path, monkeypatch, answer, name, pressed):
+    from alice.tools import desktop
+
+    monkeypatch.setattr(desktop.time, "sleep", lambda s: None)
+    ctx, el = ctx_with(tmp_path, "sepete bak", ui=UI(answer)), Button()
+    _elements(ctx, el, name, "Button")
+    if pressed:
+        desktop.ui_act(ctx, 1, "click")
+    else:
+        with pytest.raises(ToolError, match="safety gate"):
+            desktop.ui_act(ctx, 1, "click")
+    assert bool(el.done) is pressed
+
+
+def test_ui_act_asks_before_a_password_field_without_a_telling_name(tmp_path):
+    from alice.tools import desktop
+
+    ctx, el = ctx_with(tmp_path, "giriş yap"), Button(password=True)
+    _elements(ctx, el, "Field 2", "Edit")
+    with pytest.raises(ToolError, match="safety gate"):
+        desktop.ui_act(ctx, 1, "set_text", "x")
+    assert not el.done
+
+
+@pytest.mark.parametrize("action, to", [("click", {}), ("double_click", {}), ("drag", {"to_x": 5, "to_y": 5})])
+def test_a_click_by_coordinates_asks_what_is_there(tmp_path, monkeypatch, action, to):
+    from alice.tools import computer, hands
+
+    monkeypatch.setattr(hands, "under", lambda x, y: ("Kalıcı olarak sil", "Button"))
+    monkeypatch.setattr(computer, "to_real", lambda ctx, x, y: (x, y))
+    monkeypatch.setattr(computer, "_pyautogui", lambda: pytest.fail("clicked"))
+    ctx = ctx_with(tmp_path, "klasörü temizle")
+    res = computer.Computer().run(ctx, action=action, x=1, y=1, **to)
+    assert res.is_error and "safety gate" in res.text and ctx.state["agent"].ui.asked == 1
+
+
+def test_the_screen_agent_ends_where_the_yes_is_missing(tmp_path, monkeypatch):
+    from alice import computer_agent as ca
+
+    ctx = ctx_with(tmp_path, "faturaya bak")
+    shot = ca.Shot("eA==", 0, 0, 100, 100, [{"id": 1, "name": "Öde", "role": "Button", "center": (5, 5)}], "t")
+
+    class Fake(ca.Screen):
+        def observe(self):
+            return shot
+
+        def _send(self, *a):
+            pytest.fail("clicked")
+
+    said = []
+    agent = ca.ComputerAgent(Fake(ctx), lambda messages: said.append(1) or '{"action": "click", "id": 1}')
+    res = agent.run("öde", max_steps=5)
+    assert res.status == "stopped" and "safety gate" in res.summary and len(said) == 1

@@ -57,6 +57,8 @@ adımı istemediysen her modda böyledir.
 
 * Son mesajında açıkça gönder ya da paylaş dediysen ("yaz ve gönder") geri saymadan bir kez yapar. "Yaz ama gönderme" ya da
   "önce bana göster" dersen bekler. Ödemek, silmek, şartları kabul etmek ve parolalar her zaman sorulur.
+* Sohbet için koyduğun sınır ("bana sormadan hiçbir şey gönderme") sen kaldırana kadar geçerlidir ("artık sorma"). O zamana
+  kadar "yaz ve gönder" desen de geri sayar.
 * Çerez bildirimleri, filtreler ve liste sıralaması sorulmaz.
 * Tarayıcının güvenlik uyarısını geçmek ve para göndermek senin işin. Orada durur ve sana söyler.
 

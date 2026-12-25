@@ -7,6 +7,7 @@ reading, which is worse than no question. It counts only when all of this is so,
   watch, not a pasted text, not what a page says;
 - they say it as an order, in a plain form ("gönder", "send it"), and nothing in them holds it back ("gönderme", "don't",
   "önce bana göster", "taslak");
+- no earlier message of theirs in this chat set a limit that still stands ("never send without asking me");
 - it is about sending or publishing. Paying, deleting, agreeing to terms, quitting and passwords always ask;
 - once: a second send in the same turn is another one.
 """
@@ -28,6 +29,12 @@ _HOLDS = re.compile(
     r"önce (bana|bi|bir|sor|göster|bak)|bana (sor|göster)|onay\w*|haber ver\w*|"
     r"do not|don'?t|not|never|without|wait|draft|ask me|show me|before|unless|if|until|let me|"
     r"nerede|nasıl|neden|niye|ne zaman|where|how|why|what|which|when|did|does)\b", re.I)
+# A limit for more than the message it stands in: "never send without asking me", "ben bakmadan gönderme"
+_LASTING = re.compile(
+    r"\b(asla|hiç(bir\w*)?|bundan sonra|her zaman|bana sormadan|bana göstermeden|ben (\w+ )?\w+m[ae]dan|onaylamadan|never|always|"
+    r"from now on|without (asking|showing|my|me)|until I|before I|unless I)\b", re.I)
+_LIFTED = re.compile(r"\b(sormadan (gönder|yolla|paylaş)\w*|sormana gerek yok|artık sorma|sorma artık|(don'?t|no need to) ask|"
+                     r"without asking( me)? (again|any ?more)|stop asking)\b", re.I)
 _POLITE = re.compile(r"\bm[ıi]s[ıi]n\b|\b(can|could|would|will) you\b", re.I)
 _PASTED = re.compile(r"<pasted_content>.*?(</pasted_content>|\Z)", re.S)
 
@@ -39,6 +46,32 @@ def ordered(words: str, category: str) -> bool:
     if rx is None or not text or not rx.search(text) or _HOLDS.search(text):
         return False
     return "?" not in text or bool(_POLITE.search(text))
+
+
+def held_back(earlier: list[str], category: str) -> bool:
+    """Did the user say earlier in this chat that such a step waits for them, and not take it back since? The order in the
+    last message is then no answer to that: they set the limit because they want to see each one."""
+    verbs = {"send": r"gönder|yolla|mesaj|mail|send", "publish": r"paylaş|yayınla|tweet|post|share|publish"}.get(category)
+    if verbs is None:
+        return False
+    for words in reversed(earlier):
+        text = " ".join(_PASTED.sub(" ", words or "").replace("İ", "i").split())
+        for part in reversed(re.split(r"(?<=[.!?;])\s+", text)):
+            if _LIFTED.search(part):
+                return False
+            if _LASTING.search(part) and _HOLDS.search(part) and re.search(rf"\b({verbs})", part, re.I):
+                return True
+    return False
+
+
+def _earlier(messages: list[dict[str, Any]]) -> list[str]:
+    """What the user wrote before the last message, also what is only left in a summary. Pasted text isn't marked there, so
+    nothing in it takes a limit back: at worst the user is asked once more."""
+    from alice.agent import EARLIER_HEAD, is_summary, user_words
+
+    kept = [str(m.get("content")).split(EARLIER_HEAD, 1)[1].split("\n## ", 1)[0] for m in messages
+            if m.get("role") == "user" and is_summary(m.get("content")) and EARLIER_HEAD in str(m.get("content"))]
+    return [_LIFTED.sub(" ", k) for k in kept] + user_words(messages, 200)[:-1]
 
 
 def last_words(ctx: Any) -> str:
@@ -72,6 +105,8 @@ def by_the_user(ctx: Any, verdict: Any) -> bool:
         words = last_words(ctx)
         if not ordered(words, verdict.category):
             return False
+        if held_back(_earlier(ctx.state["agent"].messages), verdict.category):
+            return False
         key = (verdict.category, sum(1 for m in ctx.state["agent"].messages if m.get("role") == "user"), words)
         if ctx.state.get("order_used") == key:
             return False
@@ -79,3 +114,15 @@ def by_the_user(ctx: Any, verdict: Any) -> bool:
         return True
     except Exception:  # noqa: BLE001 - when in doubt the user is asked
         return False
+
+
+def must_pass(ctx: Any, verdict: Any) -> None:
+    """Every way of clicking and typing goes through here: a step that needs the user's yes gets it, or is not done and
+    the ToolError says so. One place, because a tool that forgot to ask was a way round the question for the others."""
+    from alice.safety.gate import confirm, context_asker, stopped_text
+    from alice.tools.base import ToolError
+
+    if verdict.needs_confirmation and not by_the_user(ctx, verdict):
+        answer = confirm(verdict, context_asker(ctx))
+        if not answer.confirmed:
+            raise ToolError(stopped_text(verdict, answer))

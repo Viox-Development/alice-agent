@@ -1008,8 +1008,27 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
     # after the user has taken the mouse, not after Stop. (Another mode passes through.)
     from alice.modes import own
 
+    _ask_first(ctx, element_id, action)
     with drive.driving(ctx), own.quiet(ctx.state.get("ui_window")):
         return _ui_act(ctx, element_id, action, text)
+
+
+def _ask_first(ctx: ToolContext, element_id: Any, action: str) -> None:
+    """A button that sends, pays or deletes and a password field: the user's yes first, in Background mode too."""
+    from alice.safety import asked
+    from alice.safety.gate import SafetyGate
+    from alice.tools.computer import as_number
+
+    number = as_number(element_id, "element_id", int)
+    item = (ctx.state.get("ui_items") or {}).get(number, {})
+    name, role = str(item.get("name") or ""), str(item.get("role") or "")
+    if action in ("set_text", "type"):
+        try:
+            if (ctx.state.get("ui_elems") or {})[number].element_info.element.CurrentIsPassword:
+                role = "password"
+        except Exception:  # noqa: BLE001 - not a UI Automation element, or gone: its name has to do
+            pass
+    asked.must_pass(ctx, SafetyGate().check("check" if action == "toggle" else action, label=name, role=role))
 
 
 def _with_mouse(el: Any, how: str = "click_input") -> None:

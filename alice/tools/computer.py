@@ -593,6 +593,30 @@ def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -
             held_tracker.track_key_up(k)
 
 
+def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", name: str = "", role: str = "") -> None:
+    """Quit and permanent-delete keys (#1379), a button that sends, pays or deletes, a password field: the user's yes
+    first, or a ToolError. at: the point on the real screen (of a drag, where it ends). name, role: of the element, where
+    the caller knows them; else what the system says is at the point. Where it says nothing (a canvas, a game) nothing is
+    asked, as with hands."""
+    from alice.safety import asked
+    from alice.safety.gate import SafetyGate
+    from alice.tools import hands
+
+    if action == "key":
+        verdict = SafetyGate().check("key", keys=keys)
+    elif action == "type":
+        if not name and not role:
+            name, role = hands.typing_into()
+        verdict = SafetyGate().check("type", label=name, role=role)
+    elif action in ("click", "double_click", "right_click", "middle_click", "drag"):
+        if not name and at is not None:
+            name, role = hands.under(*at)
+        verdict = SafetyGate().check(action, label=name, role=role)
+    else:
+        return
+    asked.must_pass(ctx, verdict)
+
+
 class Computer(Tool):
     name = "computer"
     description = (
@@ -668,14 +692,13 @@ class Computer(Tool):
                             ((x, "x"), (y, "y"), (to_x, "to_x"), (to_y, "to_y")))
         from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
 
-        if action == "key":  # quit / close / permanent-delete combinations wait for the user's Now (#1379)
-            from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
-
-            verdict = SafetyGate().check("key", keys=str(keys or ""))
-            if verdict.needs_confirmation:
-                answer = confirm(verdict, context_asker(ctx))
-                if not answer.confirmed:
-                    return ToolResult(stopped_text(verdict, answer), is_error=True)
+        end = None
+        if action == "drag" and to_x is not None and to_y is not None:
+            end = tuple(round(v) for v in to_real(ctx, to_x, to_y))
+        try:
+            ask_first(ctx, action, end or point, str(keys or ""))
+        except ToolError as e:
+            return ToolResult(str(e), is_error=True)
         gated = needs_gate(action)  # only a mutating action needs proof that it did something
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
         before = _screen_signature(monitor) if gated else None
