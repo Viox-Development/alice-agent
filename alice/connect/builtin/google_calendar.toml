@@ -1,4 +1,5 @@
-# Google Calendar (OAuth2 + PKCE, Google desktop app).
+# Google Calendar (OAuth2 + PKCE, Google desktop app). The actions go through Google's MCP server (alice/connect/google_mcp.py);
+# what is written here is the API, which stands in for it until 2027-02-01.
 # 1) console.cloud.google.com → new project → enable "Google Calendar API"
 # 2) OAuth consent screen: External, then "Publish app" (in "Testing" Google ends each sign-in after 7 days)
 # 3) Credentials → Create credentials → OAuth client ID → Application type: Desktop app
@@ -7,7 +8,7 @@
 # 5) alice connect google_calendar
 name = "google_calendar"
 title = "Google Calendar"
-description = "Calendar: upcoming events (exam, match, appointment, meeting), search, adding events in plain words ('Friday 15:00 dentist'), deleting."
+description = "Calendar: upcoming events (exam, match, appointment, meeting), search, adding events, deleting."
 base_url = "https://www.googleapis.com/calendar/v3"
 keywords = "takvim|takvimim|takvime|randevu|toplantı|etkinlik|ajanda|calendar|appointment|meeting|event|schedule|bu hafta ne var|yarın ne var|programım"
 docs = "https://developers.google.com/calendar/api/v3/reference"
@@ -19,7 +20,8 @@ client_secret_env = "GOOGLE_CLIENT_SECRET"
 authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
 token_url = "https://oauth2.googleapis.com/token"
 pkce = true
-scopes = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly"]
+scopes = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.readonly",
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly"]
 extra_authorize = { access_type = "offline", prompt = "consent" }   # get a refresh token: don't ask for permission every day
 help = "console.cloud.google.com → Calendar API → OAuth client (Desktop app; Web application for ALICE in a browser): GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"
 
@@ -50,22 +52,47 @@ type = "integer"
 description = "Most events to return"
 default = 20
 
-[actions.quick_add]
-summary = "Add an event in plain words, e.g. 'Friday 15:00 dentist' or 'Dec 3 7pm match' (Google parses it)"
+[actions.add]
+summary = "Add an event: summary with start and end, or with startDate and endDate for whole days. Nobody is invited."
 method = "POST"
-path = "/calendars/{calendarId}/events/quickAdd"
+path = "/calendars/{calendarId}/events"
 writes = true
-fields = ["summary", "start.dateTime", "start.date", "htmlLink", "id"]
-[actions.quick_add.params.calendarId]
+body = { summary = "{summary}", location = "{location}", description = "{description}", start = { dateTime = "{start}", date = "{startDate}" }, end = { dateTime = "{end}", date = "{endDate}" } }
+fields = ["summary", "start.dateTime", "start.date", "end.dateTime", "location", "htmlLink", "id"]
+[actions.add.params.calendarId]
 type = "string"
 description = "Calendar id; primary for the main calendar"
 default = "primary"
 into = "path"
-[actions.quick_add.params.text]
+[actions.add.params.summary]
 type = "string"
 required = true
-description = "Event text: what and when (write the date and time explicitly)"
-into = "query"
+description = "The event's title, e.g. 'Dentist'"
+into = "template"
+[actions.add.params.start]
+type = "string"
+description = "Start with the time zone, RFC3339, e.g. 2026-10-22T15:00:00+03:00"
+into = "template"
+[actions.add.params.end]
+type = "string"
+description = "End, RFC3339. An hour after the start when the user gave no end."
+into = "template"
+[actions.add.params.startDate]
+type = "string"
+description = "Whole days: the first day, YYYY-MM-DD"
+into = "template"
+[actions.add.params.endDate]
+type = "string"
+description = "Whole days: the day AFTER the last one, YYYY-MM-DD"
+into = "template"
+[actions.add.params.location]
+type = "string"
+description = "Place"
+into = "template"
+[actions.add.params.description]
+type = "string"
+description = "Notes on the event"
+into = "template"
 
 [actions.delete]
 summary = "Delete the event (the id is from the upcoming output)"

@@ -37,6 +37,13 @@ verification, since only you use the app. That is also why the sign-in page may 
 Advanced, then **Go to ALICE**. If you set it up earlier and have to sign in every week, open
 [Audience](https://console.cloud.google.com/auth/audience), press **Publish app** and connect each account once more.
 
+ALICE reaches Gmail, Calendar, Drive, Docs and Sheets through Google's own servers for AI agents, which Google asks for from
+1 February 2027. If you set it up before the steps mentioned them, open your client in
+[Clients](https://console.cloud.google.com/auth/clients), tick **Use this client for an AI-powered agent**, turn on Google's
+servers from the Services page, and connect each account once more. Until then she uses the old way, which ends on that day.
+Google may ask you itself before a mail is sent or a file is shared; ALICE shows you its question and never answers it for
+you.
+
 After that, connect Calendar and Drive, and press **Add a Gmail account** for each mailbox. In a terminal:
 
 ```bash

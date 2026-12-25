@@ -171,7 +171,7 @@ def test_post_parametreleri_govdeye_yol_parametresi_adrese(m, monkeypatch):
 
 def test_eksik_zorunlu_parametre(m, monkeypatch):
     monkeypatch.setenv("DENEME_KEY", "k")
-    with pytest.raises(runner.ConnectError, match="eksik parametre: owner"):
+    with pytest.raises(runner.ConnectError, match="missing parameter: owner"):
         runner.build(m, m.actions["liste"], {})
 
 

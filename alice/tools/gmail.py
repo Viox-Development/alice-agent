@@ -118,6 +118,30 @@ def _request(account: str, method: str, path: str, client: Any = None, **kw: Any
     return r.json() if r.content else {}
 
 
+def _mcp(account: str, tool: str, args: dict[str, Any], client: Any = None, ask: Any = None, safe: bool = False) -> Any:
+    """Google's MCP server for Gmail does it (alice/connect/google_mcp.py). Refused: the API below has to."""
+    from alice.connect import google_mcp
+    from alice.connect.runner import ConnectError
+
+    if client is not None or google_mcp.skip("gmail"):
+        raise google_mcp.Refused
+    try:
+        return google_mcp.use("gmail", tool, args, lambda: token(account), lambda old: _token_after_401(account, old), ask, safe)
+    except ConnectError as e:
+        raise ToolError(f"{account}: {e}") from e
+
+
+def _either(account: str, by_mcp: Any, by_api: Any) -> Any:
+    from alice.connect import google_mcp
+
+    try:
+        return by_mcp()
+    except google_mcp.Refused:
+        out = by_api()
+        google_mcp.api_did_it("gmail")
+        return out
+
+
 def _get(account: str, path: str, client: Any = None, **params: Any) -> Any:
     return _request(account, "GET", path, client, params=params)
 
@@ -169,13 +193,28 @@ def body_text(payload: dict[str, Any]) -> str:
     walk(payload or {})
     if plain:
         return "\n".join(plain).strip()
-    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", "\n".join(rich))
+    return _plain("\n".join(rich))
+
+
+def _plain(rich: str) -> str:
+    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", rich)
     text = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", text)
     return html.unescape(re.sub(r"<[^>]+>", " ", text)).strip()
 
 
 # ------------------------------------------------------------------------------------------- operations
 def search(account: str, query: str, limit: int = 10, client: Any = None) -> list[dict[str, Any]]:
+    def by_mcp() -> list[dict[str, Any]]:
+        from alice.connect import google_mcp
+
+        found = _mcp(account, "search_threads", {"query": query, "pageSize": max(1, min(limit, 25))}, client, safe=True)
+        rows = found.get("threads") if isinstance(found, dict) else None
+        return [m for t in rows or [] if isinstance(t, dict) and (m := google_mcp.newest(t))][:limit]
+
+    return _either(account, by_mcp, lambda: _search_api(account, query, limit, client))
+
+
+def _search_api(account: str, query: str, limit: int, client: Any) -> list[dict[str, Any]]:
     ids = _get(account, "/messages", client, q=query, maxResults=max(1, min(limit, 25))).get("messages") or []
     out = []
     for m in ids[:limit]:
@@ -227,6 +266,99 @@ def _reply_parts(account: str, msg_id: str, client: Any = None) -> tuple[dict[st
     if not subject.lower().startswith(("re:", "ynt:")):
         subject = "Re: " + subject
     return h, subject, h.get("reply-to") or h.get("from", ""), str(orig.get("threadId") or "")
+
+
+def read(account: str, msg_id: str) -> tuple[dict[str, str], str]:
+    """A message's headers (lower case) and its text."""
+    def by_mcp() -> tuple[dict[str, str], str]:
+        from alice.connect import google_mcp
+
+        m = _mcp(account, "get_message", {"messageId": msg_id, "messageFormat": "FULL_CONTENT"}, safe=True)
+        m = m if isinstance(m, dict) else {}
+        return _headers(google_mcp.message(m)), str(m.get("plaintextBody") or "").strip() or _plain(str(m.get("htmlBody") or ""))
+
+    def by_api() -> tuple[dict[str, str], str]:
+        msg = _get(account, f"/messages/{msg_id}", format="full")
+        return _headers(msg), body_text(msg.get("payload") or {})
+
+    return _either(account, by_mcp, by_api)
+
+
+def unlabel(account: str, msg_id: str, labels: list[str]) -> None:
+    _either(account, lambda: _mcp(account, "update_message_labels", {"messageId": msg_id, "removeLabelIds": labels}),
+            lambda: _request(account, "POST", f"/messages/{msg_id}/modify", json={"removeLabelIds": labels}))
+
+
+def answered(account: str, msg_id: str) -> tuple[str, str]:
+    """(subject, recipient) of an answer to this message."""
+    def by_mcp() -> tuple[str, str]:
+        h, _text = read(account, msg_id)
+        old = h.get("subject", "")
+        return old if old.lower().startswith(("re:", "ynt:")) else "Re: " + old, h.get("from", "")
+
+    return _either(account, by_mcp, lambda: _reply_parts(account, msg_id)[1:3])
+
+
+def draft_headers(account: str, draft_id: str) -> dict[str, str]:
+    def by_mcp() -> dict[str, str]:
+        from alice.connect import google_mcp
+
+        found = _mcp(account, "get_draft", {"draftId": draft_id, "messageFormat": "MINIMAL"}, safe=True)
+        return _headers(google_mcp.message(found if isinstance(found, dict) else {}))
+
+    return _either(account, by_mcp,
+                   lambda: _headers(_get(account, f"/drafts/{draft_id}", format="metadata").get("message") or {}))
+
+
+def _new(account: str, msg_id: str, to: str, cc: str, subject: str, body: str) -> dict[str, Any]:
+    """The arguments of create_draft and send_message."""
+    from alice.connect import google_mcp
+
+    if msg_id and not (to and subject):
+        subj, sender = answered(account, msg_id)
+        to, subject = to or sender, subject or subj
+    return {"to": google_mcp.addresses(to), "cc": google_mcp.addresses(cc), "subject": _one_line(subject, " "), "body": body,
+            "replyToMessageId": msg_id}
+
+
+def draft(account: str, msg_id: str, to: str, cc: str, subject: str, body: str) -> tuple[str, str, str]:
+    """(draft id, recipient, subject). msg_id: the message it answers."""
+    lacks = ToolError("draft needs to and body (to may be empty in a reply)")
+
+    def by_mcp() -> tuple[str, str, str]:
+        new = _new(account, msg_id, to, cc, subject, body)
+        if not new["to"] or not body:
+            raise lacks
+        made = _mcp(account, "create_draft", new)
+        return str(made.get("id") or "") if isinstance(made, dict) else "", ", ".join(new["to"]), new["subject"]
+
+    def by_api() -> tuple[str, str, str]:
+        message, who, about = _message(account, msg_id, to, cc, subject, body)
+        if not message:
+            raise lacks
+        return str(_request(account, "POST", "/drafts", json={"message": message}).get("id")), who, about
+
+    return _either(account, by_mcp, by_api)
+
+
+def send(account: str, ask: Any, draft_id: str, msg_id: str, to: str, cc: str, subject: str, body: str) -> str:
+    """The sent message's id. Google may ask the user itself before it sends, through ask."""
+    def by_mcp() -> Any:
+        new = {"draftId": draft_id} if draft_id else _new(account, msg_id, to, cc, subject, body)
+        if not draft_id and (not new["to"] or not body):
+            raise ToolError(SEND_NEEDS)
+        return _mcp(account, "send_message", new, ask=ask)
+
+    def by_api() -> Any:
+        if draft_id:
+            return _request(account, "POST", "/drafts/send", json={"id": draft_id})
+        message, _to, _subject = _message(account, msg_id, to, cc, subject, body)
+        if not message:
+            raise ToolError(SEND_NEEDS)
+        return _request(account, "POST", "/messages/send", json=message)
+
+    got = _either(account, by_mcp, by_api)
+    return str(got.get("id") or "") if isinstance(got, dict) else ""
 
 
 def _message(account: str, msg_id: str, to: str, cc: str, subject: str, body: str) -> tuple[dict[str, Any], str, str]:
@@ -309,14 +441,14 @@ class Gmail(Tool):
             return self.summary(args)
         acc = args["account"] = self._account(args.get("account"))
         if args.get("draft_id"):
-            h = _headers(_get(acc, f"/drafts/{args['draft_id']}", format="metadata").get("message") or {})
+            h = draft_headers(acc, str(args["draft_id"]))
             args.update(to=h.get("to", ""), subject=h.get("subject", ""),
                         cc=", ".join(h[k] for k in ("cc", "bcc") if h.get(k)))
             if not (args["to"] or args["cc"]):
                 raise ToolError(f"draft {args['draft_id']} has no recipient")
         else:
             if args.get("id"):
-                _h, subject, sender, _thread = _reply_parts(acc, str(args["id"]))
+                subject, sender = answered(acc, str(args["id"]))
                 args.update(to=args.get("to") or sender, subject=args.get("subject") or subject)
             if not args.get("to") or not args.get("body"):
                 raise ToolError(SEND_NEEDS)
@@ -362,34 +494,24 @@ class Gmail(Tool):
         if action == "read":
             if not id:
                 raise ToolError("read needs id")
-            msg = _get(acc, f"/messages/{id}", format="full")
-            h = _headers(msg)
-            text = body_text(msg.get("payload") or {})
-            return ToolResult(f"[{acc}] {h.get('subject', '')}\nKimden: {h.get('from', '')}\nKime: {h.get('to', '')}\n"
-                              f"Tarih: {h.get('date', '')}\n\n{text[:8000]}")
+            h, text = read(acc, id)
+            return ToolResult(f"[{acc}] {h.get('subject', '')}\nFrom: {h.get('from', '')}\nTo: {h.get('to', '')}\n"
+                              f"Date: {h.get('date', '')}\n\n{text[:8000]}")
         if action in ("mark_read", "archive"):
             if not id:
                 raise ToolError(f"{action} needs id")
             labels = ["UNREAD"] if action == "mark_read" else ["INBOX"]
-            _request(acc, "POST", f"/messages/{id}/modify", json={"removeLabelIds": labels})
+            unlabel(acc, id, labels)
             return ToolResult("marked as read" if action == "mark_read" else "archived")
         if action == "draft":
-            message, to, subject = _message(acc, id, to, cc, subject, body)
-            if not message:
-                raise ToolError("draft needs to and body (to may be empty in a reply)")
-            d = _request(acc, "POST", "/drafts", json={"message": message})
-            return ToolResult(f"draft ready (not sent): draft_id={d.get('id')} [{acc}] → {to}: {subject}\n\n{body}")
+            did, to, subject = draft(acc, id, to, cc, subject, body)
+            return ToolResult(f"draft ready (not sent): draft_id={did} [{acc}] → {to}: {subject}\n\n{body}")
         if action == "send":
             if self.cloud_only:  # nobody is there to approve it
                 raise ToolError("a cloud chat never sends mail: leave it as a draft and tell the user it is in their Gmail drafts")
-            if draft_id:
-                r = _request(acc, "POST", "/drafts/send", json={"id": draft_id})
-            else:
-                message, to, subject = _message(acc, id, to, cc, subject, body)
-                if not message:
-                    raise ToolError(SEND_NEEDS)
-                r = _request(acc, "POST", "/messages/send", json=message)
-            return ToolResult(f"sent [{acc}] id={r.get('id', '')}")
+            from alice.mcp_http import asker
+
+            return ToolResult(f"sent [{acc}] id={send(acc, asker(ctx), draft_id, id, to, cc, subject, body)}")
         raise ToolError(f"unknown action: {action}")
 
 

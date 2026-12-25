@@ -101,7 +101,7 @@ function sxGoogle(page, g, lines, assistant, clientKey, signedIn) {
       const w = el("div", "sx-steps-w");
       const last = ALICE_WEB && i === g.steps.length - 1;
       w.append(sxText("b", "", st.title), sxText("span", "", !last ? st.how
-        : _("Application type: Web application, name: ALICE. Under Authorized redirect URIs add the address below, then Create. Copy the Client ID and the Client secret from the window that opens.")));
+        : _("Create client: application type Web application, name ALICE, and tick 'Use this client for an AI-powered agent'. Under Authorized redirect URIs add the address below, then Create. Copy the Client ID and the Client secret from the window that opens.")));
       if (last) w.appendChild(connectAddress());
       li.append(w, sxBtn(_("Open"), () => (ALICE_WEB ? openAddress(st.url) : sxSetup("google_open", { step: i })), "q"));
       ol.appendChild(li);
@@ -123,7 +123,9 @@ function sxGoogle(page, g, lines, assistant, clientKey, signedIn) {
   const openStep = (i) => sxBtn(_("Open"), () => (ALICE_WEB ? openAddress(g.steps[i].url) : sxSetup("google_open", { step: i })), "q");
   if ((g.steps || [])[g.publish]) {
     gs.append(sxLine(_("Do you have to sign in again every week?"), g.steps[g.publish].how, openStep(g.publish)),
-      sxLine(_("Does Drive say an API is off?"), g.steps[g.apis].how, openStep(g.apis)));
+      sxLine(_("Does Drive say an API is off?"), g.steps[g.apis].how, openStep(g.apis)),
+      sxLine(_("Did you make your Google client before Google's rule for AI agents?"), g.agent, openStep(g.clients)),
+      sxLine(_("And turn on Google's servers for them"), g.steps[g.servers].how, openStep(g.servers)));
   }
   if (g.unverified) gs.appendChild(sxNote(g.unverified));
   for (const it of lines) gs.appendChild(it);

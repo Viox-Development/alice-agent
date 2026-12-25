@@ -163,7 +163,7 @@ def test_calendar_manifest_loads():
 
     m = discover()[0]["google_calendar"]
     assert m.auth.kind == "oauth2" and m.auth.extra_authorize["access_type"] == "offline"
-    assert set(m.actions) >= {"upcoming", "quick_add", "delete"}
+    assert set(m.actions) >= {"upcoming", "add", "delete"}
 
 
 # ----------------------------------------------------------------------------------------- skills and sub-agents

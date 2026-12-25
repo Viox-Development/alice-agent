@@ -181,6 +181,10 @@ def test_the_steps_make_a_sign_in_that_lasts_and_turn_on_every_api():
     assert "Publish app" in publish[2] and publish[1].endswith("/auth/audience")
     for api in ("calendar-json", "gmail", "drive", "docs", "sheets"):
         assert f"{api}.googleapis.com" in apis[1]
+    servers, client = setup_google.STEPS[setup_google.SERVER_STEP], setup_google.STEPS[setup_google.CLIENT_STEP]
+    for api in ("calendar", "gmail", "drive", "docs", "sheets"):
+        assert f"{api}mcp.googleapis.com" in servers[1]
+    assert "AI-powered agent" in client[2] and client[1].endswith("/auth/clients")
 
 
 def test_an_earlier_setup_is_told_how_to_make_it_last(tmp_path, monkeypatch):
@@ -189,6 +193,7 @@ def test_an_earlier_setup_is_told_how_to_make_it_last(tmp_path, monkeypatch):
     assert w.run() == 0
     said = "\n".join(w.said)
     assert "Publish app" in said and "/auth/audience" in said and "drive.googleapis.com" in said
+    assert "AI-powered agent" in said and "drivemcp.googleapis.com" in said
 
 
 def test_an_unreadable_env_file_keeps_its_keys(tmp_path, monkeypatch):

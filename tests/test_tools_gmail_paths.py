@@ -265,7 +265,7 @@ def test_single_account_is_used_without_naming_it(workdir, http):
     m["payload"]["parts"] = []
     http.rules = [("GET", "/messages/m1", Resp(m))]
     out = gmail.Gmail().run(ctx(workdir), "read", id="m1").text
-    assert out.startswith("[okul] Ödev\nKimden: Hoca <h@x.edu>")
+    assert out.startswith("[okul] Ödev\nFrom: Hoca <h@x.edu>")
 
 
 def test_no_account_at_all_for_read(workdir):
