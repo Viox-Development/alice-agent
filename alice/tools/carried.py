@@ -23,8 +23,9 @@ from typing import Any
 
 CARRIER = "CLIPBRDWNDCLASS"  # the window that holds the mouse while Windows carries something
 LATE = 1.0  # s at most until a thing is picked up, once another one of the same call was
-SHOWN = 0.05  # s over the place where it goes, after it was picked up: that place has to say that it takes it
-NUDGE = (6, 12, 6, 0)  # px beside it: a thing picked up when the mouse was already there hears of the place only when the mouse moves
+SHOWN = 0.2  # s over the place where it goes, after it was picked up: that place has to say that it takes it, or it is not put down there.
+# With 0.05 a page that took 0.1 s to say so lost more than half of its cards
+NUDGE = (6, 12, 6, 0)  # px beside it: the place hears of a thing only when the mouse moves, and by then the mouse may already be there
 LET_GO = 0.5  # s at most until it is put down, before the next one is taken
 
 
@@ -78,7 +79,7 @@ class Carry:
         """Over the place where it goes, with the button still down: `grip` seconds, or until it was picked up.
         After three that weren't, the call has other things to drag too, and none of them waits longer. `was`: the picture from
         `before`, `at`: where the mouse is now."""
-        start, late, longer = time.monotonic(), False, False
+        start, longer = time.monotonic(), False
         end = start + (LATE if self.picked and len(self.left) < 3 else grip)
         while not (carried := carrying()):
             if time.monotonic() >= end:
@@ -88,7 +89,6 @@ class Carry:
             if carried is None:
                 rest(start + grip)
                 return False
-            late = True
             rest(time.monotonic() + 0.01)
         if not carried:
             self.left.append(step)
@@ -97,7 +97,7 @@ class Carry:
             return False
         self.picked += 1
         IDLE.discard(in_front())
-        for px in NUDGE if late else ():
+        for px in NUDGE:
             nudge(px)
             rest(time.monotonic() + 0.015)
         rest(time.monotonic() + SHOWN)

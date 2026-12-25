@@ -70,11 +70,11 @@ def test_a_thing_picked_up_late_is_waited_for(windows):
     windows.late[:] = [0.02, 0.5, 0.02]
     text = windows.do(card(1), card(2), card(3))
     assert windows.dropped == [0, 1, 2] and hands.NOT_SEEN not in text
-    # The late one is moved a little where it goes, or the page never hears that it is there; and it is let go right there
+    # Each is moved a little where it goes, or the page may never hear that it is there; and it is let go right there
     ends = [i for i, c in enumerate(windows.pg.calls) if c[0] == "up"]
     before = [windows.pg.calls[i - 1][1:] for i in ends]
     beside = [sum(c[0] == "drag" and c[1:] == (x - 12, y) for c in windows.pg.calls[i - 5:i]) for i, (x, y) in zip(ends, before)]
-    assert len(set(before)) == 1 and beside == [0, 1, 0]
+    assert len(set(before)) == 1 and beside == [1, 1, 1]
 
 
 @pytest.mark.parametrize("late, which", [([0.02, None, 0.02], "step 2 was not"), ([None, 0.02, 0.02], "step 1 was not"),
@@ -138,3 +138,19 @@ def test_what_a_drag_shows_is_looked_for_where_the_mouse_is(monkeypatch):
     now.paste("black", (90, 90, 110, 110))  # the card is lit up where it was taken
     monkeypatch.setattr(hands, "picture", lambda monitor: now)
     assert hands.shows_at(screen, 1, was, (100, 100)) and not hands.shows_at(screen, 1, was, (600, 500))
+
+
+def test_a_place_gets_time_to_say_that_it_takes_the_thing(windows):
+    """A page that needed 0.1 s for that got no card: the button was up again after 0.05 s, and the step came back as done."""
+    windows.late[:] = [0.02, 0.02]
+    at, played = {"down": [], "up": []}, windows.pg.on_call
+
+    def heard(name):
+        if name in at:
+            at[name].append(windows.clock.now)
+        played(name)
+
+    windows.pg.on_call = heard
+    windows.do(card(1), card(2))
+    way = 0.05  # s, as the card says
+    assert windows.dropped == [0, 1] and min(up - down - way for down, up in zip(at["down"], at["up"])) >= 0.2
