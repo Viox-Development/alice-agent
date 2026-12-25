@@ -81,12 +81,21 @@ try:
     chk("click",lambda:pg.click(tx+190,ty+30),has("click"))
     chk("double",lambda:pg.click(tx+100,ty+200,clicks=2,interval=.06),has("double")); time.sleep(.5)
     chk("wheel",lambda:pg.scroll(-3,tx+100,ty+200),has("wheel",3))
-    chk("wheel one by one",lambda:[(pg.scroll(-1,tx+100,ty+200),time.sleep(.12)) for _ in range(3)],has("wheel",3))
-    chk("wheel after moves",lambda:[(pg.moveTo(tx+100+i,ty+200),time.sleep(.05),pg.scroll(-1,tx+100+i,ty+200),time.sleep(.12)) for i in range(3)],has("wheel",3))
-    def slow():
-        A=hand.api; place=hand._go(tx+110,ty+210); hand._moved(tx+110,ty+210,show=False)
-        for _ in range(3): time.sleep(.05); A.press(5,place.deepest); time.sleep(.03); A.release(5); time.sleep(.05)
-    chk("wheel held 30 ms",slow,has("wheel",3))
+    A=hand.api
+    def plain(n=3,gap=.05):
+        for _ in range(n): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(gap); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(gap)
+    def at(): hand._go(tx+110,ty+210); hand._moved(tx+110,ty+210,show=False); time.sleep(.05)
+    chk("wheel plain",lambda:(at(),plain()),has("wheel",3))
+    def grabbed(how):
+        place=hand._go(tx+110,ty+210); time.sleep(.05)
+        for _ in range(3):
+            w=A.h.create_resource_object("window",place.deepest); w.grab_pointer(False,0x4,0,1,0,0,0); A.h.allow_events(1,0); A.h.xtest_fake_input(4,5); A.h.allow_events(how,0); A.h.ungrab_pointer(0); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
+    chk("wheel replayed",lambda:grabbed(2),has("wheel",3))
+    pause=True; time.sleep(.1); moved[0]=0
+    chk("the user's wheel over her window, theirs in front",lambda:uwheel(tx+100,ty+200),has("wheel",3))
+    pause=False
+    chk("wheel plain again",lambda:(at(),plain()),has("wheel",3))
+    q=root.create_window; print("deepest",hand._go(tx+110,ty+210),"xid",t.r["xid"])
     print("ready",t.r,"front",front,"user",u.r); print("her devices",[tuple(e)[:5] for e in x.devices(d)])
     chk("tab strip",lambda:pg.click(tx+300,ty-75),lambda ev:True)
     def stroke():
