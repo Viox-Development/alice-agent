@@ -615,7 +615,7 @@ class Computer(Tool):
         "to_y": {"type": "number", "description": "End y for drag."},
         "text": {"type": "string", "description": "Text to type for type (non-ASCII characters such as Turkish letters work)."},
         "keys": {"type": "string", "description": "Key or combination for key, e.g. 'enter', 'ctrl+s', 'alt+tab'."},
-        "amount": {"type": "integer", "description": "Notches for scroll; positive up, negative down. Default -5."},
+        "amount": {"type": "integer", "description": "Notches for scroll; positive down, negative up. Default 5."},
         "seconds": {"type": "number", "description": "Seconds for wait, at most 30. Default 1."},
         "grid": {"type": "boolean", "description": "Draw a coordinate grid on the screenshot (for precise clicks)."},
         "monitor": {"type": "integer", "description": "1 main monitor, 2 second, 0 all side by side. Default: the one of your last screenshot, else 1."},
@@ -628,7 +628,7 @@ class Computer(Tool):
 
     def run(self, ctx: ToolContext, action: str, x: float | None = None, y: float | None = None,
             to_x: float | None = None, to_y: float | None = None, text: str | None = None,
-            keys: str | None = None, amount: int = -5, seconds: float = 1.0, grid: bool = False,
+            keys: str | None = None, amount: int = 5, seconds: float = 1.0, grid: bool = False,
             monitor: int | None = None, screenshot_after: bool = False) -> ToolResult:
         from alice.modes.policy import guard
 
@@ -735,7 +735,8 @@ class Computer(Tool):
                     pg.moveTo(rx, ry)
                     # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.
                     unit = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
-                    pg.scroll(as_number(-5 if amount is None else amount, "amount", int) * unit)
+                    # Down is positive for the model, as in hands and browser; for the wheel it is negative.
+                    pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * unit)
                 msg = f"{action} ({x:.0f},{y:.0f})"
         # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
