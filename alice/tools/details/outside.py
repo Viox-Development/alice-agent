@@ -372,10 +372,10 @@ them in cc if the user wants to answer everybody.
 way the user does. Files can't be attached here.
 
 ### Sending
-send sends a draft by its draft_id, or a new mail from to, subject and body. It always asks for approval separately, and \
+send sends a draft by its draft_id, an answer from id and body, or a new mail from to, subject and body. It always asks for approval separately, and \
 a sent mail can't be taken back.
-- A reply is sent as a draft: make it with id, then send its draft_id. A mail sent without a draft starts a new \
-conversation.
+- To answer a mail, pass its id, as in draft: the answer goes into the same conversation. Without id a new \
+conversation starts. The approval names the account and who gets it.
 - Take the recipient and the text from what the user said. Never guess an address: look for it in an earlier mail, or \
 ask.
 - With several accounts, choose the one the conversation belongs to; ask when it isn't clear.
@@ -530,8 +530,7 @@ cron is a standard 5-field expression in the user's local time: minute hour day-
 For "remind me at X" or "do Y at X": it runs once and then deletes itself. Give the exact minute, hour, day and month:
 - 'remind me tomorrow at 17:00 to call the dentist' -> cron "0 17 <day> <month> *", once=true
 - 'call me in 5 minutes' -> the minute and hour five minutes from now, with today's day and month, once=true
-Look at the now tool first, because you need the current date and time. A time that has already passed lands in the next \
-year.
+Look at the now tool first, because you need the current date and time. A time that has just passed is refused: correct it, or ask the user.
 
 ### Recurring jobs (once=false, the default)
 For 'every hour', 'every morning', 'on weekdays':

@@ -24,7 +24,7 @@ The last screenshot is the coordinate reference: x and y are pixels of THAT imag
 - click, double_click, right_click, middle_click: at x,y.
 - move: puts the pointer at x,y without clicking, for menus and tips that open under it.
 - drag: presses the left button at x,y, moves to to_x,to_y and lets go. For a path with several points: `hands`.
-- scroll: `amount` notches with the pointer over x,y. Positive is up, negative is down; the default is -5.
+- scroll: `amount` notches with the pointer over x,y. Positive is down, negative is up; the default is 5.
 - type: types `text` into whatever has the keyboard. Newlines and letters such as ş or ğ work. Make sure the right field has the focus first. For shortcuts use the key action instead.
 - key: one key or a combination, e.g. 'enter', 'escape', 'ctrl+s', 'alt+tab'. An unknown name is refused and nothing is pressed.
 - wait: `seconds`, at most 30, default 1. For something that is loading.
@@ -661,7 +661,7 @@ The line that begins with 'RESULT:' says what the status means. Never tell the u
 - next, previous: the next or previous track. stop: ends the playback.
 - mute: mutes, or takes the mute off again.
 - volume_up, volume_down: `times` steps of about 2% each, 5 without it. For a certain level use set_volume with `percent`, 0 to 100.
-- pause_in: pauses after `minutes`. It works only while ALICE stays open. A new one replaces the old one. It presses play/pause when the time is over, so music that was paused by then would start again.
+- pause_in: pauses after `minutes`. It works only while ALICE stays open. A new one replaces the old one. When the time is over it pauses what is playing then, and starts nothing that was paused by then.
 - shutdown_in: shuts the computer down after `minutes`. cancel_shutdown takes it back.
 
 ### Rules

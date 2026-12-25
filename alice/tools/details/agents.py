@@ -683,8 +683,7 @@ questions with ask_user.
 Presents your finished plan to the user for approval. Call it when you are in plan mode and the plan is complete.
 
 ### How it works
-- You pass the whole plan in `plan`, as Markdown. The user reads it on a card and approves it or asks for a change. The \
-card has room for about 6000 characters: keep the plan tight, with the decisive points first.
+- You pass the whole plan in `plan`, as Markdown. The user reads it on a card and approves it or asks for a change. The card shows all of it, however long: keep the plan tight all the same, with the decisive points first.
 - Approved: plan mode ends, the permission mode from before is back, and you may write files and run commands. Carry the \
 plan out as it was approved; if it turns out not to work, say so instead of quietly doing something else.
 - Not approved: you stay in plan mode. Improve the plan with the user's note and present it again.
@@ -814,8 +813,9 @@ yourself: if this broke right now, would I hear of it? If not, widen the pattern
 - Right: pattern='deployed|FAILED|Error|Traceback|Killed|timed out'
 For a job's state, name every final one (succeeded, failed, cancelled, expired). If you can't list the ways it can fail, \
 rather take the pattern too wide: a message too many is better than a crash nobody noticed.
-A command that itself fails to start or hangs is just tried again and not reported. Run it once by hand first to see that \
-it works and what its output looks like.
+A command that can't be started, or that hangs three times in a row, is reported to you once, and the watch goes \
+on: stop it if the command is wrong. A command that runs and only prints an error is not reported unless the \
+pattern matches it. Run it once by hand first to see that it works and what its output looks like.
 
 ### Not too much
 Every message interrupts you. Match the lines you would act on, good news and bad, not every line of a log. Matches that \

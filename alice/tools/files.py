@@ -516,14 +516,11 @@ class ReadFile(Tool):
     parameters = obj({
         "path": {"type": "string", "description": "File path, absolute or relative to the working folder, e.g. "
                                                   "'src/main.py'."},
-        "offset": {"type": "integer", "description": "Line to start reading at (starts at 1). Default 1."},
+        "offset": {"type": "integer", "description": "First line to read. Default 1."},
         "limit": {"type": "integer", "description": "Maximum lines to read. Default 2000."},
-        "column": {"type": "integer", "description": "Character of the first line to start at, for a line too long for "
-                                                     "one page. Default 1."},
-        "symbol": {"type": "string", "description": "Name of the symbol/function/class to read. If given, that block "
-                                                    "is read."},
-        "pages": {"type": "string", "description": "PDF only: pages to read, e.g. '3' or '1-5'. Default: all (give "
-                                                   "pages for a big PDF)."},
+        "column": {"type": "integer", "description": "Character to start at in a line too long for one page."},
+        "symbol": {"type": "string", "description": "Name of a function or class: only its block is read."},
+        "pages": {"type": "string", "description": "PDF only: '3' or '1-5'. Default: all."},
     }, ["path"])
 
     def summary(self, args: dict[str, Any]) -> str:

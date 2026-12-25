@@ -132,11 +132,13 @@ def was_dismissed(title: str, source_id: str = "", now: float | None = None) -> 
 
 def dismiss_suggestion(sid: str) -> dict[str, Any] | None:
     """Take a proposal away and remember it, so the same one isn't back tomorrow."""
+    now = time.time()
+    with _lock:
+        _load("dismissed.json", to_change=True)  # before it is taken away: a list that can't be read isn't written over
     row = take_suggestion(sid)
     if row is not None:
-        now = time.time()
         with _lock:
-            old = [r for r in _load("dismissed.json") if float(r.get("ts") or 0) >= now - DISMISSED_DAYS * 86400]
+            old = [r for r in _load("dismissed.json", to_change=True) if float(r.get("ts") or 0) >= now - DISMISSED_DAYS * 86400]
             _save("dismissed.json", [{"title": str(row.get("title") or "").lower(),
                                       "source_id": str(row.get("source_id") or ""), "ts": now}, *old][:200])
     return row

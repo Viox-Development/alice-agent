@@ -4,15 +4,13 @@ DETAILS: dict[str, str] = {
     "read_file": """Reads a file from the computer and returns its text with line numbers.
 
 - path may be absolute or relative to the working folder.
-- By default it reads up to 2000 lines from the start; a longer file ends with a note that gives the offset to \
-continue with. One answer also holds only a limited number of characters (about 12000 by default): in a longer one \
-the middle is missing and '... [N characters cut] ...' stands in its place. Read that part with offset and limit, in \
-pieces of a few hundred lines, before you rely on it or edit it.
+- By default it reads up to 2000 lines from the start; a longer file ends with a note that gives the offset to continue with. One answer also holds only a limited \
+number of characters (about 12000 by default): it then ends at the last whole line that fits, and the note \
+says where to go on. Read on from there before you rely on the rest or overwrite the file.
 - When you already know which part you need, only read that part: offset/limit for a range of lines, or symbol for \
 one function or class by its name. This matters most in big files. If you don't know the place yet, find it with \
 grep, or list the file's functions with code_intel action=symbols.
-- Every line comes with its number and a tab in front; numbering starts at 1. They are not part of the file. Lines \
-longer than 2000 characters are cut.
+- Every line comes with its number and a tab in front; numbering starts at 1. They are not part of the file. A line too long for one answer goes on with offset and column, as the note says.
 - Images (PNG, JPG, WEBP, BMP, GIF) are shown to you as pictures. PDFs come as text, page by page; give pages \
 (e.g. '3' or '1-5') for a big one. Jupyter notebooks (.ipynb) come as cells with their text outputs.
 - Word, Excel, PowerPoint, OpenDocument, RTF, EPUB and mail files come as text, an archive as the list of files in \

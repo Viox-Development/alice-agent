@@ -74,3 +74,10 @@ def test_the_todo_list_names_the_states_it_takes():
 
     tool = next(t for t in builtin_tools() if t.name == "todo_write")
     assert "completed" not in tool.description
+
+
+def test_the_full_text_of_scroll_says_the_same_direction_as_its_parameter():
+    """The long text said "positive is up" after the tool had been turned round to match hands and browser."""
+    tool = next(t for t in TOOLS if t.name == "computer")
+    assert "positive down" in tool.parameters["properties"]["amount"]["description"]
+    assert "Positive is down" in tool.details and "Positive is up" not in tool.details
