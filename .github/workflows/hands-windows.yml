@@ -26,6 +26,9 @@ on:
       - "alice/reflex/perceive.py"
       - "alice/reflex/observers.py"
       - "alice/modes/drive.py"
+      - "alice/modes/background/**"
+      - "alice/modes/own/**"
+      - "alice/extras/media.py"
       - "alice/modes/interject.py"
       - "alice/safety/killswitch.py"
       - "alice/voice/one_model*.py"
@@ -36,6 +39,7 @@ on:
       - "scripts/steady_check.py"
       - "scripts/sketch_check.py"
       - "scripts/play_check.py"
+      - "scripts/background_check.py"
       - ".github/workflows/hands-windows.yml"
   workflow_dispatch:
 
@@ -68,6 +72,8 @@ jobs:
             script: sketch_check
           - what: A piano, two hands, a rhythm game and a reaction test, in time
             script: play_check
+          - what: Background in Chrome, Edge and Firefox while the user types in another window
+            script: background_check
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

@@ -21,7 +21,7 @@ from alice.modes.policy import BackgroundRefusalError, current_mode, guard
 from alice.tools.base import ToolError, ToolResult
 
 STAYS_BEHIND = frozenset({"list", "find", "minimize", "close"})  # of `windows`: nothing comes to the front with these
-NEW_TAB = 2.0  # s a browser has to show its new tab
+NEW_TAB = 5.0  # s a browser has to show its new tab: one that has just started took longer than 2, and opened it after the refusal
 OPENED = 6.0  # s a page has to put its name into the window's title
 MAC_BROWSERS = ("safari", "chrome", "firefox", "opera", "edge", "brave", "vivaldi", "yandex", "arc", "duckduckgo", "zen")
 ELSE = ("ALICE's main model has a browser of her own (`browser`) that the user doesn't see: do it there, or give the request to the main model. "
