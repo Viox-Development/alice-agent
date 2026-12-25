@@ -184,7 +184,7 @@ def until(what: Callable[[], Any], seconds: float, why: str) -> Any:
 
 class Check:
     def __init__(self, out: Path) -> None:
-        self.out, self.lines, self.failed = out, [], False
+        self.out, self.lines, self.failed, self.noticed = out, [], False, False
 
     def say(self, line: str) -> None:
         print(line, flush=True)
@@ -279,7 +279,7 @@ class Check:
             def step(what: str, tool: Any, **args: Any) -> None:
                 began = time.monotonic()
                 try:
-                    said = str(tool.run(ctx, **args).content)
+                    said = str(tool.run(ctx, **args).text)
                 except Exception as e:  # noqa: BLE001 - what she is told is part of the result
                     said = f"{type(e).__name__}: {e}"
                 self.say(f"     {name}, {what}: {time.monotonic() - began:.1f} s, {' '.join(said.split())[:260]}")
@@ -291,6 +291,15 @@ class Check:
             def click(*things: str) -> list[dict[str, Any]]:
                 return [{"do": "click", "points": [at(t)]} for t in things]
 
+            if not self.noticed:  # would it be seen at all if the browser came to the front?
+                user.works()
+                time.sleep(0.5)
+                win32gui.SetForegroundWindow(its)
+                time.sleep(0.2)
+                user.rests()
+                self.noticed = bool(user.away)
+                self.expect(self.noticed, f"a window that comes to the front is noticed ({user.away})")
+                user.comes()
             user.works()
             try:
                 step("open the site", desktop.Windows(), action="navigate", target=f"{site.url}/form", title=name)
