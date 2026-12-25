@@ -51,6 +51,7 @@ from alice import session as sess
 from alice import traces
 from alice import moves
 from alice.account import cloud_app, cloud_memory, cloud_moves, egress
+from alice.sync import connections
 from alice.account.cloud_app import (
     KEEPALIVE,
     MAX_FRAME,
@@ -337,6 +338,8 @@ class CloudChat:
         if not confined:
             allowed = TOOLS_WITHOUT_WORKSPACE
         tools = [t for t in hub.tools if allowed is None or t.name in allowed]
+        linked = connections.cloud_tools(hub.linked) if confined else []  # what the user switched on for the cloud
+        tools += linked
         self.remembers = cloud_memory.enabled(hub.cfg)  # every account's, whether it may run commands or not
         if self.remembers:
             tools.append(cloud_memory.CloudMemory())
@@ -344,6 +347,8 @@ class CloudChat:
         self.ctx.state["session_id"] = sid
         if self.remembers:
             self.ctx.state["tool_groups"] = {cloud_memory.NAME}  # sent whole with every request, as the memory is on a computer
+        if linked:
+            self.ctx.state.setdefault("tool_groups", set()).update(t.name for t in linked)
         if confined and isinstance(extra.get("workspace_used"), (int, float)):
             self.ctx.state["workspace_used"] = extra["workspace_used"]
         # Always the cloud mode: a mode saved in the chat file (synced or edited) never loosens what the server runs.
@@ -737,7 +742,7 @@ class Chats:
         else:
             loaded = sess.load(sid) if (sess.sessions_dir() / f"{sid}.json").is_file() else None
             messages = [{"role": "system", "content": ""}, *(loaded[1] if loaded else [])]
-            tools = {t.name: t for t in self.tools}
+            tools = {t.name: t for t in [*self.tools, *connections.cloud_tools(self.linked)]}
         items = display_history(messages, tools, sess.load_archive(sid))
         if brief:  # as the PC's brief: tool calls without their results
             items = [{k: v for k, v in it.items() if k != "text"} if it.get("type") == "tool" else it for it in items]
@@ -944,6 +949,7 @@ class Chats:
                 out.append((name, st.st_mtime_ns, st.st_size))
             except OSError:
                 out.append((name, 0, 0))
+        out.append(("connections", *connections.stamp(self.home)))
         return tuple(out)
 
     def _apply_env(self) -> None:
@@ -978,6 +984,15 @@ class Chats:
                              lists={} if self.provider_factory else None)
         self.decider = Decider.from_config(self.cfg, self.router)
         self.tools = cloud_tools(self.cfg)
+        self.linked = self._take_connections()
+
+    def _take_connections(self) -> set[str]:
+        """The Google connections that the user's computer sent for the cloud, brought into this account's own store."""
+        try:
+            return connections.take_over(self.home)
+        except Exception:  # noqa: BLE001 - the chats go on without them
+            _log()
+            return set()
 
     def refresh_settings(self) -> bool:
         """Rebuild the models and tools when config.toml or .env changed. Runs in the worker between turns; chats open

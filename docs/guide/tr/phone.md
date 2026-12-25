@@ -66,7 +66,8 @@ Telefondan da başlayabilirsin: **Hesabınla devam et**, bilgisayar gerekmez. Ya
 çünkü yapay zeka hesapların orada.
 
 Hesapla telefon bilgisayarına da her yerden, uçtan uca şifreli ulaşır: aynı sayfada **Bu bilgisayarı öbür cihazlarımdan
-kullan**'ı aç. Bulut sohbetinde dosyalar ve internet vardır ama bilgisayarın yoktur. Komutları da yalnız sunucuyu
+kullan**'ı aç. Bulut sohbetinde dosyalar, internet ve
+[onun için açtığın Google bağlantıları](connections.md#google) vardır ama bilgisayarın yoktur. Komutları da yalnız sunucuyu
 çalıştıran kişi hesabın için açarsa çalıştırır.
 
 **Bir sohbet taşınabilir.** Bir sohbetin menüsünde **Bulutta devam et**'e bas, örneğin bilgisayarı kapatmadan önce. Bulut

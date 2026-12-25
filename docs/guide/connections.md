@@ -42,6 +42,14 @@ alice connect gmail --account school
 ALICE shows you a mail before she sends it. When an important one arrives, she tells you; which ones count is
 `[gmail] notify_query`, written like a Gmail search.
 
+**In cloud chats.** With an [ALICE account](phone.md), Settings → Connections → **Cloud and phone** has a switch for each
+Gmail account, the calendar and Drive. All of them are off until you turn one on, also after **Yes, all of it**. While one is on, the
+server holds its key: a cloud chat can read it and change things in it with your computer off, but it never sends mail. It
+leaves a draft instead. Turn it off, or disconnect it on the computer, and it is gone from the server about a minute after the
+computer is online. To end the server's access at once, remove ALICE's access in your
+[Google account](https://myaccount.google.com/connections); your computer then has to sign in again too. Spotify and
+connections you made yourself stay on the computer.
+
 ## Sites without a connection
 
 WhatsApp, Instagram and TikTok offer nothing for personal accounts. ALICE uses them the way you do, in the browser:

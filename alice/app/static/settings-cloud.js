@@ -616,6 +616,11 @@ function sxCloudUses(page, up, r) {
     s.appendChild(sxLine(sxKeyName(k.name), _("API key") + (k.marked && !k.in_cloud ? " · " + _("on its way") : ""),
       sxSwitch(k.marked, async (v) => { const a = await acctAct("secret_env", { name: k.name, on: v }); if (!a.ok) return false; }, k.name)));
   }
+  for (const c of r.connections || []) {
+    s.appendChild(sxLine(c.label + (c.email ? " · " + c.email : ""), _("Google connection") + (c.marked && !c.in_cloud ? " · " + _("on its way") : ""),
+      sxSwitch(c.marked, async (v) => { const a = await acctAct("secret_conn", { name: c.name, on: v }); if (!a.ok) return false; }, c.name)));
+  }
+  if ((r.connections || []).length) s.appendChild(sxText("p", "sx-hint", _("A Google connection is off until you turn it on here. When on, the server holds its key, and a cloud chat can read it and change things in it. It never sends mail.")));
   s.appendChild(sxLine(_("What ALICE remembers about you"), _("Your memory notes, kept the same here and in the cloud. The server can read them."),
     sxSwitch(up.memory !== false, async (v) => {
       const forget = v ? false : await acctAsk(_("Delete the notes in the cloud too?"), _("From now on nothing new goes up. What is there already stays, and the server can go on reading it, until you delete it."), _("Leave them there"), _("Delete them"));
