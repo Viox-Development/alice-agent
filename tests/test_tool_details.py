@@ -66,3 +66,11 @@ def test_a_narrow_model_and_all_tools_at_once_get_the_short_texts(workdir):
     assert texts(200_000) == tool.details
     assert texts(32_000) == tool.description  # the full ones would take two thirds of its context
     assert texts(200_000, tool_groups="all") == tool.description  # ~100K tokens with the full texts
+
+
+def test_the_todo_list_names_the_states_it_takes():
+    """Its description said "completed" while the tool takes "done", so a model that followed it was refused."""
+    from alice.tools import builtin_tools
+
+    tool = next(t for t in builtin_tools() if t.name == "todo_write")
+    assert "completed" not in tool.description
