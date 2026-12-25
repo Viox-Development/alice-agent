@@ -292,7 +292,8 @@ def test_her_own_keyboard_lets_a_media_key_through_in_background_and_no_other_sy
     sent = []
     hand = NS(keys=keys, borrow=None, pointer=None, rest=lambda: None, begin=lambda: None, end=lambda: None)
     with own.using(hand, None):
-        assert own.pressed(["playpause"], [0xB3], None, None, lambda: sent.append(own.current()))
+        done = own.pressed(["playpause"], [0xB3], None, None, lambda: sent.append(own.current()))
+        assert done
         assert sent == [None]  # the real key, and only for that moment
         assert own.current() is hand
         with pytest.raises(policy.BackgroundRefusalError):
