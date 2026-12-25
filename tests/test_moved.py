@@ -346,7 +346,7 @@ def test_a_button_that_moves_on_because_it_was_pressed_was_pressed(place):
     place.img, at = with_button(NAMES[:4])
     place.look = stale.Look(place.check, *at)
     assert place.look.stands()
-    place.img, _at = with_button(NAMES[:5])
+    place.img = with_button(NAMES[:5])[0]
     place.look.slid(pressed=True)
     assert place.look.hit((0, STEP)) == stale.MINE
     place.look.stood = False  # the real mouse is down and up at once: nobody has seen it
