@@ -248,12 +248,24 @@ def test_a_click_of_the_users_in_the_same_moment_is_no_menu(x, hand):
     assert not x.did("key", "told escape")
 
 
-def test_a_drag_carried_with_every_mouse_is_taken_back(x, hand):
+@pytest.mark.parametrize("then", ["up", "move"])
+def test_a_drag_that_holds_every_mouse_is_let_go_at_once(x, hand, then):
     hand.mouse_down(1100, 100)
     x.catching = 1
-    with pytest.raises(NotOwn, match="carries"):
-        hand.mouse_up()
+    with pytest.raises(NotOwn, match="the user's too"):
+        hand.mouse_up() if then == "up" else hand.move(1110, 100)
     assert x.log.index(("key", 9, True)) < x.log.index(("up", 1)) and hand._down is None
+    hand.mouse_up()  # what lies above lets go as well: nothing is down any more
+    assert len(x.did("up")) == 1
+
+
+def test_a_drag_goes_on_when_the_user_holds_their_own_mouse(x, hand):
+    hand.mouse_down(1100, 100)
+    x.catching, x.presses_now = 1, True  # it is their button that the pointer is caught by
+    hand.move(1110, 100)
+    x.catching, x.presses_now = 0, False
+    hand.mouse_up()
+    assert not x.did("told escape") and ("key", 9, True) not in x.log and len(x.did("up")) == 1
 
 
 def test_the_users_pointer_in_a_corner_stops_her(x, hand, monkeypatch):
