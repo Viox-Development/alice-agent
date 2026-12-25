@@ -216,3 +216,14 @@ def test_it_does_not_travel_to_the_cloud(here):
 
     connect()
     assert connections.here() == {}
+
+
+def test_the_health_check_sends_nobody_to_google_cloud(here):
+    from alice import doctor
+    from alice.config import load_config
+
+    cfg = load_config()
+    assert "alice connect google_calendar" in doctor.check_calendar(cfg, network=False).fix
+    store.save("google_calendar", access_token="at-1", refresh_token="rt-1", expires_at=1.0, shared=CID, refresh_dead=oauth._fingerprint("rt-1"))
+    check = doctor.check_calendar(cfg, network=False)
+    assert check.status == "fail" and "alice connect google_calendar" in check.fix and "Publish app" not in check.fix
