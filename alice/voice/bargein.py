@@ -29,4 +29,5 @@ def cut_note(heard: str | None, unheard: str) -> str:
     said = "" if heard is None else f'Part they heard: "{heard[-300:]}". ' if heard else "They heard none of your answer. "
     return ("[Note: the user interrupted you. " + said + f'Part they did not hear: "{unheard[:600]}". '
             "Answer what they just said; if they say \"devam et\" (go on), continue from the part they did not hear "
-            "and don't repeat what they heard.]")
+            "and don't repeat what they heard. If that part had the result of something they asked for and still want, it isn't lost: "
+            "answer their new words first, then give it in one short sentence.]")

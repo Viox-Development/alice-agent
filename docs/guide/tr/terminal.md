@@ -39,6 +39,7 @@ Terminalde de uygulamada da çalışırlar.
 | `/rewind` | bir mesajdan öncesine dön, dosyalarla birlikte |
 | `/compact`, `/clear` | konuşmayı kısalt, baştan başla |
 | `/sessions`, `/resume` | eski sohbetler |
+| `/writing-style` | ALICE [nasıl yazdığını](customize.md#skilller) öğrensin |
 | `/deep-research` | bir soruyu çok ajanla [araştır](coding.md#derin-araştırma) |
 | `/review`, `/security-review`, `/simplify`, `/verify` | değişiklikleri [incele, sadeleştir ya da dene](coding.md#inceleme) |
 | `/kurul` | [inceleme kuruluna](council.md) sor |
