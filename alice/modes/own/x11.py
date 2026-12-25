@@ -172,6 +172,14 @@ class XHand(OwnHand):
         self._there()
         self.api.move(int(x), int(y))
         self._moved(x, y)
+        if self._takes_the_users():
+            self.mouse_up()  # not at the end of a long stroke: the user's mouse is not theirs as long as it lasts
+
+    def _takes_the_users(self) -> bool:
+        """Does the app hold every mouse on the screen while ALICE's button is down? Chromium does, from the press on, and any
+        app that carries something to be dropped elsewhere."""
+        d = self._down
+        return d is not None and "caught" in d and not d["caught"] and not d.get("lifted") and self.api.users_caught() and not self.api.user_presses()
 
     def hovers(self, x: int, y: int) -> None:
         """Her pointer is one like the user's: what shows under a pointer shows under hers."""
@@ -230,13 +238,15 @@ class XHand(OwnHand):
         self._press(BUTTONS[button], place)
 
     def mouse_up(self) -> None:
+        taken = self._takes_the_users()
         d, self._down = self._down, None
         if d is None or d.get("lifted"):
             return
         try:
-            if not d["caught"] and self.api.users_caught() and not self.api.user_presses():
+            if taken:
                 self._tap("escape")  # before the button goes up, so that nothing is dropped
-                raise NotOwn("the app carries this with every mouse on the screen, the user's too, so it was taken back")
+                raise NotOwn("while a button is down this app holds every mouse on the screen, the user's too, so it was let go again at once. "
+                             "Look whether the beginning left a mark")
         finally:
             self._release(d["button"])
         self._keep_front(d["front"])
