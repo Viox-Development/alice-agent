@@ -185,6 +185,8 @@ def _by_her_own_keyboard(ctx: Any, action: str, url: str, title: str | None) -> 
         press_keys("ctrl+t")
     # Until the new tab is there the address would go into the page, perhaps into a chat somebody is writing in
     if not blank(began) and not shows(lambda t: t != began, NEW_TAB):
+        g = hand.api.gui(window)
+        print("TRIAL no new tab: title", repr(hand.api.title(window)), "began", repr(began), "gui", g, [hand.api.cls(x) for x in g if x], "cls", hand.api.cls(window), "waits", shows(lambda t: t != began, 6), flush=True)
         raise _refuse(action, f"{name} took no new tab from ALICE's own keyboard. {ELSE}")
     tab = hand.api.title(window)
     with drive.driving(ctx):
