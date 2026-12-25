@@ -99,7 +99,7 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
     say(_("Google Calendar + Gmail setup. Each step opens a page in the browser; press Enter when you're done."))
     if os.environ.get("GOOGLE_CLIENT_ID", "").strip():
         say(_("The Google client is already set up; skipping the Cloud steps."))
-        say(_("Do you have to sign in again every week? Open {url} and press 'Publish app'.", url=STEPS[PUBLISH_STEP][1]))
+        say(_("Do you have to sign in again every week? Press 'Publish app' here: {url}", url=STEPS[PUBLISH_STEP][1]))
         say(_("Does Drive say an API is off? Turn them all on here: {url}", url=STEPS[API_STEP][1]))
     else:
         for i, (title, url, how) in enumerate(STEPS, 1):

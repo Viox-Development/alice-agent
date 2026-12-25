@@ -1071,7 +1071,7 @@
  "Do not disturb turned on": "Rahatsız etmeyin açıldı",
  "Do you approve this: {summary}?": "{summary} için onay veriyor musun?",
  "Do you have to sign in again every week?": "Her hafta yeniden giriş yapman mı gerekiyor?",
- "Do you have to sign in again every week? Open {url} and press 'Publish app'.": "Her hafta yeniden giriş yapman mı gerekiyor? {url} adresini aç ve 'Publish app'e bas.",
+ "Do you have to sign in again every week? Press 'Publish app' here: {url}": "Her hafta yeniden giriş yapman mı gerekiyor? Buradan 'Publish app'e bas: {url}",
  "Document": "Belge",
  "Documents": "Belgeler",
  "Does Drive say an API is off?": "Drive bir API'nin kapalı olduğunu mu söylüyor?",
