@@ -494,3 +494,9 @@ def test_pasted_path_with_an_upper_case_extension(tmp_path):
     assert w.run() == 0
     assert not any(s.startswith("That doesn't look like") for s in w.said)
     assert w.env_lines() == [f"GOOGLE_CLIENT_ID={CID}", f"GOOGLE_CLIENT_SECRET={SECRET}"]
+
+
+def test_the_steps_name_what_publish_app_waits_for():
+    """Google keeps "Publish app" grey until Branding has a home page and a privacy policy."""
+    for title, _url, how in (setup_google.STEPS[setup_google.PUBLISH_STEP - 1], setup_google.STEPS[setup_google.PUBLISH_STEP]):
+        assert "https://alicelabs.app/privacy" in how and "home page" in how, title

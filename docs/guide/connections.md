@@ -41,6 +41,8 @@ Don't skip **Publish app**: while the app is in "Testing", Google ends every sig
 verification, since only you use the app. That is also why the sign-in page may say "Google hasn't verified this app": press
 Advanced, then **Go to ALICE**. If you set it up earlier and have to sign in every week, open
 [Audience](https://console.cloud.google.com/auth/audience), press **Publish app** and connect each account once more.
+If the button is grey, enter the home page `https://alicelabs.app`, the privacy policy `https://alicelabs.app/privacy` and the
+authorized domain `alicelabs.app` in [Branding](https://console.cloud.google.com/auth/branding) first, without a logo.
 
 ALICE reaches Gmail, Calendar, Drive, Docs and Sheets through Google's own servers for AI agents, which Google asks for from
 1 February 2027. If you set it up before the steps mentioned them, open your client in

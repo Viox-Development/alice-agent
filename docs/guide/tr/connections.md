@@ -40,7 +40,9 @@ Her sayfayı açar, orada nereye basacağını söyler. Yarıda bırakırsan yen
 gerek yok, uygulamayı yalnız sen kullanıyorsun. Giriş sayfası bu yüzden "Google hasn't verified this app" diyebilir:
 Advanced'e, sonra **Go to ALICE**'e bas. Daha önce kurduysan ve her hafta yeniden giriş yapıyorsan
 [Audience](https://console.cloud.google.com/auth/audience) sayfasını aç, **Publish app** düğmesine bas ve her hesabı bir kez
-daha bağla.
+daha bağla. Düğme griyse önce [Branding](https://console.cloud.google.com/auth/branding) sayfasına ana sayfayı
+(`https://alicelabs.app`), gizlilik politikasını (`https://alicelabs.app/privacy`) ve authorized domain olarak
+`alicelabs.app` yaz, logo yükleme.
 
 ALICE Gmail'e, Takvim'e, Drive'a, Docs'a ve Sheets'e Google'ın yapay zeka ajanları için açtığı kendi sunucularından ulaşır;
 Google 1 Şubat 2027'den itibaren bunu istiyor. Kurulumu adımlarda bunlar yokken yaptıysan
