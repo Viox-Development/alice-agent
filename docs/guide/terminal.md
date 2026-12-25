@@ -40,7 +40,7 @@ These work in the terminal and in the app.
 | `/compact`, `/clear` | shorten the conversation, start over |
 | `/sessions`, `/resume` | earlier chats |
 | `/deep-research` | [research a question](coding.md#deep-research) with many agents |
-| `/review`, `/security-review`, `/simplify` | [review or clean up](coding.md#reviews) the changes |
+| `/review`, `/security-review`, `/simplify`, `/verify` | [review, clean up or try out](coding.md#reviews) the changes |
 | `/kurul` | ask the [review council](council.md) |
 | `/init` | write an `ALICE.md` for this project |
 | `/usage`, `/context`, `/status`, `/diff`, `/recap` | what was used, how full the context is, where you are, what changed, a summary |

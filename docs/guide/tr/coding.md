@@ -29,9 +29,13 @@ Sonrasında ne kadar serbest çalışacağı [İzinler](permissions.md) sayfası
 | `/review deep` | aynısı, birkaç inceleyiciyle |
 | `/security-review` | güvenlik açığı arar |
 | `/simplify` | değişen kodu sadeleştirir, dosyaları düzenler |
+| `/verify` | programı açar, değişikliği içinde dener, kanıtını gösterir |
 | `/kurul` | [inceleme kurulu](council.md) tartışır, oylar |
 
 Hepsinin ardına bir pull request ya da dal yazabilirsin, `/review 123` gibi.
+
+`/verify` testlere bakmakla yetinmez: değişen yeri senin gibi kullanır, sonra bozmaya çalışır. Programını açmanın yolunu
+bulması uğraştırdıysa bunu [skill](customize.md#skilller) olarak saklamayı önerir, sonraki sefer daha çabuk olur.
 
 ## Git ve GitHub
 

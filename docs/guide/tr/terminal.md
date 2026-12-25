@@ -40,7 +40,7 @@ Terminalde de uygulamada da çalışırlar.
 | `/compact`, `/clear` | konuşmayı kısalt, baştan başla |
 | `/sessions`, `/resume` | eski sohbetler |
 | `/deep-research` | bir soruyu çok ajanla [araştır](coding.md#derin-araştırma) |
-| `/review`, `/security-review`, `/simplify` | değişiklikleri [incele ya da sadeleştir](coding.md#inceleme) |
+| `/review`, `/security-review`, `/simplify`, `/verify` | değişiklikleri [incele, sadeleştir ya da dene](coding.md#inceleme) |
 | `/kurul` | [inceleme kuruluna](council.md) sor |
 | `/init` | bu projeye `ALICE.md` yaz |
 | `/usage`, `/context`, `/status`, `/diff`, `/recap` | ne kullanıldı, bağlam ne kadar dolu, neredesin, ne değişti, özet |

@@ -29,9 +29,13 @@ For how freely she may work after that, see [Permissions](permissions.md).
 | `/review deep` | the same with several reviewers |
 | `/security-review` | looks for security holes |
 | `/simplify` | cleans up the changed code, and does edit it |
+| `/verify` | starts the program, tries the change in it and shows the evidence |
 | `/kurul` | lets the [review council](council.md) argue it out and vote |
 
 Each can be followed by a pull request or a branch, such as `/review 123`.
+
+`/verify` doesn't rely on the tests: she uses the changed place as you would, and then tries to break it. If starting your
+program took some working out, she offers to keep the way as a [skill](customize.md#skills), so the next time is quicker.
 
 ## Git and GitHub
 
