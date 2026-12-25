@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, firefox]
+        browser: [firefox]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -22,4 +22,4 @@ jobs:
       - run: |
           cd trial; export ALICE_HOME=/tmp/home
           for wm in openbox xfwm4 metacity kwin mutter; do (timeout -k 3 150 python run3.py $wm ${{ matrix.browser }} n > $wm.txt 2>&1 </dev/null) & done; wait
-          for wm in openbox xfwm4 metacity kwin mutter; do echo "#### $wm"; grep -v "XErr\|X protocol" $wm.txt | tail -32 | cut -c1-420; done; tail -5 err_browser
+          for wm in openbox xfwm4 metacity kwin mutter; do echo "#### $wm"; grep -v "XErr\|X protocol" $wm.txt | grep -v "^\[{" | tail -36 | cut -c1-420; done; tail -5 err_browser

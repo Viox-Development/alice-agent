@@ -13,7 +13,7 @@ const p=e=>({x:e.offsetX,y:e.offsetY});c.onmousedown=e=>{if(e.button==0)t({e:'do
 c.ondblclick=()=>t({e:'double'});c.addEventListener('wheel',e=>t({e:'wheel',d:e.deltaY}));
 addEventListener('keydown',e=>{if(e.ctrlKey&&e.code=='KeyK'){t({e:e.shiftKey?'ctrl+shift+k':'ctrl+k'});e.preventDefault()}});
 addEventListener('focus',()=>t({e:'focusin'}));addEventListener('blur',()=>t({e:'focusout'}));
-addEventListener('mousemove',e=>t({e:'origin',x:e.screenX-e.clientX,y:e.screenY-e.clientY}),{once:true});</script>"""%role
+addEventListener('mousemove',e=>t({e:'origin',x:e.screenX-e.clientX,y:e.screenY-e.clientY}));addEventListener('wheel',e=>t({e:'anywheel',m:e.deltaMode,d:e.deltaY}),{passive:true,capture:true});</script>"""%role
 class H(BaseHTTPRequestHandler):
     def do_GET(s): b=PAGE.encode(); s.send_response(200); s.send_header("Content-Type","text/html; charset=utf-8"); s.end_headers(); s.wfile.write(b)
     def do_POST(s):
@@ -51,10 +51,11 @@ else: log(e="none"); sys.exit("no window")
 if kind=="firefox": w.configure(x=x,y=y); d.sync()
 time.sleep(2.5); p=root.translate_coords(w,0,0); g=w.get_geometry(); ox,oy=-p.x if p.x<=0 else p.x,-p.y if p.y<=0 else p.y
 q=w.translate_coords(root,0,0); ox,oy=abs(p.x),abs(p.y)
+got.clear()
 for n in range(40):
-    if got: break
+    if len(got)>3: break
     xtest.fake_input(d,X.MotionNotify,x=ox+60+n,y=oy+g.height-120+n%5); d.sync(); time.sleep(.1)
 if role=="user": 
     pass
-log(e="ready",x=int(got[0]["x"]),y=int(got[0]["y"]),xid=w.id) if got else log(e="noorigin",at=[ox,oy,g.width,g.height])
+log(e="ready",x=int(got[-1]["x"]),y=int(got[-1]["y"]),xid=w.id,win=[ox,oy,g.width,g.height]) if got else log(e="noorigin",at=[ox,oy,g.width,g.height])
 pr.wait()

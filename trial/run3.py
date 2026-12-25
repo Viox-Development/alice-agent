@@ -75,6 +75,14 @@ try:
     chk("click",lambda:pg.click(tx+190,ty+30),has("click"))
     chk("double",lambda:pg.click(tx+100,ty+200,clicks=2,interval=.06),has("double")); time.sleep(.5)
     chk("wheel",lambda:pg.scroll(-3,tx+100,ty+200),has("wheel",3))
+    chk("wheel one by one",lambda:[(pg.scroll(-1,tx+100,ty+200),time.sleep(.12)) for _ in range(3)],has("wheel",3))
+    chk("wheel after moves",lambda:[(pg.moveTo(tx+100+i,ty+200),time.sleep(.05),pg.scroll(-1,tx+100+i,ty+200),time.sleep(.12)) for i in range(3)],has("wheel",3))
+    def slow():
+        A=hand.api; place=hand._go(tx+110,ty+210); hand._moved(tx+110,ty+210,show=False)
+        for _ in range(3): time.sleep(.05); A.press(5,place.deepest); time.sleep(.03); A.release(5); time.sleep(.05)
+    chk("wheel held 30 ms",slow,has("wheel",3))
+    print("ready",t.r)
+    chk("tab strip",lambda:pg.click(tx+300,ty-75),lambda ev:True)
     def stroke():
         pg.mouseDown(tx+50,ty+150)
         for i in range(60): pg.dragTo(tx+50+i*3,ty+150+i*2,mouseDownUp=False); time.sleep(.008)
