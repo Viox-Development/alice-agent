@@ -3001,6 +3001,7 @@ class AppState:
         ("computer_use", "instant_commands"): (True, False),
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),
+        ("computer_use", "stream_commands"): (True, False),
         ("computer_use", "background_mode"): (True, False),
         ("safety", "kill_switch"): (True, False),
         ("safety", "never_capture_apps"): "names",

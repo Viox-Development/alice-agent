@@ -31,6 +31,7 @@ For people who work on the code. What a user should know is in [How ALICE works]
 | Voice | `alice/voice/` | [Live](live.md), [Voice log](../VOICE-LOG.md) |
 | On-screen layer | `alice/hud/` | [guide page](../guide/hud.md) |
 | Projects, council, workflows | `alice/team.py`, `alice/council.py`, `alice/workflow/` | [Projects](../guide/projects.md) |
+| Tasks, Focus, the day | `alice/work.py`, `alice/day.py`, `alice/kairos.py`, `alice/standing.py` | [below](#a-turn) |
 | Memory | `alice/kasa.py`, `alice/kasa_care.py`, `alice/beyin/` | [beyin](../../alice/beyin/README.md) |
 | Connections | `alice/connect/` | [Connect a service](../CONNECT.md) |
 | Account, sync, server | `alice/account/`, `alice/sync/`, `alice/cloud.py`, `alice/workspace.py` | [Server](../SERVER.md) |
@@ -56,12 +57,15 @@ The server listens on `127.0.0.1` with a token that changes at each start. The p
 ## A turn
 
 1. The message, project instructions, memory context and conversation go to the first usable model of the role.
+   The system prompt has one block that differs by where the chat stands (`prompts.PLACES`: the main chat, a scene, a session, a
+   task), and `groups.PLACE_TOOLS` gives each its own tools. Pasted text is marked for the model, never in the chat.
 2. It answers, or asks for tools. Reads that don't depend on each other run at the same time.
 3. Every call goes through `alice/permissions.py`: mode, rules, risk class (`READ`, `WRITE`, `EXEC`, `COMPUTER`,
    `NETWORK`, `SEND`, `DANGER`) and whether the turn read outside content (`alice/guard.py`).
 4. The result goes back. Output over `[agent] tool_output_chars` is written to disk, and the model gets its beginning,
    its end and the path (`alice/tool_results.py`).
-5. When the conversation passes `[agent] compact_at_tokens`, the old part is summarized.
+5. When the conversation passes `[agent] compact_at_tokens`, the old part is summarized. Every request of the user is carried
+   over word for word, up to a limit.
 6. At the end, `verify_claims` lets a fast model check that a stated result is backed by a tool result, and
    `finish_nudges` sends an agent on that stopped in the middle.
 

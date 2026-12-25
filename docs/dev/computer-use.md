@@ -86,6 +86,24 @@ let go. While she uses a mouse of her own, only a click or a key in the window s
 the next input (`alice/modes/interject.py`).
 
 Before a step that can't be undone, `alice/safety/` shows the confirmation pill. `killswitch.py` is the double Esc.
+`gate.py` lets the labels of cookie banners, filters and sorting pass, and never offers a pill for what is the user's own to do
+(`HAND_OFF`). `asked.py` lets one send or post go when the user's own last message orders it. It reads that message from the
+chat, never a brief, a result or a pasted text, and anything it isn't sure of asks.
+
+### Commands as a stream
+
+With `[computer_use] stream_commands`, `computer_task` runs `alice/flow.py` instead of `alice/computer_agent.py`, and the
+bar's live model may give it a long job. The model writes one command per line (`click 412,630`, `text Hello`, `enter`), and
+`Lines` hands each complete line to a thread that runs it through `hands` while the rest is still coming in. An empty reply
+asks for the next picture.
+
+- Before a click, the place is compared with the picture the reply was written for. If it looks different, nothing is pressed.
+- The first line that fails drops the rest of the reply. The next picture says what was done and what wasn't.
+- If the answer breaks off after a line was done and another model begins again, the second answer is thrown away.
+- `stop` in the same reply as a step doesn't count: it has to be said after a picture that shows the result.
+
+The pictures go only to the model of the vision role. `tests/test_flow.py` runs it on a fake screen; how well a model writes
+the commands has to be measured on a real one.
 
 ### Her own mouse and keyboard
 

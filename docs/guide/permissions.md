@@ -39,6 +39,10 @@ The part in brackets is compared with the command, path or address. `deny` count
 Rules for one project are in its `.alice/permissions.toml`. If such a file came with a repository you cloned, its `allow`
 rules don't count until you approve them in the settings.
 
+A rule in plain words works too. Tell her "never push to main", "always ask before you mail someone" or "you don't have to
+ask for that from now on": she shows the rule on a card, and once you accept it, it holds in every chat until you take it
+back. Such a rule tells her how to act; it doesn't switch off an approval or the check below.
+
 ## Stop her
 
 - **Esc twice** within a second stops everything on the screen and lets go of every key and button.
@@ -51,6 +55,12 @@ rules don't count until you approve them in the settings.
 When ALICE works on the screen and is about to press **Send**, **Pay**, **Buy**, **Delete** or **Publish**, or to type
 into a password or card field, she stops and counts down from 10 seconds. **Now** does it. If you do nothing, it isn't
 done. This holds in every mode, unless you asked for exactly that step.
+
+- When your last message says plainly to send or to post something ("write it and send it"), she does it once without the
+  countdown. "Write it but don't send it" or "show me first" keeps it. Paying, deleting, agreeing to terms and passwords
+  always ask.
+- Cookie banners, filters and the order of a list don't ask.
+- A browser's security warning and a money transfer are yours to press. She stops there and tells you.
 
 ## What she reads is not an order
 

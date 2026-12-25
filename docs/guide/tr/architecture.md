@@ -61,6 +61,7 @@ Ekran işinin yeni parçaları `config.toml` içinden tek tek kapatılır. Bir s
 | `background_mode` | kapalı | ALICE her program için fareni ister |
 | `drive_takeover_guard` | açık | fareyi oynatman onu durdurmaz |
 | `verify_outcomes` | açık | her adımı denetlemez |
+| `stream_commands` | kapalı | uzun ekran işinde modelin her cevabı bir adımdır |
 
 Örneğin: `alice config set computer_use.diff_perception false`. İşe yararsa lütfen
 [bildir](troubleshooting.md#hata-bildir).

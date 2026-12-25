@@ -854,6 +854,8 @@ SX_DRAW.computer = async () => {
       sxOnOff(v, "computer_use", "diff_perception", _("Read only what changed"))),
     sxLine(_("Check every step"), _("After each action ALICE checks that something really changed, and never says done without proof"),
       sxOnOff(v, "computer_use", "verify_outcomes", _("Check every step"))),
+    sxLine(_("Flowing screen work"), _("In longer screen jobs each command is done the moment the model has written it. New, so it is off until you try it"),
+      sxOnOff(v, "computer_use", "stream_commands", _("Flowing screen work"))),
     sxLine(_("Background actions"), _("ALICE works in a window without taking the mouse, keyboard or focus from you. Off until it has been tried on this computer"),
       sxOnOff(v, "computer_use", "background_mode", _("Background actions"))));
   return pcOnly(page, "screen");

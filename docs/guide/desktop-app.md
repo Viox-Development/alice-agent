@@ -61,7 +61,11 @@ way.
 ## Focus
 
 **Focus** is where the tasks are. Write a job in the line over the list and ALICE does it on the side. Each one shows its state and why it waits: your
-approval, an answer, a limit, an error. **Suggested** holds ideas of hers; nothing there starts until you start it.
+approval, an answer, a limit, an error, or somebody else who has to act first. When a task is finished she says what proves it; you mark it
+done. **Suggested** holds ideas of hers; nothing there starts until you start it, and one you dismiss stays away for two weeks.
+
+Ask in the main chat "where do my tasks stand?" and she answers for all of them. "What did we talk about last week?" looks
+through your earlier chats.
 
 Anything with a time in it ("every morning at 9") becomes a [scheduled task](core.md#scheduled-tasks).
 
