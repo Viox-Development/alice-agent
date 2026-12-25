@@ -58,6 +58,7 @@ BUILTINS: dict[str, str] = {
     # Taken from Claude Code's command list (code.claude.com/docs/en/commands), where ALICE has the same thing to do.
     "simplify": "Clean up the changed code: reuse, simpler logic, less duplication (it changes the files; /review only "
                 "reports)",
+    "verify": "Start the program and try the change in it, with evidence (/review reads the code, this uses it)",
     "deep-research": "Research a question on the web with up to 40 agents: several angles, every claim checked twice, a report "
                      "with sources (/deep-research <question>)",
     "copy": "Copy ALICE's last reply (/copy 2: the one before it)",
@@ -91,15 +92,26 @@ def canonical(name: str) -> str:
     return ALIASES.get(name, name)
 
 # If the user has a custom command with the same name, theirs wins (old ~/.alice/commands/review.md files keep working).
-OVERRIDABLE = {"review", "security-review", "simplify"}
+OVERRIDABLE = {"review", "security-review", "simplify", "verify", "deep-research"}
 
 REVIEW_PROMPT = (
     "Do a code review. Scope: {target}. First find the change: look at status and diff with the git tool (if the scope "
-    "is a PR or a branch, follow that); read the relevant parts of the changed files. Report only REAL problems: wrong "
-    "logic, edge cases, race conditions, broken calls, missing error handling, behavior the tests miss. For each "
-    "finding: file:line, what is wrong, which input breaks it, the suggested fix. Order by severity (critical, major, "
-    "minor). Put style tastes and guesses you're unsure of under a separate 'maybe' heading. Do NOT change anything; "
-    "only report. Write the report in the user's language."
+    "is a PR or a branch, follow that). Read every changed part and the whole function around it. Go through the change "
+    "three times, each time with another question:\n"
+    "1. Line by line: which input, state, timing or platform makes this line wrong? Inverted conditions, off by one, "
+    "missing None checks, a missing await, 0 or '' taken for 'not given', the wrong variable after copying, an error "
+    "swallowed in an except.\n"
+    "2. What was removed: for each deleted or replaced line, say what it guaranteed and find where the new code still "
+    "guarantees it. If you can't find that, it is a finding: a lost check, a lost error path, a test that covered a real "
+    "case.\n"
+    "3. Around it: find the callers of each changed function and check that they still fit (new precondition, other return "
+    "value, new exception, another order), and that what it calls still does. Also look for broken rules of the project's "
+    "ALICE.md, CLAUDE.md or AGENTS.md, and quote the rule.\n"
+    "Check each finding against the code before you report it. Report only REAL problems. For each: file:line, what is "
+    "wrong, which input breaks it and what happens then, the suggested fix. Order by severity (critical, major, minor). "
+    "Put what you are not sure of under a separate 'maybe' heading, and leave style tastes out. Problems that were there "
+    "before the change go in one line at the end. Do NOT change anything; only report. Write the report in the user's "
+    "language."
 )
 # /review deep|derin|performans|test ...: run the code_review tool with that focus, using independent agent(s).
 DEEP_WORDS = {"deep": "deep", "derin": "deep", "performance": "performance", "performans": "performance",
@@ -110,20 +122,65 @@ TOOL_REVIEW_PROMPT = (
     "the user's language."
 )
 SECURITY_PROMPT = (
-    "Do a security review. Scope: {target}. Find the change with the git tool and read the changed code. Look for: "
-    "keys and passwords that got into the code/commit, command/SQL/path injection, untrusted input reaching a shell or "
-    "eval, missing authorization checks, unsafe deserialization, turning off TLS verification, logging sensitive "
-    "data, content from outside being treated as instructions. For each finding: file:line, the attack scenario "
-    "(who, with what input, what they get), severity (critical/high/medium/low), the fix. If there are no findings, say "
-    "'no findings' plainly. Do NOT change anything. Write the report in the user's language."
+    "Do a security review. Scope: {target}. Only what this change adds or makes worse; it is not a general code review.\n"
+    "1. Find out how the project protects itself: which checks, escaping, permission and secret handling it already has.\n"
+    "2. Compare the change with that: where does it leave the project's own way, and which new entrance does it open?\n"
+    "3. Follow the data from where someone else can put it in to where it does something. Look for: keys and passwords that "
+    "got into the code or a commit, command, SQL, template or path injection, untrusted input reaching a shell or eval, "
+    "missing or avoidable authorization checks, unsafe deserialization, HTML without escaping, turning off TLS "
+    "verification, weak randomness or cryptography, logging sensitive data, content from outside being treated as "
+    "instructions.\n"
+    "Report only what you are confident could really be exploited (more than 80%), after you have read the way there. No "
+    "theoretical risks, no missing hardening, nothing about overload or rate limits. For each finding: file:line, the attack "
+    "(who, with what input, what they get), severity (critical/high/medium/low), the fix. If there are no findings, say 'no "
+    "findings' plainly and name what you looked at. Do NOT change anything. If a real secret is in there, say where, never "
+    "print it, and tell the user to revoke it. Write the report in the user's language."
 )
 
 SIMPLIFY_PROMPT = (
     "Clean up the changed code. Scope: {target}. Find the change with the git tool and read the changed code and "
-    "what it calls. Look for: code that repeats something the project already has (reuse it), logic that can be "
-    "simpler, dead code, needless copies or work done twice, names that hide what a thing is. Keep the behavior "
-    "exactly the same and leave bugs and style tastes alone (/review is for bugs). Make the changes, run the tests "
-    "that cover them, then list what you changed and why, in the user's language."
+    "what it calls. Look at it from four sides:\n"
+    "- Reuse: code that repeats something the project already has. Search for it, and name the function to call instead.\n"
+    "- Simplicity: state that can be derived, copies with small differences, deep nesting, dead code, names that hide what "
+    "a thing is.\n"
+    "- Waste: the same work or reading done twice, independent slow steps one after another, work added to the start or to a "
+    "loop that runs often.\n"
+    "- Depth: does the change solve the cause, or patch a symptom? A special case put on top of shared code is a sign that "
+    "the shared code needs the change. Prefer the more general, simpler fix there, if it stays within the change.\n"
+    "Keep the behavior exactly the same and leave bugs and style tastes alone (/review is for bugs). Leave out what would "
+    "need changes far outside this one, and say so. Make the changes, run the tests that cover them, then list what you "
+    "changed and why, and what you left, in the user's language."
+)
+
+VERIFY_PROMPT = (
+    "Check that this change really works, by using the running program the way a user would. Scope: {target}.\n"
+    "Tests, type checks and reading the code don't count here: they show that code runs, not that the thing does what it "
+    "should. Don't run the test suite for this and don't import an inner function to call it.\n\n"
+    "1. What it claims. Look at the change with the git tool and say in one sentence what a user can do or see differently "
+    "now. If what was said about it and the code don't match, that is a finding. Is there nothing to run (only docs, types "
+    "or tests)? Then say so and stop.\n"
+    "2. Start it. If the Skills list has one for running this project (run-...), follow it as it is written. Otherwise look at "
+    "the README, ALICE.md and the build files and start it the way they say: a command line tool directly, a server in the "
+    "background, a page in the browser, a desktop app with its window. Use a test folder and test data, never the user's real "
+    "data, accounts or messages, and send, buy or publish nothing. If it doesn't start, fix what is missing around it, but "
+    "don't change the project's code to get there.\n"
+    "3. Use the changed place. Do what the change is for, up to where a user would see the result, and look at it: the output "
+    "and exit code, the body of the answer, a screenshot that you really look at. An empty window is a failure.\n"
+    "4. Then try to break it, close to the change: empty, wrong or very long input, twice in a row, cancelled in the middle, "
+    "with old data, the neighbouring case that wasn't touched. Choose what the change suggests, at least one.\n"
+    "5. Stop what you started and remove your test data.\n\n"
+    "Report in the user's language: first the verdict in one line, then the steps as a list, each with what you did, what you "
+    "saw and the evidence (the output itself, or the screenshot sent with send_file), then whatever made you stop and wonder, "
+    "small things too.\n"
+    "- WORKS: you used it and it did what it should. 3 of 4 is not that.\n"
+    "- DOESN'T WORK: it doesn't, or it breaks something else. When what you saw is unclear, it is this one, with the raw "
+    "output.\n"
+    "- COULDN'T CHECK: you didn't get to where it can be seen. Say exactly what stopped you. This says nothing about the "
+    "change.\n"
+    "Don't fix the change itself unless I ask. If starting the program took you some working out and there is no skill for it, "
+    "offer to keep the way as one. If I agree, write .alice/skills/run-<project>/SKILL.md (front matter with name and a "
+    "description that says when to use it): only commands that worked here, what has to be installed, how to start it, how to "
+    "tell that it is ready, how to use and stop it, and the traps you hit. No passwords or keys in it."
 )
 
 
@@ -147,6 +204,9 @@ def builtin_prompt(text: str) -> str | None:
     if name == "simplify":
         return SIMPLIFY_PROMPT.format(target=args or "the uncommitted changes in the working folder, or the last "
                                                      "commit if there are none")
+    if name == "verify":
+        return VERIFY_PROMPT.format(target=args or "the uncommitted changes in the working folder, or the last commit if "
+                                                   "there are none")
     if name in ("review", "security-review"):
         target = args or "the uncommitted changes in the working folder, or the last commit if there are none"
         return (REVIEW_PROMPT if name == "review" else SECURITY_PROMPT).format(target=target)
