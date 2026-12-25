@@ -140,6 +140,14 @@ def test_exit_plan_mode_approval_never_returns_to_plan(ctx):
     assert "(auto)" in ExitPlanMode().run(ctx, plan="plan").text and agent.permissions.mode == "auto"
 
 
+def test_the_user_sees_the_whole_plan_they_approve(ctx):
+    plan = "\n".join(f"{n}. change file_{n}.py" for n in range(1, 1001)) + "\nlast: delete the old folder"
+    agent = plan_agent("Approve and apply")
+    ctx.state["agent"] = agent
+    ExitPlanMode().run(ctx, plan=plan)
+    assert len(plan) > 6000 and agent.ui.asked[0][0].endswith("\n\n" + plan)
+
+
 # ------------------------------------------------------------------------------------- _last_user_text
 def test_last_user_text_skips_nudges_and_joins_text_parts():
     msgs = [{"role": "user", "content": [{"type": "text", "text": "Ayarları"}, {"type": "image"}, "x",
