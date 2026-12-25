@@ -361,6 +361,7 @@ def needs_the_real_mouse(plan: list[Step]) -> str:
 
 def _gate(ctx: ToolContext, step: Step) -> None:
     """Sending, paying, deleting, a password field: the user's yes first, as for every other click and key."""
+    from alice.safety import asked
     from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
 
     if step.do == "key":
@@ -379,7 +380,7 @@ def _gate(ctx: ToolContext, step: Step) -> None:
         verdict = SafetyGate().check("type", label=name, role=role)
     else:
         return
-    if verdict.needs_confirmation:
+    if verdict.needs_confirmation and not asked.by_the_user(ctx, verdict):
         answer = confirm(verdict, context_asker(ctx))
         if not answer.confirmed:
             raise ToolError(stopped_text(verdict, answer))
@@ -1100,13 +1101,16 @@ class Call:
 class Hands(Tool):
     name = "hands"
     description = (
-        "The mouse and the keyboard at the points you see, several steps in one call, sent right after each other.\n"
-        "- Use it for what has no name to click: drag (cards, files, clips on a timeline, tiles), games, canvas, "
-        "maps and street view, sliders, a beat or a melody, many clicks or keys in a row.\n"
-        "- For one named button or link use reflex: it finds it by its name. For a drawing use sketch.\n"
-        "- Every call costs two seconds in which nothing happens: hand over the whole stretch you can foresee, a form, a way through menus, "
-        "a round of a game. What will only come up later has no point yet: give its name as `on`; it is waited for and found then. "
-        "Say with `see` what must be there after a step; if it isn't, the rest is not done and you get the picture.\n"
+        "Executes a sequence of mouse and keyboard steps in ONE call, at the points you see.\n"
+        "- For what has no name to click: drags, games, canvas, maps, sliders, a melody, many clicks "
+        "or keys in a row. One named button or link: reflex. A drawing: sketch.\n"
+        "- Every call costs two seconds in which nothing happens: whenever you can predict the "
+        "outcome of several steps ahead, hand them all over, e.g. click a field, type into it, press "
+        "Enter.\n"
+        "- What only comes up later has no point yet: give its name as `on`; it is waited for and "
+        "found then.\n"
+        "- `see` says what must be there after a step; if it isn't, the rest is not done and you get "
+        "the picture. Use it before typing into a field and after a step that changes the screen.\n"
         "- The same again and again: repeat. Work that has to go on without a pause: more.\n"
         "Points are [y, x], each 0-1000 of the newest screen picture, y first."
     )

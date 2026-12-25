@@ -36,7 +36,7 @@ def test_hooks_summary_names_the_action_and_index():
 def test_hooks_remove_and_test_by_index(home, workdir):
     t = HooksTool()
     ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
-    assert t.run(ctx, "list").text == "hook yok"
+    assert t.run(ctx, "list").text == "no hooks"
     t.run(ctx, "add", event="Stop", command="echo one")
     # Portable: cmd.exe on Windows has no ";" separator, so "echo two >&2; exit 2" exited 0 there.
     fail = f'"{sys.executable}" -c "import sys; sys.stderr.write(\'two\'); sys.exit(2)"'
@@ -46,7 +46,7 @@ def test_hooks_remove_and_test_by_index(home, workdir):
     for bad in (2, -1):
         with pytest.raises(ToolError, match="no such hook"):
             t.run(ctx, "test", index=bad)
-    assert t.run(ctx, "remove", index=1).text == "silindi: Stop echo one"
+    assert t.run(ctx, "remove", index=1).text == "removed: Stop echo one"
     assert [h.command for h in hk.file_hooks()] == [fail]
     with pytest.raises(ToolError, match="no such hook"):
         t.run(ctx, "remove")  # no index: -1 must not quietly remove the last hook
@@ -60,7 +60,7 @@ def test_describe_hooks_lists_config_hooks_as_not_removable(home, workdir):
     hk.add_hook("Stop", "echo file")
     text = describe_hooks(ToolContext(cwd=workdir, config=cfg))
     assert text.splitlines()[0] == "0. Stop [every tool] echo file (timeout 30 s)"
-    assert "-. Stop [every tool] make lint (config.toml'da; buradan silinmez)" in text
+    assert "-. Stop [every tool] make lint (in config.toml; it can't be removed from here)" in text
 
 
 @pytest.mark.parametrize("state", [{}, {"agent": object()}])

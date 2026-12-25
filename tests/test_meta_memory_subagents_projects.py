@@ -171,7 +171,7 @@ def test_subagents_list_shows_status_progress_and_results(ctx):
     add_sub(ctx, "a2", status="done", steps=9, last="ignored when done", result="r" * 300)
     add_sub(ctx, "a3", status="failed", steps=1)
     lines = meta.SubagentsTool().run(ctx, action="list").text.split("\n")
-    assert lines[0] == ("a1 [running] job a1 · 3 steps · model anthropic:opus · folder /w/.alice/wt/a1 · son: reading "
+    assert lines[0] == ("a1 [running] job a1 · 3 steps · model anthropic:opus · folder /w/.alice/wt/a1 · last: reading "
                         "files")
     assert lines[1] == "a2 [done] job a2 · 9 steps · model the chat model · folder the chat folder"
     assert lines[2] == "   result: " + "r" * 200

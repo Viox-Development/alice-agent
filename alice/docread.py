@@ -517,7 +517,7 @@ def notebook_text(raw: bytes) -> str:
         raise Unreadable("it is not a notebook") from None
     flat = lambda x: "".join(map(str, x)) if isinstance(x, list) else str(x or "")  # noqa: E731
     out: list[str] = []
-    for i, c in enumerate((c for c in cells if isinstance(c, dict)), 1):
+    for i, c in enumerate(c for c in cells if isinstance(c, dict)):  # from 0, as notebook_edit counts them
         out.append(f"# %% cell {i} [{c.get('cell_type', '?')}]\n{flat(c.get('source'))}")
         for o in (o for o in c.get("outputs") or [] if isinstance(o, dict)):
             said = flat(o.get("text") or (o.get("data") or {}).get("text/plain") or o.get("evalue"))

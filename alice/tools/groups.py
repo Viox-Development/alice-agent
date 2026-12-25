@@ -1,4 +1,4 @@
-"""Tool groups: instead of sending definitions for all ~90 tools (~42K tokens) on every request, send only what is needed.
+"""Tool groups: instead of sending definitions for all ~105 tools (~100K tokens) on every request, send only what is needed.
 
 Core tools always go. Other groups (or, for large groups, single tools) are added via keywords in the user's message
 filtered by the context (code project or not, voice), tools used recently in the conversation, or when the model
@@ -30,7 +30,7 @@ CORE = {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "run
 # the system prompt sends every request to these first (open apps with windows, web with browser, on-screen work with
 # reflex, moves/deletes with file_ops, plans with todo_write, a reaction instead of a reply with react). Keyword
 # guessing opened them most of the time anyway, but in a long chat (warm cache) a guessed group is only hinted, so the
-# model spent a turn on load_tools or called them blind. Their definitions are ~3.5K tokens, sent with the cached tool
+# model spent a turn on load_tools or called them blind. Their definitions are ~7.6K tokens, sent with the cached tool
 # list. [agent] preload_tools turns it off (false) or picks other tools (a list of names).
 PRELOAD = frozenset({"windows", "browser", "reflex", "file_ops", "todo_write", "react"})
 # In a code project the core already has read/edit/grep/run_command, and the desktop tools are rarely what is asked
@@ -43,6 +43,11 @@ PRELOAD_CODE = frozenset({"todo_write", "react"})
 # or by calling it, as the loadable groups do in the main chat.
 LIVE_CORE = frozenset({"load_tools", "ask_user", "web_search"})
 LIVE_PRELOAD = frozenset({"windows", "browser", "reflex"})
+
+
+# What a chat needs because of where it stands (prompts.PLACES): the coordinator sees every task, a task keeps its own state.
+PLACE_TOOLS: dict[str, frozenset[str]] = {
+    "main": frozenset({"tasks"}), "scene": frozenset({"tasks"}), "task": frozenset({"this_task"})}
 
 
 def preload_set(setting: Any, project: bool = False) -> frozenset[str]:
@@ -72,7 +77,7 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
               r"sembol|referans"),
     "plan": ({"todo_write", "next_step", "monitor", "session", "run_plan", "task_control", "task", "subagents",
               "agent_defs", "process_output", "process_stop", "process_wait", "skill", "exit_plan_mode",
-              "enter_plan_mode", "notify", "advisor", "workflow"},
+              "enter_plan_mode", "notify", "advisor", "workflow", "tasks", "this_task", "chats", "standing_rule"},
              "multi-step work plan and to-do list, end-of-turn summary box, subagents, workflows of many agents, starting/handing off a "
              "separate chat, watching in the background and coming back on an event, output/waiting/stopping of a "
              "background command, skills, plan approval",
@@ -240,6 +245,11 @@ TOOL_HINTS: dict[str, str] = {
     "monitor": r"\bizle\b|\bwatch\b|bitince|bitti(ğ|g)inde|haber ver|monitor",
     "notify": r"haber ver|bildir|notify",
     "session": r"ayrı (sohbet|oturum)|devret|new session|hand ?off",
+    "tasks": r"görev(ler|lerim|leri)?\b|odak\b|\btasks?\b|\bfocus\b|öneri(ler|leri)?\b|ne durumda|where does .* stand",
+    "this_task": r"(?!)",  # a task has it from the start (PLACE_TOOLS); nowhere else is there one to keep
+    "standing_rule": r"bundan sonra|bundan böyle|artık .*(sor|yap)ma|her zaman .*sor|\basla\b|from now on|\bnever (again|do)\b|always ask",
+    "chats": r"(geçen|önceki|eski) (sohbet|konuş)|ne konuş(muş)?tu[kğ]|konuşmuştuk|demiştim|söylemiştim|past chats?|"
+             r"(we|did we) (talk|discuss)|I told you",
     "skill": r"beceri|\bskill",
     "enter_plan_mode": r"plan modu|plan mode|önce plan",
     "exit_plan_mode": r"plan modu|plan mode",
@@ -425,10 +435,12 @@ class LoadTools(Tool):
     name = "load_tools"
     parallel_safe = True
 
-    description = ("Opens tools whose definitions are not loaded yet (the 'Loadable tools' "
-                   "list in the system instructions); they can be used from the next step on. Call this before saying "
-                   "'I can't' when a needed tool is not loaded. Pass a group name or a tool name; for MCP "
-                   "'mcp:<server>'. Ask only for the groups you need ('all' is not accepted).")
+    description = (
+        "Loads tools whose definitions are not here yet: in the 'Loadable tools' list only their "
+        "names are known, so they cannot be called. From the next step on they are callable like any "
+        "other. Call this before you say 'I can't'. Pass group or tool names, for MCP 'mcp:<server>';"
+        " only what you need ('all' is not accepted)."
+    )
 
     parameters = obj({"groups": {"type": "array", "items": {"type": "string"},
                                  "description": "Group or tool names, e.g. [\"desktop\", \"youtube\"]."}}, ["groups"])
@@ -464,7 +476,7 @@ class LoadTools(Tool):
         if deferred:
             # The cache is warm: the definitions join the tool list later (changing the list rewrites the whole
             # conversation into the cache). The model sees the parameters here and can call the tool by name.
-            specs = [agent.tools[n].spec()["function"] for n in sorted(deferred) if n in agent.tools]
+            specs = [agent._spec_of(agent.tools[n])["function"] for n in sorted(deferred) if n in agent.tools]
             text += ("\nDefinitions (call these tools by name):\n"
                      + "\n".join(json.dumps({"name": s.get("name"), "description": s.get("description"),
                                              "parameters": s.get("parameters")}, ensure_ascii=False) for s in specs))

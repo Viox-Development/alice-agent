@@ -132,7 +132,7 @@ def test_monitor_validation_and_stop(workdir):
         Monitor().run(ctx, "start", kind="process", target="99")
     Monitor().run(ctx, "start", kind="file", target=str(workdir / "y.log"), pattern="x")
     w = next(iter(ctx.state["monitors"].values()))
-    assert "durduruldu" in Monitor().run(ctx, "stop", id=w.id).text and w.stop.is_set()
+    assert "stopped" in Monitor().run(ctx, "stop", id=w.id).text and w.stop.is_set()
 
 
 def test_fork_drops_the_unanswered_call_that_started_the_session():

@@ -192,13 +192,21 @@ def morning_info(cfg, now: datetime) -> dict[str, Any]:
     return out
 
 
+def waiting_tasks(now: datetime) -> list[dict[str, Any]]:
+    """Tasks in Focus that wait for the user or are due: worth a word at the welcome. A finished one can wait."""
+    from alice import day
+
+    return [t for t in day.safe_priorities(now.timestamp())
+            if t.get("phase") in ("needs_approval", "needs_answer") or day.due_day(t.get("due"))]
+
+
 def briefing(cfg, away: float, now: datetime, morning: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"greeting": part_of_day(now), "away": _away_text(away), "events": today_events(cfg, now),
-            "mail": unread_mail(cfg), "morning": morning}
+            "mail": unread_mail(cfg), "focus": waiting_tasks(now), "morning": morning}
 
 
 def has_news(b: dict[str, Any]) -> bool:
-    return bool(b["events"] or b["mail"])
+    return bool(b["events"] or b["mail"] or b.get("focus"))
 
 
 COMPOSE_PROMPT = """The user is back at the computer (they were away for {away}). Welcome them by voice, short \
@@ -214,7 +222,9 @@ Personality (summary):
 The rest of today's calendar:
 {events}
 Unread important emails:
-{mail}{morning}"""
+{mail}
+Tasks that wait for them (Focus):
+{focus}{morning}"""
 
 MORNING_PROMPT = """
 
@@ -228,6 +238,10 @@ ALICE's own problem (health report): {health}"""
 def compose(b: dict[str, Any], router=None) -> str:
     events = "\n".join(f"- {e}" for e in b["events"]) or "(none)"
     mail = "\n".join(f"- {m}" for m in b["mail"]) or "(none)"
+    from alice import day
+
+    waits = b.get("focus") or []
+    focus = "\n".join(f"- {t.get('title')}: {day.phase_text(t)}" for t in waits) or "(none)"
     mo = b.get("morning")
     morning = MORNING_PROMPT.format(weather=mo.get("weather") or "(none)", program=mo.get("program") or "(none)",
                                     notes="; ".join(mo.get("notes") or []) or "(none)",
@@ -237,7 +251,7 @@ def compose(b: dict[str, Any], router=None) -> str:
             from alice.config import personality_text
 
             prompt = COMPOSE_PROMPT.format(away=b["away"], greeting=b["greeting"], persona=personality_text()[:1500]
-                                           or "(default: calm, short, warm)", events=events, mail=mail, morning=morning)
+                                           or "(default: calm, short, warm)", events=events, mail=mail, focus=focus, morning=morning)
             res = router.chat("fast", [{"role": "user", "content": prompt}], temperature=0.7,
                               max_tokens=380 if mo else 220)
             text = (res.message.get("content") or "").strip()
@@ -252,6 +266,8 @@ def compose(b: dict[str, Any], router=None) -> str:
         parts.append(_("You have {n} things on your calendar today, the first is {first}.", n=len(b["events"]), first=b["events"][0]))
     if b["mail"]:
         parts.append(_("You have {n} important emails.", n=len(b["mail"])))
+    if waits:
+        parts.append(_("In Focus, {title} is waiting for you.", title=waits[0].get("title") or _("(untitled)")))
     return " ".join(parts)
 
 

@@ -115,7 +115,7 @@ class Flight(Tool):
 
         if action == "list":
             return ToolResult("\n".join(f"{cl.key}: {cl.title} ({len(cl.steps)} steps)" for cl in load_all().values())
-                              or "kontrol listesi yok")
+                              or "no checklists")
         if action == "start":
             cl = find(name)
             if cl is None:
@@ -140,7 +140,7 @@ class Flight(Tool):
         from alice.sims.dcs import latest_mission, read_mission, saved_games_dirs
 
         if action == "show":
-            return ToolResult("\n".join(f"{n['time']} {n['text']}" for n in kb.load_notes()) or "not yok")
+            return ToolResult("\n".join(f"{n['time']} {n['text']}" for n in kb.load_notes()) or "no notes")
         if action == "note":
             if not text:
                 raise ToolError("text is required")

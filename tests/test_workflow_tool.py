@@ -435,7 +435,7 @@ def test_outside_content_stays_marked(workdir):
         parameters = {"type": "object", "properties": {}}
 
         def __getattr__(self, k):
-            if k.startswith("__") or k == "summary_for":
+            if k.startswith("__") or k in ("summary_for", "details"):
                 raise AttributeError(k)
             return {"risk_for": lambda a: "read", "summary": lambda a: "", "parallel_for": lambda c, a: False,
                     "exclusive_key": lambda a: "", "spec": lambda: {"type": "function", "function": {

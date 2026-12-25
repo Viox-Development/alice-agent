@@ -1623,9 +1623,12 @@ def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goa
     skipped = _step_confirm(agent, choice, item, a)
     if skipped:
         return ReflexResult("needs_confirmation", step - 1, skipped, log, scr.title, scr.location)
-    if agent.allow_irreversible:
-        return None  # the user explicitly asked for the irreversible step (allow_irreversible)
-    from alice.safety.gate import SafetyGate, confirm, decider_scorer, stopped_text
+    from alice.safety.gate import HAND_OFF_RX, SafetyGate, confirm, decider_scorer, stopped_text
+
+    # The user explicitly asked for the irreversible step. The model sets this flag, so what is for the user's own hand
+    # (a browser's warning, a money transfer) stops all the same.
+    if agent.allow_irreversible and not (choice in ("click", "double_click") and item is not None and HAND_OFF_RX.search(item.label)):
+        return None
 
     if choice in ("click", "double_click", "drag") and item is not None:
         gate_args = {"label": item.label, "role": item.role, "context": item.context}
@@ -1640,6 +1643,11 @@ def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goa
         return None
     verdict = SafetyGate(decider_scorer(agent.decider, goal)).check(choice, **gate_args)
     if verdict.allowed:
+        return None
+    from alice.safety import asked
+
+    if asked.by_the_user(getattr(agent, "step_ctx", None), verdict):
+        log.append(f"{step}. the user asked for it themselves: {verdict.summary()}")
         return None
     answer = confirm(verdict, agent.confirm)
     if answer.confirmed:

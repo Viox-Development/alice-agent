@@ -38,10 +38,13 @@ One Gemini Live session gets the microphone as 16 kHz sound and the screen as pi
   answers in several turns, and is over only when the service says it is idle.
 - **A stronger model beside it**: in the bar it may ask a second Gemini model of the same key (`[live] one_model_advisor`) for a
   plan or a close read. The conversation doesn't wait for it, and after 12 seconds it goes on without.
-- **Which tools** (`one_model.py`): the bar has `TOOLS`, plus `hand_over`, `rule` and `think`, 22 in all. With `[live] short_tools`
-  it has `SHORT_TOOLS` and those three, 13: no internal browser, no `ui_elements`/`ui_act`, no shortcuts for YouTube, Spotify,
+- **Which tools** (`one_model.py`): the bar has `TOOLS`, plus `hand_over`, `rule`, `jobs` and `think`, 23 in all. With `[live] short_tools`
+  it has `SHORT_TOOLS` and those four, 14: no internal browser, no `ui_elements`/`ui_act`, no shortcuts for YouTube, Spotify,
   media, weather, notes and `now`. `one_model_bar.py` then tells it to use the user's own browser and apps, the media keys, and
   `hand_over` for the rest. "Hey Alice" has a list of its own (`VOICE_TOOLS`) that this doesn't touch. `tests/test_short_tools.py` pins all three.
+- **What waits and what lasts** (`one_model_bar.py`): `jobs` keeps requests that nobody has begun and goes along with each
+  result, so an end with work left goes back to the model. `rule` needs the user's own words; the rules are kept in
+  `~/.alice/standing_rules.json`. "Dur" clears the jobs and rests the rules until the next start.
 - **The short list in Background**: a mouse of ALICE's own exists on Windows only. Elsewhere a `reflex`, `hands` or page step is handed
   over in code (`BarSession._for_main`), because the main model still has `ui_act` and `browser`. The mode belongs to the chat, so it holds for that model too.
 - **Which model** (`live_models.py`): the newest one the key has that hears, sees and uses tools; at its limit, the next

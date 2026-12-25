@@ -135,7 +135,7 @@ def failed_how(result: str) -> str:
     return m.group(0) if m else ""
 
 
-ON_SCREEN = ("reflex", "hands", "play", "sketch", "ui_act")  # steps on what is on the screen; the other tools do a whole thing by themselves
+ON_SCREEN = ("reflex", "hands", "play", "sketch", "ui_act", "computer_task")  # steps on what is on the screen; the other tools do a whole thing by themselves
 
 
 # Words of a request that name no part of it

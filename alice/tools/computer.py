@@ -596,12 +596,14 @@ def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -
 class Computer(Tool):
     name = "computer"
     description = (
-        "Takes screenshots and uses the mouse/keyboard one step at a time (low level).\n"
-        "- Take action=screenshot first; x,y coordinates are in that image's pixel space. Don't guess coordinates "
-        "without looking.\n"
-        "- For screen work (single or multi-step) use reflex first (fast); for web pages, browser; if reflex "
-        "can't do it, computer_task. Clicking by coordinates is the last resort.\n"
-        "- For 'what is on the screen', a screenshot is enough."
+        "Takes screenshots and uses the mouse and keyboard one action at a time.\n"
+        "- Consult a screenshot (action=screenshot) before you click: x,y are pixels of that image. "
+        "Don't guess coordinates. Aim at the center of the element, not its edge.\n"
+        "- If a click did nothing, wait, take a new screenshot and adjust the place instead of "
+        "repeating it.\n"
+        "- Prefer reflex for screen work, browser for web pages, ui_act for listed elements, "
+        "computer_task when reflex can't. Clicking by coordinates is the last resort.\n"
+        "- For 'what is on the screen' one screenshot is enough."
     )
     parameters = obj({
         "action": {"type": "string", "enum": ["screenshot", "click", "double_click", "right_click", "middle_click",
@@ -690,8 +692,9 @@ class Computer(Tool):
                 return ToolResult(desc, images=[b64])
             if action == "wait":
                 seconds = as_number(1.0 if seconds is None else seconds, "seconds")
-                time.sleep(max(0.0, min(seconds, 30.0)))
-                msg = f"{seconds} sn beklendi"
+                seconds = max(0.0, min(seconds, 30.0))
+                time.sleep(seconds)
+                msg = f"waited {seconds:g} s"
             elif action == "cursor_position":
                 pg = _pyautogui()
                 px, py = pg.position()
@@ -771,6 +774,17 @@ class Computer(Tool):
         return ToolResult(f"{msg}{tail}")
 
 
+# With [computer_use] stream_commands it is no slow fallback any more (alice/flow.py): the first words above would keep the model from it.
+FLOWING_TASK = (
+    "Does a longer job on the screen by itself, looking and acting until it is finished: several windows or pages, a form over "
+    "many screens, copying from one app to another, a place with nothing readable to click. Each command is done while the next "
+    "one is written.\n"
+    "- Give the whole job in goal, with every name, text and number, and what is to be seen when it is done.\n"
+    "- One or two clicks: reflex. Opening apps, files, commands: their own tools. Games: game. Only one runs at a time; don't start "
+    "it again while it runs.\n"
+    "- It stops before what can't be undone and at logins, passwords and payments; tell the user what is left for them.")
+
+
 class ComputerTask(Tool):
     name = "computer_task"
     description = (
@@ -831,11 +845,22 @@ class ComputerTask(Tool):
                 if m := re.match(r"(\d+)\. ", s):  # step finished: the model is now thinking about the next one
                     views.task_step(int(m.group(1)) + 1)
 
+            from alice.feature_flags import enabled
+
+            steps = max(1, min(as_number(max_steps or 30, "max_steps", int), 60))
+            role = str(ctx.config.agent.get("computer_role", "vision"))
+            if enabled("stream_commands", ctx.config) and not monitor:
+                from alice.flow import Desk, FlowAgent, router_ask
+
+                res = FlowAgent(Desk(ctx), router_ask(ctx.router, role), emit=emit, stop=ctx.cancelled,
+                                hear=lambda: drive.hear_out(ctx)).run(goal, max_steps=steps)
+                log_line(f"finished: {res.status}: {res.summary}")
+                return ToolResult(res.report(), is_error=res.status == "error")
             agent = ComputerAgent(Screen(ctx, monitor=max(0, as_number(monitor or 0, "monitor", int))),
-                                  router_asker(ctx.router, str(ctx.config.agent.get("computer_role", "vision"))),
+                                  router_asker(ctx.router, role),
                                   emit=emit, stop=ctx.cancelled, hear=lambda: drive.hear_out(ctx))
-            res = agent.run(goal, max_steps=max(1, min(as_number(max_steps or 30, "max_steps", int), 60)))
-            log_line(f"bitti: {res.status}: {res.summary}")
+            res = agent.run(goal, max_steps=steps)
+            log_line(f"finished: {res.status}: {res.summary}")
         finally:
             views.task_end()
             _RUNNING.release()
@@ -865,12 +890,15 @@ class Look(Tool):
 
     name = "look"
     description = (
-        "See one part of the screen sharply: a close-up of the monitor you are on.\n"
-        "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
-        "the choice depends on it.\n"
-        "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
-        "It clicks nothing. To act on what you read, call reflex with the name as it is written there; to show it, draw. "
-        "With picture = \"close_up\" both take a place in this picture."
+        "Zooms in on one part of the screen: a close-up of the monitor you are on, at full "
+        "resolution, so small text and fine detail are legible.\n"
+        "- Use it when text or icons in the picture you have are too small to read or tell apart and "
+        "the answer depends on it. Not for what you can already read, nor before every click: it "
+        "costs one more answer.\n"
+        "- A reading aid only, it clicks nothing. To act on what you read, call reflex with the name "
+        "as written there; to show it, draw. With picture = \"close_up\" both take a place in this "
+        "picture.\n"
+        "- If it is still unclear, say so instead of guessing."
     )
     parameters = obj({
         "box": {"type": "array", "items": {"type": "number"}, "description": "The part to see, as [top, left, bottom, right], "

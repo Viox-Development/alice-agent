@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from alice.i18n import _
-from alice.tools.base import ToolContext
+from alice.tools.base import ToolContext, full_spec
 
 VOTES = ("approve", "conditional", "reject")
 VOTE_TR = {"approve": "approve", "conditional": "conditional approve", "reject": "reject"}  # report labels (English)
@@ -433,7 +433,7 @@ class Council:
         self._roles_router.append(rname)
         agent.role = rname
         agent.on_usage = self.on_usage
-        agent.tool_specs = lambda _a=agent: [t.spec() for t in _a.tools.values()]
+        agent.tool_specs = lambda _a=agent: [full_spec(t) for t in _a.tools.values()]
         cctx.state["agent"] = agent
         self.votes.setdefault(role, Vote(role, f"{model}·{think}", 1.0))
         return agent

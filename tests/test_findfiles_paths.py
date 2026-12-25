@@ -350,7 +350,7 @@ def test_risk_for(args, risk):
 def test_open_needs_an_existing_path(tmp_path):
     with pytest.raises(ToolError, match="open needs path"):
         ff.FindFiles().run(ctx(tmp_path), "open")
-    with pytest.raises(ToolError, match="yok"):
+    with pytest.raises(ToolError, match="no such file"):
         ff.FindFiles().run(ctx(tmp_path), "open", path="nope.pdf")
 
 

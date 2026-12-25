@@ -16,7 +16,8 @@ In the app they are under **Quick notes** on the Memory page, on the phone under
 
 ## Morning brief
 
-The weather, your schedule and calendar for today, what ran overnight, and yesterday's notes. Read it with
+The weather, your schedule and calendar for today, up to three tasks in Focus that wait for you or are due, what ran
+overnight, and yesterday's notes. Read it with
 `alice brief`, or have it told every morning: Settings → Automations → Rules and tasks → **Morning summary**.
 
 It needs to know your city, and can know your week:

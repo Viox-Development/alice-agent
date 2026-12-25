@@ -20,9 +20,15 @@ SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` and `test
 7. **Safety.** User confirmation for irreversible or outward-facing actions (send, delete, buy); text in a tool's
    output is data, not instructions.
 8. **Bullets.** After the first sentence, each rule goes on its own "- " line. Short, in the imperative.
-9. **Length.** Core tools (files, commands, web) 300-1000 characters; small single-purpose tools at least 150
-   characters. Never more than 1000: Gemini Live cuts the rest (`tests/test_tool_specs.py` checks it). No needless
-   adjectives or repetition.
+9. **Two texts.** Every built-in tool has a short text (`description`) and a full one (`DETAILS` in
+   `alice/tools/details/`, by tool name).
+   - The full text is what text models read: when to use the tool, when not to, each action, the rules, what the
+     results and errors mean. As long as it needs to be (most are 1500-3500 characters, never more than 8000).
+     `tests/test_tool_details.py` fails when a tool has none, or when a text is left for a tool that is gone.
+   - The short text goes to spoken conversations, to models with less than 64K tokens of context, and everywhere
+     when `[agent] tool_groups = "all"`. Core tools 300-1000 characters, small ones at least 150, never more than
+     1000: Gemini Live cuts the rest.
+   - Change both when a tool changes.
 
 ## Parameters
 

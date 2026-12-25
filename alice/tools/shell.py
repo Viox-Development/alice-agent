@@ -342,19 +342,20 @@ class FgJob:
 class RunCommand(Tool):
     name = "run_command"
     description = (
-        "Runs a shell command (Windows: PowerShell 5.1, others: bash) and returns the exit code and stdout+stderr. "
-        "No console window opens.\n"
-        "- To read/search/edit files use read_file, grep, glob, edit_file; for a program with a window use windows "
-        "action=open; for git, network and UI work use the matching dedicated tools.\n"
-        "- Long work (servers, watchers, builds, long tests): background=true and go on; a '[Command pid=N finished]' "
-        "message comes to this chat when it ends, so don't poll it. Need it ready before your next step: "
-        "process_wait. React later to a line in its output: monitor.\n"
-        "- Ask for independent commands as separate calls in the same reply (they run in parallel); chain dependent "
-        "ones in one command with ';' (5.1 has no '&&').\n"
-        "- For Python code pass python instead of command: the code goes through as is, no quote escaping needed. "
-        "Use stdin for input.\n"
-        "- In long output repeated lines are merged and error lines are kept even from the middle; the full output "
-        "is written to a file."
+        "Executes a shell command (Windows: PowerShell 5.1, others: bash) and returns its exit code "
+        "and output. No console window opens.\n"
+        "- Prefer the dedicated tools: read_file, grep, glob, edit_file for files, git for git, "
+        "windows action=open for programs with a window.\n"
+        "- Interactive commands (`git rebase -i`, prompts) are not supported; known input goes in stdin."
+        "\n"
+        "- background=true runs it detached: you keep working and a '[Command pid=N finished]' "
+        "message comes when it exits. Do not poll its output while waiting. Result needed for the "
+        "next step: process_wait. To wait on a condition: monitor, not a long `sleep`.\n"
+        "- Independent commands: separate calls in the same reply, they run in parallel. Dependent "
+        "ones: one command, chained with ';' (5.1 has no '&&').\n"
+        "- Python code goes in python instead of command, as it is, without quoting.\n"
+        "- Output is shown to you, not reliably to the user. Long output is shortened, error lines "
+        "stay; the full text is in a file."
     )
     parameters = obj({
         "command": {"type": "string", "description": "Command to run, e.g. 'git status' or 'python -m pytest -q'. "
@@ -577,12 +578,14 @@ def _ps_hint(command: str, err: str) -> str:
 class ProcessOutput(Tool):
     name = "process_output"
     parallel_safe = True
-    description = ("Shows the status (running / finished + exit code) and the end of the output of background "
-                   "processes (run_command background=true); returns at once, does not wait.\n"
-                   "- Without a pid, lists every background process ALICE started.\n"
-                   "- Don't call this over and over to wait for a process to finish or for a line (\"ready\", "
-                   "\"error\") to appear in its output; use process_wait.\n"
-                   "- For programs ALICE did not start, use process_list.")
+    description = (
+        "Shows the status (running, or finished with its exit code) and the end of the output of a "
+        "background process (run_command background=true). Returns at once.\n"
+        "- Without pid: every background process ALICE started.\n"
+        "- Do not poll with it: the end is reported by itself, and process_wait or monitor wait for a"
+        " line.\n"
+        "- Programs ALICE did not start: process_list."
+    )
     parameters = obj({
         "pid": {"type": "integer", "description": "pid returned by run_command. Empty: all background processes."},
         "tail_chars": {"type": "integer", "description": "How many characters from the end of the output. Default 4000; "
@@ -614,10 +617,13 @@ class ProcessOutput(Tool):
 
 class ProcessStop(Tool):
     name = "process_stop"
-    description = ("Stops a process ALICE started with run_command(background=true), together with its child "
-                   "processes, and returns its last output.\n"
-                   "- Don't leave finished server/watcher processes running; close them with this when done.\n"
-                   "- For programs ALICE did not start (apps the user opened), use process_kill.")
+    description = (
+        "Stops a running background process by its pid, together with its child processes, and "
+        "returns its last output.\n"
+        "- Use it to end a server or watcher you started, once it is no longer needed.\n"
+        "- Only for processes from run_command(background=true). Programs the user opened: "
+        "process_kill."
+    )
     parameters = obj({"pid": {"type": "integer", "description": "pid returned by run_command."}}, ["pid"])
 
     risk = EXEC
@@ -899,18 +905,17 @@ class ProcessWait(Tool):
 
     name = "process_wait"
     parallel_safe = True
-    description = ("Waits until a background process finishes or a pattern appears in its output, then returns "
-                   "the matching lines (or the exit code) and the end of the output.\n"
-                   "- For waits whose result your next step needs now (\"start the server, then open the page\"). It "
-                   "holds your turn: for a wait of minutes, or to come back later on an event, use monitor; the end "
-                   "of a background command is reported by itself. Never loop process_output or sleep in "
-                   "run_command.\n"
-                   "- Make pattern catch both success and failure: e.g. 'ready|listening|error|Traceback'. If you "
-                   "only look for success, you wait in vain until the timeout when the process crashes.\n"
-                   "- Without a pattern it waits until the process finishes. Only output that arrives AFTER this call "
-                   "is checked.\n"
-                   "- On timeout the process is not stopped; the status and output are returned, and you can wait "
-                   "again.")
+    description = (
+        "Waits until a background process finishes or pattern appears in its output, then returns the"
+        " matching lines (or the exit code) and the end of the output. Only for a result your next "
+        "step needs now ('start the server, then open the page'): it holds your turn. The end of a "
+        "background command is reported by itself; for minutes of waiting use monitor.\n"
+        "- Never loop process_output or `sleep` instead.\n"
+        "- Silence is not success: match failure too ('ready|listening|error|Traceback'), or a crash "
+        "means waiting until the timeout.\n"
+        "- Only output that arrives AFTER this call is checked. On timeout the process keeps running "
+        "and you can wait again."
+    )
     parameters = obj({
         "pid": {"type": "integer", "description": "pid returned by run_command(background=true)."},
         "pattern": {"type": "string", "description": "Regular expression expected in the output (case-insensitive), "

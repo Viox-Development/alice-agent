@@ -16,7 +16,8 @@ Uygulamada Hafıza sayfasındaki **Hızlı notlar** altında, telefonda Diğer �
 
 ## Sabah özeti
 
-Hava durumu, bugünkü programın ve takvimin, gece çalışan işler ve dünkü notlar. `alice brief` ile oku ya da her sabah
+Hava durumu, bugünkü programın ve takvimin, Odak'ta seni bekleyen ya da günü gelen en çok üç görev, gece çalışan işler ve
+dünkü notlar. `alice brief` ile oku ya da her sabah
 söylesin: Ayarlar → Otomasyonlar → Kurallar ve görevler → **Sabah özeti**.
 
 Şehrini bilmesi gerekir, haftanı da bilebilir:

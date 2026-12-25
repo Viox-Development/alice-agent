@@ -232,7 +232,7 @@ def test_python_grep_stops_when_cancelled_or_out_of_time(ctx, workdir, monkeypat
     assert res.is_error and "stopped by the user" in res.text
     monkeypatch.setattr(ctx, "cancelled", lambda: False)
     monkeypatch.setattr(files, "SEARCH_SECONDS", -1.0)
-    assert "sn doldu" in Grep().run(ctx, pattern="hit").text
+    assert "s limit reached" in Grep().run(ctx, pattern="hit").text
 
 
 def test_python_grep_file_limit_unreadable_files_and_outside_paths(ctx, workdir, tmp_path, monkeypatch, no_rg):

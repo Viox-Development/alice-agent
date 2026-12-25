@@ -31,7 +31,7 @@ def _gpu() -> str:
             return r.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         pass  # no GPU name: the rest of the report still works
-    return "bilinmiyor"
+    return "unknown"
 
 
 class SystemInfo(Tool):
@@ -117,7 +117,8 @@ def _is_own_name(name: str, *pids: int) -> bool:
 
 class ProcessKill(Tool):
     name = "process_kill"
-    description = ("Force-ends a process by PID or exact name; by name, ALL processes with that name are closed.\n"
+    description = ("Force-ends a process by PID or exact name; by name, ALL processes with that name are closed. Only what the user asked to "
+                   "have closed.\n"
                    "- Unsaved work can be lost: to close an app gently, try windows action=close first.\n"
                    "- If you don't know the name or PID, use process_list first. Don't close system processes "
                    "(explorer, svchost, csrss).\n"

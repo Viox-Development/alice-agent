@@ -70,7 +70,7 @@ def _limit_note(reason: str) -> str:
 
 
 def _with_note(body: str, note: str) -> ToolResult:
-    # Put the note first in a cut search, so weak models don't take "eşleşme yok" for a definitive result.
+    # Put the note first in a cut search, so weak models don't take "no matches" for a definitive result.
     return ToolResult(note + body, is_error=bool(note))
 
 
@@ -176,7 +176,7 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
         try:
             reader = PdfReader(str(p))
             total = len(reader.pages)
-            parts = [f"--- sayfa {i + 1}/{total} ---\n{(reader.pages[i].extract_text() or '').strip()}"
+            parts = [f"--- page {i + 1}/{total} ---\n{(reader.pages[i].extract_text() or '').strip()}"
                      for i in _page_range(pages, total)]
         except ToolError:
             raise
@@ -195,7 +195,7 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
         text = r.stdout
     else:
         raise ToolError("reading PDFs needs pypdf: run 'pip install pypdf' with run_command, then try again")
-    if not text.strip() or not re.sub(r"--- sayfa \d+/\d+ ---", "", text).strip():
+    if not text.strip() or not re.sub(r"--- page \d+/\d+ ---", "", text).strip():
         return f"{p}: the PDF has no text (it may be a scanned image; use the screen/vision tools to see the pages)"
     if len(text) > max_chars:
         text = text[:max_chars] + "\n... [cut; ask for a smaller range with pages]"
@@ -209,7 +209,7 @@ def render_notebook(p: Path) -> str:
     except ValueError as e:
         raise ToolError(f"could not read the ipynb: {e}") from e
     out: list[str] = []
-    for i, cell in enumerate(nb.get("cells") or [], 1):
+    for i, cell in enumerate(nb.get("cells") or []):  # from 0, as notebook_edit counts them
         src = cell.get("source") or ""
         src = "".join(src) if isinstance(src, list) else str(src)
         out.append(f"# %% cell {i} [{cell.get('cell_type', '?')}]")
@@ -503,14 +503,16 @@ def _fence_attached(ctx: ToolContext, p: Path, result: ToolResult) -> ToolResult
 class ReadFile(Tool):
     name = "read_file"
     parallel_safe = True
-    description = ("Reads a file's contents with line numbers; images come back as images, PDF, Word, Excel, PowerPoint, "
-                   "OpenDocument, EPUB and mail as text, .ipynb as cells, an archive as the list of what is in it, a sound "
-                   "or video file as what is said in it.\n"
-                   "- Read a file before editing it; copy from here into edit_file exactly (without the line "
-                   "numbers).\n"
-                   "- A long file comes in pages of whole lines; the end says which offset to go on from.\n"
-                   "- In a big file, find the place with grep, then read with offset/limit or symbol.\n"
-                   "- With symbol (e.g. 'my_func'), the block of that definition in the file is read.")
+    description = (
+        "Reads a file with line numbers. Images are shown to you; PDF, Office, EPUB and mail come as "
+        "text, .ipynb as cells, an archive as its file list, sound and video as what is said.\n"
+        "- A long file comes in pages of whole lines; the end says which offset to go on from.\n"
+        "- When you already know which part you need, only read that part: offset/limit, or symbol "
+        "for one function or class. In a big file grep finds the place.\n"
+        "- Read a file before you edit it.\n"
+        "- Do NOT re-read a file you just edited to verify: the edit would have failed if it had not "
+        "been applied."
+    )
     parameters = obj({
         "path": {"type": "string", "description": "File path, absolute or relative to the working folder, e.g. "
                                                   "'src/main.py'."},
@@ -610,14 +612,13 @@ class ReadFile(Tool):
 
 class WriteFile(Tool):
     name = "write_file"
-    description = ("Creates a new file or replaces the WHOLE of an existing file with the given content; missing "
-                   "folders are created. Returns created/updated and the line count.\n"
-                   "- For a small change to an existing file use edit_file/multi_edit, not this; rewriting the whole "
-                   "file is slow and risky.\n"
-                   "- Read an existing file with read_file before overwriting it; overwriting a file not read in this "
-                   "session, or changed after it was read, is refused.\n"
-                   "- Don't create new files such as docs/READMEs unless the user asks; prefer editing an existing "
-                   "one.")
+    description = (
+        "Writes a file, overwriting it if one exists; missing folders are created.\n"
+        "- When to use: creating a new file, or fully replacing one you have already read. "
+        "Overwriting a file you haven't read, or that changed since, fails.\n"
+        "- For partial changes use edit_file or multi_edit instead.\n"
+        "- Don't create docs or READMEs the user didn't ask for."
+    )
     parameters = obj({
         "path": {"type": "string", "description": "Path of the file to write, absolute or relative to the working "
                                                   "folder."},
@@ -713,13 +714,15 @@ def _similar_hint(text: str, old: str) -> str:
 
 class EditFile(Tool):
     name = "edit_file"
-    description = ("Replaces exact text in an existing file and shows the diff of the change.\n"
-                   "- Read it with read_file first: editing a file not read in this session, or changed on disk after "
-                   "it was read, is refused.\n"
-                   "- old_string must appear in the file exactly (indentation and spaces included) and only once; "
-                   "copy it from the read_file output without the line number and tab. If it appears more than once, "
-                   "add more context or pass replace_all=true.\n"
-                   "- For several changes in the same file use multi_edit; for a new file use write_file.")
+    description = (
+        "Performs exact string replacement in a file and shows the diff.\n"
+        "- You must read the file with read_file in this conversation before editing, or the call "
+        "fails; also when it changed on disk since.\n"
+        "- old_string must match the file exactly, including indentation, and be unique, or the edit "
+        "fails: add surrounding lines. Strip the line number and tab that read_file puts in front.\n"
+        "- replace_all=true replaces every occurrence instead.\n"
+        "- Several changes in one file: multi_edit. A new file: write_file."
+    )
     parameters = obj({
         "path": {"type": "string", "description": "Path of the file to edit."},
         "old_string": {"type": "string", "description": "Text to replace, exactly as in the read_file output, without "
@@ -882,10 +885,12 @@ class ListDir(Tool):
 class Glob(Tool):
     name = "glob"
     parallel_safe = True
-    description = ("Finds files and folders whose names match a pattern; most recently changed first, at most 300 "
-                   "results. To search for text INSIDE files use grep. To find an installed program use windows "
-                   "action=find, not this. '**' searches in big places such as the user folder or a drive root are "
-                   "slow; give a narrow path.")
+    description = (
+        "Fast file name matching. Supports patterns like '**/*.py' or 'src/**/*.ts'. Returns matching"
+        " paths, most recently changed first, at most 300. For text inside files use grep, for "
+        "installed programs windows action=find. '**' in the user folder or a drive root is slow: "
+        "give a narrow path."
+    )
     parameters = obj({
         "pattern": {"type": "string", "description": "Glob pattern, relative to path: '**/*.py' (any depth), '*.txt' "
                                                      "(that folder only), 'src/**/test_*.py'."},
@@ -912,7 +917,7 @@ class Glob(Tool):
                 note = _limit_note("stopped by the user")
                 break
             if time.monotonic() > deadline:
-                note = _limit_note(f"{SEARCH_SECONDS:.0f} sn doldu")
+                note = _limit_note(f"{SEARCH_SECONDS:.0f} s limit reached")
                 break
             rel_root = os.path.relpath(root, base).replace("\\", "/")
             rel_root = "" if rel_root == "." else rel_root + "/"
@@ -931,15 +936,17 @@ class Glob(Tool):
 class Grep(Tool):
     name = "grep"
     parallel_safe = True
-    description = ("Searches inside files with a regular expression (uses ripgrep if available). Use this instead of "
-                   "grep/findstr in run_command to find where something appears in code/text; for file NAMES use "
-                   "glob.\n"
-                   "- output_mode: content gives 'file:line:text' lines (default), files_with_matches only file names "
-                   "(the cheapest way to see which files first), count the number of matches per file.\n"
-                   "- Use context to see lines around each match; multiline for patterns across lines.\n"
-                   "- With many results: narrow the files with files_with_matches first, then look at one file with "
-                   "path; or read the next page with offset. max_results is the number of lines shown per page.\n"
-                   "- A file filter such as glob='*.py' speeds up both code and text searches a lot.")
+    description = (
+        "Content search built on ripgrep. Prefer this over grep, rg or findstr in run_command. For "
+        "file names use glob.\n"
+        "- Regex syntax (e.g. 'log.*Error', 'def \\w+'); escape literal braces and brackets.\n"
+        "- Filter files with glob (e.g. '*.py', '*.{ts,tsx}') or path: much faster.\n"
+        "- output_mode: content (matching lines, default), files_with_matches (paths only, the "
+        "cheapest first look), count.\n"
+        "- context shows the lines around a match; multiline is for patterns that span lines.\n"
+        "- max_results is the page size, offset the next page. Large result sets waste context: "
+        "narrow the search instead."
+    )
     parameters = obj({
         "pattern": {"type": "string", "description": "Regex, e.g. 'def \\w+_test' or 'TODO'. Escape special "
                                                      "characters (. ( [ {) to search for them literally."},
@@ -991,13 +998,13 @@ class Grep(Tool):
         shown_total = f"{total}" if exact_total else f"at least {total}"
         if not page:
             if offset and total:
-                # offset is past the last page: "eşleşme yok" would mislead; there are matches, just not on this page.
+                # offset is past the last page: "no matches" would mislead; there are matches, just not on this page.
                 body = f"no results on this page ({shown_total} matching lines, offset={offset} is past the last page)"
             else:
                 body = f"no matches (pattern={pattern!r}"
                 if glob:
                     body += f", glob={glob!r}"
-                body += f", taranan alan: {scanned})"
+                body += f", searched in: {scanned})"
                 if glob:
                     body += ("\n[HINT: the glob filter may be too narrow; first see the files with files_with_matches, "
                              "then look at a single file with path.]")
@@ -1044,9 +1051,9 @@ class Grep(Tool):
             r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                                cwd=base if base.is_dir() else None, creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
-            return [], _limit_note("60 sn doldu")
+            return [], _limit_note("60 s limit reached")
         if r.returncode == 2 and not r.stdout.strip():
-            # rg error (bad regex, missing path): swallowing it as "eşleşme yok" misleads the model.
+            # rg error (bad regex, missing path): swallowing it as "no matches" misleads the model.
             raise ToolError(f"rg error: {(r.stderr or '').strip()[:300]}")
         lines = [ln[2:] if ln.startswith("./") or ln.startswith(".\\") else ln for ln in r.stdout.splitlines()]
         return lines, ""
@@ -1072,7 +1079,7 @@ class Grep(Tool):
                     truncated = True
                     break
                 if time.monotonic() > deadline:
-                    note = _limit_note(f"{SEARCH_SECONDS:.0f} sn doldu")
+                    note = _limit_note(f"{SEARCH_SECONDS:.0f} s limit reached")
                     truncated = True
                     break
             if n >= SEARCH_MAX_FILES:
@@ -1167,7 +1174,7 @@ class FileOps(Tool):
         "action": {"type": "string", "enum": ["move", "copy", "delete", "mkdir"], "description": "The operation to "
                                                                                                  "perform."},
         "path": {"type": "string", "description": "Source file/folder (for mkdir, the folder to create)."},
-        "paths": {"type": "array", "items": {"type": "string", "description": "Kaynak yol."},
+        "paths": {"type": "array", "items": {"type": "string", "description": "Source path."},
                   "description": "Several sources at once, instead of path; destination must then be a folder."},
         "destination": {"type": "string", "description": "move/copy target: a new path, or a folder to put it in."},
         "overwrite": {"type": "boolean", "description": "Overwrite the target if it exists. Default false."},
@@ -1279,11 +1286,14 @@ class FileOps(Tool):
 
 class NotebookEdit(Tool):
     name = "notebook_edit"
-    description = ("Changes one cell of a Jupyter notebook (.ipynb), inserts a new cell or deletes one; other cells "
-                   "and their outputs are left alone.\n"
-                   "- Read it with read_file first: the cell numbers (starting at 0) are there.\n"
-                   "- A changed code cell loses its old output; the cell is not run.\n"
-                   "- Don't edit an .ipynb with edit_file or write_file: that breaks the notebook's JSON structure.")
+    description = (
+        "Replaces, inserts or deletes a single cell of a Jupyter notebook (.ipynb); the others and "
+        "their outputs stay.\n"
+        "- You must read the notebook with read_file first: the cell numbers (from 0) are there.\n"
+        "- mode defaults to replace; insert adds a cell at that number, delete removes it.\n"
+        "- A changed code cell loses its old output and is not run.\n"
+        "- Don't edit an .ipynb with edit_file or write_file: that breaks its JSON."
+    )
     parameters = obj({
         "path": {"type": "string", "description": "Path of the .ipynb file."},
         "cell": {"type": "integer", "description": "Cell number (starts at 0). For insert the new cell goes at this "
