@@ -880,7 +880,7 @@ def test_the_bar_hears_a_request_and_keeps_the_session_for_the_job():
     assert "clientContent" in ws.sent[1] and [k for k in order if k != "video"] == ["activityStart", "audio", "activityEnd"]
     setup = ws.sent[0]["setup"]
     behave = {t["name"]: t["behavior"] for t in setup["tools"][0]["functionDeclarations"]}
-    assert behave == {"reflex": "BLOCKING", "hand_over": "NON_BLOCKING", "rule": "NON_BLOCKING"}
+    assert behave == {"reflex": "BLOCKING", "hand_over": "NON_BLOCKING", "rule": "NON_BLOCKING", "jobs": "NON_BLOCKING"}
     s.leave()
     until(lambda: ws.closed)
 

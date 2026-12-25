@@ -10,6 +10,7 @@ Fast perception, verification, Guide, Background and Drive takeover land togethe
     background_mode = false      # background actions without stealing focus; opt-in until its gate passes
     drive_takeover_guard = true  # Drive mode takeover guard
     verify_outcomes = true       # post-action verification and the no-false-done gate (#1362)
+    stream_commands = false      # computer_task: each line of the model's answer is done as it arrives (alice/flow.py)
 
 Every subsystem asks `enabled(name)` at its entry; False sends it down the legacy path (the plain ScreenAgent /
 ComputerAgent behaviour from before the subsystem existed). tests/test_feature_flags.py fails for a flag nobody asks.
@@ -39,6 +40,7 @@ DEFAULTS: dict[str, bool] = {
     "background_mode": False,
     "drive_takeover_guard": True,
     "verify_outcomes": True,
+    "stream_commands": False,
 }
 
 
@@ -50,6 +52,7 @@ class ComputerUseFlags:
     background_mode: bool = False
     drive_takeover_guard: bool = True
     verify_outcomes: bool = True
+    stream_commands: bool = False
 
     @classmethod
     def from_section(cls, section: Any) -> "ComputerUseFlags":

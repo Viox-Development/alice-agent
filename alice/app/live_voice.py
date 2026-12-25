@@ -87,8 +87,9 @@ class LiveVoice:
         self.ear: Any = None  # the open microphone
         from alice.voice import one_model
         from alice.voice.kept_line import Line
-        from alice.voice.one_model_bar import Rules
+        from alice.voice.one_model_bar import Jobs, Rules
 
+        self.jobs = Jobs()  # what they asked for and nobody has begun
         self.rules = Rules()  # the user's lasting rules; a new connection is told them
 
         # A connection of the one live model between two requests; the two ways of listening set it up differently
@@ -142,6 +143,7 @@ class LiveVoice:
         s = BarSession(self.state.cfg, self.state.live_chat().agent, log=self._log, open_mic=open_mic, line=self._lines[open_mic])
         s.on_words, s.on_said, s.on_stop = self._words, self._said, self._stop_said
         s.rules = self.rules
+        s.jobs = self.jobs
         if open_mic:
             s.on_step = lambda step: self._heard(s, step)
             s.on_answer = lambda step: self._answers(s, step)
@@ -161,7 +163,8 @@ class LiveVoice:
         from alice import session as sess
         from alice.voice import floor
 
-        self.rules.forget()  # "dur" ends everything that would go on by itself
+        self.jobs.clear()
+        self.rules.rest()  # "dur" ends everything that would go on by itself
         floor.stop_all(floor.BAR)
         self.state.stop(sess.LIVE_SID)
 

@@ -830,10 +830,21 @@ class ComputerTask(Tool):
                 if m := re.match(r"(\d+)\. ", s):  # step finished: the model is now thinking about the next one
                     views.task_step(int(m.group(1)) + 1)
 
+            from alice.feature_flags import enabled
+
+            steps = max(1, min(as_number(max_steps or 30, "max_steps", int), 60))
+            role = str(ctx.config.agent.get("computer_role", "vision"))
+            if enabled("stream_commands", ctx.config) and not monitor:
+                from alice.flow import Desk, FlowAgent, router_ask
+
+                res = FlowAgent(Desk(ctx), router_ask(ctx.router, role), emit=emit, stop=ctx.cancelled,
+                                hear=lambda: drive.hear_out(ctx)).run(goal, max_steps=steps)
+                log_line(f"bitti: {res.status}: {res.summary}")
+                return ToolResult(res.report(), is_error=res.status == "error")
             agent = ComputerAgent(Screen(ctx, monitor=max(0, as_number(monitor or 0, "monitor", int))),
-                                  router_asker(ctx.router, str(ctx.config.agent.get("computer_role", "vision"))),
+                                  router_asker(ctx.router, role),
                                   emit=emit, stop=ctx.cancelled, hear=lambda: drive.hear_out(ctx))
-            res = agent.run(goal, max_steps=max(1, min(as_number(max_steps or 30, "max_steps", int), 60)))
+            res = agent.run(goal, max_steps=steps)
             log_line(f"bitti: {res.status}: {res.summary}")
         finally:
             views.task_end()
