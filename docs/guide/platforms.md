@@ -12,7 +12,7 @@ fewer people use it there, so expect rough edges, voice above all.
 | Finding buttons and fields in programs | yes | yes, needs AT-SPI | yes, needs Accessibility |
 | Mouse and keyboard, ALICE Live | yes | yes on X11 | yes, needs Accessibility |
 | Background mode in ALICE Live | yes | X11 only | yes, fewer actions |
-| A mouse and keyboard of her own | yes | X11, in Background mode | in Background mode: keys, buttons and fields |
+| A mouse and keyboard of her own | yes | X11, in Background mode | in Background mode |
 | Voice and "Hey Alice" | yes | yes | not tested ([#549](https://github.com/Viox-Development/alice-agent/issues/549)) |
 | Global shortcuts | yes | X11; on Wayland see below | yes, needs Accessibility |
 | On-screen layer (HUD) | yes | X11 with a compositor | yes |

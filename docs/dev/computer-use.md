@@ -142,7 +142,7 @@ at once, but a letter typed in that moment can be lost.
 |---|---|
 | characters, Turkish letters and emoji too; Enter, Tab, Backspace, arrows, Shift with an arrow | arrive |
 | Command shortcuts | the menu's own item may hear them, the field doesn't: Cmd+A then typing replaced nothing, in TextEdit neither |
-| click, double and right click, wheel, stroke | nothing arrives, with the window's number set neither |
+| click, double and right click, wheel, stroke, simply posted | nothing arrives |
 | `AXPress` on what lies at a point, `AXFocused` on a text field | work, and the app stays behind |
 
 Chrome names no `AXPress` for the things on a page until all of its accessibility is on, and until then answers a press with success
@@ -151,11 +151,23 @@ also drops an emoji that comes as a key, and Safari doesn't tell where the caret
 has the caret, so the field she clicked counts until she presses Tab.
 
 A canvas or a large picture names one press for all of it: Chrome and Electron then put it at its corner, Firefox in its middle. A
-click at a point in one is refused.
+click at a point in one is never done that way.
 
-So a left click presses what lies there or puts the caret into a field, her keyboard goes to that window's process, and the rest is
-refused with the reason. An app that brings itself to the front because of a press goes back. SkyLight could send real clicks,
-but it is a private framework of Apple's and isn't used.
+What accessibility can't press at a point, a double, right or middle click, the wheel, hovering, drags and Command shortcuts are real
+events (`mac_events.py`). A process takes them when the event carries the number of its window and the point inside it
+(`CGEventSetWindowLocation`), and when it takes itself for the active app and that window for the key window. Three records from
+SkyLight say so (`SLPSPostEventRecordTo`), and one takes it back a tenth of a second after the input. The app in front hears nothing
+of it: in the runs on macOS every letter the user typed meanwhile arrived in their own window.
+
+- **A left press brings the window up,** as a click does anywhere. What lay over it is put back at once, the user's window last.
+- **A menu takes the user's keyboard** as long as it is open. One that her click opens is closed with Escape and said.
+- **In the app the user is in** there are no real events: it has one window with the keyboard, and that is theirs.
+- **A drag** moves in web pages as a pointer without a button (`buttons` is 0): Chromium and Firefox ask the system what is pressed.
+  A page that remembers its own `mousedown` draws, one that looks at `buttons` doesn't.
+
+Neither call is documented by Apple and SkyLight is a private framework, so an update of macOS can end this. Each call is looked up
+first, and whether the app takes itself for the active one (`AXFrontmost`) is asked before anything is pressed. Without that,
+these inputs are refused with the reason (`NotOwn`) and the rest works as before.
 
 #### Games
 

@@ -57,9 +57,10 @@ done. She can't open the menus of every program that way, draw or drag in Chrome
 your desktop's shortcuts. If a program has already shown her a menu, she closes it and tells you. She doesn't play games
 in Background; switch to Drive for that.
 
-On macOS she has a keyboard of her own in Background, and she can press a button or click into a field in a window behind
-yours. A double or right click, scrolling, dragging, drawing, a click at a point in a picture and shortcuts with Command work
-there only with your mouse and keyboard, so she says so and leaves them; Drive has them.
+On macOS she has them in Background too: she clicks, scrolls, draws, types and uses shortcuts in a window behind yours. That
+window may show over yours for an instant. A menu that opens would take your keyboard, so she closes it and tells you. In
+another window of the program you are in yourself, she only presses buttons and fills in fields. After an update of macOS
+the mouse may stop working this way; then she says so and Drive still has it.
 
 To use your mouse for everything, turn off **A mouse and keyboard of her own** in Settings → ALICE → Computer control.
 
