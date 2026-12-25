@@ -34,6 +34,8 @@ BATCH = 12  # lines between two looks at the canvas
 NEW = 3  # as many after a colour was chosen: did the app take it?
 HOVER, HOVER_LONG = 0.015, 0.08  # s on a colour or a tool before the click, in it and after it, and as long as it gets when the
 # app didn't take it: some see only what the pointer has been over for a moment, and then the line comes in the old colour
+HOVER_BUSY = 0.4  # s for an app that was still loading the pen: Paint then looks where the pointer is by the time it gets to
+# the click, and 0.08 s later that is on the canvas, so the colour is never chosen
 THERE = 0.93  # of each line's own pixels must have ink: less, and corners are missing
 MAX_SECONDS = 100.0  # of one drawing: after that the model looks
 APPEARS = 0.9  # s at most for the first line to be seen
@@ -481,7 +483,7 @@ class Artist:
         near, waited = self.band([line], 40), False
         sure, hover = self.paces[self.at].sure, self.hover
         size, long = self.rect.width * self.rect.height, max(line.length(), 1.0)
-        for turn in range(2):
+        for turn in range(3):
             self.send(self.step(line))
             end, ink, beside, last = time.monotonic() + (APPEARS if sure or turn else APPEARS / 2), 0, 0, -1
             while True:
@@ -494,22 +496,21 @@ class Artist:
                 if ink >= 0.4 * long and all_ == last or time.monotonic() > end:
                     break
                 last = all_
-            if turn or ink >= 0.4 * long or beside > 0.03 * size:
+            if turn == 2 or turn and all_ >= 5 or ink >= 0.4 * long or beside > 0.03 * size:
                 break
             if all_ >= 5:  # only its two ends: it went too fast for this app
                 if sure or not self.undo(1, before):
                     break
-            elif sure and self.tools.pen is None:  # without a place for the pen it may be a rubber
+            elif (sure or turn) and self.tools.pen is None:  # without a place for the pen it may be a rubber
                 break
             else:
                 # Nothing at all: it went too fast, or a click on the pen or the colour was lost, and white on white can't be seen. Once
                 # more, slowly. No undo: if the app took no line, that would take back something of the user's
-                self.holding = ""
-                self.hover = HOVER_LONG
+                self.holding, self.chosen = "", None
+                self.hover = HOVER_BUSY if turn else HOVER_LONG
                 self.take("pen")
-                self.again(line.colour)
-                if not sure:
-                    self.hover = hover
+                self.choose(line.colour)
+                self.hover = HOVER_LONG if sure or turn else hover
             if not sure:
                 self.at = next((n for n, p in enumerate(self.paces) if p.sure), len(self.paces) - 1)
         if beside > max(0.03 * size, 3 * ink):
