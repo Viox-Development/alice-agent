@@ -41,10 +41,10 @@ MATRIX: dict[str, dict[str, str]] = {
         "select": "AXPick",
         "set_text": "AXValue",
         "type_fallback": "CGEventPostToPid, focused element only",
-        "click_point": "AXPress or the caret, on what lies there; one left click",
-        "scroll": NO,
+        "click_point": "AXPress or the caret, on what lies there; else a real click",
+        "scroll": "a real wheel event to the window",
         "keys": "CGEventPostToPid",
-        "shortcuts": "with Shift, Option or Control; not Command",
+        "shortcuts": "with Shift, Option, Control or Command; not macOS' own",
     },
     "linux-x11": {
         "invoke": "AT-SPI Action",
@@ -64,7 +64,8 @@ NOTES = {
     "windows": "Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported, and so does a "
     "browser's page while other windows cover all of it.",
     "macos": "ALICE needs the Accessibility permission. Clicks at a position, keys and shortcuts are the hands tool (`alice/modes/own/mac.py`), "
-    "not ui_act. macOS gives a double or right click, the wheel and a drag only to the window under the user's own pointer, so they are refused.",
+    "not ui_act. Real clicks, the wheel, drags and Command rest on calls Apple doesn't document (`alice/modes/own/mac_events.py`); where a macOS "
+    "lacks them they are refused and the rest works.",
     "linux-x11": "GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch "
     "tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.",
     "linux-wayland": "No way to check the front window or to stop ALICE with a global shortcut without a portal.",

@@ -87,6 +87,9 @@ BACKGROUND_OWN = """You have a mouse and a keyboard of your own there: a point i
 BACKGROUND_MAC = BACKGROUND_OWN + """
   On this Mac your hand presses buttons and links, clicks into fields and types, one left click at a time. It has no double or
   right click, wheel, drag, drawing or Command shortcut: `hand_over` a request that needs one."""
+BACKGROUND_MENUS = BACKGROUND_OWN + """
+  A menu would take the user's keyboard, so there is no right click, and a list that drops down is closed again: look for a button or
+  a shortcut, else `hand_over`."""
 BACKGROUND_NONE = """You have no mouse of your own on this computer, so there `hand_over` every
   request that needs one, at once: the main model has other ways. Only the media keys you press yourself."""
 BACKGROUND_OFF = """It is off on this computer: under Wayland ALICE can't see which window is
@@ -287,7 +290,11 @@ class BarSession(ScreenSession):
             return BACKGROUND_OFF
         if not own.wanted(self.cfg):
             return BACKGROUND_NONE
-        return BACKGROUND_MAC if sys.platform == "darwin" else BACKGROUND_OWN
+        if sys.platform == "darwin":
+            from alice.modes.own import mac_events
+
+            return BACKGROUND_MENUS if mac_events.there() else BACKGROUND_MAC  # a macOS that lacks the calls for real clicks
+        return BACKGROUND_OWN
 
     def _for_main(self, calls: list[dict[str, Any]]) -> bool:
         """Is this the main model's? It says so itself with hand_over. With the short list it also is when the bar is in Background
