@@ -40,6 +40,10 @@ class Real:
         if kind == UP[0] and self.opens:
             self.api.menus = 2
 
+    def key(self, pid, window, code, flags, down):
+        assert pid in self.active
+        self.log.append(("key", window, code, flags, down))
+
     def wheel(self, pid, window, at, inside, up, right, flags=0):
         assert pid in self.active
         self.log.append(("wheel", *inside, up, right))
@@ -319,6 +323,10 @@ def test_what_accessibility_cannot_press_is_clicked_for_real_and_a_button_is_not
     assert (DOWN[0], 40, 40, 1, 0) in real.log and api.active() is USERS
     hand.text("k\n")  # nobody says what has the caret there: the app is active while she types
     assert api.sent == [(70, "k"), (70, 36, 0, True, ""), (70, 36, 0, False, "")] and real.log[-2:] == [("active", 7), ("inactive", 7)]
+    hand.click(40, 40)
+    api.has_caret, api.holds = Thing("field", "AXTextField", rect=(20, 200, 60, 220)), ["old"] * 60
+    hand.text("k")  # Safari still names the field from before
+    api.has_caret, api.holds = None, []
     hand.click(20, 20)
     with pytest.raises(ToolError, match="caret"):
         hand.text("k")
@@ -397,7 +405,7 @@ def test_command_goes_to_an_app_that_takes_itself_for_the_active_one(world, real
     api, hand, _ = world
     hand.click(30, 30)
     hand.keys(["command", "a"], [1, 1])
-    assert api.sent == [(70, 0, CMD, True, "a"), (70, 0, CMD, False, "a")] and real.log[-2:] == [("active", 7), ("inactive", 7)]
+    assert not api.sent and real.log[-4:] == [("active", 7), ("key", 7, 0, CMD, True), ("key", 7, 0, CMD, False), ("inactive", 7)]
 
 
 def test_a_macos_on_which_the_app_doesnt_take_itself_for_active_gets_no_click(world, real):

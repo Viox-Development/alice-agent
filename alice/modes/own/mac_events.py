@@ -77,6 +77,13 @@ class RealEvents:
         self.q.CGEventSetLocation(event, at)
         self._send(event, pid, window, inside, flags)
 
+    def key(self, pid: int, window: int, code: int, flags: int, down: bool) -> None:
+        """A shortcut with Command. Without the window's number the app finds nothing to give it to."""
+        event = self.q.CGEventCreateKeyboardEvent(self._source, code, down)
+        self.q.CGEventSetFlags(event, flags)
+        self.q.CGEventSetIntegerValueField(event, WINDOW, window)
+        self.q.CGEventPostToPid(pid, event)
+
     def _send(self, event: Any, pid: int, window: int, inside: tuple[int, int], flags: int, clicks: int = 0) -> None:
         for name, value in ((CLICKS, clicks), (PROCESS, pid), (WINDOW, window), (ACTIVE, 1), (UNDER, window), (HANDLES, window)):
             if name != CLICKS or clicks:

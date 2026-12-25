@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import sys
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
@@ -54,6 +54,7 @@ ACTIVE = 0.3  # s an app has to take itself for the active one
 OVER, HELD, AFTER = 0.03, 0.03, 0.1  # s between coming over a thing and pressing it; a button is down; the app gets for it before it is inactive again
 UP_COMES = 0.08  # s after a press in which its window may come up over the user's
 MENU = 0.25  # s an app has to open a menu, which takes the user's keyboard
+LIST = 1.0  # s the same for a thing that says it opens a list
 NOTCHES, LINES = 60, 3  # of the wheel in one input; lines in a notch
 BUTTONS = {"left": 0, "right": 1, "middle": 2}
 NOT_REAL = "is only for the user's own mouse and keyboard on this Mac"
@@ -205,7 +206,7 @@ class MacHand(OwnHand):
         self._mine(window)
         self._keep_front(front, window.pid)
         if thing.role in MENU_ROLES:
-            self._no_menu(window)
+            self._no_menu(window, LIST)
 
     # ------------------------------------------------------------------ real events
     def _can(self, window: Window) -> bool:
@@ -275,9 +276,9 @@ class MacHand(OwnHand):
         if over:
             self._put_back(window, over, UP_COMES)
 
-    def _no_menu(self, window: Window) -> None:
+    def _no_menu(self, window: Window, wait: float = MENU) -> None:
         """A menu takes the user's keyboard as long as it is open. It is closed at once, and said."""
-        end = self.clock() + MENU
+        end = self.clock() + wait
         while not self.api.menu(window.pid):
             if self.clock() >= end:
                 return
@@ -426,18 +427,26 @@ class MacHand(OwnHand):
             self._caret = None  # it has gone on, and nobody says where to
         code = LETTERS[key.lower()] if len(key) == 1 else KEYS[key]
         flags |= FN if key in FAR else 0
-        with self._active(window, said) if flags & CMD else nullcontext(), _hers(*names):  # an app takes Command only while it is active
-            self.api.key(window.pid, code, flags, True, key if len(key) == 1 else "")
-            try:
-                (rest or self.sleep)(PRESS if seconds is None else max(PRESS, seconds))
-            finally:
-                self.api.key(window.pid, code, flags, False, key if len(key) == 1 else "")
+        if flags & CMD:
+            with self._active(window, said), _hers(*names):  # an app takes Command only while it is active
+                self.sleep(OVER)
+                self._stroke(lambda down: self.api.real().key(window.pid, window.number, code, flags, down), seconds, rest)
+            return
+        with _hers(*names):
+            self._stroke(lambda down: self.api.key(window.pid, code, flags, down, key if len(key) == 1 else ""), seconds, rest)
+
+    def _stroke(self, send: Callable[[bool], None], seconds: float | None, rest: Callable[[float], Any] | None) -> None:
+        send(True)
+        try:
+            (rest or self.sleep)(PRESS if seconds is None else max(PRESS, seconds))
+        finally:
+            send(False)
 
     def text(self, text: str, pace: float = 0.0) -> None:
         """Characters as they are, on any keyboard layout. A new line is Enter."""
         window = self._field()
         caret = self._caret_in(window)
-        if caret is None and self._struck == window.number:
+        if self._struck == window.number and (caret is None or self.at is not None and not caret.holds(*self.at)):  # Safari names the field before
             return self._blind(window, text, pace)
         if caret is None:
             raise ToolError(f"nothing in '{window.title or window.app}' has the caret; click the field to type into first")
