@@ -84,12 +84,13 @@ class SetupPanel:
     def view(self) -> dict[str, Any]:
         from alice import plugins
         from alice.providers import chatgpt
-        from alice.setup_google import STEPS, find_downloaded_json
+        from alice.setup_google import API_STEP, PUBLISH_STEP, STEPS, UNVERIFIED, find_downloaded_json
 
         found = find_downloaded_json()
         return {
             "doctor": self.doctor.view(),
             "google": {"steps": [{"title": _(t), "url": u, "how": _(h)} for t, u, h in STEPS],
+                       "publish": PUBLISH_STEP, "apis": API_STEP, "unverified": _(UNVERIFIED),
                        "client": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
                        "found_json": found.name if found else ""},
             "chatgpt": {**self._chatgpt_status(chatgpt), **self.chatgpt.view()},

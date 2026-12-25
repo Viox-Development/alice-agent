@@ -120,23 +120,33 @@ function sxGoogle(page, g, lines, assistant, clientKey, signedIn) {
   if (ALICE_WEB && !signedIn) {  // one that came from the person's computer is a Desktop app, which Google sends nowhere else
     gs.append(sxNote(_("In a browser the Google client has to be of the type Web application, with the address below as its redirect address. One made for ALICE on your computer (Desktop app) doesn't work here.")), connectAddress());
   }
+  const openStep = (i) => sxBtn(_("Open"), () => (ALICE_WEB ? openAddress(g.steps[i].url) : sxSetup("google_open", { step: i })), "q");
+  if ((g.steps || [])[g.publish]) {
+    gs.append(sxLine(_("Do you have to sign in again every week?"), g.steps[g.publish].how, openStep(g.publish)),
+      sxLine(_("Does Drive say an API is off?"), g.steps[g.apis].how, openStep(g.apis)));
+  }
+  if (g.unverified) gs.appendChild(sxNote(g.unverified));
   for (const it of lines) gs.appendChild(it);
+  const connect = async (account) => {
+    const x = ALICE_WEB ? await connectService({ name: "gmail", account })
+      : await api("/api/assistant/action", { action: "gmail_connect", account });
+    toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start"));
+  };
   for (const a of assistant.gmail || []) {
-    const it = sxItem(_("Gmail: {account}", { account: a.account }), a.email || "", [sxBtn(_("Sign out"), async () => {
+    const again = a.ended ? [sxBtn(_("Sign in again"), () => connect(a.account), "p")] : [];
+    const it = sxItem(_("Gmail: {account}", { account: a.account }), a.ended ? _("the sign-in ended") : a.email || "", [...again, sxBtn(_("Sign out"), async () => {
       if (!(await confirmDialog(_("Sign out of {account}?", { account: a.email || a.account }), _("ALICE stops reading this Gmail account. To use it again, sign in again in the browser."), _("Sign out")))) return;
       const x = await api("/api/assistant/action", { action: "gmail_logout", account: a.account });
       if (x && x.ok) it.remove();
       else toast((x && x.error) || _("didn't work"));
-    }, "q")], { dot: "ok" });
+    }, "q")], { dot: a.ended ? "off" : "ok" });
     gs.appendChild(it);
   }
   const f = sxField(_("Account name, e.g. school"), "", { label: _("Add a Gmail account") });
   gs.appendChild(sxLine(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"),
     sxEntry(f, sxBtn(_("Add"), async () => {
       if (!f.value.trim()) return;
-      const x = ALICE_WEB ? await connectService({ name: "gmail", account: f.value.trim() })
-        : await api("/api/assistant/action", { action: "gmail_connect", account: f.value.trim() });
-      toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start"));
+      await connect(f.value.trim());
       f.value = "";
     })), { stack: true }));
 }

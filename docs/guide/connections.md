@@ -32,6 +32,11 @@ alice setup google
 
 She opens each page and says what to press there. If you stop halfway, start it again; what is done stays done.
 
+Don't skip **Publish app**: while the app is in "Testing", Google ends every sign-in after 7 days. You don't need Google's
+verification, since only you use the app. That is also why the sign-in page may say "Google hasn't verified this app": press
+Advanced, then **Go to ALICE**. If you set it up earlier and have to sign in every week, open
+[Audience](https://console.cloud.google.com/auth/audience), press **Publish app** and connect each account once more.
+
 After that, connect Calendar and Drive, and press **Add a Gmail account** for each mailbox. In a terminal:
 
 ```bash

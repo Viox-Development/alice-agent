@@ -428,3 +428,26 @@ def test_enable_crash_log_without_a_usable_stderr(monkeypatch):
     f = service._crash_file
     assert f is not None and "core started" in (alice_home() / "core-crash.log").read_text(encoding="utf-8")
     f.close()
+
+
+def test_an_ended_sign_in_is_said_once(tmp_path, monkeypatch):
+    """The mail check runs in the background: when Google ends the sign-in, its notices just stopped."""
+    import httpx
+
+    from alice.connect import store
+    from alice.tools import gmail
+
+    core, sent = make_core(tmp_path)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: SimpleNamespace(status_code=400, text='{"error":"invalid_grant"}'))
+    store.save("gmail:school", access_token="a", refresh_token="RT", expires_at=1.0)
+    core._ended_sign_ins()
+    assert sent == []  # not known yet
+    gmail.new_important(core.cfg)
+    core._ended_sign_ins()
+    core._ended_sign_ins()
+    assert [n.title for n in sent] == ["Sign in again: Gmail: school"]
+    store.save("gmail:school", refresh_token="RT2")  # signed in again, and later ended again
+    gmail.new_important(core.cfg)
+    core._ended_sign_ins()
+    assert len(sent) == 2

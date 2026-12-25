@@ -1,6 +1,6 @@
 # Google Calendar (OAuth2 + PKCE, Google desktop app).
 # 1) console.cloud.google.com → new project → enable "Google Calendar API"
-# 2) OAuth consent screen: External, add yourself to "Test users"
+# 2) OAuth consent screen: External, then "Publish app" (in "Testing" Google ends each sign-in after 7 days)
 # 3) Credentials → Create credentials → OAuth client ID → Application type: Desktop app
 # 4) Write GOOGLE_CLIENT_ID=... and GOOGLE_CLIENT_SECRET=... into ~/.alice/.env (in a desktop app this "secret"
 #    isn't a real secret, but Google asks for it when getting a token)

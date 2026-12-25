@@ -175,6 +175,40 @@ def test_blank_client_id_in_the_environment_does_not_count(tmp_path, monkeypatch
     assert len(w.opened) == 1
 
 
+def test_the_steps_make_a_sign_in_that_lasts_and_turn_on_every_api():
+    """In 'Testing' Google ends each sign-in after 7 days, and Drive needs three APIs the wizard used to leave off."""
+    publish, apis = setup_google.STEPS[setup_google.PUBLISH_STEP], setup_google.STEPS[setup_google.API_STEP]
+    assert "Publish app" in publish[2] and publish[1].endswith("/auth/audience")
+    for api in ("calendar-json", "gmail", "drive", "docs", "sheets"):
+        assert f"{api}.googleapis.com" in apis[1]
+
+
+def test_an_earlier_setup_is_told_how_to_make_it_last(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", CID)
+    w = Wizard(tmp_path, ["n", ""])
+    assert w.run() == 0
+    said = "\n".join(w.said)
+    assert "Publish app" in said and "/auth/audience" in said and "drive.googleapis.com" in said
+
+
+def test_an_unreadable_env_file_keeps_its_keys(tmp_path, monkeypatch):
+    """It was taken for an empty file, and saving the Google client wrote over every model key."""
+    env = tmp_path / ".env"
+    env.write_text("GEMINI_API_KEY=sk-test-0000\n", encoding="utf-8")
+    real = Path.read_text
+
+    def locked(self, *a, **k):
+        if self == env:
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    with pytest.raises(PermissionError):
+        setup_google.set_env(env, "GOOGLE_CLIENT_ID", CID)
+    monkeypatch.undo()
+    assert env.read_text(encoding="utf-8") == "GEMINI_API_KEY=sk-test-0000\n"
+
+
 # --- run(): getting the client -------------------------------------------------------------------------------------
 
 

@@ -110,7 +110,7 @@ def test_assistant_tab_status_settings_rules_and_gmail(app, workdir, isolated_ho
     d = client.get("/api/assistant").json()
     assert len(d["checks"]) == 13 and d["settings"]["agent.sandbox"] == "auto"
     assert {"kind": "allow", "rule": "run_command(git status*)", "source": "project", "untrusted": False} in d["rules"]
-    assert d["gmail"] == [{"account": "okul", "email": "h@okul.edu"}] and d["google_ready"] is False
+    assert d["gmail"] == [{"account": "okul", "email": "h@okul.edu", "ended": False}] and d["google_ready"] is False
 
     assert client.post("/api/assistant/set", json={"section": "agent", "key": "sandbox", "value": "on"}).json()["ok"]
     assert state.cfg.data["agent"]["sandbox"] == "on"

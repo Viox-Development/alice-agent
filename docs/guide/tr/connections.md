@@ -31,6 +31,12 @@ alice setup google
 
 Her sayfayı açar, orada nereye basacağını söyler. Yarıda bırakırsan yeniden başlat, yapılanlar kalır.
 
+**Publish app** adımını atlama: uygulama "Testing" durumundayken Google her girişi 7 gün sonra bitirir. Google'ın onayına
+gerek yok, uygulamayı yalnız sen kullanıyorsun. Giriş sayfası bu yüzden "Google hasn't verified this app" diyebilir:
+Advanced'e, sonra **Go to ALICE**'e bas. Daha önce kurduysan ve her hafta yeniden giriş yapıyorsan
+[Audience](https://console.cloud.google.com/auth/audience) sayfasını aç, **Publish app** düğmesine bas ve her hesabı bir kez
+daha bağla.
+
 Sonra Takvim'i ve Drive'ı bağla, her posta kutusu için **Gmail hesabı ekle** düğmesine bas. Terminalde:
 
 ```bash

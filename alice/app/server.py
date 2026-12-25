@@ -3031,7 +3031,7 @@ class AppState:
         return {f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS}
 
     def assistant(self) -> dict[str, Any]:
-        from alice.connect import store
+        from alice.connect import oauth, store
         from alice.doctor import run_all
         from alice.permissions import project_rules, project_rules_trusted
         from alice.skills import load_agents, load_skills
@@ -3049,7 +3049,8 @@ class AppState:
             "settings": self.assistant_values(),
             "rules": rules,
             "project": str(self.ctx.cwd),
-            "gmail": [{"account": a, "email": store.get(gmail.PREFIX + a).get("email", "")} for a in gmail.accounts()],
+            "gmail": [{"account": a, "email": store.get(gmail.PREFIX + a).get("email", ""),
+                       "ended": oauth.needs_sign_in(gmail.PREFIX + a)} for a in gmail.accounts()],
             "google_ready": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
             # off ones too, so Settings can turn them back on (#1158); where: which folder a save would change
             "skills": [{"name": k.name, "description": k.description, "path": str(k.path.parent), "off": k.off,
