@@ -4,6 +4,7 @@ file counts as read, for replacing it, only when all of it was delivered (#1872)
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -219,12 +220,12 @@ def test_a_cloud_workspace_remembers_the_parts_too(tmp_path, monkeypatch):
 
     def exchange(_ctx, _argv, data, _timeout):
         request = json.loads(data)
-        request["reads"] = {k.replace("/ws/", f"{root}/", 1): v for k, v in request["reads"].items()}
+        request["reads"] = {str(root / k.removeprefix("/ws/")): v for k, v in request["reads"].items()}
         try:
             out = execute(request, root, chat)
         except ToolError as e:
             out = {"error": True, "text": str(e)}
-        out["reads"] = {k.replace(f"{root}/", "/ws/", 1): v for k, v in out.get("reads", {}).items()}
+        out["reads"] = {"/ws/" + Path(k).relative_to(root).as_posix(): v for k, v in out.get("reads", {}).items()}
         return 0, json.dumps(out).encode(), "", ""
 
     monkeypatch.setattr(workspace, "_exchange", exchange)
