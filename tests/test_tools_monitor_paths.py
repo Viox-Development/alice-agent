@@ -158,7 +158,7 @@ def test_start_clamps_minutes_and_every(workdir, monkeypatch):
 # --- sources --------------------------------------------------------------------------------------------------------
 
 
-def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
+def test_process_source_reads_the_log_from_its_start_once_and_sees_the_end(workdir):
     log = workdir / "p.log"
     log.write_text("old line\n", encoding="utf-8", newline="\n")
 
@@ -170,6 +170,7 @@ def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
 
     class Proc:
         notify = True
+        err = None
 
         def __init__(self):
             self.log, self.popen = log, Popen()
@@ -179,6 +180,7 @@ def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
     ctx.state["bg_procs"] = {5: proc}
     read = Monitor._source(ctx, watcher(kind="process", target="5"))
     assert proc.notify is False
+    assert read() == ("old line\n", False)  # written before the watch began (#1874)
     assert read() == ("", False)
     with open(log, "a", encoding="utf-8", newline="\n") as f:
         f.write("new line\n")
@@ -190,6 +192,7 @@ def test_process_source_when_log_not_written_yet(workdir):
     class Proc:
         notify = True
         log = workdir / "later.log"
+        err = None
         popen = type("P", (), {"poll": lambda self: None})()
 
     ctx = make_ctx(workdir)
