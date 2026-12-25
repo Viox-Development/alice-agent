@@ -194,7 +194,7 @@ def prove(server, url, address="ada@example.com", create=True):
     out = page.call("email/code", code=server.post.code(address))
     if create and out["next"] == "create":
         out = page.call("create")
-    server.post.sent.clear()
+    server.no_mails()
     return out
 
 

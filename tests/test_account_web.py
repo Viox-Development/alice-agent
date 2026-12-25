@@ -152,7 +152,7 @@ class Browser:
     def mail(self, found, address="ada@example.com"):
         """The first step: a mailed code."""
         self.page(found, "open")
-        self.site.server.post.sent.clear()  # the code of an earlier sign-in isn't this one's
+        self.site.server.no_mails()  # the code of an earlier sign-in isn't this one's
         self.page(found, "email", email=address)
         return self.page(found, "email/code", code=self.site.server.post.code(address))
 
@@ -338,7 +338,7 @@ def test_a_mailbox_alone_opens_nothing(site):
 
     # who has a code too gets in, is offered a new passkey, and the mailbox is told
     assert thief.page(found, "backup", code=codes[3].lower().replace("-", " ")) == {"next": "renew"}
-    site.server.post.sent.clear()
+    site.server.no_mails()
     again = site.keys["ada@example.com"] = Authenticator()
     fresh = thief.touch(found, again, new=True)["codes"]
     assert not set(fresh) & set(codes)
@@ -411,7 +411,7 @@ def test_an_account_with_a_computer_is_closed_to_browsers_until_it_says_otherwis
         b = Browser(site)
         found = b.begin()[0]
         b.page(found, "open")
-        site.server.post.sent.clear()
+        site.server.no_mails()
         b.page(found, "email", email="ada@example.com")
         return b.page(found, "email/code", 403, code=site.server.post.code("ada@example.com"))["code"] == "web_off"
 
@@ -441,7 +441,7 @@ def test_the_first_computer_of_an_account_made_in_a_browser(site, tmp_path):
     def begin(app, second):
         page = Page(site.server, app.begin_link(back=5123))
         page.call("open")
-        site.server.post.sent.clear()
+        site.server.no_mails()
         page.call("email", email="ada@example.com")
         answer = page.call("email/code", code=site.server.post.code("ada@example.com"))
         return page, second(page) if answer["next"] == "second" else answer
@@ -453,7 +453,7 @@ def test_the_first_computer_of_an_account_made_in_a_browser(site, tmp_path):
     page, done = begin(device(site.server, tmp_path, "lost", "pc"), lambda page: page.call("later"))
     assert done["back"]  # who has none of them left waits, and can ask to start over
     page, done = begin(pc, backup)
-    site.server.post.sent.clear()
+    site.server.no_mails()
     assert pc.finish_link(page.link, done["code"]) == {"state": "approved", "new": False}
     assert pc.set_up() and pc.account == b.session.account  # the browser stays signed in
     assert until(lambda: site.server.post.sent) and "backup code" in site.server.post.sent[0][1]["Subject"]
