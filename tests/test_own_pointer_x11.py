@@ -74,6 +74,8 @@ class FakeX:
         self.at = (x, y)
         self.note("move", x, y)
 
+    def away(self, x: int, y: int) -> None: self.note("away", x, y)
+
     def under(self) -> Place:
         w = self.dialogs.get(APP, 0) if self.at[0] // 1000 == 1 and self.dialogs else self.top_at(*self.at)
         return Place(w, w, w + 0x10 if w else 0, bool(w) and self.at[1] >= 10)
@@ -168,6 +170,21 @@ def test_buttons_double_click_and_wheel(x, hand, pg):
     assert len(x.did("up")) == 7
 
 
+def test_the_pointer_leaves_the_window_once_between_a_press_and_the_wheel(x, hand):
+    """Firefox hears no wheel after a press until it has (#1827)."""
+    hand.scroll(-1, 1200, 300)
+    assert not x.did("away")
+    hand.click(1200, 300)
+    hand.scroll(-1, 1200, 300)
+    hand.scroll(-1, 1200, 300)
+    assert [e[0] for e in x.did("down", "away")] == ["down", "down", "away", "down", "down"] and x.did("away") == [("away", 1200, 300)]
+    hand.click(1200, 300)
+    hand.scroll(-1, 2200, 300)  # another window: it has left the first
+    hand.mouse_down(1200, 300)
+    hand.scroll(-1, 1200, 300)  # not with a button down
+    assert len(x.did("away")) == 1
+
+
 def test_a_stroke_goes_down_along_and_up(x, hand, pg):
     with own.using(hand, None):
         pg.mouseDown(1100, 100)
@@ -248,12 +265,24 @@ def test_a_click_of_the_users_in_the_same_moment_is_no_menu(x, hand):
     assert not x.did("key", "told escape")
 
 
-def test_a_drag_carried_with_every_mouse_is_taken_back(x, hand):
+@pytest.mark.parametrize("then", ["up", "move"])
+def test_a_drag_that_holds_every_mouse_is_let_go_at_once(x, hand, then):
     hand.mouse_down(1100, 100)
     x.catching = 1
-    with pytest.raises(NotOwn, match="carries"):
-        hand.mouse_up()
+    with pytest.raises(NotOwn, match="the user's too"):
+        hand.mouse_up() if then == "up" else hand.move(1110, 100)
     assert x.log.index(("key", 9, True)) < x.log.index(("up", 1)) and hand._down is None
+    hand.mouse_up()  # what lies above lets go as well: nothing is down any more
+    assert len(x.did("up")) == 1
+
+
+def test_a_drag_goes_on_when_the_user_holds_their_own_mouse(x, hand):
+    hand.mouse_down(1100, 100)
+    x.catching, x.presses_now = 1, True  # it is their button that the pointer is caught by
+    hand.move(1110, 100)
+    x.catching, x.presses_now = 0, False
+    hand.mouse_up()
+    assert not x.did("told escape") and ("key", 9, True) not in x.log and len(x.did("up")) == 1
 
 
 def test_the_users_pointer_in_a_corner_stops_her(x, hand, monkeypatch):

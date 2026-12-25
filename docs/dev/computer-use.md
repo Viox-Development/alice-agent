@@ -124,8 +124,12 @@ Windows one. Drive uses the user's mouse there, as before. What was measured dec
   removes one that a crash left at the next start. Before that her pointer is parked in a window nobody sees and every app
   has answered a ping: GTK ends an app that still asks for a pointer that has gone. If an app hangs, the pair waits for it.
 
-Refused with the reason: menus of Qt, GTK 4 and Tk, which catch every pointer on the screen or the user's (she closes them
-within a tenth of a second), title bars, and the desktop's shortcuts (Win, Alt+Tab, Alt+F4, Ctrl+Alt combinations and any the
+- **Her pointer leaves a window once between a press and the wheel.** Firefox hears no wheel after a press until it has. A window
+  nobody sees comes under it for that. The pointer itself stays: KWin pushes the user's when hers comes to a corner of the screen.
+
+Refused with the reason: menus of Qt, GTK 4, Tk and Chrome, which catch every pointer on the screen or the user's (she closes them
+within a tenth of a second), a stroke or a drag in Chrome and Electron, which hold every pointer while a button is down (it is let
+go at once), title bars, and the desktop's shortcuts (Win, Alt+Tab, Alt+F4, Ctrl+Alt combinations and any the
 window manager has registered). When her click opens a new window, the window manager puts it in front; the user's comes back
 at once, but a letter typed in that moment can be lost.
 
@@ -143,7 +147,11 @@ at once, but a letter typed in that moment can be lost.
 
 Chrome names no `AXPress` for the things on a page until all of its accessibility is on, and until then answers a press with success
 and does nothing. So it is turned on (`AXEnhancedUserInterface`) before the first press and off again when her turn ends. Chrome
-also drops an emoji that comes as a key, and Safari doesn't tell where the caret of a page is.
+also drops an emoji that comes as a key, and Safari doesn't tell where the caret of a page is. Firefox names its whole window as what
+has the caret, so the field she clicked counts until she presses Tab.
+
+A canvas or a large picture names one press for all of it: Chrome and Electron then put it at its corner, Firefox in its middle. A
+click at a point in one is refused.
 
 So a left click presses what lies there or puts the caret into a field, her keyboard goes to that window's process, and the rest is
 refused with the reason. An app that brings itself to the front because of a press goes back. SkyLight could send real clicks,

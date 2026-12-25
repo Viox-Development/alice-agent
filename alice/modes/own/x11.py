@@ -45,6 +45,7 @@ class XHand(OwnHand):
     def __init__(self, api: Any, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  show: Callable[[int, int], Any] | None = None):
         super().__init__(api, clock, sleep, show)
+        self._pressed = 0  # the window she last pressed in, until her pointer has left it
         self._window_since = 0.0
         self._front_then = 0
         self._busy = threading.RLock()  # held while a step is under way: the pair doesn't go in the middle of one
@@ -172,6 +173,14 @@ class XHand(OwnHand):
         self._there()
         self.api.move(int(x), int(y))
         self._moved(x, y)
+        if self._takes_the_users():
+            self.mouse_up()  # not at the end of a long stroke: the user's mouse is not theirs as long as it lasts
+
+    def _takes_the_users(self) -> bool:
+        """Does the app hold every mouse on the screen while ALICE's button is down? Chromium does, from the press on, and any
+        app that carries something to be dropped elsewhere."""
+        d = self._down
+        return d is not None and "caught" in d and not d["caught"] and not d.get("lifted") and self.api.users_caught() and not self.api.user_presses()
 
     def hovers(self, x: int, y: int) -> None:
         """Her pointer is one like the user's: what shows under a pointer shows under hers."""
@@ -180,6 +189,7 @@ class XHand(OwnHand):
         from alice.safety.killswitch import held_tracker
 
         held_tracker.register_callback(self.let_go)  # double Esc lifts it, whatever this thread is doing
+        self._pressed = place.client
         self.api.press(button, place.deepest)
 
     def _release(self, button: int) -> None:
@@ -230,13 +240,15 @@ class XHand(OwnHand):
         self._press(BUTTONS[button], place)
 
     def mouse_up(self) -> None:
+        taken = self._takes_the_users()
         d, self._down = self._down, None
         if d is None or d.get("lifted"):
             return
         try:
-            if not d["caught"] and self.api.users_caught() and not self.api.user_presses():
+            if taken:
                 self._tap("escape")  # before the button goes up, so that nothing is dropped
-                raise NotOwn("the app carries this with every mouse on the screen, the user's too, so it was taken back")
+                raise NotOwn("while a button is down this app holds every mouse on the screen, the user's too, so it was let go again at once. "
+                             "Look whether the beginning left a mark")
         finally:
             self._release(d["button"])
         self._keep_front(d["front"])
@@ -284,6 +296,10 @@ class XHand(OwnHand):
         """delta: notches, up or to the right."""
         x, y = (int(x), int(y)) if x is not None and y is not None else (self.at or self.api.cursor())
         place = self._go(x, y)
+        if self._pressed == place.client and self._down is None:  # Firefox hears no wheel after a press until the pointer has left its window once
+            self._pressed = 0
+            self.api.away(x, y)
+            self.sleep(OVER)
         self._moved(x, y, show=False)
         code = (7 if delta > 0 else 6) if sideways else (4 if delta > 0 else 5)
         for _ in range(min(NOTCHES, abs(int(delta)))):
