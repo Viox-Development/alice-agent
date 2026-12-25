@@ -7,6 +7,7 @@ import re
 import difflib
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -239,12 +240,64 @@ def _stamp(p: Path) -> tuple[int, int]:
         return 0, -1
 
 
-def mark_read(ctx: ToolContext, p: Path) -> None:
-    """Mark as read in this session: so editing tools know which state of the file they are writing against."""
-    ctx.state.setdefault("read_files", {})[str(p)] = _stamp(p)
+READ_PARTS = 64  # separate parts of one file remembered as read
+_reads_lock = threading.Lock()  # read_file runs in parallel: two pages of one file must both be remembered
+
+
+def mark_read(ctx: ToolContext, p: Path, span: tuple[int, int] | None = None, size: int = 0) -> None:
+    """Mark as read in this session: so editing tools know which state of the file they are writing against.
+
+    The record is the file's stamp. When only part of the text was delivered (span: its start and end among `size`
+    characters), the parts seen so far follow the stamp, until together they cover the whole text: write_file must not
+    replace lines the model never saw."""
+    with _reads_lock:
+        seen, stamp = ctx.state.setdefault("read_files", {}), _stamp(p)
+        old = tuple(seen.get(str(p), ()))
+        if span is None or old == stamp:
+            seen[str(p)] = stamp
+            return
+        parts = [span, *zip(old[2::2], old[3::2], strict=True)] if old[:2] == stamp else [span]
+        merged: list[tuple[int, int]] = []
+        for a, b in sorted(parts):
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+            else:
+                merged.append((a, b))
+        whole = merged[0][0] <= 0 and merged[0][1] >= size
+        seen[str(p)] = stamp if whole else (*stamp, *(n for part in merged[:READ_PARTS] for n in part))
+
+
+def mark_edited(ctx: ToolContext, p: Path, whole: bool | None = None) -> None:
+    """Mark a file as read after changing a part of it. If the model had not seen all of it, it still hasn't, and the
+    positions of what it saw have moved: the file can be edited on, but replacing it needs a new read. whole: whether
+    all of it was seen; by default what the record says."""
+    if whole is None:
+        whole = seen_whole(ctx, p)
+    mark_read(ctx, p, None if whole else (0, 0), 1)
+
+
+def seen_whole(ctx: ToolContext, p: Path) -> bool:
+    return len(ctx.state.get("read_files", {}).get(str(p), ())) == 2
+
+
+def _text_lines(p: Path) -> list[str]:
+    return (render_notebook(p) if p.suffix.lower() == ".ipynb" else _read_text(p)).splitlines()
+
+
+def _first_unread(p: Path, parts: tuple[int, ...]) -> int:
+    """The line at which the first part that was not delivered begins."""
+    gap = parts[1] if parts[0] <= 0 else 0
+    for n, line in enumerate(_text_lines(p), 1):
+        if gap <= len(line):
+            return n
+        gap -= len(line) + 1
+    return 1
 
 
 _READS = ("read_file", "write_file", "edit_file", "multi_edit", "notebook_edit")
+
+
+_CUT = re.compile(r"more lines; continue with offset=|goes on: \d+ more characters|characters cut\]")
 
 
 def restore_reads(ctx: ToolContext, messages: list[dict[str, Any]], saved_at: float) -> int:
@@ -256,7 +309,7 @@ def restore_reads(ctx: ToolContext, messages: list[dict[str, Any]], saved_at: fl
 
     if os.environ.get("ALICE_HOST") or workspace.active():
         return 0  # never stat user-supplied paths in the server process
-    ok = {m.get("tool_call_id") for m in messages
+    ok = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages
           if m.get("role") == "tool" and not str(m.get("content") or "").startswith(("ERROR:", "HATA:"))}
     n = 0
     for m in messages:
@@ -269,26 +322,31 @@ def restore_reads(ctx: ToolContext, messages: list[dict[str, Any]], saved_at: fl
                 if fn.get("name") == "apply_patch":  # files the patch wrote (added, edited, moved)
                     from alice.tools.patch import parse_patch
 
-                    paths = [o.move_to or o.path for o in parse_patch(str(args.get("patch") or ""))
-                             if o.kind != "delete"]
+                    paths = {o.move_to or o.path: o.kind == "add" for o in parse_patch(str(args.get("patch") or ""))
+                             if o.kind != "delete"}
+                elif fn.get("name") == "read_file":
+                    # Which part an earlier page held can't be told for sure any more: only a read that gave all counts.
+                    paths = {args.get("path"): not any(args.get(k) for k in ("offset", "limit", "symbol", "pages"))
+                             and not _CUT.search(ok[tc.get("id")])}
                 else:
-                    paths = [args.get("path")]
-                targets = [ctx.resolve(str(x)) for x in paths if x]
+                    paths = {args.get("path"): fn.get("name") == "write_file"}
+                targets = [(ctx.resolve(str(x)), whole) for x, whole in paths.items() if x]
             except Exception:  # noqa: BLE001 - corrupt history record: skip
                 continue
-            for p in targets:
+            for p, whole in targets:
                 if not p.is_file():
                     continue
                 if _mtime(p) / 1e9 <= saved_at:  # changed after the save (even in the same second): not read
-                    mark_read(ctx, p)
+                    mark_edited(ctx, p, whole or seen_whole(ctx, p))
                     n += 1
     return n
 
 
-def require_read(ctx: ToolContext, p: Path) -> None:
+def require_read(ctx: ToolContext, p: Path, whole: bool = False) -> None:
     """No editing without reading first (the Edit/Write rule from Claude Code). The model must not guess the file's
     content or overwrite it from memory of an old version; if the file changed on disk after it was read (by the user
-    or another tool), it must be read again. Disabled with [agent] require_read_before_edit = false."""
+    or another tool), it must be read again. whole: the file is replaced, so all of its text must have been delivered,
+    not just a page. Disabled with [agent] require_read_before_edit = false."""
     if not ctx.config.agent.get("require_read_before_edit", True):
         return
     seen = ctx.state.get("read_files", {})
@@ -296,9 +354,13 @@ def require_read(ctx: ToolContext, p: Path) -> None:
     if key not in seen:
         raise ToolError(f"'{p.name}' ({p}) has not been read in this session. Read it with read_file first, then edit "
                         f"(don't guess the content).") 
-    if seen[key] != _stamp(p):
+    if tuple(seen[key][:2]) != _stamp(p):
         raise ToolError(f"'{p.name}' ({p}) changed on disk after it was read: it was written to since read_file, so it can't be "
                         f"edited against the old content. Read its current state with read_file, then edit.")
+    if whole and len(seen[key]) > 2:
+        raise ToolError(f"only part of '{p.name}' ({p}) has been read, and this would replace all of it. Read the rest "
+                        f"with read_file first (offset={_first_unread(p, tuple(seen[key][2:]))}), or change just a part "
+                        f"of it with edit_file.")
 
 
 def _find_symbol_range(lines: list[str], symbol: str) -> tuple[int, int]:
@@ -362,7 +424,7 @@ SPEECH_MAX = 24_000_000  # bytes: what the speech services take in one request
 DOCUMENT_CHARS = 2_000_000
 
 
-def _speech(ctx: ToolContext, p: Path) -> ToolResult | None:
+def _speech(ctx: ToolContext, p: Path) -> str | None:
     """What is said in a sound or video file, through the app's own speech recognition; None for any other file."""
     from alice import docread
 
@@ -372,6 +434,9 @@ def _speech(ctx: ToolContext, p: Path) -> ToolResult | None:
     if size > SPEECH_MAX:
         raise ToolError(f"{p} is a binary file ({kind}, {size} bytes), too large to listen to at once (at most "
                         f"{SPEECH_MAX // 1_000_000} MB): take its sound out in shorter pieces with ffmpeg first")
+    heard = ctx.state.get("heard")
+    if heard and heard[:2] == (str(p), _stamp(p)):  # the next page of a long one: not sent to be transcribed again
+        return heard[2]
     from alice.tools.soundtool import engine
     from alice.voice.stt import STTError, nothing_said
 
@@ -380,8 +445,9 @@ def _speech(ctx: ToolContext, p: Path) -> ToolResult | None:
     except STTError as e:
         raise ToolError(f"{p} is a binary file ({kind}, {size} bytes) and could not be turned into words: {e}") from e
     if nothing_said(text):
-        return ToolResult(f"{p}: {kind} with no words in it (music or noise)")
-    return ToolResult(f"[what is said in {p.name}, a recording, not the user]\n{text}")
+        return ""
+    ctx.state["heard"] = (str(p), _stamp(p), text)
+    return text
 
 
 def _document(p: Path) -> tuple[str, str, list[str]]:
@@ -392,6 +458,28 @@ def _document(p: Path) -> tuple[str, str, list[str]]:
     if not doc.text and not doc.images:
         raise ToolError(f"{p} is a binary file ({doc.kind}, {p.stat().st_size} bytes)" + (f": {doc.note}" if doc.note else ""))
     return doc.text, f"{doc.kind}{': ' + doc.note if doc.note else ''}", doc.images
+
+
+PAGE_NOTE = 200  # characters kept free in a page for the note that says where to go on
+
+
+def _page(lines: list[str], start: int, limit: int, column: int, room: int) -> tuple[str, int, int]:
+    """The numbered lines from `start` that fit in `room` characters, and the line and column the next page starts at.
+    A line that doesn't fit begins the next page; one longer than a whole page is given in pieces."""
+    out: list[str] = []
+    n = start
+    while n <= min(len(lines), start - 1 + limit):
+        head, line = f"{n:>6}\t", lines[n - 1][column - 1:]
+        left = room - len(head) - 1
+        if len(line) > left:
+            if not out:
+                out.append(head + line[:left])
+                column += left
+            break
+        out.append(head + line)
+        room = left - len(line)
+        n, column = n + 1, 1
+    return "\n".join(out), n, column
 
 
 def _attached(p: Path) -> bool:
@@ -420,6 +508,7 @@ class ReadFile(Tool):
                    "or video file as what is said in it.\n"
                    "- Read a file before editing it; copy from here into edit_file exactly (without the line "
                    "numbers).\n"
+                   "- A long file comes in pages of whole lines; the end says which offset to go on from.\n"
                    "- In a big file, find the place with grep, then read with offset/limit or symbol.\n"
                    "- With symbol (e.g. 'my_func'), the block of that definition in the file is read.")
     parameters = obj({
@@ -427,6 +516,8 @@ class ReadFile(Tool):
                                                   "'src/main.py'."},
         "offset": {"type": "integer", "description": "Line to start reading at (starts at 1). Default 1."},
         "limit": {"type": "integer", "description": "Maximum lines to read. Default 2000."},
+        "column": {"type": "integer", "description": "Character of the first line to start at, for a line too long for "
+                                                     "one page. Default 1."},
         "symbol": {"type": "string", "description": "Name of the symbol/function/class to read. If given, that block "
                                                     "is read."},
         "pages": {"type": "string", "description": "PDF only: pages to read, e.g. '3' or '1-5'. Default: all (give "
@@ -439,68 +530,82 @@ class ReadFile(Tool):
         return f"{args.get('path', '')}{extra}"[:120]
 
     def run(self, ctx: ToolContext, path: str, offset: int = 1, limit: int = 2000, pages: str | None = None,
-            symbol: str | None = None) -> ToolResult:
+            symbol: str | None = None, column: int = 1) -> ToolResult:
         p = ctx.resolve(path)
         if not p.exists():
             raise ToolError(f"file not found: {p}")
         if p.is_dir():
             raise ToolError(f"{p} is a folder; use list_dir")
-        return _fence_attached(ctx, p, self._read(ctx, p, path, offset, limit, pages, symbol))
+        return _fence_attached(ctx, p, self._read(ctx, p, offset, limit, pages, symbol, column))
 
-    def _read(self, ctx: ToolContext, p: Path, path: str, offset: int, limit: int, pages: str | None,
-              symbol: str | None) -> ToolResult:
+    def _read(self, ctx: ToolContext, p: Path, offset: int, limit: int, pages: str | None, symbol: str | None,
+              column: int) -> ToolResult:
         if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):
             from alice.tools.imaging import file_to_png_b64
             mark_read(ctx, p)
             return ToolResult(f"image: {p}", images=[file_to_png_b64(p, ctx.config.agent.get("screenshot_max_width", 1366))])
-        if p.suffix.lower() == ".pdf":
-            most = int(ctx.config.agent.get("tool_output_chars", 12000)) * 4
+        header, images = "", []
+        pdf = p.suffix.lower() == ".pdf"
+        document = not pdf and (p.suffix.lower() in (".rtf", ".eml") or _is_binary(p))
+        if pdf:
             if _attached(p):  # from outside: a PDF made to hang its reader must not hang ALICE
                 from alice import docread
 
-                doc = docread.read(p, most, pages=pages or "")
+                doc = docread.read(p, DOCUMENT_CHARS, pages=pages or "")
                 if not doc.text:
                     raise ToolError(doc.note or "could not read the PDF")
-                content = doc.text
+                lines = doc.text.splitlines()
             else:
-                content = read_pdf(p, pages, most)
-            mark_read(ctx, p)
-            return ToolResult(content)
-        document = p.suffix.lower() in (".rtf", ".eml") or _is_binary(p)
-        if document:
+                lines = read_pdf(p, pages, DOCUMENT_CHARS).splitlines()
+        elif document:
             said = _speech(ctx, p)
+            if said == "":
+                from alice import docread
+
+                return ToolResult(f"{p}: {docread.kind_of(p)} with no words in it (music or noise)")
             if said is not None:
-                return said
-            text, note, images = _document(p)
-            if images:
-                return ToolResult(f"{p}: {note}\n{text}".rstrip(), images=images)
+                header, text = f"[what is said in {p.name}, a recording, not the user]\n", said
+            else:
+                text, note, images = _document(p)
+                header = f"[{note}]\n" if note else ""
+            lines = text.splitlines()
         else:
-            text = render_notebook(p) if p.suffix.lower() == ".ipynb" else _read_text(p)
-        lines = text.splitlines()
-        header = ""
+            lines = _text_lines(p)
         if symbol:
             s_start, s_end = _find_symbol_range(lines, symbol)
-            offset, limit = s_start + 1, (s_end - s_start) + 1
-            header = f"[Read symbol '{symbol}' (lines {offset}-{s_end + 1})]\n"
+            offset, limit, column = s_start + 1, (s_end - s_start) + 1, 1
+            header += f"[Read symbol '{symbol}' (lines {offset}-{s_end + 1})]\n"
 
-        start = max(int(offset or 1), 1)
-        limit = max(int(limit or 2000), 1)
-        chunk = lines[start - 1:start - 1 + limit]
-        if not chunk and lines:
+        start, limit, column = max(int(offset or 1), 1), max(int(limit or 2000), 1), max(int(column or 1), 1)
+        if start > len(lines) and lines:
             # It used to say "(boş dosya)" (empty file): the model took a full file for an empty one.
             raise ToolError(f"offset={start} is past the end of the file: {p.name} has {len(lines)} lines")
-        body = "\n".join(f"{i:>6}\t{line[:2000]}" for i, line in enumerate(chunk, start))
-        more = len(lines) - (start - 1 + len(chunk))
-        if more > 0:
-            body += f"\n... ({more} more lines; continue with offset={start + len(chunk)})"
+        if column > 1 and column > len(lines[start - 1] if lines else ""):
+            raise ToolError(f"column={column} is past the end of line {start}")
+        # The page ends where the output does: what came after the limit used to be cut out of the middle later on,
+        # and the file still counted as read.
+        most = int(ctx.config.agent.get("tool_output_chars", 12000))
+        body, end, end_column = _page(lines, start, limit, column, max(most - len(header) - PAGE_NOTE, PAGE_NOTE))
+        more = len(lines) - end + 1
+        again = " and the same pages" if pdf and pages else ""
+        if end_column > 1:
+            rest = len(lines[end - 1]) - end_column + 1
+            body += (f"\n... (line {end} goes on: {rest} more characters; continue with offset={end} and column={end_column}{again}"
+                     + (f", or skip to the next line with offset={end + 1})" if more > 1 else ")"))
+        elif more > 0:
+            body += f"\n... ({more} more lines; continue with offset={end}{again})"
         # Count the file as "read" only once its content is actually delivered: if the symbol is not found, it must not be
         # counted (otherwise edit_file would let an agent edit content it never saw). A document's text is not the
         # file itself, so it opens no way to edit or overwrite it.
-        if not document:
-            mark_read(ctx, p)
-        elif note:
-            header += f"[{note}]\n"
-        return ToolResult(header + (body or "(empty file)"))
+        if pdf and pages:
+            mark_edited(ctx, p, False)  # lines are counted within the chosen pages, so they say nothing about the file
+        elif not document:
+            at = [0]
+            for line in lines:
+                at.append(at[-1] + len(line) + 1)
+            mark_read(ctx, p, (at[start - 1] + column - 1, at[end - 1] + end_column - 1), at[-1])
+        return ToolResult(header + (body or ("" if images else "(empty file)")),
+                          images=images if start == 1 and column == 1 else [])
 
 
 class WriteFile(Tool):
@@ -526,7 +631,7 @@ class WriteFile(Tool):
     def run(self, ctx: ToolContext, path: str, content: str) -> ToolResult:
         p = ctx.resolve(path)
         if p.is_file():
-            require_read(ctx, p)
+            require_read(ctx, p, whole=True)
         snapshot(ctx, p)
         p.parent.mkdir(parents=True, exist_ok=True)
         existed = p.exists()
@@ -638,7 +743,7 @@ class EditFile(Tool):
         text, n = _apply_edit(before, old_string, new_string, replace_all)
         snapshot(ctx, p)
         _write_like(p, text)
-        mark_read(ctx, p)
+        mark_edited(ctx, p)
         return ToolResult(f"edited: {p} ({n} changes)",
                           diff=make_diff(path, before.replace("\r\n", "\n"), text.replace("\r\n", "\n")))
 
@@ -683,7 +788,7 @@ class MultiEdit(Tool):
             total += n
         snapshot(ctx, p)
         _write_like(p, text)
-        mark_read(ctx, p)
+        mark_edited(ctx, p)
         return ToolResult(f"edited: {p} ({len(edits)} edits, {total} changes)",
                           diff=make_diff(path, before.replace("\r\n", "\n"), text.replace("\r\n", "\n")))
 
@@ -1246,7 +1351,7 @@ class NotebookEdit(Tool):
         snapshot(ctx, p)
         after = _json.dumps(nb, ensure_ascii=False, indent=1) + "\n"
         p.write_text(after, encoding="utf-8", newline="")
-        mark_read(ctx, p)
+        mark_edited(ctx, p)
         return ToolResult(f"{done}: {p} ({len(cells)} cells in total)", diff=make_diff(path, before, after))
 
 

@@ -19,6 +19,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from alice import tool_results
 from alice.i18n import _, speech_language
 from alice.tools.base import ToolResult
 from alice.voice import on_screen
@@ -1005,11 +1006,12 @@ class RealtimeSession(CutIn):
         for call in calls:
             res = self._run_tool(call)
             text = res.text if isinstance(res, ToolResult) else str(res)
-            if call.get("function", {}).get("name") == "think" and not getattr(res, "is_error", False):
+            name = call.get("function", {}).get("name") or ""
+            if name == "think" and not getattr(res, "is_error", False):
                 thought = text
             outputs.append({"type": "function_call_output", "call_id": call["id"],
                             "output": json.dumps({"ok": not getattr(res, "is_error", False),
-                                                  "result": text[:4000]}, ensure_ascii=False)})
+                                                  "result": tool_results.first(text, 4000, name)}, ensure_ascii=False)})
         try:
             for item in outputs:
                 send({"type": "conversation.item.create", "item": item})
