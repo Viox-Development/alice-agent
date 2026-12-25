@@ -88,6 +88,21 @@ def test_token_for_uses_the_refreshed_token(monkeypatch):
     assert runner.token_for(oauth_manifest()) == "new"
 
 
+@pytest.mark.parametrize("writes", [False, True])
+def test_a_401_renews_the_token_once_and_repeats_the_request(monkeypatch, writes):
+    monkeypatch.setenv("DRIVE_ID", "cid")
+    monkeypatch.setattr(oauth, "refresh", lambda *a: {"access_token": "new"})
+    store.save("drive", access_token="old", refresh_token="r", expires_at=time.time() + 999)
+    act = Action(name="x", path="/x", method="POST" if writes else "GET", writes=writes)
+    client = Client(Resp(401), Resp(200, b'{"ok": 1}'))
+    assert runner.call(oauth_manifest(), act, {}, client=client) == {"ok": 1}
+    assert [c["headers"]["Authorization"] for c in client.calls] == ["Bearer old", "Bearer new"]
+    client = Client(Resp(401), Resp(401))
+    with pytest.raises(runner.ConnectError, match="permission denied"):  # it isn't about the token's age
+        runner.call(oauth_manifest(), act, {}, client=client)
+    assert len(client.calls) == 2
+
+
 # ------------------------------------------------------------------ ready
 def test_ready_for_each_kind_of_login(monkeypatch):
     assert runner.ready(Manifest(name="open"))[0] is True

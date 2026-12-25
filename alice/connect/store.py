@@ -7,12 +7,19 @@ returned from OAuth flows: access token, refresh token, and expiration time. Fil
 
 from __future__ import annotations
 
+import re
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from alice.config import alice_home
+from alice.filelock import file_lock
 from alice.keyfile import KeyFile
+
+RENEW_WAIT = 45.0  # seconds: longer than one renewal with its retries usually takes
 
 
 def path() -> Path:
@@ -43,6 +50,20 @@ def forget(name: str) -> bool:
         del data[name]
         _file.write(data)
     return True
+
+
+_renewing: dict[str, threading.RLock] = {}
+
+
+@contextmanager
+def renewing(name: str) -> Iterator[None]:
+    """One renewal of a connection at a time, in this process and between the app and the core: a service may take its
+    refresh token only once, and refuses the second of two that arrive together."""
+    lock = _renewing.setdefault(name, threading.RLock())
+    p = path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with lock, file_lock(p.with_name(f"connect-{re.sub(r'[^A-Za-z0-9_-]+', '-', name)}.lock"), RENEW_WAIT):
+        yield
 
 
 def names() -> list[str]:

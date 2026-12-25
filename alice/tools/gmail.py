@@ -92,11 +92,24 @@ def token(account: str) -> str:
     return str(row["access_token"])
 
 
+def _token_after_401(account: str, refused: str) -> str:
+    from alice.connect import oauth
+
+    name = PREFIX + account
+    try:
+        return oauth.renewed(auth(), name, *oauth.client(name, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"), refused)
+    except oauth.OAuthError as e:
+        raise ToolError(f"{account}: {e}") from e
+
+
 def _request(account: str, method: str, path: str, client: Any = None, **kw: Any) -> Any:
     import httpx
 
     c = client or httpx
-    r = c.request(method, API + path, headers={"Authorization": f"Bearer {token(account)}"}, timeout=30, **kw)
+    key = token(account)
+    r = c.request(method, API + path, headers={"Authorization": f"Bearer {key}"}, timeout=30, **kw)
+    if r.status_code == 401 and (key := _token_after_401(account, key)):  # refused, so not carried out: safe to repeat
+        r = c.request(method, API + path, headers={"Authorization": f"Bearer {key}"}, timeout=30, **kw)
     if r.status_code == 401:
         raise ToolError(f"{account}: permission denied, connect again: {way(f'alice connect gmail --account {account}')}")
     if r.status_code >= 400:

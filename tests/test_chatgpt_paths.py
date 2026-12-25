@@ -230,11 +230,11 @@ def test_fetch_usage_keeps_the_readable_window_when_the_other_is_broken():
 
 
 @pytest.mark.parametrize(("status", "kind"), [(401, "auth"), (502, "server")])
-def test_refresh_errors_ask_to_sign_in_again(status, kind):
+def test_only_a_refused_refresh_asks_to_sign_in_again(status, kind):
     chatgpt.save_auth(tokens())
     with pytest.raises(ProviderError) as ei:
         chatgpt.refresh(_client(lambda r: httpx.Response(status)))
-    assert ei.value.kind == kind and "sign in again" in str(ei.value)
+    assert ei.value.kind == kind and ("sign in again" in str(ei.value)) == (kind == "auth")
 
 
 def test_refresh_needs_a_refresh_token_and_a_network():
