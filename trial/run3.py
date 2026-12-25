@@ -95,12 +95,6 @@ try:
     def bare():
         A.ensure(); A.move(tx+110,ty+210); time.sleep(.3)
         for _ in range(3): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
-    def uw(name):
-        print("STEPS user's wheel "+name,[e["e"] for e in t.new(lambda:uwheel(tx+100,ty+200))],"pointer",A.cursor(),"over",hex(getattr(ud.screen().root.query_pointer().child,"id",0) or 0),flush=True); uwheel(u.r["x"]+100,u.r["y"]+80)
-    def hw(name): print("STEPS her wheel "+name,[e["e"] for e in t.new(lambda:pg.scroll(-3,tx+110,ty+210))],flush=True)
-    A.ensure(); uw("before anything"); hw("first"); uw("after hers")
-    pg.click(tx+110,ty+210); time.sleep(.3); uw("after her click"); hw("after her click"); hw("again"); uw("after her wheel")
-    pg.click(tx+190,ty+30); hw("right after a click on the field")
     chk("click",lambda:pg.click(tx+190,ty+30),has("click"))
     chk("double",lambda:pg.click(tx+100,ty+200,clicks=2,interval=.06),has("double")); time.sleep(.5)
     chk("wheel",lambda:pg.scroll(-3,tx+100,ty+200),has("wheel",3))
@@ -108,15 +102,6 @@ try:
     def plain(n=3,gap=.05):
         for _ in range(n): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(gap); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(gap)
     def at(): hand._go(tx+110,ty+210); hand._moved(tx+110,ty+210,show=False); time.sleep(.05)
-    for nm,button in (("first",None),("after telling focus off",0),("after focus on",1),("after a click",2),("focus off again",0)):
-        def f(b=button):
-            pl=hand._go(tx+110,ty+210)
-            if b==0: A.focus(pl.client,False)
-            if b==1: A.focus(pl.client,True)
-            if b==2: pg.click(tx+190,ty+30); at()
-            if b==0: hand.api.move(tx+112,ty+212)
-            time.sleep(.3); plain()
-        chk("wheel "+nm,f,has("wheel",3)); print(nm,res.get("wheel "+nm),flush=True)
     print("ready",t.r,"front",front,"user",u.r); print("her devices",[tuple(e)[:5] for e in x.devices(d)])
     chk("tab strip",lambda:pg.click(tx+300,ty-75),lambda ev:True)
     def stroke():
