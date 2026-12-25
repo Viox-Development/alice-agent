@@ -18,13 +18,19 @@ class App:
     def of(s,*n): return [e for e in s.ev if e["e"] in n]
     def new(s,f):
         a=len(s.ev); f(); time.sleep(.35); return s.ev[a:]
-t=App(kind,"target",640,120); u=App(userkind,"user",60,120); time.sleep(.5)
+t=App(kind,"target",640,120); u=App(userkind,"user",800 if wm=="mutter" and t.r["x"]<300 else 60,120); time.sleep(.5)
 d=x.open_(); root=d.screen().root; NA=d.intern_atom("_NET_ACTIVE_WINDOW")
 active=lambda:(lambda p:p.value[0] if p else 0)(root.get_full_property(NA,0))
 ud=x.open_(); uroot=ud.screen().root
 def uclick(xx,y):
     xtest.fake_input(ud,X.MotionNotify,x=xx,y=y); ud.sync(); time.sleep(.05)
     for e in (X.ButtonPress,X.ButtonRelease): xtest.fake_input(ud,e,1); ud.sync(); time.sleep(.03)
+def uwheel(xx,y):
+    xtest.fake_input(ud,X.MotionNotify,x=xx,y=y); ud.sync(); time.sleep(.2)
+    for _ in range(3):
+        for e in (X.ButtonPress,X.ButtonRelease): xtest.fake_input(ud,e,5); ud.sync(); time.sleep(.05)
+print("the user's wheel",[(e["e"]) for e in t.new(lambda:uwheel(t.r["x"]+100,t.r["y"]+200))])
+uclick(t.r["x"]+190,t.r["y"]+30); print("the user's wheel after a click",[(e["e"]) for e in t.new(lambda:uwheel(t.r["x"]+100,t.r["y"]+200))])
 uclick(u.r["x"]+100,u.r["y"]+80); time.sleep(.5); front=active()
 if mode=="base":
     ev=t.new(lambda:(uclick(t.r["x"]+190,t.r["y"]+30))); print("base",wm,kind,ev); ev=t.new(lambda:(uclick(t.r["x"]+190,t.r["y"]+30))); print("again",ev)
@@ -81,7 +87,7 @@ try:
         A=hand.api; place=hand._go(tx+110,ty+210); hand._moved(tx+110,ty+210,show=False)
         for _ in range(3): time.sleep(.05); A.press(5,place.deepest); time.sleep(.03); A.release(5); time.sleep(.05)
     chk("wheel held 30 ms",slow,has("wheel",3))
-    print("ready",t.r)
+    print("ready",t.r,"front",front,"user",u.r); print("her devices",[tuple(e)[:5] for e in x.devices(d)])
     chk("tab strip",lambda:pg.click(tx+300,ty-75),lambda ev:True)
     def stroke():
         pg.mouseDown(tx+50,ty+150)
