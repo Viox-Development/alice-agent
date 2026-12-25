@@ -298,8 +298,7 @@ class XHand(OwnHand):
         place = self._go(x, y)
         if self._pressed == place.client and self._down is None:  # Firefox hears no wheel after a press until the pointer has left its window once
             self._pressed = 0
-            self.api.away()
-            place = self._go(x, y)
+            self.api.away(x, y)
             self.sleep(OVER)
         self._moved(x, y, show=False)
         code = (7 if delta > 0 else 6) if sideways else (4 if delta > 0 else 5)

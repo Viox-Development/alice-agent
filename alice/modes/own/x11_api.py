@@ -181,7 +181,7 @@ class X11:
 
     def _remove(self, d: Any, pointer: int) -> bool:
         """Her pointer first goes to a window nobody sees, and every app has heard of that before the pointer is no more."""
-        with self._sheet():
+        with self._sheet(0, 0):
             for button in range(1, 6):
                 d.xtest_fake_input(5, button)
             d.xtest_fake_input(6, 0, x=0, y=0)
@@ -194,9 +194,9 @@ class X11:
         return all(i != pointer for i, *_rest in self.devices())
 
     @contextmanager
-    def _sheet(self) -> Iterator[None]:
+    def _sheet(self, x: int, y: int) -> Iterator[None]:
         """A window of one pixel that shows nothing and belongs to no app."""
-        sheet = self.root.create_window(0, 0, 1, 1, 0, 0, window_class=2, override_redirect=True)
+        sheet = self.root.create_window(x, y, 1, 1, 0, 0, window_class=2, override_redirect=True)
         try:
             sheet.map()
             self.u.sync()
@@ -205,10 +205,11 @@ class X11:
             sheet.destroy()
             self.u.sync()
 
-    def away(self) -> None:
-        """Her pointer leaves the window it is in, wherever that one lies."""
-        with self._sheet():
-            self.move(0, 0)
+    def away(self, x: int, y: int) -> None:
+        """Her pointer, which is there, is out of its window for a moment. It doesn't move: KWin watches the corners and edges of the
+        screen, and pushes the user's pointer when hers comes to one."""
+        with self._sheet(x, y):
+            self.h.sync()
 
     def _hierarchy(self, d: Any, change: bytes) -> None:
         _requests().Hierarchy(display=d.display, opcode=d.xi, n=1, data=list(change))

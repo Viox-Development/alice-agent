@@ -74,7 +74,7 @@ class FakeX:
         self.at = (x, y)
         self.note("move", x, y)
 
-    def away(self) -> None: self.note("away")
+    def away(self, x: int, y: int) -> None: self.note("away", x, y)
 
     def under(self) -> Place:
         w = self.dialogs.get(APP, 0) if self.at[0] // 1000 == 1 and self.dialogs else self.top_at(*self.at)
@@ -177,7 +177,7 @@ def test_the_pointer_leaves_the_window_once_between_a_press_and_the_wheel(x, han
     hand.click(1200, 300)
     hand.scroll(-1, 1200, 300)
     hand.scroll(-1, 1200, 300)
-    assert [e[0] for e in x.did("down", "away")] == ["down", "down", "away", "down", "down"] and x.at == (1200, 300)
+    assert [e[0] for e in x.did("down", "away")] == ["down", "down", "away", "down", "down"] and x.did("away") == [("away", 1200, 300)]
     hand.click(1200, 300)
     hand.scroll(-1, 2200, 300)  # another window: it has left the first
     hand.mouse_down(1200, 300)
