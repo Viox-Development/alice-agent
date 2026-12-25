@@ -32,6 +32,8 @@ from alice.tools.base import ToolContext
 from alice.tools.shell import RunCommand
 
 init_home()
+here = here / "work"
+here.mkdir()
 SNIPPET = '''
 import shutil, subprocess, sys
 print("python", subprocess.run([sys.executable, "-c", "pass"]).returncode)
