@@ -1703,21 +1703,24 @@ class AppState:
             if not isinstance(spec, dict):
                 continue
             pre = tool_prefix(name)
-            out.append({"name": name, "command": str(spec.get("command", "")),
+            at = {"url": str(spec["url"]), "key": bool(spec.get("headers"))} if spec.get("url") else {}
+            out.append({**at, "name": name, "command": str(spec.get("command", "")),
                         "args": [str(a) for a in spec.get("args") or []], "enabled": spec.get("enabled", True) is not False,
                         "running": name in running, "tools": sum(1 for t in self.agent.tools if t.startswith(pre))})
         return {"servers": out}
 
     def mcp_add(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
-        """Start the server first and list its tools: only one that answers is written to config.toml, and its tools
-        join every open chat at once, without a restart."""
-        from alice import mcp
+        """Start the server first (one reached by its address: sign in to it) and list its tools: only one that answers is
+        written to config.toml, and its tools join every open chat at once, without a restart."""
+        from alice import mcp, mcp_login
         from alice.config import set_env_value
-        from alice.resources import idle_seconds
 
         name = str(d.get("name", "")).strip()
         secrets: dict[str, str] = {}
-        spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""), secrets)
+        if url := str(d.get("url", "")).strip():
+            spec = mcp.remote_spec(name, url, str(d.get("key", "")), secrets)
+        else:
+            spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""), secrets)
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
         if name in servers or any(t.startswith(mcp.tool_prefix(name)) for t in self.agent.tools):
             return {"ok": False, "error": _("there is already a server named {name}", name=name)}, 400
@@ -1725,12 +1728,13 @@ class AppState:
         def forget() -> None:
             for k in secrets:
                 set_env_value(k, "")
+            if url:
+                mcp_login.forget(name)
 
         try:
             for k, v in secrets.items():
                 set_env_value(k, v)
-            srv, made = mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools),
-                                   idle_seconds(self.cfg, "mcp_idle_close"))
+            srv, made = self._mcp_connect(name, spec)
         except Exception as e:  # noqa: BLE001 - whatever the server did, the answer says why and nothing is kept
             forget()
             return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
@@ -1741,18 +1745,58 @@ class AppState:
             forget()
             return {"ok": False, "error": str(e)[:300]}, 400
         self.cfg.data.setdefault("mcp", {}).setdefault("servers", {})[name] = spec
+        self._mcp_join(srv, made)
+        return {"ok": True, "tools": [t.name for t in made]}, 200
+
+    def _mcp_connect(self, name: str, spec: dict[str, Any], again: bool = False) -> tuple[Any, list[Any]]:
+        """Start a server, with a sign-in in the browser when it asks for one. again: sign in even so."""
+        from alice import mcp, mcp_login, places
+        from alice.mcp_http import NeedsSignIn
+        from alice.resources import idle_seconds
+
+        def go() -> tuple[Any, list[Any]]:
+            return mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools), idle_seconds(self.cfg, "mcp_idle_close"))
+
+        challenge = ""
+        if not again:
+            try:
+                return go()
+            except NeedsSignIn as e:
+                if spec.get("headers"):
+                    raise ValueError(_("the server didn't accept the key")) from e
+                if places.is_limited():
+                    raise ValueError(_("this server wants a sign-in in the browser, which works in ALICE on your computer")) from e
+                challenge = e.challenge
+        mcp_login.sign_in(name, spec["url"], challenge)
+        return go()
+
+    def mcp_signin(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """Sign in (again) to a server that is already in config.toml."""
+        name = str(d.get("name", "")).strip()
+        spec = ((self.cfg.data.get("mcp") or {}).get("servers") or {}).get(name)
+        if not isinstance(spec, dict) or not spec.get("url") or spec.get("headers"):
+            return {"ok": False, "error": _("no such server: {name}", name=name)}, 404
+        self._mcp_leave(name)
+        try:
+            srv, made = self._mcp_connect(name, spec, again=True)
+        except Exception as e:  # noqa: BLE001 - the answer says why
+            return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
+        self._mcp_join(srv, made)
+        return {"ok": True, "tools": [t.name for t in made]}, 200
+
+    def _mcp_join(self, srv: Any, made: list[Any]) -> None:
         self._mcp_servers.append(srv)
         self.tools = self.tools + made
         with self._chats_lock:
             for c in self._open_chats():
                 for t in made:
                     c.agent.tools.setdefault(t.name, t)
-        return {"ok": True, "tools": [t.name for t in made]}, 200
 
     def mcp_remove(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Stop the server, take its tools out of every chat and its table out of config.toml."""
+        from alice import mcp_login
         from alice.config import remove_config_section, set_env_value
-        from alice.mcp import secret_env, tool_prefix
+        from alice.mcp import secret_env
 
         name = str(d.get("name", "")).strip()
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
@@ -1765,6 +1809,15 @@ class AppState:
         for v in (spec.get("env") or {}).values():
             if str(v).startswith("${" + secret_env(name)):  # a token that was kept for this server alone
                 set_env_value(str(v)[2:-1], "")
+        if spec.get("url"):
+            set_env_value(secret_env(name) + "KEY", "")
+            mcp_login.forget(name)
+        self._mcp_leave(name)
+        return {"ok": True}, 200
+
+    def _mcp_leave(self, name: str) -> None:
+        from alice.mcp import tool_prefix
+
         for srv in [s for s in self._mcp_servers if s.name == name]:
             srv.close()
             self._mcp_servers.remove(srv)
@@ -1774,7 +1827,6 @@ class AppState:
             for c in self._open_chats():
                 for n in [n for n in c.agent.tools if n.startswith(pre)]:
                     del c.agent.tools[n]
-        return {"ok": True}, 200
 
     # Foreground chat: endpoints and other modules (quick bar, phone) operate through these.
     @property
@@ -6460,9 +6512,10 @@ def make_handler(state: AppState):
                     return self._json(*state.workflows_action(p, d))
                 if p == "/api/tools/switch":
                     return self._json(*state.tools_switch(d))
-                if p in ("/api/mcp/add", "/api/mcp/remove"):
+                if p in ("/api/mcp/add", "/api/mcp/remove", "/api/mcp/signin"):
                     try:
-                        return self._json(*(state.mcp_add(d) if p == "/api/mcp/add" else state.mcp_remove(d)))
+                        do = {"add": state.mcp_add, "remove": state.mcp_remove, "signin": state.mcp_signin}[p.rpartition("/")[2]]
+                        return self._json(*do(d))
                     except ValueError as e:
                         return self._json({"ok": False, "error": str(e)}, 400)
                 if p.startswith(("/api/subagents/", "/api/agents/", "/api/skills/")):

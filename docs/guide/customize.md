@@ -117,5 +117,21 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Projects"
 
 Put a secret in `~/.alice/.env` and name it in the server's environment as `${NAME}`.
 
+A server that runs somewhere else (Notion, Linear, GitHub...) needs only its address. If it has a sign-in page, the form
+opens it in your browser; if it wants a key instead, put that in the form. In `config.toml` you sign in afterwards, with
+**Sign in** on the same page:
+
+```toml
+[mcp.servers.notion]
+url = "https://mcp.notion.com/mcp"
+
+[mcp.servers.database]
+url = "https://db.example.com/mcp"
+headers = { Authorization = "Bearer ${DATABASE_KEY}" }
+```
+
+What ALICE asks such a server for leaves your computer. Some servers want your OK before they send or delete something:
+their question comes up in the chat, and only your click answers it.
+
 A server may call its own tools harmless. ALICE doesn't take its word for it; if you do, add
 `trust_annotations = true`. When a server doesn't start, look at `~/.alice/mcp-<name>.log`.

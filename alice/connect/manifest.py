@@ -98,6 +98,7 @@ class Auth:
     # If the service requires the redirect address to be registered in advance (like Spotify), a fixed port is required.
     redirect_port: int = 0
     extra_authorize: dict[str, str] = field(default_factory=dict)
+    resource: str = ""  # RFC 8707: the one server the token is for (remote MCP servers ask for it)
 
 
 @dataclass

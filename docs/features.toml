@@ -113,7 +113,7 @@ id = "claude-code"
 name = "Plan mode, hooks, skills, subagents, MCP"
 area = "Using ALICE"
 summary = "Plan mode, hooks, permission rules, commands, skills, subagents and MCP servers, in the same formats as Claude Code."
-code = ["alice/hooks.py", "alice/skills.py", "alice/subagents.py", "alice/mcp.py", "alice/workflow/"]
+code = ["alice/hooks.py", "alice/skills.py", "alice/subagents.py", "alice/mcp.py", "alice/mcp_http.py", "alice/mcp_login.py", "alice/workflow/"]
 settings = ["ALICE → Tools"]
 docs = ["docs/guide/customize.md", "docs/guide/coding.md"]
 
