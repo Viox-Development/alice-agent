@@ -29,6 +29,7 @@ const _ = (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => v[k]) : s);
 const sxText = (tag, cls, text) => el(tag, cls, text);
 const sxSection = (page, title) => page.appendChild(el("section", "", title));
 const sxField = (ph, v, o) => Object.assign(el(o && o.area ? "textarea" : "input", "sx-field"), { value: v || "", ph });
+const sxNote = (t) => el("p", "sx-note", t);
 const sxEmpty = (t) => el("p", "sx-empty", t);
 const sxBtn = (label, onClick) => Object.assign(el("button", "sx-btn", label), { click: () => onClick() });
 const sxActions = (...b) => { const r = el("div", "sx-actions"); r.append(...b); return r; };
@@ -72,8 +73,8 @@ def test_each_server_shows_its_command_its_state_and_remove():
 def test_add_asks_first_showing_the_command_then_sends_the_form():
     out = run("""
       bar.children[0].click();
-      field(0).value = " gh "; field(1).value = "npx"; field(2).value = "-y @mcp/github"; field(3).value = "A=${A}";
-      await form.children[4].children[0].click();
+      field(0).value = " gh "; field(4).value = "npx"; field(5).value = "-y @mcp/github"; field(6).value = "A=${A}";
+      await form.children[7].children[0].click();
       console.log(JSON.stringify({ shown: !form.hidden, asked, calls, toasts, redraws }));""")
     assert out["shown"] is True
     assert out["asked"] == [["Start gh?", "ALICE runs this program on this computer and asks it for its tools: npx -y @mcp/github"]]
@@ -83,17 +84,17 @@ def test_add_asks_first_showing_the_command_then_sends_the_form():
 
 def test_saying_no_runs_nothing_and_an_error_is_shown():
     out = run("""
-      field(0).value = "gh"; field(1).value = "npx";
+      field(0).value = "gh"; field(4).value = "npx";
       confirmed = false;
-      await form.children[4].children[0].click();
+      await form.children[7].children[0].click();
       const first = calls.length;
       confirmed = true; addReply = { ok: false, error: "gh didn't start: boom" };
-      await form.children[4].children[0].click();
-      field(1).value = "";
-      await form.children[4].children[0].click();
+      await form.children[7].children[0].click();
+      field(4).value = "";
+      await form.children[7].children[0].click();
       console.log(JSON.stringify({ first, calls: calls.length, toasts, redraws }));""")
     assert out["first"] == 1 and out["calls"] == 2  # only the list, then the one add that was confirmed
-    assert out["toasts"] == ["gh didn't start: boom", "a name and a command are needed"] and out["redraws"] == 0
+    assert out["toasts"] == ["gh didn't start: boom", "a name and an address or a command are needed"] and out["redraws"] == 0
 
 
 def test_remove_asks_then_removes_and_redraws():
@@ -105,3 +106,23 @@ def test_remove_asks_then_removes_and_redraws():
     assert out["asked"] == ["Remove files?", "Remove old?"]
     assert out["calls"] == [["/api/mcp/remove", {"name": "files"}]]
     assert out["toasts"] == ["files removed"] and out["redraws"] == 1
+
+
+def test_an_address_is_asked_about_as_an_address_and_sent_without_a_command():
+    out = run("""
+      field(0).value = "notion"; field(1).value = "https://mcp.example.com/mcp"; field(2).value = " k ";
+      await form.children[7].children[0].click();
+      console.log(JSON.stringify({ asked, calls: calls.slice(1), type: field(2).ph }));""")
+    assert out["asked"][0][0] == "Connect notion?" and "https://mcp.example.com/mcp" in out["asked"][0][1]
+    assert out["calls"] == [["/api/mcp/add", {"name": "notion", "url": "https://mcp.example.com/mcp", "key": "k"}]]
+
+
+def test_a_server_with_a_sign_in_page_can_be_signed_in_to_again():
+    out = run("""
+      SERVERS.splice(0, 3, { name: "n", url: "https://a.example/mcp", key: false, command: "", args: [], enabled: true, running: false, tools: 0 },
+        { name: "k", url: "https://b.example/mcp", key: true, command: "", args: [], enabled: true, running: true, tools: 2 });
+      const p2 = el("div"); await sxMcp(p2); const [, , a, b] = p2.children[0].children;
+      await a.acts[0].click();
+      console.log(JSON.stringify({ a: a.acts.map((x) => x.textContent), b: b.acts.map((x) => x.textContent), meta: b.meta, last: calls.at(-1) }));""")
+    assert out["a"] == ["Sign in", "Remove"] and out["b"] == ["Remove"]
+    assert out["meta"] == "https://b.example/mcp · 2 tools" and out["last"] == ["/api/mcp/signin", {"name": "n"}]

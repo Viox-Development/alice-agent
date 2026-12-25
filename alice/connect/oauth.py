@@ -51,6 +51,8 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
     result: dict[str, str] = {}
     want_state = ""
     done = threading.Event()
+    issuer = ""  # who must have answered (RFC 9207); empty: not checked
+    issuer_sent = False  # the service says it always names itself
     timeout = 15  # sec: avoid waiting indefinitely for idle connections (browser pre-connects) that send no request
 
     def log_message(self, *a: Any) -> None:  # silent
@@ -72,6 +74,10 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
             # Not the answer to this sign-in: an old tab, or another page trying the address. The real one can still come.
             self._page(_("Failed"), _("the state did not match"))
             return
+        iss = (q.get("iss") or [""])[0]
+        if type(self).issuer and iss != type(self).issuer and (iss or type(self).issuer_sent) and not type(self).result:
+            # Another service's answer: neither its code nor its error text is used
+            ok, code, err = False, "", _("the answer came from another service")
         if "code" in type(self).result:  # same URL opened a second time (refresh): keep initial result
             title, text = _("Connected"), _("You can close this tab and go back to ALICE.")
         elif ok:
@@ -98,6 +104,8 @@ def permission_url(auth: Auth, client_id: str, redirect: str, state: str, challe
               **auth.extra_authorize}
     if auth.scopes:
         params["scope"] = " ".join(auth.scopes)
+    if auth.resource:
+        params["resource"] = auth.resource
     if auth.pkce:
         params.update(code_challenge=challenge, code_challenge_method="S256")
     return auth.authorize_url + ("&" if "?" in auth.authorize_url else "?") + urllib.parse.urlencode(params)
@@ -110,6 +118,8 @@ def exchange(auth: Auth, name: str, client_id: str, client_secret: str, code: st
     data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client_id}
     if auth.pkce:
         data["code_verifier"] = verifier
+    if auth.resource:
+        data["resource"] = auth.resource
     if client_secret:
         data["client_secret"] = client_secret
     try:
@@ -122,10 +132,12 @@ def exchange(auth: Auth, name: str, client_id: str, client_secret: str, code: st
 
 
 def ask_browser(page: Callable[[str, str, str], str], port: int, timeout: float, open_browser: Callable[[str], Any],
-                say: Callable[[str], None], host: str = "127.0.0.1") -> tuple[str, str, str]:
+                say: Callable[[str], None], host: str = "127.0.0.1", issuer: str = "",
+                issuer_sent: bool = False) -> tuple[str, str, str]:
     """Open page(redirect, state, challenge) in the browser and wait on a port of this computer until it comes back:
     (code, redirect, verifier). port: 0 for any free one. host: how the service wants this computer written."""
-    catcher = type("_Catcher", (_Catcher,), {"result": {}, "want_state": secrets.token_urlsafe(16), "done": threading.Event()})
+    catcher = type("_Catcher", (_Catcher,), {"result": {}, "want_state": secrets.token_urlsafe(16), "done": threading.Event(),
+                                              "issuer": issuer, "issuer_sent": issuer_sent})
     _make_room(port)
     try:
         # Each connection in a separate thread: if the browser opens an idle pre-connection first, a single-thread
@@ -136,7 +148,11 @@ def ask_browser(page: Callable[[str, str, str], str], port: int, timeout: float,
         raise OAuthError(_("could not open the redirect address (port {port}): {error}. Close the program using that port and try again.", port=port, error=e)) from e
     redirect = f"http://{host}:{srv.server_address[1]}/callback"
     verifier, challenge = _pkce()
-    url = page(redirect, catcher.want_state, challenge)
+    try:
+        url = page(redirect, catcher.want_state, challenge)
+    except BaseException:
+        srv.server_close()  # the page couldn't be made (a refused registration): don't keep the port
+        raise
 
     t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
     t.start()
@@ -216,6 +232,8 @@ def _refresh(auth: Auth, name: str, row: dict[str, Any], client_id: str, client_
         # task and health check to produce the same error. When user reconnects, token changes and lock clears.
         raise OAuthError(dead_message(name, str(row.get("refresh_error") or "")))
     data = {"grant_type": "refresh_token", "refresh_token": rt, "client_id": client_id}
+    if auth.resource:
+        data["resource"] = auth.resource
     if client_secret:
         data["client_secret"] = client_secret
     r = _post_patiently(auth.token_url, data)
@@ -294,6 +312,8 @@ GOOGLE_CONNECTIONS = ("google_", "gmail:")  # Connections using Google's OAuth c
 
 
 def dead_message(name: str, why: str = "") -> str:
+    if name.startswith("mcp:"):
+        return _("{name}: the sign-in is invalid. Sign in again in Settings → ALICE → Tools → MCP servers.", name=name[4:])
     cmd = (f"alice connect gmail --account {name[len('gmail:'):]}" if name.startswith("gmail:")
            else f"alice connect {name}")
     text = _("{name}: the sign-in is invalid; sign in again (the provider doesn't accept the refresh token{why}). ALICE "

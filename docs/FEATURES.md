@@ -130,7 +130,7 @@ Plan mode, hooks, permission rules, commands, skills, subagents and MCP servers,
 | | |
 |---|---|
 | Docs | [guide/customize.md](guide/customize.md), [guide/coding.md](guide/coding.md) |
-| Code | [`alice/hooks.py`](../alice/hooks.py), [`alice/skills.py`](../alice/skills.py), [`alice/subagents.py`](../alice/subagents.py), [`alice/mcp.py`](../alice/mcp.py), [`alice/workflow/`](../alice/workflow/) |
+| Code | [`alice/hooks.py`](../alice/hooks.py), [`alice/skills.py`](../alice/skills.py), [`alice/subagents.py`](../alice/subagents.py), [`alice/mcp.py`](../alice/mcp.py), [`alice/mcp_http.py`](../alice/mcp_http.py), [`alice/mcp_login.py`](../alice/mcp_login.py), [`alice/workflow/`](../alice/workflow/) |
 | Settings | ALICE → Tools |
 
 ### Evals

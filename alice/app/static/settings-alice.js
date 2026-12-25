@@ -987,7 +987,7 @@ SX_DRAW.tools = async () => {
 async function sxMcp(page) {
   const d = (await api("/api/mcp")) || {};
   const list = d.servers || [];
-  const sec = sxSection(page, _("MCP servers ({n})", { n: list.length }), _("Programs that give ALICE more tools (GitHub, a database, Blender...). Each one's tools are named mcp__<server>__<tool>."));
+  const sec = sxSection(page, _("MCP servers ({n})", { n: list.length }), _("Services and programs that give ALICE more tools (Notion, GitHub, a database, Blender...). Each one's tools are named mcp__<server>__<tool>."));
   const form = el("div", "sx-sub sx-form");
   form.hidden = true;
   const field = (label, ph, o) => {
@@ -998,16 +998,23 @@ async function sxMcp(page) {
     return f;
   };
   const name = field(_("Name"), _("e.g. github"));
+  const url = field(_("Address"), _("e.g. https://mcp.notion.com/mcp"));
+  const key = field(_("Key"), _("only if the server has no sign-in page"), { type: "password" });
+  form.appendChild(sxNote(_("Or, for a server that runs on this computer:")));
   const cmd = field(_("Command"), _("e.g. npx"));
   const args = field(_("Arguments"), _("e.g. -y @modelcontextprotocol/server-github"));
   const env = field(_("Environment"), _("NAME=value, one a line; a token is kept with your keys"), { area: true });
   env.rows = 3;
   const add = sxBtn(_("Try and add"), async () => {
     const line = [cmd.value.trim(), args.value.trim()].filter(Boolean).join(" ");
-    if (!name.value.trim() || !cmd.value.trim()) { toast(_("a name and a command are needed")); return; }
-    if (!(await confirmDialog(_("Start {name}?", { name: name.value.trim() }), ALICE_WEB ? _("ALICE runs this program in her place on the server and asks it for its tools: {command}", { command: line })
+    const at = url.value.trim();
+    if (!name.value.trim() || !(at || cmd.value.trim())) { toast(_("a name and an address or a command are needed")); return; }
+    if (at) {
+      if (!(await confirmDialog(_("Connect {name}?", { name: name.value.trim() }), _("What ALICE asks this server for leaves this computer: {url}. If it wants a sign-in, the page opens in your browser.", { url: at }), _("Connect")))) return;
+    } else if (!(await confirmDialog(_("Start {name}?", { name: name.value.trim() }), ALICE_WEB ? _("ALICE runs this program in her place on the server and asks it for its tools: {command}", { command: line })
       : _("ALICE runs this program on this computer and asks it for its tools: {command}", { command: line }), _("Start")))) return;
-    const r = await api("/api/mcp/add", { name: name.value.trim(), command: cmd.value.trim(), args: args.value, env: env.value });
+    const r = await api("/api/mcp/add", at ? { name: name.value.trim(), url: at, key: key.value.trim() }
+      : { name: name.value.trim(), command: cmd.value.trim(), args: args.value, env: env.value });
     if (!r || !r.ok) { toast((r && r.error) || _("could not add")); return; }
     toast(_("{name} added · {n} tools", { name: name.value.trim(), n: (r.tools || []).length }));
     sxRedraw();
@@ -1017,10 +1024,16 @@ async function sxMcp(page) {
   for (const x of list) {
     const state = !x.enabled ? _("off in config.toml") : x.running ? _("{n} tools", { n: x.tools }) : _("didn't start; see Health");
     const remove = sxBtn(_("Remove"), async () => {
-      if (!(await confirmDialog(_("Remove {name}?", { name: x.name }), _("The program stops, its tools leave ALICE and its lines leave config.toml."), _("Remove")))) return;
+      if (!(await confirmDialog(_("Remove {name}?", { name: x.name }), x.url ? _("Its tools and its sign-in leave ALICE, and its lines leave config.toml.")
+        : _("The program stops, its tools leave ALICE and its lines leave config.toml."), _("Remove")))) return;
       if (await sxCall("/api/mcp/remove", { name: x.name }, _("{name} removed", { name: x.name }))) sxRedraw();
     }, "d");
-    sec.appendChild(sxItem(x.name, [x.command, ...x.args].join(" ") + " · " + state, [remove], { dot: !x.enabled ? "off" : x.running ? "ok" : "bad", mono: true }));
+    const acts = [remove];
+    if (x.url && !x.key && x.enabled) acts.unshift(sxBtn(_("Sign in"), async () => {
+      toast(_("the sign-in page opens in your browser"));
+      if (await sxCall("/api/mcp/signin", { name: x.name }, _("{name} connected", { name: x.name }))) sxRedraw();
+    }));
+    sec.appendChild(sxItem(x.name, (x.url || [x.command, ...x.args].join(" ")) + " · " + state, acts, { dot: !x.enabled ? "off" : x.running ? "ok" : "bad", mono: true }));
   }
   if (!list.length) sec.appendChild(sxEmpty(_("None yet.")));
   if (webMissing("commands")) pcOnly(sec, "commands");
