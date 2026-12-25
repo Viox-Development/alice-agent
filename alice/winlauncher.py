@@ -1,4 +1,4 @@
-"""Named ALICE processes on Windows (#1198): ALICE.exe, alice-core.exe, alice-helper.exe instead of pythonw.exe.
+"""Named ALICE processes on Windows (#1198): alice-app.exe, alice-core.exe, alice-helper.exe instead of pythonw.exe.
 
 Task Manager names a process by its exe's FileDescription and shows its icon, so every ALICE process used to be a
 row called "Python". Renaming a venv's Scripts\\pythonw.exe doesn't help: that file is only a redirector that starts
@@ -28,8 +28,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROLES = {"app": ("ALICE.exe", "ALICE"), "core": ("alice-core.exe", "ALICE core"),
+# Never name one like a console command in [project.scripts]: file names ignore case on Windows, so the app launcher,
+# once called ALICE.exe, replaced pip's alice.exe in the same folder. `alice` in a terminal then started a bare Python
+# without a console, and the next `pip install -e .` in turn replaced the launcher that the shortcuts open.
+ROLES = {"app": ("alice-app.exe", "ALICE"), "core": ("alice-core.exe", "ALICE core"),
          "helper": ("alice-helper.exe", "ALICE helper")}
+OLD_APP = "alice.exe"  # the app launcher's name until 0.9.0; shortcuts of those installs still point at it
 STAMP = "alice-launchers.json"
 RT_ICON, RT_GROUP_ICON, RT_VERSION = 3, 14, 16
 LANG_EN_US = 0x0409
@@ -79,7 +83,7 @@ def real_python(exe_path: str | Path) -> Path:
     """pythonw.exe in the same folder for one of our launchers (pip, `-X utf8 -` snippets and the venv check want the
     real thing); any other exe unchanged."""
     p = Path(exe_path)
-    if p.name.lower() in {n.lower() for n, _d in ROLES.values()}:
+    if p.name.lower() in {OLD_APP, *(n.lower() for n, _d in ROLES.values())}:
         w = p.with_name("pythonw.exe")
         if w.is_file():
             return w
@@ -243,14 +247,15 @@ def _marker() -> Path:
 
 def shortcuts_current() -> bool:
     try:
-        return _marker().read_text(encoding="utf-8").strip() == str(target_dir())
+        return _marker().read_text(encoding="utf-8").strip() == str(target_dir() / ROLES["app"][0])
     except OSError:
         return False
 
 
 def retarget_shortcuts() -> bool:
-    """Point ALICE.lnk (Start menu, desktop) at ALICE.exe and the autostart entry at alice-core.exe, once per launcher
-    folder. Only shortcuts that start this Python's pythonw/python are changed; their arguments stay."""
+    """Point ALICE.lnk (Start menu, desktop) at alice-app.exe and the autostart entry at alice-core.exe, once per
+    launcher folder. Only shortcuts that start this Python's pythonw/python or the app launcher's old name are changed;
+    their arguments stay."""
     from alice import winident
     from alice.core import service
 
@@ -261,7 +266,7 @@ def retarget_shortcuts() -> bool:
     auto = service.autostart_path()
     if auto.is_file():
         jobs.append((auto, core))
-    ours = {str(target_dir() / n).lower() for n in ("pythonw.exe", "python.exe")} | \
+    ours = {str(target_dir() / n).lower() for n in ("pythonw.exe", "python.exe", OLD_APP)} | \
         {str(base_dir() / n).lower() for n in ("pythonw.exe", "python.exe")}
 
     def q(x: object) -> str:
@@ -279,7 +284,7 @@ def retarget_shortcuts() -> bool:
         return False
     winident.stamp_shortcut([lnk for lnk, _e in jobs if lnk.name == "ALICE.lnk"])  # saving may drop the AUMID
     try:
-        _marker().write_text(str(target_dir()), encoding="utf-8")
+        _marker().write_text(str(target_dir() / ROLES["app"][0]), encoding="utf-8")
     except OSError:
         pass  # done again next start; harmless
     return True

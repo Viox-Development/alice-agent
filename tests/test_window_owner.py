@@ -66,8 +66,8 @@ def test_open_starts_the_window_as_a_child_once(monkeypatch):
 def test_the_named_launcher_is_used_when_there_is_one(monkeypatch, tmp_path):
     from alice import winlauncher
 
-    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "ALICE.exe" if role == "app" else None)
-    assert host.window_argv()[0] == str(tmp_path / "ALICE.exe")
+    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "alice-app.exe" if role == "app" else None)
+    assert host.window_argv()[0] == str(tmp_path / "alice-app.exe")
 
 
 def test_before_the_app_is_up_the_window_waits_for_it(monkeypatch):
@@ -239,8 +239,8 @@ def test_same_home_window_checks_the_command_and_the_home(monkeypatch, tmp_path)
         def environ(self):
             return {"ALICE_HOME": self._home} if self._home else {}
 
-    procs = {1: P(["ALICE.exe", "-m", "alice", "app", "--child"], str(host.alice_home())),
-             2: P(["ALICE.exe", "-m", "alice", "app"], str(tmp_path / "other")),
+    procs = {1: P(["alice-app.exe", "-m", "alice", "app", "--child"], str(host.alice_home())),
+             2: P(["alice-app.exe", "-m", "alice", "app"], str(tmp_path / "other")),
              3: P(["notepad.exe"], str(host.alice_home()))}
     monkeypatch.setattr(psutil, "Process", lambda pid: procs[pid])
     assert host.same_home_window(1) and not host.same_home_window(2) and not host.same_home_window(3)
@@ -255,17 +255,17 @@ def test_if_alice_exe_cannot_start_pythonw_opens_the_window(monkeypatch, tmp_pat
 
     def popen(argv, **kw):
         tried.append(argv[0])
-        if argv[0].endswith("ALICE.exe"):
+        if argv[0].endswith("alice-app.exe"):
             raise PermissionError("quarantined")
         return _Proc()
 
     monkeypatch.setattr(winident, "focus_window", lambda title, owner=None: False)
-    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "ALICE.exe")
+    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "alice-app.exe")
     monkeypatch.setattr(runtime, "python", lambda: tmp_path / "pythonw.exe")
     owner = WindowOwner(SimpleNamespace(), popen=popen)
     ok = owner.open()
     assert ok is True
-    assert tried == [str(tmp_path / "ALICE.exe"), str(tmp_path / "pythonw.exe")]
+    assert tried == [str(tmp_path / "alice-app.exe"), str(tmp_path / "pythonw.exe")]
 
 
 def test_a_request_the_core_cannot_serve_is_not_acknowledged(monkeypatch):
