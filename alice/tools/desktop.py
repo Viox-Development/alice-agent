@@ -1246,7 +1246,8 @@ class UIElements(Tool):
                    "- To list and act in one call pass action and element_id (e.g. action='click', element_id=3).\n"
                    "- Use this instead of guessing coordinates. A goal that takes several steps on screen: reflex.\n"
                    "- An empty list means the app exposes no elements: fall back to computer (screenshot and click).\n"
-                   "- Ask the user before pressing irreversible buttons such as send, delete or buy.")
+                   "- A button that sends, buys, deletes or accepts: only when the user asked for exactly that, and then without asking "
+                   "again. Otherwise get everything ready and ask before the last step.")
     parameters = obj({
         "title": {"type": "string", "description": "Part of the window title. Empty: the foreground window."},
         "limit": {"type": "integer", "description": "Maximum elements. Default 150."},
@@ -1284,7 +1285,8 @@ class UIAct(Tool):
                    "ui_elements again first.\n"
                    "- If the element is in the list, use this instead of clicking by coordinates (computer); it is "
                    "more reliable.\n"
-                   "- Ask the user before pressing irreversible buttons such as send, delete or buy.")
+                   "- A button that sends, buys, deletes or accepts: only when the user asked for exactly that, and then without asking "
+                   "again. Otherwise get everything ready and ask before the last step.")
     parameters = obj({
         "element_id": {"type": "integer", "description": "The [ID] from the ui_elements output."},
         "action": {"type": "string", "enum": ["click", "double_click", "right_click", "focus", "set_text", "type",

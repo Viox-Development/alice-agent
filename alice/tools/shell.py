@@ -353,8 +353,8 @@ class RunCommand(Tool):
         "ones in one command with ';' (5.1 has no '&&').\n"
         "- For Python code pass python instead of command: the code goes through as is, no quote escaping needed. "
         "Use stdin for input.\n"
-        "- In long output repeated lines are merged and error lines are kept even from the middle; the full output "
-        "is written to a file."
+        "- Long output is shortened (error lines stay); all of it is in a file. The user may not see the output: tell them "
+        "what counts."
     )
     parameters = obj({
         "command": {"type": "string", "description": "Command to run, e.g. 'git status' or 'python -m pytest -q'. "

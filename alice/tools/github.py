@@ -755,8 +755,8 @@ class Git(Tool):
         "status/diff/log/branches/audit: reading. switch: switch branch (create=true creates a new one). commit: "
         "stages files or all=true and commits (changes with .env or keys are refused). pull. push: sends the branch "
         "to origin; a push to a protected branch such as main/master, or with force, asks for approval.\n"
-        "Rule: don't work on a protected branch; first switch create=true to open a branch, commit, push, then github "
-        "pr_create.\n"
+        "Commit or push only when the user asked for it. Not on a protected branch: first switch create=true, then commit, "
+        "push, github pr_create. Look at status and diff before a commit, and take in only what belongs to it.\n"
         "worktree: open a separate working copy of the same repository (branch; created with create=true if missing) "
         "and move there: to work on another branch without touching the current changes. worktrees: list. "
         "worktree_remove: remove the copy at path (refused if it has uncommitted changes)."
@@ -1022,7 +1022,8 @@ GH_DANGER = {"pr_merge", "pr_close"}
 class GitHub(Tool):
     name = "github"
     description = (
-        "GitHub, with the user's key; an empty repo means the working folder's origin.\n"
+        "GitHub, with the user's key; an empty repo means the working folder's origin. @name "
+        "in a text notifies that person.\n"
         "repos, clone (clones into ~/GitHub and moves there), prs, pr_view, checks, issues. pr_create: pushes the "
         "branch and opens a PR (not from a protected branch). pr_comment, issue_create. pr_merge/pr_close: ask for "
         "approval; doesn't merge while CI is red/running.\n"

@@ -419,7 +419,7 @@ class WebSearch(Tool):
     description = ("Searches the web and returns result titles, URLs, and snippets without opening anything on screen. "
                    "Use for current information, news, prices, or unfamiliar topics; follow up with web_fetch (with prompt) "
                    "for details.\n"
-                   "- Restrict results to specific sites with allowed_domains.\n"
+                   "- After an answer from results, give the links you used.\n"
                    "- If the user wants to view the search in their browser, use windows action=navigate.")
     parameters = obj({
         "query": {"type": "string", "description": "Search query, e.g. 'Ankara weather tomorrow'."},

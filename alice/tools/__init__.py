@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+
 from alice.tools import (agentkit, apps, companions, blender, browser, computer, core, crawl, desktop, diagnostics, extras, files, findfiles, flight, game, github, guidetool, drawtool, soundtool, sketch, play,
                          gmail, groups, hands, home, images, meta, monitor, nowtool, patch, permshare, hooks_usage, phonecall, preview, react, review, selftool, sessions, shell, system,
                          tasks, timelinetool, web, workflow, worktools)
@@ -19,12 +21,19 @@ def all_tools(config=None, emit=lambda s: None, host: str | None = None) -> list
     host: where the chat runs, this machine by default. A cloud chat (#1050) gets only the tools that don't need the
     PC and have a confined implementation (alice/tools/placement.py). In the browser (hosts.WEB) alice/places.py says
     which there are."""
-    from alice import hosts, places, plugins
+    from alice import feature_flags, hosts, places, plugins
 
     from alice.connect import connector_tools
 
     cloud = hosts.is_cloud(hosts.this_host()) or host == hosts.CLOUD
     tools = builtin_tools()
+    if config is not None and feature_flags.enabled("stream_commands", config):
+        from alice.tools.computer import FLOWING_TASK
+
+        for i, t in enumerate(tools):
+            if t.name == "computer_task":  # a copy: the tools themselves are shared by every chat
+                tools[i] = t = copy.copy(t)
+                t.description = FLOWING_TASK
     if cloud:
         from alice.tools.placement import for_cloud
 

@@ -321,3 +321,16 @@ def test_computer_task_streams_only_when_it_is_turned_on(real, monkeypatch):
 def test_no_thread_is_left():
     agent(Desk(), "enter", "stop ok")[0].run("x")
     assert not [t for t in threading.enumerate() if t.name == "alice-flow-hand"]
+
+
+def test_the_model_is_not_told_that_it_is_slow_when_it_flows():
+    from alice.tools import all_tools
+    from tests.conftest import make_config
+
+    def text(on):
+        cfg = make_config({"brain": ["a:m"]})
+        cfg.data["computer_use"] = {"stream_commands": on}
+        return next(t.description for t in all_tools(cfg) if t.name == "computer_task")
+
+    assert "SLOW" not in text(True) and "SLOW" in text(False)  # nor does the first leave its mark on the second
+    assert 40 <= len(text(True)) <= 1000

@@ -418,8 +418,7 @@ class ReadFile(Tool):
     description = ("Reads a file's contents with line numbers; images come back as images, PDF, Word, Excel, PowerPoint, "
                    "OpenDocument, EPUB and mail as text, .ipynb as cells, an archive as the list of what is in it, a sound "
                    "or video file as what is said in it.\n"
-                   "- Read a file before editing it; copy from here into edit_file exactly (without the line "
-                   "numbers).\n"
+                   "- Read a file before editing it. Don't read one again that you just edited: a failed edit says so.\n"
                    "- In a big file, find the place with grep, then read with offset/limit or symbol.\n"
                    "- With symbol (e.g. 'my_func'), the block of that definition in the file is read.")
     parameters = obj({

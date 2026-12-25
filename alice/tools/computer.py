@@ -770,6 +770,17 @@ class Computer(Tool):
         return ToolResult(f"{msg}{tail}")
 
 
+# With [computer_use] stream_commands it is no slow fallback any more (alice/flow.py): the first words above would keep the model from it.
+FLOWING_TASK = (
+    "Does a longer job on the screen by itself, looking and acting until it is finished: several windows or pages, a form over "
+    "many screens, copying from one app to another, a place with nothing readable to click. Each command is done while the next "
+    "one is written.\n"
+    "- Give the whole job in goal, with every name, text and number, and what is to be seen when it is done.\n"
+    "- One or two clicks: reflex. Opening apps, files, commands: their own tools. Games: game. Only one runs at a time; don't start "
+    "it again while it runs.\n"
+    "- It stops before what can't be undone and at logins, passwords and payments; tell the user what is left for them.")
+
+
 class ComputerTask(Tool):
     name = "computer_task"
     description = (
@@ -879,7 +890,7 @@ class Look(Tool):
         "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
         "the choice depends on it.\n"
         "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
-        "It clicks nothing. To act on what you read, call reflex with the name as it is written there; to show it, draw. "
+        "If it is still unclear, say so. It clicks nothing. To act on what you read, call reflex with the name as it is written there; to show it, draw. "
         "With picture = \"close_up\" both take a place in this picture."
     )
     parameters = obj({

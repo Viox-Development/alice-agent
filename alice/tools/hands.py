@@ -1100,7 +1100,8 @@ class Hands(Tool):
         "- For one named button or link use reflex: it finds it by its name. For a drawing use sketch.\n"
         "- Every call costs two seconds in which nothing happens: hand over the whole stretch you can foresee, a form, a way through menus, "
         "a round of a game. What will only come up later has no point yet: give its name as `on`; it is waited for and found then. "
-        "Say with `see` what must be there after a step; if it isn't, the rest is not done and you get the picture.\n"
+        "Say with `see` what must be there after a step; if it isn't, the rest is not done and you get the picture. After a click "
+        "into a field, that is the field you mean to type in.\n"
         "- The same again and again: repeat. Work that has to go on without a pause: more.\n"
         "Points are [y, x], each 0-1000 of the newest screen picture, y first."
     )

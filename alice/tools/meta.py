@@ -137,18 +137,16 @@ class Memory(Tool):
 
 class Task(Tool):
     name = "task"
-    description = ("Starts a subagent with its own clean context for an independent job (research, a search in a big "
-                   "folder, a long subtask); only its result comes back, so this conversation doesn't fill up. It does "
-                   "not see this conversation: put everything it needs in prompt. Not for one- or two-call jobs.\n"
-                   "- Parallel: for independent jobs call several tasks in the same reply.\n"
-                   "- background=true: it runs while you and the user keep chatting; the result arrives as a "
-                   "'[Subagent aN ...]' message. Don't guess its result meanwhile.\n"
-                   "- id: a follow-up message to a subagent that already ran (aN); it remembers what it found.\n"
-                   "- Status and stopping: subagents (list/stop); the user sees them in the Agents tab.\n"
-                   "- A new one can get its own model (your family, sized to the job), permission_mode, thinking and "
-                   "folder; its permission questions come to you.\n"
-                   "- A job the user should follow in Focus: session. A big job split among parallel agents with "
-                   "review: team.")
+    description = ("Starts a subagent with a clean context for independent work: something to run in parallel, a side quest, "
+                   "an answer that takes reading many files. It costs more than it looks: it knows only your prompt, you see "
+                   "only its summary, and its mistakes sound as sure as its findings. A handful of calls you do yourself.\n"
+                   "- Brief it like a colleague: the goal, what you already ruled out, where to look, how far to go. For a "
+                   "review give it the code, not your conclusion.\n"
+                   "- What you gave away you don't also do yourself. Never guess or make up a result that hasn't come. The user "
+                   "doesn't see its report: pass on what matters.\n"
+                   "- Several independent jobs: several calls in one reply. background=true: the result comes as a "
+                   "'[Subagent aN ...]' message. id: goes on with one that already ran. subagents: list/stop.\n"
+                   "- To follow in Focus: session. Many agents with review: team.")
     parameters = obj({
         "prompt": {"type": "string", "description": "The complete task for the subagent: what to do, where, what to "
                                                     "return. With id: the new message to send it."},
