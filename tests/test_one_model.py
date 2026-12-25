@@ -2069,7 +2069,9 @@ def test_the_open_microphone_shows_the_screen_at_every_new_sentence(monkeypatch)
     monkeypatch.setattr(one_model, "PAUSE", 0.05)
     time.sleep(0.1)
     s.hear(LOUD)
+    monkeypatch.setattr(one_model, "PAUSE", 60)  # still the same sentence, however long a busy machine takes to get here
     s.hear(LOUD)
+    monkeypatch.setattr(one_model, "PAUSE", 0.05)
     assert stills() == 2 and "audio" in ws.sent[-1]["realtimeInput"]  # before the words, once a sentence
     s.hear(QUIET)
     time.sleep(0.1)
