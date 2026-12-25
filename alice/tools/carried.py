@@ -5,13 +5,18 @@ moment, the button is up again before drag and drop has begun: the thing stays w
 of eight was lost that way now and then, and the step came back as done.
 
 Windows runs drag and drop itself, for every program, and while it does, the mouse belongs to a window of its own. So it can
-be seen whether something is being carried. Lines, sliders and windows that are moved are not carried in this sense."""
+be seen whether something is being carried. Lines, sliders and windows that are moved are not carried in this sense.
+
+The first thing of a call is the hard one: nothing has shown yet that things are carried here at all. But a line, a slider and a
+window can be seen where the mouse went, while the button is still down. Where nothing is to be seen there, it is waited for
+too. A game that is swiped looks the same, so a window in which that wait was for nothing does not get it again."""
 
 from __future__ import annotations
 
 import ctypes
 import sys
 import time
+from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from typing import Any
@@ -29,6 +34,14 @@ class _Gui(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND), ("focus", wintypes.HWND),
                 ("capture", wintypes.HWND), ("menu", wintypes.HWND), ("moved", wintypes.HWND), ("caret", wintypes.HWND),
                 ("at", wintypes.RECT)]
+
+
+IDLE: set[int] = set()  # windows in which a first thing was waited for and nothing was picked up
+
+
+def in_front() -> int:
+    """The window in front, 0 where that can't be told."""
+    return int(ctypes.windll.user32.GetForegroundWindow() or 0) if sys.platform == "win32" else 0
 
 
 def carrying() -> bool | None:
@@ -52,13 +65,26 @@ class Carry:
 
     picked: int = 0  # that were seen to be picked up
     left: list[int] = field(default_factory=list)  # steps that weren't
+    look: Callable[[], Any] | None = None  # a picture of the screen
+    shows: Callable[[Any, tuple[int, int]], bool] | None = None  # is there anything new at the point since that picture?
 
-    def hold(self, step: int, grip: float, rest: Any, nudge: Any) -> bool:
+    def before(self) -> Any:
+        """Right before the press: the picture that tells later whether the drag shows anything. None: it isn't needed."""
+        if self.look is None or self.picked or len(self.left) >= 3 or carrying() is None or in_front() in IDLE:
+            return None
+        return self.look()
+
+    def hold(self, step: int, grip: float, rest: Any, nudge: Any, was: Any = None, at: tuple[int, int] = (0, 0)) -> bool:
         """Over the place where it goes, with the button still down: `grip` seconds, or until it was picked up.
-        After three that weren't, the call has other things to drag too, and none of them waits longer."""
-        start, late = time.monotonic(), False
+        After three that weren't, the call has other things to drag too, and none of them waits longer. `was`: the picture from
+        `before`, `at`: where the mouse is now."""
+        start, late, longer = time.monotonic(), False, False
         end = start + (LATE if self.picked and len(self.left) < 3 else grip)
-        while not (carried := carrying()) and time.monotonic() < end:
+        while not (carried := carrying()):
+            if time.monotonic() >= end:
+                if longer or was is None or self.shows is None or self.shows(was, at):
+                    break
+                longer, end = True, start + max(LATE, grip)
             if carried is None:
                 rest(start + grip)
                 return False
@@ -66,8 +92,11 @@ class Carry:
             rest(time.monotonic() + 0.01)
         if not carried:
             self.left.append(step)
+            if longer:
+                IDLE.add(in_front())
             return False
         self.picked += 1
+        IDLE.discard(in_front())
         for px in NUDGE if late else ():
             nudge(px)
             rest(time.monotonic() + 0.015)

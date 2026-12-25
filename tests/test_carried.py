@@ -51,10 +51,14 @@ def windows(desk, monkeypatch):  # noqa: F811
     monkeypatch.setattr(carried, "carrying", carrying)
     monkeypatch.setattr(carried, "time", clock)
     monkeypatch.setattr(hands, "time", clock)
+    monkeypatch.setattr(carried, "in_front", lambda: 7)
+    monkeypatch.setattr(carried, "IDLE", set())
+    shown = {"there": True}
+    monkeypatch.setattr(hands, "shows_at", lambda *a: shown["there"])  # a line or a slider is seen where the mouse went
     pictures = iter(range(1000))
     monkeypatch.setattr(hands, "picture", lambda monitor: next(pictures))
     monkeypatch.setattr(hands, "what_changed", lambda *a, **k: True)
-    desk.late, desk.dropped, desk.clock = late, state["dropped"], clock
+    desk.late, desk.dropped, desk.clock, desk.shown = late, state["dropped"], clock, shown
     return desk
 
 
@@ -100,3 +104,37 @@ def test_elsewhere_than_on_windows_a_drag_is_as_it_was(desk, monkeypatch):  # no
     monkeypatch.setattr(carried.sys, "platform", "linux")
     assert carried.carrying() is None
     assert "picked up" not in desk.do(card(1), card(2))
+
+
+def test_the_first_thing_is_waited_for_when_nothing_shows_that_it_is_a_line(windows):
+    """The first two cards of eight stayed behind: until one was picked up, none was given more than a moment."""
+    windows.shown["there"] = False
+    windows.late[:] = [0.7, 0.02]
+    text = windows.do(card(1), card(2))
+    assert windows.dropped == [0, 1] and hands.NOT_SEEN not in text
+
+
+def test_a_game_that_is_swiped_is_waited_for_once(windows):
+    windows.shown["there"] = False
+    windows.late[:] = [None] * 2 + [0.02, 0.7]
+
+    def took(*steps):
+        start = windows.clock.now
+        windows.do(*steps)
+        return windows.clock.now - start
+
+    first, second = took(card(1)), took(card(1))
+    assert first >= carried.LATE and second < first - 0.5 and carried.IDLE == {7}
+    windows.do(card(1))  # once something was picked up there, things are waited for again
+    windows.do(card(2))
+    assert windows.dropped == [2, 3] and not carried.IDLE
+
+
+def test_what_a_drag_shows_is_looked_for_where_the_mouse_is(monkeypatch):
+    from PIL import Image
+
+    screen, was = hands.Region(0, 0, 1000, 800), Image.new("RGB", (1000, 800), "white")
+    now = was.copy()
+    now.paste("black", (90, 90, 110, 110))  # the card is lit up where it was taken
+    monkeypatch.setattr(hands, "picture", lambda monitor: now)
+    assert hands.shows_at(screen, 1, was, (100, 100)) and not hands.shows_at(screen, 1, was, (600, 500))
