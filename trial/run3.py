@@ -92,8 +92,17 @@ try:
             w=A.h.create_resource_object("window",place.deepest); w.grab_pointer(False,0x4,0,1,0,0,0); A.h.allow_events(1,0); A.h.xtest_fake_input(4,5); A.h.allow_events(how,0); A.h.ungrab_pointer(0); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
     chk("wheel replayed",lambda:grabbed(2),has("wheel",3))
     pause=True; time.sleep(.1); moved[0]=0
-    chk("the user's wheel over her window, theirs in front",lambda:uwheel(tx+100,ty+200),has("wheel",3))
+    chk("the user's wheel over a window behind",lambda:uwheel(tx+100,ty+200),has("wheel",3))
     pause=False
+    moved[0]=0
+    chk("wheel plain, target told active",lambda:(at(),A.focus(hand._go(tx+110,ty+210).client,True),time.sleep(.2),plain()),has("wheel",3)) if 0 else None
+    def many(b): at(); [ (A.h.xtest_fake_input(4,b),A.h.xtest_fake_input(5,b),A.h.sync(),time.sleep(.05)) for _ in range(4)]
+    chk("wheel up",lambda:many(4),has("wheel",3)); chk("wheel sideways",lambda:many(7),has("wheel",3))
+    uclick(tx+190,ty+30); time.sleep(.5); print("front is hers",active()!=front); moved[0]=0
+    chk("wheel while her window is in front",lambda:(at(),plain()),has("wheel",3))
+    uclick(u.r["x"]+100,u.r["y"]+80); time.sleep(.5); moved[0]=0
+    x.client_pointer(d,t.r["xid"],A.pair[0]); time.sleep(.3)
+    chk("wheel with her pointer as the client's",lambda:(at(),plain()),has("wheel",3)); x.client_pointer(d,t.r["xid"],2)
     chk("wheel plain again",lambda:(at(),plain()),has("wheel",3))
     q=root.create_window; print("deepest",hand._go(tx+110,ty+210),"xid",t.r["xid"])
     print("ready",t.r,"front",front,"user",u.r); print("her devices",[tuple(e)[:5] for e in x.devices(d)])
