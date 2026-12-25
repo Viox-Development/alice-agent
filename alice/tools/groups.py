@@ -45,6 +45,11 @@ LIVE_CORE = frozenset({"load_tools", "ask_user", "web_search"})
 LIVE_PRELOAD = frozenset({"windows", "browser", "reflex"})
 
 
+# What a chat needs because of where it stands (prompts.PLACES): the coordinator sees every task, a task keeps its own state.
+PLACE_TOOLS: dict[str, frozenset[str]] = {
+    "main": frozenset({"tasks"}), "scene": frozenset({"tasks"}), "task": frozenset({"this_task"})}
+
+
 def preload_set(setting: Any, project: bool = False) -> frozenset[str]:
     """The tools [agent] preload_tools asks for: true/missing = PRELOAD (PRELOAD_CODE in a code project),
     false = none, a list = exactly those names."""
@@ -72,7 +77,7 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
               r"sembol|referans"),
     "plan": ({"todo_write", "next_step", "monitor", "session", "run_plan", "task_control", "task", "subagents",
               "agent_defs", "process_output", "process_stop", "process_wait", "skill", "exit_plan_mode",
-              "enter_plan_mode", "notify", "advisor", "workflow"},
+              "enter_plan_mode", "notify", "advisor", "workflow", "tasks", "this_task", "chats"},
              "multi-step work plan and to-do list, end-of-turn summary box, subagents, workflows of many agents, starting/handing off a "
              "separate chat, watching in the background and coming back on an event, output/waiting/stopping of a "
              "background command, skills, plan approval",
@@ -240,6 +245,10 @@ TOOL_HINTS: dict[str, str] = {
     "monitor": r"\bizle\b|\bwatch\b|bitince|bitti(ğ|g)inde|haber ver|monitor",
     "notify": r"haber ver|bildir|notify",
     "session": r"ayrı (sohbet|oturum)|devret|new session|hand ?off",
+    "tasks": r"görev(ler|lerim|leri)?\b|odak\b|\btasks?\b|\bfocus\b|öneri(ler|leri)?\b|ne durumda|where does .* stand",
+    "this_task": r"(?!)",  # a task has it from the start (PLACE_TOOLS); nowhere else is there one to keep
+    "chats": r"(geçen|önceki|eski) (sohbet|konuş)|ne konuş(muş)?tu[kğ]|konuşmuştuk|demiştim|söylemiştim|past chats?|"
+             r"(we|did we) (talk|discuss)|I told you",
     "skill": r"beceri|\bskill",
     "enter_plan_mode": r"plan modu|plan mode|önce plan",
     "exit_plan_mode": r"plan modu|plan mode",

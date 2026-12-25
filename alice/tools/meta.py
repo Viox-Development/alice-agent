@@ -716,16 +716,19 @@ class AskUser(Tool):
                    "Example: there are two reasonable ways and the choice changes the result, or a needed piece of "
                    "information (which account, which folder) is missing. If the job is DONE and you only want to "
                    "suggest the next step, use next_step, not this. Put the option you recommend first; the user can "
-                   "also type an answer that is not in the list.")
+                   "also type an answer that is not in the list. wait=false: the question stands while you go on with "
+                   "everything that doesn't depend on it; the answer arrives as a message, and the turn stays open for it.")
     parameters = obj({
         "question": {"type": "string", "description": "One clear question that names what is being decided, e.g. 'Which folder should the report go in?'."},
         "options": {"type": "array", "items": {"type": "string", "description": "Option: short label, optionally ' — "
                                                                                 "' and a description."}, "description": "2-5 options."},
         "multi": {"type": "boolean", "description": "Can several be chosen? Default false."},
+        "wait": {"type": "boolean", "description": "Default true. false: don't stop for the answer, there is other work to do meanwhile."},
     }, ["question", "options"])
     risk = READ
 
-    def run(self, ctx: ToolContext, question: str, options: list[str], multi: bool = False) -> ToolResult:
+    def run(self, ctx: ToolContext, question: str, options: list[str], multi: bool = False,
+            wait: bool = True) -> ToolResult:
         ui = getattr(ctx.state.get("agent"), "ui", None)
         # Must be defined on the class: sub-agent/voice __getattr__ silently returns a function for any name.
         ask = getattr(ui, "ask_choice", None) if callable(getattr(type(ui), "ask_choice", None)) else None
@@ -737,6 +740,12 @@ class AskUser(Tool):
         if not callable(ask):
             return ToolResult("Choice questions can't be shown in this interface (voice conversation or unattended run). "
                               "Ask the question and the options briefly in your answer, then stop and wait for the user's answer.")
+        agent = ctx.state.get("agent")
+        later = getattr(ui, "ask_later", None) if callable(getattr(type(ui), "ask_later", None)) else None
+        if not wait and callable(later) and not getattr(agent, "is_child", False):
+            agent.open_questions.append(later(question, opts, bool(multi)))
+            return ToolResult("The question is on the user's screen. Go on with what doesn't depend on it; don't guess the "
+                              "answer. It arrives as a message; when nothing else is left, end your answer and it is waited for.")
         from alice.modes import drive
 
         with drive.question(step=False) as q:  # reaching for the answer is not taking the mouse back (#1581)
@@ -905,17 +914,22 @@ class SuggestTask(Tool):
         "prompt": {"type": "string", "description": "The complete task for when it is accepted: what, where, what "
                                                    "should be true when done."},
         "why": {"type": "string", "description": "One sentence: why this is worth doing now."},
+        "source_id": {"type": "string", "description": "What it comes from, the same every time: a mail's id, a PR or "
+                                                       "issue url, a file path. Keeps one matter from being suggested twice."},
     }, ["title", "prompt"])
     risk = READ
 
     def summary(self, args: dict[str, Any]) -> str:
         return str(args.get("title") or "")
 
-    def run(self, ctx: ToolContext, title: str, prompt: str, why: str = "") -> ToolResult:
+    def run(self, ctx: ToolContext, title: str, prompt: str, why: str = "", source_id: str = "") -> ToolResult:
         from alice import work
 
+        if work.was_dismissed(title, source_id):
+            return ToolResult("Not suggested: the user set this aside lately. Bring it up again only if they do.")
+
         try:
-            row = work.add_suggestion(title, prompt, why, str(ctx.state.get("session_id") or ""))
+            row = work.add_suggestion(title, prompt, why, str(ctx.state.get("session_id") or ""), source_id)
         except ValueError as e:
             raise ToolError(str(e)) from None
         publish = ctx.state.get("publish")

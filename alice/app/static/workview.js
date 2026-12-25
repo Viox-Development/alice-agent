@@ -11,6 +11,7 @@ const WV_STATES = {
   review: () => _("Ready for review"),
   stopped: () => _("Stopped before the end"),
   wait: () => _("Waiting for the usage limit"),
+  held: () => _("Waiting for someone else"),
   done: () => _("Done"),
   idle: () => _("Idle"),
   paused: () => _("Paused partway"),
@@ -76,6 +77,7 @@ function wvTaskState(w) {
   if (t.phase === "needs_approval" || t.phase === "needs_answer") return "needs";
   if (t.state === "running") return "run";
   if (t.state === "done" || t.archived) return "done";
+  if (t.phase === "waiting") return "held";
   if (t.outcome === "limit" || t.phase === "limit_wait") return "wait";
   if (t.phase === "unknown") return "unknown";
   if (["error", "denied", "step_limit", "budget"].includes(t.outcome)) return "stopped";

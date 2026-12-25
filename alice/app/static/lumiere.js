@@ -1774,7 +1774,7 @@ paneRows = function () {
   for (const w of WORK.tasks || []) {
     const run = w.state === "running";
     const st = wvTaskState(w), needs = st === "needs";
-    rows.push({ key: "w:" + w.id, kind: { needs: "needs", run: "run", wait: "wait", stopped: "err", unknown: "err", paused: "off" }[st] || "ready", title: w.title || _("(untitled)"), ago: w.updated,
+    rows.push({ key: "w:" + w.id, kind: { needs: "needs", run: "run", wait: "wait", held: "wait", stopped: "err", unknown: "err", paused: "off" }[st] || "ready", title: w.title || _("(untitled)"), ago: w.updated,
       group: run || needs ? "now" : "later", meta: [wvStateLabel(st), wvTaskLine(w, luAgo) || w.summary || ""], work: w });
   }
   // marked done in the last days: still listed, so a wrong click can be undone ("Mark as not done")

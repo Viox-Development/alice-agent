@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import threading
 import time
@@ -112,20 +113,47 @@ def archive_created(path: str) -> bool:
 
 
 # ----------------------------------------------------------------------- Suggested
-def add_suggestion(title: str, prompt: str, why: str = "", source: str = "") -> dict[str, Any]:
+DISMISSED_DAYS = 14
+
+
+def was_dismissed(title: str, source_id: str = "", now: float | None = None) -> bool:
+    """Did the user set this proposal aside in the last two weeks? By what it comes from, else by its title."""
+    since = (now or time.time()) - DISMISSED_DAYS * 86400
+    title, source_id = " ".join(title.split()).lower(), source_id.strip()
+    return any(float(r.get("ts") or 0) >= since and (r.get("title") == title or (source_id and r.get("source_id") == source_id))
+               for r in _load("dismissed.json"))
+
+
+def dismiss_suggestion(sid: str) -> dict[str, Any] | None:
+    """Take a proposal away and remember it, so the same one isn't back tomorrow."""
+    row = take_suggestion(sid)
+    if row is not None:
+        now = time.time()
+        with _lock:
+            old = [r for r in _load("dismissed.json") if float(r.get("ts") or 0) >= now - DISMISSED_DAYS * 86400]
+            _save("dismissed.json", [{"title": str(row.get("title") or "").lower(),
+                                      "source_id": str(row.get("source_id") or ""), "ts": now}, *old][:200])
+    return row
+
+
+def add_suggestion(title: str, prompt: str, why: str = "", source: str = "", source_id: str = "") -> dict[str, Any]:
     title = " ".join(title.split())[:120]
     prompt = prompt.strip()[:4000]
     if not title or not prompt:
         raise ValueError("a suggestion needs a title and a prompt")
     with _lock:
         rows = _load("suggested.json")
-        same = next((r for r in rows if r.get("title", "").lower() == title.lower()), None)
+        source_id = source_id.strip()[:300]
+        same = next((r for r in rows if r.get("title", "").lower() == title.lower()
+                     or (source_id and r.get("source_id") == source_id)), None)
         if same:  # the same proposal again: refresh it, don't list it twice
             same.update({"prompt": prompt, "why": why.strip()[:600], "ts": time.time()})
             _save("suggested.json", rows)
             return same
         row = {"id": secrets.token_hex(4), "title": title, "prompt": prompt, "why": why.strip()[:600],
                "source": source[:60], "ts": time.time()}
+        if source_id:
+            row["source_id"] = source_id
         rows.insert(0, row)
         _save("suggested.json", rows[:MAX_SUGGESTED])
         return row
@@ -148,6 +176,50 @@ def take_suggestion(sid: str) -> dict[str, Any] | None:
 # ----------------------------------------------------------------------- Tasks: ALICE's work chats
 def task_meta(parent: str) -> dict[str, Any]:
     return {"parent": parent, "started": time.time()}
+
+
+# What a task says about itself, next to what the app sees of it: the goal, when it is due, who or what it waits for and
+# the proof that it is finished. Kept in the task's meta.
+TASK_FIELDS = {"goal": 400, "due": 40, "waiting_on": 200, "done_note": 400, "source": 300}
+
+
+def update_task(sid: str, **fields: Any) -> dict[str, Any] | None:
+    """Set the task's own fields ("" removes one). None: no such task."""
+    from alice import session
+
+    task = (session.load_meta().get(sid) or {}).get("task")
+    if not isinstance(task, dict):
+        return None
+    new = dict(task)
+    for k, v in fields.items():
+        if k not in TASK_FIELDS:
+            raise ValueError(f"unknown field: {k}")
+        text = " ".join(str(v or "").split())[:TASK_FIELDS[k]]
+        if text:
+            new[k] = text
+        else:
+            new.pop(k, None)
+    if new != task:
+        session.set_meta(sid, task=new)
+    return new
+
+
+def _words(text: str) -> set[str]:
+    return {w[:6] for w in re.findall(r"\w{4,}", text.casefold())}  # the stem is enough: Turkish endings differ
+
+
+def similar_tasks(text: str, title: str, rows: list[dict[str, Any]], most: int = 3) -> list[dict[str, Any]]:
+    """Open tasks whose title shares most of its words with the new one's."""
+    new, new_title = _words(text), _words(title)
+    out = []
+    for r in rows:
+        old = _words(str(r.get("title") or ""))
+        if r.get("state") == "done" or len(old) < 2 or not new_title:
+            continue
+        shared = len(old & new) / len(old)
+        if len(old & new) >= 2 and shared >= 0.6 and old & new_title:
+            out.append((shared, r))
+    return [r for _s, r in sorted(out, key=lambda x: -x[0])[:most]]
 
 
 def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir: Path,
@@ -190,7 +262,8 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
         rows.append({"id": sid, "title": str(m.get("title") or m.get("auto_title") or ""), "parent": t.get("parent", ""),
                      "started": t.get("started") or 0, "updated": updated, "state": state, "steps": steps,
                      "summary": " ".join(last.split())[:400], "archived": t.get("archived") or 0,
-                     "outcome": str(t.get("outcome") or ""), "activity": act, "plan": plan})
+                     "outcome": str(t.get("outcome") or ""), "activity": act, "plan": plan,
+                     **{k: str(t[k]) for k in TASK_FIELDS if t.get(k)}})
     rows.sort(key=lambda r: r["updated"], reverse=True)
     return rows
 
@@ -277,8 +350,11 @@ def task_status(row: dict[str, Any], live: dict[str, Any] | None = None, resume_
             "stopped": _("Stopped by hand"),
             "limit": _("Stopped at a usage limit; its automatic resume was cancelled"),
         }
-        if outcome == "done":
-            phase, reason = "finished", ""
+        if outcome in ("done", "unfinished", "") and row.get("waiting_on"):
+            phase, reason = "waiting", _("Waiting for {who}", who=row["waiting_on"])
+        elif outcome == "done":
+            phase, reason = "finished", (_("Ready to mark as done: {proof}", proof=row["done_note"])
+                                         if row.get("done_note") else "")
         elif outcome == "needs_user":
             phase, reason = "needs_answer", _("Waiting for your reply")
         elif outcome in stopped:

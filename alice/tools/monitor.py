@@ -54,14 +54,14 @@ def _deliver(ctx: ToolContext) -> Callable[[str], Any]:
 class Monitor(Tool):
     name = "monitor"
     description = (
-        "Watches something in the background and comes back to this conversation when an event happens; it does not "
-        "hold the turn, and the user can keep typing meanwhile. For jobs like 'tell me/continue when the build "
-        "finishes', 'if the server errors', 'when the deploy completes', 'if ERROR shows up in the log'. Use this "
-        "instead of process_wait (which holds the turn) for long waits. The plain end of a run_command "
-        "background=true process is already reported; watch it only for a pattern. For a set time use schedule.\n"
-        "action=start: kind=process (pid from run_command background; a pattern in its output or the process ending), "
-        "kind=file (a pattern in lines appended to a log file), kind=command (runs the command every `every` seconds, "
-        "until its output matches the pattern). once=false: notifies on every match (frequent matches are merged).\n"
+        "Watches something in the background and comes back to this conversation when an event happens; the user can keep "
+        "typing meanwhile. For 'tell me/continue when the build finishes', 'if the server errors'. Use it instead of "
+        "process_wait for long waits. The plain end of a run_command background=true process is already reported; watch "
+        "it only for a pattern. For a set time use schedule.\n"
+        "action=start: kind=process (its output or its end), file (lines appended to a log), command (run every `every` "
+        "seconds until its output matches). once=false: every match.\n"
+        "Silence is not success: the pattern must match every way this can end, not only the good one ('passed|FAILED|"
+        "Error|Traceback|Killed'), or a crash looks like still running.\n"
         "action=list / stop (id).\n"
         "When the event happens you get a message starting with '[Watch #id]': continue the work from there.")
     parameters = obj({

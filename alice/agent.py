@@ -359,6 +359,58 @@ def _last_request(messages: list[dict[str, Any]]) -> str:
     return ""
 
 
+def tag_pastes(text: str, pastes: list[str]) -> str:
+    """Mark the parts of a message that were pasted in, for the model. Pasted text can't close its own mark."""
+    for p in sorted({p for p in pastes if p.strip()}, key=len, reverse=True):
+        if p in text:
+            clean = re.sub(r"</?pasted_content", "<pasted-content", p, flags=re.I)
+            text = text.replace(p, f"<pasted_content>\n{clean}\n</pasted_content>", 1)
+    return text
+
+
+def user_words(messages: list[dict[str, Any]], n: int) -> list[str]:
+    """The user's own last n messages, word for word (not results, notes or summaries), oldest first; pasted parts marked."""
+    out: list[str] = []
+    for m in reversed(messages):
+        if len(out) >= n:
+            break
+        if not _is_request(m) or m.get("_kind") or thinking.from_background(_request_text(m)):
+            continue
+        text = _request_text(m)
+        out.append(tag_pastes(text, m["_pastes"]) if m.get("_pastes") else text)
+    return out[::-1]
+
+
+def _request_text(m: dict[str, Any]) -> str:
+    c = m.get("_display") or m.get("content")
+    if isinstance(c, list):
+        c = next((p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
+    return str(c or "").strip()
+
+
+EARLIER_HEAD = "## Everything the user asked for so far (verbatim, oldest first)"
+
+
+def _all_requests(old: list[dict[str, Any]], limit: int = 6000) -> str:
+    """Every message of the user in the part that is summarized, plus those an earlier summary carried: the newest whole
+    ones that fit. A restriction said once at the start of a long job was lost with the first summary that missed it."""
+    asks: list[str] = []
+    for m in old:
+        c = m.get("content")
+        if m.get("role") == "user" and is_summary(c):
+            if EARLIER_HEAD in str(c):
+                kept = str(c).split(EARLIER_HEAD, 1)[1].split("\n## ", 1)[0]
+                asks += [a.strip() for a in kept.split("\n- ") if a.strip()]
+        elif _is_request(m) and not m.get("_kind") and not thinking.from_background(_request_text(m)):
+            asks.append(_clip(_request_text(m), 1200).replace("\n- ", "\n* ").replace("\n## ", "\n# "))
+    out: list[str] = []
+    for a in reversed(asks):
+        if sum(map(len, out)) + len(a) > limit:
+            break
+        out.append(a)
+    return "\n- ".join(["", *reversed(out)]).lstrip("\n") if out else ""
+
+
 def _fallback_summary(old: list[dict[str, Any]]) -> str:
     """Summary without a model: what the user wrote in order (shortened), touched files and the last assistant reply."""
     asks, files, last = [], [], ""
@@ -444,6 +496,10 @@ class Agent:
             from alice.tools.placement import CLOUD_ENABLED, CONNECTIONS
 
             tools = [t for t in tools if t.name in CLOUD_ENABLED | CONNECTIONS]
+        if is_child and system_prompt:
+            from alice.prompts import with_place
+
+            system_prompt = with_place(system_prompt, "")  # a helper has its brief; it is no chat the user talks to
         self.config = config
         self.router = router
         self.tools = {t.name: t for t in tools if not (is_child and t.name in ("task", "subagents", "workflow"))}
@@ -457,7 +513,10 @@ class Agent:
         # definitions, so a spoken command doesn't carry the main chat's whole tool list.
         self.profile = ""
         self.messages: list[dict[str, Any]] = [{"role": "system",
-                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config)}]
+                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config, place="session")}]
+        # Texts the page saw being pasted into a message, by the message (tag_pastes): only the model sees the marks.
+        self.pastes: dict[str, list[str]] = {}
+        self.open_questions: list[Any] = []  # ask_user wait=false: answers still to come (_take_answers)
         a = config.agent
         self.max_steps = int(a.get("max_steps", 80))
         self._cfg_steps = self.max_steps  # the setting max_steps came from: a changed setting replaces it (#966)
@@ -587,7 +646,7 @@ class Agent:
         Subagents, project agents and voice keep the small core: they have their own tools and a tighter budget."""
         if self.is_child or self.role == "voice":
             return frozenset()
-        from alice.tools.groups import LIVE_PRELOAD, is_project, preload_set
+        from alice.tools.groups import LIVE_PRELOAD, PLACE_TOOLS, is_project, preload_set
 
         if self.profile == "live":
             return LIVE_PRELOAD
@@ -597,7 +656,8 @@ class Agent:
         if not cached or cached[0] != cwd:  # one folder check per working folder, not per request
             cached = (cwd, is_project(cwd))
             self.__dict__["_preload_project"] = cached
-        return preload_set(self.config.agent.get("preload_tools", True), project=cached[1])
+        base = preload_set(self.config.agent.get("preload_tools", True), project=cached[1])
+        return base | PLACE_TOOLS.get(str(self.ctx.state.get("place") or ""), frozenset()) if base else base
 
     def _core(self) -> frozenset[str] | None:
         """The tools always sent in place of groups.CORE: Live's small core (#1552), else None (CORE)."""
@@ -628,6 +688,8 @@ class Agent:
             # several steps" as being about its assignment, and tried to start a task for it on its first turn. It
             # does the work itself; `task` subagents and `team` stay for genuinely parallel parts.
             tools = [t for t in tools if t.name != "session"]
+        else:
+            tools = [t for t in tools if t.name != "this_task"]  # only a task has a state of its own to keep
         # The order is fixed: tools sent earlier stay in place, tools of a newly opened group are appended at the end.
         # The tool list is at the start of the request; when a tool entered the middle, the prompt cache was wasted
         # for everything after that point in the list.
@@ -1112,6 +1174,9 @@ class Agent:
         from alice.mentions import expand_mentions
 
         content_text = user_text if self.cloud else expand_mentions(user_text, self.ctx.cwd)
+        pastes = self.pastes.pop(user_text, None)
+        if pastes:
+            content_text = tag_pastes(content_text, pastes)
         if recall:
             content_text += "\n\n" + recall
         if self.kasa and not self.is_child:
@@ -1197,6 +1262,8 @@ class Agent:
             selfaware.mark_shown(self, msg)
         if content_text != user_text:
             msg["_display"] = user_text
+        if pastes:
+            msg["_pastes"] = pastes
         if kind:
             msg["_kind"] = kind
         if images:
@@ -1247,7 +1314,7 @@ class Agent:
                     break
                 if self.cancel.is_set():
                     raise Cancelled
-                if self._drain_inbox() and (checking or kasa_from):
+                if (self._take_answers() | self._drain_inbox()) and (checking or kasa_from):
                     # The user wrote while a hidden follow-up ran: the reply to them is a normal answer.
                     checking, kasa_from = False, 0
                 self._early_clear()
@@ -1365,6 +1432,8 @@ class Agent:
                 if not msg.get("tool_calls"):
                     if self._drain_inbox():
                         continue  # the user said something new while the answer was being written: handle it before the turn ends
+                    if self._take_answers(wait=True):
+                        continue  # a question asked with wait=false was still open: the rest of the work hangs on it
                     more = self._not_over(msg.get("content") or "")
                     if more:
                         self.messages.append({"role": "user", "content": NUDGE_PREFIX + more, "_nudge": True})
@@ -1782,6 +1851,7 @@ class Agent:
         """The main chat of the app, working on a job step by step, can move it to a background task."""
         return (self.handoff_after > 0 and not self.is_child and self.pilot is None and not self.lasting
                 and self.role != "voice" and "session" in self.tools
+                and self.ctx.state.get("place") != "session"  # there the work is meant to be done in the chat
                 and self.ctx.state.get("sessions") is not None and not self.ctx.state.get("report_to")
                 and self.permissions.mode != "plan" and "session" not in self._turn_tools)
 
@@ -1799,6 +1869,28 @@ class Agent:
             self._steer_notes.clear()  # they go in as a new turn of their own
             return out
 
+    def _take_answers(self, wait: bool = False) -> bool:
+        """The answers to questions asked with ask_user wait=false join the conversation. wait: the work has nothing left
+        to do without them, so the turn stays open until they are in (Stop closes them)."""
+        if not self.open_questions:
+            return False
+        took = False
+        for q in list(self.open_questions):
+            if wait:
+                q.block()
+            if not q.done.is_set():
+                continue
+            self.open_questions.remove(q)
+            if self.cancel.is_set():
+                continue
+            took = True
+            answer = q.answer.strip()
+            self.messages.append({
+                "role": "user", "_steer": True, "_display": answer or "...",
+                "content": f"[Answer to the question you asked with ask_user: \u00ab{q.question}\u00bb]\n"
+                           + (answer or "(closed without an answer: don't assume one)")})
+        return took
+
     def _drain_inbox(self) -> bool:
         """Add pending user messages to the conversation. Called only after tool results (no message goes between
         tool_calls and their results). True if anything was added. The lock is held until they are in the history:
@@ -1812,7 +1904,8 @@ class Agent:
                 self._mark_background(text)
                 reply = self._replies.pop(text, "")
                 head = self._steer_notes.pop(text, "") or STEER_HEAD
-                body = f"{_answered_note(reply) if reply else head}\n{text}"
+                pastes = self.pastes.pop(text, None)
+                body = f"{_answered_note(reply) if reply else head}\n{tag_pastes(text, pastes) if pastes else text}"
                 content: Any = body
                 if images:
                     content = [{"type": "text", "text": body}] + [
@@ -1820,6 +1913,8 @@ class Agent:
                 msg: dict[str, Any] = {"role": "user", "content": content, "_display": text, "_steer": True}
                 if reply:
                     msg["_reply"] = reply
+                if pastes:
+                    msg["_pastes"] = pastes
                 if images:
                     msg["_user_images"] = len(images)
                 if mid:
@@ -3056,6 +3151,9 @@ class Agent:
             self._trace_marker("archive_shortened", False, messages=len(old))
         self._trace_marker("compaction", True, summarized=len(old), kept=len(self.messages) - cut,
                            narrow_limit=limit or 0)
+        earlier = _all_requests(old, 1500 if limit else 6000)
+        if earlier and EARLIER_HEAD not in summary:
+            summary += f"\n\n{EARLIER_HEAD}\n{earlier}"
         ask = _last_request(old) if not any(_is_request(m) for m in self.messages[cut:]) else ""
         if ask:
             # The cut was made at an assistant step (a long tool chain): the user's ongoing request survived only in the

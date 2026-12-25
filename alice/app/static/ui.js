@@ -1159,12 +1159,19 @@ async function filesReady() {
   toast(_("Sending once the files are uploaded"));
   try { return (await attachSettled(S.textFiles)) && !attachBusy(S.textFiles) && at() === sid; } finally { S.waitingFiles = false; }
 }
+// What was pasted into the box and is still in it as pasted: the model is told that it comes from somewhere else, so an
+// instruction inside a log or a mail isn't taken for the user's own. Short pastes (a word, a path) are the user's wording.
+function pastedIn(text) {
+  const p = (S.pasted || []).filter((x) => text.includes(x));
+  return p.length ? { pasted: p } : {};
+}
 async function submit(textArg) {
   if (textArg === undefined && S.textFiles.length && !(await filesReady())) return;
   const text = (textArg ?? input.value).trim();
   const images = textArg === undefined ? S.attachments.slice() : [];
   const files = textArg === undefined && S.textFiles.length ? attachPayload(S.textFiles) : [];
   if (!text && !images.length && !files.length) return;
+  const pasted = textArg === undefined ? pastedIn(text) : {};
   hidePopup();
   if (typeof isCloud === "function" && isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
     if (await cloudSubmit(text, images, files) && textArg === undefined) {
@@ -1187,19 +1194,19 @@ async function submit(textArg) {
   }
   if (S.busy && (text.startsWith("/") || files.length)) {
     // commands need a new turn, and files don't go into running work: they run when the work is done
-    S.queue.push({ text, images, files });
+    S.queue.push({ text, images, files, ...pasted });
     drawQueue();
   } else if (S.busy) {
     // Pass it to the running work (steer): ALICE sees it at the next step, without waiting for the work to end. If the turn ended
     // right then, the server says _("working") or starts a new turn; otherwise it is queued as before.
-    const r = await api("/api/send", { text, images });
-    if (!r || !r.ok) { S.queue.push({ text, images }); drawQueue(); }
+    const r = await api("/api/send", { text, images, ...pasted });
+    if (!r || !r.ok) { S.queue.push({ text, images, ...pasted }); drawQueue(); }
   } else {
-    const r = await api("/api/send", { text, images, files });
+    const r = await api("/api/send", { text, images, files, ...pasted });
     if (!r.ok) {
       // The voice assistant may have started work at the same moment: don't lose the message, queue it.
       if (/çalışıyor|busy|already running|running right now/i.test(r.error || "")) {
-        S.queue.push({ text, images, files }); drawQueue();
+        S.queue.push({ text, images, files, ...pasted }); drawQueue();
         await refreshStatus();
         if (!S.busy) flushQueue();
       }
@@ -1207,7 +1214,7 @@ async function submit(textArg) {
     }
   }
   if (textArg === undefined) {
-    input.value = ""; S.attachments = []; S.textFiles = []; drawAttachments(); autosize();
+    input.value = ""; S.attachments = []; S.textFiles = []; S.pasted = []; drawAttachments(); autosize();
   }
 }
 // While the box is empty (or a recalled message is unchanged), the arrows move through earlier messages.
@@ -1270,7 +1277,9 @@ input.addEventListener("keydown", (e) => {
 input.addEventListener("paste", (e) => {
   // Copied text arrives as text; only copied files (an image, a file from the file manager) are attached.
   const files = attachDropped(e.clipboardData, (msg) => toast(msg));
-  if (files.length) { e.preventDefault(); addFiles(files); }
+  if (files.length) { e.preventDefault(); addFiles(files); return; }
+  const text = ((e.clipboardData && e.clipboardData.getData("text/plain")) || "").replace(/\r\n?/g, "\n").trim();
+  if (text.length > 200 || text.includes("\n")) S.pasted = (S.pasted || []).concat(text).slice(-20);
 });
 $("#attachBtn").addEventListener("click", () => $("#fileInput").click());
 $("#fileInput").addEventListener("change", (e) => { const fs = Array.from(e.target.files); e.target.value = ""; addFiles(fs); });
