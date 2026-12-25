@@ -389,6 +389,22 @@ def _request_text(m: dict[str, Any]) -> str:
 
 
 EARLIER_HEAD = "## Everything the user asked for so far (verbatim, oldest first)"
+# The main chat never ends, and each summary of a summary loses something: what was settled goes into the vault once.
+KEEP_NOTE = """## Once, with your next reply
+Decisions and topics in this summary that were settled for good, or that are still open, and that the vault doesn't have: \
+put them in with `memory` (open topics and closed ones with their date in Threads.md, a lasting decision in its own note). \
+Only what the user said or you saw; nothing they told you not to keep. Say nothing about it. Skip it if it is already done or \
+there is nothing."""
+
+
+def _keeps_settled(state: Any) -> bool:
+    """Is this the main chat of someone who has the vault on?"""
+    if not isinstance(state, dict) or state.get("place") != "main":
+        return False
+    from alice import kasa
+
+    agent = state.get("agent")
+    return kasa.enabled(getattr(agent, "config", None))
 
 
 def _all_requests(old: list[dict[str, Any]], limit: int = 6000) -> str:
@@ -3159,6 +3175,8 @@ class Agent:
             # The cut was made at an assistant step (a long tool chain): the user's ongoing request survived only in the
             # summary, and the model worked from the summary's interpretation of it. It is added verbatim.
             summary += f"\n\n{RUNNING_HEAD}\n{_clip(ask, 4000)}"
+        if not limit and _keeps_settled(self.ctx.state):
+            summary += f"\n\n{KEEP_NOTE}"
         head = [self.messages[0], {"role": "user", "content": f"{SUMMARY_HEAD}\n{summary}"}]
         if self.messages[cut]["role"] == "user":  # keep the roles alternating
             head.append({"role": "assistant", "content": ACK_SUMMARY})

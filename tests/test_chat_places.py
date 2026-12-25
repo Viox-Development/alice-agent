@@ -315,3 +315,19 @@ def test_chats_are_searched_and_read(workdir):
         with pytest.raises(ToolError):
             Chats().run(ctx, **bad)
     assert Chats.untrusted
+
+
+@pytest.mark.parametrize("place, vault, kept", [("main", True, True), ("main", False, False), ("session", True, False), ("task", True, False)])
+def test_only_the_main_chat_is_told_to_keep_what_was_settled(workdir, monkeypatch, place, vault, kept):
+    from alice.agent import KEEP_NOTE
+
+    monkeypatch.setattr("alice.kasa.enabled", lambda config=None: vault)
+    agent, _provs, _ui = make_agent(lambda model, messages, tools, **kw: "1. a plan was asked for\n2. it was settled on Friday", workdir)
+    agent.ctx.state.update(agent=agent, place=place)
+    for i in range(8):
+        agent.messages += [{"role": "user", "content": f"question {i} " + "x" * 4000}, {"role": "assistant", "content": "y" * 4000}]
+    agent.compact_at = 6000
+    assert agent._maybe_compact(force=True)
+    text = agent.messages[1]["content"]
+    assert text.startswith(SUMMARY_HEAD) and text.count(KEEP_NOTE) == int(kept)
+    assert EARLIER_HEAD in text and "Once, with your next reply" not in _all_requests(agent.messages[1:2])

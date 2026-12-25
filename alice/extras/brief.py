@@ -19,7 +19,8 @@ DAYS = ["pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi", "p
 
 BRIEF_PROMPT = ("Prepare my morning brief: call the report tool with kind=morning and tell me the result as a warm, short "
                 "(at most 6 sentences) morning summary in my language. First the day and the weather, then what's on "
-                "today and what is first in Focus (where it stands and what is mine to do), then what happened overnight and what's left from yesterday.")
+                "today and what is first in Focus (at most three, the ones where what I do today changes how it "
+                "turns out: where each stands, my one next step, and what you already did for it), then what happened overnight and what's left from yesterday.")
 
 
 def weather(city: str, client: httpx.Client | None = None, auto: bool = False) -> str:
