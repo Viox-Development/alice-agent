@@ -34,8 +34,10 @@ class Real:
         assert pid in self.active
         self.log.append((kind, *inside, clicks, flags))
         if kind == DOWN[0]:
+            if (thing := self.api.things.get(at)) is not None and thing.role == "AXTextField":
+                self.api.focus(thing)
             self.api.windows.sort(key=lambda w: w.number != window)
-        if kind == UP[1] and self.opens:
+        if kind == UP[0] and self.opens:
             self.api.menus = 2
 
     def wheel(self, pid, window, at, inside, up, right, flags=0):
@@ -45,7 +47,7 @@ class Real:
 
 class Fake:
     def __init__(self):
-        self.events, self.menus, self.lifted = None, 0, []
+        self.events, self.menus, self.lifted, self.clicked = None, 0, [], False
         self.windows = [USERS, MINE]
         self.at, self.sent, self.pressed, self.brought = (600, 100), [], [], []
         self.things = {}
@@ -56,6 +58,9 @@ class Fake:
 
     def real(self):
         return self.events
+
+    def user_pressed(self, seconds):
+        return self.clicked
 
     def is_active(self, pid):
         return pid in self.events.active
@@ -168,6 +173,9 @@ def test_an_app_that_comes_to_the_front_goes_back(world):
     api.comes_up = True
     hand.click(20, 20)
     assert api.brought == [80] and api.active() is USERS
+    api.clicked = True  # the user went there themselves
+    hand.click(20, 20)
+    assert api.brought == [80]
 
 
 def test_text_goes_to_the_field_that_was_clicked_and_not_to_the_users_app(world):
@@ -326,13 +334,40 @@ def test_a_press_an_app_answers_with_an_error_is_not_done_a_second_time(world, r
 
 def test_a_menu_that_takes_the_users_keyboard_is_closed_and_said(world, real):
     api, hand, _ = world
-    hand.click(20, 20, "right")
-    assert (UP[1], 20, 20, 1, 0) in real.log
+    with pytest.raises(NotOwn, match="right click"):
+        hand.click(20, 20, "right")
+    assert not real.log
     real.opens = True
     with pytest.raises(NotOwn, match="menu"):
-        hand.click(20, 20, "right")
+        hand.click(40, 40)
     assert api.menus == 0 and [s[1] for s in api.sent] == [mac.KEYS["escape"]] * 4 and not real.active
     assert real.log[-2:] == [("inactive", 7)] * 2  # once before the menu goes
+    api.parents["words"] = Thing("list", "AXPopUpButton", actions=frozenset({"AXPress"}))
+    api.menus = 1
+    with pytest.raises(NotOwn, match="menu"):
+        hand.click(20, 20)
+    assert api.pressed == ["list"] and api.menus == 0
+
+
+def test_a_field_is_clicked_for_real_and_her_text_goes_there_and_never_to_the_user(world, real):
+    api, hand, _ = world
+    lift = api.lift
+    api.lift = lambda w: None  # the user's window comes back on top a moment later than she goes on
+    hand.click(30, 30)
+    lift(USERS)
+    assert (DOWN[0], 30, 30, 1, 0) in real.log and hand.keyboard_window() == 7 and hand.field() == ("To", "")
+    hand.click(20, 30, clicks=2)
+    lift(USERS)
+    assert hand.keyboard_window() == 7
+    api.has_caret = api.things[30, 30]
+    hand.text("a")
+    assert api.sent == [(70, "a")]
+    api.takes_caret, api.has_caret = False, None
+    with pytest.raises(NotOwn, match="take the caret"):
+        hand.click(30, 30)
+    api.takes_caret, real.works = True, False  # no real click here: through accessibility
+    hand.click(30, 30)
+    assert api.has_caret is api.things[30, 30]
 
 
 def test_a_stroke_is_one_press_and_ends_when_it_is_cut_off(world, real):
@@ -362,7 +397,7 @@ def test_command_goes_to_an_app_that_takes_itself_for_the_active_one(world, real
     api, hand, _ = world
     hand.click(30, 30)
     hand.keys(["command", "a"], [1, 1])
-    assert api.sent == [(70, 0, CMD, True, "a"), (70, 0, CMD, False, "a")] and real.log == [("active", 7), ("inactive", 7)]
+    assert api.sent == [(70, 0, CMD, True, "a"), (70, 0, CMD, False, "a")] and real.log[-2:] == [("active", 7), ("inactive", 7)]
 
 
 def test_a_macos_on_which_the_app_doesnt_take_itself_for_active_gets_no_click(world, real):
@@ -393,6 +428,28 @@ def test_an_app_the_user_goes_to_meanwhile_stays_active(world, real):
     assert real.active == {70}
 
 
+def test_a_system_without_the_calls_has_no_real_events(monkeypatch):
+    from alice.modes.own import mac_events
+
+    def gone(path):
+        raise OSError(path)
+
+    mac_events.there.cache_clear()
+    monkeypatch.setattr(mac_events.ctypes, "CDLL", gone)
+    assert not mac_events.there()
+    mac_events.there.cache_clear()
+    monkeypatch.setattr(mac_events.ctypes, "CDLL", lambda path: object())  # the framework is there, the call isn't
+    assert not mac_events.there()
+    mac_events.there.cache_clear()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS' own calls")
+def test_this_macos_has_the_calls():
+    from alice.modes.own import mac_events
+
+    assert mac_events.there()
+
+
 def test_the_records_have_the_layout_the_window_server_uses():
     on, off = activity(0x01020304, True), activity(0x01020304, False)
     assert len(on) == on[4] == 0xF8 and on[8] == 0x0D and on[0x3C:0x40] == bytes([4, 3, 2, 1]) and (on[0x8A], off[0x8A]) == (1, 2)
@@ -401,7 +458,7 @@ def test_the_records_have_the_layout_the_window_server_uses():
 
 
 @pytest.mark.parametrize("do, why", [
-    (lambda h: h.click(20, 20, clicks=2), "double"), (lambda h: h.click(20, 20, "right"), "right"),
+    (lambda h: h.click(20, 20, clicks=2), "double"), (lambda h: h.click(20, 20, "right"), "right"), (lambda h: h.click(20, 20, "middle"), "middle"),
     (lambda h: h.click(40, 40), "nothing at that point"), (lambda h: h.click(450, 20), "no window"),
     (lambda h: h.scroll(-3, 20, 20), "wheel"), (lambda h: h.mouse_down(20, 20), "drag"), (lambda h: h.hovers(20, 20), "hovering"),
     (lambda h: h.keys(["command", "a"], [1, 1]), "own mouse and keyboard"), (lambda h: h.keys(["command", "tab"], [1, 1]), "macOS' own"), (lambda h: h.keys(["a", "b"], [1, 1]), "one key"),

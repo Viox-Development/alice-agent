@@ -14,6 +14,7 @@ them. So each is looked up, and whether the app now takes itself for the active 
 from __future__ import annotations
 
 import ctypes
+import functools
 import struct
 from typing import Any
 
@@ -29,6 +30,21 @@ class _Point(ctypes.Structure):
     _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
 
 
+def _calls() -> tuple[Any, Any, Any]:
+    """OSError or AttributeError where one of them is missing."""
+    return (ctypes.CDLL(FRAMEWORKS.format("CoreGraphics")).CGEventSetWindowLocation, ctypes.CDLL(FRAMEWORKS.format("ApplicationServices")).GetProcessForPID,
+            ctypes.CDLL(SKYLIGHT).SLPSPostEventRecordTo)
+
+
+@functools.cache
+def there() -> bool:
+    """Has this macOS the calls?"""
+    try:
+        return bool(_calls())
+    except (OSError, AttributeError):
+        return False
+
+
 class RealEvents:
     """OSError or AttributeError where one of the calls is missing."""
 
@@ -36,11 +52,9 @@ class RealEvents:
         import objc  # type: ignore[import-not-found]
 
         self.q, self._pointer = quartz, objc.pyobjc_id
-        self._place = ctypes.CDLL(FRAMEWORKS.format("CoreGraphics")).CGEventSetWindowLocation
+        self._place, self._serial, self._record = _calls()
         self._place.argtypes, self._place.restype = [ctypes.c_void_p, _Point], None
-        self._serial = ctypes.CDLL(FRAMEWORKS.format("ApplicationServices")).GetProcessForPID
         self._serial.argtypes = [ctypes.c_int, ctypes.c_void_p]
-        self._record = ctypes.CDLL(SKYLIGHT).SLPSPostEventRecordTo
         self._record.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         self._source = quartz.CGEventSourceCreate(quartz.kCGEventSourceStatePrivate)  # the user's buttons and modifiers aren't in it
 

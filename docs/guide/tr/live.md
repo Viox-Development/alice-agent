@@ -59,7 +59,8 @@ masaüstünün kısayollarını kullanamaz. Bir program ona yine de menü açars
 onun için Sür moduna geç.
 
 macOS'ta da Arka planda bunlar var: senin pencerenin arkasındaki pencerede tıklar, kaydırır, çizer, yazar ve kısayol
-kullanır. O pencere bir an seninkinin üstünde görünebilir. Açılan bir menü klavyeni alacağı için onu kapatıp sana söyler.
+kullanır. O pencere bir an seninkinin üstünde görünebilir. Menüler klavyeni alacağı için orada sağ tıklamaz, açılan bir
+listeyi de kapatıp sana söyler.
 Senin de içinde olduğun programın başka bir penceresinde yalnız düğmeye basar ve alan doldurur. Bir macOS güncellemesinden
 sonra fare bu yolla çalışmayabilir; o zaman sana söyler, Sür modunda yine çalışır.
 
