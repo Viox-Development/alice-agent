@@ -500,6 +500,12 @@ def places(screen: Region, plan: list[Step]) -> list[tuple[float, float, float, 
     return out
 
 
+def shows_at(screen: Region, monitor: int, before: Any, at: tuple[int, int]) -> bool:
+    """Is there anything new round this point since the picture `before`? Also when no picture can tell it."""
+    now = picture(monitor)
+    return now is None or now.size != before.size or touched(before, now, places(screen, [Step("click", [at])]))
+
+
 def touched(before: Any, now: Any, where: Any) -> bool:
     """Did anything change right where the inputs went, be it a hairline?"""
     from PIL import ImageChops
@@ -712,6 +718,7 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
 
     seconds, carried = DRAG if step.seconds is None else step.seconds, False
     pg.moveTo(*step.points[0], _pause=False)
+    was = step.carry.before() if step.carry is not None else None
     with mouse_button_held(step.button):  # an abort lifts the button by itself
         mouse.press(pg, step.button)
         try:
@@ -724,7 +731,7 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
             if step.carry is not None:
                 x, y = step.points[-1]
                 carried = step.carry.hold(step.number, step.grip, lambda till: _rest(ctx, till), lambda px: pg.dragTo(
-                    x - px, y, button=step.button, mouseDownUp=False, _pause=False))
+                    x - px, y, button=step.button, mouseDownUp=False, _pause=False), was, (x, y))
             else:
                 _rest(ctx, time.monotonic() + step.grip)
         finally:
@@ -1206,7 +1213,8 @@ class Hands(Tool):
         ctx.state["last_outcome"] = None
         planned = dry_run.active(ctx)
         acts = [s for s in plan if s.do not in ("wait", "watch", "move", "follow") or s.hold]
-        moved, carry = [(n, s) for n, s in enumerate(plan, 1) if s.do == "drag" and (len(s.points) == 2 or s.on)], Carry()
+        moved, carry = [(n, s) for n, s in enumerate(plan, 1) if s.do == "drag" and (len(s.points) == 2 or s.on)], Carry(
+            look=partial(picture, monitor), shows=partial(shows_at, screen, monitor))
         for n, s in moved:
             s.carry, s.number = carry, n
         if moved:
