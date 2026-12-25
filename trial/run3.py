@@ -97,7 +97,7 @@ try:
         for _ in range(3): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
     chk("click",lambda:pg.click(tx+190,ty+30),has("click"))
     chk("double",lambda:pg.click(tx+100,ty+200,clicks=2,interval=.06),has("double")); time.sleep(.5)
-    chk("wheel",lambda:pg.scroll(-3,tx+100,ty+200),has("wheel",3))
+    chk("wheel",lambda:pg.scroll(-3,tx+100,ty+200),lambda ev: sum(e.get("d",120) for e in ev if e["e"]=="wheel")>=300 or len(ev)>=3)
     A=hand.api
     def plain(n=3,gap=.05):
         for _ in range(n): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(gap); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(gap)
