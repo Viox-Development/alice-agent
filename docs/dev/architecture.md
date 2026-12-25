@@ -60,7 +60,9 @@ The server listens on `127.0.0.1` with a token that changes at each start. The p
 3. Every call goes through `alice/permissions.py`: mode, rules, risk class (`READ`, `WRITE`, `EXEC`, `COMPUTER`,
    `NETWORK`, `SEND`, `DANGER`) and whether the turn read outside content (`alice/guard.py`).
 4. The result goes back. Output over `[agent] tool_output_chars` is written to disk, and the model gets its beginning,
-   its end and the path (`alice/tool_results.py`).
+   its end and the path (`alice/tool_results.py`). `read_file` is the exception: it ends at the last whole line that
+   fits and says where to go on, and a file may be replaced only once all of it was read (`mark_read` in
+   `alice/tools/files.py`).
 5. When the conversation passes `[agent] compact_at_tokens`, the old part is summarized.
 6. At the end, `verify_claims` lets a fast model check that a stated result is backed by a tool result, and
    `finish_nudges` sends an agent on that stopped in the middle.

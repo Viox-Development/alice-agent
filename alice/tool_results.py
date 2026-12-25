@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 KEEP_DAYS = 7
-NO_PERSIST = {"read_file"}  # has its own limit; writing it to a file and reading it back would be a loop
+NO_PERSIST = {"read_file"}  # ends its pages at the limit itself; cutting one again would lose lines it counts as read
 _MARK = "[full output in file:"
 OLD_MARK = "[tam çıktı dosyada:"  # older builds; text already cut by them is not cut again
 _last_sweep = 0.0
@@ -60,7 +60,9 @@ def shape(text: str, limit: int, call_id: str, tool: str) -> str:
     """If over the limit, save the whole text and return head, tail and file path; otherwise return the text itself."""
     from alice.tools.base import truncate
 
-    if len(text) <= limit or tool in NO_PERSIST or _MARK in text or OLD_MARK in text:
+    if tool in NO_PERSIST:
+        return text
+    if len(text) <= limit or _MARK in text or OLD_MARK in text:
         return truncate(text, limit)
     path = save(text, call_id, tool)
     if path is None:

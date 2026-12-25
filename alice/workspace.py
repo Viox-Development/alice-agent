@@ -609,6 +609,7 @@ def invoke(ctx, name: str, args: dict[str, Any]):
     Replies are data: no file cards, host paths, arbitrary state, pickle or callbacks.
     """
     from alice.tools.base import ToolError, ToolResult
+    from alice.tools.files import READ_PARTS
     from alice.tools.placement import WORKER_TOOLS
 
     try:
@@ -653,7 +654,8 @@ def invoke(ctx, name: str, args: dict[str, Any]):
         if reply.get("error"):
             raise ToolError(reply["text"][:limit])
         for path, stamp in reply.get("reads", {}).items():
-            if (len(path) <= 1024 and path.startswith("/ws/") and isinstance(stamp, list) and len(stamp) == 2
+            if (len(path) <= 1024 and path.startswith("/ws/") and isinstance(stamp, list)
+                    and 2 <= len(stamp) <= 2 + 2 * READ_PARTS and len(stamp) % 2 == 0
                     and all(type(n) is int and abs(n) < 2**64 for n in stamp)):
                 reads[path] = stamp
         while len(reads) > 512:
