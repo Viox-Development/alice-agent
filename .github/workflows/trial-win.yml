@@ -15,7 +15,7 @@ jobs:
       - run: pip install -e ".[dev,computer]" pynput
       - name: Do it
         env: {PYTHONUTF8: "1"}
-        run: python -u scripts/background_check.py background --only Firefox --times 8
+        run: python -u scripts/background_check.py background --times 3
       - if: failure()
         run: python scripts/ui_shots_log.py background
       - uses: actions/upload-artifact@v7
