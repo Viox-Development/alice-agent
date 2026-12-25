@@ -1,4 +1,6 @@
-# Google Drive, Docs and Sheets (with a single Google sign-in). The same OAuth client as Google Calendar is used.
+# Google Drive, Docs and Sheets (with a single Google sign-in). The actions go through Google's MCP servers
+# (alice/connect/google_mcp.py); what is written here is the API, which stands in for them until 2027-02-01.
+# The same OAuth client as Google Calendar is used.
 # 1) console.cloud.google.com → in the project you opened for Calendar, enable "Google Drive API", "Google Docs API" and
 #    "Google Sheets API"
 # 2) If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are already in ~/.alice/.env, nothing more is needed
@@ -17,7 +19,8 @@ client_secret_env = "GOOGLE_CLIENT_SECRET"
 authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
 token_url = "https://oauth2.googleapis.com/token"
 pkce = true
-scopes = ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/documents",
+scopes = ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.file",
+          "https://www.googleapis.com/auth/documents",
           "https://www.googleapis.com/auth/spreadsheets"]
 extra_authorize = { access_type = "offline", prompt = "consent" }
 help = "The same Google OAuth client as Calendar; enable the Drive, Docs and Sheets APIs in the project"
@@ -111,7 +114,7 @@ required = true
 description = "A1 range, e.g. Sheet1!A1:F50"
 
 [actions.sheets_append]
-summary = "Append rows to the end of a sheet; values are read as if typed (number, date, formula)"
+summary = "Append rows to the end of a sheet; no formulas (use sheets_update)"
 method = "POST"
 path = "https://sheets.googleapis.com/v4/spreadsheets/{spreadsheetId}/values/{range}:append"
 query = { valueInputOption = "USER_ENTERED", insertDataOption = "INSERT_ROWS" }
@@ -132,7 +135,7 @@ description = "Rows: each row is a list, e.g. [[\"Ann\", 12], [\"Bob\", 9]]"
 into = "body"
 
 [actions.sheets_update]
-summary = "Overwrite the cells of a range, e.g. Sheet1!B2:C3"
+summary = "Overwrite the cells of a range, e.g. Sheet1!B2:C3; =... is a formula"
 method = "PUT"
 path = "https://sheets.googleapis.com/v4/spreadsheets/{spreadsheetId}/values/{range}"
 query = { valueInputOption = "USER_ENTERED" }

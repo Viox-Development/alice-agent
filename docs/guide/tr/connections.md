@@ -37,6 +37,13 @@ Advanced'e, sonra **Go to ALICE**'e bas. Daha önce kurduysan ve her hafta yenid
 [Audience](https://console.cloud.google.com/auth/audience) sayfasını aç, **Publish app** düğmesine bas ve her hesabı bir kez
 daha bağla.
 
+ALICE Gmail'e, Takvim'e, Drive'a, Docs'a ve Sheets'e Google'ın yapay zeka ajanları için açtığı kendi sunucularından ulaşır;
+Google 1 Şubat 2027'den itibaren bunu istiyor. Kurulumu adımlarda bunlar yokken yaptıysan
+[Clients](https://console.cloud.google.com/auth/clients) sayfasında istemcini aç, **Use this client for an AI-powered agent**
+kutusunu işaretle, Servisler sayfasından Google'ın sunucularını aç ve her hesabı bir kez daha bağla. O zamana kadar eski yolu
+kullanır, o yol o gün kapanır. Mail gitmeden ya da dosya paylaşılmadan önce Google kendisi de sorabilir; ALICE sorusunu sana
+gösterir, senin yerine asla cevaplamaz.
+
 Sonra Takvim'i ve Drive'ı bağla, her posta kutusu için **Gmail hesabı ekle** düğmesine bas. Terminalde:
 
 ```bash

@@ -456,6 +456,18 @@ class _OfflineHttpx(types.ModuleType):
         raise AssertionError("a test downloaded CLIProxyAPI from GitHub: fake the download")
 
 
+@pytest.fixture(autouse=True)
+def google_by_the_api(monkeypatch):
+    """Google's actions go to the API, which the tests fake, as after its MCP servers refused; test_google_mcp.py undoes it."""
+    import datetime
+
+    from alice.connect import google_mcp
+
+    monkeypatch.setattr(google_mcp, "API_ENDS", datetime.date.max)
+    monkeypatch.setattr(google_mcp, "_modern", {})
+    monkeypatch.setattr(google_mcp, "_refused", dict.fromkeys(google_mcp.SERVERS, float("inf")))
+
+
 @pytest.fixture(autouse=True, scope="session")
 def no_cliproxy_download():
     """A test that builds the app server must not download CLIProxyAPI from GitHub and start it. Session-wide, so a

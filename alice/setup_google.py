@@ -24,20 +24,26 @@ STEPS = [
     ("APIs", "https://console.cloud.google.com/apis/enableflow?apiid=calendar-json.googleapis.com,"
      "gmail.googleapis.com,drive.googleapis.com,docs.googleapis.com,sheets.googleapis.com",
      "Choose the ALICE project, then Next and Enable. This turns on Calendar, Gmail, Drive, Docs and Sheets at once."),
+    ("Google's servers", "https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com,"
+     "calendarmcp.googleapis.com,drivemcp.googleapis.com,docsmcp.googleapis.com,sheetsmcp.googleapis.com",
+     "Choose the ALICE project, then Next and Enable. ALICE reaches Gmail, Calendar and Drive through these servers of "
+     "Google's; from 1 February 2027 Google asks every AI agent to."),
     ("Consent screen", "https://console.cloud.google.com/auth/branding",
      "Get started: app name 'ALICE', support e-mail your own address; Audience: External; contact e-mail your "
      "own address again; save."),
     ("Publish", "https://console.cloud.google.com/auth/audience",
      "Under 'Publishing status', press 'Publish app' and confirm, so that it says 'In production'. Left in 'Testing', "
      "Google ends every sign-in after 7 days. You don't have to send the app for verification: only you use it."),
-    ("Client", "https://console.cloud.google.com/auth/clients/create",
-     "Application type: Desktop app, name: ALICE, Create. In the window that opens, download the file with "
-     "'Download JSON' (or copy the Client ID and Client secret)."),
+    ("Client", "https://console.cloud.google.com/auth/clients",
+     "Create client: application type Desktop app, name ALICE, and tick 'Use this client for an AI-powered agent'. Create. "
+     "In the window that opens, download the file with 'Download JSON' (or copy the Client ID and Client secret)."),
 ]
 
 
 # What someone who made the client earlier may still have to do: each is a step above.
-API_STEP, PUBLISH_STEP = 1, 3
+API_STEP, SERVER_STEP, PUBLISH_STEP, CLIENT_STEP = 1, 2, 4, 5
+AGENT = ("From 1 February 2027 Google wants agents to use its own servers. Press ALICE in the list, tick 'Use this client for an "
+         "AI-powered agent' and save, then connect each account once more. If the box can't be ticked, make a new client.")
 UNVERIFIED = ("Google may show 'Google hasn't verified this app'. It is the app you just made yourself: press Advanced, "
               "then 'Go to ALICE'.")
 
@@ -101,6 +107,9 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
         say(_("The Google client is already set up; skipping the Cloud steps."))
         say(_("Do you have to sign in again every week? Press 'Publish app' here: {url}", url=STEPS[PUBLISH_STEP][1]))
         say(_("Does Drive say an API is off? Turn them all on here: {url}", url=STEPS[API_STEP][1]))
+        say(_("Google's rule for AI agents, from 1 February 2027: open your client at {url}, tick 'Use this client for an AI-powered "
+              "agent' and save; turn on the servers at {servers}; then connect each account once more.",
+              url=STEPS[CLIENT_STEP][1], servers=STEPS[SERVER_STEP][1]))
     else:
         for i, (title, url, how) in enumerate(STEPS, 1):
             say(f"\n{i}/{len(STEPS)} {_(title)}: {_(how)}")
