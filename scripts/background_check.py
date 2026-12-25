@@ -263,10 +263,13 @@ class Check:
             time.sleep(2)
             import win32api
 
-            for d in range(12):  # the user looks at the page and goes over it
-                win32api.SetCursorPos((400 + d * 5, 500 + d))
-                time.sleep(0.03)
-            zero = until(lambda: site.last("origin"), 5, f"where {name}'s page lies is not known")
+            for d in range(400):  # the user goes over the page and looks at it, as soon as it is there
+                if site.last("origin"):
+                    break
+                win32api.SetCursorPos((400 + d % 60 * 5, 500 + d % 60))
+                time.sleep(0.05)
+            zero = until(lambda: site.last("origin"), 1, f"where {name}'s page lies is not known")
+            time.sleep(1)
             user.comes()
             ctx = ToolContext(cwd=Path.cwd(), config=self.config, state={"agent": SimpleNamespace(cancel=threading.Event(), interjection=None, session=None)})
             policy.set_mode(ctx, "background")
