@@ -793,9 +793,11 @@ def test_a_field_gets_the_keyboard_and_its_text_without_coming_to_the_front(monk
     monkeypatch.setattr(elements, "_pattern", lambda _el, _name: el)
     monkeypatch.setattr(win32, "_legacy", pattern)
     monkeypatch.setitem(elements._written, "at", None)
-    assert elements.focus(5, 6, lambda: awake.append(1)) is (None if loud else True) and el.CurrentHasKeyboardFocus and el.loud == loud
+    took = elements.focus(5, 6, lambda: awake.append(1))
+    assert took is (None if loud else True) and el.CurrentHasKeyboardFocus and el.loud == loud
     assert getattr(el, "cursor", None) == (None if loud else (5, 6))
-    assert elements.write((5, 5), "ış") and elements.write((5, 5), "ık") and el.CurrentValue == "ışık" and el.loud == 3 * loud
+    wrote = [elements.write((5, 5), part) for part in ("ış", "ık")]
+    assert all(wrote) and el.CurrentValue == "ışık" and el.loud == 3 * loud
 
 
 @pytest.mark.parametrize("took, finger", [(True, False), (None, True), (False, True)])

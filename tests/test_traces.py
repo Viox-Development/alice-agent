@@ -398,13 +398,15 @@ def test_open_tracer_expires_once_per_process(monkeypatch):
 
 def test_deletion_covers_linked_snapshots():
     _two_sessions()
-    assert traces.delete("s-new")
+    deleted = traces.delete("s-new")
+    assert deleted
     assert traces.read("s-new") == []
     left = [json.loads(p.read_text("utf-8"))["body"] for p in traces.snapshots_dir().glob("*.json")]
     assert {"only": "new"} not in [b[0] if isinstance(b, list) and b else b for b in left]
     assert traces.delete_all() == 1
     assert list(traces.snapshots_dir().glob("*.json")) == []
-    assert not traces.delete("../etc") and traces.trace_path("../x") is None
+    outside = traces.delete("../etc")
+    assert not outside and traces.trace_path("../x") is None
 
 
 def test_a_cleared_chat_writes_its_snapshots_again():
