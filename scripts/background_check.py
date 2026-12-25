@@ -129,6 +129,9 @@ class User:
         win32api.mouse_event(2, 0, 0)
         win32api.mouse_event(4, 0, 0)
         until(lambda: self.gui.GetForegroundWindow() == self.window, 5, "the user's window did not come to the front")
+        for vk, up in ((0x11, 0), (0x23, 0), (0x23, 2), (0x11, 2)):  # Ctrl+End: they go on where they were
+            win32api.keybd_event(vk, 0, up | (1 if vk == 0x23 else 0), 0)
+        time.sleep(0.2)
         self.put.append((x, y))
 
     def works(self) -> None:
