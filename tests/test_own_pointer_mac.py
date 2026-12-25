@@ -393,6 +393,28 @@ def test_an_app_the_user_goes_to_meanwhile_stays_active(world, real):
     assert real.active == {70}
 
 
+def test_a_system_without_the_calls_has_no_real_events(monkeypatch):
+    from alice.modes.own import mac_events
+
+    def gone(path):
+        raise OSError(path)
+
+    mac_events.there.cache_clear()
+    monkeypatch.setattr(mac_events.ctypes, "CDLL", gone)
+    assert not mac_events.there()
+    mac_events.there.cache_clear()
+    monkeypatch.setattr(mac_events.ctypes, "CDLL", lambda path: object())  # the framework is there, the call isn't
+    assert not mac_events.there()
+    mac_events.there.cache_clear()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS' own calls")
+def test_this_macos_has_the_calls():
+    from alice.modes.own import mac_events
+
+    assert mac_events.there()
+
+
 def test_the_records_have_the_layout_the_window_server_uses():
     on, off = activity(0x01020304, True), activity(0x01020304, False)
     assert len(on) == on[4] == 0xF8 and on[8] == 0x0D and on[0x3C:0x40] == bytes([4, 3, 2, 1]) and (on[0x8A], off[0x8A]) == (1, 2)

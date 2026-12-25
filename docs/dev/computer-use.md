@@ -207,13 +207,13 @@ What each system can do (`alice/modes/background/capabilities.py`; a test keeps 
 | select a list or tab item | MSAA Select | AXPick | AT-SPI Selection | no |
 | set a field's text | MSAA value | AXValue | AT-SPI EditableText | no |
 | type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | a keyboard of her own | no |
-| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | AXPress or the caret, on what lies there; one left click | a pointer of her own (XInput 2) | no |
-| scroll the wheel | WM_MOUSEWHEEL to the target's window | no | a pointer of her own | no |
+| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | AXPress or the caret, on what lies there; else a real click | a pointer of her own (XInput 2) | no |
+| scroll the wheel | WM_MOUSEWHEEL to the target's window | a real wheel event to the window | a pointer of her own | no |
 | press keys | no | CGEventPostToPid | a keyboard of her own | no |
-| shortcuts with Ctrl, Alt, Command or Win | no | with Shift, Option or Control; not Command | a keyboard of her own; not the desktop's shortcuts | no |
+| shortcuts with Ctrl, Alt, Command or Win | no | with Shift, Option, Control or Command; not macOS' own | a keyboard of her own; not the desktop's shortcuts | no |
 
 - **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported, and so does a browser's page while other windows cover all of it.
-- **macos:** ALICE needs the Accessibility permission. Clicks at a position, keys and shortcuts are the hands tool (`alice/modes/own/mac.py`), not ui_act. macOS gives a double or right click, the wheel and a drag only to the window under the user's own pointer, so they are refused.
+- **macos:** ALICE needs the Accessibility permission. Clicks at a position, keys and shortcuts are the hands tool (`alice/modes/own/mac.py`), not ui_act. Real clicks, the wheel, drags and Command rest on calls Apple doesn't document (`alice/modes/own/mac_events.py`); where a macOS lacks them they are refused and the rest works.
 - **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on by name. The last five rows are the hands and sketch tools (`alice/modes/own/x11.py`), not ui_act. An app whose menus catch every mouse on the screen (Qt, GTK4, Tk) has them closed again and refused.
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
 

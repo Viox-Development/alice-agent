@@ -105,6 +105,20 @@ def test_it_is_told_what_background_is_on_this_computer(monkeypatch, wayland, he
     assert words in text and sum(w in text for w in ("It is off on this", "a keyboard of your own there", "You have no mouse of your own")) == 1
 
 
+def test_on_a_mac_the_model_is_told_whether_real_clicks_are_there(monkeypatch):
+    from alice.modes.own import mac_events
+
+    monkeypatch.setattr(policy, "off_here", lambda: "")
+    monkeypatch.setattr(own, "wanted", lambda cfg: True)
+    monkeypatch.setattr(one_model_bar, "sys", NS(platform="darwin"))
+    s, *_ = bar(True, "background")
+    said = []
+    for there in (True, False):
+        monkeypatch.setattr(mac_events, "there", lambda there=there: there)
+        said.append(s._background())
+    assert said == [one_model_bar.BACKGROUND_MENUS, one_model_bar.BACKGROUND_MAC] and "wheel" in said[1] and "wheel" not in said[0]
+
+
 def ask(name, **args):
     return [{"name": name, "args": args}]
 
