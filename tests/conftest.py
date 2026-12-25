@@ -336,7 +336,7 @@ def isolated_home(tmp_path, monkeypatch):
     from alice import winlauncher
     from alice.app import host as app_host
 
-    # No ALICE.exe copies made next to the test interpreter, and none found from a developer's own install: every
+    # No alice-app.exe copies made next to the test interpreter, and none found from a developer's own install: every
     # test sees plain pythonw. Tests of winlauncher use the real functions they imported before this patch.
     monkeypatch.setattr(winlauncher, "ensure", lambda check=True: {})
     monkeypatch.setattr(winlauncher, "path", lambda role: None)

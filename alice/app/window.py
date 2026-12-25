@@ -627,7 +627,7 @@ def create_shortcut() -> list[Path]:
     target = pyw if pyw.exists() else Path(sys.executable)
     from alice import winlauncher
 
-    # ALICE.exe: a pythonw.exe copy named "ALICE" with its icon (#1198); made here for the installer and source installs
+    # alice-app.exe: a pythonw.exe copy named "ALICE" with its icon (#1198); made here for the installer and source installs
     target = winlauncher.ensure().get("app") or target
     icon = Path(__file__).parent / "static" / "alice.ico"
     ps = (

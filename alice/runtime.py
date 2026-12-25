@@ -15,7 +15,8 @@ import sys
 from pathlib import Path
 
 REEXEC_ENV = "ALICE_REEXEC"  # restarted process should not redirect again (prevent loop)
-LAUNCHERS = ("alice.exe", "alice-core.exe", "alice-helper.exe")  # alice.winlauncher.ROLES, lower case
+# alice.winlauncher.ROLES, lower case, and the app launcher's name until 0.9.0
+LAUNCHERS = ("alice-app.exe", "alice-core.exe", "alice-helper.exe", "alice.exe")
 
 
 def _path() -> Path:
