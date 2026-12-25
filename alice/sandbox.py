@@ -235,6 +235,7 @@ def secret_paths() -> list[Path]:
     home = alice_home()
     user = user_home()
     found = [home / n for n in SECRET_NAMES] + [user / n for n in HOME_SECRET_NAMES]
+    found += home.glob("*.broken-*")  # a sign-in file that was put aside (alice/keyfile.py) still holds keys
     return [p for p in found if p.exists()]
 
 

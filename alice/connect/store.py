@@ -7,77 +7,46 @@ returned from OAuth flows: access token, refresh token, and expiration time. Fil
 
 from __future__ import annotations
 
-import json
-import os
-import stat
-import tempfile
-import threading
 import time
 from pathlib import Path
 from typing import Any
 
 from alice.config import alice_home
-
-_lock = threading.Lock()
+from alice.keyfile import KeyFile
 
 
 def path() -> Path:
     return alice_home() / "connect.json"
 
 
-def _read() -> dict[str, Any]:
-    try:
-        data = json.loads(path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write(data: dict[str, Any]) -> None:
-    p = path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    # Prevent corrupting the old file if writing is interrupted: write to a temporary file first, then replace.
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".connect-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, p)
-    except OSError:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-    try:
-        p.chmod(stat.S_IRUSR | stat.S_IWUSR)
-    except OSError:
-        pass  # best effort; some file systems don't support these permissions
+_file = KeyFile(path)
 
 
 def get(name: str) -> dict[str, Any]:
-    with _lock:
-        row = _read().get(name)
+    row = _file.read().get(name)
     return dict(row) if isinstance(row, dict) else {}
 
 
 def save(name: str, **fields: Any) -> None:
-    with _lock:
-        data = _read()
+    with _file.changing():
+        data = _file.read()
         row = data.get(name)
         data[name] = {**(row if isinstance(row, dict) else {}), **fields}
-        _write(data)
+        _file.write(data)
 
 
 def forget(name: str) -> bool:
-    with _lock:
-        data = _read()
+    with _file.changing():
+        data = _file.read()
         if name not in data:
             return False
         del data[name]
-        _write(data)
+        _file.write(data)
     return True
 
 
 def names() -> list[str]:
-    with _lock:
-        return sorted(_read())
+    return sorted(_file.read())
 
 
 def expired(row: dict[str, Any], skew: float = 60.0) -> bool:
