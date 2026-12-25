@@ -366,6 +366,23 @@ def test_the_list_a_phone_picks_from(desktop):  # noqa: F811
     assert r["signed_in"] and [c["id"] for c in r["chats"]] == [sid]
 
 
+@pytest.mark.parametrize("sid", [
+    "../secret", "..\\secret", "/etc/passwd", "20260101-120000-abcd/../../secret", "20260101-120000-abcd\n", "..", "secret\0"])
+def test_an_id_is_never_a_way_to_another_file(desktop, sid):  # noqa: F811
+    """A file that looks like a chat next to the sessions folder can't be sent to the cloud or fetched from it by an id
+    that leads there, on either side."""
+    page = desktop.page
+    saved()
+    outside = sess.sessions_dir().parent / "secret"
+    outside.with_suffix(".json").write_text(json.dumps({"messages": [{"role": "user", "content": "secret"}]}), encoding="utf-8")
+    outside.with_suffix(".archive.jsonl").write_text('{"role": "user", "content": "secret"}\n', encoding="utf-8")
+    for to in ("cloud", "pc"):
+        status, r = move(page, sid, to, agree=True)
+        assert status == 400 and r["code"] == "bad_request" and "secret" not in r["error"]
+    assert desktop.pc.app("POST", "move/out", {"sid": sid})[0] == 400
+    assert page.get("/api/cloud/sessions").json() == []
+
+
 @pytest.mark.parametrize("body", [
     {}, {"file": "../x"}, {"file": "0" * 16, "more": 1}])
 def test_the_cloud_takes_only_a_finished_upload(desktop, body):  # noqa: F811

@@ -148,17 +148,18 @@ def _to_cloud(state: Any, account: Any, sid: str, agreed: bool) -> dict[str, Any
             raise _said(status, answer)
     chat = _idle(state, sid)
     if chat is not None:
-        messages, cwd, turn = list(chat.agent.messages[1:]), str(chat.ctx.cwd), chat.turn_no
+        mine, messages, cwd, turn = chat.sid, list(chat.agent.messages[1:]), str(chat.ctx.cwd), chat.turn_no
     else:
-        loaded = sess.load(sid)
-        messages, cwd, turn = loaded[1] if loaded else [], sess.load_cwd(sid), 0
+        # mine: the id as the chat's own file has it, so what the request sent never names a file to read
+        mine, messages = sess.load(sid) or ("", [])
+        cwd, turn = sess.load_cwd(mine), 0
     if not messages:
         raise Refused(409, _("This chat has no messages yet."), "empty")
     if not agreed:
         raise Refused(409, _("Its messages go to your account's server, which can read them from then on. The files stay on "
                              "this PC, and here the chat can only be read."), "ask")
     try:
-        doc = moves.document(sid, messages, cwd, _pc_name())
+        doc = moves.document(mine, messages, cwd, _pc_name())
         doc["messages"] += moves.opening(doc, True)
         data = moves.pack(doc)
     except moves.MoveError:
