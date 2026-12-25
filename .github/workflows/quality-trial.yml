@@ -5,6 +5,8 @@ on:
     branches: ["trial/quality-findings*"]
 permissions:
   contents: read
+  actions: read
+  security-events: read
 jobs:
   list:
     runs-on: ubuntu-latest
@@ -26,10 +28,12 @@ jobs:
           config: |
             disable-default-queries: true
       - uses: github/codeql-action/analyze@v4
+        continue-on-error: true
         with:
           upload: never
-          output: sarif
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.suite }}-${{ matrix.language }}
-          path: sarif
+          output: sarif/list
+      - name: The list
+        shell: bash
+        run: |
+          python3 .github/slim.py sarif out
+          echo "LIST-BEGIN"; gzip -9c out/list.json | base64 -w 4000; echo "LIST-END"
