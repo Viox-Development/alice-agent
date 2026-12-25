@@ -31,7 +31,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, S
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
-from alice import traces
+from alice import todos, traces
 from alice.telemetry import request
 from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, full_spec, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
@@ -1340,6 +1340,7 @@ class Agent:
         self._denials = [0, 0]  # refused calls (in a row, total)
         self._turn_tokens = 0  # tokens spent this turn (input not from cache + output): for the turn budget
         self._steering = not self.is_child
+        since_list = 0  # of them in a row that left the task list alone
         tool_steps = 0  # model steps that called tools: for the hand-off note
         try:
             for _step in itertools.count():
@@ -1522,6 +1523,11 @@ class Agent:
                 if self.end_turn:
                     return final
                 tool_steps += 1
+                since_list = 0 if any(c["function"]["name"] == "todo_write" for c in msg["tool_calls"]) else since_list + 1
+                if since_list >= todos.STALE_STEPS and not hidden and "todo_write" in self.tools:
+                    since_list = 0
+                    if note := todos.reminder(self.ctx.state.get("todos")):
+                        self.messages.append({"role": "user", "content": NUDGE_PREFIX + note, "_nudge": True})
                 if tool_steps == self.handoff_after and self._may_hand_off():
                     self.messages.append({"role": "user", "content": NUDGE_PREFIX + HANDOFF_NOTE.format(n=tool_steps),
                                           "_nudge": True})
@@ -2027,10 +2033,9 @@ class Agent:
         tail = text.strip()[-240:]
         if tail.endswith("?"):
             return ""  # it is asking the user a question: waiting is right
-        todos = self.ctx.state.get("todos") or []
-        left = [t.get("content", "") for t in todos if isinstance(t, dict) and t.get("status") != "done"]
+        left = [f"#{t['id']} {t['content']}" for t in todos.left(todos.clean(self.ctx.state.get("todos")))]
         if left:
-            return (NUDGE_PREFIX + "There are unfinished steps in the todo list: " + "; ".join(left[:6]) + ". If nothing "
+            return (NUDGE_PREFIX + "There are unfinished tasks on the task list: " + "; ".join(left[:6]) + ". If nothing "
                     "is needed from the user, carry on with the tools from where you left off. If it is really done, "
                     "update the list and report the result; if you got stuck, say plainly why. Write in the user's language.")
         if _PROMISE_RX.search(tail) and not _DEFERRED_RX.search(tail):
@@ -3199,6 +3204,8 @@ class Agent:
             summary += f"\n\n{RUNNING_HEAD}\n{_clip(ask, 4000)}"
         if not limit and _keeps_settled(self.ctx.state):
             summary += f"\n\n{KEEP_NOTE}"
+        if todos.left(tasks := todos.clean(self.ctx.state.get("todos"))):
+            summary += "\n\nThe task list (todo_write) as it stands:\n" + todos.text(tasks)
         head = [self.messages[0], {"role": "user", "content": f"{SUMMARY_HEAD}\n{summary}"}]
         if self.messages[cut]["role"] == "user":  # keep the roles alternating
             head.append({"role": "assistant", "content": ACK_SUMMARY})
@@ -3293,6 +3300,7 @@ class Agent:
             from alice.prompts import refresh_environment
 
             self.messages[0]["content"] = refresh_environment(self.messages[0]["content"], self.ctx.cwd, self.config)
+        self.ctx.state.pop("todos", None)
         self._post_compact = 0
         self._last_turn_role = None
         self._reset_effort_latch()

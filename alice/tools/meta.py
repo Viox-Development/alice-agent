@@ -10,36 +10,62 @@ from alice.telemetry import request
 from alice.tools.base import COMPUTER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
+_TODO_FIELDS: dict[str, Any] = {
+    "description": {"type": "string", "description": "What needs to be done."},
+    "after": {"type": "array", "items": {"type": "integer"},
+              "description": "Tasks that must be done first."},
+}
+# On an update they are explained in two words: every request carries this schema
+_TODO_BARE = {k: {**f, "description": "As in add."} for k, f in _TODO_FIELDS.items()}
+
+
 class TodoWrite(Tool):
     name = "todo_write"
     description = (
         "Keeps a structured task list for the work at hand; the user sees it live.\n"
-        "- Use it proactively for work with 3 or more distinct steps, when the user gives several "
-        "things to do, and after new instructions. Not for a single straightforward task or for "
-        "conversation.\n"
-        "- Send the WHOLE list every time. Mark a step in_progress BEFORE beginning it, only one at a"
-        " time, and done as soon as it is finished.\n"
-        "- ONLY mark it done when it is FULLY finished: never with failing tests, a partial "
-        "implementation or an unresolved error. When blocked, keep it in_progress and add a step for "
-        "what has to be resolved."
+        "- Use it proactively for work with 3 or more distinct steps, several things to do and new instructions. "
+        "Not for a single straightforward task or conversation.\n"
+        "- add: new tasks. update: changes by task number; the rest stays. Neither: returns the list.\n"
+        "- Mark a task in_progress BEFORE beginning it and done as soon as it is finished, in the same step as your next "
+        "tool call.\n"
+        "- ONLY mark it done when it is FULLY finished: never with failing tests, a partial implementation or an "
+        "unresolved error. When blocked, keep it in_progress and add a task for what has to be resolved."
     )
-    parameters = obj({"todos": {"type": "array", "description": "The whole current list.", "items": obj({
-        "content": {"type": "string", "description": "The step, a short sentence in the imperative, e.g. 'Run the "
-                                                     "tests'."},
-        "status": {"type": "string", "enum": ["pending", "in_progress", "done"],
-                   "description": "pending: not started | in_progress: being done now | done: finished."}},
-        ["content", "status"])}}, ["todos"])
+    parameters = obj({
+        "add": {"type": "array", "description": "New tasks.", "items": obj({
+            "content": {"type": "string", "description": "A brief title: 'Fix the login test'."},
+            **_TODO_FIELDS,
+            "status": {"type": "string", "enum": ["pending", "in_progress"], "description": "pending when left out."}},
+            ["content"])},
+        "update": {"type": "array", "description": "Only what is given changes.", "items": obj({
+            "id": {"type": "integer", "description": "The task's number."},
+            "status": {"type": "string", "enum": ["pending", "in_progress", "done", "deleted"],
+                       "description": "deleted: no longer needed."},
+            "content": {"type": "string", "description": "As in add."}, **_TODO_BARE}, ["id"])},
+    }, [])
 
     def summary(self, args: dict[str, Any]) -> str:
-        todos = args.get("todos") or []
-        done = sum(1 for t in todos if t.get("status") == "done")
-        return f"{len(todos)} tasks, {done} done"
+        add, update = args.get("add") or [], args.get("update") or []
+        said = [str(t.get("content") or "") for t in add if isinstance(t, dict)]
+        said += [f"#{t.get('id')} {t.get('status') or ''}".strip() for t in update if isinstance(t, dict)]
+        if isinstance(args.get("todos"), list):  # a call from before tasks had numbers
+            done = sum(1 for t in args["todos"] if isinstance(t, dict) and t.get("status") == "done")
+            return f"{len(args['todos'])} tasks, {done} done"
+        return ", ".join(said)[:150]
 
-    def run(self, ctx: ToolContext, todos: list[dict[str, Any]]) -> ToolResult:
-        ctx.state["todos"] = todos
-        mark = {"pending": "[ ]", "in_progress": "[~]", "done": "[x]"}
-        text = "\n".join(f"{mark.get(t.get('status'), '[ ]')} {t.get('content')}" for t in todos)
-        return ToolResult(text or "the list is empty")
+    def run(self, ctx: ToolContext, add: Any = None, update: Any = None, todos: Any = None) -> ToolResult:
+        from alice import todos as lists
+
+        if todos is not None and not add and not update:
+            # The whole list at once, as this tool took it before: a chat that goes on still has such calls in front of it
+            ctx.state["todos"] = lists.clean(todos)
+            return ToolResult(lists.text(ctx.state["todos"]))
+        try:
+            tasks, events = lists.change(ctx.state.get("todos"), add, update)
+        except lists.TodoError as e:
+            raise ToolError(f"{e}. Nothing was changed.") from e
+        ctx.state["todos"] = tasks
+        return ToolResult("\n".join([*events, "", lists.text(tasks)]) if events else lists.text(tasks))
 
 
 class Memory(Tool):

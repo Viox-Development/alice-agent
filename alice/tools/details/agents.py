@@ -555,27 +555,41 @@ Use it proactively in these cases:
 With only one small thing to do, do it instead of writing it down.
 
 ### How it works
-Every call replaces the list, so send the WHOLE list every time, finished steps included. A step you leave out is gone. \
-Each step has:
-- content: a short sentence in the imperative that names the outcome: 'Fix the login test', not 'login'.
-- status: pending (not started), in_progress (being done now) or done (finished).
+Every task has a number (#1, #2...) that stays the same. A call changes only what you name; the rest of the list stays \
+as it is.
+- add: new tasks, each with
+  - content: a brief, actionable title in the imperative that names the outcome: 'Fix the login test', not 'login'.
+  - description: what needs to be done. The user can open it, and it still tells you what was meant when the start of a \
+long chat has been summarized.
+  - after (optional): the numbers of tasks that have to be done first.
+  New tasks are pending. Give status=in_progress to one you begin right away.
+- update: changes to tasks by id. Give only what changes: status, content, description, after.
+- Neither: returns the list as it is. Look at it before you add tasks to an older list, so that nothing is on it twice.
+Several changes go in one call: finish #2 and start #3 together. When everything on the list is done, the next add \
+begins a new list.
 
 ### Status rules
-- Mark a step in_progress BEFORE you begin it, and only one at a time.
-- Mark it done as soon as it is finished. Don't save up several and tick them all at the end.
-- ONLY mark it done when it is FULLY done. Never when:
+A task goes pending -> in_progress -> done. deleted takes it off the list.
+- Mark a task in_progress BEFORE you begin it.
+- Mark it done as soon as it is finished, and look for the next one. Don't save up several and tick them all at the end.
+- Update the list in the same step as your next tool call, not in a step of its own: it costs no time that way.
+- ONLY mark it done when you have FULLY accomplished it. Never when:
   - tests are failing
   - the implementation is partial
-  - an error is unresolved
-  - a file or dependency you needed was not found
-- When you are blocked, keep the step in_progress and add a step for what has to be resolved.
-- When requirements change, rewrite the steps they touch. Take out steps that are no longer needed, and tell the user if \
-it was something they asked for.
+  - you ran into errors you didn't resolve
+  - you couldn't find a file or dependency you needed
+- When you are blocked, keep the task in_progress and add a task for what has to be resolved.
+- When you find out while working that something else has to be done too, add it.
+- When requirements change, update the tasks they touch. Delete the ones that are no longer relevant or were added by \
+mistake, and tell the user if it was something they asked for.
 - Before you end the turn, the list has to match reality: nothing in_progress that you have stopped working on.
+If you don't touch an unfinished list for a while, a reminder comes with the list as it stands. Bring it up to date then.
 
 ### Examples
-Use it: 'Add a dark mode to the settings page, then run the tests and build.' Finding the styles, the switch, saving the \
-choice, the tests and the build are steps that can be lost on the way.
+Use it: 'Add a dark mode to the settings page, then run the tests and build.'
+  add: [{content: 'Add the dark colours', status: 'in_progress'}, {content: 'Add the switch and save the choice'}, \
+{content: 'Run the tests and the build', after: [1, 2]}]
+  later: update: [{id: 1, status: 'done'}, {id: 2, status: 'in_progress'}]
 Use it: 'Sort the invoices, mail the open ones to Ahmet and put the due dates in the calendar.' Three separate things, \
 and the last is easily forgotten.
 Skip it: 'What does git rebase do?' or 'Add a comment to this function.'

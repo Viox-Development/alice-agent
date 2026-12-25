@@ -43,6 +43,10 @@ seçersin. Her sohbet kendininkini tutar.
 Yazmaya devam et. Mesajını bir sonraki adımda okur ve hesaba katar. `/btw` işe dokunmadan araya bir soru sokar.
 **Durdur** işi bitirir.
 
+Birkaç adımlık işlerde adımların altında bir **görev listesi** tutar ve ilerledikçe işaretler. "Görev eklendi",
+"Göreve başlandı" ve "Görev bitti" adımların arasında birer satırdır: tıklayınca açıklaması ve saatleri açılır. Liste
+uygulamayı kapatınca da uzun sohbet özetlenince de sohbetle birlikte kalır.
+
 Mesajının altında durumunu görürsün: **Sırada**, **İletildi** ya da **Okundu**.
 
 ## Cevaplarını oku

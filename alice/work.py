@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from alice import todos
 from alice.config import alice_home
 from alice.session import _atomic_write, _read_text
 
@@ -259,7 +260,10 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
                     for c in msg.get("tool_calls") or []:
                         if _call_text(c):
                             act = {"kind": "tool", "text": _call_text(c)}
-                        plan = _plan_of(c) or plan
+                        plan = _plan_of(c) or plan  # a chat from before tasks had numbers
+            kept = todos.clean((data.get("extra") or {}).get("todos")) if isinstance(data, dict) else []
+            if kept:
+                plan = [len(kept) - len(todos.left(kept)), len(kept)]
         except (OSError, ValueError, AttributeError):
             pass  # being written or damaged: listed without its steps
         if act is not None:  # the file is saved after every step: its time is the step's (#1396)
@@ -297,10 +301,10 @@ def _call_text(call: Any) -> str:
 def _plan_of(call: Any) -> list[int]:
     """The steps a todo_write call lists, as [done, all]: the bar on the task's row in Focus. [] for any other call."""
     name, args = _call_of(call)
-    todos = args.get("todos")
-    if name != "todo_write" or not isinstance(todos, list) or not todos:
+    rows = args.get("todos")
+    if name != "todo_write" or not isinstance(rows, list) or not rows:
         return []
-    return [sum(1 for t in todos if isinstance(t, dict) and t.get("status") == "done"), len(todos)]
+    return [sum(1 for t in rows if isinstance(t, dict) and t.get("status") == "done"), len(rows)]
 
 
 QUIET_AFTER = 15 * 60  # s: a running task with no step for this long may be stuck (the same limit as the session tool)

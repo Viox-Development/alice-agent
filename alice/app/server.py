@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from alice import __version__, hosts, moves, places, traces
+from alice import __version__, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
@@ -977,6 +977,7 @@ class Chat:
             extra = {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                      "permission_mode": kept_mode(self.agent.permissions),
                      "subagents": subagents.export(self.ctx), "workflows": workflow.export(self.ctx),
+                     "todos": todos.clean(self.ctx.state.get("todos")),
                      "pending_model": self.pending_model,
                      # what the page shows of it while it isn't open (AppState.status)
                      "shown": {"ctx_tokens": self.agent.context_tokens(), "stats": self.agent.stats_view(),
@@ -1069,6 +1070,8 @@ class Chat:
                 self.agent.permissions.mode = mode
             self.started = float(extra.get("started") or self.started)
             subagents.restore(self.ctx, extra.get("subagents") or [])
+            if tasks := todos.clean(extra.get("todos")):
+                self.ctx.state["todos"] = tasks
             workflow.restore(self.ctx, extra.get("workflows") or [])
             pending = extra.get("pending_model")
             chain = pending.get("chain") if isinstance(pending, dict) else None
@@ -5462,8 +5465,10 @@ def make_handler(state: AppState):
                 items = state.history_for((q.get("sid") or [""])[0])
                 if (q.get("brief") or [""])[0] == "1":
                     # The phone draws a tool call as its name and summary and never shows the result; results run
-                    # up to tool_output_chars (12,000) each, most of a long chat's history in bytes.
-                    items = [{k: v for k, v in it.items() if k != "text"} if it.get("type") == "tool" else it
+                    # up to tool_output_chars (12,000) each, most of a long chat's history in bytes. The task list is
+                    # the exception: its result is what is drawn.
+                    items = [{k: v for k, v in it.items() if k != "text"}
+                             if it.get("type") == "tool" and it.get("name") != "todo_write" else it
                              for it in items]
                 return self._json(items)
             if u.path == "/api/session/export":  # a chat as Markdown (#573); no id: the foreground chat

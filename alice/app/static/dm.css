@@ -107,6 +107,16 @@ body.dm #msgs .steps.run .steps-h .st-ic { display: grid; width: 16px; height: 1
 body.dm #msgs .steps.run .steps-h .st-ic > *, body.dm #msgs .steps.run .steps-h .st-ic::after { display: none; }
 body.dm #msgs .steps-h .chev { order: -1; width: 15px; height: 15px; }
 body.dm #msgs .steps-b { margin-top: 4px; padding: 6px 12px; border: 0; border-radius: var(--at-r-md); background: var(--at-hers); }
+body.dm #msgs .step.task { flex-wrap: wrap; }
+body.dm #msgs .step.task p { display: none; flex-basis: 100%; margin: 0; white-space: pre-wrap; color: var(--at-text-2); font-size: var(--at-fs-small); }
+body.dm #msgs .step.task.open p { display: block; }
+body.dm #msgs .tasks { list-style: none; margin: 0; padding: 2px 6px; font-size: var(--at-fs-small); color: var(--at-text-2); }
+body.dm #msgs .tasks li { padding: 3px 0 3px 22px; position: relative; }
+body.dm #msgs .tasks li::before { content: ""; position: absolute; left: 0; top: 6px; width: 13px; height: 13px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--at-line); }
+body.dm #msgs .tasks li.doing { color: var(--at-text); font-weight: 500; }
+body.dm #msgs .tasks li.doing::before { border: 4px solid var(--at-text); }
+body.dm #msgs .tasks li.done { text-decoration: line-through; color: var(--at-text-3); }
+body.dm #msgs .tasks li.done::before { border: 0; background: var(--at-ink-green); }
 body.dm #msgs .step { padding: 6px 0; border: 0; font-size: var(--at-fs-body); }
 body.dm #msgs .step b { font-weight: 400; }
 body.dm #msgs .step.err b { color: var(--at-red); }

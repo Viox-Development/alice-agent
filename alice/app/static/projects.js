@@ -1055,7 +1055,7 @@ function buildFeed(history, isLead) {
   const out = [];
   let group = null;
   const tool = (it) => {
-    if (it.name === "todo_write" && !it.is_error) { out.push(renderTodo(it.text || "")); return; }
+    if (it.name === "todo_write" && !it.is_error) { out.push(...todoEvents(it.text).map(todoRow), renderTodo(it.text || "")); return; }
     const t = makeTool(it.name, it.summary, false);
     finishTool(t, { is_error: it.is_error, text: it.text }, false);
     const last = out[out.length - 1];
