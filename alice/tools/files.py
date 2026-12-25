@@ -514,8 +514,7 @@ class ReadFile(Tool):
         "been applied."
     )
     parameters = obj({
-        "path": {"type": "string", "description": "File path, absolute or relative to the working folder, e.g. "
-                                                  "'src/main.py'."},
+        "path": {"type": "string", "description": "File path, absolute or relative to the working folder."},
         "offset": {"type": "integer", "description": "First line to read. Default 1."},
         "limit": {"type": "integer", "description": "Maximum lines to read. Default 2000."},
         "column": {"type": "integer", "description": "Character to start at in a line too long for one page."},

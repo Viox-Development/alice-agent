@@ -22,18 +22,18 @@ _TODO_BARE = {k: {**f, "description": "As in add."} for k, f in _TODO_FIELDS.ite
 class TodoWrite(Tool):
     name = "todo_write"
     description = (
-        "Keeps a structured task list for the work at hand; the user sees it live.\n"
-        "- Use it proactively for work with 3 or more distinct steps, several things to do and new instructions. "
-        "Not for a single straightforward task or conversation.\n"
+        "Keeps a task list for the work at hand; the user sees it live.\n"
+        "- Use it proactively for work with 3 or more steps, several things to do and new instructions. "
+        "Not for a single task or conversation.\n"
         "- add: new tasks. update: changes by task number; the rest stays. Neither: returns the list.\n"
         "- Mark a task in_progress BEFORE beginning it and done as soon as it is finished, in the same step as your next "
         "tool call.\n"
-        "- ONLY mark it done when it is FULLY finished: never with failing tests, a partial implementation or an "
-        "unresolved error. When blocked, keep it in_progress and add a task for what has to be resolved."
+        "- ONLY mark it done when it is FULLY finished: never with failing tests or an unresolved error. When blocked, "
+        "keep it in_progress and add a task for what has to be resolved."
     )
     parameters = obj({
         "add": {"type": "array", "description": "New tasks.", "items": obj({
-            "content": {"type": "string", "description": "A brief title: 'Fix the login test'."},
+            "content": {"type": "string", "description": "A brief title."},
             **_TODO_FIELDS,
             "status": {"type": "string", "enum": ["pending", "in_progress"], "description": "pending when left out."}},
             ["content"])},
