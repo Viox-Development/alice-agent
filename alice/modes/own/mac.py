@@ -1,26 +1,26 @@
 """ALICE's own hand on macOS (#1827), in Background mode. The user's pointer, typing and app in front stay as they are.
 
-macOS gives a mouse event only to the app under the one system pointer: what is posted to a single process (`CGEventPostToPid`)
-arrives there when it is a key and is dropped when it is a click, a wheel or a drag (measured on macOS 26 with a Cocoa window,
-TextEdit, Safari and Chrome behind the user's). So:
+macOS gives a mouse event only to the app under the one system pointer, and drops one that is simply posted to a process. So:
 
-- a click presses what lies under the point through Accessibility (`AXPress`), or puts the caret into a text field (`AXFocused`);
-- keys and text go as keyboard events to the process of that window. Plain keys, Shift and letters of any alphabet arrive. Command
-  is refused: the app looks its menus up for the window in front, so Cmd+A does nothing in a window behind.
-- a double click, a right click, the wheel, hovering and drawing are refused (`NotOwn`).
-
-There is a way to send real clicks to a window behind (SkyLight), but it is a private framework of Apple's; it isn't used."""
+- a click presses what lies under the point through Accessibility (`AXPress`), or puts the caret into a text field (`AXFocused`):
+  nothing on the screen changes but what it does;
+- what Accessibility can't press at that point, a double, right or middle click, the wheel, hovering, a drag and Command
+  shortcuts are real events (mac_events.py). The app takes itself for the active one meanwhile, for a tenth of a second or as long
+  as a drag lasts. That rests on calls Apple doesn't document: where they are missing or have no effect, these are refused
+  (`NotOwn`) and the rest works as before;
+- keys and text go as keyboard events to the process of that window, which need none of that."""
 
 from __future__ import annotations
 
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
 from alice.modes.own import NotOwn
 from alice.modes.own.base import OwnHand, alices
+from alice.modes.own.mac_events import DOWN, DRAGGED, MOVED, UP, RealEvents
 from alice.tools.base import ToolError
 
 # Virtual key codes (HIToolbox/Events.h). They name places of an ANSI keyboard; a letter also carries its character
@@ -29,7 +29,7 @@ KEYS = {"enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, "esc
         "f9": 101, "f10": 109, "f12": 111}
 LETTERS = dict(zip("asdfghzxcv", range(10))) | {"b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37,
                                                 "j": 38, "k": 40, "n": 45, "m": 46}
-SHIFT, CTRL, ALT = 0x20000, 0x40000, 0x80000
+SHIFT, CTRL, ALT, CMD = 0x20000, 0x40000, 0x80000, 0x100000
 FN = 0x800000 | 0x200000  # a real keyboard sets these with the arrows and the keys beside them
 MODIFIERS = {"shift": SHIFT, "ctrl": CTRL, "alt": ALT, "option": ALT}
 ARROWS = frozenset({"left", "right", "up", "down"})
@@ -41,7 +41,7 @@ PRESSES = frozenset({"AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPop
 WHOLE = frozenset({"AXApplication", "AXWindow", "AXSheet", "AXWebArea", "AXScrollArea"})  # nothing above these is the thing under the point
 PICTURES = frozenset({"AXImage", "AXCanvas"})
 ICON = 64  # px: in a picture that is larger both ways it matters where it is pressed (a canvas, a map)
-UP = 6  # parents looked at: the words on a button are a thing of their own
+PARENTS = 6  # looked at: the words on a button are a thing of their own
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 ANSWERS = 0.6  # s an app has to say what lies at a point: Chromium gives its last answer first and looks meanwhile
 FOCUS = 0.5  # s a field has to say that it has the caret
@@ -50,6 +50,13 @@ CARET = 1.5  # s an app has to say where the caret is
 WAKES = 3.0  # s Chromium has to build all of a page's accessibility
 READS = 2.0  # s for the app to show what was typed
 FRONT = 0.4  # s after a press in which an app that came to the front is sent back
+ACTIVE = 0.3  # s an app has to take itself for the active one
+OVER, HELD, AFTER = 0.03, 0.03, 0.1  # s between coming over a thing and pressing it; a button is down; the app gets for it before it is inactive again
+UP_COMES = 0.08  # s after a press in which its window may come up over the user's
+MENU = 0.25  # s an app has to open a menu, which takes the user's keyboard
+NOTCHES, LINES = 60, 3  # of the wheel in one input; lines in a notch
+BUTTONS = {"left": 0, "right": 1, "middle": 2}
+NOT_REAL = "is only for the user's own mouse and keyboard on this Mac"
 
 
 @dataclass(frozen=True)
@@ -82,6 +89,10 @@ class Thing:
         return self.holds(other.rect[0], other.rect[1]) and self.holds(other.rect[2] - 1, other.rect[3] - 1)
 
 
+class _Refused(NotOwn):
+    """An app answered a press with an error."""
+
+
 class MacHand(OwnHand):
     only_hers = True
 
@@ -93,8 +104,10 @@ class MacHand(OwnHand):
         self._woken: set[int] = set()  # browsers asked for all of their accessibility
         self._caret: tuple[int, Thing] | None = None  # the field she clicked, and its window
         self._silent = 0  # its window, when the app says neither that it has the caret nor that it has lost it
+        self._struck = 0  # the window of her last real click: where nothing says that it has the caret (a canvas), it may have it
 
     def free(self) -> None:
+        self.mouse_up()
         self._grip.clear()
         while self._woken:  # it costs a browser time as long as it is on
             self.api.wake(self._woken.pop(), False)
@@ -103,25 +116,57 @@ class MacHand(OwnHand):
 
     # ------------------------------------------------------------------ mouse
     def move(self, x: int, y: int) -> None:
-        """Her pointer on the HUD; the app hears of it only when something is pressed (`hovers`)."""
+        """Her pointer on the HUD; the app hears of it while a button is down, or when it is to see it (`hovers`)."""
         self._emergency()
+        x, y = int(x), int(y)
+        if (d := self._down) is not None:
+            d["at"] = x, y
+            self._send(d["window"], DRAGGED[d["button"]], x, y, d["button"], 1)
         self._moved(x, y)
 
     def hovers(self, x: int, y: int) -> None:
-        raise NotOwn("on macOS an app shows what lies under the pointer only for the user's own")
+        self._emergency()
+        window = self._window_there(x, y)
+        with self._active(window, "hovering"):
+            self._send(window, MOVED, x, y)
+        self._moved(x, y)
 
     def click(self, x: int, y: int, button: str = "left", clicks: int = 1, interval: float = 0.0) -> None:
         x, y = int(x), int(y)
         if clicks <= 0:
             return self.move(x, y)
         self._emergency()
-        if button != "left" or clicks > 1:
-            raise NotOwn(f"macOS gives a {'double' if button == 'left' else button} click only to the user's own mouse")
-        if self._grip:
-            raise NotOwn(f"macOS gives a click with {'+'.join(self._grip)} only to the user's own mouse")
+        window = self._window_there(x, y)
+        if button == "left" and clicks == 1 and not self._grip:
+            try:
+                return self._press(window, x, y)
+            except _Refused:
+                raise  # it may have done something all the same: not a second time
+            except NotOwn:
+                if not self._can(window):
+                    raise
+        kind = "a double click" if clicks > 1 else f"a {button} click" if button != "left" else f"a click with {'+'.join(self._grip)}" if self._grip else "this click"
+        with self._active(window, kind):
+            self._moved(x, y, show=False)
+            self._send(window, MOVED, x, y)
+            self.sleep(OVER)
+            for n in range(1, clicks + 1):
+                self._strike(window, x, y, BUTTONS[button], n)
+                if n < clicks:
+                    self.sleep(max(interval - HELD, OVER))
+            self._caret, self._silent, self._struck = None, 0, window.number
+            self._mine(window)
+            if button != "middle":
+                self._no_menu(window)
+
+    def _window_there(self, x: int, y: int) -> Window:
         window = self.api.window_at(x, y)
         if window is None:
             raise NotOwn("there is no window at that point")
+        return window
+
+    def _press(self, window: Window, x: int, y: int) -> None:
+        """Through Accessibility: nothing but the thing itself hears of it."""
         front = self.api.active_pid()
         thing = self._pressable(window, x, y)
         self._moved(x, y, show=False)
@@ -138,9 +183,93 @@ class MacHand(OwnHand):
                 self.sleep(0.02)
             self._caret = window.number, thing
         elif not self.api.press(thing if "AXPress" in thing.actions else self._awake(window, x, y)):
-            raise NotOwn("the thing at that point refused to be pressed without the user's own mouse")
+            raise _Refused("the thing at that point refused to be pressed without the user's own mouse")
+        self._struck = 0
         self._mine(window)
         self._keep_front(front, window.pid)
+
+    # ------------------------------------------------------------------ real events
+    def _can(self, window: Window) -> bool:
+        """Not in the app the user is in: it has one window with the keyboard, and that is theirs."""
+        return self.api.real() is not None and window.pid != self.api.active_pid()
+
+    @contextmanager
+    def _active(self, window: Window, what: str) -> Iterator[None]:
+        over = self._activate(window, what)
+        try:
+            yield
+            self.sleep(AFTER)
+        finally:
+            self._deactivate(window, over)
+
+    def _activate(self, window: Window, what: str) -> list[Window]:
+        """The app takes itself for the active one from now on. The windows that lie over this one, the front one first."""
+        if self.api.real() is None:
+            raise NotOwn(f"{what} {NOT_REAL}")
+        if window.pid == self.api.active_pid():
+            raise NotOwn(f"the user is in '{window.app}' themselves, and {what} would take the keyboard from the window they are in")
+        over = self.api.over(window)
+        end = self.clock() + ACTIVE
+        said = self.api.real().tell(window.pid, window.number, True)
+        while said and not self.api.is_active(window.pid):
+            if self.clock() >= end:
+                said = False
+            self.sleep(0.01)
+        if not said:
+            self.api.real().tell(window.pid, window.number, False)
+            raise NotOwn(f"{what} {NOT_REAL}: '{window.app}' didn't take ALICE's")
+        return over
+
+    def _deactivate(self, window: Window, over: list[Window]) -> None:
+        self._put_back(window, over)
+        if self.api.active_pid() != window.pid:  # else the user has gone there meanwhile
+            self.api.real().tell(window.pid, window.number, False)
+
+    def _put_back(self, window: Window, over: list[Window], wait: float = 0.0) -> None:
+        """A left press brings its window up. What lay over it goes back, the user's window last."""
+        end = self.clock() + wait
+        while True:
+            now = {w.number for w in self.api.over(window)}
+            if any(w.number not in now and self.api.window(w.number) for w in over):
+                for w in reversed(over):
+                    self.api.lift(w)
+                return
+            if self.clock() >= end:
+                return
+            self.sleep(0.005)
+
+    def _send(self, window: Window, kind: int, x: int, y: int, button: int = 0, clicks: int = 0) -> None:
+        inside = (x - window.rect[0], y - window.rect[1])
+        self.api.real().mouse(window.pid, window.number, kind, (x, y), inside, button, clicks, self._flags())
+
+    def _flags(self) -> int:
+        return sum(MODIFIERS[n] for n in self._grip)
+
+    def _strike(self, window: Window, x: int, y: int, button: int, n: int) -> None:
+        over = self.api.over(window) if button == 0 else []
+        self._send(window, DOWN[button], x, y, button, n)
+        try:
+            self.sleep(HELD)
+        finally:
+            self._send(window, UP[button], x, y, button, n)
+        if over:
+            self._put_back(window, over, UP_COMES)
+
+    def _no_menu(self, window: Window) -> None:
+        """A menu takes the user's keyboard as long as it is open. It is closed at once, and said."""
+        end = self.clock() + MENU
+        while not self.api.menu(window.pid):
+            if self.clock() >= end:
+                return
+            self.sleep(0.01)
+        for _ in range(5):
+            for down in (True, False):
+                self.api.key(window.pid, KEYS["escape"], 0, down, "")
+            self.sleep(0.05)
+            if not self.api.menu(window.pid):
+                break
+        raise NotOwn("a menu opened there, and it takes the user's keyboard as long as it is open, so it was closed again. "
+                     "Shortcuts and the app's own buttons may do the same")
 
     def _pressable(self, window: Window, x: int, y: int) -> Thing:
         end = self.clock() + ANSWERS
@@ -149,7 +278,7 @@ class MacHand(OwnHand):
             thing = self.api.thing_at(window.pid, x, y)
             if thing is not None and not thing.holds(x, y):
                 thing = None  # beside the point: an answer about the one asked before
-            for _ in range(UP):
+            for _ in range(PARENTS):
                 if thing is None or thing.role in WHOLE:
                     break
                 picture = picture or thing.role in PICTURES and thing.rect is not None and min(thing.rect[2] - thing.rect[0], thing.rect[3] - thing.rect[1]) > ICON
@@ -189,13 +318,52 @@ class MacHand(OwnHand):
             self.sleep(0.02)
 
     def mouse_down(self, x: int, y: int, button: str = "left") -> None:
-        raise NotOwn("macOS gives a drag or a stroke only to the user's own mouse")
+        from alice.safety.killswitch import held_tracker
+
+        if self._down is not None:
+            self.mouse_up()
+        x, y = int(x), int(y)
+        self._emergency()
+        window = self._window_there(x, y)
+        over = self._activate(window, "a drag or a stroke")
+        self._down = {"window": window, "over": over, "button": BUTTONS[button], "at": (x, y)}
+        held_tracker.register_callback(self.mouse_up)  # double Esc lifts it, whatever this thread is doing
+        self._moved(x, y)
+        self._send(window, MOVED, x, y)
+        self.sleep(OVER)
+        self._send(window, DOWN[BUTTONS[button]], x, y, BUTTONS[button], 1)
+        self._caret, self._silent, self._struck = None, 0, window.number
+        self._mine(window)
+        self._put_back(window, over, UP_COMES)
 
     def mouse_up(self) -> None:
-        self._down = None
+        from alice.safety.killswitch import held_tracker
+
+        d, self._down = self._down, None
+        if d is None:
+            return
+        held_tracker.unregister_callback(self.mouse_up)
+        try:
+            self._send(d["window"], UP[d["button"]], *d["at"], d["button"], 1)
+            self.sleep(AFTER)
+        finally:
+            self._deactivate(d["window"], d["over"])
 
     def scroll(self, delta: int, x: int | None = None, y: int | None = None, sideways: bool = False) -> None:
-        raise NotOwn("macOS gives the wheel only to the window under the user's own pointer; pageup and pagedown may do it")
+        """delta: notches, up or to the right."""
+        x, y = (int(x), int(y)) if x is not None and y is not None else (self.at or self.api.cursor())
+        self._emergency()
+        window = self._window_there(x, y)
+        with self._active(window, "the wheel"):
+            self._moved(x, y, show=False)
+            self._send(window, MOVED, x, y)
+            self.sleep(OVER)
+            step = LINES if delta > 0 else -LINES
+            for _ in range(min(NOTCHES, abs(int(delta)))):
+                self.api.real().wheel(window.pid, window.number, (x, y), (x - window.rect[0], y - window.rect[1]), 0 if sideways else step,
+                                      step if sideways else 0, self._flags())
+                self.sleep(PRESS)
+        self._worked = window.number
 
     # ------------------------------------------------------------------ keyboard
     def hold(self, name: str) -> Callable[[], None]:
@@ -219,16 +387,16 @@ class MacHand(OwnHand):
         wanted, said = {*names, *self._grip}, "+".join(names)
         if wanted & SYSTEM_KEYS:
             raise NotOwn(f"{said} is macOS' own, not the app's", system=True)
-        if wanted & COMMAND:
-            raise NotOwn(f"an app takes {said} only while its window is in front")
-        flags = sum({MODIFIERS[n] for n in wanted if n in MODIFIERS})
-        plain = [n for n in names if n not in MODIFIERS]
+        if wanted & COMMAND and wanted & {"tab", "space"}:
+            raise NotOwn(f"{said} is macOS' own, not the app's", system=True)
+        flags = sum({MODIFIERS[n] for n in wanted if n in MODIFIERS}) | (CMD if wanted & COMMAND else 0)
+        plain = [n for n in names if n not in MODIFIERS and n not in COMMAND]
         if flags & CTRL and (wanted & ARROWS or "space" in wanted):
             raise NotOwn(f"{said} is macOS' own (Spaces, the input language), not the app's", system=True)
         if len(plain) != 1:
-            raise NotOwn(f"ALICE's own keyboard on macOS presses one key at a time, with Shift, Option or Control; {said} is not that")
+            raise NotOwn(f"ALICE's own keyboard on macOS presses one key at a time, with Shift, Option, Control or Command; {said} is not that")
         window, key = self._field(), plain[0]
-        if len(key) == 1 and not flags & (CTRL | ALT):
+        if len(key) == 1 and not flags & (CTRL | ALT | CMD):
             self.api.text(window.pid, key.upper() if flags & SHIFT else key)
             return
         if len(key) == 1 and key.lower() not in LETTERS:
@@ -237,7 +405,7 @@ class MacHand(OwnHand):
             self._caret = None  # it has gone on, and nobody says where to
         code = LETTERS[key.lower()] if len(key) == 1 else KEYS[key]
         flags |= FN if key in FAR else 0
-        with _hers(*names):
+        with self._active(window, said) if flags & CMD else nullcontext(), _hers(*names):  # an app takes Command only while it is active
             self.api.key(window.pid, code, flags, True, key if len(key) == 1 else "")
             try:
                 (rest or self.sleep)(PRESS if seconds is None else max(PRESS, seconds))
@@ -248,6 +416,8 @@ class MacHand(OwnHand):
         """Characters as they are, on any keyboard layout. A new line is Enter."""
         window = self._field()
         caret = self._caret_in(window)
+        if caret is None and self._struck == window.number:
+            return self._blind(window, text, pace)
         if caret is None:
             raise ToolError(f"nothing in '{window.title or window.app}' has the caret; click the field to type into first")
         rare, before = {c for c in text if ord(c) > 0xFFFF}, self.api.value(caret)
@@ -272,6 +442,17 @@ class MacHand(OwnHand):
             held = self.api.value(caret)
         if held is not None and (lost := "".join(sorted(c for c in rare if c not in held))):  # Chromium drops an emoji that comes as a key
             raise ToolError(f"typed, but '{window.app}' took no {lost} from the keyboard; the field has the rest")
+
+    def _blind(self, window: Window, text: str, pace: float) -> None:
+        """Into what she clicked for real and Accessibility knows nothing of, such as a page that draws its own text."""
+        with self._active(window, "typing there"):
+            for c in text.replace("\r\n", "\n"):
+                if c in "\n\t":
+                    for down in (True, False):
+                        self.api.key(window.pid, KEYS["enter" if c == "\n" else "tab"], 0, down, "")
+                else:
+                    self.api.text(window.pid, c)
+                self.sleep(max(pace, PACE))
 
     def _caret_in(self, window: Window) -> Thing | None:
         """The field with the caret. Safari and Firefox don't tell for a page while its window is behind: there it is the one she clicked."""
@@ -384,6 +565,13 @@ class MacOS:
         if not ax.AXIsProcessTrusted():
             raise OSError("ALICE needs the Accessibility permission")
         self.appkit, self.ax, self.q = AppKit, ax, Quartz
+        try:
+            self._real: RealEvents | None = RealEvents(Quartz)
+        except (OSError, AttributeError, ImportError):
+            self._real = None  # another macOS: a call has gone
+
+    def real(self) -> RealEvents | None:
+        return self._real
 
     # -- the user's
     def cursor(self) -> tuple[int, int]:
@@ -435,6 +623,33 @@ class MacOS:
 
     def active(self) -> Window | None:
         return next(iter(self._windows()), None)
+
+    def over(self, window: Window) -> list[Window]:
+        """What lies over it, the front one first: the window in front, and those that cover a part of it."""
+        out = []
+        for w in self._windows():
+            if w.number == window.number:
+                return out
+            a, b = w.rect, window.rect
+            if not out or a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]:
+                out.append(w)
+        return []
+
+    def lift(self, window: Window) -> None:
+        """This window over all others. Its app does not become the active one by that."""
+        for ref in self._get(self._app(window.pid), "AXWindows") or ():
+            if self._rect(ref) is not None and all(abs(a - b) <= 1 for a, b in zip(self._rect(ref) or (), window.rect)):
+                self.ax.AXUIElementPerformAction(ref, "AXRaise")
+                return
+
+    def is_active(self, pid: int) -> bool:
+        return bool(self._get(self._app(pid), "AXFrontmost"))
+
+    def menu(self, pid: int) -> bool:
+        """Has it a menu open?"""
+        q = self.q
+        rows = q.CGWindowListCopyWindowInfo(q.kCGWindowListOptionOnScreenOnly, q.kCGNullWindowID)
+        return any(int(w["kCGWindowOwnerPID"]) == pid and int(w.get("kCGWindowLayer", 0)) == q.CGWindowLevelForKey(q.kCGPopUpMenuWindowLevelKey) for w in rows or [])
 
     # -- accessibility
     def _get(self, ref: Any, what: str) -> Any:
