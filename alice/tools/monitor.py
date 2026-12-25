@@ -20,7 +20,8 @@ from typing import Any, Callable
 from alice.tools.base import EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 MAX_MINUTES = 360
-CHUNK = 10_000_000  # bytes read from a log at a time
+CHUNK = 1_000_000  # bytes read from a log at a time
+CHUNKS = 10  # and so often in a round for a process, whose log is read from its start
 TIMEOUTS = 3  # a command that times out this often in a row is reported
 _ids = itertools.count(1)
 
@@ -140,8 +141,8 @@ class Monitor(Tool):
             def read_proc() -> tuple[str, bool]:
                 ended = proc.popen.poll() is not None  # before the read: what is written up to the end is then in it
                 before = [pos[0] for _log, pos in logs]
-                text = "".join(_tail(log, pos) for log, pos in logs)
-                return text, ended and all(pos[0] - b < CHUNK for (_log, pos), b in zip(logs, before, strict=True))
+                text = "".join(_tail(log, pos) for log, pos in logs for _n in range(CHUNKS))
+                return text, ended and all(pos[0] - b < CHUNK * CHUNKS for (_log, pos), b in zip(logs, before, strict=True))
 
             return read_proc
         if w.kind == "file":
