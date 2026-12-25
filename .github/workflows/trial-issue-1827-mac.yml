@@ -7,12 +7,13 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        app: [firefox]
+        app: [cocoa, textedit, safari, chrome, electron, firefox]
+        os: [macos-15-intel]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -26,4 +27,4 @@ jobs:
         run: |
           mkdir /tmp/el && cd /tmp/el && npm init -y >/dev/null && npm i electron 2>&1 | tail -3; ls node_modules/.bin
           echo "ELECTRON=/tmp/el/node_modules/.bin/electron" >> "$GITHUB_ENV"
-      - run: perl -e "alarm 600; exec @ARGV" python -u trial/mac_apps.py ${{ matrix.app }}
+      - run: perl -e "alarm 600; exec @ARGV" python -u trial/sky.py ${{ matrix.app }}
