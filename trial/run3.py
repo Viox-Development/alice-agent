@@ -95,31 +95,12 @@ try:
     def bare():
         A.ensure(); A.move(tx+110,ty+210); time.sleep(.3)
         for _ in range(3): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
-    def w(name,dx=0):
-        A.move(tx+110+dx,ty+210); time.sleep(.3)
-        def go():
-            for _ in range(3): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
-        got=[e["e"] for e in t.new(go)]; print("STEPS %-34s"%name,"ok" if got.count("wheel")>=3 else "NO",got,flush=True)
-    A.ensure(); cl=t.r["xid"]; top=None
-    A.move(tx+110,ty+210); time.sleep(.2); pl=A.under(); cl=pl.client
-    w("bare")
-    A.focus(cl,True); time.sleep(.3); w("told of the focus"); w("  1 px on",1)
-    A.focus(cl,False); time.sleep(.3); w("told it is gone"); w("  1 px on",1)
-    A.move(tx+110,ty+210); A.press(1,A.under().deepest); time.sleep(.05); A.release(1); time.sleep(.3); w("pressed without the focus"); w("  1 px on",1)
-    A.move(3,3); time.sleep(.3); w("left the window and back")
-    A.focus(cl,True); A.move(tx+110,ty+210); A.press(1,A.under().deepest); time.sleep(.05); A.release(1); time.sleep(.3); w("pressed with the focus"); w("  1 px on",1)
-    A.focus(cl,False); time.sleep(.3); w("focus gone after it")
-    A.move(3,3); time.sleep(.3); w("left the window and back")
-    time.sleep(2); w("2 s later")
-    pg.click(tx+110,ty+210); time.sleep(.3); w("her own click")
-    pg.click(tx+190,ty+30); time.sleep(.3); w("her own click on the field"); w("  1 px on",1)
-    A.move(3,3); time.sleep(.3); w("left the window and back")
-    A.focus(cl,False); time.sleep(.3); w("focus gone")
-    pg.click(tx+110,ty+210); time.sleep(.3); w("clicked beside the field")
-    print("STEPS the user's wheel",[e["e"] for e in t.new(lambda:uwheel(tx+100,ty+200))],flush=True)
-    hand.leave() if hasattr(hand,"leave") else A.drop(); time.sleep(.5)
-    print("STEPS the user's after the pair went",[e["e"] for e in t.new(lambda:uwheel(tx+100,ty+200))],flush=True)
-    [q.kill() for q in reversed(ps)]; os._exit(0)
+    def uw(name):
+        print("STEPS user's wheel "+name,[e["e"] for e in t.new(lambda:uwheel(tx+100,ty+200))],"pointer",A.cursor(),"over",hex(getattr(ud.screen().root.query_pointer().child,"id",0) or 0),flush=True); uwheel(u.r["x"]+100,u.r["y"]+80)
+    def hw(name): print("STEPS her wheel "+name,[e["e"] for e in t.new(lambda:pg.scroll(-3,tx+110,ty+210))],flush=True)
+    A.ensure(); uw("before anything"); hw("first"); uw("after hers")
+    pg.click(tx+110,ty+210); time.sleep(.3); uw("after her click"); hw("after her click"); hw("again"); uw("after her wheel")
+    pg.click(tx+190,ty+30); hw("right after a click on the field")
     chk("click",lambda:pg.click(tx+190,ty+30),has("click"))
     chk("double",lambda:pg.click(tx+100,ty+200,clicks=2,interval=.06),has("double")); time.sleep(.5)
     chk("wheel",lambda:pg.scroll(-3,tx+100,ty+200),has("wheel",3))
