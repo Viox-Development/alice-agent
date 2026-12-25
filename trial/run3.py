@@ -91,6 +91,13 @@ def chk(name,f,good):
 has=lambda n,c=1:(lambda ev:len([e for e in ev if e["e"]==n])>=c)
 try:
 
+    A=hand.api
+    def bare():
+        A.ensure(); A.move(tx+110,ty+210); time.sleep(.3)
+        for _ in range(3): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
+    chk("wheel bare",bare,has("wheel",3)); print("bare",res.get("wheel bare") or res)
+    def bare2(): A.press(5,A.under().deepest); A.release(5); time.sleep(.1); A.press(5,A.under().deepest); A.release(5); time.sleep(.1); A.press(5,A.under().deepest); A.release(5)
+    chk("wheel pressed before focus",bare2,has("wheel",3)); print("pressed",res.get("wheel pressed before focus"),flush=True)
     chk("click",lambda:pg.click(tx+190,ty+30),has("click"))
     chk("double",lambda:pg.click(tx+100,ty+200,clicks=2,interval=.06),has("double")); time.sleep(.5)
     chk("wheel",lambda:pg.scroll(-3,tx+100,ty+200),has("wheel",3))
@@ -98,26 +105,15 @@ try:
     def plain(n=3,gap=.05):
         for _ in range(n): A.h.xtest_fake_input(4,5); A.h.sync(); time.sleep(gap); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(gap)
     def at(): hand._go(tx+110,ty+210); hand._moved(tx+110,ty+210,show=False); time.sleep(.05)
-    chk("wheel plain",lambda:(at(),plain()),has("wheel",3))
-    def grabbed(how):
-        place=hand._go(tx+110,ty+210); time.sleep(.05)
-        for _ in range(3):
-            w=A.h.create_resource_object("window",place.deepest); w.grab_pointer(False,0x4,0,1,0,0,0); A.h.allow_events(1,0); A.h.xtest_fake_input(4,5); A.h.allow_events(how,0); A.h.ungrab_pointer(0); A.h.sync(); time.sleep(.05); A.h.xtest_fake_input(5,5); A.h.sync(); time.sleep(.05)
-    chk("wheel replayed",lambda:grabbed(2),has("wheel",3))
-    pause=True; time.sleep(.1); moved[0]=0
-    chk("the user's wheel over a window behind",lambda:uwheel(tx+100,ty+200),has("wheel",3))
-    pause=False
-    moved[0]=0
-    chk("wheel plain, target told active",lambda:(at(),A.focus(hand._go(tx+110,ty+210).client,True),time.sleep(.2),plain()),has("wheel",3)) if 0 else None
-    def many(b): at(); [ (A.h.xtest_fake_input(4,b),A.h.xtest_fake_input(5,b),A.h.sync(),time.sleep(.05)) for _ in range(4)]
-    chk("wheel up",lambda:many(4),has("wheel",3)); chk("wheel sideways",lambda:many(7),has("wheel",3))
-    uclick(tx+190,ty+30); time.sleep(.5); print("front is hers",active()!=front); moved[0]=0
-    chk("wheel while her window is in front",lambda:(at(),plain()),has("wheel",3))
-    uclick(u.r["x"]+100,u.r["y"]+80); time.sleep(.5); moved[0]=0
-    x.client_pointer(d,t.r["xid"],A.pair[0]); time.sleep(.3)
-    chk("wheel with her pointer as the client's",lambda:(at(),plain()),has("wheel",3)); x.client_pointer(d,t.r["xid"],2)
-    chk("wheel plain again",lambda:(at(),plain()),has("wheel",3))
-    q=root.create_window; print("deepest",hand._go(tx+110,ty+210),"xid",t.r["xid"])
+    for nm,button in (("first",None),("after telling focus off",0),("after focus on",1),("after a click",2),("focus off again",0)):
+        def f(b=button):
+            pl=hand._go(tx+110,ty+210)
+            if b==0: A.focus(pl.client,False)
+            if b==1: A.focus(pl.client,True)
+            if b==2: pg.click(tx+190,ty+30); at()
+            if b==0: hand.api.move(tx+112,ty+212)
+            time.sleep(.3); plain()
+        chk("wheel "+nm,f,has("wheel",3)); print(nm,res.get("wheel "+nm),flush=True)
     print("ready",t.r,"front",front,"user",u.r); print("her devices",[tuple(e)[:5] for e in x.devices(d)])
     chk("tab strip",lambda:pg.click(tx+300,ty-75),lambda ev:True)
     def stroke():
