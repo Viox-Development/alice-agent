@@ -24,7 +24,7 @@ from alice.tools.base import ANYWHERE, PC, Tool
 ANYWHERE_TOOLS: frozenset[str] = frozenset({
     # The agent managing itself: plans, todo, memory, subagents, skills, questions to the user.
     "agent_defs", "ask_user", "enter_plan_mode", "exit_plan_mode", "feedback", "load_tools", "memory", "next_step",
-    "skill", "subagents", "suggest_task", "task", "tasks", "this_task", "chats", "todo_write",
+    "skill", "subagents", "suggest_task", "task", "tasks", "this_task", "chats", "standing_rule", "todo_write",
     # Other model calls and orchestration.
     "advisor", "code_review", "council", "run_plan", "session", "task_control", "team", "workflow",
     # Network.

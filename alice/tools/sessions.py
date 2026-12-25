@@ -105,8 +105,8 @@ class Session(Tool):
                                                     "how far to go, what is true when done. No limit the user didn't set."},
         "title": {"type": "string", "description": "start/handoff: short title (shown in the sidebar)."},
         "user_words": {"type": "integer", "description": "start/handoff/message: how many of the user's latest messages go "
-                                                          "along word for word, up to 8. Default 1 (0 for message). Only their own "
-                                                          "words give the task a permission; yours in prompt never do."},
+                                                          "along word for word, up to 8. Default 1 (0 for message). Only they "
+                                                          "give the task a permission, never your prompt."},
         "fork": {"type": "boolean", "description": "start: give this conversation's history to the new conversation. "
                                                    "Default false."},
         "id": {"type": "string", "description": "message/stop: session id (from the list output)."},
@@ -115,16 +115,14 @@ class Session(Tool):
                                                    "if it is running, the model takes over when its current turn "
                                                    "ends "
                                                    "('mine': the model this chat uses now, e.g. after the user switched "
-                                                   "it and said continue). Prefer small, medium or large: a "
-                                                   "model of your own family, small for mechanical work, medium for "
-                                                   "ordinary code and writing, large for hard design, debugging or "
-                                                   "review. auto (the main order, any family) or provider:model "
+                                                   "it and said continue). Prefer small (mechanical work), medium "
+                                                   "(ordinary code and writing) or large (hard design, debugging, "
+                                                   "review): models of your own family. auto (the main order, any family) or provider:model "
                                                    "only when another family is clearly better or the user asked. "
                                                    "Empty: your model."},
         "permission_mode": {"type": "string", "enum": ["plan", "ask", "auto", "yolo"],
                             "description": "start/handoff: the task's permission mode, at most as permissive as yours "
-                                           "(plan: read only, e.g. research). Its permission questions come to you "
-                                           "first. Empty: yours."},
+                                           "(plan: read only). Its permission questions come to you first. Empty: yours."},
         "thinking": {"type": "string", "enum": ["off", "low", "medium", "high", "xhigh", "max", "default"],
                      "description": "start/handoff: the task's thinking level. Empty: yours."},
         "cwd": {"type": "string", "description": "start/handoff: the task's working folder, inside yours (relative or "

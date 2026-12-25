@@ -77,7 +77,7 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
               r"sembol|referans"),
     "plan": ({"todo_write", "next_step", "monitor", "session", "run_plan", "task_control", "task", "subagents",
               "agent_defs", "process_output", "process_stop", "process_wait", "skill", "exit_plan_mode",
-              "enter_plan_mode", "notify", "advisor", "workflow", "tasks", "this_task", "chats"},
+              "enter_plan_mode", "notify", "advisor", "workflow", "tasks", "this_task", "chats", "standing_rule"},
              "multi-step work plan and to-do list, end-of-turn summary box, subagents, workflows of many agents, starting/handing off a "
              "separate chat, watching in the background and coming back on an event, output/waiting/stopping of a "
              "background command, skills, plan approval",
@@ -247,6 +247,7 @@ TOOL_HINTS: dict[str, str] = {
     "session": r"ayrı (sohbet|oturum)|devret|new session|hand ?off",
     "tasks": r"görev(ler|lerim|leri)?\b|odak\b|\btasks?\b|\bfocus\b|öneri(ler|leri)?\b|ne durumda|where does .* stand",
     "this_task": r"(?!)",  # a task has it from the start (PLACE_TOOLS); nowhere else is there one to keep
+    "standing_rule": r"bundan sonra|bundan böyle|artık .*(sor|yap)ma|her zaman .*sor|\basla\b|from now on|\bnever (again|do)\b|always ask",
     "chats": r"(geçen|önceki|eski) (sohbet|konuş)|ne konuş(muş)?tu[kğ]|konuşmuştuk|demiştim|söylemiştim|past chats?|"
              r"(we|did we) (talk|discuss)|I told you",
     "skill": r"beceri|\bskill",

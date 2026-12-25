@@ -361,6 +361,7 @@ def needs_the_real_mouse(plan: list[Step]) -> str:
 
 def _gate(ctx: ToolContext, step: Step) -> None:
     """Sending, paying, deleting, a password field: the user's yes first, as for every other click and key."""
+    from alice.safety import asked
     from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
 
     if step.do == "key":
@@ -379,7 +380,7 @@ def _gate(ctx: ToolContext, step: Step) -> None:
         verdict = SafetyGate().check("type", label=name, role=role)
     else:
         return
-    if verdict.needs_confirmation:
+    if verdict.needs_confirmation and not asked.by_the_user(ctx, verdict):
         answer = confirm(verdict, context_asker(ctx))
         if not answer.confirmed:
             raise ToolError(stopped_text(verdict, answer))

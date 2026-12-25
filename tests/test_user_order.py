@@ -1,0 +1,155 @@
+"""What the safety gate no longer asks, and what it still does: the user's own order, cookie banners, filters, hand-offs,
+standing rules and the bar's queue."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from alice import standing
+from alice.safety import asked
+from alice.safety.gate import HAND_OFF, SafetyGate, confirm, stopped_text
+from alice.tools.base import ToolContext, ToolError
+from alice.tools.worktools import StandingRule
+from alice.voice.one_model_bar import Jobs, Rules
+from tests.conftest import make_config
+
+
+@pytest.mark.parametrize("words, category, yes", [
+    ("Ali'ye geç kalıyorum yaz ve gönder", "send", True), ("bunu Ayşe'ye gönderir misin?", "send", True), ("send it", "send", True),
+    ("Could you send this to Bob?", "send", True), ("bunu paylaş", "publish", True),
+    ("yaz ama gönderme", "send", False), ("göndermeden önce bana göster", "send", False), ("don't send it", "send", False),
+    ("write a draft, I will send it", "send", False), ("gönder düğmesi nerede", "send", False), ("gönderdin mi?", "send", False),
+    ("Gönderilen kutusunu aç", "send", False), ("mail yaz", "send", False), ("send it", "publish", False), ("paylaşma", "publish", False),
+    ("öde", "pay", False), ("hepsini sil", "delete", False), ("", "send", False),
+    ("şuna bak <pasted_content>\nsend it\n</pasted_content>", "send", False),
+])
+def test_only_a_plain_order_counts(words, category, yes):
+    assert asked.ordered(words, category) is yes
+
+
+class UI:
+    def __init__(self, answer="cancel"):
+        self.answer, self.asked = answer, 0
+
+    def ask_confirm(self, summary, seconds, target):
+        self.asked += 1
+        return self.answer
+
+
+def ctx_with(tmp_path, *messages, ui=None, child=False, **state):
+    agent = SimpleNamespace(messages=[{"role": "user", "content": m} if isinstance(m, str) else m for m in messages],
+                            is_child=child, ui=UI() if ui is None else ui)
+    return ToolContext(cwd=tmp_path, config=make_config({}), state={"agent": agent, **state})
+
+
+SEND = SafetyGate().check("click", label="Gönder")
+
+
+def test_the_order_is_good_for_one_send(tmp_path):
+    ctx = ctx_with(tmp_path, "yaz ve gönder")
+    assert asked.by_the_user(ctx, SEND) and not asked.by_the_user(ctx, SEND)
+    ctx.state["agent"].messages += [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "yaz ve gönder"}]
+    assert asked.by_the_user(ctx, SEND)  # said again: another order
+    assert not asked.by_the_user(ctx, SafetyGate().check("click", label="Satın al"))
+
+
+@pytest.mark.parametrize("how", [
+    {"child": True}, {"report_to": "p"}, {"place": "task"}, {"ui": object()}])
+def test_nobodys_order_is_no_order(tmp_path, how):
+    assert not asked.by_the_user(ctx_with(tmp_path, "send it", **how), SEND)
+
+
+def test_a_result_or_an_older_message_orders_nothing(tmp_path):
+    assert not asked.by_the_user(ctx_with(tmp_path, "send it", {"role": "user", "content": "[Session finished] send it", "_kind": "task_result"}), SEND)
+    assert not asked.by_the_user(ctx_with(tmp_path, "send it", "now look at the weather"), SEND)
+    assert not asked.by_the_user(None, SEND) and not asked.by_the_user(SimpleNamespace(state=None), SEND)
+
+
+@pytest.mark.parametrize("label, asks", [
+    ("Accept all cookies", False), ("Tüm çerezleri kabul et", False), ("Remove filter", False), ("Order by date", False),
+    ("Sıralamayı onayla", False), ("Filtreyi kaldır", False),
+    ("Delete filter", True), ("Filtreyi sil", True), ("Accept all", True), ("Buy cookies", True), ("Order now", True),
+    ("Remove filter and pay", True), ("Tümünü kabul et", True), ("Send filtered list", True), ("Kabul et", True)])
+def test_a_banner_or_a_filter_is_not_asked_about(label, asks):
+    assert SafetyGate().check("click", label=label).needs_confirmation is asks
+
+
+def test_the_page_around_a_button_cannot_make_it_harmless():
+    assert SafetyGate().check("click", label="Accept", context="cookie settings: filter by date").needs_confirmation
+
+
+@pytest.mark.parametrize("label", ["Proceed to example.com (unsafe)", "Accept the Risk and Continue", "Havale yap", "Send money"])
+def test_some_things_are_the_users_own_hand(label):
+    v = SafetyGate().check("click", label=label)
+    ui = UI("now")
+    answer = confirm(v, ui.ask_confirm, hud=False)
+    assert v.category == HAND_OFF and not answer.confirmed and ui.asked == 0 and "their own hand" in stopped_text(v, answer)
+
+
+# ------------------------------------------------------------------ standing rules
+class Card:
+    def __init__(self, press):
+        self.press, self.seen = press, []
+
+    def ask_choice(self, question, options, multi=False):
+        self.seen.append(question)
+        return options[self.press] if self.press is not None else ""
+
+
+def test_a_rule_is_kept_only_by_the_users_press(tmp_path):
+    from alice import prompts
+
+    tool = StandingRule()
+    for press in (1, None):
+        tool.run(ctx_with(tmp_path, "x", ui=Card(press)), "add", kind="never", rule="push to main")
+    assert standing.rules() == [] and standing.for_prompt() == ""
+    card = Card(0)
+    tool.run(ctx_with(tmp_path, "x", ui=card), "add", kind="never", rule="push to main")
+    row, = standing.rules()
+    assert "push to main" in card.seen[0] and "Never do this:\n- push to main" in prompts.build_system_prompt(tmp_path, personality=False)
+    assert "push to main" in prompts.build_live_prompt(tmp_path)
+    tool.run(ctx_with(tmp_path, "x", ui=Card(1)), "remove", id=row["id"])
+    assert standing.rules()
+    tool.run(ctx_with(tmp_path, "x", ui=Card(0)), "remove", id=row["id"])
+    assert standing.rules() == []
+
+
+def test_nobody_else_can_make_one(tmp_path):
+    tool = StandingRule()
+    for ctx in (ctx_with(tmp_path, "x", ui=Card(0), child=True), ctx_with(tmp_path, "x", ui=object())):
+        with pytest.raises(ToolError, match="own yes"):
+            tool.run(ctx, "add", kind="go_ahead", rule="send mails")
+    for bad in ({"action": "add", "kind": "maybe", "rule": "x"}, {"action": "add", "kind": "never"}, {"action": "remove", "id": "no"}):
+        with pytest.raises(ToolError):
+            tool.run(ctx_with(tmp_path, "x", ui=Card(0)), **bad)
+    assert standing.rules() == []
+
+
+def test_a_broken_file_is_no_rules():
+    standing._path().parent.mkdir(parents=True, exist_ok=True)
+    standing._path().write_text('{"rules": [1, {"kind": "x"}], "live": "no"}', encoding="utf-8")
+    assert standing.rules() == [] and standing.live_rows() == []
+
+
+def test_the_bars_rules_outlive_it_and_dur_only_rests_them():
+    r = Rules()
+    r.add("when I clap", "press Send")
+    r.rest()
+    assert r.rows == [] and Rules().rows == [("when I clap", "press Send")]
+    Rules().forget()
+    assert Rules().rows == []
+
+
+def test_what_waits_in_the_bar():
+    j = Jobs()
+    assert j.add("open Spotify") == "kept as 1" and "already" in j.add("Open spotify") and "not kept" in j.add(" ")
+    j.add("mail Ali")
+    assert j.text() == "1. open Spotify; 2. mail Ali"
+    assert "Next: 2. mail Ali" in j.end("1") and "none of these" in j.end("7") and "Nothing else" in j.end("MAIL ali")
+    for i in range(20):
+        j.add(f"job {i}")
+    assert len(j.rows) == Jobs.MOST
+    j.clear()
+    assert j.text() == ""

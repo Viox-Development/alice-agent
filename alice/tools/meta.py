@@ -914,8 +914,8 @@ class SuggestTask(Tool):
         "prompt": {"type": "string", "description": "The complete task for when it is accepted: what, where, what "
                                                    "should be true when done."},
         "why": {"type": "string", "description": "One sentence: why this is worth doing now."},
-        "source_id": {"type": "string", "description": "What it comes from, the same every time: a mail's id, a PR or "
-                                                       "issue url, a file path. Keeps one matter from being suggested twice."},
+        "source_id": {"type": "string", "description": "What it comes from, always the same: a mail's id, a PR url, a "
+                                                       "file path. Keeps it from being suggested twice."},
     }, ["title", "prompt"])
     risk = READ
 

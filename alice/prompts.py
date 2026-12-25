@@ -357,6 +357,10 @@ def build_system_prompt(cwd: Path, personality: bool = True, config: Any = None,
     if how:
         extras.append("# How the user wants you to use their computer (Settings > Computer control)\n"
                       "Follow this whenever you use the screen, mouse or keyboard.\n" + how[:1500])
+    from alice import standing
+
+    if rules := standing.for_prompt():
+        extras.append(rules)
     from alice.skills import agents_note, skills_prompt
 
     sk = skills_prompt(cwd)
@@ -418,6 +422,10 @@ def own_words(config: Any = None) -> list[str]:
     if how:
         extras.append("# How the user wants you to use their computer (Settings > Computer control)\n"
                       "Follow this whenever you use the screen, mouse or keyboard.\n" + how[:1500])
+    from alice import standing
+
+    if rules := standing.for_prompt():
+        extras.append(rules[:2000])
     return extras
 
 
