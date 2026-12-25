@@ -36,6 +36,19 @@ if mode=="base":
     ev=t.new(lambda:(uclick(t.r["x"]+190,t.r["y"]+30))); print("base",wm,kind,ev); ev=t.new(lambda:(uclick(t.r["x"]+190,t.r["y"]+30))); print("again",ev)
     for q in reversed(ps): q.kill()
     os._exit(0)
+print("NO PAIR: user's wheel over the window behind",[e["e"] for e in t.new(lambda:uwheel(t.r["x"]+100,t.r["y"]+200))])
+if os.environ.get("PAIR"):
+    p_,k_=x.add(d,"PLAIN"); time.sleep(.5)
+    print("PLAIN PAIR: user's wheel",[e["e"] for e in t.new(lambda:uwheel(t.r["x"]+100,t.r["y"]+200))])
+    uwheel(u.r["x"]+100,u.r["y"]+80)
+    x.client_pointer(d,0,p_); xtest.fake_input(d,X.MotionNotify,x=t.r["x"]+110,y=t.r["y"]+210); d.sync(); time.sleep(.3)
+    def pw():
+        for _ in range(3): xtest.fake_input(d,X.ButtonPress,5); xtest.fake_input(d,X.ButtonRelease,5); d.sync(); time.sleep(.1)
+    print("PLAIN PAIR: its wheel",[e["e"] for e in t.new(pw)])
+    xtest.fake_input(d,X.MotionNotify,x=3,y=3); d.sync(); time.sleep(.3); x.client_pointer(d,0,2); x.remove(d,p_); time.sleep(.5)
+    print("PAIR GONE: user's wheel",[e["e"] for e in t.new(lambda:uwheel(t.r["x"]+100,t.r["y"]+200))],"alive",t.p.poll() is None)
+    uwheel(u.r["x"]+100,u.r["y"]+80); [q.kill() for q in reversed(ps)]; os._exit(0)
+uwheel(u.r["x"]+100,u.r["y"]+80)
 # user simulation
 stop=False; pause=False; typed=[]; moved=[0,0]; jumps=[]
 codes={c:ud.keysym_to_keycode(XK.string_to_keysym(c)) for c in "abcdefg"}
@@ -151,6 +164,7 @@ finally:
     def later():
         uclick(tx+190,ty+30); uclick(tx+100,ty+80)
         for c in "gfe": xtest.fake_input(ud,X.KeyPress,codes[c]); xtest.fake_input(ud,X.KeyRelease,codes[c]); ud.sync(); time.sleep(.03)
+    print("AFTER ALICE: user's wheel",[e["e"] for e in t.new(lambda:uwheel(tx+100,ty+200))])
     ev=t.new(later); print(ev)
     if not has('click')(ev):
         print('waited',t.new(lambda:time.sleep(2)))
