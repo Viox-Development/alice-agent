@@ -594,7 +594,7 @@ def test_run_agent_runs_a_child_agent_with_only_the_sweep_tools(tmp_path, monkey
     assert (out.text, out.sleep, out.tokens, out.error) == ("Sent one note", (90, "quiet"), 1050, "")
     assert out.notified[0]["key"] == "k" and Agent.last.ctx.state["kairos_sent"] == {"old"}
     assert log == [("router", True),
-                   ("agent", ["gmail", "kairos_notify", "kairos_sleep", "now"], "KairosPermissions", "n", True),
+                   ("agent", ["gmail", "kairos_notify", "kairos_sleep", "kairos_suggest", "now"], "KairosPermissions", "n", True),
                    ("steps", 8), "cleanup", "decider closed", "router closed"]
     assert "You are KAIROS" in Agent.last.system and "in English" in Agent.last.system
     log.clear()

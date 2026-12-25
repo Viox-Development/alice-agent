@@ -428,7 +428,7 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
             sub.result = out or "(the subagent returned an empty answer)"
             sub.status = "stopped" if sub.child.cancel.is_set() else "done"
         except Exception as e:  # noqa: BLE001 - the subagent's error must not bring down the chat
-            sub.result, sub.status = f"alt ajan hata verdi: {e}", "failed"
+            sub.result, sub.status = f"the subagent failed: {e}", "failed"
         sub.ended = time.time()
         sub.history.append({"q": text, "a": sub.result})
         ui.changed(force=True)

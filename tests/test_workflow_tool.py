@@ -132,7 +132,7 @@ def test_saved_workflows_by_name_project_first(workdir):
         (d / "broken.py").write_text("import os", encoding="utf-8")
     other = META.replace('"demo"', '"other"') + 'return await workflow("demo")'
     (alice_home() / "workflows" / "saved" / "y.py").write_text(other, encoding="utf-8")
-    assert set(wf.saved(workdir)) == {"demo", "other"}
+    assert set(wf.saved(workdir)) - {"deep-research"} == {"demo", "other"}
     assert "project" in wf.Workflow().run(agent.ctx, name="demo").text
     assert "project" in wf.Workflow().run(agent.ctx, name="other").text  # nested workflow()
     assert "project" in wf.Workflow().run(agent.ctx, script_path=".alice/workflows/x.py").text
@@ -435,7 +435,7 @@ def test_outside_content_stays_marked(workdir):
         parameters = {"type": "object", "properties": {}}
 
         def __getattr__(self, k):
-            if k.startswith("__") or k == "summary_for":
+            if k.startswith("__") or k in ("summary_for", "details"):
                 raise AttributeError(k)
             return {"risk_for": lambda a: "read", "summary": lambda a: "", "parallel_for": lambda c, a: False,
                     "exclusive_key": lambda a: "", "spec": lambda: {"type": "function", "function": {

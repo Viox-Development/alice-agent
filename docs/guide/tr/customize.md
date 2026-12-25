@@ -56,6 +56,10 @@ description: Unity projesinden editörü açmadan Windows sürümü al
 Yanına betik ve başka dosyalar koyabilirsin. Ayarlar → ALICE → Araçlar → Skill'ler ve alt ajanlar bölümünde
 **Yeni skill** ile de yazılır, her biri oradan açılıp kapanır.
 
+`/writing-style` senin için bir tane yapar: ALICE gönderdiğin bazı mailleri ya da yapıştırdığın yazıları okur, nasıl
+yazdığını not eder, taslaklar sana benzer. Önce ne okuyacağını söyler ve onayını bekler. `my-writing-style` adlı skill
+yalnız üslubunu tutar, yazdıklarının içeriğini tutmaz.
+
 ## Alt ajanlar
 
 Kendi talimatı, araçları ve modeli olan yardımcı. `~/.alice/agents/reviewer.md`:
@@ -112,6 +116,22 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Projects"
 ```
 
 Gizli bilgiyi `~/.alice/.env` dosyasına koy, sunucunun ortamında `${AD}` diye an.
+
+Başka yerde çalışan bir sunucunun (Notion, Linear, GitHub...) yalnızca adresi gerekir. Giriş sayfası varsa form onu
+tarayıcında açar; onun yerine anahtar istiyorsa anahtarı forma yaz. `config.toml` ile eklersen girişi sonradan, aynı
+sayfadaki **Giriş yap** ile yaparsın:
+
+```toml
+[mcp.servers.notion]
+url = "https://mcp.notion.com/mcp"
+
+[mcp.servers.database]
+url = "https://db.example.com/mcp"
+headers = { Authorization = "Bearer ${DATABASE_KEY}" }
+```
+
+ALICE'in böyle bir sunucudan istedikleri bilgisayarından dışarı gider. Bazı sunucular bir şey göndermeden ya da silmeden
+önce onayını ister: sorusu sohbette çıkar ve onu yalnızca senin tıklaman cevaplar.
 
 Sunucu kendi araçlarına zararsız diyebilir. ALICE buna güvenmez; sen güveniyorsan `trust_annotations = true` ekle.
 Sunucu başlamıyorsa `~/.alice/mcp-<ad>.log` dosyasına bak.

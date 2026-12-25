@@ -10,32 +10,62 @@ from alice.telemetry import request
 from alice.tools.base import COMPUTER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
+_TODO_FIELDS: dict[str, Any] = {
+    "description": {"type": "string", "description": "What needs to be done."},
+    "after": {"type": "array", "items": {"type": "integer"},
+              "description": "Tasks that must be done first."},
+}
+# On an update they are explained in two words: every request carries this schema
+_TODO_BARE = {k: {**f, "description": "As in add."} for k, f in _TODO_FIELDS.items()}
+
+
 class TodoWrite(Tool):
     name = "todo_write"
-    description = ("Keeps the plan and progress of a multi-step job in a todo list; the user sees the list live.\n"
-                   "- Use it for jobs with 3 or more steps, when the user asks for several things, or when the job "
-                   "will take long. Don't use it for single-step jobs or chat.\n"
-                   "- Send the WHOLE list on every call. Keep only one in_progress at a time; mark a step done as "
-                   "soon as it is finished, don't save several up for the end.\n"
-                   "- If a step isn't really finished (a test failed, an error remains), don't mark it done; add the "
-                   "blocker as a new step.")
-    parameters = obj({"todos": {"type": "array", "description": "The whole current list.", "items": obj({
-        "content": {"type": "string", "description": "The step, a short sentence in the imperative, e.g. 'Run the "
-                                                     "tests'."},
-        "status": {"type": "string", "enum": ["pending", "in_progress", "done"],
-                   "description": "pending: not started | in_progress: being done now | done: finished."}},
-        ["content", "status"])}}, ["todos"])
+    description = (
+        "Keeps a task list for the work at hand; the user sees it live.\n"
+        "- Use it proactively for work with 3 or more steps, several things to do and new instructions. "
+        "Not for a single task or conversation.\n"
+        "- add: new tasks. update: changes by task number; the rest stays. Neither: returns the list.\n"
+        "- Mark a task in_progress BEFORE beginning it and done as soon as it is finished, in the same step as your next "
+        "tool call.\n"
+        "- ONLY mark it done when it is FULLY finished: never with failing tests or an unresolved error. When blocked, "
+        "keep it in_progress and add a task for what has to be resolved."
+    )
+    parameters = obj({
+        "add": {"type": "array", "description": "New tasks.", "items": obj({
+            "content": {"type": "string", "description": "A brief title."},
+            **_TODO_FIELDS,
+            "status": {"type": "string", "enum": ["pending", "in_progress"], "description": "pending when left out."}},
+            ["content"])},
+        "update": {"type": "array", "description": "Only what is given changes.", "items": obj({
+            "id": {"type": "integer", "description": "The task's number."},
+            "status": {"type": "string", "enum": ["pending", "in_progress", "done", "deleted"],
+                       "description": "deleted: no longer needed."},
+            "content": {"type": "string", "description": "As in add."}, **_TODO_BARE}, ["id"])},
+    }, [])
 
     def summary(self, args: dict[str, Any]) -> str:
-        todos = args.get("todos") or []
-        done = sum(1 for t in todos if t.get("status") == "done")
-        return f"{len(todos)} tasks, {done} done"
+        add, update = args.get("add") or [], args.get("update") or []
+        said = [str(t.get("content") or "") for t in add if isinstance(t, dict)]
+        said += [f"#{t.get('id')} {t.get('status') or ''}".strip() for t in update if isinstance(t, dict)]
+        if isinstance(args.get("todos"), list):  # a call from before tasks had numbers
+            done = sum(1 for t in args["todos"] if isinstance(t, dict) and t.get("status") == "done")
+            return f"{len(args['todos'])} tasks, {done} done"
+        return ", ".join(said)[:150]
 
-    def run(self, ctx: ToolContext, todos: list[dict[str, Any]]) -> ToolResult:
-        ctx.state["todos"] = todos
-        mark = {"pending": "[ ]", "in_progress": "[~]", "done": "[x]"}
-        text = "\n".join(f"{mark.get(t.get('status'), '[ ]')} {t.get('content')}" for t in todos)
-        return ToolResult(text or "the list is empty")
+    def run(self, ctx: ToolContext, add: Any = None, update: Any = None, todos: Any = None) -> ToolResult:
+        from alice import todos as lists
+
+        if todos is not None and not add and not update:
+            # The whole list at once, as this tool took it before: a chat that goes on still has such calls in front of it
+            ctx.state["todos"] = lists.clean(todos)
+            return ToolResult(lists.text(ctx.state["todos"]))
+        try:
+            tasks, events = lists.change(ctx.state.get("todos"), add, update)
+        except lists.TodoError as e:
+            raise ToolError(f"{e}. Nothing was changed.") from e
+        ctx.state["todos"] = tasks
+        return ToolResult("\n".join([*events, "", lists.text(tasks)]) if events else lists.text(tasks))
 
 
 class Memory(Tool):
@@ -137,18 +167,21 @@ class Memory(Tool):
 
 class Task(Tool):
     name = "task"
-    description = ("Starts a subagent with its own clean context for an independent job (research, a search in a big "
-                   "folder, a long subtask); only its result comes back, so this conversation doesn't fill up. It does "
-                   "not see this conversation: put everything it needs in prompt. Not for one- or two-call jobs.\n"
-                   "- Parallel: for independent jobs call several tasks in the same reply.\n"
-                   "- background=true: it runs while you and the user keep chatting; the result arrives as a "
-                   "'[Subagent aN ...]' message. Don't guess its result meanwhile.\n"
-                   "- id: a follow-up message to a subagent that already ran (aN); it remembers what it found.\n"
-                   "- Status and stopping: subagents (list/stop); the user sees them in the Agents tab.\n"
-                   "- A new one can get its own model (your family, sized to the job), permission_mode, thinking and "
-                   "folder; its permission questions come to you.\n"
-                   "- A job the user should follow in Focus: session. A big job split among parallel agents with "
-                   "review: team.")
+    description = (
+        "Launches a subagent with a clean context for independent work: something to run in parallel,"
+        " a side quest, an answer that means reading across many files.\n"
+        "- It costs more than it looks: it knows only what is in prompt, you see only its summary, "
+        "and its mistakes sound as sure as its findings. A handful of tool calls or a lookup you do "
+        "yourself. When in doubt, don't.\n"
+        "- Brief it like a peer: the goal, what is already ruled out, where to look, how far to go. "
+        "For a review give it the code, not your conclusion.\n"
+        "- Once delegated, don't also do it yourself. Never make up a pending result. Its report is "
+        "not shown to the user: relay what matters.\n"
+        "- Several at once: several calls in one reply. background=true: the result comes as a "
+        "'[Subagent aN ...]' message. id continues one with its context intact; subagents lists and "
+        "stops them.\n"
+        "- To follow in Focus: session. Many agents with review: team."
+    )
     parameters = obj({
         "prompt": {"type": "string", "description": "The complete task for the subagent: what to do, where, what to "
                                                     "return. With id: the new message to send it."},
@@ -269,14 +302,16 @@ class AgentDefs(Tool):
 
 class SubagentsTool(Tool):
     name = "subagents"
-    description = ("Manages this conversation's subagents (the ones started with task). For 'how are the background "
-                   "agents doing', 'stop that agent', 'what went wrong with a2', 'clear the finished ones'. If you are "
-                   "waiting for a result, don't ask: its message arrives by itself when done.\n"
-                   "list: each one with its status, model and folder | show id: a finished one in full (how it "
-                   "ended and why, model, folder, files it wrote, last turns) | stop id | remove id: drop a "
-                   "finished/stopped/empty one from the list (its folder and files stay; stop a running one first) | "
-                   "message id + prompt: continue a finished or stopped one with its own context in the background "
-                   "(its result comes as a message), instead of starting a new task.")
+    description = (
+        "Manages this conversation's subagents, the ones started with task. Do not poll it for a "
+        "result: that arrives by itself.\n"
+        "- list: each one with status, model and folder.\n"
+        "- show id: a finished one in full (how it ended and why, files it wrote, last turns).\n"
+        "- message id + prompt: continues a finished or stopped one with its context intact, in the "
+        "background; a new task would start fresh.\n"
+        "- stop id: ends a running one.\n"
+        "- remove id: takes a finished, stopped or empty one off the list; its folder and files stay."
+    )
     parameters = obj({
         "action": {"type": "string", "enum": ["list", "show", "stop", "remove", "message"],
                    "description": "list | show | stop | remove | message (see above)."},
@@ -319,7 +354,7 @@ class SubagentsTool(Tool):
             raise ToolError(f"unknown action: {action}")
         rows = [f"{s.id} [{s.status}] {s.label} · {s.steps} steps"
                 + f" · model {s.model or 'the chat model'} · folder {s.workdir or 'the chat folder'}"
-                + (f" · son: {s.last}" if s.status == "running" and s.last else "")
+                + (f" · last: {s.last}" if s.status == "running" and s.last else "")
                 + (f"\n   result: {s.result[:200]}" if s.result else "") for s in subs.values()]
         return ToolResult("\n".join(rows) or "no subagents in this chat")
 
@@ -711,21 +746,28 @@ def _last_user_text(ctx: ToolContext) -> tuple[str, ...]:
 
 class AskUser(Tool):
     name = "ask_user"
-    description = ("In the MIDDLE of a job, when you can't continue without an answer, asks the user a question with "
-                   "clickable options and WAITS for the answer (a card in the app, a numbered list in the terminal). "
-                   "Example: there are two reasonable ways and the choice changes the result, or a needed piece of "
-                   "information (which account, which folder) is missing. If the job is DONE and you only want to "
-                   "suggest the next step, use next_step, not this. Put the option you recommend first; the user can "
-                   "also type an answer that is not in the list.")
+    description = (
+        "Asks the user a question with clickable options. Use it only when you are blocked on a "
+        "decision that is genuinely theirs: one you cannot resolve from the request, the files or "
+        "sensible defaults. Otherwise pick the obvious option, say so and proceed.\n"
+        "- The user may see only the question: make it stand on its own and name what it is about.\n"
+        "- The option you recommend comes first. The user can always type another answer.\n"
+        "- Not for 'Is my plan ready?' (exit_plan_mode) or what to do after the work is done "
+        "(next_step).\n"
+        "- wait=false: the question stands while you go on with everything that doesn't depend on it;"
+        " the answer arrives as a message."
+    )
     parameters = obj({
         "question": {"type": "string", "description": "One clear question that names what is being decided, e.g. 'Which folder should the report go in?'."},
         "options": {"type": "array", "items": {"type": "string", "description": "Option: short label, optionally ' — "
                                                                                 "' and a description."}, "description": "2-5 options."},
         "multi": {"type": "boolean", "description": "Can several be chosen? Default false."},
+        "wait": {"type": "boolean", "description": "Default true. false: don't stop for the answer, there is other work to do meanwhile."},
     }, ["question", "options"])
     risk = READ
 
-    def run(self, ctx: ToolContext, question: str, options: list[str], multi: bool = False) -> ToolResult:
+    def run(self, ctx: ToolContext, question: str, options: list[str], multi: bool = False,
+            wait: bool = True) -> ToolResult:
         ui = getattr(ctx.state.get("agent"), "ui", None)
         # Must be defined on the class: sub-agent/voice __getattr__ silently returns a function for any name.
         ask = getattr(ui, "ask_choice", None) if callable(getattr(type(ui), "ask_choice", None)) else None
@@ -737,6 +779,12 @@ class AskUser(Tool):
         if not callable(ask):
             return ToolResult("Choice questions can't be shown in this interface (voice conversation or unattended run). "
                               "Ask the question and the options briefly in your answer, then stop and wait for the user's answer.")
+        agent = ctx.state.get("agent")
+        later = getattr(ui, "ask_later", None) if callable(getattr(type(ui), "ask_later", None)) else None
+        if not wait and callable(later) and not getattr(agent, "is_child", False):
+            agent.open_questions.append(later(question, opts, bool(multi)))
+            return ToolResult("The question is on the user's screen. Go on with what doesn't depend on it; don't guess the "
+                              "answer. It arrives as a message; when nothing else is left, end your answer and it is waited for.")
         from alice.modes import drive
 
         with drive.question(step=False) as q:  # reaching for the answer is not taking the mouse back (#1581)
@@ -749,12 +797,14 @@ class AskUser(Tool):
 
 class SkillTool(Tool):
     name = "skill"
-    description = ("Loads and returns the content of a skill the user taught ALICE (step-by-step instructions + "
-                   "helper files).\n"
-                   "- If a skill in the 'Skills' list of the system prompt has a description that fits the job, call "
-                   "this BEFORE starting the job and work by the instructions it returns.\n"
-                   "- Use only names in the list; don't make names up. If you already loaded it this turn, don't call "
-                   "it again.")
+    description = (
+        "Invokes a skill: a packaged set of instructions the user set up for a particular kind of "
+        "task, sometimes with helper files.\n"
+        "- When the task at hand is one that a skill in the 'Skills' list covers, call this FIRST; "
+        "its instructions load for you to follow in place of your default approach.\n"
+        "- Only names from the list are valid, do not guess names. If it is already loaded this turn,"
+        " follow it instead of calling again."
+    )
     parameters = obj({"name": {"type": "string", "description": "Skill name (as written in the list)."}}, ["name"])
     risk = READ
     parallel_safe = True
@@ -840,15 +890,17 @@ class SendFile(Tool):
 
     name = "send_file"
     parallel_safe = True
-    description = ("Shows files you produced or found to the user as cards in the chat (name, size, Open and Show in "
-                   "folder buttons); images are previewed in the chat.\n"
-                   "- Use it when you produce a result the user will want to see: a report, a chart, an exported "
-                   "document, a screenshot, a built program. When the user asked you to make a file (a document, a "
-                   "picture, a spreadsheet, a presentation...), send it with this when it is ready: telling where it "
-                   "is saved is not enough.\n"
-                   "- Don't send intermediate files, temporary output or every version of a file you are still "
-                   "working on; don't send the same file again unless it changed meaningfully.\n"
-                   "- The file must already be on disk; this tool doesn't create files (write_file etc. first).")
+    description = (
+        "Sends files to the user as cards in the chat (name, size, Open, Show in folder); images are "
+        "previewed.\n"
+        "- Use it for any file they would want to see: a report, a chart, a document, a screenshot, a"
+        " built program. Saying where it is saved is not enough.\n"
+        "- Send a deliverable when it is produced, not batched at the end: a complete draft is worth "
+        "sending mid-task.\n"
+        "- Do NOT send working files: scratch files, debug output, fragments, every save of something"
+        " you are still editing. Send a file again only when it changed meaningfully.\n"
+        "- The file must already be on disk; this tool doesn't create it."
+    )
     parameters = obj({
         "paths": {"type": "array", "items": {"type": "string"}, "description": "Paths of the files to show, absolute "
                                                                                "or relative to the working folder. At "
@@ -905,17 +957,22 @@ class SuggestTask(Tool):
         "prompt": {"type": "string", "description": "The complete task for when it is accepted: what, where, what "
                                                    "should be true when done."},
         "why": {"type": "string", "description": "One sentence: why this is worth doing now."},
+        "source_id": {"type": "string", "description": "What it comes from, always the same: a mail's id, a PR url, a "
+                                                       "file path. Keeps it from being suggested twice."},
     }, ["title", "prompt"])
     risk = READ
 
     def summary(self, args: dict[str, Any]) -> str:
         return str(args.get("title") or "")
 
-    def run(self, ctx: ToolContext, title: str, prompt: str, why: str = "") -> ToolResult:
+    def run(self, ctx: ToolContext, title: str, prompt: str, why: str = "", source_id: str = "") -> ToolResult:
         from alice import work
 
+        if work.was_dismissed(title, source_id):
+            return ToolResult("Not suggested: the user set this aside lately. Bring it up again only if they do.")
+
         try:
-            row = work.add_suggestion(title, prompt, why, str(ctx.state.get("session_id") or ""))
+            row = work.add_suggestion(title, prompt, why, str(ctx.state.get("session_id") or ""), source_id)
         except ValueError as e:
             raise ToolError(str(e)) from None
         publish = ctx.state.get("publish")
@@ -960,14 +1017,15 @@ class ExitPlanMode(Tool):
     """Equivalent of ExitPlanMode in Claude Code: presents the plan prepared in plan mode for approval."""
 
     name = "exit_plan_mode"
-    description = ("Presents the implementation plan you prepared in plan mode to the user for approval. If approved, "
-                   "plan mode ends and writing files and running commands are allowed; if rejected, fix the plan with "
-                   "the user's note.\n"
-                   "- Use it only in plan mode, when the plan for a job that needs code/file changes is ready. Don't "
-                   "use it for research, answering questions or read-only work.\n"
-                   "- In the plan, say what will change, in which files, in what order, and how it will be verified. "
-                   "Don't also ask \"is the plan OK?\" with ask_user; this tool already asks for approval.\n"
-                   "- If there is an unclear choice, settle it with ask_user first, then present the plan.")
+    description = (
+        "Presents your finished plan to the user for approval. Approved: plan mode ends and you may "
+        "write files and run commands. Rejected: improve the plan with the user's note.\n"
+        "- Only in plan mode, for a task that requires changing code or files. Not for research, "
+        "reading or answering questions.\n"
+        "- The plan must be complete and unambiguous: what changes, in which files, in what order, "
+        "how it will be verified. Settle open questions with ask_user first.\n"
+        "- Do NOT ask 'Is this plan okay?' with ask_user: this tool does exactly that."
+    )
     parameters = obj({
         "plan": {"type": "string", "description": "The implementation plan (Markdown): steps, files that will change, "
                                                   "verification."},
@@ -988,7 +1046,8 @@ class ExitPlanMode(Tool):
             return ToolResult("An approval card can't be shown in this interface. Write the plan in your answer and wait for the "
                               "user's approval; don't change files before it comes.")
         approve, change = _("Approve and apply"), _("Change")
-        answer = (ask(_("Approve the plan?\n\n") + plan.strip()[:6000], [approve, change], False) or "").strip()
+        # Whole, however long: the model takes all of it as approved.
+        answer = (ask(_("Approve the plan?\n\n") + plan.strip(), [approve, change], False) or "").strip()
         if answer == approve:
             back = getattr(perms, "before_plan", None) or str(ctx.config.agent.get("permission_mode", "auto"))
             perms.mode = back if back != "plan" else "auto"

@@ -63,7 +63,8 @@ unread important mail. The first time in the morning she adds the weather and yo
 ## KAIROS: she looks around by herself
 
 Off at first. When on, ALICE wakes up now and then, looks at your calendar, mail, GitHub and memory, and tells you only
-what is really useful. She only reads and changes nothing, and sends one message at most each time.
+what is really useful. She also knows your open tasks in Focus and looks when one is due. She only reads and changes nothing, and
+sends one message at most each time. What can wait she leaves as a proposal under Focus → **Suggested**.
 
 Switch it on at Settings → ALICE → **KAIROS**. There you also set how often she may wake in a day, how many tokens she
 may use, when she must stay quiet and where she may look. **Wake now** tries it.

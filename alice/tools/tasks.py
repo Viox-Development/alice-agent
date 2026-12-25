@@ -230,7 +230,7 @@ class TeamTool(Tool):
             if target and target not in team.members:
                 raise ToolError(f"there is no '{target}' in the project")
             team.stop(target)
-            return ToolResult(f"durduruldu: {target or 'proje'}")
+            return ToolResult(f"stopped: {target or 'project'}")
         if action == "resume":
             team.resume()
             return ToolResult("project resumed")

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from alice import session
+from alice import session, work
 
 
 def temp_files(directory: Path) -> list[Path]:
@@ -97,3 +97,50 @@ def test_permission_denied_is_not_retried_off_windows_and_gives_up_on_windows(is
     calls.clear()
     assert session.load_extra("s3") == {}
     assert len(calls) == session.SHARING_TRIES
+
+
+def _busy(monkeypatch, name: str, times: int, op: str = "read_text") -> None:
+    """The first `times` uses of the file `name` fail as they do on Windows while something else has it open."""
+    monkeypatch.setattr(session, "_WINDOWS", True)
+    monkeypatch.setattr(session, "SHARING_PAUSE", 0)
+    real, left = getattr(Path, op), [times]
+
+    def busy(self, *a, **k):
+        if left[0] and name in (self.name, *(Path(x).name for x in a if isinstance(x, Path))):
+            left[0] -= 1
+            raise PermissionError(5, "Access is denied")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, op, busy)
+
+
+@pytest.mark.parametrize("op", ["read_text", "replace"])
+def test_a_chat_is_named_while_the_details_file_is_busy(isolated_home, monkeypatch, op):
+    session.set_meta("a", title="First")
+    _busy(monkeypatch, "session_meta.json", 2, op)
+    session.set_meta("b", title="Second")
+    assert {k: v["title"] for k, v in session.load_meta().items()} == {"a": "First", "b": "Second"}
+
+
+def test_details_that_cannot_be_read_are_not_written_over(isolated_home, monkeypatch):
+    """Naming one chat then dropped the name and pin of every other."""
+    session.set_meta("a", title="First", pinned=True)
+    with monkeypatch.context() as m:
+        _busy(m, "session_meta.json", 10_000)
+        assert session.load_meta() == {}  # a list still opens
+        with pytest.raises(PermissionError):
+            session.set_meta("b", title="Second")
+    assert session.load_meta() == {"a": {"title": "First", "pinned": True}}
+
+
+def test_the_lists_of_work_wait_and_are_not_written_over(isolated_home, monkeypatch):
+    work._save("suggested.json", [{"id": "1"}])
+    with monkeypatch.context() as m:
+        _busy(m, "suggested.json", 2, "replace")
+        work._save("suggested.json", [{"id": "1"}, {"id": "2"}])
+    with monkeypatch.context() as m:
+        _busy(m, "suggested.json", 10_000)
+        assert work._load("suggested.json") == []
+        with pytest.raises(PermissionError):
+            work._load("suggested.json", to_change=True)
+    assert [r["id"] for r in work._load("suggested.json")] == ["1", "2"]

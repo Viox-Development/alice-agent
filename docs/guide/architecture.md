@@ -60,6 +60,7 @@ Each newer part of the screen work can be switched off by itself in `config.toml
 | `background_mode` | off | ALICE needs your mouse for every program |
 | `drive_takeover_guard` | on | moving your mouse doesn't stop her |
 | `verify_outcomes` | on | she doesn't check each step |
+| `stream_commands` | off | a long screen job takes one answer of the model per step |
 
 For example: `alice config set computer_use.diff_perception false`. If that helps, please
 [report it](troubleshooting.md#report-a-bug).

@@ -308,6 +308,7 @@ class Screen:
             spot = None if kind in ("type", "key") else self.point(a, shot)
             with views.Aim(*(spot or (0, 0)), str(kind), on=spot is not None) as aim:
                 aim.settle(pace.preview)  # as long as the Drive speed says (#1597)
+                self._ask_first(str(kind), a, shot, spot)
                 if spot is not None:
                     self._still_there(shot, spot)
                 with drive.driving(self.ctx):  # the same checks as every other real input, for each one (#1613)
@@ -345,6 +346,15 @@ class Screen:
         if abortable_sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)), time.sleep, time.monotonic):
             return "aborted"
         return "waited"
+
+    def _ask_first(self, kind: str, a: dict[str, Any], shot: Shot, spot: tuple[int, int] | None) -> None:
+        """The same questions as before every other click and key (a send, a payment, a deletion, a password)."""
+        from alice.tools.computer import ask_first
+
+        el = next((e for e in shot.elements if str(e.get("id")) == str(a["id"])), {}) if a.get("id") is not None else {}
+        end = self.point({"point": a.get("to")}, shot) if kind == "drag" else spot
+        ask_first(self.ctx, kind, end, str(a.get("keys") or ""), "" if kind == "drag" else str(el.get("name") or ""),
+                  "" if kind == "drag" else str(el.get("role") or ""))
 
     @staticmethod
     def _named(a: dict[str, Any], shot: Shot) -> str:
@@ -568,6 +578,7 @@ class ComputerAgent:
         from alice.modes.drive import DriveNotAllowed, JobEnded, UserResumed, UserTakeover
         from alice.modes.step_confirm import StepSkipped
         from alice.safety.killswitch import abortable_sleep, global_kill_switch
+        from alice.tools import why
 
         steps: list[str] = []
         last: list[str] = []
@@ -584,7 +595,7 @@ class ComputerAgent:
             n += 1
             step_t0 = time.monotonic()
             if self.stop():
-                return TaskResult("stopped", "durduruldu", steps)
+                return TaskResult("stopped", "stopped", steps)
             if global_kill_switch.aborted:  # double Esc: stop the loop right here (#1378)
                 return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
             if time.monotonic() > deadline:
@@ -695,6 +706,9 @@ class ComputerAgent:
                     deadline += time.monotonic() - t_act
                     break
                 except Exception as e:  # noqa: BLE001
+                    if why.of_error(e) == why.SAFETY:  # the user's yes is missing: the job must not look for another way
+                        over = str(e)
+                        break
                     results.append(f"ERROR {e}")
                     break  # subsequent actions might depend on this step
                 if abortable_sleep(0.25, time.sleep, time.monotonic):  # abort between batched actions

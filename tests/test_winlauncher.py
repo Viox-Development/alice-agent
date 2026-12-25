@@ -1,4 +1,4 @@
-"""#1198: ALICE.exe / alice-core.exe / alice-helper.exe, copies of pythonw.exe named and iconed as ALICE."""
+"""#1198: alice-app.exe / alice-core.exe / alice-helper.exe, copies of pythonw.exe named and iconed as ALICE."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def test_console_python_maps_a_launcher_back_to_python(tmp_path):
     assert runtime.console_python(tmp_path / "alice-core.exe") == tmp_path / "python.exe"
     if sys.platform == "win32":
         assert runtime.gui_python(tmp_path / "alice-core.exe") == tmp_path / "pythonw.exe"
-    assert winlauncher.real_python(tmp_path / "ALICE.exe") == tmp_path / "pythonw.exe"
+    assert winlauncher.real_python(tmp_path / "alice-app.exe") == tmp_path / "pythonw.exe"
     assert winlauncher.real_python(tmp_path / "node.exe") == tmp_path / "node.exe"
 
 
@@ -101,15 +101,17 @@ def test_ensure_in_a_venv_makes_working_launchers_and_remakes_them_for_a_new_pyt
     shutil.copy2(Path(sys.base_prefix) / "pythonw.exe", scripts / "pythonw.exe")
     monkeypatch.setattr(winlauncher.sys, "prefix", str(venv))
     monkeypatch.setattr(winlauncher.sys, "base_prefix", sys.base_prefix)
+    (scripts / "alice.exe").write_bytes(b"pip's command")
     made = real_ensure(check=False)  # the real start check needs `alice` importable from the venv; done below by hand
-    assert set(made) == {"app", "core", "helper"} and (scripts / "ALICE.exe").is_file()
+    assert set(made) == {"app", "core", "helper"} and (scripts / "alice-app.exe").is_file()
     assert (scripts / f"python{sys.version_info[0]}{sys.version_info[1]}.dll").is_file()  # loads from its own folder
     assert real_path("core") == scripts / "alice-core.exe"
+    assert (scripts / "alice.exe").read_bytes() == b"pip's command"  # `alice` in a terminal still works
     r = subprocess.run([str(scripts / "alice-helper.exe"), "-c", "import sys; open(sys.argv[1], 'w').write(sys.prefix)",
                         str(tmp_path / "prefix.txt")], timeout=60)
     assert r.returncode == 0 and Path((tmp_path / "prefix.txt").read_text()) == venv  # the venv, as pythonw gives
-    before = (scripts / "ALICE.exe").stat().st_mtime_ns
-    assert real_ensure(check=False) == made and (scripts / "ALICE.exe").stat().st_mtime_ns == before  # nothing to do
+    before = (scripts / "alice-app.exe").stat().st_mtime_ns
+    assert real_ensure(check=False) == made and (scripts / "alice-app.exe").stat().st_mtime_ns == before  # nothing to do
     stamp = (scripts / winlauncher.STAMP).read_text()
     (scripts / winlauncher.STAMP).write_text(stamp.replace('"version": [', '"version": [0, '))  # Python updated
     assert real_path("core") is None  # stale until remade
@@ -132,7 +134,7 @@ def test_a_failed_rebuild_points_the_shortcuts_back_at_pythonw(monkeypatch, tmp_
     monkeypatch.setattr(winlauncher, "restore_shortcuts", lambda: restored.append(1))
     monkeypatch.setattr(winlauncher, "_folder_lock", lambda folder: _NoLock())
     assert winlauncher._ensure(check=True) == {}
-    assert not (scripts / "ALICE.exe").exists() and restored == [1]
+    assert not (scripts / "alice-app.exe").exists() and restored == [1]
 
 
 class _NoLock:
@@ -170,3 +172,31 @@ def test_a_core_in_a_terminal_restarts_in_its_console(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: seen.append(argv[0]))
     service.Core._restart_process(SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None)))  # type: ignore[arg-type]
     assert seen == [str(tmp_path / "python.exe")]
+
+
+def test_no_launcher_takes_the_name_of_a_console_command():
+    import tomllib
+
+    project = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    commands = {f"{name}.exe".lower() for name in project["project"]["scripts"]}
+    assert not commands & {name.lower() for name, _desc in winlauncher.ROLES.values()}  # Windows ignores the case
+
+
+def test_shortcuts_of_the_old_app_launcher_move_to_the_new_one(monkeypatch, tmp_path):
+    from alice import winident
+    from alice.core import service
+
+    monkeypatch.setattr(winlauncher, "target_dir", lambda: tmp_path)
+    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / winlauncher.ROLES[role][0])
+    monkeypatch.setattr(winident, "shortcut_paths", lambda: [tmp_path / "ALICE.lnk"])
+    monkeypatch.setattr(service, "autostart_path", lambda: tmp_path / "none.lnk")
+    scripts = []
+    monkeypatch.setattr(winlauncher.subprocess, "run",
+                        lambda argv, **k: scripts.append(argv[-1]) or subprocess.CompletedProcess(argv, 0))
+    winlauncher._marker().parent.mkdir(parents=True, exist_ok=True)
+    winlauncher._marker().write_text(str(tmp_path), encoding="utf-8")  # written by 0.9.0, for ALICE.exe
+    assert not winlauncher.shortcuts_current()
+    assert winlauncher.retarget_shortcuts()
+    assert f"'{str(tmp_path / 'alice.exe').lower()}'" in scripts[0]
+    assert f"$s.TargetPath='{tmp_path / 'alice-app.exe'}'" in scripts[0]
+    assert winlauncher.shortcuts_current()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -113,3 +113,34 @@ def test_parse_task_without_task_raises():
     router = SimpleNamespace(chat=lambda *a, **k: SimpleNamespace(text='{"cron": "0 8 * * *"}'))
     with pytest.raises(ValueError, match="no task"):
         parse_task("sabah hatırlat", router)
+
+
+# ------------------------------------------------------------- a one-off whose time has passed
+def _once(cron: str, now: str) -> str:
+    passed = ScheduledTask(cron=cron, prompt="p", once=True).passed(datetime.fromisoformat(now))
+    return passed.isoformat(timespec="minutes") if passed else ""
+
+
+def test_a_one_off_time_that_has_passed_is_told_from_a_date_ahead():
+    assert _once("0 9 25 12 *", "2026-12-25T10:00") == "2026-12-25T09:00"
+    assert _once("0 10 25 12 *", "2026-12-25T10:00") == "2026-12-25T10:00"  # this very minute: the next match is in a year
+    assert _once("55 23 31 12 *", "2027-01-01T00:05") == "2026-12-31T23:55"
+    assert _once("5 10 25 12 *", "2026-12-25T10:00") == ""
+    assert _once("0 9 5 1 *", "2026-12-25T10:00") == ""  # across New Year
+    assert _once("0 9 25 10 *", "2026-12-25T10:00") == ""  # ten months ahead
+    assert _once("0 9 29 2 *", "2026-12-25T10:00") == ""  # over a year ahead
+    assert _once("0 9 * * *", "2026-12-25T10:00") == ""
+    assert ScheduledTask(cron="0 9 25 12 *", prompt="p").passed(datetime(2026, 12, 25, 10)) is None  # repeats every year
+
+
+def test_the_schedule_tool_refuses_a_one_off_time_that_has_passed(tmp_path):
+    from alice.tools.base import ToolContext, ToolError
+    from alice.tools.core import Schedule
+
+    ctx, now = ToolContext(cwd=tmp_path, config=None), datetime.now()
+    ago, soon = now - timedelta(hours=1), now + timedelta(days=100)
+    with pytest.raises(ToolError, match=rf"has passed, it is {now:%Y-%m-%d}"):
+        Schedule().run(ctx, "add", cron=f"{ago.minute} {ago.hour} {ago.day} {ago.month} *", prompt="call", once=True)
+    assert TaskStore().tasks == []
+    Schedule().run(ctx, "add", cron=f"{soon.minute} {soon.hour} {soon.day} {soon.month} *", prompt="call", once=True)
+    assert len(TaskStore().tasks) == 1

@@ -107,6 +107,40 @@ def test_hey_alice_works_with_the_bars_hands_and_says_what_came_of_it(both, monk
     assert [m["role"] for m in saved] == ["user", "assistant", "tool", "assistant"]
 
 
+def test_what_is_no_use_by_ear_goes_on_the_page(both, monkeypatch):
+    prompts = []
+
+    def works(self, prompt, *a, **k):
+        prompts.append(prompt)
+        return "Üç joystick buldum, en ucuzu ekranda.\nON SCREEN:\n* [T.16000M](https://a.example)"
+
+    def on(m, w):
+        if asks(m):
+            w.say(calls("think", question="hangi joystick"))
+        elif "toolResponse" in m:
+            w.say(says("Üç tane buldum, hepsi ekranda."))
+
+    monkeypatch.setattr("alice.agent.Agent.run_turn", works)
+    ws = both.connect(on)
+    speak(both, "Hey Alice, hangi joystick")
+    told = str(ws.of("toolResponse"))
+    assert "en ucuzu ekranda" in told and "a.example" not in told and "ON SCREEN:" in prompts[0]
+    assert rows(both)[-1] == ("assistant", "Üç tane buldum, hepsi ekranda.\n\n* [T.16000M](https://a.example)")
+
+
+def test_an_answer_after_the_conversation_still_reaches_the_page(both):
+    assert both.one._shows("Buldum.\nON SCREEN:\n* a") == "Buldum."
+    assert rows(both)[-1] == ("assistant", "* a")
+
+
+def test_the_mark_is_one_only_on_a_line_of_its_own():
+    from alice.voice.live import split_screen
+
+    assert split_screen("It says ON SCREEN: hello") == ("It says ON SCREEN: hello", "")
+    assert split_screen("ON SCREEN:\nlist")[1] == "list" and "screen" in split_screen("ON SCREEN:\nlist")[0]
+    assert split_screen("Kısa.") == ("Kısa.", "")
+
+
 def test_each_knows_what_the_other_did(both, monkeypatch):
     chat = both.st.live_chat()
     chat.agent.messages += [{"role": "user", "content": "Spotify'ı aç"}, {"role": "assistant", "content": "Spotify açık."}]

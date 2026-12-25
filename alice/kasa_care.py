@@ -57,6 +57,10 @@ Rules, all of them hard:
 - Safe fixes: a broken [[link]] whose right target is clear; a missing link between two notes that are clearly about
   the same thing; merging a near-duplicate note into the older one when they say the same thing (keep the other note,
   with a one-line pointer to the merged one); a stale task or thread line that the vault itself shows is done.
+- In a note you edit anyway: turn "next week", "tomorrow", "this month" into the real date, counted from the day that
+  line was written, not from today. If the vault doesn't show that day, leave the words as they are.
+- A note about something that is finished: put what stays true from it (a decision and its reason, how the user likes such
+  things done) into the lasting note it belongs to, with a link back, and leave the finished note where it is.
 - Not your decision: two notes that disagree, a fact that may have changed, anything about the user's life you would
   have to guess. Ask instead (below), one short question each, at most {questions}.
 - Write the summary and the questions in the language the user writes their own notes in (their Core and session

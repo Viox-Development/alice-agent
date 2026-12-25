@@ -491,6 +491,7 @@ class Core:
             steps.append((_("voice mode latency report"), self._latency_report))
         steps += [
             (_("important e-mails"), self._important_mail),
+            (_("ended sign-ins"), self._ended_sign_ins),
             (_("health report"), self._health_report),
         ]
         if self.does("weekly"):  # the week on this PC: flights, the programs used and the modes (it never needed the old memory)
@@ -548,6 +549,16 @@ class Core:
         if mails:
             self.notifier.send(Notification(_("{n} new important e-mails", n=len(mails)), "; ".join(mails[:3]),
                                             "info", "mail", kind="info"))
+
+    def _ended_sign_ins(self) -> None:
+        from alice.connect.oauth import newly_ended
+
+        names = [_("Gmail: {account}", account=n[len("gmail:"):]) if n.startswith("gmail:") else n.replace("_", " ").title()
+                 for n in newly_ended()]
+        if names:
+            self.notifier.send(Notification(_("Sign in again: {services}", services=", ".join(names)),
+                                            _("The sign-in ended, so ALICE can't use it. Settings → Connections → Services."),
+                                            "warn", "connect", kind="info"))
 
     def _processes(self) -> set[str]:
         procs: set[str] = set()

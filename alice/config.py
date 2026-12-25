@@ -322,6 +322,9 @@ background_mode = false
 drive_takeover_guard = true
 # Check after each action that it really changed something, and never report "done" without proof (#1362).
 verify_outcomes = true
+# Longer screen jobs flow: the model writes short commands and each one is done the moment it is written, instead of one
+# answer per step. The Live bar's model may hand such a job over too. Needs a model that sees pictures and streams. New, so off.
+stream_commands = false
 
 # Drive mode: ALICE using the real mouse and keyboard (#1375).
 [drive]
@@ -661,7 +664,7 @@ one_model_thinking = "auto"
 # Google's, with the same key. "" = none.
 one_model_advisor = "gemini:gemini-flash"
 # The bar's live model works like a person at the computer (#1828): by eye, mouse and keyboard, in your own browser and apps, with
-# 13 tools. Without ALICE's internal browser and the shortcuts for YouTube, Spotify, music, weather, notes and window elements;
+# 14 tools. Without ALICE's internal browser and the shortcuts for YouTube, Spotify, music, weather, notes and window elements;
 # what needs one of those goes to the main model, which has them all. "Hey Alice" keeps its tools. false: 22 tools, as before.
 # Off until the two have been compared on the real model: `python -m evals.mind --gemini --tools both --times 3`.
 short_tools = false

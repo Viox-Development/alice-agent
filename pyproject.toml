@@ -75,6 +75,7 @@ include = ["alice*"]
 "alice.connect" = ["builtin/*.toml"]
 "alice" = ["apps.toml", "locales/*.json"]
 "alice.providers" = ["data/*.json"]
+"alice.workflow" = ["builtin/*.txt"]
 "alice.beyin" = ["upstream/**/*", "upstream/**/.*", "upstream/**/.*/**/*"]
 "alice.account" = ["common-passwords.txt"]
 

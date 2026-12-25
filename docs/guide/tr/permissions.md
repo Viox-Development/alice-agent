@@ -39,6 +39,10 @@ Parantez içi komutla, yolla ya da adresle karşılaştırılır. `deny` her mod
 Tek bir projenin kuralları `.alice/permissions.toml` dosyasında. Dosya klonladığın bir depoyla geldiyse `allow`
 kuralları sen ayarlardan onaylayana kadar sayılmaz.
 
+Düz sözle söylediğin kural da olur. "Main'e asla push yapma", "birine mail atmadan önce hep sor" ya da "bundan sonra bunu
+sormana gerek yok" de: kuralı bir kartta gösterir, kabul edince sen geri alana kadar her sohbette geçerli olur. Böyle bir
+kural ona nasıl davranacağını söyler; onayı ya da aşağıdaki denetimi kapatmaz.
+
 ## Durdur
 
 * Bir saniye içinde **iki kez Esc** ekrandaki her şeyi durdurur, basılı tuş ve düğmeleri bırakır.
@@ -50,6 +54,13 @@ kuralları sen ayarlardan onaylayana kadar sayılmaz.
 ALICE ekranda **Gönder**, **Öde**, **Satın al**, **Sil** ya da **Yayınla** düğmesine basacaksa, parola ya da kart
 alanına yazacaksa durur ve 10 saniyeden geri sayar. **Şimdi** dersen yapar. Bir şeye basmazsan yapılmaz. Tam olarak o
 adımı istemediysen her modda böyledir.
+
+* Son mesajında açıkça gönder ya da paylaş dediysen ("yaz ve gönder") geri saymadan bir kez yapar. "Yaz ama gönderme" ya da
+  "önce bana göster" dersen bekler. Ödemek, silmek, şartları kabul etmek ve parolalar her zaman sorulur.
+* Sohbet için koyduğun sınır ("bana sormadan hiçbir şey gönderme") sen kaldırana kadar geçerlidir ("artık sorma"). O zamana
+  kadar "yaz ve gönder" desen de geri sayar.
+* Çerez bildirimleri, filtreler ve liste sıralaması sorulmaz.
+* Tarayıcının güvenlik uyarısını geçmek ve para göndermek senin işin. Orada durur ve sana söyler.
 
 ## Okuduğu şey emir değil
 

@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from alice.account import crypto, pages, passwords, store, vault
 from alice.account import envelope as ev
 from alice.account import gateway as gw
+from alice.account.google_tools import GoogleTools
 from alice.account.link import FRESH, Links
 from alice.account.web_rules import BASE
 from alice.account.settings import Settings
@@ -198,6 +199,7 @@ class AccountAPI:
         self.passkeys: Passkeys | None = None  # set by passkeys.enable() when the server has a public_host
         self.web: Web | None = None  # set by serve.build() when [server.web] gives it an address
         self.links = Links(self, self.settings)  # serve.build() makes it again once the public name is known
+        self.google_tools = GoogleTools(self)
         self._invites: dict[bytes, tuple[float, str, str]] = {}  # hash of the token: (ends, account, inviting device)
 
     # -------------------------------------------------------------------------------------------------- plumbing
@@ -262,6 +264,7 @@ class AccountAPI:
         return {
             **passkeys.routes(self),
             **self.links.routes(),
+            **self.google_tools.routes(),
             ("GET", "/v1/server"): self._server,
             ("POST", "/v1/totp"): self._new_totp,
             ("POST", "/v1/signup"): self._signup,
@@ -381,7 +384,7 @@ class AccountAPI:
         from alice import __version__
 
         return {"version": 1, "keys": self.server_keys.to_dict(), "release": __version__, "link": 1,
-                **self.links.offered()}
+                **self.links.offered(), **self.google_tools.offered()}
 
     def _new_totp(self, *_args) -> dict[str, Any]:
         secret = passwords.new_totp_secret()

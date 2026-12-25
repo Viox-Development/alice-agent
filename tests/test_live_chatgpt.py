@@ -1035,3 +1035,13 @@ def test_a_realtime_that_cant_connect_says_the_proxy_is_down():
     s._connect = None
     with pytest.raises(ProxyDown):
         s._secret()
+
+
+def test_a_page_of_a_file_reaches_the_live_model_whole():
+    page = "x" * 9000 + "\n... (9 more lines; continue with offset=80)"
+    s, sent = make_session(), []
+    s._run_tool = lambda call: ToolResult(page)  # noqa: SLF001
+    s._handle_calls([{"id": n, "type": "function", "function": {"name": n, "arguments": "{}"}} for n in ("read_file", "browser")],
+                    sent.append)
+    got = [json.loads(m["item"]["output"])["result"] for m in sent if m["type"] == "conversation.item.create"]
+    assert got == [page, page[:4000]]

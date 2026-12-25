@@ -10,7 +10,7 @@ def test_store_write_that_fails_leaves_no_temporary_file_and_keeps_the_old_one(m
     from alice.connect import store
 
     store.save("svc", token="old")
-    monkeypatch.setattr(store.os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr("os.replace", lambda a, b: (_ for _ in ()).throw(OSError("disk full")))
     with pytest.raises(OSError, match="disk full"):
         store.save("svc", token="new")
     assert store.get("svc") == {"token": "old"}
@@ -18,13 +18,11 @@ def test_store_write_that_fails_leaves_no_temporary_file_and_keeps_the_old_one(m
 
 
 def test_store_write_survives_a_file_system_without_permissions(monkeypatch):
-    from pathlib import Path
-
     from alice.connect import store
 
-    def no_chmod(self, mode):
+    def no_chmod(path, mode):
         raise OSError("not supported")
 
-    monkeypatch.setattr(Path, "chmod", no_chmod)
+    monkeypatch.setattr("os.chmod", no_chmod)
     store.save("svc", token="t")
     assert store.get("svc") == {"token": "t"}

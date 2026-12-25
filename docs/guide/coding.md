@@ -29,9 +29,13 @@ For how freely she may work after that, see [Permissions](permissions.md).
 | `/review deep` | the same with several reviewers |
 | `/security-review` | looks for security holes |
 | `/simplify` | cleans up the changed code, and does edit it |
+| `/verify` | starts the program, tries the change in it and shows the evidence |
 | `/kurul` | lets the [review council](council.md) argue it out and vote |
 
 Each can be followed by a pull request or a branch, such as `/review 123`.
+
+`/verify` doesn't rely on the tests: she uses the changed place as you would, and then tries to break it. If starting your
+program took some working out, she offers to keep the way as a [skill](customize.md#skills), so the next time is quicker.
 
 ## Git and GitHub
 
@@ -64,6 +68,18 @@ undercover = "off"          # on: commits and comments don't mention ALICE; auto
   menu. It uses a lot of tokens; `+500k` in the message sets a ceiling.
 
 A workflow worth keeping goes to `.alice/workflows/` in the project; say its name to run it again.
+
+## Deep research
+
+`/deep-research which HOTAS should I buy for DCS?` sends up to 40 agents out:
+
+1. If the answer depends on something you haven't said, such as your budget, she asks first.
+2. Five agents search from different angles, and up to 15 pages are read.
+3. The nine most important claims go to two agents each, who try to prove them wrong. What both refute is dropped, and
+   what one of them refutes is marked as disputed.
+4. You get the answer, how sure each finding is, and links to the sources.
+
+It takes some minutes and a lot of tokens. For a quick question, just ask.
 
 ## Turn mistakes into tests
 

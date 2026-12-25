@@ -23,7 +23,12 @@ out.
 
 ## Google
 
-Google wants you to make a client of your own once. It is free and takes about ten minutes, and ALICE walks you through
+If the Services page shows **Connect** under Google, press it and choose your account; that is all. ALICE then signs in with
+her own Google client. Your tokens stay on your computer; ALICE's server only adds the client's key when you sign in and when
+the sign-in is renewed, and keeps nothing. Google services that aren't offered there yet, ALICE in a browser and cloud chats
+need a client of your own, as below.
+
+Google wants you to make such a client once. It is free and takes about ten minutes, and ALICE walks you through
 it: press **Google** on the Services page, or run
 
 ```bash
@@ -31,6 +36,18 @@ alice setup google
 ```
 
 She opens each page and says what to press there. If you stop halfway, start it again; what is done stays done.
+
+Don't skip **Publish app**: while the app is in "Testing", Google ends every sign-in after 7 days. You don't need Google's
+verification, since only you use the app. That is also why the sign-in page may say "Google hasn't verified this app": press
+Advanced, then **Go to ALICE**. If you set it up earlier and have to sign in every week, open
+[Audience](https://console.cloud.google.com/auth/audience), press **Publish app** and connect each account once more.
+
+ALICE reaches Gmail, Calendar, Drive, Docs and Sheets through Google's own servers for AI agents, which Google asks for from
+1 February 2027. If you set it up before the steps mentioned them, open your client in
+[Clients](https://console.cloud.google.com/auth/clients), tick **Use this client for an AI-powered agent**, turn on Google's
+servers from the Services page, and connect each account once more. Until then she uses the old way, which ends on that day.
+Google may ask you itself before a mail is sent or a file is shared; ALICE shows you its question and never answers it for
+you.
 
 After that, connect Calendar and Drive, and press **Add a Gmail account** for each mailbox. In a terminal:
 

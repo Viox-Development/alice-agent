@@ -355,7 +355,7 @@ def _owns_windows() -> bool:
 
 
 def window_argv() -> list[str]:
-    """The command of the window process: the named ALICE.exe when there is one (#1198), else pythonw."""
+    """The command of the window process: the named alice-app.exe when there is one (#1198), else pythonw."""
     from alice import runtime, winlauncher
 
     return [str(winlauncher.exe("app", runtime.python())), "-m", "alice", "app", "--child"]
@@ -461,7 +461,7 @@ class WindowOwner:
         return ok
 
     def _spawn(self) -> bool:
-        """Start the window process: ALICE.exe first; if it can't start (an antivirus took the copy, it was just
+        """Start the window process: alice-app.exe first; if it can't start (an antivirus took the copy, it was just
         remade), plain pythonw."""
         import subprocess
 

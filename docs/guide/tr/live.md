@@ -86,7 +86,8 @@ eder. Devam mı etsin dursun mu, ne kadar beklesin, sen seçersin: ayarlarda **K
 ### Geri alınamayacak bir şeyden önce
 
 Göndermeden, silmeden ya da ödemeden önce bir kart 10 saniyeden geri sayar. Yalnız **Onayla** dersen yapar. Hiçbir şeye
-basmazsan bir şey olmaz.
+basmazsan bir şey olmaz. Az önce "yaz ve gönder" dediysen kart çıkarmadan bir kez gönderir. Ayrıntısı
+[İzinler ve güvenlik](permissions.md#geri-alınamayacak-bir-şeyden-önce) sayfasında.
 
 ## Ona bir şey göster
 
@@ -116,7 +117,8 @@ Senin için ne değişir:
 * Bir basış mikrofonu açar; yeniden basana kadar ya da bir dakika hiç konuşmazsan kapanana kadar açık kalır.
 * Mikrofon düğmesi dolu kırmızıysa seni dinliyordur. İçi boş ve turuncuysa o an ses gelmiyordur; nedenini çubukta yazar, ses gelince kendiliğinden düzelir.
 * Bazı girişlerde senin sesinin yanında bilgisayarın kendi sesi de olur: yayın mikserinin karışımı, "Stereo Mix", sanal kablo. ALICE müziği, videoyu ve aramadaki sesleri oradan ayıklar, yalnız seni duyar (Windows ve Linux). Ayırt edemezse çubukta bir kez söyler ve daha iyi bir mikrofonun adını verir. "Hey Alice" da aynısını yapar.
-* Kalıcı bir isteği tutar: "bundan sonra her parmak şıklattığımda Gönder'e bas". Dur diyene kadar geçerlidir.
+* Kalıcı bir isteği tutar: "bundan sonra her parmak şıklattığımda Gönder'e bas". Dur diyene ya da geri alana kadar geçerlidir, yeniden başlatsan da unutmaz.
+* Birkaç şeyi birden iste ya da çalışırken bir şey daha söyle: kalanları aklında tutar, sırayla yapar.
 * **Mikrofon açıkken sesin, o dinlerken ya da çalışırken de ekranın Google'a gider**, saniyede en çok bir görüntü.
   Ücretsiz anahtarda Google ikisini de ürünlerini geliştirmek için kullanabilir.
 
@@ -128,6 +130,12 @@ Düğmeyi kapatırsan sonraki isteğinden itibaren her şey eskisi gibi olur.
 Bir de deneme var: `alice config set live.short_tools true` dersen canlı model yalnız bir insan gibi çalışır, gözle, fareyle
 ve klavyeyle, senin tarayıcında ve uygulamalarında. Not almak, sesi tam bir değere getirmek gibi düğmesi olmayan işler ana
 modele gider, bu biraz daha uzun sürer. "Hey Alice" aynı kalır. Bugünkü yolla karşılaştırılana kadar kapalıdır.
+
+### Akıcı uzun işler
+
+**Akıcı ekran işi** (Ayarlar → ALICE → Bilgisayar kontrolü) yeni ve kapalı. Açarsan uzun bir ekran işi, kısa komutlar yazan bir
+modele gider; her komut, sonraki yazılırken yapılır, adımlar arasında durmaz. Görüntü gören bir model ister. Tıklamadan
+önceki denetimler aynıdır.
 
 ## Ayarlar
 

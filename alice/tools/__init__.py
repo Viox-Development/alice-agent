@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import copy
+
 from alice.tools import (agentkit, apps, companions, blender, browser, computer, core, crawl, desktop, diagnostics, extras, files, findfiles, flight, game, github, guidetool, drawtool, soundtool, sketch, play,
                          gmail, groups, hands, home, images, meta, monitor, nowtool, patch, permshare, hooks_usage, phonecall, preview, react, review, selftool, sessions, shell, system,
-                         tasks, timelinetool, web, workflow)
+                         tasks, timelinetool, web, workflow, worktools)
+from alice.tools.details import DETAILS, FLOWING_DETAILS
 from alice.tools.base import Tool, ToolContext, ToolError, ToolResult
 
 
 def builtin_tools() -> list[Tool]:
-    return [*files.TOOLS, *patch.TOOLS, *shell.TOOLS, *web.TOOLS, *crawl.TOOLS, *system.TOOLS, *computer.TOOLS, *hands.TOOLS, *sketch.TOOLS, *play.TOOLS, *desktop.TOOLS,
+    found: list[Tool] = [*files.TOOLS, *patch.TOOLS, *shell.TOOLS, *web.TOOLS, *crawl.TOOLS, *system.TOOLS, *computer.TOOLS, *hands.TOOLS, *sketch.TOOLS, *play.TOOLS, *desktop.TOOLS,
             *browser.TOOLS, *blender.TOOLS, *meta.TOOLS, *groups.TOOLS, *core.TOOLS, *flight.TOOLS, *extras.TOOLS,
             *diagnostics.TOOLS, *tasks.TOOLS, *github.TOOLS, *home.TOOLS, *apps.TOOLS, *gmail.TOOLS, *game.TOOLS, *findfiles.TOOLS,
-            *selftool.TOOLS, *review.TOOLS, *monitor.TOOLS, *sessions.TOOLS, *react.TOOLS, *permshare.TOOLS, *hooks_usage.TOOLS, *preview.TOOLS, *nowtool.TOOLS, *timelinetool.TOOLS, *phonecall.TOOLS, *agentkit.TOOLS, *companions.TOOLS, *workflow.TOOLS, *images.TOOLS, *guidetool.TOOLS, *drawtool.TOOLS, *soundtool.TOOLS]
+            *selftool.TOOLS, *review.TOOLS, *monitor.TOOLS, *sessions.TOOLS, *react.TOOLS, *permshare.TOOLS, *hooks_usage.TOOLS, *preview.TOOLS, *nowtool.TOOLS, *timelinetool.TOOLS, *phonecall.TOOLS, *agentkit.TOOLS, *companions.TOOLS, *workflow.TOOLS, *worktools.TOOLS, *images.TOOLS, *guidetool.TOOLS, *drawtool.TOOLS, *soundtool.TOOLS]
+    for t in found:
+        t.details = DETAILS.get(t.name, "")
+    return found
 
 
 def all_tools(config=None, emit=lambda s: None, host: str | None = None) -> list[Tool]:
@@ -19,12 +25,19 @@ def all_tools(config=None, emit=lambda s: None, host: str | None = None) -> list
     host: where the chat runs, this machine by default. A cloud chat (#1050) gets only the tools that don't need the
     PC and have a confined implementation (alice/tools/placement.py). In the browser (hosts.WEB) alice/places.py says
     which there are."""
-    from alice import hosts, places, plugins
+    from alice import feature_flags, hosts, places, plugins
 
     from alice.connect import connector_tools
 
     cloud = hosts.is_cloud(hosts.this_host()) or host == hosts.CLOUD
     tools = builtin_tools()
+    if config is not None and feature_flags.enabled("stream_commands", config):
+        from alice.tools.computer import FLOWING_TASK
+
+        for i, t in enumerate(tools):
+            if t.name == "computer_task":  # a copy: the tools themselves are shared by every chat
+                tools[i] = t = copy.copy(t)
+                t.description, t.details = FLOWING_TASK, FLOWING_DETAILS
     if cloud:
         from alice.tools.placement import for_cloud
 

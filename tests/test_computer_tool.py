@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import io
+import re
 import sys
 import threading
 import types
@@ -350,7 +351,7 @@ def test_run_screenshot_returns_image(ctx, monkeypatch):
 def test_run_wait_is_clamped(ctx, sleeps, seconds, expected):
     r = computer.Computer().run(ctx, action="wait", seconds=seconds)
     assert sleeps == [expected]
-    assert "beklendi" in r.text and not r.images
+    assert "waited" in r.text and not r.images
 
 
 def test_run_cursor_position_without_and_with_screen(ctx, pg):
@@ -410,11 +411,27 @@ def test_run_drag(ctx, pg):
 
 
 @pytest.mark.parametrize("plat,unit", [("win32", 120), ("darwin", 5), ("linux", 1)])
-def test_run_scroll_units_per_platform(ctx, pg, monkeypatch, plat, unit):
+def test_scroll_units_and_direction_per_platform(ctx, pg, monkeypatch, plat, unit):
+    """Down is positive, as in hands and browser (#1876); the wheel itself counts up as positive."""
     set_platform(monkeypatch, plat)
     ctx.state["screen"] = {"scale": 1.0, "left": 0, "top": 0}
-    computer.Computer().run(ctx, action="scroll", x=5, y=6, amount=-3)
-    assert pg.calls == [("moveTo", 5, 6), ("scroll", -3 * unit)]
+    for amount, wheel in ((3, -3), (-3, 3), (None, -5)):
+        pg.calls.clear()
+        computer.Computer().run(ctx, action="scroll", x=5, y=6, amount=amount)
+        assert pg.calls == [("moveTo", 5, 6), ("scroll", wheel * unit)]
+    pg.calls.clear()
+    computer.Computer().run(ctx, action="scroll", x=5, y=6)
+    assert pg.calls[-1] == ("scroll", -5 * unit)
+
+
+def test_the_tools_that_scroll_name_the_same_direction():
+    from alice.tools.browser import Browser
+    from alice.tools.hands import Hands
+
+    steps = Hands().parameters["properties"]["steps"]["items"]["properties"]
+    for amount in (computer.Computer().parameters["properties"]["amount"], steps["amount"],
+                   Browser().parameters["properties"]["amount"]):
+        assert re.search(r"positive (scrolls )?down, negative (scrolls )?up", amount["description"])
 
 
 def test_run_screenshot_after(ctx, pg, monkeypatch, sleeps):
@@ -480,7 +497,7 @@ def test_computer_task_runs_agent(ctx, fake_agent_mod):
     assert fake_agent_mod["ask"] == ("asker", "vision")
     assert emitted == ["adım 1"]
     assert fake_agent_mod["logs"][0] == "started: not defteri aç"
-    assert fake_agent_mod["logs"][-1] == "bitti: done: özet"
+    assert fake_agent_mod["logs"][-1] == "finished: done: özet"
     assert not ca._RUNNING.locked()
 
 

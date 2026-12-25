@@ -336,7 +336,7 @@ def isolated_home(tmp_path, monkeypatch):
     from alice import winlauncher
     from alice.app import host as app_host
 
-    # No ALICE.exe copies made next to the test interpreter, and none found from a developer's own install: every
+    # No alice-app.exe copies made next to the test interpreter, and none found from a developer's own install: every
     # test sees plain pythonw. Tests of winlauncher use the real functions they imported before this patch.
     monkeypatch.setattr(winlauncher, "ensure", lambda check=True: {})
     monkeypatch.setattr(winlauncher, "path", lambda role: None)
@@ -454,6 +454,26 @@ class _OfflineHttpx(types.ModuleType):
     @staticmethod
     def stream(*_a: Any, **_kw: Any) -> Any:
         raise AssertionError("a test downloaded CLIProxyAPI from GitHub: fake the download")
+
+
+@pytest.fixture(autouse=True)
+def google_by_the_api(monkeypatch):
+    """Google's actions go to the API, which the tests fake, as after its MCP servers refused; test_google_mcp.py undoes it."""
+    import datetime
+
+    from alice.connect import google_mcp
+
+    monkeypatch.setattr(google_mcp, "API_ENDS", datetime.date.max)
+    monkeypatch.setattr(google_mcp, "_modern", {})
+    monkeypatch.setattr(google_mcp, "_refused", dict.fromkeys(google_mcp.SERVERS, float("inf")))
+
+
+@pytest.fixture(autouse=True)
+def no_shared_google_client(monkeypatch):
+    """Nobody asks the real account server for ALICE's Google client; test_shared_google.py undoes it."""
+    from alice.connect import shared_google
+
+    monkeypatch.setattr(shared_google, "_known", (float("inf"), {}))
 
 
 @pytest.fixture(autouse=True, scope="session")

@@ -593,15 +593,41 @@ def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -
             held_tracker.track_key_up(k)
 
 
+def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", name: str = "", role: str = "") -> None:
+    """Quit and permanent-delete keys (#1379), a button that sends, pays or deletes, a password field: the user's yes
+    first, or a ToolError. at: the point on the real screen (of a drag, where it ends). name, role: of the element, where
+    the caller knows them; else what the system says is at the point. Where it says nothing (a canvas, a game) nothing is
+    asked, as with hands."""
+    from alice.safety import asked
+    from alice.safety.gate import SafetyGate
+    from alice.tools import hands
+
+    if action == "key":
+        verdict = SafetyGate().check("key", keys=keys)
+    elif action == "type":
+        if not name and not role:
+            name, role = hands.typing_into()
+        verdict = SafetyGate().check("type", label=name, role=role)
+    elif action in ("click", "double_click", "right_click", "middle_click", "drag"):
+        if not name and at is not None:
+            name, role = hands.under(*at)
+        verdict = SafetyGate().check(action, label=name, role=role)
+    else:
+        return
+    asked.must_pass(ctx, verdict)
+
+
 class Computer(Tool):
     name = "computer"
     description = (
-        "Takes screenshots and uses the mouse/keyboard one step at a time (low level).\n"
-        "- Take action=screenshot first; x,y coordinates are in that image's pixel space. Don't guess coordinates "
-        "without looking.\n"
-        "- For screen work (single or multi-step) use reflex first (fast); for web pages, browser; if reflex "
-        "can't do it, computer_task. Clicking by coordinates is the last resort.\n"
-        "- For 'what is on the screen', a screenshot is enough."
+        "Takes screenshots and uses the mouse and keyboard one action at a time.\n"
+        "- Consult a screenshot (action=screenshot) before you click: x,y are pixels of that image. "
+        "Don't guess coordinates. Aim at the center of the element, not its edge.\n"
+        "- If a click did nothing, wait, take a new screenshot and adjust the place instead of "
+        "repeating it.\n"
+        "- Prefer reflex for screen work, browser for web pages, ui_act for listed elements, "
+        "computer_task when reflex can't. Clicking by coordinates is the last resort.\n"
+        "- For 'what is on the screen' one screenshot is enough."
     )
     parameters = obj({
         "action": {"type": "string", "enum": ["screenshot", "click", "double_click", "right_click", "middle_click",
@@ -615,7 +641,7 @@ class Computer(Tool):
         "to_y": {"type": "number", "description": "End y for drag."},
         "text": {"type": "string", "description": "Text to type for type (non-ASCII characters such as Turkish letters work)."},
         "keys": {"type": "string", "description": "Key or combination for key, e.g. 'enter', 'ctrl+s', 'alt+tab'."},
-        "amount": {"type": "integer", "description": "Notches for scroll; positive up, negative down. Default -5."},
+        "amount": {"type": "integer", "description": "Notches for scroll; positive down, negative up. Default 5."},
         "seconds": {"type": "number", "description": "Seconds for wait, at most 30. Default 1."},
         "grid": {"type": "boolean", "description": "Draw a coordinate grid on the screenshot (for precise clicks)."},
         "monitor": {"type": "integer", "description": "1 main monitor, 2 second, 0 all side by side. Default: the one of your last screenshot, else 1."},
@@ -628,7 +654,7 @@ class Computer(Tool):
 
     def run(self, ctx: ToolContext, action: str, x: float | None = None, y: float | None = None,
             to_x: float | None = None, to_y: float | None = None, text: str | None = None,
-            keys: str | None = None, amount: int = -5, seconds: float = 1.0, grid: bool = False,
+            keys: str | None = None, amount: int = 5, seconds: float = 1.0, grid: bool = False,
             monitor: int | None = None, screenshot_after: bool = False) -> ToolResult:
         from alice.modes.policy import guard
 
@@ -666,14 +692,13 @@ class Computer(Tool):
                             ((x, "x"), (y, "y"), (to_x, "to_x"), (to_y, "to_y")))
         from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
 
-        if action == "key":  # quit / close / permanent-delete combinations wait for the user's Now (#1379)
-            from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
-
-            verdict = SafetyGate().check("key", keys=str(keys or ""))
-            if verdict.needs_confirmation:
-                answer = confirm(verdict, context_asker(ctx))
-                if not answer.confirmed:
-                    return ToolResult(stopped_text(verdict, answer), is_error=True)
+        end = None
+        if action == "drag" and to_x is not None and to_y is not None:
+            end = tuple(round(v) for v in to_real(ctx, to_x, to_y))
+        try:
+            ask_first(ctx, action, end or point, str(keys or ""))
+        except ToolError as e:
+            return ToolResult(str(e), is_error=True)
         gated = needs_gate(action)  # only a mutating action needs proof that it did something
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
         before = _screen_signature(monitor) if gated else None
@@ -690,8 +715,9 @@ class Computer(Tool):
                 return ToolResult(desc, images=[b64])
             if action == "wait":
                 seconds = as_number(1.0 if seconds is None else seconds, "seconds")
-                time.sleep(max(0.0, min(seconds, 30.0)))
-                msg = f"{seconds} sn beklendi"
+                seconds = max(0.0, min(seconds, 30.0))
+                time.sleep(seconds)
+                msg = f"waited {seconds:g} s"
             elif action == "cursor_position":
                 pg = _pyautogui()
                 px, py = pg.position()
@@ -735,7 +761,8 @@ class Computer(Tool):
                     pg.moveTo(rx, ry)
                     # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.
                     unit = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
-                    pg.scroll(as_number(-5 if amount is None else amount, "amount", int) * unit)
+                    # Down is positive for the model, as in hands and browser; for the wheel it is negative.
+                    pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * unit)
                 msg = f"{action} ({x:.0f},{y:.0f})"
         # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
@@ -768,6 +795,17 @@ class Computer(Tool):
             b64, desc = grab_screen(ctx, monitor=monitor)
             return ToolResult(f"{msg}\n{desc} (taken after the screen settled){tail}", images=[b64])
         return ToolResult(f"{msg}{tail}")
+
+
+# With [computer_use] stream_commands it is no slow fallback any more (alice/flow.py): the first words above would keep the model from it.
+FLOWING_TASK = (
+    "Does a longer job on the screen by itself, looking and acting until it is finished: several windows or pages, a form over "
+    "many screens, copying from one app to another, a place with nothing readable to click. Each command is done while the next "
+    "one is written.\n"
+    "- Give the whole job in goal, with every name, text and number, and what is to be seen when it is done.\n"
+    "- One or two clicks: reflex. Opening apps, files, commands: their own tools. Games: game. Only one runs at a time; don't start "
+    "it again while it runs.\n"
+    "- It stops before what can't be undone and at logins, passwords and payments; tell the user what is left for them.")
 
 
 class ComputerTask(Tool):
@@ -830,11 +868,22 @@ class ComputerTask(Tool):
                 if m := re.match(r"(\d+)\. ", s):  # step finished: the model is now thinking about the next one
                     views.task_step(int(m.group(1)) + 1)
 
+            from alice.feature_flags import enabled
+
+            steps = max(1, min(as_number(max_steps or 30, "max_steps", int), 60))
+            role = str(ctx.config.agent.get("computer_role", "vision"))
+            if enabled("stream_commands", ctx.config) and not monitor:
+                from alice.flow import Desk, FlowAgent, router_ask
+
+                res = FlowAgent(Desk(ctx), router_ask(ctx.router, role), emit=emit, stop=ctx.cancelled,
+                                hear=lambda: drive.hear_out(ctx)).run(goal, max_steps=steps)
+                log_line(f"finished: {res.status}: {res.summary}")
+                return ToolResult(res.report(), is_error=res.status == "error")
             agent = ComputerAgent(Screen(ctx, monitor=max(0, as_number(monitor or 0, "monitor", int))),
-                                  router_asker(ctx.router, str(ctx.config.agent.get("computer_role", "vision"))),
+                                  router_asker(ctx.router, role),
                                   emit=emit, stop=ctx.cancelled, hear=lambda: drive.hear_out(ctx))
-            res = agent.run(goal, max_steps=max(1, min(as_number(max_steps or 30, "max_steps", int), 60)))
-            log_line(f"bitti: {res.status}: {res.summary}")
+            res = agent.run(goal, max_steps=steps)
+            log_line(f"finished: {res.status}: {res.summary}")
         finally:
             views.task_end()
             _RUNNING.release()
@@ -864,12 +913,15 @@ class Look(Tool):
 
     name = "look"
     description = (
-        "See one part of the screen sharply: a close-up of the monitor you are on.\n"
-        "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
-        "the choice depends on it.\n"
-        "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
-        "It clicks nothing. To act on what you read, call reflex with the name as it is written there; to show it, draw. "
-        "With picture = \"close_up\" both take a place in this picture."
+        "Zooms in on one part of the screen: a close-up of the monitor you are on, at full "
+        "resolution, so small text and fine detail are legible.\n"
+        "- Use it when text or icons in the picture you have are too small to read or tell apart and "
+        "the answer depends on it. Not for what you can already read, nor before every click: it "
+        "costs one more answer.\n"
+        "- A reading aid only, it clicks nothing. To act on what you read, call reflex with the name "
+        "as written there; to show it, draw. With picture = \"close_up\" both take a place in this "
+        "picture.\n"
+        "- If it is still unclear, say so instead of guessing."
     )
     parameters = obj({
         "box": {"type": "array", "items": {"type": "number"}, "description": "The part to see, as [top, left, bottom, right], "

@@ -64,7 +64,8 @@ verebilirsin. Düğmesi ve saatleri Ayarlar → ALICE → Ses sayfasında.
 ## KAIROS: kendi kendine göz atar
 
 Başta kapalı. Açıkken ALICE ara ara uyanır, takvimine, maillerine, GitHub'a ve hafızasına bakar, yalnız gerçekten işe
-yarayacak olanı söyler. Yalnız okur, bir şey değiştirmez, her seferinde en çok bir mesaj atar.
+yarayacak olanı söyler. Odak'taki açık görevlerini de bilir, günü gelene bakar. Yalnız okur, bir şey değiştirmez, her
+seferinde en çok bir mesaj atar. Acelesi olmayanı Odak → **Önerilen** altına bırakır.
 
 Ayarlar → ALICE → **KAIROS** sayfasından aç. Günde kaç kez uyanabileceği, kaç token harcayabileceği, ne zaman susacağı ve
 nereye bakabileceği de orada. **Şimdi uyandır** ile denersin.

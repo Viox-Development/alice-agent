@@ -59,7 +59,7 @@ def test_describe_shows_state_hits_and_minutes_left():
     w = watcher(target="x" * 100, deadline=time.time() + 5 * 60 + 30, hits=3)
     text = w.describe()
     assert text.startswith("#1 file " + "x" * 60 + " /err/")
-    assert "3 matches" in text and "5 min left" in text and "izliyor" in text
+    assert "3 matches" in text and "5 min left" in text and "watching" in text
 
 
 def test_describe_never_shows_negative_minutes():
@@ -106,8 +106,8 @@ def test_stop_marks_the_watch_stopped(workdir):
     ctx = make_ctx(workdir)
     w = watcher(id=103)
     ctx.state["monitors"] = {103: w}
-    assert Monitor().run(ctx, "stop", id=103).text == "#103 durduruldu"
-    assert w.stop.is_set() and w.state == "durduruldu"
+    assert Monitor().run(ctx, "stop", id=103).text == "#103 stopped"
+    assert w.stop.is_set() and w.state == "stopped"
 
 
 def test_unknown_action(workdir):
@@ -158,7 +158,7 @@ def test_start_clamps_minutes_and_every(workdir, monkeypatch):
 # --- sources --------------------------------------------------------------------------------------------------------
 
 
-def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
+def test_process_source_reads_the_log_from_its_start_once_and_sees_the_end(workdir):
     log = workdir / "p.log"
     log.write_text("old line\n", encoding="utf-8", newline="\n")
 
@@ -170,6 +170,7 @@ def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
 
     class Proc:
         notify = True
+        err = None
 
         def __init__(self):
             self.log, self.popen = log, Popen()
@@ -179,6 +180,7 @@ def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
     ctx.state["bg_procs"] = {5: proc}
     read = Monitor._source(ctx, watcher(kind="process", target="5"))
     assert proc.notify is False
+    assert read() == ("old line\n", False)  # written before the watch began (#1874)
     assert read() == ("", False)
     with open(log, "a", encoding="utf-8", newline="\n") as f:
         f.write("new line\n")
@@ -190,6 +192,7 @@ def test_process_source_when_log_not_written_yet(workdir):
     class Proc:
         notify = True
         log = workdir / "later.log"
+        err = None
         popen = type("P", (), {"poll": lambda self: None})()
 
     ctx = make_ctx(workdir)
@@ -365,7 +368,7 @@ def test_loop_repeat_mode_batches_matches(fast_wait, monkeypatch):
         return text, False
 
     _loop(w, read, mon.re.compile("err", mon.re.I), got.append)
-    assert w.hits == 3 and w.state == "izliyor"
+    assert w.hits == 3 and w.state == "watching"
     assert len(got) == 2
     assert got[0].endswith("err a")
     assert got[1].endswith("err b\nerr c")

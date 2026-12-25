@@ -19,7 +19,6 @@ import functools
 import hashlib
 import html
 import json
-import os
 import queue
 import secrets
 import socket
@@ -35,6 +34,8 @@ import httpx
 
 from alice.i18n import _
 from alice.config import ProviderConfig, alice_home
+from alice.filelock import file_lock
+from alice.keyfile import KeyFile
 from alice.localhttp import LocalHTTPServer
 from alice.mediatype import sniff_b64
 from alice.providers.openai_compat import (_TOO_LARGE_HINTS, _TRANSPORT_ERRORS, ChatResult, OpenAICompatProvider,
@@ -72,30 +73,24 @@ def _jwt_claims(token: str) -> dict[str, Any]:
 # Read-modify-write steps on the account file run one at a time: several chats can write limits and refresh the key at once.
 # Without a lock, one stream's save_limits overwrote the new (single-use) refresh_token saved by a refresh with an old
 # copy; the next refresh was rejected and the account was logged out.
-_store_lock = threading.RLock()
+_file = KeyFile(auth_path)
 # An expired key for the same account is refreshed only once at a time: refresh_token is single-use, and a second
 # refresh sent the same (now invalid) key and got the error "oturum yenilenemedi" (session could not be renewed).
 _refresh_lock = threading.RLock()
 
 
 def _locked(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """A function that reads, modifies and writes the account file runs under _store_lock."""
+    """A function that reads, modifies and writes the account file does it as one step, also between processes."""
     @functools.wraps(fn)
     def wrapper(*a: Any, **kw: Any) -> Any:
-        with _store_lock:
+        with _file.changing():
             return fn(*a, **kw)
     return wrapper
 
 
 def _store() -> dict[str, Any]:
     """{"active": key, "accounts": {key: login data}}. An old single-account file is also read."""
-    try:
-        with _store_lock:
-            data = json.loads(auth_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"active": "", "accounts": {}}
-    if not isinstance(data, dict):
-        return {"active": "", "accounts": {}}
+    data = _file.read()
     if "accounts" not in data:  # old format: single account
         key = data.get("account_id") or data.get("email") or "hesap"
         return {"active": key, "accounts": {key: data}} if data.get("access_token") else {"active": "", "accounts": {}}
@@ -107,24 +102,7 @@ def _store() -> dict[str, Any]:
 
 
 def _write(store: dict[str, Any]) -> None:
-    p = auth_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    # Write to a temp file, then replace it: so another process reading a half-written file doesn't see an empty
-    # account list, save it, and wipe out all accounts.
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(store), encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass  # best effort; some file systems don't support these permissions
-    try:
-        os.replace(tmp, p)
-    except OSError:  # Windows: the target can't be replaced if another process has it open right now
-        p.write_text(json.dumps(store), encoding="utf-8")
-        try:
-            tmp.unlink()
-        except OSError:
-            pass  # a leftover temp file is overwritten next time
+    _file.write(store)
 
 
 def load_auth(key: str | None = None) -> dict[str, Any]:
@@ -200,9 +178,17 @@ def remove(key: str | None = None) -> bool:
     return True
 
 
-@_locked
 def _update(key: str | None, **fields: Any) -> None:
-    """Update the fields of the account with this key (None: the selected account)."""
+    """Update the fields of the account with this key (None: the selected account). These are notes (limits, the model
+    list): a file that can't be read or written right now must not cost the user the answer they are waiting for."""
+    try:
+        _update_now(key, fields)
+    except OSError:
+        pass  # the next answer brings them again
+
+
+@_locked
+def _update_now(key: str | None, fields: dict[str, Any]) -> None:
     st = _store()
     acc = st["accounts"].get(key or st["active"])
     if acc is None:
@@ -479,8 +465,9 @@ def refresh(client: httpx.Client | None = None, key: str | None = None) -> dict[
         if client is None:
             c.close()
     if r.status_code != 200:
-        kind = "auth" if r.status_code in (400, 401, 403) else "server"
-        raise ProviderError(kind, f"could not renew the ChatGPT session ({r.status_code}); sign in again", r.status_code)
+        if r.status_code not in (400, 401, 403):  # their trouble, not the sign-in's: don't send the user to sign in
+            raise ProviderError("server", f"could not renew the ChatGPT session right now ({r.status_code})", r.status_code)
+        raise ProviderError("auth", f"could not renew the ChatGPT session ({r.status_code}); sign in again", r.status_code)
     return save_auth(r.json(), key=key)
 
 
@@ -490,7 +477,8 @@ def access(client: httpx.Client | None = None, key: str | None = None) -> dict[s
         raise ProviderError("auth", "not signed in to ChatGPT (Connections → Model keys and accounts → ChatGPT account)")
     if float(a.get("expires_at") or 0) - REFRESH_EARLY < time.time():
         key = key or _store()["active"]
-        with _refresh_lock:
+        # Also one process at a time: the app and the core both answer with this account.
+        with _refresh_lock, file_lock(auth_path().with_name("chatgpt-renew.lock"), 35.0):
             a = load_auth(key)  # another request may have refreshed while we waited: don't spend the same refresh_token again
             if float(a.get("expires_at") or 0) - REFRESH_EARLY < time.time():
                 a = refresh(client, key)

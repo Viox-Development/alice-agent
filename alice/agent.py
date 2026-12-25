@@ -31,9 +31,9 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, S
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
-from alice import traces
+from alice import todos, traces
 from alice.telemetry import request
-from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
+from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, full_spec, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.
@@ -297,6 +297,7 @@ OLD_OUTPUT_CHARS = 1200  # long older ones are shortened to this many characters
 # conversation into the cache every ~8 steps). A growing conversation is handled by summarization instead.
 CACHE_COLD_S = 300
 CACHE_LONG_S = 55 * 60  # cliproxy writes a 1-hour cache; leave a small margin before it expires
+FULL_TEXTS_FROM = 64_000  # tokens of context from which a model gets the full tool descriptions (~21K in the main chat)
 IMAGE_SLACK = 3  # screenshots are pruned in bulk once there are keep_images + this many
 # "auto" summarization: at most this many tokens, even on 1M-window models. Every step resends the whole conversation;
 # at 80% of a 1M window (800K; cliproxy is configured with max_input_tokens = 1000000) a single step of a long chat
@@ -357,6 +358,74 @@ def _last_request(messages: list[dict[str, Any]]) -> str:
                 c = next((p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
             return str(c).strip()
     return ""
+
+
+def tag_pastes(text: str, pastes: list[str]) -> str:
+    """Mark the parts of a message that were pasted in, for the model. Pasted text can't close its own mark."""
+    for p in sorted({p for p in pastes if p.strip()}, key=len, reverse=True):
+        if p in text:
+            clean = re.sub(r"</?pasted_content", "<pasted-content", p, flags=re.I)
+            text = text.replace(p, f"<pasted_content>\n{clean}\n</pasted_content>", 1)
+    return text
+
+
+def user_words(messages: list[dict[str, Any]], n: int) -> list[str]:
+    """The user's own last n messages, word for word (not results, notes or summaries), oldest first; pasted parts marked."""
+    out: list[str] = []
+    for m in reversed(messages):
+        if len(out) >= n:
+            break
+        if not _is_request(m) or m.get("_kind") or thinking.from_background(_request_text(m)):
+            continue
+        text = _request_text(m)
+        out.append(tag_pastes(text, m["_pastes"]) if m.get("_pastes") else text)
+    return out[::-1]
+
+
+def _request_text(m: dict[str, Any]) -> str:
+    c = m.get("_display") or m.get("content")
+    if isinstance(c, list):
+        c = next((p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
+    return str(c or "").strip()
+
+
+EARLIER_HEAD = "## Everything the user asked for so far (verbatim, oldest first)"
+# The main chat never ends, and each summary of a summary loses something: what was settled goes into the vault once.
+KEEP_NOTE = """## Once, with your next reply
+Decisions and topics in this summary that were settled for good, or that are still open, and that the vault doesn't have: \
+put them in with `memory` (open topics and closed ones with their date in Threads.md, a lasting decision in its own note). \
+Only what the user said or you saw; nothing they told you not to keep. Say nothing about it. Skip it if it is already done or \
+there is nothing."""
+
+
+def _keeps_settled(state: Any) -> bool:
+    """Is this the main chat of someone who has the vault on?"""
+    if not isinstance(state, dict) or state.get("place") != "main":
+        return False
+    from alice import kasa
+
+    agent = state.get("agent")
+    return kasa.enabled(getattr(agent, "config", None))
+
+
+def _all_requests(old: list[dict[str, Any]], limit: int = 6000) -> str:
+    """Every message of the user in the part that is summarized, plus those an earlier summary carried: the newest whole
+    ones that fit. A restriction said once at the start of a long job was lost with the first summary that missed it."""
+    asks: list[str] = []
+    for m in old:
+        c = m.get("content")
+        if m.get("role") == "user" and is_summary(c):
+            if EARLIER_HEAD in str(c):
+                kept = str(c).split(EARLIER_HEAD, 1)[1].split("\n## ", 1)[0]
+                asks += [a.strip() for a in kept.split("\n- ") if a.strip()]
+        elif _is_request(m) and not m.get("_kind") and not thinking.from_background(_request_text(m)):
+            asks.append(_clip(_request_text(m), 1200).replace("\n- ", "\n* ").replace("\n## ", "\n# "))
+    out: list[str] = []
+    for a in reversed(asks):
+        if sum(map(len, out)) + len(a) > limit:
+            break
+        out.append(a)
+    return "\n- ".join(["", *reversed(out)]).lstrip("\n") if out else ""
 
 
 def _fallback_summary(old: list[dict[str, Any]]) -> str:
@@ -444,6 +513,10 @@ class Agent:
             from alice.tools.placement import CLOUD_ENABLED, CONNECTIONS
 
             tools = [t for t in tools if t.name in CLOUD_ENABLED | CONNECTIONS]
+        if is_child and system_prompt:
+            from alice.prompts import with_place
+
+            system_prompt = with_place(system_prompt, "")  # a helper has its brief; it is no chat the user talks to
         self.config = config
         self.router = router
         self.tools = {t.name: t for t in tools if not (is_child and t.name in ("task", "subagents", "workflow"))}
@@ -457,7 +530,10 @@ class Agent:
         # definitions, so a spoken command doesn't carry the main chat's whole tool list.
         self.profile = ""
         self.messages: list[dict[str, Any]] = [{"role": "system",
-                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config)}]
+                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config, place="session")}]
+        # Texts the page saw being pasted into a message, by the message (tag_pastes): only the model sees the marks.
+        self.pastes: dict[str, list[str]] = {}
+        self.open_questions: list[Any] = []  # ask_user wait=false: answers still to come (_take_answers)
         a = config.agent
         self.max_steps = int(a.get("max_steps", 80))
         self._cfg_steps = self.max_steps  # the setting max_steps came from: a changed setting replaces it (#966)
@@ -587,7 +663,7 @@ class Agent:
         Subagents, project agents and voice keep the small core: they have their own tools and a tighter budget."""
         if self.is_child or self.role == "voice":
             return frozenset()
-        from alice.tools.groups import LIVE_PRELOAD, is_project, preload_set
+        from alice.tools.groups import LIVE_PRELOAD, PLACE_TOOLS, is_project, preload_set
 
         if self.profile == "live":
             return LIVE_PRELOAD
@@ -597,7 +673,8 @@ class Agent:
         if not cached or cached[0] != cwd:  # one folder check per working folder, not per request
             cached = (cwd, is_project(cwd))
             self.__dict__["_preload_project"] = cached
-        return preload_set(self.config.agent.get("preload_tools", True), project=cached[1])
+        base = preload_set(self.config.agent.get("preload_tools", True), project=cached[1])
+        return base | PLACE_TOOLS.get(str(self.ctx.state.get("place") or ""), frozenset()) if base else base
 
     def _core(self) -> frozenset[str] | None:
         """The tools always sent in place of groups.CORE: Live's small core (#1552), else None (CORE)."""
@@ -612,7 +689,7 @@ class Agent:
         the user turned off."""
         off = self.tools_off()
         if str(self.config.agent.get("tool_groups", "auto")) == "all":
-            return [t.spec() for t in self.tools.values() if not tool_is_off(t.name, off)]
+            return [self._spec_of(t) for t in self.tools.values() if not tool_is_off(t.name, off)]
         from alice.tools.groups import visible_tools
 
         tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()), self.preloaded(),
@@ -628,6 +705,8 @@ class Agent:
             # several steps" as being about its assignment, and tried to start a task for it on its first turn. It
             # does the work itself; `task` subagents and `team` stay for genuinely parallel parts.
             tools = [t for t in tools if t.name != "session"]
+        else:
+            tools = [t for t in tools if t.name != "this_task"]  # only a task has a state of its own to keep
         # The order is fixed: tools sent earlier stay in place, tools of a newly opened group are appended at the end.
         # The tool list is at the start of the request; when a tool entered the middle, the prompt cache was wasted
         # for everything after that point in the list.
@@ -646,7 +725,23 @@ class Agent:
             order.extend(new)
             self.__dict__["_deferred_tools"] = set()
             self.__dict__.pop("_flush_tools", None)
-        return [by[n].spec() for n in order if n in by]
+        return [self._spec_of(by[n]) for n in order if n in by]
+
+    def _spec_of(self, tool: Tool) -> dict[str, Any]:
+        return tool.spec() if self._short_texts() else full_spec(tool)
+
+    def _short_texts(self) -> bool:
+        """The short descriptions instead of the full ones: in a spoken conversation (every token there is waiting time), with
+        every tool sent at once (~100K tokens in full), and for a model whose context the full ones would take a third of."""
+        if self.role == "voice" or self.profile == "live" or getattr(self, "_short", False) or getattr(self, "_lean", False):
+            return True
+        if str(self.config.agent.get("tool_groups", "auto")) == "all":
+            return True
+        try:
+            ref = self._serving_ref()
+            return bool(ref) and self.router.context_limit(ref) < FULL_TEXTS_FROM
+        except Exception:  # noqa: BLE001 - no router or model yet: nothing is known to be narrow
+            return False
 
     DEFER_TOOLS_TOKENS = 20000  # in a conversation shorter than this, rewriting the cache is cheap: the definition is sent right away
 
@@ -1112,6 +1207,9 @@ class Agent:
         from alice.mentions import expand_mentions
 
         content_text = user_text if self.cloud else expand_mentions(user_text, self.ctx.cwd)
+        pastes = self.pastes.pop(user_text, None)
+        if pastes:
+            content_text = tag_pastes(content_text, pastes)
         if recall:
             content_text += "\n\n" + recall
         if self.kasa and not self.is_child:
@@ -1197,6 +1295,8 @@ class Agent:
             selfaware.mark_shown(self, msg)
         if content_text != user_text:
             msg["_display"] = user_text
+        if pastes:
+            msg["_pastes"] = pastes
         if kind:
             msg["_kind"] = kind
         if images:
@@ -1240,6 +1340,7 @@ class Agent:
         self._denials = [0, 0]  # refused calls (in a row, total)
         self._turn_tokens = 0  # tokens spent this turn (input not from cache + output): for the turn budget
         self._steering = not self.is_child
+        since_list = 0  # of them in a row that left the task list alone
         tool_steps = 0  # model steps that called tools: for the hand-off note
         try:
             for _step in itertools.count():
@@ -1247,7 +1348,7 @@ class Agent:
                     break
                 if self.cancel.is_set():
                     raise Cancelled
-                if self._drain_inbox() and (checking or kasa_from):
+                if (self._take_answers() | self._drain_inbox()) and (checking or kasa_from):
                     # The user wrote while a hidden follow-up ran: the reply to them is a normal answer.
                     checking, kasa_from = False, 0
                 self._early_clear()
@@ -1288,8 +1389,11 @@ class Agent:
                 except AllProvidersFailed as e:
                     # If the remaining models' context is too small for the conversation: compact enough to fit that model and try once more.
                     room = fits_after_compact(e.errors)
+                    # The tool definitions alone fill the narrow model: the short descriptions, and if those are still too
+                    # much, only their first lines
                     if room and estimate_tokens(self.messages[:1], self.tool_specs()) > room * 0.45:
-                        self._lean = True  # even the tool definitions fill the narrow model: send short definitions
+                        self._short = True
+                        self._lean = estimate_tokens(self.messages[:1], self.tool_specs()) > room * 0.45
                     if not room or not self._maybe_compact(force=True, limit=room):
                         raise
                     if not hidden and not held:
@@ -1306,8 +1410,8 @@ class Agent:
                 self._cache_after(res)
                 msg = res.message
                 _sanitize_calls(msg)
-                if getattr(self, "_lean", False) and self._roomy(res):
-                    self._lean = False  # a wide-context model is back: return to the full tool definitions
+                if (getattr(self, "_short", False) or getattr(self, "_lean", False)) and self._roomy(res):
+                    self._short = self._lean = False  # a wide-context model is back: return to the full tool definitions
                 if self.on_usage is not None:
                     try:
                         self.on_usage(res.usage or {})
@@ -1365,6 +1469,8 @@ class Agent:
                 if not msg.get("tool_calls"):
                     if self._drain_inbox():
                         continue  # the user said something new while the answer was being written: handle it before the turn ends
+                    if self._take_answers(wait=True):
+                        continue  # a question asked with wait=false was still open: the rest of the work hangs on it
                     more = self._not_over(msg.get("content") or "")
                     if more:
                         self.messages.append({"role": "user", "content": NUDGE_PREFIX + more, "_nudge": True})
@@ -1417,6 +1523,11 @@ class Agent:
                 if self.end_turn:
                     return final
                 tool_steps += 1
+                since_list = 0 if any(c["function"]["name"] == "todo_write" for c in msg["tool_calls"]) else since_list + 1
+                if since_list >= todos.STALE_STEPS and not hidden and "todo_write" in self.tools:
+                    since_list = 0
+                    if note := todos.reminder(self.ctx.state.get("todos")):
+                        self.messages.append({"role": "user", "content": NUDGE_PREFIX + note, "_nudge": True})
                 if tool_steps == self.handoff_after and self._may_hand_off():
                     self.messages.append({"role": "user", "content": NUDGE_PREFIX + HANDOFF_NOTE.format(n=tool_steps),
                                           "_nudge": True})
@@ -1782,6 +1893,7 @@ class Agent:
         """The main chat of the app, working on a job step by step, can move it to a background task."""
         return (self.handoff_after > 0 and not self.is_child and self.pilot is None and not self.lasting
                 and self.role != "voice" and "session" in self.tools
+                and self.ctx.state.get("place") != "session"  # there the work is meant to be done in the chat
                 and self.ctx.state.get("sessions") is not None and not self.ctx.state.get("report_to")
                 and self.permissions.mode != "plan" and "session" not in self._turn_tools)
 
@@ -1799,6 +1911,28 @@ class Agent:
             self._steer_notes.clear()  # they go in as a new turn of their own
             return out
 
+    def _take_answers(self, wait: bool = False) -> bool:
+        """The answers to questions asked with ask_user wait=false join the conversation. wait: the work has nothing left
+        to do without them, so the turn stays open until they are in (Stop closes them)."""
+        if not self.open_questions:
+            return False
+        took = False
+        for q in list(self.open_questions):
+            if wait:
+                q.block()
+            if not q.done.is_set():
+                continue
+            self.open_questions.remove(q)
+            if self.cancel.is_set():
+                continue
+            took = True
+            answer = q.answer.strip()
+            self.messages.append({
+                "role": "user", "_steer": True, "_display": answer or "...",
+                "content": f"[Answer to the question you asked with ask_user: \u00ab{q.question}\u00bb]\n"
+                           + (answer or "(closed without an answer: don't assume one)")})
+        return took
+
     def _drain_inbox(self) -> bool:
         """Add pending user messages to the conversation. Called only after tool results (no message goes between
         tool_calls and their results). True if anything was added. The lock is held until they are in the history:
@@ -1812,7 +1946,8 @@ class Agent:
                 self._mark_background(text)
                 reply = self._replies.pop(text, "")
                 head = self._steer_notes.pop(text, "") or STEER_HEAD
-                body = f"{_answered_note(reply) if reply else head}\n{text}"
+                pastes = self.pastes.pop(text, None)
+                body = f"{_answered_note(reply) if reply else head}\n{tag_pastes(text, pastes) if pastes else text}"
                 content: Any = body
                 if images:
                     content = [{"type": "text", "text": body}] + [
@@ -1820,6 +1955,8 @@ class Agent:
                 msg: dict[str, Any] = {"role": "user", "content": content, "_display": text, "_steer": True}
                 if reply:
                     msg["_reply"] = reply
+                if pastes:
+                    msg["_pastes"] = pastes
                 if images:
                     msg["_user_images"] = len(images)
                 if mid:
@@ -1896,10 +2033,9 @@ class Agent:
         tail = text.strip()[-240:]
         if tail.endswith("?"):
             return ""  # it is asking the user a question: waiting is right
-        todos = self.ctx.state.get("todos") or []
-        left = [t.get("content", "") for t in todos if isinstance(t, dict) and t.get("status") != "done"]
+        left = [f"#{t['id']} {t['content']}" for t in todos.left(todos.clean(self.ctx.state.get("todos")))]
         if left:
-            return (NUDGE_PREFIX + "There are unfinished steps in the todo list: " + "; ".join(left[:6]) + ". If nothing "
+            return (NUDGE_PREFIX + "There are unfinished tasks on the task list: " + "; ".join(left[:6]) + ". If nothing "
                     "is needed from the user, carry on with the tools from where you left off. If it is really done, "
                     "update the list and report the result; if you got stuck, say plainly why. Write in the user's language.")
         if _PROMISE_RX.search(tail) and not _DEFERRED_RX.search(tail):
@@ -2410,6 +2546,8 @@ class Agent:
             elif hook_verdict == "ask" and verdict == "allow":
                 verdict = "ask"
             risk = tool.risk_for(args) if verdict == "ask" else ""
+        except ToolError as e:  # summary_for couldn't say what the user would approve: its message says why
+            return ToolResult(str(e), is_error=True)
         except Exception as e:  # noqa: BLE001 - weak model's wrong-typed arg (list, null) must not break turn/history
             return ToolResult(f"invalid argument: {type(e).__name__}: {e}. Fix the parameter types and try again.",
                               is_error=True)
@@ -3056,11 +3194,18 @@ class Agent:
             self._trace_marker("archive_shortened", False, messages=len(old))
         self._trace_marker("compaction", True, summarized=len(old), kept=len(self.messages) - cut,
                            narrow_limit=limit or 0)
+        earlier = _all_requests(old, 1500 if limit else 6000)
+        if earlier and EARLIER_HEAD not in summary:
+            summary += f"\n\n{EARLIER_HEAD}\n{earlier}"
         ask = _last_request(old) if not any(_is_request(m) for m in self.messages[cut:]) else ""
         if ask:
             # The cut was made at an assistant step (a long tool chain): the user's ongoing request survived only in the
             # summary, and the model worked from the summary's interpretation of it. It is added verbatim.
             summary += f"\n\n{RUNNING_HEAD}\n{_clip(ask, 4000)}"
+        if not limit and _keeps_settled(self.ctx.state):
+            summary += f"\n\n{KEEP_NOTE}"
+        if todos.left(tasks := todos.clean(self.ctx.state.get("todos"))):
+            summary += "\n\nThe task list (todo_write) as it stands:\n" + todos.text(tasks)
         head = [self.messages[0], {"role": "user", "content": f"{SUMMARY_HEAD}\n{summary}"}]
         if self.messages[cut]["role"] == "user":  # keep the roles alternating
             head.append({"role": "assistant", "content": ACK_SUMMARY})
@@ -3118,7 +3263,11 @@ class Agent:
             limit = self.router.context_limit(f"{res.provider}:{res.model}")
         except Exception:  # noqa: BLE001
             return False
-        return limit > estimate_tokens(self.messages[:1], self.tool_specs()) * 3
+        was, self._short, self._lean = (getattr(self, "_short", False), getattr(self, "_lean", False)), False, False
+        try:
+            return limit > estimate_tokens(self.messages[:1], self.tool_specs()) * 3  # room for the full ones, not the short
+        finally:
+            self._short, self._lean = was
 
     def _specs(self) -> list[dict[str, Any]]:
         specs = self.tool_specs()
@@ -3151,6 +3300,7 @@ class Agent:
             from alice.prompts import refresh_environment
 
             self.messages[0]["content"] = refresh_environment(self.messages[0]["content"], self.ctx.cwd, self.config)
+        self.ctx.state.pop("todos", None)
         self._post_compact = 0
         self._last_turn_role = None
         self._reset_effort_latch()

@@ -43,6 +43,10 @@ seçersin. Her sohbet kendininkini tutar.
 Yazmaya devam et. Mesajını bir sonraki adımda okur ve hesaba katar. `/btw` işe dokunmadan araya bir soru sokar.
 **Durdur** işi bitirir.
 
+Birkaç adımlık işlerde adımların altında bir **görev listesi** tutar ve ilerledikçe işaretler. "Görev eklendi",
+"Göreve başlandı" ve "Görev bitti" adımların arasında birer satırdır: tıklayınca açıklaması ve saatleri açılır. Liste
+uygulamayı kapatınca da uzun sohbet özetlenince de sohbetle birlikte kalır.
+
 Mesajının altında durumunu görürsün: **Sırada**, **İletildi** ya da **Okundu**.
 
 ## Cevaplarını oku
@@ -61,7 +65,11 @@ gelmez.
 ## Odak
 
 Görevler **Odak**'ta durur. Listenin üstündeki satıra bir iş yaz, ALICE yandan halletsin. Her işin durumu ve neden beklediği yazar: onayın,
-bir cevap, limit, hata. **Önerilen** onun fikirleri; sen başlatmadan hiçbiri başlamaz.
+bir cevap, limit, hata ya da önce başkasının yapması gereken bir şey. İş bitince kanıtını yazar, bitti diye sen işaretlersin.
+**Önerilen** onun fikirleri; sen başlatmadan hiçbiri başlamaz, kapattığın öneri iki hafta geri gelmez.
+
+Ana sohbette "görevlerim ne durumda?" diye sor, hepsini anlatır. "Geçen hafta ne konuşmuştuk?" dersen eski sohbetlerine
+bakar.
 
 İçinde zaman geçen her iş ("her sabah 9'da") [zamanlanmış görev](core.md#zamanlanmış-görevler) olur.
 

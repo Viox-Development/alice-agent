@@ -57,7 +57,7 @@ class PermissionsTool(Tool):
             where = None
             for r in good:
                 where = perm.persist_allow(ctx.cwd, r)
-            return ToolResult(f"{len(good)} kural eklendi ({where}): " + ", ".join(good))
+            return ToolResult(f"{len(good)} rules added ({where}): " + ", ".join(good))
         raise ToolError(f"unknown action: {action}")
 
 
@@ -73,7 +73,7 @@ class Share(Tool):
         "It publishes content outside: use it only when the user wants to share; don't share a file with secrets "
         "(keys, passwords, personal data).")
     parameters = obj({
-        "paths": {"type": "array", "items": {"type": "string", "description": "Dosya yolu."},
+        "paths": {"type": "array", "items": {"type": "string", "description": "File path."},
                   "description": "Files to share (at most 10, up to 1 MB each)."},
         "title": {"type": "string", "description": "Short description (Gist title)."},
         "public": {"type": "boolean", "description": "Public Gist (shows up in search). Default false (secret)."},
@@ -97,7 +97,7 @@ class Share(Tool):
         for raw in paths:
             p = ctx.resolve(str(raw))
             if not p.is_file():
-                raise ToolError(f"dosya yok: {p}")
+                raise ToolError(f"no such file: {p}")
             if p.name in files:
                 # A Gist names files by their base name, so the second would replace the first.
                 raise ToolError(f"two files are named {p.name}; rename one or share them separately")
@@ -116,7 +116,7 @@ class Share(Tool):
         for name, f in (gist.get("files") or {}).items():
             raw = str(f.get("raw_url") or "")
             if Path(name).suffix.lower() in (".html", ".htm") and raw:
-                lines.append(f"{name} sayfa olarak: {raw.replace('gist.githubusercontent.com', 'gistcdn.githack.com')}")
+                lines.append(f"{name} as a page: {raw.replace('gist.githubusercontent.com', 'gistcdn.githack.com')}")
         lines.append("To delete it: Delete on the Gist page on GitHub.")
         return ToolResult("\n".join(lines))
 

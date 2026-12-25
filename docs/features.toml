@@ -65,7 +65,7 @@ id = "computer"
 name = "Computer control"
 area = "Core"
 summary = "Mouse, keyboard, clipboard and windows. Works at the points it sees, many steps in one call, and draws whole pictures in any program with a canvas. On Windows, and on Linux with X11 in Background mode, she has a mouse and a keyboard of her own, so yours stay free, and with two monitors she stays on the one the job is on."
-code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/play.py", "alice/tools/stretch.py", "alice/tools/going_on.py", "alice/tools/by_name.py", "alice/tools/heard.py", "alice/tools/mouse.py", "alice/tools/held.py", "alice/tools/until.py", "alice/tools/stale.py", "alice/tools/screens.py", "alice/tools/typed.py", "alice/tools/why.py", "alice/tools/sketch.py", "alice/tools/penplan.py", "alice/tools/lettering.py", "alice/tools/svg.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
+code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/play.py", "alice/tools/stretch.py", "alice/tools/going_on.py", "alice/tools/by_name.py", "alice/tools/heard.py", "alice/tools/mouse.py", "alice/tools/held.py", "alice/tools/until.py", "alice/tools/stale.py", "alice/tools/screens.py", "alice/tools/typed.py", "alice/tools/why.py", "alice/tools/sketch.py", "alice/tools/penplan.py", "alice/tools/lettering.py", "alice/tools/svg.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py", "alice/flow.py"]
 extra = "computer"
 docs = ["docs/guide/live.md", "docs/guide/platforms.md", "docs/dev/computer-use.md"]
 
@@ -104,7 +104,7 @@ id = "terminal"
 name = "Terminal"
 area = "Using ALICE"
 summary = "The `alice` REPL, one-shot runs for scripts, slash commands, shell completion and config from the command line."
-code = ["alice/cli.py", "alice/commands.py", "alice/completion.py", "alice/config_cli.py"]
+code = ["alice/cli.py", "alice/termui.py", "alice/commands.py", "alice/completion.py", "alice/config_cli.py"]
 commands = ["config", "completion"]
 docs = ["docs/guide/terminal.md"]
 
@@ -113,7 +113,7 @@ id = "claude-code"
 name = "Plan mode, hooks, skills, subagents, MCP"
 area = "Using ALICE"
 summary = "Plan mode, hooks, permission rules, commands, skills, subagents and MCP servers, in the same formats as Claude Code."
-code = ["alice/hooks.py", "alice/skills.py", "alice/subagents.py", "alice/mcp.py", "alice/workflow/"]
+code = ["alice/hooks.py", "alice/skills.py", "alice/subagents.py", "alice/mcp.py", "alice/mcp_http.py", "alice/mcp_login.py", "alice/workflow/"]
 settings = ["ALICE → Tools"]
 docs = ["docs/guide/customize.md", "docs/guide/coding.md"]
 
@@ -241,7 +241,7 @@ id = "greeting"
 name = "Welcome back"
 area = "Always on"
 summary = "A short spoken greeting when you come back to the computer after a long time away."
-code = ["alice/presence.py"]
+code = ["alice/presence.py", "alice/day.py"]
 config = ["greeting"]
 settings = ["ALICE → Voice"]
 docs = ["docs/guide/core.md#when-you-come-back"]

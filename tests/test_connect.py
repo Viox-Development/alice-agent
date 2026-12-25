@@ -171,7 +171,7 @@ def test_post_parametreleri_govdeye_yol_parametresi_adrese(m, monkeypatch):
 
 def test_eksik_zorunlu_parametre(m, monkeypatch):
     monkeypatch.setenv("DENEME_KEY", "k")
-    with pytest.raises(runner.ConnectError, match="eksik parametre: owner"):
+    with pytest.raises(runner.ConnectError, match="missing parameter: owner"):
         runner.build(m, m.actions["liste"], {})
 
 
@@ -368,8 +368,8 @@ def test_oauth_state_uyusmazsa_reddeder(monkeypatch):
         threading.Thread(target=lambda: urllib.request.urlopen(
             q["redirect_uri"][0] + "?code=KOD&state=baska", timeout=5).read()).start()
 
-    with pytest.raises(oauth.OAuthError, match="state"):
-        oauth.authorize(auth, "servis", "cid", open_browser=browser, timeout=20)
+    with pytest.raises(oauth.OAuthError, match="time ran out"):  # refused, and the real answer never came
+        oauth.authorize(auth, "servis", "cid", open_browser=browser, timeout=1)
     assert store.get("servis") == {}
 
 

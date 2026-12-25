@@ -184,15 +184,20 @@ def check_calendar(cfg, network: bool = True) -> Check:
             return Check(name, "fail", _("connected but can't be read: {error}", error=str(e)[:120]), _connect_calendar())
     if ok:
         return Check(name, "ok", _("connected"))
-    from alice.connect import oauth
+    from alice.connect import oauth, shared_google, store
 
     if oauth.needs_sign_in(m.name):
+        ended = _("the Google sign-in is invalid; ALICE can't refresh the token itself")
+        if store.get(m.name).get("shared"):  # ALICE's own client: there is no app of the user's to publish
+            return Check(name, "fail", ended, _connect_calendar())
+        from alice.setup_google import PUBLISH_STEP, STEPS
+
         # Was connected, but Google rejects the sign-in: not "off" (disabled), but something the user must fix.
-        return Check(name, "fail", _("the Google sign-in is invalid; ALICE can't refresh the token itself"),
-                     _connect_calendar() + _(". If it happens every week, set the OAuth app to 'In production' in "
-                                            "Google Cloud"))
-    fix = _google("alice setup google") if "GOOGLE_CLIENT_ID" in why or \
-        not os.environ.get("GOOGLE_CLIENT_ID") else _connect_calendar()
+        return Check(name, "fail", ended,
+                     _connect_calendar() + _(". If it happens every week, first press 'Publish app' at {url}, so that "
+                                            "it says 'In production'", url=STEPS[PUBLISH_STEP][1]))
+    no_client = ("GOOGLE_CLIENT_ID" in why or not os.environ.get("GOOGLE_CLIENT_ID")) and not shared_google.client(m.name)[0]
+    fix = _google("alice setup google") if no_client else _connect_calendar()
     return Check(name, "off", why, fix)
 
 

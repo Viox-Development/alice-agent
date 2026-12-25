@@ -27,16 +27,16 @@ def test_todo_write_renders_marks_and_stores_state(ctx):
     todos = [{"content": "plan", "status": "done"}, {"content": "kod", "status": "in_progress"},
              {"content": "test", "status": "pending"}, {"content": "garip", "status": "bilinmeyen"}]
     r = meta.TodoWrite().run(ctx, todos=todos)
-    assert r.text == "[x] plan\n[~] kod\n[ ] test\n[ ] garip"
-    assert ctx.state["todos"] is todos
+    assert r.text == "[x] #1 plan\n[~] #2 kod\n[ ] #3 test\n[ ] #4 garip"
+    assert [t["status"] for t in ctx.state["todos"]] == ["done", "in_progress", "pending", "pending"]
 
 
 def test_todo_write_empty_and_summary(ctx):
     t = meta.TodoWrite()
     assert t.run(ctx, todos=[]).text == "the list is empty"
     assert t.summary({"todos": [{"status": "done"}, {"status": "pending"}, {"status": "done"}]}) == "3 tasks, 2 done"
-    assert t.summary({}) == "0 tasks, 0 done"
-    assert t.summary({"todos": None}) == "0 tasks, 0 done"
+    assert t.summary({}) == t.summary({"todos": None}) == ""
+    assert t.summary({"add": [{"content": "Write it"}], "update": [{"id": 2, "status": "done"}]}) == "Write it, #2 done"
 
 
 # ================================================================== meta: Memory
@@ -316,7 +316,7 @@ def test_checklist_list_empty(ctx, monkeypatch):
     import alice.sims.checklists as cl
 
     monkeypatch.setattr(cl, "load_all", lambda: {})
-    assert flight_mod.Flight().run(ctx, action="checklist_list").text == "kontrol listesi yok"
+    assert flight_mod.Flight().run(ctx, action="checklist_list").text == "no checklists"
 
 
 def test_checklist_full_flow(ctx, user_checklist):
@@ -391,7 +391,7 @@ def dcs_env(monkeypatch, tmp_path):
 
 def test_kneeboard_show_empty_and_with_notes(ctx, dcs_env):
     f = flight_mod.Flight()
-    assert f.run(ctx, action="kneeboard_show").text == "not yok"
+    assert f.run(ctx, action="kneeboard_show").text == "no notes"
     f.run(ctx, action="kneeboard_note", text="  bingo 1500 ")
     out = f.run(ctx, action="kneeboard_show").text
     assert out.endswith(" bingo 1500") and len(out.split(" ")[0]) == 5  # "HH:MM"
@@ -416,7 +416,7 @@ def test_kneeboard_clear(ctx, dcs_env):
     f.run(ctx, action="kneeboard_note", text="a")
     f.run(ctx, action="kneeboard_clear")
     assert dcs_env["renders"][-1][1] == []
-    assert f.run(ctx, action="kneeboard_show").text == "not yok"
+    assert f.run(ctx, action="kneeboard_show").text == "no notes"
 
 
 def test_kneeboard_build_with_explicit_mission(ctx, dcs_env, tmp_path):

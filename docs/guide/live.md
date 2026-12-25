@@ -83,7 +83,8 @@ screen again and continues. Whether she continues or stops, and after how long, 
 ### Before something that can't be undone
 
 Before she sends, deletes or pays, a card counts down from 10 seconds. Only **Confirm** goes ahead. If you do nothing,
-nothing happens.
+nothing happens. When you have just said "write it and send it", she sends it without the card, once. More on this is in
+[Permissions and safety](permissions.md#before-something-that-cant-be-undone).
 
 ## Show her something
 
@@ -116,7 +117,9 @@ What changes for you:
 - Some inputs carry the computer's own sound as well as your voice: a streaming mixer's mix, "Stereo Mix", a virtual cable.
   ALICE takes music, videos and the voices of a call out of it and hears only you (Windows and Linux). When she can't tell
   them apart, the bar says so once and names a better microphone. "Hey Alice" does the same.
-- She follows a standing order: "from now on, press Send whenever I snap my fingers". It holds until you say stop.
+- She follows a standing order: "from now on, press Send whenever I snap my fingers". It holds until you say stop, or
+  until you take it back, also after a restart.
+- Ask for several things at once, or for one more while she works: she keeps the rest and does them in turn.
 - **Your voice goes to Google while the microphone is on, and your screen does while she listens or works**, up to one
   picture a second. On a free key Google may use both to improve its products.
 
@@ -128,6 +131,12 @@ Turn a switch off and everything is as before from your next request on.
 There is also a trial: with `alice config set live.short_tools true` the live model works only as a person does, by eye,
 mouse and keyboard, in your own browser and apps. Notes, an exact volume and other things without a button go to
 the main model, which takes a little longer. "Hey Alice" stays as it is. It is off until it has been compared with today's way.
+
+### Long jobs that flow
+
+**Flowing screen work** (Settings → ALICE → Computer control) is new and off. With it, a long job on the screen goes to a
+model that writes short commands, and each one is done while the next is being written, so it moves without a pause
+between the steps. It needs a model that sees pictures. The checks before a click are the same.
 
 ## Settings
 

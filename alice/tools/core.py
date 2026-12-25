@@ -154,7 +154,7 @@ class Rules(Tool):
             except (TypeError, ValueError) as e:
                 raise ToolError(str(e)) from e
             rs.add(rule)
-            return ToolResult(f"kural kuruldu: {rule.summary()}")
+            return ToolResult(f"rule set: {rule.summary()}")
         if not id:
             raise ToolError("id is required")
         ok = rs.remove(id) if action == "remove" else rs.set_enabled(id, action == "enable")
@@ -163,10 +163,17 @@ class Rules(Tool):
 
 class Schedule(Tool):
     name = "schedule"
-    description = ("Jobs that run at set times or repeat: 'tell me the weather every morning at 8', 'back up my "
-                   "projects every Sunday night', 'remind me of the meeting tomorrow at 17:00'. At that time ALICE "
-                   "does the job in prompt unattended. Tell the user when and what will happen before setting it up. "
-                   "For measurement-based alerts (temperature, heart rate) use rules.")
+    description = (
+        "Schedules a prompt for a future time, recurring ('the weather every morning at 8') or "
+        "one-shot ('remind me tomorrow at 17:00': once=true with exact minute, hour, day and month). "
+        "ALICE does it unattended.\n"
+        "- cron has 5 fields in local time, no timezone conversion.\n"
+        "- An approximate time ('around 9', 'hourly') gets a minute other than 0 or 30; an exact one "
+        "stays exact.\n"
+        "- Not for live watching: a log, process or command output is monitor, a measurement "
+        "(temperature, heart rate) is rules.\n"
+        "- Tell the user when it will run and what will happen before you add it."
+    )
     parameters = obj({
         "action": {"type": "string", "enum": ["list", "add", "remove", "run_now"],
                    "description": "list | add: a new job (cron and prompt required) | remove: delete the job with id "
@@ -230,6 +237,12 @@ class Schedule(Tool):
                                      cwd=str(ctx.resolve(cwd)) if cwd else "")
             except ValueError as e:
                 raise ToolError(str(e)) from e
+            if passed := task.passed():
+                from datetime import datetime
+
+                raise ToolError(f"{passed:%Y-%m-%d %H:%M} has passed, it is {datetime.now():%Y-%m-%d %H:%M (%A)} now: this "
+                                "one-off job would wait a year. Correct the cron, or ask the user for the time. If the same "
+                                "day next year is really meant, set it up without once: it then repeats every year.")
             ts.add(task)
             from alice.core.service import read_state
 

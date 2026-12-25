@@ -65,7 +65,7 @@ Mouse, keyboard, clipboard and windows. Works at the points it sees, many steps 
 | | |
 |---|---|
 | Docs | [guide/live.md](guide/live.md), [guide/platforms.md](guide/platforms.md), [dev/computer-use.md](dev/computer-use.md) |
-| Code | [`alice/tools/computer.py`](../alice/tools/computer.py), [`alice/tools/hands.py`](../alice/tools/hands.py), [`alice/tools/play.py`](../alice/tools/play.py), [`alice/tools/stretch.py`](../alice/tools/stretch.py), [`alice/tools/going_on.py`](../alice/tools/going_on.py), [`alice/tools/by_name.py`](../alice/tools/by_name.py), [`alice/tools/heard.py`](../alice/tools/heard.py), [`alice/tools/mouse.py`](../alice/tools/mouse.py), [`alice/tools/held.py`](../alice/tools/held.py), [`alice/tools/until.py`](../alice/tools/until.py), [`alice/tools/stale.py`](../alice/tools/stale.py), [`alice/tools/screens.py`](../alice/tools/screens.py), [`alice/tools/typed.py`](../alice/tools/typed.py), [`alice/tools/why.py`](../alice/tools/why.py), [`alice/tools/sketch.py`](../alice/tools/sketch.py), [`alice/tools/penplan.py`](../alice/tools/penplan.py), [`alice/tools/lettering.py`](../alice/tools/lettering.py), [`alice/tools/svg.py`](../alice/tools/svg.py), [`alice/tools/pointed.py`](../alice/tools/pointed.py), [`alice/tools/desktop.py`](../alice/tools/desktop.py), [`alice/computer_agent.py`](../alice/computer_agent.py) |
+| Code | [`alice/tools/computer.py`](../alice/tools/computer.py), [`alice/tools/hands.py`](../alice/tools/hands.py), [`alice/tools/play.py`](../alice/tools/play.py), [`alice/tools/stretch.py`](../alice/tools/stretch.py), [`alice/tools/going_on.py`](../alice/tools/going_on.py), [`alice/tools/by_name.py`](../alice/tools/by_name.py), [`alice/tools/heard.py`](../alice/tools/heard.py), [`alice/tools/mouse.py`](../alice/tools/mouse.py), [`alice/tools/held.py`](../alice/tools/held.py), [`alice/tools/until.py`](../alice/tools/until.py), [`alice/tools/stale.py`](../alice/tools/stale.py), [`alice/tools/screens.py`](../alice/tools/screens.py), [`alice/tools/typed.py`](../alice/tools/typed.py), [`alice/tools/why.py`](../alice/tools/why.py), [`alice/tools/sketch.py`](../alice/tools/sketch.py), [`alice/tools/penplan.py`](../alice/tools/penplan.py), [`alice/tools/lettering.py`](../alice/tools/lettering.py), [`alice/tools/svg.py`](../alice/tools/svg.py), [`alice/tools/pointed.py`](../alice/tools/pointed.py), [`alice/tools/desktop.py`](../alice/tools/desktop.py), [`alice/computer_agent.py`](../alice/computer_agent.py), [`alice/flow.py`](../alice/flow.py) |
 | Install | `pip install "alice-harness[computer]"` (or pick it in the setup wizard) |
 
 ### Browser automation
@@ -120,7 +120,7 @@ The `alice` REPL, one-shot runs for scripts, slash commands, shell completion an
 | | |
 |---|---|
 | Docs | [guide/terminal.md](guide/terminal.md) |
-| Code | [`alice/cli.py`](../alice/cli.py), [`alice/commands.py`](../alice/commands.py), [`alice/completion.py`](../alice/completion.py), [`alice/config_cli.py`](../alice/config_cli.py) |
+| Code | [`alice/cli.py`](../alice/cli.py), [`alice/termui.py`](../alice/termui.py), [`alice/commands.py`](../alice/commands.py), [`alice/completion.py`](../alice/completion.py), [`alice/config_cli.py`](../alice/config_cli.py) |
 | Commands | `alice config`, `alice completion` |
 
 ### Plan mode, hooks, skills, subagents, MCP
@@ -130,7 +130,7 @@ Plan mode, hooks, permission rules, commands, skills, subagents and MCP servers,
 | | |
 |---|---|
 | Docs | [guide/customize.md](guide/customize.md), [guide/coding.md](guide/coding.md) |
-| Code | [`alice/hooks.py`](../alice/hooks.py), [`alice/skills.py`](../alice/skills.py), [`alice/subagents.py`](../alice/subagents.py), [`alice/mcp.py`](../alice/mcp.py), [`alice/workflow/`](../alice/workflow/) |
+| Code | [`alice/hooks.py`](../alice/hooks.py), [`alice/skills.py`](../alice/skills.py), [`alice/subagents.py`](../alice/subagents.py), [`alice/mcp.py`](../alice/mcp.py), [`alice/mcp_http.py`](../alice/mcp_http.py), [`alice/mcp_login.py`](../alice/mcp_login.py), [`alice/workflow/`](../alice/workflow/) |
 | Settings | ALICE → Tools |
 
 ### Evals
@@ -293,7 +293,7 @@ A short spoken greeting when you come back to the computer after a long time awa
 | | |
 |---|---|
 | Docs | [guide/core.md#when-you-come-back](guide/core.md#when-you-come-back) |
-| Code | [`alice/presence.py`](../alice/presence.py) |
+| Code | [`alice/presence.py`](../alice/presence.py), [`alice/day.py`](../alice/day.py) |
 | Config | [`[greeting]`](reference/config.md#greeting) |
 | Settings | ALICE → Voice |
 

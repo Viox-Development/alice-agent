@@ -55,6 +55,7 @@ def read_json_list(path: Path) -> list[Any] | None:
         return None
     return data if isinstance(data, list) else None
 
+PASSED_DAYS = 30  # a one-off date this recent was meant for this year, not for the next one
 _RANGES = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
 
 
@@ -231,6 +232,16 @@ class ScheduledTask:
         base = after if after is not None else (self.last_run or self.created)
         return Cron(self.cron).next_after(datetime.fromtimestamp(base))
 
+    def passed(self, now: datetime | None = None) -> datetime | None:
+        """The time a one-off task was meant for, if it has just passed. The cron has no year, so instead of being missed
+        it would wait for the same day next year. A date that is most of a year ahead counts as passed only when it came
+        within the last PASSED_DAYS: "5 January" written in December is a date to come."""
+        now = now or datetime.now()
+        if not self.once or self.next_run(now.timestamp()) <= now + timedelta(days=365 - PASSED_DAYS):
+            return None
+        last = Cron(self.cron).next_after(now - timedelta(days=PASSED_DAYS))
+        return last if last <= now else None
+
     def summary(self) -> str:
         try:
             nxt = self.next_run(time.time()).strftime("%d.%m %H:%M") if self.enabled else _("off")
@@ -387,5 +398,8 @@ def parse_task(text: str, router) -> ScheduledTask:
     data = extract_json(res.text)
     if not isinstance(data, dict) or "cron" not in data or "prompt" not in data:
         raise ValueError(_("the model returned no task: {text}", text=res.text[:200]))
-    return ScheduledTask(cron=str(data["cron"]), prompt=str(data["prompt"]), description=text,
+    task = ScheduledTask(cron=str(data["cron"]), prompt=str(data["prompt"]), description=text,
                          catch_up=bool(data.get("catch_up", True)), once=bool(data.get("once", False)))
+    if passed := task.passed():
+        raise ValueError(_("that time has passed: {when}", when=passed.strftime("%d.%m.%Y %H:%M")))
+    return task

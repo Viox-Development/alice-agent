@@ -296,6 +296,7 @@ def spawn(parent, adef: AgentDef, ctx=None, ui=None):
     """From the parent agent, spawn a subagent with the prompt/tools/model from the definition. ctx/ui: the subagent's
     own context and interface (alice/subagents.py); if not given, the parent agent's are used."""
     from alice.agent import Agent
+    from alice.tools.base import full_spec
 
     tools = list(parent.tools.values())
     if adef.tools:
@@ -324,7 +325,7 @@ def spawn(parent, adef: AgentDef, ctx=None, ui=None):
     child = Agent(parent.config, router, tools, ctx or parent.ctx, parent.permissions, ui or parent.ui,
                   getattr(parent, "decider", None), system_prompt=system, is_child=True)
     if adef.tools:
-        child.tool_specs = lambda: [t.spec() for t in tools]  # chosen tools stay visible regardless of group filter
+        child.tool_specs = lambda: [full_spec(t) for t in tools]  # chosen tools stay visible regardless of group filter
     if role:
         child.role = role
     elif model:

@@ -265,7 +265,7 @@ renderBell = function () {
   for (const a of S.taskAsks) needs.push(dmRow(a.title, luShort(a.ts), _("Needs your reply"), "needs", a.task || "", () => { DM.tasksTab = "pending"; renderBell(); }));
   for (const w of DM.work.tasks || []) {
     const st = wvTaskState(w);
-    const kind = { needs: "needs", run: "run", wait: "wait", stopped: "err", unknown: "err", paused: "off" }[st] || "ready";
+    const kind = { needs: "needs", run: "run", wait: "wait", held: "wait", stopped: "err", unknown: "err", paused: "off" }[st] || "ready";
     const [done, all] = (kind === "run" && w.plan) || [];
     (lot[kind] || rest).push(dmRow(w.title, luShort(w.updated), "", kind, luSays({ work: w, meta: [wvStateLabel(st), wvTaskLine(w, dmAgo)] }),
       () => dmWorkPage(w), all > 1 && all <= 12 ? [done, all] : null));

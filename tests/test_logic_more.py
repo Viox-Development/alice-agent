@@ -404,7 +404,7 @@ def test_rules_tool_validation_and_toggles(core_ctx):
         r.run(core_ctx, action="add", metric="pc.gpu.temp", op=">", threshold=1, message="x", rule_action="agent")
     out = r.run(core_ctx, action="add", metric="pc.gpu.temp", op=">=", threshold=90, message="sıcak",
                 modes=["flight"], severity=None).text
-    assert "kural kuruldu" in out and "[flight]" in out and "(warn)" in out
+    assert "rule set" in out and "[flight]" in out and "(warn)" in out
     with pytest.raises(ToolError, match="id is required"):
         r.run(core_ctx, action="remove")
     assert r.run(core_ctx, action="disable", id="gpu-hot").text == "done"
@@ -598,8 +598,8 @@ def test_team_tool_actions(team_ctx):
     assert first.calls[-1] == ("send", "kullanıcı", "backend", "x")
     with pytest.raises(ToolError, match="no 'yok' in the project"):
         t.run(team_ctx, action="stop", name="yok")
-    assert t.run(team_ctx, action="stop", name="Backend").text == "durduruldu: backend"
-    assert t.run(team_ctx, action="stop").text == "durduruldu: proje"
+    assert t.run(team_ctx, action="stop", name="Backend").text == "stopped: backend"
+    assert t.run(team_ctx, action="stop").text == "stopped: project"
     assert t.run(team_ctx, action="resume").text == "project resumed"
     second.summary = "özet metni"
     assert t.run(team_ctx, action="status").text == "proje p2: running\nbackend: çalışıyor\n\nSummary:\nözet metni"

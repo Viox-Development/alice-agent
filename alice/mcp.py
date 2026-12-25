@@ -1,4 +1,4 @@
-"""MCP (Model Context Protocol) client, stdio transport.
+"""MCP (Model Context Protocol) client: servers started here (stdio); alice/mcp_http.py has the ones reached by address.
 
 Connects external tool servers the way Claude Code does (GitHub, databases, Blender, Unity
 MCP servers, etc.). config.toml:
@@ -12,6 +12,10 @@ MCP servers, etc.). config.toml:
     #                            # no prompt). Otherwise tagged tools count as writes (ask mode prompts).
     # idle_close = 0             # keep this server running; otherwise it stops after [resources] mcp_idle_close
     #                            # seconds without a call and starts again on the next one (#1175)
+
+    [mcp.servers.notion]
+    url = "https://mcp.notion.com/mcp"   # Settings → Tools → MCP servers signs in, in the browser
+    # headers = { Authorization = "Bearer ${NOTION_TOKEN}" }   # or a key, for a server without a sign-in page
 
 Each server's tools are added to the agent as `mcp__<server>__<tool>`.
 """
@@ -83,6 +87,8 @@ def _child_env(own: dict[str, str]) -> dict[str, str]:
 
 
 class MCPServer:
+    remote = False
+
     def __init__(self, name: str, command: str, args: list[str] | None = None, env: dict[str, str] | None = None,
                  timeout: float = 60.0):
         self.name = name
@@ -288,7 +294,8 @@ class MCPServer:
         self.wake()
         return self.request("resources/read", {"uri": uri})
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call_tool(self, name: str, arguments: dict[str, Any], ask: Any = None) -> dict[str, Any]:
+        """ask: how to put a server's question to the user; only servers reached by address have questions."""
         self.wake()
         return self.request("tools/call", {"name": name, "arguments": arguments})
 
@@ -329,7 +336,12 @@ class MCPTool(Tool):
 
     def run(self, ctx: ToolContext, **args: Any) -> ToolResult:
         try:
-            res = self.server.call_tool(self.remote_name, args)
+            if getattr(self.server, "remote", False):
+                from alice.mcp_http import asker
+
+                res = self.server.call_tool(self.remote_name, args, asker(ctx))
+            else:
+                res = self.server.call_tool(self.remote_name, args)
         except MCPError as e:
             raise ToolError(str(e)) from e
         texts, images = [], []
@@ -370,10 +382,18 @@ def connect(name: str, spec: dict[str, Any], taken: set[str],
     idle_close: the [resources] mcp_idle_close default (read from config when None); the entry's own wins."""
     srv: MCPServer | None = None
     try:
-        srv = MCPServer(name, spec["command"], spec.get("args"), spec.get("env"), float(spec.get("timeout", 60)))
+        if spec.get("url"):
+            srv = _remote(name, spec)
+        else:
+            srv = MCPServer(name, spec["command"], spec.get("args"), spec.get("env"), float(spec.get("timeout", 60)))
         srv.trust_annotations = spec.get("trust_annotations") is True
         srv.idle_close = _idle_close(spec, idle_close)
-        srv.start()
+        if srv.remote:
+            srv.timeout, calls = min(20.0, srv.timeout), srv.timeout  # one that is down must not hold up the start
+            srv.start()
+            srv.timeout = calls
+        else:
+            srv.start()
         found = [t for t in srv.list_tools() if _valid_spec(t)]
         made: list[Tool] = [MCPTool(srv, t) for t in found]
     except BaseException:
@@ -383,6 +403,41 @@ def connect(name: str, spec: dict[str, Any], taken: set[str],
     for t in made:
         t.name = _unique_name(t.name, taken)
     return srv, made
+
+
+def _remote(name: str, spec: dict[str, Any]) -> MCPServer:
+    from alice import mcp_login
+    from alice.mcp_http import HttpMCPServer, check_url
+
+    url = check_url(str(spec["url"]))
+    headers = {str(k): os.path.expandvars(str(v)) for k, v in (spec.get("headers") or {}).items()}
+    if not headers and url.startswith("https://api.githubcopilot.com/"):
+        # GitHub's own server doesn't let programs register themselves; the key ALICE already has for GitHub opens it
+        from alice.tools.github import github_token
+
+        if key := github_token():
+            headers["Authorization"] = f"Bearer {key}"
+    timeout = float(spec.get("timeout", 60))
+    if any(k.lower() == "authorization" for k in headers):
+        return HttpMCPServer(name, url, headers=headers, timeout=timeout)
+
+    def token() -> str:
+        from alice.connect.oauth import OAuthError
+
+        try:
+            return mcp_login.token(name, url)
+        except OAuthError as e:
+            raise MCPError(str(e)) from e
+
+    def renew(refused: str) -> str:
+        from alice.connect.oauth import OAuthError
+
+        try:
+            return mcp_login.renew(name, url, refused)
+        except OAuthError as e:
+            raise MCPError(str(e)) from e
+
+    return HttpMCPServer(name, url, token, renew, headers, timeout)
 
 
 def _idle_close(spec: dict[str, Any], default: float | None) -> float:
@@ -403,6 +458,7 @@ def _idle_close(spec: dict[str, Any], default: float | None) -> float:
 
 
 def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tuple[list[MCPServer], list[Tool]]:
+    from alice.mcp_http import NeedsSignIn
     from alice.resources import idle_seconds
 
     servers: list[MCPServer] = []
@@ -410,10 +466,13 @@ def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tu
     taken: set[str] = set()
     idle = idle_seconds(config, "mcp_idle_close")
     for name, spec in (config.data.get("mcp", {}).get("servers") or {}).items():
-        if not isinstance(spec, dict) or spec.get("enabled", True) is False or not spec.get("command"):
+        if not isinstance(spec, dict) or spec.get("enabled", True) is False or not (spec.get("command") or spec.get("url")):
             continue
         try:
             srv, made = connect(name, spec, taken, idle)
+        except NeedsSignIn:
+            emit(Note(_("MCP '{name}' wants you to sign in: Settings → ALICE → Tools → MCP servers", name=name), "err"))
+            continue
         except Exception as e:  # noqa: BLE001 - one broken server or setting must not stop ALICE from starting
             emit(Note(_("MCP '{name}' could not start: {e}", name=name, e=e), "err"))
             continue
@@ -477,6 +536,26 @@ def server_spec(name: str, command: str, args: Any, env: Any, secrets: dict[str,
     return out
 
 
+def remote_spec(name: str, url: str, key: str = "", secrets: dict[str, str] | None = None) -> dict[str, Any]:
+    """An entry for a server reached by its address. key: for one without a sign-in page; it goes in .env."""
+    from alice.mcp_http import check_url
+
+    if not SERVER_NAME.match(name or ""):
+        raise ValueError(_("the name must be letters, digits, - and _ (at most 40), e.g. 'github'"))
+    try:
+        out: dict[str, Any] = {"url": check_url(url)}
+    except ValueError as e:
+        raise ValueError(_("the address must start with https:// (http:// only for this computer)")) from e
+    key = key.strip().removeprefix("Bearer ").strip()
+    if re.search(r"\s", key):
+        raise ValueError(_("the key has a space or a line break in it"))
+    if key and secrets is not None:
+        kept = secret_env(name) + "KEY"
+        secrets[kept] = key
+        out["headers"] = {"Authorization": f"Bearer ${{{kept}}}"}
+    return out
+
+
 def _toml_str(v: str) -> str:
     return json.dumps(v, ensure_ascii=False)  # a JSON string is a valid TOML basic string
 
@@ -493,16 +572,20 @@ def save_server(name: str, spec: dict[str, Any], path: Any = None) -> None:
         init_home()
     p = Path(path) if path is not None else alice_home() / "config.toml"
     text = p.read_text(encoding="utf-8-sig") if p.exists() else ""
-    lines = [f"[mcp.servers.{name}]", f"command = {_toml_str(spec['command'])}",
-             "args = [" + ", ".join(_toml_str(a) for a in spec["args"]) + "]"]
-    if spec.get("env"):
-        lines.append("env = { " + ", ".join(f"{k} = {_toml_str(v)}" for k, v in spec["env"].items()) + " }")
+    lines = [f"[mcp.servers.{name}]"]
+    if spec.get("url"):
+        lines.append(f"url = {_toml_str(spec['url'])}")
+    else:
+        lines += [f"command = {_toml_str(spec['command'])}", "args = [" + ", ".join(_toml_str(a) for a in spec["args"]) + "]"]
+    for table in ("env", "headers"):
+        if spec.get(table):
+            lines.append(f"{table} = {{ " + ", ".join(f"{k} = {_toml_str(v)}" for k, v in spec[table].items()) + " }")
     new = text.rstrip() + ("\n\n" if text.strip() else "") + "\n".join(lines) + "\n"
     try:
         got = tomllib.loads(new)["mcp"]["servers"][name]
     except (tomllib.TOMLDecodeError, KeyError, TypeError) as e:
         raise ValueError(_("config.toml can't take it as it is: {error}", error=e)) from e
-    if got.get("command") != spec["command"] or got.get("args") != spec["args"]:
+    if any(got.get(k) != spec.get(k) for k in ("command", "args", "url")):
         raise ValueError(_("config.toml can't take it as it is: {error}", error=name))
     tmp = p.with_suffix(".toml.tmp")
     tmp.write_text(new, encoding="utf-8")

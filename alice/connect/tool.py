@@ -63,12 +63,15 @@ class ConnectTool(Tool):
         act = self.m.actions.get(action)
         if act is None:
             raise ToolError(f"{self.name}: unknown action {action!r}. Valid: {', '.join(sorted(self.m.actions))}")
+        from alice.connect import google_mcp
+        from alice.mcp_http import asker
+
         hazır, sebep = ready(self.m)
         if not hazır:
             raise ToolError(f"{self.m.label} is not ready: {sebep}")
         limit = int(ctx.config.agent.get("tool_output_chars", 12000)) if ctx.config else 12000
         try:
-            data = call(self.m, act, args)
+            data = call(self.m, act, args, **({"ask": asker(ctx)} if self.m.name in google_mcp.CONNECTIONS else {}))
         except ConnectError as e:
             fixed = verify.recover(self.m, act, args, e)
             if fixed:

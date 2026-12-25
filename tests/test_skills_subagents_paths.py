@@ -150,7 +150,7 @@ def test_crash_inside_run_turn_is_reported(workdir, monkeypatch):
     patch_turn(monkeypatch, workdir, boom)
     sub = subagents.start(agent, agent.ctx, "x")
     sub.thread.join(5)
-    assert sub.status == "failed" and sub.result == "alt ajan hata verdi: kaboom"
+    assert sub.status == "failed" and sub.result == "the subagent failed: kaboom"
 
 
 def test_finished_subagents_beyond_keep_are_forgotten(workdir, monkeypatch):

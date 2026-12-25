@@ -27,17 +27,19 @@ MAX_SOURCE = 512_000  # characters of a script file
 _ID_RX = re.compile(r"[A-Za-z0-9][\w-]{0,63}")
 
 DESCRIPTION = (
-    "Runs a workflow: a Python script you write that fans work out to many subagents deterministically, has them check "
-    "each other and returns data. Runs in the background: returns a run id and the script's path at once; the result "
-    "arrives as a '[Workflow wfN ...]' message, so go on or end your turn; don't poll or guess it.\n"
-    "- Only if the user asked for a workflow or many agents, or ultracode is on. One or two agents: task. A small job: "
-    "do it yourself.\n"
-    "- Scout inline first (which files, which parts), then pass that list in args; for big jobs run one workflow per "
-    "phase and read the result before the next.\n"
+    "Executes a workflow: a Python script that orchestrates many subagents deterministically, lets "
+    "them check each other and returns data. It runs in the background: a run id and the script's "
+    "path come at once, the result as a '[Workflow wfN ...]' message. Don't poll or guess it.\n"
+    "- ONLY when the user asked for a workflow or many agents in their own words, or ultracode is on;"
+    " that a task would benefit is not enough. Otherwise use task, or say what a workflow could do "
+    "and roughly cost, and ask.\n"
+    "- Scout inline first, then pass the list in args. Big jobs: one workflow per phase, read the "
+    "result before the next.\n"
     "- Give exactly one of script, name, script_path. The syntax is in the script parameter.\n"
-    "- To change a run: edit the file at its script_path, call with script_path and resume_from; unchanged agent() "
-    "calls are replayed for free.\n"
-    "- Agents share the working folder: no two write the same file at once.")
+    "- To iterate: edit the file at script_path and call with script_path and resume_from; unchanged "
+    "agent() calls are replayed for free.\n"
+    "- Agents share the working folder: no two write the same file at once."
+)
 
 REFERENCE = '''The script: top-level async Python. First statement: META = {"name": "short-id", "description": "one \
 line for the approval question", "phases": [{"title": "Find"}]} (a literal; name and description required). Then the \
@@ -200,6 +202,10 @@ def saved_dirs(cwd: Path) -> list[Path]:
     return [Path(cwd) / ".alice" / "workflows", alice_home() / "workflows" / "saved"]
 
 
+# The ones ALICE comes with. Not .py files: a script has `await` and `return` outside a function, which Python itself refuses.
+BUILTIN = Path(__file__).resolve().parent.parent / "workflow" / "builtin"
+
+
 def _read(path: Path) -> str:
     try:
         if path.stat().st_size > MAX_SOURCE:
@@ -210,12 +216,12 @@ def _read(path: Path) -> str:
 
 
 def saved(cwd: Path) -> dict[str, Path]:
-    """Saved workflows by META name; a project's own comes before the user's."""
+    """Saved workflows by META name; a project's own comes before the user's, and both before ALICE's."""
     from alice.workflow.script import ScriptError, parse
 
     out: dict[str, Path] = {}
-    for d in saved_dirs(cwd):
-        for p in sorted(d.glob("*.py")) if d.is_dir() else []:
+    for d, kind in [*((d, "*.py") for d in saved_dirs(cwd)), (BUILTIN, "*.txt")]:
+        for p in sorted(d.glob(kind)) if d.is_dir() else []:
             try:
                 out.setdefault(parse(_read(p)).name, p)
             except (ScriptError, ToolError):
@@ -477,7 +483,8 @@ class Workflow(Tool):
     parameters = obj({
         "script": {"type": "string", "description": REFERENCE},
         "name": {"type": "string", "description": "A saved workflow by its META name (<project>/.alice/workflows/*.py "
-                                                  "or ~/.alice/workflows/saved/*.py)."},
+                                                  "or ~/.alice/workflows/saved/*.py), or 'deep-research', which ALICE has: "
+                                                  "args={question, language}."},
         "script_path": {"type": "string", "description": "Path of a script file, e.g. one an earlier run returned."},
         "args": {"description": "Any JSON value; the script sees it as args. Pass lists and objects as JSON, not text."},
         "resume_from": {"type": "string", "description": "Id of an earlier run (wfN): its finished agent() calls are "

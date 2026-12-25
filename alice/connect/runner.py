@@ -111,9 +111,7 @@ def build(m: Manifest, act: Action, args: dict[str, Any]) -> dict[str, Any]:
     body: dict[str, Any] = dict(act.body)
     path_args: dict[str, str] = {}
     template_args: dict[str, Any] = {}
-    missing = [p.name for p in act.params.values() if p.required and args.get(p.name) in (None, "")]
-    if missing:
-        raise ConnectError(f"{m.name}.{act.name}: eksik parametre: {', '.join(missing)}")
+    _given(m, act, args)
     for p in act.params.values():
         v = args.get(p.name, p.default)
         if v is None or v == "":
@@ -170,12 +168,14 @@ def _quote(v: str) -> str:
 
 
 def call(m: Manifest, act: Action, args: dict[str, Any], client: Any = None, timeout: float = TIMEOUT,
-         cache: bool = True) -> Any:
+         cache: bool = True, ask: Any = None) -> Any:
     """Call the action. Read actions are cached for `cache_seconds` (feeds always want fresh with cache=False).
 
     Retry is once and short: on 429 (server rejected request without processing) for any action; on network error
     and 502/503/504 only for read actions. Retrying a sending request on network error might send the message twice;
-    not done to prevent user from receiving the same message twice."""
+    not done to prevent user from receiving the same message twice.
+
+    ask(question, choices): how the user is asked when the service itself wants their OK (Google's servers do)."""
     safe = not (act.writes or act.sends)
     key = _cache_key(m, act, args) if (cache and safe and act.cache_seconds > 0) else ""
     if key:
@@ -184,13 +184,38 @@ def call(m: Manifest, act: Action, args: dict[str, Any], client: Any = None, tim
             if hit and time.time() - hit[0] < act.cache_seconds:
                 _cache.move_to_end(key)
                 return hit[1]
-    data = _request(m, act, args, client, timeout, safe)
+    data = _google(m, act, args, client, timeout, safe, ask)
     if key:
         with _cache_lock:
             _cache[key] = (time.time(), data)
             while len(_cache) > CACHE_MAX:
                 _cache.popitem(last=False)
     return data
+
+
+def _google(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeout: float, safe: bool, ask: Any) -> Any:
+    """The request, through Google's MCP server when it is one of Google's actions (google_mcp.py says when it isn't)."""
+    from alice.connect import google_mcp
+
+    server = "" if client is not None else google_mcp.carries(m.name, act.name, m.source)
+    if not server or google_mcp.skip(server):
+        return _request(m, act, args, client, timeout, safe)
+    given = _given(m, act, args)
+    try:
+        return google_mcp.act(m.name, act.name, given, lambda: token_for(m),
+                              lambda old: _token_after_401(m, {"Authorization": f"Bearer {old}"}), ask, safe)
+    except google_mcp.Refused:
+        data = _request(m, act, args, client, timeout, safe)
+        google_mcp.api_did_it(server)
+        return data
+
+
+def _given(m: Manifest, act: Action, args: dict[str, Any]) -> dict[str, Any]:
+    """The action's parameters with their defaults; ConnectError when a required one is missing."""
+    missing = [p.name for p in act.params.values() if p.required and args.get(p.name) in (None, "")]
+    if missing:
+        raise ConnectError(f"{m.name}.{act.name}: missing parameter: {', '.join(missing)}")
+    return {p.name: args.get(p.name, p.default) for p in act.params.values() if args.get(p.name, p.default) not in (None, "")}
 
 
 def _retry_wait(r: Any) -> float | None:
@@ -208,7 +233,8 @@ def _request(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeou
 
     req = build(m, act, args)
     c = client or httpx
-    for attempt in (0, 1):
+    renewed = False
+    for attempt in (0, 1, 2):
         try:
             r = c.request(req["method"], req["url"], params=req["params"], headers=req["headers"],
                           json=req["json"], timeout=timeout)
@@ -217,6 +243,11 @@ def _request(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeou
                 _sleep(1.0)
                 continue
             raise ConnectError(_("{label}: the request failed: {error}", label=m.label, error=e)) from e
+        if r.status_code == 401 and not renewed and m.auth.kind == "oauth2":
+            renewed = True  # once; a refused request wasn't carried out, so a writing one can go again too
+            if fresh := _token_after_401(m, req["headers"]):
+                req["headers"] = {**req["headers"], "Authorization": f"Bearer {fresh}"}
+                continue
         if attempt == 0 and r.status_code in RETRY_STATUSES and (safe or r.status_code == 429):
             wait = _retry_wait(r)
             if wait is not None:
@@ -235,6 +266,16 @@ def _request(m: Manifest, act: Action, args: dict[str, Any], client: Any, timeou
         return r.json()
     except ValueError:
         return r.text
+
+
+def _token_after_401(m: Manifest, headers: dict[str, str]) -> str:
+    from alice.connect import oauth
+
+    cid, secret = oauth.client(m.name, m.auth.client_id_env, m.auth.client_secret_env)
+    try:
+        return oauth.renewed(m.auth, m.name, cid, secret, headers.get("Authorization", "").removeprefix("Bearer "))
+    except oauth.OAuthError as e:
+        raise ConnectError(str(e)) from e
 
 
 # ------------------------------------------------------------------------------------- response

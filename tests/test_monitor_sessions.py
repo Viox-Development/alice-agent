@@ -49,6 +49,81 @@ def test_process_monitor_reports_exit(workdir):
     assert "process ended" in got[0] and "derleme tamam" in got[0]
 
 
+def _ended_process(workdir, out: bytes, err: bytes | None = None):
+    from types import SimpleNamespace
+
+    from alice.tools.shell import BgProc
+
+    log, errors = workdir / "p.log", workdir / "p.err"
+    log.write_bytes(out)
+    if err is not None:
+        errors.write_bytes(err)
+    return BgProc(7, "build", SimpleNamespace(poll=lambda: 0), log, time.time(), errors if err is not None else None)
+
+
+def test_output_written_before_the_watch_started_is_seen(workdir):
+    ctx, got, ev = ctx_with_inbox(workdir)
+    ctx.state["bg_procs"] = {7: _ended_process(workdir, b"BUILD OK\n" + b"noise\n" * 10_000)}
+    Monitor().run(ctx, "start", kind="process", target="7", pattern="build ok")
+    assert ev.wait(10)
+    assert "/build ok/ seen" in got[0] and "BUILD OK" in got[0]
+
+
+def test_stderr_of_a_process_moved_to_the_background_is_watched(workdir):
+    ctx, got, ev = ctx_with_inbox(workdir)
+    ctx.state["bg_procs"] = {7: _ended_process(workdir, b"fine\n", b"Traceback: broken\n")}
+    Monitor().run(ctx, "start", kind="process", target="7", pattern="traceback")
+    assert ev.wait(10)
+    assert "Traceback: broken" in got[0]
+
+
+def test_output_written_just_before_the_exit_is_read(workdir):
+    """The process writes its last line and ends between the read of its log and the look at whether it ended."""
+    ctx, got, ev = ctx_with_inbox(workdir)
+    proc = _ended_process(workdir, b"")
+
+    def poll():
+        proc.log.write_bytes(b"last line\n")
+        return 0
+
+    proc.popen.poll = poll
+    ctx.state["bg_procs"] = {7: proc}
+    Monitor().run(ctx, "start", kind="process", target="7", pattern="last line")
+    assert ev.wait(10)
+    assert "/last line/ seen" in got[0]
+
+
+@pytest.mark.parametrize("error, said", [
+    (FileNotFoundError("no such folder"), "could not be started: no such folder"),
+    (None, "could not be started: nope: not found"),
+    ("timeout", "did not finish within 20 s, 3 times in a row"),
+])
+def test_a_command_that_never_runs_is_reported_once(workdir, monkeypatch, error, said):
+    import subprocess
+
+    from alice.tools import monitor
+
+    runs, enough = [], threading.Event()
+
+    def run(argv, **kw):
+        runs.append(argv)
+        if len(runs) > 5:
+            enough.set()
+        if error is None:
+            return subprocess.CompletedProcess(argv, 127, b"", b"nope: not found\n")
+        raise subprocess.TimeoutExpired(argv, kw["timeout"]) if error == "timeout" else error
+
+    monkeypatch.setattr(monitor.subprocess, "run", run)
+    clock = iter(range(1000, 100_000, 100))  # each look is long after the last one
+    monkeypatch.setattr(monitor.time, "monotonic", lambda: float(next(clock)))
+    monkeypatch.setattr(threading.Event, "wait", lambda self, t=None, wait=threading.Event.wait: wait(self, 0.01 if t == 1.0 else t))
+    ctx, got, ev = ctx_with_inbox(workdir)
+    Monitor().run(ctx, "start", kind="command", target="nope", pattern="done", every=5)
+    assert ev.wait(10) and enough.wait(10)
+    assert len(got) == 1 and said in got[0] and "The watch goes on" in got[0]
+    Monitor().run(ctx, "stop", id=next(iter(ctx.state["monitors"])))
+
+
 def test_monitor_validation_and_stop(workdir):
     ctx, _, _ = ctx_with_inbox(workdir)
     with pytest.raises(ToolError, match="pattern"):
@@ -57,7 +132,7 @@ def test_monitor_validation_and_stop(workdir):
         Monitor().run(ctx, "start", kind="process", target="99")
     Monitor().run(ctx, "start", kind="file", target=str(workdir / "y.log"), pattern="x")
     w = next(iter(ctx.state["monitors"].values()))
-    assert "durduruldu" in Monitor().run(ctx, "stop", id=w.id).text and w.stop.is_set()
+    assert "stopped" in Monitor().run(ctx, "stop", id=w.id).text and w.stop.is_set()
 
 
 def test_fork_drops_the_unanswered_call_that_started_the_session():

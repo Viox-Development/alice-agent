@@ -39,7 +39,9 @@ Terminalde de uygulamada da çalışırlar.
 | `/rewind` | bir mesajdan öncesine dön, dosyalarla birlikte |
 | `/compact`, `/clear` | konuşmayı kısalt, baştan başla |
 | `/sessions`, `/resume` | eski sohbetler |
-| `/review`, `/security-review`, `/simplify` | değişiklikleri [incele ya da sadeleştir](coding.md#inceleme) |
+| `/writing-style` | ALICE [nasıl yazdığını](customize.md#skilller) öğrensin |
+| `/deep-research` | bir soruyu çok ajanla [araştır](coding.md#derin-araştırma) |
+| `/review`, `/security-review`, `/simplify`, `/verify` | değişiklikleri [incele, sadeleştir ya da dene](coding.md#inceleme) |
 | `/kurul` | [inceleme kuruluna](council.md) sor |
 | `/init` | bu projeye `ALICE.md` yaz |
 | `/usage`, `/context`, `/status`, `/diff`, `/recap` | ne kullanıldı, bağlam ne kadar dolu, neredesin, ne değişti, özet |
@@ -47,10 +49,16 @@ Terminalde de uygulamada da çalışırlar.
 | `/copy`, `/export`, `/rename` | cevabı kopyala, sohbeti kaydet, adlandır |
 | `/cwd` | klasörü değiştir |
 | `/doctor`, `/config`, `/update` | kurulumu dene, ayar dosyasını bul, güncelle |
-| `/exit` | çık |
+| `/exit` | çık; `exit` ve `quit` de aynı işi görür |
 
 `/btw`, `/permissions`, `/tasks` ve `/theme` yalnız uygulamada var. [Kendi komutunu](customize.md#komutlar) da
 ekleyebilirsin.
+
+Açılış ekranı son sohbetlerini ve klasörün durumunu gösterir, cevap verebilecek model yoksa bunu söyler. Işık (`✦`)
+ALICE çalışırken yanıp söner, seni beklerken altın sarısı, hatadan sonra kırmızı olur.
+
+`/` yazınca uyan komutlar giriş satırının altında listelenir: Tab ya da ok tuşlarıyla seç, Enter ile çalıştır. Alttaki
+satır izin modunu, modeli, bağlamın ne kadar dolu olduğunu ve klasörü gösterir.
 
 Mesajın içinde `@path/to/file` o dosyayı ekler. Alt+Enter ya da Ctrl+J alt satıra geçer. Ctrl+C işi durdurur.
 

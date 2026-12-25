@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from alice.tools.base import WRITE, Tool, ToolContext, ToolError, ToolResult, make_diff, obj
-from alice.tools.files import FileOps, _read_text, file_encoding, mark_read, require_read, snapshot, write_encoded
+from alice.tools.files import (FileOps, _read_text, file_encoding, mark_edited, require_read, seen_whole, snapshot,
+                               write_encoded)
 
 BEGIN, END = "*** Begin Patch", "*** End Patch"
 ADD, DELETE, UPDATE, MOVE, EOF_ = "*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: ", \
@@ -179,6 +180,7 @@ class ApplyPatch(Tool):
         # on the same file (two separate Update blocks, or edit + move) apply on top of the previous result. Before,
         # each block read the on-disk version and the last one silently wiped out the earlier ones.
         pending: dict[Path, str | None] = {}  # path -> new content, or None=delete
+        whole: dict[Path, bool] = {}  # whether the model knows all of the new content, or only parts of it
         encodings: dict[Path, str] = {}  # the file's original encoding (UTF-16/BOM/cp1254 are preserved)
         # Delete File goes to the trash (like file_ops delete, recoverable); the source of Move to is
         # removed directly, since its content was written to the target.
@@ -203,7 +205,7 @@ class ApplyPatch(Tool):
                     raise ToolError(f"{op.path} already exists; use '*** Update File:' to change it")
                 body = "\n".join(op.content) + ("\n" if op.content else "")
                 encodings.setdefault(p, "utf-8")
-                pending[p] = body
+                pending[p], whole[p] = body, True
                 diffs.append(make_diff(op.path, "", body))
                 report.append(f"A {op.path}")
             elif op.kind == "delete":
@@ -220,6 +222,7 @@ class ApplyPatch(Tool):
                     raise ToolError(f"no file to edit: {op.path}")
                 if p not in pending:
                     require_read(ctx, p)  # same rule as edit_file: unread or since-changed files are not edited
+                    whole[p] = seen_whole(ctx, p)
                 after = apply_chunks(before, op.chunks, op.path) if op.chunks else before
                 if op.move_to:
                     dest = ctx.resolve(op.move_to)
@@ -227,6 +230,7 @@ class ApplyPatch(Tool):
                         raise ToolError(f"the move target already exists: {op.move_to}")
                     encodings[dest] = encoding_of(p)
                     pending[dest] = after
+                    whole[dest] = whole[p]
                     pending[p] = None
                     to_trash.discard(p)
                     report.append(f"R {op.path} -> {op.move_to}")
@@ -253,7 +257,7 @@ class ApplyPatch(Tool):
                     trashed.append(f"{p.name} -> {FileOps._trash(ctx, p)}")  # noqa: SLF001
                 p.parent.mkdir(parents=True, exist_ok=True)
                 write_encoded(p, body, encodings.get(p, "utf-8"))
-                mark_read(ctx, p)  # it knows what it wrote, so edit_file won't then say "changed on disk"
+                mark_edited(ctx, p, whole[p])  # it knows what it wrote, so edit_file won't then say "changed on disk"
         text = "patch applied:\n" + "\n".join(report)
         if trashed:
             text += "\ndeleted files are in ALICE's trash:\n" + "\n".join(trashed)

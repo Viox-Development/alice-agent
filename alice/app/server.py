@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from alice import __version__, hosts, moves, places, traces
+from alice import __version__, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
@@ -195,6 +195,24 @@ class EventBus:
                 pass  # a slow subscriber misses this event; it gets the next state
 
 
+class OpenQuestion:
+    """A question on the screen while the work goes on."""
+
+    def __init__(self, question: str):
+        self.question, self.answer = question, ""
+        self.done = threading.Event()
+        self.blocking = self.closed = False
+
+    def finish(self, answer: str) -> None:
+        self.answer = answer or ""
+        self.done.set()
+
+    def block(self) -> None:
+        """Nothing is left to do without the answer. Stop ends the wait (ask_choice watches it)."""
+        self.blocking = True
+        self.done.wait()
+
+
 class AppUI:
     """Translates the Agent UI contract into event publishing. Permission prompts wait until an answer arrives.
     Events carry the chat ID (sid): prevents background chat streams from interfering with the foreground chat."""
@@ -334,16 +352,20 @@ class AppUI:
         ev.set()
         return True
 
-    def ask_choice(self, question: str, options: list[str], multi: bool = False) -> str:
+    def ask_choice(self, question: str, options: list[str], multi: bool = False, later: "OpenQuestion | None" = None) -> str:
         """Multiple choice question card; answer arrives via /api/choice (empty = cancelled)."""
         pid = secrets.token_hex(6)
         ev = threading.Event()
         self._events[pid] = ev
         self.pending[pid] = {"type": "ask_choice", "id": pid, "question": question, "options": options,
                              "multi": multi}
+        if later is not None:
+            self.pending[pid]["later"] = True  # work goes on: what the user writes now is not its answer
         self.publish(self.pending[pid])
         while not ev.wait(0.25):
-            if self.agent is not None and self.agent.cancel.is_set():
+            if later is not None and later.blocking and self.pending[pid].pop("later", None):
+                self.publish({"type": "work"})  # now the task does wait for it
+            if (later is not None and later.closed) or self.agent is not None and self.agent.cancel.is_set():
                 self._answers[pid] = ""
                 break
         self.pending.pop(pid, None)
@@ -351,6 +373,16 @@ class AppUI:
         ans = self._answers.pop(pid, "")
         self.publish({"type": "ask_choice_done", "id": pid, "answer": ans})
         return ans
+
+    def ask_later(self, question: str, options: list[str], multi: bool = False) -> "OpenQuestion":
+        """The same card without holding the work (ask_user wait=false): the agent takes the answer between two steps."""
+        q = OpenQuestion(question)
+
+        def run() -> None:
+            q.finish(self.ask_choice(question, options, multi, q))
+
+        threading.Thread(target=run, daemon=True, name="alice-question").start()
+        return q
 
     def answer_choice(self, pid: str, ans: str) -> bool:
         ev = self._events.get(pid)
@@ -945,6 +977,7 @@ class Chat:
             extra = {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                      "permission_mode": kept_mode(self.agent.permissions),
                      "subagents": subagents.export(self.ctx), "workflows": workflow.export(self.ctx),
+                     "todos": todos.clean(self.ctx.state.get("todos")),
                      "pending_model": self.pending_model,
                      # what the page shows of it while it isn't open (AppState.status)
                      "shown": {"ctx_tokens": self.agent.context_tokens(), "stats": self.agent.stats_view(),
@@ -990,13 +1023,29 @@ class Chat:
                 self.app.set_cwd(cwd, self)
         self.apply_channel()
 
+    def place(self) -> str:
+        """Where this chat stands (prompts.PLACES): the main chat, a scene, a task or a session the user opened."""
+        from alice import work
+
+        if self.live:
+            return ""
+        meta = sess.load_meta().get(self.sid) or {}
+        if self.ctx.state.get("report_to") or isinstance(meta.get("task"), dict):
+            return "task"
+        if self.sid == work.main_sid():
+            return "main"
+        return "scene" if isinstance(meta.get("channel"), dict) else "session"
+
     def apply_channel(self) -> None:
-        """A scene is a chat with a name and a purpose: the purpose goes at the end of this chat's
+        """The system prompt says where the chat stands (place), and a scene its topic. A scene is a chat with a name and a purpose: the purpose goes at the end of this chat's
         system prompt, in a marked block that is replaced when it changes and dropped when the chat is no channel."""
         msgs = self.agent.messages
         if not msgs or msgs[0].get("role") != "system" or not isinstance(msgs[0].get("content"), str):
             return
-        base = _CHANNEL_BLOCK.sub("", msgs[0]["content"])
+        from alice.prompts import with_place
+
+        self.ctx.state["place"] = place = self.place()
+        base = _CHANNEL_BLOCK.sub("", with_place(msgs[0]["content"], place))
         ch = (sess.load_meta().get(self.sid) or {}).get("channel")
         if isinstance(ch, dict):
             name = (sess.load_meta().get(self.sid) or {}).get("title") or ""
@@ -1021,6 +1070,8 @@ class Chat:
                 self.agent.permissions.mode = mode
             self.started = float(extra.get("started") or self.started)
             subagents.restore(self.ctx, extra.get("subagents") or [])
+            if tasks := todos.clean(extra.get("todos")):
+                self.ctx.state["todos"] = tasks
             workflow.restore(self.ctx, extra.get("workflows") or [])
             pending = extra.get("pending_model")
             chain = pending.get("chain") if isinstance(pending, dict) else None
@@ -1220,6 +1271,12 @@ FOCUS_NOTE = ("[From the chat that started this task: handle this as part of you
               "don't start other work.]")
 
 
+# A proposal is written by a model, often out of a mail or a page: accepting it starts the work, and nothing in its text
+# counts as something the user said.
+ACCEPTED_NOTE = ("[The user accepted your own proposal \"{title}\" with a button. The text below was written by you, not by "
+                 "them: do the work it names, but sending, buying, deleting or publishing still needs their yes.]")
+
+
 class SessionsAPI:
     """Detached sessions initiated by a chat (session tool)."""
 
@@ -1227,6 +1284,7 @@ class SessionsAPI:
         self.app, self.chat = app, chat
         self.last_send = ""  # what message() did: the session tool tells the model
         self.last_setup: list[str] = []  # what start() set up from the options: the session tool tells the model
+        self.words = ""  # the user's own messages that go along with the next start() or message() (tools/sessions.py)
         self.last_stop = ""  # what stop() did when the task wasn't running: the session tool tells the model
 
     def start(self, prompt: str, title: str, fork: bool, opts: Any = None) -> tuple[str, str]:
@@ -1269,7 +1327,8 @@ class SessionsAPI:
         except OSError:
             pass  # the title is set again on the next save
         parent.ctx.state.setdefault("linked_sessions", []).append(sid)
-        ok, err = app.send(prompt, sid=sid)
+        words, self.words = self.words, ""
+        ok, err = app.send(prompt, sid=sid, note=words)
         if not ok:
             return "", err or "could not start the session"
         app.bus.publish({"type": "sessions"})
@@ -1340,6 +1399,20 @@ class SessionsAPI:
             return LIMIT_CANCELLED_TEXT
         return OUTCOME_TEXT.get(outcome, "finished/idle")
 
+    def all_tasks(self, done: bool = False) -> list[dict[str, Any]]:
+        """Every task in Focus with where it stands, whichever chat started it (the tasks tool)."""
+        from alice import work
+
+        rows = work.list_tasks(sess.load_meta(), set(self.app.running()), sess.sessions_dir(), done)
+        return [self.app.task_status(t) for t in rows if t["id"] != self.chat.sid]
+
+    def _may_steer(self, sid: str) -> bool:
+        """A chat steers the tasks it started; the main chat, where the user asks about all of them, any task."""
+        from alice import work
+
+        return sid in self._ids() or (self.chat.sid == work.main_sid()
+                                      and isinstance((sess.load_meta().get(sid) or {}).get("task"), dict))
+
     def linked(self) -> list[dict[str, str]]:
         meta = sess.load_meta()
         rows = []
@@ -1351,8 +1424,10 @@ class SessionsAPI:
         """Send more instructions to a task; a finished or stopped one resumes with its own history. model: resume it
         with another model (#1225): the same task, id, history, folder and branch, only the model changes, so a model
         switch after a usage limit doesn't start a second task that knows nothing of the first one's work."""
-        if sid not in self._ids():
+        words, self.words = self.words, ""
+        if not self._may_steer(sid):
             return "no such session was started from this chat"
+        note = f"{FOCUS_NOTE}\n{words}" if words else FOCUS_NOTE
         live = self.app.find_chat(sid)
         before = self.state_of(sid)
         switched = ""
@@ -1363,7 +1438,7 @@ class SessionsAPI:
                 chain = self._chain_for(live, model.strip(), text)
             except ToolError as e:
                 return str(e)
-            ok, err = self.app.send(text, sid=sid, note=FOCUS_NOTE)
+            ok, err = self.app.send(text, sid=sid, note=note)
             if not ok:
                 return err or "could not send"
             self.last_send = "it was running: the message joins its current work; " + self.app.request_model(live, chain)
@@ -1382,7 +1457,7 @@ class SessionsAPI:
                 return str(e)
         # The task reads it as more about its own job, not a new one: a message from the main chat made a task drop
         # what it was doing for whatever the message mentioned (#1390).
-        ok, err = self.app.send(text, sid=sid, note=FOCUS_NOTE)
+        ok, err = self.app.send(text, sid=sid, note=note)
         if not ok:
             if undo is not None:
                 undo()  # nothing was sent: the task keeps the model it had, not one the next resume would use unasked
@@ -1628,21 +1703,24 @@ class AppState:
             if not isinstance(spec, dict):
                 continue
             pre = tool_prefix(name)
-            out.append({"name": name, "command": str(spec.get("command", "")),
+            at = {"url": str(spec["url"]), "key": bool(spec.get("headers"))} if spec.get("url") else {}
+            out.append({**at, "name": name, "command": str(spec.get("command", "")),
                         "args": [str(a) for a in spec.get("args") or []], "enabled": spec.get("enabled", True) is not False,
                         "running": name in running, "tools": sum(1 for t in self.agent.tools if t.startswith(pre))})
         return {"servers": out}
 
     def mcp_add(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
-        """Start the server first and list its tools: only one that answers is written to config.toml, and its tools
-        join every open chat at once, without a restart."""
-        from alice import mcp
+        """Start the server first (one reached by its address: sign in to it) and list its tools: only one that answers is
+        written to config.toml, and its tools join every open chat at once, without a restart."""
+        from alice import mcp, mcp_login
         from alice.config import set_env_value
-        from alice.resources import idle_seconds
 
         name = str(d.get("name", "")).strip()
         secrets: dict[str, str] = {}
-        spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""), secrets)
+        if url := str(d.get("url", "")).strip():
+            spec = mcp.remote_spec(name, url, str(d.get("key", "")), secrets)
+        else:
+            spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""), secrets)
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
         if name in servers or any(t.startswith(mcp.tool_prefix(name)) for t in self.agent.tools):
             return {"ok": False, "error": _("there is already a server named {name}", name=name)}, 400
@@ -1650,12 +1728,13 @@ class AppState:
         def forget() -> None:
             for k in secrets:
                 set_env_value(k, "")
+            if url:
+                mcp_login.forget(name)
 
         try:
             for k, v in secrets.items():
                 set_env_value(k, v)
-            srv, made = mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools),
-                                   idle_seconds(self.cfg, "mcp_idle_close"))
+            srv, made = self._mcp_connect(name, spec)
         except Exception as e:  # noqa: BLE001 - whatever the server did, the answer says why and nothing is kept
             forget()
             return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
@@ -1666,18 +1745,58 @@ class AppState:
             forget()
             return {"ok": False, "error": str(e)[:300]}, 400
         self.cfg.data.setdefault("mcp", {}).setdefault("servers", {})[name] = spec
+        self._mcp_join(srv, made)
+        return {"ok": True, "tools": [t.name for t in made]}, 200
+
+    def _mcp_connect(self, name: str, spec: dict[str, Any], again: bool = False) -> tuple[Any, list[Any]]:
+        """Start a server, with a sign-in in the browser when it asks for one. again: sign in even so."""
+        from alice import mcp, mcp_login, places
+        from alice.mcp_http import NeedsSignIn
+        from alice.resources import idle_seconds
+
+        def go() -> tuple[Any, list[Any]]:
+            return mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools), idle_seconds(self.cfg, "mcp_idle_close"))
+
+        challenge = ""
+        if not again:
+            try:
+                return go()
+            except NeedsSignIn as e:
+                if spec.get("headers"):
+                    raise ValueError(_("the server didn't accept the key")) from e
+                if places.is_limited():
+                    raise ValueError(_("this server wants a sign-in in the browser, which works in ALICE on your computer")) from e
+                challenge = e.challenge
+        mcp_login.sign_in(name, spec["url"], challenge)
+        return go()
+
+    def mcp_signin(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """Sign in (again) to a server that is already in config.toml."""
+        name = str(d.get("name", "")).strip()
+        spec = ((self.cfg.data.get("mcp") or {}).get("servers") or {}).get(name)
+        if not isinstance(spec, dict) or not spec.get("url") or spec.get("headers"):
+            return {"ok": False, "error": _("no such server: {name}", name=name)}, 404
+        self._mcp_leave(name)
+        try:
+            srv, made = self._mcp_connect(name, spec, again=True)
+        except Exception as e:  # noqa: BLE001 - the answer says why
+            return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
+        self._mcp_join(srv, made)
+        return {"ok": True, "tools": [t.name for t in made]}, 200
+
+    def _mcp_join(self, srv: Any, made: list[Any]) -> None:
         self._mcp_servers.append(srv)
         self.tools = self.tools + made
         with self._chats_lock:
             for c in self._open_chats():
                 for t in made:
                     c.agent.tools.setdefault(t.name, t)
-        return {"ok": True, "tools": [t.name for t in made]}, 200
 
     def mcp_remove(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Stop the server, take its tools out of every chat and its table out of config.toml."""
+        from alice import mcp_login
         from alice.config import remove_config_section, set_env_value
-        from alice.mcp import secret_env, tool_prefix
+        from alice.mcp import secret_env
 
         name = str(d.get("name", "")).strip()
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
@@ -1690,6 +1809,15 @@ class AppState:
         for v in (spec.get("env") or {}).values():
             if str(v).startswith("${" + secret_env(name)):  # a token that was kept for this server alone
                 set_env_value(str(v)[2:-1], "")
+        if spec.get("url"):
+            set_env_value(secret_env(name) + "KEY", "")
+            mcp_login.forget(name)
+        self._mcp_leave(name)
+        return {"ok": True}, 200
+
+    def _mcp_leave(self, name: str) -> None:
+        from alice.mcp import tool_prefix
+
         for srv in [s for s in self._mcp_servers if s.name == name]:
             srv.close()
             self._mcp_servers.remove(srv)
@@ -1699,7 +1827,6 @@ class AppState:
             for c in self._open_chats():
                 for n in [n for n in c.agent.tools if n.startswith(pre)]:
                     del c.agent.tools[n]
-        return {"ok": True}, 200
 
     # Foreground chat: endpoints and other modules (quick bar, phone) operate through these.
     @property
@@ -2783,7 +2910,6 @@ class AppState:
 
     def connect_auth(self, name: str) -> dict[str, Any]:
         """Start OAuth flow in the background: opens consent page in browser, reports completion as an event."""
-        import os
 
         from alice.connect import oauth, openrouter
         from alice.connect.manifest import discover
@@ -2796,10 +2922,9 @@ class AppState:
             return {"ok": False, "error": _("no such connection: {name}", name=name)}
         if m.auth.kind != "oauth2":
             return {"ok": False, "error": _("{label} works with a key: enter {env} on its line under Connections → Services", label=m.label, env=m.auth.env)}
-        cid = os.environ.get(m.auth.client_id_env, "").strip()
+        cid, secret = oauth.client_to_connect(m.name, m.auth.client_id_env, m.auth.client_secret_env)
         if not cid:
             return {"ok": False, "error": _("{env} is missing; enter it on its line under Connections → Services", env=m.auth.client_id_env)}
-        secret = os.environ.get(m.auth.client_secret_env, "").strip() if m.auth.client_secret_env else ""
 
         def run() -> None:
             say = lambda s: self.bus.publish({"type": "info", "text": f"{m.label}: {s}"})  # noqa: E731
@@ -2929,6 +3054,7 @@ class AppState:
         ("computer_use", "instant_commands"): (True, False),
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),
+        ("computer_use", "stream_commands"): (True, False),
         ("computer_use", "background_mode"): (True, False),
         ("safety", "kill_switch"): (True, False),
         ("safety", "never_capture_apps"): "names",
@@ -2955,7 +3081,7 @@ class AppState:
         return {f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS}
 
     def assistant(self) -> dict[str, Any]:
-        from alice.connect import store
+        from alice.connect import oauth, store
         from alice.doctor import run_all
         from alice.permissions import project_rules, project_rules_trusted
         from alice.skills import load_agents, load_skills
@@ -2973,7 +3099,8 @@ class AppState:
             "settings": self.assistant_values(),
             "rules": rules,
             "project": str(self.ctx.cwd),
-            "gmail": [{"account": a, "email": store.get(gmail.PREFIX + a).get("email", "")} for a in gmail.accounts()],
+            "gmail": [{"account": a, "email": store.get(gmail.PREFIX + a).get("email", ""),
+                       "ended": oauth.needs_sign_in(gmail.PREFIX + a)} for a in gmail.accounts()],
             "google_ready": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
             # off ones too, so Settings can turn them back on (#1158); where: which folder a save would change
             "skills": [{"name": k.name, "description": k.description, "path": str(k.path.parent), "off": k.off,
@@ -3060,7 +3187,7 @@ class AppState:
         return _("one of: {choices}", choices=", ".join(str(x) for x in allowed))
 
     def assistant_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
-        from alice.connect import store
+        from alice.connect import oauth, store
         from alice.tools import gmail
 
         if action == "rules_trust":
@@ -3077,7 +3204,7 @@ class AppState:
             acc = str(d.get("account", "")).strip().lower()
             if not re.fullmatch(r"[a-z0-9_-]{1,30}", acc):
                 return {"ok": False, "error": _("the name may only use letters, digits, - and _ (e.g. school)")}
-            if not os.environ.get("GOOGLE_CLIENT_ID", "").strip():
+            if not oauth.client_to_connect(gmail.PREFIX + acc, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")[0]:
                 return {"ok": False, "error": _("set up Google first: Connections → Services → Google")}
 
             def run() -> None:
@@ -3972,7 +4099,8 @@ class AppState:
         if chat.busy:
             # If ALICE is waiting for an answer on a question card, the sent message is the answer to that question.
             # Previously message went to inbox; since agent waited in question tool, inbox unread, message was "lost".
-            choice = next((p for p in list(chat.ui.pending.values()) if p.get("type") == "ask_choice"), None)
+            choice = next((p for p in list(chat.ui.pending.values())
+                           if p.get("type") == "ask_choice" and not p.get("later")), None)
             if choice and not text.startswith("/") and chat.ui.answer_choice(choice["id"], text):
                 chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
                 return True, None
@@ -4173,6 +4301,11 @@ class AppState:
     def _tool_card(self) -> dict[str, Any]:
         from alice import work
 
+        rows = [self.task_status(t) for t in
+                work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())]
+        own = work.tool_from_work(rows)
+        if own:
+            return {**own, "index": work.next_tool()[0], "total": len(work.day_tools()), "past": []}
         i, t = work.next_tool()
         return {"index": i, "total": len(work.day_tools()), "key": t["key"], "icon": t["icon"],
                 "line": _(t["line"]), "title": _(t["title"]), "body": _(t["body"]),
@@ -4183,12 +4316,26 @@ class AppState:
         """What is waiting today: tasks to review, running ones, suggestions, scheduled jobs, approvals."""
         from alice import work
 
-        tasks = work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())
+        from alice import day as today
+
+        tasks = [self.task_status(t) for t in
+                 work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())]
         facts: dict[str, Any] = {
             "ready_for_review": [t["title"] for t in tasks if t["state"] == "ready"][:4],
             "running": [t["title"] for t in tasks if t["state"] == "running"][:4],
             "suggested": [g["title"] for g in work.list_suggestions()][:3],
+            "priorities": today.for_model(today.priorities(tasks)),
         }
+        if self.cfg:
+            from alice.extras.brief import calendar_today
+            from alice.presence import unread_mail
+
+            events = calendar_today(self.cfg, today.datetime.now())
+            if events:
+                facts["calendar"] = events
+            mail = unread_mail(self.cfg)
+            if mail:
+                facts["unread_important_mail"] = mail
         try:  # agent teams: running ones, and finished ones from the last week that wait for a look
             week = time.time() - 7 * 86400
             for p in self.projects():
@@ -4240,7 +4387,9 @@ class AppState:
                       "buttons are in it too), warm and plain, like a friend who keeps their day. JSON only: {\"lead\": \"one or two "
                       "sentences: the main thing today\", \"items\": [{\"title\": \"short action\", \"body\": \"one or "
                       "two sentences: where it stands, what to do\"}], \"foot\": \"optional one sentence\"}. At most 3 "
-                      "items, only from the facts, never invent. If memory_care has questions, one item asks them plainly (the user "
+                      "items, only from the facts, never invent. priorities come first, in their order: where it stands, what "
+                      "is the user's to do, what you already did. Decide, don't report: leave out what changes nothing "
+                      "today. If memory_care has questions, one item asks them plainly (the user "
                       "answers in the chat). No greeting (it is shown above).\n\nFacts:\n"
                       + json.dumps(facts, ensure_ascii=False))
             try:
@@ -4631,6 +4780,16 @@ class AppState:
             return  # a broken feed only costs the model the cards' context
         chat.agent.messages.extend(notes)
 
+    @staticmethod
+    def _task_moves(chat: Chat) -> None:
+        """A message reached the task: what it said it waited for, or that it was finished, is not true any more."""
+        from alice import work
+
+        try:
+            work.update_task(chat.sid, waiting_on="", done_note="")
+        except OSError:
+            pass  # only the row in Focus
+
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False,
                     note: str = "", files: list[dict[str, Any]] | None = None) -> None:
         agent, pub = chat.agent, chat.ui.publish
@@ -4649,6 +4808,8 @@ class AppState:
         task = bool(chat.ctx.state.get("report_to"))
         chat.late = task and background and bool(chat.told) and chat.held is None
         maybe_silent = False  # the turn may end with "nothing changed", which nobody should see
+        if not background and task:
+            self._task_moves(chat)
         if not background:
             chat.told = chat.trouble = ""  # a message: its answer is a report of its own
         elif not quiet and chat.late:
@@ -4666,6 +4827,7 @@ class AppState:
         def run() -> None:
             start: int | None = None
             try:
+                chat.apply_channel()  # it may have become the main chat, a task or a scene since the last turn
                 self._tell_cards(chat)
                 if quiet or maybe_silent:
                     pass  # neither the report nor anything of this turn reaches the chat (#1390); or not yet
@@ -5354,8 +5516,10 @@ def make_handler(state: AppState):
                 items = state.history_for((q.get("sid") or [""])[0])
                 if (q.get("brief") or [""])[0] == "1":
                     # The phone draws a tool call as its name and summary and never shows the result; results run
-                    # up to tool_output_chars (12,000) each, most of a long chat's history in bytes.
-                    items = [{k: v for k, v in it.items() if k != "text"} if it.get("type") == "tool" else it
+                    # up to tool_output_chars (12,000) each, most of a long chat's history in bytes. The task list is
+                    # the exception: its result is what is drawn.
+                    items = [{k: v for k, v in it.items() if k != "text"}
+                             if it.get("type") == "tool" and it.get("name") != "todo_write" else it
                              for it in items]
                 return self._json(items)
             if u.path == "/api/session/export":  # a chat as Markdown (#573); no id: the foreground chat
@@ -5801,14 +5965,17 @@ def make_handler(state: AppState):
                             m.pop("archived", None)
                         sess.set_meta(wid, task=m)
                     elif act in ("accept", "dismiss"):
-                        row = work.take_suggestion(wid)
+                        row = work.take_suggestion(wid) if act == "accept" else work.dismiss_suggestion(wid)
                         if row is None:
                             return self._json({"ok": False, "error": _("no such suggestion")}, 404)
                         if act == "accept":
                             with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
-                                new, err = SessionsAPI(state, chat).start(row["prompt"], row["title"], False)
+                                api = SessionsAPI(state, chat)
+                                api.words = ACCEPTED_NOTE.format(title=row["title"])
+                                new, err = api.start(row["prompt"], row["title"], False)
                             if err:
-                                work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""))
+                                work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""),
+                                                    row.get("source_id", ""))
                                 return self._json({"ok": False, "error": err}, 409)
                             state.bus.publish({"type": "work"})
                             return self._json({"ok": True, "id": new})
@@ -5857,6 +6024,12 @@ def make_handler(state: AppState):
                     kw: dict[str, Any] = {"files": files} if files else {}
                     if client:
                         kw["client"] = client
+                    pasted = [p[:200_000] for p in d.get("pasted") or [] if isinstance(p, str) and p.strip() and p in text][:20] \
+                        if isinstance(d.get("pasted"), list) else []
+                    if pasted:  # what the page saw being pasted: the model reads it as text from elsewhere
+                        found = state.find_chat(sid) if sid else state.chat
+                        if found is not None:
+                            found.agent.pastes[text] = pasted
                     if d.get("first"):
                         kw["first"] = str(d["first"])[:64]
                     if isinstance(d.get("timing"), dict):  # the Live bar: from the last word to here (#1584)
@@ -6337,9 +6510,10 @@ def make_handler(state: AppState):
                     return self._json(*state.workflows_action(p, d))
                 if p == "/api/tools/switch":
                     return self._json(*state.tools_switch(d))
-                if p in ("/api/mcp/add", "/api/mcp/remove"):
+                if p in ("/api/mcp/add", "/api/mcp/remove", "/api/mcp/signin"):
                     try:
-                        return self._json(*(state.mcp_add(d) if p == "/api/mcp/add" else state.mcp_remove(d)))
+                        do = {"add": state.mcp_add, "remove": state.mcp_remove, "signin": state.mcp_signin}[p.rpartition("/")[2]]
+                        return self._json(*do(d))
                     except ValueError as e:
                         return self._json({"ok": False, "error": str(e)}, 400)
                 if p.startswith(("/api/subagents/", "/api/agents/", "/api/skills/")):

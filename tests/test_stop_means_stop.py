@@ -208,13 +208,13 @@ class Button:
 
 def test_ui_act_is_a_drive_step(pg, tmp_path):
     sent: list[str] = []
-    ctx = context(tmp_path, ui_elems={1: Button("Send", sent)}, ui_items={1: {"id": 1, "role": "Button", "name": "Send"}})
+    ctx = context(tmp_path, ui_elems={1: Button("Open", sent)}, ui_items={1: {"id": 1, "role": "Button", "name": "Open"}})
     desktop.ui_act(ctx, 1, "click")
-    assert sent == ["Send"]
+    assert sent == ["Open"]
     ctx.config.data["drive"] = {**ctx.config.data.get("drive", {}), "allow_drive_mode": False}
     with pytest.raises(drive.DriveNotAllowed):
         desktop.ui_act(ctx, 1, "click")
-    assert sent == ["Send"]
+    assert sent == ["Open"]
     lists = desktop.UIElements()
     assert lists.risk_for({}) == "read" and lists.risk_for({"action": "click", "element_id": 1}) == "computer"
 

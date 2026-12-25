@@ -61,7 +61,7 @@ class HooksTool(Tool):
                                   "Applies right away, open chats included.")
             if action == "remove":
                 h = hk.remove_hook(int(index))
-                return ToolResult(f"silindi: {h.event} {h.command}")
+                return ToolResult(f"removed: {h.event} {h.command}")
             if action == "test":
                 rows = hk.file_hooks()
                 if not 0 <= int(index) < len(rows):
@@ -84,9 +84,9 @@ def describe_hooks(ctx: ToolContext) -> str:
     cfg_rows = hk._parse(dict(((getattr(ctx.config, "data", None) or {}).get("hooks")) or {}))
     out = [f"{i}. {h.event} [{h.matcher or 'every tool'}] {h.command} (timeout {h.timeout:g} s)"
            for i, h in enumerate(rows)]
-    out += [f"-. {h.event} [{h.matcher or 'every tool'}] {h.command} (config.toml'da; buradan silinmez)"
+    out += [f"-. {h.event} [{h.matcher or 'every tool'}] {h.command} (in config.toml; it can't be removed from here)"
             for h in cfg_rows]
-    return "\n".join(out) if out else "hook yok"
+    return "\n".join(out) if out else "no hooks"
 
 
 def _k(n: float) -> str:
@@ -110,11 +110,11 @@ class Usage(Tool):
         total_in = u["input"] or 1
         lines = [f"{u['turns']} turns, {u['steps']} model calls · model {u['llm_s']} s, tools {u['tool_s']} s",
                  f"Input {_k(u['input'])} (from cache {_k(u['cached'])}, {100 * u['cached'] // total_in}%), "
-                 f"output {_k(u['output'])}", "", "Modeller:"]
+                 f"output {_k(u['output'])}", "", "Models:"]
         lines += [f"  {m['model']}: {m['calls']} calls, input {_k(m['input'])} (cache {_k(m['cached'])}), "
                   f"output {_k(m['output'])}, {m['seconds']} s" for m in u["models"]] or ["  (no calls yet)"]
         lines += ["", "Tool outputs (~tokens added to the context):"]
-        lines += [f"  {t['tool']}: {t['calls']} kez, ~{_k(t['tokens'])}" + (f", {t['errors']} hata" if t["errors"]
+        lines += [f"  {t['tool']}: {t['calls']} times, ~{_k(t['tokens'])}" + (f", {t['errors']} errors" if t["errors"]
                                                                               else "") for t in u["tools"][:12]] \
             or ["  (no tools used)"]
         c = u["ctx"]

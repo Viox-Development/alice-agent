@@ -51,7 +51,7 @@ def of(setup):
 
 @pytest.fixture(autouse=True)
 def background_is_on(monkeypatch):
-    monkeypatch.setattr(feature_flags, "enabled", lambda name, *a: True)
+    monkeypatch.setattr(feature_flags, "enabled", lambda name, *a: name != "stream_commands")
 
 
 # ------------------------------------------------------------------ the lists
@@ -60,20 +60,27 @@ def test_the_bar_has_its_full_list_until_the_short_one_is_turned_on():
 
     assert default_config_dict()["live"]["short_tools"] is False
     s, setup, text = bar(False)
-    assert list(of(setup)) == [*FULL, "hand_over", "rule", "think"] and not s.short
+    assert list(of(setup)) == [*FULL, "hand_over", "rule", "jobs", "think"] and not s.short
     assert "`browser` for sites, `ui_act` for apps" in text and "files, mail, code, research, a long text to write.\n" in text and "Sites, videos, music" not in text
 
 
-def test_the_short_list_is_these_thirteen_and_nothing_it_is_told_names_another():
+def test_the_short_list_is_these_fourteen_and_nothing_it_is_told_names_another():
     s, setup, text = bar(True)
-    assert list(of(setup)) == [*SHORT, "hand_over", "rule", "think"] and len(of(setup)) == 13 and s.short
-    assert {n for n, b in of(setup).items() if b == "NON_BLOCKING"} == {"hand_over", "rule", "think"}
+    assert list(of(setup)) == [*SHORT, "hand_over", "rule", "jobs", "think"] and len(of(setup)) == 14 and s.short
+    assert {n for n, b in of(setup).items() if b == "NON_BLOCKING"} == {"hand_over", "rule", "jobs", "think"}
     told = text + json.dumps(setup["tools"], ensure_ascii=False)
     assert not re.search(r"ui_act|ui_elements|`(browser|youtube|spotify|media|weather|notes|now)`", told)
     for what in ("a note to keep", "an exact volume", "how the user is doing", "playpause", "The weather: `web_search`"):
         assert what in text
     assert not re.search(r"\{(elsewhere|background|language)\}", text)
     assert set(FULL) - set(SHORT) == set(GONE)
+
+
+@pytest.mark.parametrize("short", [False, True])
+def test_a_long_job_can_be_given_away_only_while_commands_stream(short, monkeypatch):
+    assert "computer_task" not in of(bar(short)[1])
+    monkeypatch.setattr(feature_flags, "enabled", lambda name, *a: True)
+    assert of(bar(short)[1])["computer_task"] == "BLOCKING"
 
 
 @pytest.mark.parametrize("short", [False, True])

@@ -22,10 +22,14 @@ import webbrowser
 from typing import Any, Callable
 
 from alice.i18n import _
-from alice.connect import store
+from alice.connect import shared_google, store
 from alice.connect.manifest import Auth
 from alice.localhttp import LocalThreadingHTTPServer
 from alice.places import way
+
+SIGN_IN_WAIT = 600.0  # seconds: choosing an account, a second factor and Google's warning page take their time
+RETRY_AFTER = (1.0, 3.0)  # seconds between tries when the service doesn't answer a renewal
+_sleep = time.sleep  # so tests don't wait
 
 PAGE = ("<!doctype html><meta charset=utf-8><title>ALICE</title>"
         "<body style='font:16px system-ui;background:#16161a;color:#eee;display:grid;place-items:center;height:100vh'>"
@@ -43,9 +47,12 @@ def _pkce() -> tuple[str, str]:
 
 
 class _Catcher(http.server.BaseHTTPRequestHandler):
+    """Takes the service's answer. ask_browser makes a subclass for each sign-in: two at once must not share a result."""
     result: dict[str, str] = {}
     want_state = ""
     done = threading.Event()
+    issuer = ""  # who must have answered (RFC 9207); empty: not checked
+    issuer_sent = False  # the service says it always names itself
     timeout = 15  # sec: avoid waiting indefinitely for idle connections (browser pre-connects) that send no request
 
     def log_message(self, *a: Any) -> None:  # silent
@@ -63,6 +70,14 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
         state = (q.get("state") or [""])[0]
         err = (q.get("error") or [""])[0]
         ok = bool(code) and secrets.compare_digest(state, type(self).want_state)
+        if state and not secrets.compare_digest(state, type(self).want_state) and not type(self).result:
+            # Not the answer to this sign-in: an old tab, or another page trying the address. The real one can still come.
+            self._page(_("Failed"), _("the state did not match"))
+            return
+        iss = (q.get("iss") or [""])[0]
+        if type(self).issuer and iss != type(self).issuer and (iss or type(self).issuer_sent) and not type(self).result:
+            # Another service's answer: neither its code nor its error text is used
+            ok, code, err = False, "", _("the answer came from another service")
         if "code" in type(self).result:  # same URL opened a second time (refresh): keep initial result
             title, text = _("Connected"), _("You can close this tab and go back to ALICE.")
         elif ok:
@@ -72,6 +87,9 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
             type(self).result = {"error": err or (_("the state did not match") if code else _("the code did not come back"))}
             title, text = _("Failed"), type(self).result["error"]
         type(self).done.set()
+        self._page(title, text)
+
+    def _page(self, title: str, text: str) -> None:
         body = PAGE.format(title=title, text=text).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -86,6 +104,8 @@ def permission_url(auth: Auth, client_id: str, redirect: str, state: str, challe
               **auth.extra_authorize}
     if auth.scopes:
         params["scope"] = " ".join(auth.scopes)
+    if auth.resource:
+        params["resource"] = auth.resource
     if auth.pkce:
         params.update(code_challenge=challenge, code_challenge_method="S256")
     return auth.authorize_url + ("&" if "?" in auth.authorize_url else "?") + urllib.parse.urlencode(params)
@@ -93,59 +113,93 @@ def permission_url(auth: Auth, client_id: str, redirect: str, state: str, challe
 
 def exchange(auth: Auth, name: str, client_id: str, client_secret: str, code: str, redirect: str, verifier: str) -> dict[str, Any]:
     """Trade the code for a token and keep it. Raises OAuthError."""
-    import httpx
-
     data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client_id}
     if auth.pkce:
         data["code_verifier"] = verifier
+    if auth.resource:
+        data["resource"] = auth.resource
     if client_secret:
         data["client_secret"] = client_secret
     try:
-        r = httpx.post(auth.token_url, data=data, headers={"Accept": "application/json"}, timeout=30)
+        r = _token_request(auth.token_url, data, timeout=30)
     except Exception as e:  # noqa: BLE001
         raise OAuthError(_("could not get the token: {error}", error=e)) from e
     if r.status_code >= 400:
         raise OAuthError(_("could not get the token (HTTP {code}): {text}", code=r.status_code, text=r.text[:200]))
-    return _save(name, _json(r))
+    row = _save(name, _json(r))
+    if name.startswith(GOOGLE_CONNECTIONS):  # whose client it was: only that one can renew it
+        store.save(name, shared=client_id if client_secret == shared_google.SECRET else "")
+    return row
+
+
+def _token_request(url: str, data: dict[str, str], timeout: float) -> Any:
+    import httpx
+
+    if data.get("client_secret") == shared_google.SECRET:
+        return shared_google.post(data, timeout)
+    return httpx.post(url, data=data, headers={"Accept": "application/json"}, timeout=timeout)
 
 
 def ask_browser(page: Callable[[str, str, str], str], port: int, timeout: float, open_browser: Callable[[str], Any],
-                say: Callable[[str], None], host: str = "127.0.0.1") -> tuple[str, str, str]:
+                say: Callable[[str], None], host: str = "127.0.0.1", issuer: str = "",
+                issuer_sent: bool = False) -> tuple[str, str, str]:
     """Open page(redirect, state, challenge) in the browser and wait on a port of this computer until it comes back:
     (code, redirect, verifier). port: 0 for any free one. host: how the service wants this computer written."""
+    catcher = type("_Catcher", (_Catcher,), {"result": {}, "want_state": secrets.token_urlsafe(16), "done": threading.Event(),
+                                              "issuer": issuer, "issuer_sent": issuer_sent})
+    _make_room(port)
     try:
         # Each connection in a separate thread: if the browser opens an idle pre-connection first, a single-thread
         # server hangs on it, leaving Google's redirect unanswered and freezing the consent page after "Devam Et".
-        srv = LocalThreadingHTTPServer(("127.0.0.1", port), _Catcher)
+        srv = LocalThreadingHTTPServer(("127.0.0.1", port), catcher)
         srv.daemon_threads = True
     except OSError as e:
         raise OAuthError(_("could not open the redirect address (port {port}): {error}. Close the program using that port and try again.", port=port, error=e)) from e
     redirect = f"http://{host}:{srv.server_address[1]}/callback"
-    state = secrets.token_urlsafe(16)
-    _Catcher.want_state = state
-    _Catcher.result = {}
-    _Catcher.done = threading.Event()
     verifier, challenge = _pkce()
-    url = page(redirect, state, challenge)
+    try:
+        url = page(redirect, catcher.want_state, challenge)
+    except BaseException:
+        srv.server_close()  # the page couldn't be made (a refused registration): don't keep the port
+        raise
 
     t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
     t.start()
     say(_("redirect address: {url}  (must be registered in the service's app settings)", url=redirect))
     say(_("opening the permission page in the browser: {url}", url=url.partition("?")[0]))
+    closed = threading.Event()
+    if port:
+        _waiting[port] = (catcher, closed)
     try:
         open_browser(url)
-        _Catcher.done.wait(timeout)
+        catcher.done.wait(timeout)
     finally:
         srv.shutdown()
         srv.server_close()
-    if not _Catcher.result:
+        if port and _waiting.get(port, (None,))[0] is catcher:
+            del _waiting[port]
+        closed.set()
+    if not catcher.result:
         raise OAuthError(_("time ran out waiting for permission ({s} s). You can open the address by hand: {url}", s=int(timeout), url=url))
-    if "error" in _Catcher.result:
-        raise OAuthError(_("authorization failed: {error}", error=_Catcher.result["error"]))
-    return _Catcher.result["code"], redirect, verifier
+    if "error" in catcher.result:
+        raise OAuthError(_("authorization failed: {error}", error=catcher.result["error"]))
+    return catcher.result["code"], redirect, verifier
 
 
-def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", timeout: float = 240.0,
+# A service that wants a fixed port (Spotify): the sign-in that waits on it, and when that one has let go of it.
+_waiting: dict[int, tuple[type[_Catcher], threading.Event]] = {}
+
+
+def _make_room(port: int) -> None:
+    """Pressing Connect again after closing the first page must work: end the sign-in that still waits on this port."""
+    old = _waiting.get(port) if port else None
+    if old:
+        old[0].result = old[0].result or {"error": _("a newer sign-in was started")}
+        old[0].done.set()
+        old[1].wait(5)
+
+
+def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", timeout: float = SIGN_IN_WAIT,
               open_browser: Callable[[str], Any] = webbrowser.open,
               emit: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Obtain authorization in browser, store and return token. Raises OAuthError on failure."""
@@ -164,14 +218,30 @@ def client(name: str, id_env: str, secret_env: str) -> tuple[str, str]:
     row = store.get(name)
     if row.get("synced") and row.get("client_id"):
         return str(row["client_id"]), str(row.get("client_secret") or "")
+    if row.get("shared"):
+        return str(row["shared"]), shared_google.SECRET
     return os.environ.get(id_env, "").strip(), (os.environ.get(secret_env, "").strip() if secret_env else "")
 
 
-def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> dict[str, Any]:
-    """Refresh access token using refresh token. Raises OAuthError if missing or unsuccessful."""
-    import httpx
+def client_to_connect(name: str, id_env: str, secret_env: str) -> tuple[str, str]:
+    """(client id, client secret) for a new sign-in: the one in .env, or for Google ALICE's own."""
+    if cid := os.environ.get(id_env, "").strip():
+        return cid, (os.environ.get(secret_env, "").strip() if secret_env else "")
+    return shared_google.client(name) if id_env == "GOOGLE_CLIENT_ID" else ("", "")
 
-    row = store.get(name)
+
+def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> dict[str, Any]:
+    """Refresh access token using refresh token. Raises OAuthError if missing or unsuccessful. When someone else (the
+    app, the core, another chat) renewed it while this one waited its turn, theirs is the answer."""
+    had = store.get(name).get("access_token")
+    with store.renewing(name):
+        row = store.get(name)
+        if row.get("access_token") and row["access_token"] != had and not store.expired(row):
+            return row
+        return _refresh(auth, name, row, client_id, client_secret)
+
+
+def _refresh(auth: Auth, name: str, row: dict[str, Any], client_id: str, client_secret: str) -> dict[str, Any]:
     rt = str(row.get("refresh_token") or "")
     if not rt:
         raise OAuthError(_("{name}: no refresh token; connect again: {how}", name=name, how=way(f"alice connect {name}")))
@@ -180,12 +250,14 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
         # task and health check to produce the same error. When user reconnects, token changes and lock clears.
         raise OAuthError(dead_message(name, str(row.get("refresh_error") or "")))
     data = {"grant_type": "refresh_token", "refresh_token": rt, "client_id": client_id}
+    if auth.resource:
+        data["resource"] = auth.resource
     if client_secret:
         data["client_secret"] = client_secret
-    try:
-        r = httpx.post(auth.token_url, data=data, headers={"Accept": "application/json"}, timeout=30)
-    except Exception as e:  # noqa: BLE001
-        raise OAuthError(_("could not refresh the token: {error}", error=e)) from e
+    r = _post_patiently(auth.token_url, data)
+    if r.status_code in PASSING:
+        raise OAuthError(_("{name}: the service isn't answering right now (HTTP {code}). The sign-in is still good; try "
+                           "again in a few minutes.", name=name, code=r.status_code))
     if r.status_code >= 400:
         # Only invalid_grant indicates token death. Errors like unauthorized_client are client ID/config issues:
         # no permanent lock is placed, the real error is shown each time (resolves once config is fixed).
@@ -195,6 +267,35 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
             raise OAuthError(dead_message(name, why))
         raise OAuthError(_("could not refresh the token (HTTP {code}): {text}. Connect again: {how}", code=r.status_code, text=r.text[:200], how=way(f"alice connect {name}")))
     return _save(name, _json(r), keep_refresh=rt)
+
+
+PASSING = (429, 500, 502, 503, 504)  # the service's trouble, not the sign-in's
+
+
+def _post_patiently(url: str, data: dict[str, str]) -> Any:
+    """Ask for a new token, again after a pause while the network or the service is in trouble."""
+    for wait in (*RETRY_AFTER, None):
+        try:
+            r = _token_request(url, data, timeout=15)
+        except Exception as e:  # noqa: BLE001
+            if wait is None:
+                raise OAuthError(_("could not refresh the token: {error}", error=e)) from e
+        else:
+            if wait is None or r.status_code not in PASSING:
+                return r
+        _sleep(wait)
+    raise AssertionError("the last try returns or raises")
+
+
+def renewed(auth: Auth, name: str, client_id: str, client_secret: str, refused: str) -> str:
+    """A fresh access token after a service answered 401 to `refused`, or "" when there is none to be had: a service can
+    end an access token before its time, and that alone is no reason to sign in again. Raises OAuthError."""
+    row = store.get(name)
+    if row.get("access_token") and row["access_token"] != refused and not store.expired(row):
+        return str(row["access_token"])  # renewed since the request went out
+    if not row.get("refresh_token") or not client_id:
+        return ""
+    return str(refresh(auth, name, client_id, client_secret)["access_token"])
 
 
 def _fingerprint(token: str) -> str:
@@ -211,17 +312,34 @@ def needs_sign_in(name: str) -> bool:
     return bool(rt) and row.get("refresh_dead") == _fingerprint(rt)
 
 
+def newly_ended() -> list[str]:
+    """Connections whose sign-in ended and that the user hasn't been told about: what works in the background (mail
+    notices, feeds) stops without a word otherwise. Each is named once."""
+    out = []
+    for name in store.names():
+        dead = store.get(name).get("refresh_dead")
+        if dead and needs_sign_in(name) and store.get(name).get("ended_told") != dead:
+            store.save(name, ended_told=dead)
+            out.append(name)
+    return out
+
+
 GOOGLE_CONNECTIONS = ("google_", "gmail:")  # Connections using Google's OAuth client
 
 
 def dead_message(name: str, why: str = "") -> str:
+    if name.startswith("mcp:"):
+        return _("{name}: the sign-in is invalid. Sign in again in Settings → ALICE → Tools → MCP servers.", name=name[4:])
     cmd = (f"alice connect gmail --account {name[len('gmail:'):]}" if name.startswith("gmail:")
            else f"alice connect {name}")
     text = _("{name}: the sign-in is invalid; sign in again (the provider doesn't accept the refresh token{why}). ALICE "
              "can't renew it itself. Connect again: {cmd}.", name=name, why=f": {why}" if why else "", cmd=way(cmd))
-    if name.startswith(GOOGLE_CONNECTIONS):
-        text += _(" If this happens every week: while the OAuth app in Google Cloud is in 'Testing', Google "
-                  "invalidates refresh tokens after 7 days; the lasting fix is to move the app to 'In production'.")
+    if name.startswith(GOOGLE_CONNECTIONS) and not store.get(name).get("shared"):
+        from alice.setup_google import PUBLISH_STEP, STEPS
+
+        text += _(" If this happens every week, the OAuth app in Google Cloud is still in 'Testing', where Google ends "
+                  "every sign-in after 7 days: open {url}, press 'Publish app' so that it says 'In production', then "
+                  "connect once more.", url=STEPS[PUBLISH_STEP][1])
     return text
 
 

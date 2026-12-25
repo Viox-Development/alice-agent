@@ -12,7 +12,7 @@
    dmFileCards, dmProse, dmResume) these pages use. */
 
 const DMWORK = { open: {}, chatOpen: false };
-const DMWORK_TINT = { run: "blue", needs: "yellow", review: "green", stopped: "red", wait: "orange", done: "green",
+const DMWORK_TINT = { run: "blue", needs: "yellow", review: "green", stopped: "red", wait: "orange", held: "orange", done: "green",
   idle: "gray", paused: "orange", suggested: "violet", scheduled: "aqua", off: "gray" };
 const DMWORK_IC = {
   chat: "chat", check: "check", x: "x", bolt: "bolt", back: "back", chev: "chev",

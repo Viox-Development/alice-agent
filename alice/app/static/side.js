@@ -21,7 +21,7 @@
 const LD = { planOpen: false, taskOpen: {}, hist: {}, files: {}, prFold: {}, prHist: {},
   peek: { prs: null, subs: null, tabs: null, at: 0, busy: false }, peekTimer: 0, prTimer: 0, prBusy: false };
 const LD_PARTS = ["changes", "context", "browser", "prs", "agents"];
-const LD_TINT = { run: "blue", needs: "yellow", review: "green", stopped: "red", wait: "orange", done: "green",
+const LD_TINT = { run: "blue", needs: "yellow", review: "green", stopped: "red", wait: "orange", held: "orange", done: "green",
   idle: "gray", paused: "orange", suggested: "violet", scheduled: "aqua", off: "gray" };
 
 /* ================================================================== small pieces */

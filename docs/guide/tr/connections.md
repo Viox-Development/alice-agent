@@ -22,7 +22,12 @@ Terminalde `alice connect` hepsini listeler, `alice connect spotify` giriş yapa
 
 ## Google
 
-Google bir kereliğine kendi istemcini oluşturmanı ister. Ücretsiz, on dakika kadar sürer, ALICE adım adım götürür:
+Servisler sayfasında Google'ın altında **Bağlan** görüyorsan bas, hesabını seç, bu kadar. ALICE o zaman kendi Google
+istemcisiyle giriş yapar. Tokenların bilgisayarında kalır; ALICE'in sunucusu yalnız giriş yaparken ve giriş yenilenirken
+istemcinin anahtarını ekler, hiçbir şey saklamaz. Orada henüz olmayan Google servisleri, tarayıcıdaki ALICE ve bulut
+sohbetleri için aşağıdaki gibi kendi istemcin gerekir.
+
+Google böyle bir istemciyi bir kereliğine oluşturmanı ister. Ücretsiz, on dakika kadar sürer, ALICE adım adım götürür:
 Servisler sayfasında **Google** bölümünü aç ya da şunu çalıştır:
 
 ```bash
@@ -30,6 +35,19 @@ alice setup google
 ```
 
 Her sayfayı açar, orada nereye basacağını söyler. Yarıda bırakırsan yeniden başlat, yapılanlar kalır.
+
+**Publish app** adımını atlama: uygulama "Testing" durumundayken Google her girişi 7 gün sonra bitirir. Google'ın onayına
+gerek yok, uygulamayı yalnız sen kullanıyorsun. Giriş sayfası bu yüzden "Google hasn't verified this app" diyebilir:
+Advanced'e, sonra **Go to ALICE**'e bas. Daha önce kurduysan ve her hafta yeniden giriş yapıyorsan
+[Audience](https://console.cloud.google.com/auth/audience) sayfasını aç, **Publish app** düğmesine bas ve her hesabı bir kez
+daha bağla.
+
+ALICE Gmail'e, Takvim'e, Drive'a, Docs'a ve Sheets'e Google'ın yapay zeka ajanları için açtığı kendi sunucularından ulaşır;
+Google 1 Şubat 2027'den itibaren bunu istiyor. Kurulumu adımlarda bunlar yokken yaptıysan
+[Clients](https://console.cloud.google.com/auth/clients) sayfasında istemcini aç, **Use this client for an AI-powered agent**
+kutusunu işaretle, Servisler sayfasından Google'ın sunucularını aç ve her hesabı bir kez daha bağla. O zamana kadar eski yolu
+kullanır, o yol o gün kapanır. Mail gitmeden ya da dosya paylaşılmadan önce Google kendisi de sorabilir; ALICE sorusunu sana
+gösterir, senin yerine asla cevaplamaz.
 
 Sonra Takvim'i ve Drive'ı bağla, her posta kutusu için **Gmail hesabı ekle** düğmesine bas. Terminalde:
 

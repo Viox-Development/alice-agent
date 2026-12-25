@@ -444,7 +444,7 @@ def test_share_summary_lists_every_path():
 
 def test_share_refuses_missing_large_and_empty_inputs(workdir):
     ctx = ctx_for(workdir)
-    with pytest.raises(ToolError, match="dosya yok"):
+    with pytest.raises(ToolError, match="no such file"):
         Share().run(ctx, paths=["yok.md"])
     big = workdir / "big.txt"
     big.write_bytes(b"x" * 1_000_001)

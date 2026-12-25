@@ -481,7 +481,7 @@ def test_the_page_names_the_chat_it_shows(server):
     out = page(server, """
       const sid = p.get("S").status.session; p.calls.length = 0;
       await p.get("api")("/api/changes"); await p.get("api")("/api/mode", { mode: "ask" }); await p.get("api")("/api/tools");
-      const mine = p.calls.filter(([u]) => ["/api/changes", "/api/mode", "/api/tools"].some((a) => u.startsWith(a)));  // the page's own timers may ask for something in between
+      const mine = p.calls.filter(([u]) => ["/api/changes", "/api/mode", "/api/tools"].includes(u.split("?")[0]));  // the page's own timers may ask for something in between
       out.calls = mine.map(([u, b]) => [u.replace(sid, "SID"), b && { ...b, sid: b.sid === sid }]); out.stream = p.streams[0].url.endsWith("/lumiere/api/events?sid=" + sid);
     """)
     assert out == {"calls": [["/api/changes?sid=SID", None], ["/api/mode", {"mode": "ask", "sid": True}], ["/api/tools", None]], "stream": True}

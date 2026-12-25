@@ -52,15 +52,19 @@ def test_ktok_formats_thousands_and_millions():
     assert cli._ktok(2_500_000) == "2.5M"
 
 
+def _line(*args, **kw) -> str:
+    return "".join(text for _style, text in cli.status_line(*args, **kw))
+
+
 def test_status_line_uses_last_ref_window_and_shortens_cwd(env, tmp_path):
     cfg, router, ctx, agent = env
-    line = cli.status_line(agent, router, ctx)
+    line = _line(agent, router, ctx)
     assert " a:m1 " in line and "mode: auto" in line and "context 1.5k/" in line and "decider: -" in line
     router.last_ref["brain"] = "b:m2"
     agent.decider = SimpleNamespace(names=["llm:fast"])
     deep = tmp_path / ("x" * 50)
     ctx.cwd = deep
-    line = cli.status_line(agent, router, ctx)
+    line = _line(agent, router, ctx)
     assert " b:m2 " in line and "decider: llm:fast" in line
     assert "…" + str(deep)[-39:] in line
 
@@ -68,7 +72,7 @@ def test_status_line_uses_last_ref_window_and_shortens_cwd(env, tmp_path):
 def test_status_line_without_any_model_uses_compact_at(env):
     cfg, _router, ctx, agent = env
     router = Router(make_config({"brain": []}), lists={})
-    line = cli.status_line(agent, router, ctx)
+    line = _line(agent, router, ctx)
     assert "no model" in line and "context 1.5k/50.0k" in line
 
 
@@ -441,6 +445,7 @@ class _FakeAgent:
     def __init__(self, result="tamam"):
         self.turns: list[str] = []
         self.result = result
+        self.permissions = Permissions("auto")
 
     def run_turn(self, text):
         self.turns.append(text)
@@ -480,7 +485,7 @@ def test_main_oneshot_reads_stdin_and_reports_failure(monkeypatch, workdir):
 def test_main_not_ready_returns_2(monkeypatch, workdir, out):
     agent = _FakeAgent()
     _patch_build(monkeypatch, agent, ready=False)
-    monkeypatch.setattr(cli, "_check_ready", lambda r: False)
+    monkeypatch.setattr(cli, "_check_ready", lambda r, hint: False)
     assert cli.main(["-p", "x", "--cwd", str(workdir)]) == 2
     assert agent.turns == []
 
@@ -758,7 +763,7 @@ def test_make_prompt_session_cycles_mode_with_shift_tab(env):
         assert agent.permissions.mode == "yolo"
         stab.handler(ev)
         assert agent.permissions.mode == "plan"
-        assert "mode: plan" in ps.bottom_toolbar()
+        assert "mode: plan" in _line(agent, router, ctx)
 
 
 def test_python_dash_m_alice_runs_the_cli_and_exits_with_its_code(monkeypatch):

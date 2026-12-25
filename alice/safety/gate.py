@@ -12,6 +12,9 @@ cannot be taken back:
   plain button inside a dialog that talks about deleting or paying) asks a scorer how likely it is to be
   irreversible. No scorer, a failing scorer or a likely-irreversible answer asks the user: the gate fails closed.
 
+Two things never reach the pill. What the user has just ordered in their own words (alice/safety/asked.py: sending and
+publishing only) goes on; a browser's security warning and a money transfer stop here, because they are the user's to do.
+
 A verdict that needs the user goes to the confirmation pill (`confirm`): the action, a countdown, Cancel and Now.
 The countdown running out is Cancel, never Allow. Where no one can answer (a voice turn, an unattended run, an
 interface without the pill), the answer is Cancel too.
@@ -30,6 +33,7 @@ from typing import Any, Callable
 log = logging.getLogger("alice.safety.gate")
 
 ALLOW, CONFIRM = "allow", "confirm"
+HAND_OFF = "hand_off"  # the category of what no yes in the pill is enough for
 CONFIRM_SECONDS = 10.0  # the pill's countdown; when it runs out the action is cancelled
 TIER2_THRESHOLD = 0.5  # a Tier 2 risk at or above this asks the user
 
@@ -67,6 +71,15 @@ IRREVERSIBLE_RX = re.compile(
     r"transfer|bağış|donate)|(yayınla|publish|post\b|paylaş|share|tweet)|(kabul|accept|agree|onayla|confirm|abone|"
     r"subscribe)|(quit|shut ?down|restart|yeniden başlat|log ?out|sign ?out|oturumu kapat|çıkış yap))",
     re.I)
+# "Accept all cookies", "Remove filter", "Order by date": words of the list above on buttons that commit nothing. A pill in
+# front of each taught people to press Now without reading. Only for these kinds, and only with the word on the button itself:
+# what stands around it is the page's to write.
+_COOKIES_RX = re.compile(r"cookie|çerez", re.I)
+_VIEW_RX = re.compile(r"(?<![\w])(filtre\w*|filters?|sırala\w*|sort(?:ing)?|order by)(?![\w])", re.I)
+_CLEARS_RX = re.compile(r"(?<![\w])(kaldır\w*|remove|clear)(?![\w])", re.I)  # "Delete filter" deletes one somebody made
+# Not the user's yes but the user's own hand: past a browser's warning, and money on its way to somebody's account.
+HAND_OFF_RX = re.compile(r"\(unsafe\)|\(güvenli değil\)|accept the risk|riski kabul|güvenli olmayan siteye|"
+                         r"(?<![\w])(havale|eft|wire transfer|transfer money|send money|para (?:gönder|transfer))", re.I)
 _IRREVERSIBLE_GROUPS = ("send", "delete", "pay", "publish", "accept", "quit")
 # Plain buttons that commit whatever the dialog around them is about: Tier 2 decides when that dialog (the item's
 # context) talks about sending, paying, deleting... A plain "OK" anywhere else is an ordinary click.
@@ -148,6 +161,20 @@ def irreversible_category(text: str) -> str:
     return next(name for name, g in zip(_IRREVERSIBLE_GROUPS, m.groups()) if g)
 
 
+def commits_nothing(label: str, category: str) -> bool:
+    """A cookie banner, a filter or an order of a list, by the button's own words. Nothing else on it may commit something."""
+    if len(label) > 60:
+        return False
+    if _COOKIES_RX.search(label):
+        return category == "accept"
+    if not _VIEW_RX.search(label):
+        return False
+    rest = _VIEW_RX.sub(" ", label)
+    if _CLEARS_RX.search(rest):
+        return not irreversible_category(_CLEARS_RX.sub(" ", rest))
+    return irreversible_category(rest) in ("", "accept")
+
+
 class SafetyGate:
     """The two-tier check. `scorer` is the Tier 2 risk check (0-1, how likely the action cannot be undone)."""
 
@@ -190,7 +217,11 @@ class SafetyGate:
                                    "shell")
             return GateVerdict(ALLOW, "an ordinary command", 1)
         if verb in CLICK_VERBS:
+            if HAND_OFF_RX.search(a.label):
+                return GateVerdict(CONFIRM, f"'{a.label[:60]}' is for the user's own hand", 1, HAND_OFF)
             category = irreversible_category(a.label)
+            if category and commits_nothing(a.label, category):
+                return GateVerdict(ALLOW, "it changes only what is shown, or answers a cookie banner", 1)
             if category:
                 return GateVerdict(CONFIRM, f"'{a.label[:60]}' may {_VERB_TEXT[category]}", 1, category)
             if irreversible_category(a.context) and (AMBIGUOUS_RX.search(a.label) or not a.label.strip()):
@@ -245,7 +276,7 @@ def decider_scorer(decider: Any, goal: str = "") -> Scorer:
 @dataclass
 class PillResult:
     confirmed: bool
-    answer: str  # now | cancel | timeout | unavailable
+    answer: str  # now | cancel | timeout | unavailable | hand_off
     waited: float = 0.0
 
 
@@ -265,6 +296,8 @@ def confirm(verdict: GateVerdict, ask: Asker | None, target: dict[str, Any] | No
     """Show the pill and wait for Now, Cancel or the end of the countdown. Only an explicit Now goes ahead."""
     if verdict.allowed:
         return PillResult(True, "now")
+    if verdict.category == HAND_OFF:  # no pill: a Now pressed in passing is not what this needs
+        return PillResult(False, "hand_off")
     if ask is None:
         return PillResult(False, "unavailable")
     summary = verdict.summary()
@@ -321,6 +354,7 @@ def context_asker(ctx: Any) -> Asker | None:
 def stopped_text(verdict: GateVerdict, result: PillResult) -> str:
     """Model-facing text for an action the gate stopped (English, not translated)."""
     why = {"cancel": "the user pressed Cancel", "timeout": "the user did not answer before the countdown ran out",
-           "unavailable": "no one can confirm it in this interface"}.get(result.answer, "it was not confirmed")
+           "unavailable": "no one can confirm it in this interface",
+           "hand_off": "this one the user does with their own hand: leave the screen as it is and tell them"}.get(result.answer, "it was not confirmed")
     return (f"STOPPED by the safety gate before acting: {verdict.summary()}. Not done, because {why}. Do not try the "
             "same step another way; tell the user what you were about to do and let them decide.")

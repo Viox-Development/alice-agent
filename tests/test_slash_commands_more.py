@@ -66,6 +66,20 @@ def test_simplify_is_a_message_to_the_model(tmp_path):
     assert "simplify" in commands.OVERRIDABLE
 
 
+def test_writing_style_asks_before_it_reads_and_keeps_only_style():
+    from alice.config import alice_home
+
+    p = commands.builtin_prompt("/writing-style only my mails to friends")
+    assert "only my mails to friends" in p and "read nothing before I say yes" in p and "no names" in p
+    assert str(alice_home() / "skills" / "my-writing-style" / "SKILL.md") in p
+
+
+def test_verify_uses_the_program_and_keeps_away_from_real_data():
+    p = commands.builtin_prompt("/verify the login page")
+    assert "the login page" in p and "never the user's real" in p and "COULDN'T CHECK" in p and "run-<project>" in p
+    assert "uncommitted changes" in commands.builtin_prompt("/verify")
+
+
 # ------------------------------------------------------------------------------------------------ session helpers
 def test_replies_one_string_per_turn():
     msgs = [{"role": "system", "content": "s"},

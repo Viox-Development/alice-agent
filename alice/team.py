@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from alice.i18n import _
-from alice.tools.base import Tool, ToolContext, ToolError, ToolResult, make_diff
+from alice.tools.base import Tool, ToolContext, ToolError, ToolResult, full_spec, make_diff
 
 # The project store lives in team_store.py; it is re-exported here so it can also be imported from this module.
 from alice.team_store import (  # noqa: F401
@@ -1214,7 +1214,7 @@ class Team:
         agent.role = self._role(m.name, m.model, m.thinking)
         m.picked = self.picks.get(m.name, "")
         agent.on_usage = lambda u, _n=m.name: self._use(_n, u)
-        agent.tool_specs = lambda _a=agent: [t.spec() for t in _a.tools.values()]  # no groups: all are open
+        agent.tool_specs = lambda _a=agent: [full_spec(t) for t in _a.tools.values()]  # no groups: all are open
         ctx.state["agent"] = agent  # long-running tools see Stop
         scope = [ctx.resolve(s) for s in m.scope]
         base_run = agent._run_tool
@@ -1449,7 +1449,7 @@ Rules:
         agent.compact_cap = team_compact_cap(parent.config)
         agent.role = self._role(LEAD, self.lead_model, self.lead_thinking)
         agent.on_usage = lambda u: self._use(LEAD, u)
-        agent.tool_specs = lambda _a=agent: [t.spec() for t in _a.tools.values()]
+        agent.tool_specs = lambda _a=agent: [full_spec(t) for t in _a.tools.values()]
         ctx.state["agent"] = agent
         if self.lead_saved:
             agent.messages = agent.messages[:1] + self.lead_saved

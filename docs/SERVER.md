@@ -234,6 +234,27 @@ sudo curl -fsSL https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.s
 With Google alone, only addresses that Google runs itself (Gmail and Google Workspace) can open an account. For every
 other address the server sends a code too, so set up mail as well.
 
+### One Google client for everybody's Gmail, Calendar and Drive
+
+Without this, everyone who connects Google to ALICE makes a project of their own in Google Cloud. With it they press Connect
+and choose their account. It is a second client, of the type "Desktop app", with **Use this client for an AI-powered agent**
+ticked and the Google MCP services turned on in its project:
+
+```toml
+[server.google_tools]
+client_id = "....apps.googleusercontent.com"
+client_secret_file = "/etc/alice/google-tools.secret"
+services = ["google_calendar"]    # what Google has verified it for: google_calendar, google_workspace, gmail
+```
+
+The browser comes back to the person's own computer, and their tokens are kept there. This server only adds the client's
+secret when a sign-in begins and when it is renewed, so tokens pass through it; it keeps and logs none. ALICE in a browser and
+cloud chats don't use this client.
+
+Turn a service on only after [Google has verified](https://support.google.com/cloud/answer/13463073) the client for it. Before
+that everyone sees a warning page, and at most 100 people can ever sign in. The calendar needs the ordinary review. Reading
+Gmail and Drive also needs a security assessment every year, because the tokens pass through a server.
+
 A button shows only while its part is set up; `journalctl -u alice-api` says at the start what is missing.
 
 ## Limits
