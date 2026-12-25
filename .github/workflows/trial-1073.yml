@@ -1,0 +1,33 @@
+name: Trial 1073
+on:
+  push:
+    branches: [trial/issue-1073-windows]
+permissions:
+  contents: read
+jobs:
+  console:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        terminal: [as it is, Windows Terminal]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: pip install -q -e ".[dev]"
+      - run: |
+          Get-CimInstance Win32_OperatingSystem | % { "$($_.Caption) $($_.Version)" }
+          Get-AppxPackage *WindowsTerminal* -AllUsers | % { "terminal $($_.Name) $($_.Version)" }; Get-Command wt -ErrorAction SilentlyContinue | % { $_.Source }
+          if ("${{ matrix.terminal }}" -eq "Windows Terminal") {
+            New-Item -Force -Path "HKCU:\Console\%%Startup" | Out-Null
+            Set-ItemProperty "HKCU:\Console\%%Startup" DelegationConsole "{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}"
+            Set-ItemProperty "HKCU:\Console\%%Startup" DelegationTerminal "{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}"
+          }
+          Get-ItemProperty "HKCU:\Console\%%Startup" -ErrorAction SilentlyContinue | Out-String
+      - env: {PYTHONUTF8: "1"}
+        run: |
+          python -m pytest -q -s -p no:cacheprovider tests/test_no_console_on_windows.py
+          Get-ChildItem $env:TEMP -Recurse -Filter windows.jsonl -ErrorAction SilentlyContinue | % { $_.FullName; Get-Content $_.FullName }
