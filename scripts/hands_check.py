@@ -194,8 +194,9 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Practice page</title>
 .c,.b,canvas,input,textarea{position:absolute}.c{left:20px;width:220px;height:50px;background:#eee;border:1px solid #888;padding:14px}
 .b{left:300px;width:200px;height:250px;background:#cfe6ff}canvas{left:540px;top:20px;border:1px solid #888}input{left:540px;top:440px;width:320px}textarea{left:540px;top:470px;width:320px;height:80px}</style>
 <script>
+let lazy = 0;  // ms until a box says that it takes a card
 let busy = [];  // cards at which the page has something else to do for a moment
-addEventListener('keydown', e => {if (e.key == 'b') busy = [2, 5]; if (e.key == 'f') busy = [0]});
+addEventListener('keydown', e => {if (e.key == 'b') busy = [2, 5]; if (e.key == 'f') busy = [0]; if (e.key == 'g') lazy = 100});
 const tell = o => fetch('/ev', {method: 'POST', body: JSON.stringify(o)});
 addEventListener('mousemove', e => tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}), {once: true});
 addEventListener('keydown', e => tell({ev: 'key', key: e.key}));
@@ -207,7 +208,7 @@ onload = () => {
   }
   for (let i = 0; i < 2; i++) {
     const b = document.createElement('div'); b.className = 'b'; b.style.top = 10 + 270 * i + 'px'; b.textContent = 'Kutu ' + (i + 1);
-    b.ondragover = e => e.preventDefault(); b.ondrop = e => {e.preventDefault(); tell({ev: 'drop', card: +e.dataTransfer.getData('text'), box: i})};
+    b.ondragover = e => e.preventDefault(); b.ondragenter = () => {for (const t = performance.now(); performance.now() - t < lazy;);}; b.ondrop = e => {e.preventDefault(); tell({ev: 'drop', card: +e.dataTransfer.getData('text'), box: i})};
     document.body.append(b);
   }
   const v = document.createElement('canvas'); v.width = 320; v.height = 380; document.body.append(v);
@@ -298,6 +299,13 @@ def page(check: Any, do: Any, screen: Any, out: Path) -> None:
         took, text, _ = do([{"do": "drag", "points": [at(130, 35 + 62 * i), at(400, 135 + 270 * b)], "seconds": 0.2} for i, b in enumerate(want)])
         drops = [(r["card"], r["box"]) for r in got("drop", 8, 2)]
         check("browser: eight cards on a page that is busy at the first", drops == list(enumerate(want)),
+              f"{len(drops)} of 8 in {took:.1f} s: {drops} | {text[-300:]}")
+
+        rows.clear()
+        do([{"do": "click", "points": [at(270, 500)]}, {"do": "key", "keys": "g"}])
+        took, text, _ = do([{"do": "drag", "points": [at(130, 35 + 62 * i), at(400, 135 + 270 * b)], "seconds": 0.2} for i, b in enumerate(want)])
+        drops = [(r["card"], r["box"]) for r in got("drop", 8, 2)]
+        check("browser: eight cards on a page that is slow to take them", drops == list(enumerate(want)),
               f"{len(drops)} of 8 in {took:.1f} s: {drops} | {text[-300:]}")
 
         ring = [at(700 + 110 * math.cos(2 * math.pi * i / 12), 200 + 120 * math.sin(2 * math.pi * i / 12)) for i in range(13)]
