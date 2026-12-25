@@ -124,7 +124,8 @@ Windows one. Drive uses the user's mouse there, as before. What was measured dec
   removes one that a crash left at the next start. Before that her pointer is parked in a window nobody sees and every app
   has answered a ping: GTK ends an app that still asks for a pointer that has gone. If an app hangs, the pair waits for it.
 
-- **Her pointer leaves a window once between a press and the wheel.** Firefox hears no wheel after a press until it has.
+- **Her pointer leaves a window once between a press and the wheel.** Firefox hears no wheel after a press until it has. A window
+  nobody sees comes under it for that. The pointer itself stays: KWin pushes the user's when hers comes to a corner of the screen.
 
 Refused with the reason: menus of Qt, GTK 4, Tk and Chrome, which catch every pointer on the screen or the user's (she closes them
 within a tenth of a second), a stroke or a drag in Chrome and Electron, which hold every pointer while a button is down (it is let
