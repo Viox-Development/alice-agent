@@ -58,6 +58,8 @@ BUILTINS: dict[str, str] = {
     # Taken from Claude Code's command list (code.claude.com/docs/en/commands), where ALICE has the same thing to do.
     "simplify": "Clean up the changed code: reuse, simpler logic, less duplication (it changes the files; /review only "
                 "reports)",
+    "deep-research": "Research a question on the web with up to 40 agents: several angles, every claim checked twice, a report "
+                     "with sources (/deep-research <question>)",
     "copy": "Copy ALICE's last reply (/copy 2: the one before it)",
     "export": "Save this chat as a Markdown file",
     "rename": "Rename this chat (/rename <name>)",
@@ -140,6 +142,8 @@ def builtin_prompt(text: str) -> str | None:
         if focus:
             rest = " ".join(w for w in words if w.lower() not in DEEP_WORDS)
             return TOOL_REVIEW_PROMPT.format(focus=focus, target=rest or "local changes (target=local)")
+    if name == "deep-research":
+        return RESEARCH_PROMPT.format(question=args or "what we last talked about in this conversation")
     if name == "simplify":
         return SIMPLIFY_PROMPT.format(target=args or "the uncommitted changes in the working folder, or the last "
                                                      "commit if there are none")
@@ -147,6 +151,19 @@ def builtin_prompt(text: str) -> str | None:
         target = args or "the uncommitted changes in the working folder, or the last commit if there are none"
         return (REVIEW_PROMPT if name == "review" else SECURITY_PROMPT).format(target=target)
     return None
+
+
+RESEARCH_PROMPT = (
+    "Research this thoroughly: {question}\n\n"
+    "First check whether the question is specific enough to research. If the answer depends on something I haven't said "
+    "(for 'which one should I buy': the budget, what it is for, the country), ask me 2 or 3 short questions with ask_user "
+    "and work the answers into the question. Don't ask about what you know from this chat or from memory. Then call the "
+    "workflow tool with name='deep-research' and args={{\"question\": the full question, \"language\": my language}}; "
+    "this command is my request for the many agents. It takes some minutes; its result comes as a message.\n"
+    "When it is there: the answer first, then the findings with how sure each is and a link to its sources, then what is "
+    "disputed or stays open. Name claims that were refuted if I am likely to meet them elsewhere. If it says that checks or "
+    "pages failed, say so; don't fill the gap from memory."
+)
 
 INIT_PROMPT = (
     "Study the project in this folder (structure, languages, build/test commands, important files, code style) and "

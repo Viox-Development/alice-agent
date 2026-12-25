@@ -2502,6 +2502,7 @@
  "Requests per model, and how much of the input came from the cache, which is cheaper and faster.": "Model başına istekler ve girdinin ne kadarının daha ucuz ve hızlı olan önbellekten geldiği.",
  "Reroll": "Yeniden Çek (Reroll)",
  "Research": "Araştır",
+ "Research a question on the web with up to 40 agents: several angles, every claim checked twice, a report with sources (/deep-research <question>)": "Bir soruyu 40'a kadar ajanla internette araştır: birkaç açıdan arar, her iddiayı iki kez sınar, kaynaklı rapor yazar (/deep-research <soru>)",
  "Resize the sidebar": "Kenar çubuğunu yeniden boyutlandır",
  "Restart": "Yeniden başlat",
  "Restart ALICE": "ALICE'i yeniden başlat",

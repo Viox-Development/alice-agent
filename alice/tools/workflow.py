@@ -202,6 +202,10 @@ def saved_dirs(cwd: Path) -> list[Path]:
     return [Path(cwd) / ".alice" / "workflows", alice_home() / "workflows" / "saved"]
 
 
+# The ones ALICE comes with. Not .py files: a script has `await` and `return` outside a function, which Python itself refuses.
+BUILTIN = Path(__file__).resolve().parent.parent / "workflow" / "builtin"
+
+
 def _read(path: Path) -> str:
     try:
         if path.stat().st_size > MAX_SOURCE:
@@ -212,12 +216,12 @@ def _read(path: Path) -> str:
 
 
 def saved(cwd: Path) -> dict[str, Path]:
-    """Saved workflows by META name; a project's own comes before the user's."""
+    """Saved workflows by META name; a project's own comes before the user's, and both before ALICE's."""
     from alice.workflow.script import ScriptError, parse
 
     out: dict[str, Path] = {}
-    for d in saved_dirs(cwd):
-        for p in sorted(d.glob("*.py")) if d.is_dir() else []:
+    for d, kind in [*((d, "*.py") for d in saved_dirs(cwd)), (BUILTIN, "*.txt")]:
+        for p in sorted(d.glob(kind)) if d.is_dir() else []:
             try:
                 out.setdefault(parse(_read(p)).name, p)
             except (ScriptError, ToolError):
@@ -479,7 +483,8 @@ class Workflow(Tool):
     parameters = obj({
         "script": {"type": "string", "description": REFERENCE},
         "name": {"type": "string", "description": "A saved workflow by its META name (<project>/.alice/workflows/*.py "
-                                                  "or ~/.alice/workflows/saved/*.py)."},
+                                                  "or ~/.alice/workflows/saved/*.py), or 'deep-research', which ALICE has: "
+                                                  "args={question, language}."},
         "script_path": {"type": "string", "description": "Path of a script file, e.g. one an earlier run returned."},
         "args": {"description": "Any JSON value; the script sees it as args. Pass lists and objects as JSON, not text."},
         "resume_from": {"type": "string", "description": "Id of an earlier run (wfN): its finished agent() calls are "
