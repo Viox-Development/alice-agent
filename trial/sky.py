@@ -75,7 +75,7 @@ heard, lock = [], threading.Lock()
 PAGE = """<title>page</title><body style="margin:0;height:3000px;font:16px sans-serif"><input id=i style="position:fixed;left:20px;top:20px;width:300px;height:30px" value="word two"><button id=b style="position:fixed;left:20px;top:70px;width:200px;height:30px">Export</button><p id=p style="position:absolute;left:260px;top:60px">paragraph words</p>
 <canvas id=c tabindex=0 width=440 height=200 style="position:fixed;left:20px;top:130px;background:#cde"></canvas>
 <script>const t=w=>{fetch('/ev/'+encodeURIComponent(w))};t('zero '+[screenX,screenY,outerWidth-innerWidth,outerHeight-innerHeight]);b.onclick=e=>t('button'+(e.isTrusted?'':'?'));i.oninput=()=>t('i='+i.value);i.onselect=()=>t('sel='+i.value.slice(i.selectionStart,i.selectionEnd));onscroll=()=>t('scroll '+Math.round(scrollY));let D=0;
-for(const n of ['mousedown','mouseup','click','dblclick','contextmenu','wheel','auxclick'])c.addEventListener(n,e=>{if(n=='contextmenu')e.preventDefault();t(n+e.button+' '+e.offsetX+','+e.offsetY)});c.onmousemove=e=>{if(e.buttons)t('drag '+e.offsetX+','+e.offsetY)};onblur=()=>t('blur');onfocus=()=>t('focus');document.onvisibilitychange=()=>t(document.visibilityState)
+for(const n of ['mousedown','mouseup','click','dblclick','contextmenu','wheel','auxclick'])c.addEventListener(n,e=>{if(n=='contextmenu')e.preventDefault();t(n+e.button+' '+e.offsetX+','+e.offsetY)});c.onmousemove=e=>t('drag b'+e.buttons+' '+e.offsetX+','+e.offsetY);onblur=()=>t('blur');onfocus=()=>t('focus');document.onvisibilitychange=()=>t(document.visibilityState)
 onmousemove=e=>{if(!D){D=1;t('origin '+[e.screenX-e.clientX,e.screenY-e.clientY])}}</script>"""
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
@@ -89,29 +89,45 @@ web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(tar
 url = f"http://127.0.0.1:{web.server_port}/a.html"
 def attr(el, n): e, v = AX.AXUIElementCopyAttributeValue(el, n, None); return None if e else v
 def menus(pid): return [w["kCGWindowLayer"] for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly, 0) if w["kCGWindowOwnerPID"] == pid and w["kCGWindowLayer"] > 0]
+def raise_user():
+    u = AX.AXUIElementCreateApplication(U); ws = attr(u, "AXWindows")
+    if ws: AX.AXUIElementPerformAction(ws[0], "AXRaise")
+def order(pid):  # is a window of pid over the user's?
+    for w_ in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements, 0):
+        if w_["kCGWindowLayer"] == 0 and w_["kCGWindowOwnerPID"] in (pid, U): return w_["kCGWindowOwnerPID"] == pid
 def run(where, w, acts, see):
     for way in WAYS:
         for name, do in acts:
             heard.clear(); got = {}
+            raise_user(); time.sleep(.25); before = order(w.pid); over, stop_ = [], threading.Event(); t0 = time.time()
+            def look_():
+                last = before
+                while not stop_.is_set():
+                    if (now := order(w.pid)) != last: over.append(f"{'over' if now else 'under'}@{time.time() - t0:.2f}"); last = now
+                    time.sleep(.004)
+            lt = threading.Thread(target=look_)
             def go():
+                nonlocal_t = lt.start()
                 with Way(way, w) as h: do(h)
+                if "up" in way.split("+"): raise_user()
                 time.sleep(.25); got["see"] = see()
             import io, contextlib
             out = io.StringIO()
             with contextlib.redirect_stdout(out): step("", go)
+            stop_.set(); lt.ident and lt.join()
             line = out.getvalue(); tail = line[line.index("user typed"):].strip() if "user typed" in line else line.strip()
             said = line[line.index("| said ") + 7:line.index("| user typed")].strip() if "| user typed" in line else ""
             ev, n = [], len(heard)
             for h_ in list(heard):
                 if h_.startswith("drag") and ev and ev[-1].startswith("drag"): ev[-1] = h_
                 else: ev.append(h_)
-            print(f"{where:9}|{way:11}|{name:12}| {got.get('see')} {ev[:9]}{'' if len(ev) < 10 else '+' + str(len(ev))} {'' if said == 'None' else said} | {tail}", flush=True)
+            print(f"{where:9}|{way:11}|{name:12}| {got.get('see')} {ev[:7]}{'' if len(ev) < 10 else '+' + str(len(ev))} {'' if said == 'None' else said} | ORDER first {'over' if before else 'under'} {over} | {tail}", flush=True)
             if menus(w.pid):
                 for _ in range(2):
                     for d in (True, False): api.key(w.pid, 53, 0, d, "")
                     time.sleep(.2)
                 print("          menu left open" if menus(w.pid) else "          menu closed with escape")
-WAYS = ["pid", "sl", "act", "rec", "sl+rec", "rec+key"]
+WAYS = os.environ.get("WAYS", "pid,key,rec,rec+key,rec+key+up").split(",")
 which = sys.argv[1]
 NAMES = {"cocoa": None, "textedit": "TextEdit", "safari": "Safari", "chrome": "Google Chrome", "electron": "Electron", "firefox": "Firefox"}
 if which == "cocoa":
@@ -161,6 +177,7 @@ else:
         p = lambda a, b: (ox + a, oy + b)
         run(which, w, (("click", lambda h: h.click(p(60, 170))), ("button", lambda h: h.click(p(100, 85))), ("double", lambda h: h.click(p(60, 170), n=2)), ("right", lambda h: h.click(p(60, 170), 1)), ("middle", lambda h: h.click(p(60, 170), 2)),
             ("wheel", lambda h: h.wheel(p(60, 170), -2)), ("draw", lambda h: h.draw(p(60, 170), p(160, 220))), ("field, type", lambda h: (h.click(p(60, 35)), h.text("aŞ"))), ("word", lambda h: h.click(p(40, 35), n=2)),
-            ("cmd+A, type", lambda h: (h.click(p(60, 35)), h.cmd(0), time.sleep(.1), h.text("n")))), lambda: "")
+            ("hover", lambda h: (h.m(5, p(60, 170)), time.sleep(.05), h.m(5, p(80, 180)))),
+            ("cmd+A, type", lambda h: (h.click(p(60, 35)), h.cmd(0), time.sleep(.1), h.text("n"))), ("native menu", lambda h: h.click(p(300, 75), 1))), lambda: menus(w.pid))
 for p_ in procs.values(): p_.kill()
 os._exit(0)
