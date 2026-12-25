@@ -20,6 +20,8 @@ from typing import Any, Callable
 from alice.tools.base import EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 MAX_MINUTES = 360
+CHUNK = 10_000_000  # bytes read from a log at a time
+TIMEOUTS = 3  # a command that times out this often in a row is reported
 _ids = itertools.count(1)
 
 
@@ -36,6 +38,7 @@ class Watcher:
     stop: threading.Event = field(default_factory=threading.Event)
     hits: int = 0
     state: str = "izliyor"
+    problem: str = ""  # why the command gives no output to look at; told to the chat once
 
     def describe(self) -> str:
         left = max(0, int((self.deadline - time.time()) / 60))
@@ -130,11 +133,15 @@ class Monitor(Tool):
             except (KeyError, ValueError) as e:
                 raise ToolError(f"there is no background process {w.target} (start it with run_command background=true)") from e
             proc.notify = False  # this watch tells the chat when the process ends
-            log: Path = proc.log
-            pos = [log.stat().st_size if log.exists() else 0]
+            # From the start of the log: a quick process has written, and may have ended, before the watch begins. One
+            # that was moved to the background has its stderr in a file of its own.
+            logs: list[tuple[Path, list[int]]] = [(p, [0]) for p in (proc.log, proc.err) if p]
 
             def read_proc() -> tuple[str, bool]:
-                return _tail(log, pos), proc.popen.poll() is not None
+                ended = proc.popen.poll() is not None  # before the read: what is written up to the end is then in it
+                before = [pos[0] for _log, pos in logs]
+                text = "".join(_tail(log, pos) for log, pos in logs)
+                return text, ended and all(pos[0] - b < CHUNK for (_log, pos), b in zip(logs, before, strict=True))
 
             return read_proc
         if w.kind == "file":
@@ -151,6 +158,7 @@ class Monitor(Tool):
 
         cwd = str(ctx.cwd)
         last = [0.0]
+        timeouts = [0]
 
         def run_cmd() -> tuple[str, bool]:
             if time.monotonic() - last[0] < w.every:
@@ -159,8 +167,18 @@ class Monitor(Tool):
             try:
                 r = subprocess.run(shell_argv(w.target), cwd=cwd, capture_output=True, timeout=min(120, w.every * 4),
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            except (OSError, subprocess.TimeoutExpired):
+            except OSError as e:
+                w.problem = f"the command could not be started: {e}"
                 return "", False
+            except subprocess.TimeoutExpired as e:
+                timeouts[0] += 1
+                if timeouts[0] >= TIMEOUTS:
+                    w.problem = f"the command did not finish within {e.timeout:.0f} s, {timeouts[0]} times in a row"
+                return "", False
+            timeouts[0] = 0
+            if r.returncode in (126, 127) or b"CommandNotFoundException" in r.stderr:  # the shell didn't find or run it
+                why = r.stderr.decode("utf-8", errors="replace").strip()[-300:]
+                w.problem = f"the command could not be started: {why or f'exit code {r.returncode}'}"
             return (r.stdout + r.stderr).decode("utf-8", errors="replace"), False
 
         return run_cmd
@@ -177,7 +195,7 @@ def _tail(path: Path, pos: list[int]) -> str:
         return ""
     with open(path, "rb") as f:
         f.seek(pos[0])
-        data = f.read(min(size - pos[0], 1_000_000))
+        data = f.read(min(size - pos[0], CHUNK))
     pos[0] += len(data)
     return data.decode("utf-8", errors="replace")
 
@@ -189,16 +207,18 @@ def _loop(w: Watcher, read: Callable[[], tuple[str, bool]], rx: re.Pattern[str] 
     buffer = ""
     last_sent = 0.0
     pending: list[str] = []
+    told = False
     while not w.stop.is_set():
         text, ended = read()
         if text:
-            buffer = (buffer + text)[-20_000:]
+            buffer += text
             if rx is not None:
                 lines = [ln for ln in buffer.splitlines() if rx.search(ln)]
                 if lines:
                     w.hits += len(lines)
                     pending += lines[-10:]
                     buffer = ""
+            buffer = buffer[-20_000:]  # after the search: a match in a lot of output at once must not be lost
         timed_out = time.time() > w.deadline
         # Frequent matches are batched together; whatever is still waiting goes out before the watch ends.
         # A watch that ends is marked ended before its last message goes out, so whoever reacts to that message
@@ -211,6 +231,9 @@ def _loop(w: Watcher, read: Callable[[], tuple[str, bool]], rx: re.Pattern[str] 
             pending, last_sent = [], time.monotonic()
             if w.once:
                 return
+        if w.problem and not w.hits and not told:
+            told = True
+            deliver(f"{head}: {w.problem}. The watch goes on; if the command is wrong, stop it (id={w.id}).{tail}")
         if ended:
             w.state = "process ended"
             w.stop.set()
