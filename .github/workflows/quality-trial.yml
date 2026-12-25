@@ -1,0 +1,35 @@
+name: Quality findings (trial)
+# Trial branch only: the lists of the Security and quality tab as files, nothing is uploaded to the tab.
+on:
+  push:
+    branches: ["trial/quality-findings*"]
+permissions:
+  contents: read
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, java-kotlin]
+        suite: [code-quality, security-extended]
+        exclude:
+          - {language: java-kotlin, suite: security-extended}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: ${{ matrix.suite }}
+          config: |
+            disable-default-queries: true
+      - uses: github/codeql-action/analyze@v4
+        with:
+          upload: never
+          output: sarif
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.suite }}-${{ matrix.language }}
+          path: sarif
