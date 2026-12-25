@@ -639,6 +639,28 @@ def test_yes_to_all_sends_keys_and_notes_leaves_the_sign_ins_and_later_keys_foll
     assert up["all_keys"] and up["preview"]["keys"] == ["GEMINI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY"]
 
 
+def test_a_google_connection_goes_up_only_by_its_own_switch(pc_with_keys, monkeypatch):
+    from alice.connect import store
+    from alice.sync import items
+
+    w = pc_with_keys
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    store.save("gmail:own", access_token="at", refresh_token="rt", email="ada@example.com")
+    assert w.p.action("give", {"all": True})["ok"]
+    w.run()
+    io = items.ClientIO(w.p._h.client, "cloud")
+    row = {"name": "gmail:own", "label": "Gmail", "email": "ada@example.com"}
+    assert w.p.action("secrets", {})["connections"] == [{**row, "marked": False, "in_cloud": False}]
+    assert not any(n.startswith("conn.") for n in io.list())  # the yes to every key isn't one to the mailbox
+    assert not w.p.action("secret_conn", {"name": "spotify", "on": True})["ok"]
+    assert w.p.action("secret_conn", {"name": "gmail:own", "on": True})["connections"] == [{**row, "marked": True, "in_cloud": False}]
+    w.run()
+    assert w.p.action("secrets", {})["connections"] == [{**row, "marked": True, "in_cloud": True}]
+    w.p.action("secret_conn", {"name": "gmail:own", "on": False})
+    w.run()
+    assert w.p.action("secrets", {})["connections"] == [{**row, "marked": False, "in_cloud": False}]
+
+
 @pytest.mark.parametrize("how", ["the list", "the switch"])
 def test_a_key_taken_back_after_the_yes_stays_off_when_more_are_added(pc_with_keys, how):
     w = pc_with_keys

@@ -21,7 +21,6 @@ from __future__ import annotations
 import base64
 import html
 import json
-import os
 import re
 from email.message import EmailMessage
 from typing import Any
@@ -50,11 +49,13 @@ def accounts() -> list[str]:
     return [n[len(PREFIX):] for n in store.names() if n.startswith(PREFIX) and store.get(n).get("access_token")]
 
 
-def _creds() -> tuple[str, str]:
-    cid = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+def _creds(name: str = "") -> tuple[str, str]:
+    from alice.connect import oauth
+
+    cid, secret = oauth.client(name, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
     if not cid:
         raise ToolError("GOOGLE_CLIENT_ID yok: ~/.alice/.env'e ekle (Google Cloud → OAuth client, Desktop app)")
-    return cid, os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+    return cid, secret
 
 
 def connect(account: str, emit=print) -> str:
@@ -81,7 +82,7 @@ def token(account: str) -> str:
     if not row.get("access_token"):
         raise ToolError(f"the Gmail account '{account}' is not connected. To connect: {way(f'alice connect gmail --account {account}')}")
     if store.expired(row):
-        cid, secret = _creds()
+        cid, secret = _creds(name)
         try:
             row = oauth.refresh(auth(), name, cid, secret)
         except oauth.OAuthError as e:
@@ -323,6 +324,8 @@ class Gmail(Tool):
             d = _request(acc, "POST", "/drafts", json={"message": message})
             return ToolResult(f"draft ready (not sent): draft_id={d.get('id')} [{acc}] → {to}: {subject}\n\n{body}")
         if action == "send":
+            if self.cloud_only:  # nobody is there to approve it
+                raise ToolError("a cloud chat never sends mail: leave it as a draft and tell the user it is in their Gmail drafts")
             if draft_id:
                 r = _request(acc, "POST", "/drafts/send", json={"id": draft_id})
             else:

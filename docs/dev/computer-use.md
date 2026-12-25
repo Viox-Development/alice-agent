@@ -141,6 +141,13 @@ at once, but a letter typed in that moment can be lost.
 | click, double and right click, wheel, stroke | nothing arrives, with the window's number set neither |
 | `AXPress` on what lies at a point, `AXFocused` on a text field | work, and the app stays behind |
 
+<<<<<<< HEAD
+=======
+Chrome names no `AXPress` for the things on a page until all of its accessibility is on, and until then answers a press with success
+and does nothing. So it is turned on (`AXEnhancedUserInterface`) before the first press and off again when her turn ends. Chrome
+also drops an emoji that comes as a key, and Safari doesn't tell where the caret of a page is.
+
+>>>>>>> origin/main
 So a left click presses what lies there or puts the caret into a field, her keyboard goes to that window's process, and the rest is
 refused with the reason. An app that brings itself to the front because of a press goes back. SkyLight could send real clicks,
 but it is a private framework of Apple's and isn't used.

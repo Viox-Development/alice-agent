@@ -53,11 +53,11 @@ def token_for(m: Manifest) -> str:
     if store.expired(row):
         if not row.get("refresh_token"):
             raise ConnectError(_("{label}: the session ended; connect again: {how}", label=m.label, how=way(f"alice connect {m.name}")))
-        cid = os.environ.get(m.auth.client_id_env, "").strip()
+        cid, secret = oauth.client(m.name, m.auth.client_id_env, m.auth.client_secret_env)
         if not cid:
             raise ConnectError(_("{env} is missing; add it ({how}) and connect again.", env=m.auth.client_id_env, how=way("~/.alice/.env")))
         try:
-            row = oauth.refresh(m.auth, m.name, cid, os.environ.get(m.auth.client_secret_env, "").strip())
+            row = oauth.refresh(m.auth, m.name, cid, secret)
         except oauth.OAuthError as e:
             raise ConnectError(str(e)) from e
     return str(row["access_token"])

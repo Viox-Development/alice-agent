@@ -441,9 +441,9 @@ class Agent:
 
         self.cloud = workspace.active()
         if self.cloud:
-            from alice.tools.placement import CLOUD_ENABLED
+            from alice.tools.placement import CLOUD_ENABLED, CONNECTIONS
 
-            tools = [t for t in tools if t.name in CLOUD_ENABLED]
+            tools = [t for t in tools if t.name in CLOUD_ENABLED | CONNECTIONS]
         self.config = config
         self.router = router
         self.tools = {t.name: t for t in tools if not (is_child and t.name in ("task", "subagents", "workflow"))}

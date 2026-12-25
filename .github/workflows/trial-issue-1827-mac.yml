@@ -9,6 +9,10 @@ jobs:
   mac:
     runs-on: macos-15-intel
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [firefox, electron, chrome]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -18,5 +22,8 @@ jobs:
           pip install -q pyobjc-framework-Quartz pyobjc-framework-Cocoa pyobjc-framework-ApplicationServices
           pip install -q -e .
           sw_vers; ls /Applications | grep -iE "chrome|firefox|edge|safari" || true
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where service in ('kTCCServiceAccessibility','kTCCServicePostEvent','kTCCServiceScreenCapture')" || true
-      - run: perl -e "alarm 600; exec @ARGV" python -u trial/mac_own.py
+      - if: matrix.app == 'electron'
+        run: |
+          mkdir /tmp/el && cd /tmp/el && npm init -y >/dev/null && npm i electron 2>&1 | tail -3; ls node_modules/.bin
+          echo "ELECTRON=/tmp/el/node_modules/.bin/electron" >> "$GITHUB_ENV"
+      - run: perl -e "alarm 600; exec @ARGV" python -u trial/mac_apps.py ${{ matrix.app }}

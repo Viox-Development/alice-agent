@@ -153,7 +153,11 @@ def test_an_emoji_the_app_dropped_is_said(world):
 def test_a_field_that_holds_what_it_held_is_said_and_a_line_that_was_sent_is_not(world):
     api, hand, _ = world
     hand.click(30, 30)
+<<<<<<< HEAD
     api.holds = ["old"] * 40
+=======
+    api.holds = ["old"] * 60
+>>>>>>> origin/main
     with pytest.raises(ToolError, match="held before"):
         hand.text("new")
     api.holds = ["", ""]

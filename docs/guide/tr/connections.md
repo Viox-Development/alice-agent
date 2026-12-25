@@ -41,6 +41,14 @@ alice connect gmail --account school
 ALICE maili göndermeden önce sana gösterir. Önemli bir mail gelince söyler; hangisinin önemli sayılacağını
 `[gmail] notify_query` belirler, Gmail araması gibi yazılır.
 
+**Bulut sohbetlerinde.** [ALICE hesabın](phone.md) varsa Ayarlar → Bağlantılar → **Bulut ve telefon** sayfasında her Gmail
+hesabının, takvimin ve Drive'ın bir anahtarı vardır. Sen açana kadar hepsi kapalıdır, **Evet, hepsi** dedikten sonra da.
+Açık olanın anahtarı sunucuda durur: bilgisayarın kapalıyken de bulut sohbeti onu okur ve içinde değişiklik yapar ama
+mail göndermez, taslak bırakır. Kapatırsan ya da bilgisayarda bağlantıyı kesersen, bilgisayar çevrimiçiyken bir dakika kadar
+sonra sunucudan silinir. Sunucunun erişimini hemen bitirmek için
+[Google hesabından](https://myaccount.google.com/connections) ALICE'in erişimini kaldır; o zaman bilgisayarında da yeniden
+giriş yaparsın. Spotify ve kendi yazdığın bağlantılar bilgisayarda kalır.
+
 ## Bağlantısı olmayan siteler
 
 WhatsApp, Instagram ve TikTok kişisel hesaplar için bir şey sunmuyor. ALICE onları senin gibi tarayıcıdan kullanır:

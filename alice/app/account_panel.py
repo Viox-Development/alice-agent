@@ -582,7 +582,7 @@ class AccountPanel:
             lists = chats.read_all(items.ClientIO(self._need(), "devices"))
             return {"pcs": [{k: p[k] for k in ("host", "name", "updated")} | {"count": len(p["chats"])} for p in lists],
                     "chats": chats.merged(lists)}
-        if action in ("secrets", "secret_where", "secret_env"):
+        if action in ("secrets", "secret_where", "secret_env", "secret_conn"):
             return self._secrets(action, d)
         if action in ("upload", "upload_start", "upload_stop"):
             return self._upload(action, d)
@@ -635,10 +635,11 @@ class AccountPanel:
         return out
 
     def _secrets(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
-        """The provider logins and .env keys the account sync carries (alice/sync/logins.py): where each one is, and the
+        """The provider logins, .env keys and Google connections (connections.py) the account sync carries (alice/sync/logins.py): where each one is, and the
         user's choices. Never the secrets themselves."""
         from alice.app import cliproxy
         from alice.config import alice_home, read_env
+        from alice.sync import connections as cn
         from alice.sync import items, migration
         from alice.sync import logins as lg
         from alice.sync.pc import hurry
@@ -651,8 +652,13 @@ class AccountPanel:
             elif action == "secret_env":
                 lg.set_env(home, str(d.get("name") or ""), d.get("on") is True)
                 hurry()
+            elif action == "secret_conn":
+                cn.choose(home, self._need().account, str(d.get("name") or ""), d.get("on") is True)
+                hurry()
         except ValueError as e:
             raise cl.AccountClientError(str(e)) from None
         c = self._need()
-        return lg.overview({v: items.ClientIO(c, v) for v in lg.VAULTS}, cliproxy.home() / "auths", home, read_env(),
-                           migration.all_keys(home, c.account))
+        ios = {v: items.ClientIO(c, v) for v in lg.VAULTS}
+        out = lg.overview(ios, cliproxy.home() / "auths", home, read_env(), migration.all_keys(home, c.account))
+        out["connections"] = cn.overview(ios["cloud"], home, c.account, cn.here())
+        return out
