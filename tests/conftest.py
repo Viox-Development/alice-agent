@@ -468,6 +468,14 @@ def google_by_the_api(monkeypatch):
     monkeypatch.setattr(google_mcp, "_refused", dict.fromkeys(google_mcp.SERVERS, float("inf")))
 
 
+@pytest.fixture(autouse=True)
+def no_shared_google_client(monkeypatch):
+    """Nobody asks the real account server for ALICE's Google client; test_shared_google.py undoes it."""
+    from alice.connect import shared_google
+
+    monkeypatch.setattr(shared_google, "_known", (float("inf"), {}))
+
+
 @pytest.fixture(autouse=True, scope="session")
 def no_cliproxy_download():
     """A test that builds the app server must not download CLIProxyAPI from GitHub and start it. Session-wide, so a

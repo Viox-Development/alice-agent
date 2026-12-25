@@ -22,7 +22,12 @@ Terminalde `alice connect` hepsini listeler, `alice connect spotify` giriş yapa
 
 ## Google
 
-Google bir kereliğine kendi istemcini oluşturmanı ister. Ücretsiz, on dakika kadar sürer, ALICE adım adım götürür:
+Servisler sayfasında Google'ın altında **Bağlan** görüyorsan bas, hesabını seç, bu kadar. ALICE o zaman kendi Google
+istemcisiyle giriş yapar. Tokenların bilgisayarında kalır; ALICE'in sunucusu yalnız giriş yaparken ve giriş yenilenirken
+istemcinin anahtarını ekler, hiçbir şey saklamaz. Orada henüz olmayan Google servisleri, tarayıcıdaki ALICE ve bulut
+sohbetleri için aşağıdaki gibi kendi istemcin gerekir.
+
+Google böyle bir istemciyi bir kereliğine oluşturmanı ister. Ücretsiz, on dakika kadar sürer, ALICE adım adım götürür:
 Servisler sayfasında **Google** bölümünü aç ya da şunu çalıştır:
 
 ```bash

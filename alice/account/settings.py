@@ -1,4 +1,5 @@
-"""The account server's own settings: [server], [server.mail], [server.google] and [server.web] in <ALICE_SERVER_ROOT>/config.toml.
+"""The account server's own settings: [server], [server.mail], [server.google],
+[server.google_tools] and [server.web] in <ALICE_SERVER_ROOT>/config.toml.
 
 Secrets are never in that file: `password_file` and `client_secret_file` name files that only the server's user can
 read, outside its data folder (the deploy keeps them in /etc/alice, which the account cores can't see). A part that
@@ -32,11 +33,23 @@ class Mail:
     per_day: int = 90  # codes a day, all addresses together (Resend's free plan stops at 100)
 
 
+GOOGLE_SERVICES = ("google_calendar", "google_workspace", "gmail")
+
+
 @dataclass(frozen=True)
 class Google:
     client_id: str
     client_secret: str = field(repr=False)
     logo: bytes = field(default=b"", repr=False)  # Google's own picture for its button: an SVG or a PNG
+
+
+@dataclass(frozen=True)
+class GoogleTools:
+    """The Google client ALICE's users sign in to Gmail, Calendar and Drive with (alice/account/google_tools.py)."""
+
+    client_id: str
+    client_secret: str = field(repr=False)
+    services: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -76,6 +89,7 @@ class Settings:
     mail: Mail | None = None
     google: Google | None = None
     web: Web | None = None
+    google_tools: GoogleTools | None = None
     password_signup: bool = False  # tests only: /v1/signup without the owner's invitation; no config key turns it on
     problems: tuple[str, ...] = ()
 
@@ -122,10 +136,23 @@ def _mail(t: dict[str, Any]) -> Mail:
     return Mail(host, port, user, _secret(t.get("password_file"), "[server.mail] password_file"), sender, per_day)
 
 
-def _google(t: dict[str, Any]) -> Google:
+def _client_id(t: dict[str, Any], what: str) -> str:
     client = str(t.get("client_id") or "").strip()
     if not re.fullmatch(r"[0-9A-Za-z._-]+\.apps\.googleusercontent\.com", client):
-        raise ValueError("[server.google] needs client_id (…apps.googleusercontent.com)")
+        raise ValueError(f"[{what}] needs client_id (…apps.googleusercontent.com)")
+    return client
+
+
+def _google_tools(t: dict[str, Any]) -> GoogleTools:
+    services = t.get("services")
+    if not isinstance(services, list) or not services or not set(map(str, services)) <= set(GOOGLE_SERVICES):
+        raise ValueError(f"[server.google_tools] services must list some of {', '.join(GOOGLE_SERVICES)}")
+    return GoogleTools(_client_id(t, "server.google_tools"),
+                       _secret(t.get("client_secret_file"), "[server.google_tools] client_secret_file"), tuple(services))
+
+
+def _google(t: dict[str, Any]) -> Google:
+    client = _client_id(t, "server.google")
     logo = b""
     if t.get("logo"):
         try:
@@ -167,7 +194,7 @@ def load(root: Path) -> Settings:
         problems.append(f"[server] signups_per_day must be a whole number from 1; using {DEFAULT_SIGNUPS}")
         daily = DEFAULT_SIGNUPS
     parts: dict[str, Any] = {}
-    for name, make in (("mail", _mail), ("google", _google), ("web", _web)):
+    for name, make in (("mail", _mail), ("google", _google), ("web", _web), ("google_tools", _google_tools)):
         if isinstance(t.get(name), dict):
             try:
                 parts[name] = make(t[name])

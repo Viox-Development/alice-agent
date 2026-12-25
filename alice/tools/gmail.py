@@ -52,12 +52,12 @@ def accounts() -> list[str]:
     return [n[len(PREFIX):] for n in store.names() if n.startswith(PREFIX) and store.get(n).get("access_token")]
 
 
-def _creds(name: str = "") -> tuple[str, str]:
+def _creds(name: str, new: bool = False) -> tuple[str, str]:
     from alice.connect import oauth
 
-    cid, secret = oauth.client(name, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
+    cid, secret = (oauth.client_to_connect if new else oauth.client)(name, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
     if not cid:
-        raise ToolError("GOOGLE_CLIENT_ID is missing: add it to ~/.alice/.env (Google Cloud → OAuth client, Desktop app)")
+        raise ToolError("GOOGLE_CLIENT_ID is missing: set up Google in Settings → Connections → Services")
     return cid, secret
 
 
@@ -65,8 +65,8 @@ def connect(account: str, emit=print) -> str:
     """Get permission in the browser and save the account. Returns the connected e-mail address."""
     from alice.connect import oauth, store
 
-    cid, secret = _creds()
     name = PREFIX + account
+    cid, secret = _creds(name, new=True)
     oauth.authorize(auth(), name, cid, secret, emit=emit)
     try:
         email = str(_get(account, "/profile").get("emailAddress") or "")

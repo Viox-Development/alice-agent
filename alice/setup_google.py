@@ -101,6 +101,8 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
         env_path: Path | None = None, downloads: Path | None = None) -> int:
     from alice.config import alice_home
 
+    from alice.connect import shared_google
+
     env_path = env_path or alice_home() / ".env"
     say(_("Google Calendar + Gmail setup. Each step opens a page in the browser; press Enter when you're done."))
     if os.environ.get("GOOGLE_CLIENT_ID", "").strip():
@@ -111,6 +113,9 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
               "agent' and save; turn on the servers at {servers}; then connect each account once more.",
               url=STEPS[CLIENT_STEP][1], servers=STEPS[SERVER_STEP][1]))
     else:
+        if shared_google.offered():
+            say(_("You may not need this: ALICE has a Google client of her own. Try Settings → Connections → Services → Google first, "
+                  "or `alice connect google_calendar`. The steps below make one that is only yours."))
         for i, (title, url, how) in enumerate(STEPS, 1):
             say(f"\n{i}/{len(STEPS)} {_(title)}: {_(how)}")
             open_url(url)
@@ -189,8 +194,8 @@ def setup_cmd(argv: list[str]) -> int:
         if m is None:
             return False
         try:
-            oauth.authorize(m.auth, m.name, os.environ.get("GOOGLE_CLIENT_ID", ""),
-                            os.environ.get("GOOGLE_CLIENT_SECRET", ""), emit=lambda s: console.print(f"[dim]{s}[/]"))
+            cid, secret = oauth.client_to_connect(m.name, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
+            oauth.authorize(m.auth, m.name, cid, secret, emit=lambda s: console.print(f"[dim]{s}[/]"))
             return True
         except oauth.OAuthError as e:
             console.print(f"[red]{escape(str(e))}[/]")
