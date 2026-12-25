@@ -101,6 +101,20 @@ def test_a_click_presses_the_button_whose_words_lie_there_and_the_users_app_stay
     assert hand.keyboard_window() == 7 and hand.types_elsewhere() and hand.users_window() == USERS.rect and hand.window_now() == (7, 7)
 
 
+def test_a_canvas_is_not_pressed_at_another_place_than_the_point(world):
+    api, hand, now = world
+    press = frozenset({"AXPress", "AXShowMenu"})
+    api.things |= {(200, 200): Thing("drawing", "AXImage", actions=press, rect=(150, 150, 280, 280)), (60, 60): Thing("icon", "AXImage", actions=press, rect=(50, 50, 82, 82)),
+                   (290, 290): Thing("photo", "AXImage", rect=(150, 150, 300, 300))}
+    api.parents |= {"drawing": Thing("block", "AXGroup", actions=press), "block": Thing("page", "AXWebArea"), "photo": Thing("link", "AXLink", actions=press)}
+    with pytest.raises(NotOwn, match="as a whole"):
+        hand.click(200, 200)
+    assert not api.pressed and now[0] < 0.1
+    hand.click(60, 60)
+    hand.click(290, 290)
+    assert api.pressed == ["icon", "link"]
+
+
 def test_an_app_that_comes_to_the_front_goes_back(world):
     api, hand, _ = world
     api.comes_up = True
@@ -174,6 +188,24 @@ def test_a_page_of_safari_doesnt_tell_the_caret_so_it_is_the_field_she_clicked(w
     api.focused = lambda thing: None  # no answer isn't a no
     hand.text("z")
     assert api.sent[-1] == (70, "z")
+
+
+def test_firefox_names_the_page_so_it_is_the_field_she_clicked_until_tab(world):
+    api, hand, _ = world
+    page, secret = Thing("page", "AXWebArea", name="Mail"), Thing("secret", "AXTextField", "AXSecureTextField", "Password")
+    api.things[50, 50] = secret
+    api.caret, api.focused = lambda pid: page, lambda thing: False
+    hand.click(30, 30)
+    hand.text("x")
+    assert api.sent == [(70, "x")] and hand.field() == ("To", "")
+    hand.click(50, 50)
+    assert hand.field() == ("Password", "password")
+    hand.keys(["tab"], [1])
+    with pytest.raises(ToolError, match="caret"):  # where to, nobody says
+        hand.text("y")
+    api.caret = lambda pid: Thing("other", "AXTextField")  # another field has it: the click didn't move it
+    with pytest.raises(NotOwn, match="take the caret"):
+        hand.click(30, 30)
 
 
 @pytest.mark.parametrize("wakes", [True, False])

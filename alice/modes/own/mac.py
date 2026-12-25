@@ -39,6 +39,8 @@ SYSTEM_KEYS = frozenset({"capslock", "fn", "f11", "volumeup", "volumedown", "vol
 FIELDS = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
 PRESSES = frozenset({"AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab"})
 WHOLE = frozenset({"AXApplication", "AXWindow", "AXSheet", "AXWebArea", "AXScrollArea"})  # nothing above these is the thing under the point
+PICTURES = frozenset({"AXImage", "AXCanvas"})
+ICON = 64  # px: in a picture that is larger both ways it matters where it is pressed (a canvas, a map)
 UP = 6  # parents looked at: the words on a button are a thing of their own
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 ANSWERS = 0.6  # s an app has to say what lies at a point: Chromium gives its last answer first and looks meanwhile
@@ -84,6 +86,7 @@ class MacHand(OwnHand):
         self._front_then = 0
         self._woken: set[int] = set()  # browsers asked for all of their accessibility
         self._caret: tuple[int, Thing] | None = None  # the field she clicked, and its window
+        self._silent = 0  # its window, when the app says neither that it has the caret nor that it has lost it
 
     def free(self) -> None:
         self._grip.clear()
@@ -119,9 +122,13 @@ class MacHand(OwnHand):
         if thing.role in FIELDS:
             self.api.focus(thing)
             end = self.clock() + FOCUS
+            self._silent = 0
             while not self.api.focused(thing):
                 if self.clock() >= end:
-                    raise NotOwn("the text field at that point doesn't take the caret while its window is behind")
+                    if (there := self.api.caret(window.pid)) is None or there.role not in WHOLE:
+                        raise NotOwn("the text field at that point doesn't take the caret while its window is behind")
+                    self._silent = window.number  # Firefox gives it the caret and names the page; what she types is looked for in the field
+                    break
                 self.sleep(0.02)
             self._caret = window.number, thing
         elif not self.api.press(thing if "AXPress" in thing.actions else self._awake(window, x, y)):
@@ -132,18 +139,24 @@ class MacHand(OwnHand):
     def _pressable(self, window: Window, x: int, y: int) -> Thing:
         end = self.clock() + ANSWERS
         while True:
+            picture = False
             thing = self.api.thing_at(window.pid, x, y)
             if thing is not None and not thing.holds(x, y):
                 thing = None  # beside the point: an answer about the one asked before
             for _ in range(UP):
                 if thing is None or thing.role in WHOLE:
                     break
-                if thing.role in FIELDS | PRESSES or "AXPress" in thing.actions:
+                picture = picture or thing.role in PICTURES and thing.rect is not None and min(thing.rect[2] - thing.rect[0], thing.rect[3] - thing.rect[1]) > ICON
+                if thing.role in FIELDS | PRESSES or "AXPress" in thing.actions and not picture:
                     return thing
                 thing = self.api.parent(thing)
+            if picture:
+                break
             if self.clock() >= end:
                 break
             self.sleep(0.1)
+        if picture:  # Chromium presses a canvas at its corner, whatever the point
+            raise NotOwn("a picture or a canvas can be pressed only as a whole there, not at a point in it, without the user's own mouse")
         raise NotOwn("nothing at that point can be pressed without the user's own mouse: macOS sends no click to a window behind")
 
     def _awake(self, window: Window, x: int, y: int) -> Thing:
@@ -214,6 +227,8 @@ class MacHand(OwnHand):
             return
         if len(key) == 1 and key.lower() not in LETTERS:
             raise NotOwn(f"ALICE's own keyboard on macOS has no {said}")
+        if key == "tab" and self._silent:
+            self._caret = None  # it has gone on, and nobody says where to
         code = LETTERS[key.lower()] if len(key) == 1 else KEYS[key]
         flags |= FN if key in FAR else 0
         with _hers(*names):
@@ -253,11 +268,13 @@ class MacHand(OwnHand):
             raise ToolError(f"typed, but '{window.app}' took no {lost} from the keyboard; the field has the rest")
 
     def _caret_in(self, window: Window) -> Thing | None:
-        """The field with the caret. Safari doesn't tell for a page while its window is behind: there it is the one she clicked."""
-        end = self.clock() + CARET
+        """The field with the caret. Safari and Firefox don't tell for a page while its window is behind: there it is the one she clicked."""
+        end, silent = self.clock() + CARET, self._silent == window.number
         while True:
-            if (thing := self.api.caret(window.pid)) is not None:
+            if (thing := self.api.caret(window.pid)) is not None and not (silent and thing.role in WHOLE):
                 return thing
+            if silent:
+                return self._caret[1] if self._caret is not None else None
             if self._caret is not None and self._caret[0] == window.number and self.api.focused(self._caret[1]):
                 return self._caret[1]
             if self.clock() >= end:
