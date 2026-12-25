@@ -88,7 +88,8 @@ BACKGROUND_MAC = BACKGROUND_OWN + """
   On this Mac your hand presses buttons and links, clicks into fields and types, one left click at a time. It has no double or
   right click, wheel, drag, drawing or Command shortcut: `hand_over` a request that needs one."""
 BACKGROUND_MENUS = BACKGROUND_OWN + """
-  A menu that a right click opens takes the user's keyboard, so your hand closes it again: look for a button or a shortcut instead."""
+  A menu would take the user's keyboard, so there is no right click, and a list that drops down is closed again: look for a button or
+  a shortcut, else `hand_over`."""
 BACKGROUND_NONE = """You have no mouse of your own on this computer, so there `hand_over` every
   request that needs one, at once: the main model has other ways. Only the media keys you press yourself."""
 BACKGROUND_OFF = """It is off on this computer: under Wayland ALICE can't see which window is

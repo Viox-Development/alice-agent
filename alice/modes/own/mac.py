@@ -2,12 +2,12 @@
 
 macOS gives a mouse event only to the app under the one system pointer, and drops one that is simply posted to a process. So:
 
-- a click presses what lies under the point through Accessibility (`AXPress`), or puts the caret into a text field (`AXFocused`):
-  nothing on the screen changes but what it does;
-- what Accessibility can't press at that point, a double, right or middle click, the wheel, hovering, a drag and Command
+- a click presses what lies under the point through Accessibility (`AXPress`): nothing on the screen changes but what it does;
+- what Accessibility can't press at that point, a click into a field, a double or middle click, the wheel, hovering, a drag and Command
   shortcuts are real events (mac_events.py). The app takes itself for the active one meanwhile, for a tenth of a second or as long
   as a drag lasts. That rests on calls Apple doesn't document: where they are missing or have no effect, these are refused
-  (`NotOwn`) and the rest works as before;
+  (`NotOwn`), and a field gets the caret through Accessibility (`AXFocused`);
+- a right click is refused: the menu it opens takes the user's keyboard;
 - keys and text go as keyboard events to the process of that window, which need none of that."""
 
 from __future__ import annotations
@@ -57,6 +57,9 @@ MENU = 0.25  # s an app has to open a menu, which takes the user's keyboard
 NOTCHES, LINES = 60, 3  # of the wheel in one input; lines in a notch
 BUTTONS = {"left": 0, "right": 1, "middle": 2}
 NOT_REAL = "is only for the user's own mouse and keyboard on this Mac"
+# Measured in TextEdit and Chrome: some menus open only after a second or more, and letters the user typed then went into the app or were lost
+NO_MENUS = "a right click opens a menu, and on macOS that takes the user's keyboard; look for a button or a shortcut that does the same"
+MENU_ROLES = frozenset({"AXPopUpButton", "AXMenuButton"})
 
 
 @dataclass(frozen=True)
@@ -90,7 +93,7 @@ class Thing:
 
 
 class _Refused(NotOwn):
-    """An app answered a press with an error."""
+    """It was tried: an app answered a press with an error, or a clicked field took no caret."""
 
 
 class MacHand(OwnHand):
@@ -136,6 +139,8 @@ class MacHand(OwnHand):
         if clicks <= 0:
             return self.move(x, y)
         self._emergency()
+        if button == "right":
+            raise NotOwn(NO_MENUS)
         window = self._window_there(x, y)
         if button == "left" and clicks == 1 and not self._grip:
             try:
@@ -145,8 +150,8 @@ class MacHand(OwnHand):
             except NotOwn:
                 if not self._can(window):
                     raise
-        kind = "a double click" if clicks > 1 else f"a {button} click" if button != "left" else f"a click with {'+'.join(self._grip)}" if self._grip else "this click"
-        with self._active(window, kind):
+        kind = "a double click" if clicks > 1 else "a middle click" if button == "middle" else f"a click with {'+'.join(self._grip)}" if self._grip else "this click"
+        with self._active(window, kind) as front:
             self._moved(x, y, show=False)
             self._send(window, MOVED, x, y)
             self.sleep(OVER)
@@ -155,9 +160,8 @@ class MacHand(OwnHand):
                 if n < clicks:
                     self.sleep(max(interval - HELD, OVER))
             self._caret, self._silent, self._struck = None, 0, window.number
-            self._mine(window)
-            if button != "middle":
-                self._no_menu(window)
+            self._mine(window, front)
+            self._no_menu(window)
 
     def _window_there(self, x: int, y: int) -> Window:
         window = self.api.window_at(x, y)
@@ -171,22 +175,37 @@ class MacHand(OwnHand):
         thing = self._pressable(window, x, y)
         self._moved(x, y, show=False)
         if thing.role in FIELDS:
-            self.api.focus(thing)
+            before, real = self._front(), self._can(window)
+            if real:  # told to take the caret, Safari comes to the front, and the user's letters go into the field
+                try:
+                    with self._active(window, "a click into a field"):
+                        self._send(window, MOVED, x, y)
+                        self.sleep(OVER)
+                        self._strike(window, x, y, 0, 1)
+                except NotOwn:
+                    real = False
+            if not real:
+                self.api.focus(thing)
             end = self.clock() + FOCUS
             self._silent = 0
             while not self.api.focused(thing):
                 if self.clock() >= end:
                     if (there := self.api.caret(window.pid)) is None or not there.around(thing):
-                        raise NotOwn("the text field at that point doesn't take the caret while its window is behind")
+                        raise (_Refused if real else NotOwn)("the text field at that point doesn't take the caret while its window is behind")
                     self._silent = window.number  # Firefox gives it the caret and names its whole window; what she types is looked for in the field
                     break
                 self.sleep(0.02)
-            self._caret = window.number, thing
-        elif not self.api.press(thing if "AXPress" in thing.actions else self._awake(window, x, y)):
+            self._caret, self._struck = (window.number, thing), 0
+            self._mine(window, before)
+            self._keep_front(front, window.pid)
+            return
+        if not self.api.press(thing if "AXPress" in thing.actions else self._awake(window, x, y)):
             raise _Refused("the thing at that point refused to be pressed without the user's own mouse")
         self._struck = 0
         self._mine(window)
         self._keep_front(front, window.pid)
+        if thing.role in MENU_ROLES:
+            self._no_menu(window)
 
     # ------------------------------------------------------------------ real events
     def _can(self, window: Window) -> bool:
@@ -194,10 +213,11 @@ class MacHand(OwnHand):
         return self.api.real() is not None and window.pid != self.api.active_pid()
 
     @contextmanager
-    def _active(self, window: Window, what: str) -> Iterator[None]:
+    def _active(self, window: Window, what: str) -> Iterator[int]:
+        """Gives the window that is in front."""
         over = self._activate(window, what)
         try:
-            yield
+            yield over[0].number if over else self._front()
             self.sleep(AFTER)
         finally:
             self._deactivate(window, over)
@@ -262,15 +282,15 @@ class MacHand(OwnHand):
             if self.clock() >= end:
                 return
             self.sleep(0.01)
-        self.api.real().tell(window.pid, window.number, False)  # first: else the user's next letters go into this app once the menu has closed
+        if (real := self.api.real()) is not None:
+            real.tell(window.pid, window.number, False)  # first: else the user's next letters go into this app once the menu has closed
         for _ in range(5):
             for down in (True, False):
                 self.api.key(window.pid, KEYS["escape"], 0, down, "")
             self.sleep(0.05)
             if not self.api.menu(window.pid):
                 break
-        raise NotOwn("a menu opened there, and it takes the user's keyboard as long as it is open, so it was closed again. "
-                     "Shortcuts and the app's own buttons may do the same")
+        raise NotOwn("a menu opened there, and it takes the user's keyboard as long as it is open, so it was closed again. ui_act can choose from a list by name")
 
     def _pressable(self, window: Window, x: int, y: int) -> Thing:
         end = self.clock() + ANSWERS
@@ -311,9 +331,9 @@ class MacHand(OwnHand):
         """An app that brings itself to the front because of her press goes back; not when the user went there."""
         if not front or front == pid:
             return
-        end, at = self.clock() + FRONT, self.api.cursor()
+        end = self.clock() + FRONT
         while self.clock() < end:
-            if self.api.active_pid() == pid and self.api.cursor() == at:
+            if self.api.active_pid() == pid and not self.api.user_pressed(FRONT):
                 self.api.activate(front)
                 return
             self.sleep(0.02)
@@ -334,7 +354,7 @@ class MacHand(OwnHand):
         self.sleep(OVER)
         self._send(window, DOWN[BUTTONS[button]], x, y, BUTTONS[button], 1)
         self._caret, self._silent, self._struck = None, 0, window.number
-        self._mine(window)
+        self._mine(window, over[0].number if over else None)
         self._put_back(window, over, UP_COMES)
 
     def mouse_up(self) -> None:
@@ -482,9 +502,11 @@ class MacHand(OwnHand):
         return window
 
     # ------------------------------------------------------------------ for the checks in front of the hand
-    def _mine(self, window: Window) -> None:
+    def _mine(self, window: Window, front: int | None = None) -> None:
+        """front: the window in front before the press, where that may have brought another one up. Asked too late, the user would
+        seem to have gone to their own window since, and her next text would go there."""
         self.window = self._worked = window.number
-        self._window_since, self._front_then = self.clock(), self._front()
+        self._window_since, self._front_then = self.clock(), self._front() if front is None else front
 
     def _front(self) -> int:
         return w.number if (w := self.api.active()) is not None else 0
@@ -597,6 +619,10 @@ class MacOS:
         app = self.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
         if app is not None:
             app.activateWithOptions_(0)
+
+    def user_pressed(self, seconds: float) -> bool:
+        """Has the user pressed a mouse button in these last seconds? What ALICE posts to a process isn't counted there."""
+        return self.q.CGEventSourceSecondsSinceLastEventType(self.q.kCGEventSourceStateHIDSystemState, self.q.kCGEventLeftMouseDown) < seconds
 
     def alive(self, pid: int) -> bool:
         app = self.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)

@@ -153,14 +153,15 @@ has the caret, so the field she clicked counts until she presses Tab.
 A canvas or a large picture names one press for all of it: Chrome and Electron then put it at its corner, Firefox in its middle. A
 click at a point in one is never done that way.
 
-What accessibility can't press at a point, a double, right or middle click, the wheel, hovering, drags and Command shortcuts are real
+What accessibility can't press at a point, a click into a field, a double or middle click, the wheel, hovering, drags and Command shortcuts are real
 events (`mac_events.py`). A process takes them when the event carries the number of its window and the point inside it
 (`CGEventSetWindowLocation`), and when it takes itself for the active app and that window for the key window. Three records from
 SkyLight say so (`SLPSPostEventRecordTo`), and one takes it back a tenth of a second after the input. The app in front hears nothing
 of it: in the runs on macOS every letter the user typed meanwhile arrived in their own window.
 
 - **A left press brings the window up,** as a click does anywhere. What lay over it is put back at once, the user's window last.
-- **A menu takes the user's keyboard** as long as it is open. One that her click opens is closed with Escape and said.
+- **A menu takes the user's keyboard** as long as it is open. Some open only after a second or more, and letters the user typed then
+  went into TextEdit's selected text. So a right click is refused, and a menu that a left click opens is closed with Escape and said.
 - **In the app the user is in** there are no real events: it has one window with the keyboard, and that is theirs.
 - **A drag** moves in web pages as a pointer without a button (`buttons` is 0): Chromium and Firefox ask the system what is pressed.
   A page that remembers its own `mousedown` draws, one that looks at `buttons` doesn't.

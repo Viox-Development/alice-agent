@@ -116,7 +116,7 @@ def test_on_a_mac_the_model_is_told_whether_real_clicks_are_there(monkeypatch):
     for there in (True, False):
         monkeypatch.setattr(mac_events, "there", lambda there=there: there)
         said.append(s._background())
-    assert said == [one_model_bar.BACKGROUND_MENUS, one_model_bar.BACKGROUND_MAC] and "wheel" in said[1] and "wheel" not in said[0]
+    assert said == [one_model_bar.BACKGROUND_MENUS, one_model_bar.BACKGROUND_MAC] and "wheel" in said[1] and "right click" in said[0]
 
 
 def ask(name, **args):
