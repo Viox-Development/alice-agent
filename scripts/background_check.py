@@ -1,6 +1,6 @@
 """Background mode in the user's own browser on a real Windows desktop (#1828), with a user who works in another window meanwhile.
 
-    python scripts/background_check.py [folder for the pictures]
+    python scripts/background_check.py [folder for the pictures] [--only Firefox] [--times 5]
 
 For each of Chrome, Edge and Firefox that is there: the browser stands open on some page, and in a window beside it a user types
 without a pause and moves the mouse. ALICE opens a site (`windows`), fills in its form (`hands`: Turkish letters, an e-mail
@@ -15,6 +15,7 @@ No model and no account is used; the places on the page come from the page itsel
 
 from __future__ import annotations
 
+import argparse
 import itertools
 import json
 import os
@@ -202,7 +203,7 @@ class Check:
             pic = s.grab(s.monitors[1])
             mss.tools.to_png(pic.rgb, pic.size, output=str(self.out / f"{name}.png"))
 
-    def run(self) -> None:
+    def run(self, only: str | None = None, times: int = 1) -> None:
         import win32api
         import win32con
 
@@ -219,8 +220,8 @@ class Check:
         cfg = Path(os.environ["ALICE_HOME"]) / "config.toml"
         cfg.write_text(re.sub(r"(?m)^background_mode = false", "background_mode = true", cfg.read_text(encoding="utf-8")), encoding="utf-8")
         self.config = load_config()
-        found = programs()
-        self.expect(found, f"browsers: {', '.join(n for n, _ in found) or 'none'}")
+        found = [(n, exe) for n, exe in programs() if only in (None, n)] * times
+        self.expect(found, f"browsers: {', '.join(dict.fromkeys(n for n, _ in found)) or 'none'}")
         site, user = Site(), User()
         try:
             for name, exe in found:
@@ -242,8 +243,7 @@ class Check:
         from alice.tools.base import ToolContext
 
         site.rows.clear()
-        profile = HOME / name
-        profile.mkdir()
+        profile = Path(tempfile.mkdtemp(prefix=name, dir=HOME))
         if name == "Firefox":
             (profile / "user.js").write_text("".join(f'user_pref("{k}", {v});\n' for k, v in {
                 "browser.aboutwelcome.enabled": "false", "browser.shell.checkDefaultBrowser": "false", "datareporting.policy.dataSubmissionEnabled": "false",
@@ -337,12 +337,17 @@ class Check:
 
 
 def main() -> None:
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "background")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?", default="background")
+    ap.add_argument("--only", help="one browser")
+    ap.add_argument("--times", type=int, default=1, help="each browser so often, each time new")
+    args = ap.parse_args()
+    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     threading.Timer(600, lambda: os._exit(3)).start()
     c = Check(out)
     try:
-        c.run()
+        c.run(args.only, args.times)
     except Exception:  # noqa: BLE001
         c.failed = True
         c.say(traceback.format_exc())
