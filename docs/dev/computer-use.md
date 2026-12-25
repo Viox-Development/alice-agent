@@ -255,6 +255,7 @@ These need a real Windows screen. All but the ones marked *by hand* also run as 
 | Script | |
 |---|---|
 | `scripts/hands_check.py` | every kind of step `hands` can do |
+| `scripts/background_check.py` | Background mode in Chrome, Edge and Firefox: open a site, fill in its form, scroll and press, while a user types in another window. Every letter of theirs, the front window and the pointer are watched |
 | `scripts/steady_check.py` | the helpers above, and what they cost in time |
 | `scripts/aim_check.py` | where a press lands when a list slides in that moment, or the user's pointer lies on the same window; `ALICE_FROM` puts an older version beside it, *by hand* |
 | `scripts/screens_check.py` | whether she stays on the monitor of the job; needs two monitors, *by hand* |
