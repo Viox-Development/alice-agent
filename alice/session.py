@@ -484,8 +484,17 @@ def _meta_path() -> Path:
 
 def load_meta() -> dict[str, dict[str, Any]]:
     try:
-        data = json.loads(_meta_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return _read_meta()
+    except OSError:
+        return {}
+
+
+def _read_meta() -> dict[str, dict[str, Any]]:
+    """Raises OSError when the file is there but can't be read: a change written on top of {} would drop the name and
+    pin of every other chat."""
+    try:
+        data = json.loads(_read_text(_meta_path()))
+    except (FileNotFoundError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -540,7 +549,7 @@ def ensure_title(router: Any, session_id: str, messages: list[dict[str, Any]]) -
 
 
 def _set_meta(session_id: str, **fields: Any) -> dict[str, Any]:
-    meta = load_meta()
+    meta = _read_meta()
     row = dict(meta.get(session_id) or {})
     for k, v in fields.items():
         if v in ("", None, False):
@@ -552,9 +561,7 @@ def _set_meta(session_id: str, **fields: Any) -> dict[str, Any]:
     else:
         meta.pop(session_id, None)
     _meta_path().parent.mkdir(parents=True, exist_ok=True)
-    tmp = _meta_path().with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(_meta_path())
+    _atomic_write(_meta_path(), json.dumps(meta, ensure_ascii=False, indent=1))
     return row
 
 
