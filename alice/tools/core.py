@@ -230,6 +230,12 @@ class Schedule(Tool):
                                      cwd=str(ctx.resolve(cwd)) if cwd else "")
             except ValueError as e:
                 raise ToolError(str(e)) from e
+            if passed := task.passed():
+                from datetime import datetime
+
+                raise ToolError(f"{passed:%Y-%m-%d %H:%M} has passed, it is {datetime.now():%Y-%m-%d %H:%M (%A)} now: this "
+                                "one-off job would wait a year. Correct the cron, or ask the user for the time. If the same "
+                                "day next year is really meant, set it up without once: it then repeats every year.")
             ts.add(task)
             from alice.core.service import read_state
 
