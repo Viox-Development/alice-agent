@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -237,13 +237,18 @@ def test_due_and_catch_up(tmp_path):
 
 
 def test_parse_task():
+    tomorrow = datetime.now() + timedelta(days=1)
     reply = '{"cron": "0 23 * * 0", "prompt": "D:/Unity klasörünü yedekle", "catch_up": true}'
     t = parse_task("her pazar gece unity projelerimi yedekle", FakeRouter(reply))
     assert t.cron == "0 23 * * 0" and t.catch_up
     assert not t.once
     one = parse_task("yarın 17:00'de toplantıyı hatırlat", FakeRouter(
-        '{"cron": "0 17 10 11 *", "prompt": "Toplantıyı hatırlat", "catch_up": true, "once": true}'))
+        f'{{"cron": "0 17 {tomorrow.day} {tomorrow.month} *", "prompt": "Toplantıyı hatırlat", "catch_up": true, "once": true}}'))
     assert one.once
+    hour_ago = datetime.now() - timedelta(hours=1)
+    with pytest.raises(ValueError, match="that time has passed"):
+        parse_task("bir saat önce ara", FakeRouter(
+            f'{{"cron": "{hour_ago.minute} {hour_ago.hour} {hour_ago.day} {hour_ago.month} *", "prompt": "ara", "once": true}}'))
 
 
 # ------------------------------------------------------------------ service
