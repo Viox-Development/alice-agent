@@ -190,10 +190,11 @@ def test_a_page_of_safari_doesnt_tell_the_caret_so_it_is_the_field_she_clicked(w
     assert api.sent[-1] == (70, "z")
 
 
-def test_firefox_names_the_page_so_it_is_the_field_she_clicked_until_tab(world):
+def test_firefox_names_its_window_so_it_is_the_field_she_clicked_until_tab(world):
     api, hand, _ = world
-    page, secret = Thing("page", "AXWebArea", name="Mail"), Thing("secret", "AXTextField", "AXSecureTextField", "Password")
-    api.things[50, 50] = secret
+    page = Thing("page", "AXGroup", "AXUnknown", "Mail", rect=(0, 0, 400, 300))  # as Firefox 161 does
+    api.things |= {(30, 30): Thing("field", "AXTextField", name="To", rect=(20, 20, 200, 40)),
+                   (50, 50): Thing("secret", "AXTextField", "AXSecureTextField", "Password", rect=(20, 45, 200, 65))}
     api.caret, api.focused = lambda pid: page, lambda thing: False
     hand.click(30, 30)
     hand.text("x")
@@ -203,9 +204,12 @@ def test_firefox_names_the_page_so_it_is_the_field_she_clicked_until_tab(world):
     hand.keys(["tab"], [1])
     with pytest.raises(ToolError, match="caret"):  # where to, nobody says
         hand.text("y")
-    api.caret = lambda pid: Thing("other", "AXTextField")  # another field has it: the click didn't move it
-    with pytest.raises(NotOwn, match="take the caret"):
-        hand.click(30, 30)
+    for other in (Thing("other", "AXTextField", rect=(0, 0, 400, 300)), Thing("list", "AXList", rect=(210, 0, 400, 300)), Thing("list", "AXList")):
+        api.caret = lambda pid, other=other: other  # something else has it: the click didn't move it
+        with pytest.raises(NotOwn, match="take the caret"):
+            hand.click(30, 30)
+    api.caret = lambda pid: Thing("page", "AXWebArea")
+    hand.click(30, 30)
 
 
 @pytest.mark.parametrize("wakes", [True, False])

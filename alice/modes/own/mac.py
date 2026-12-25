@@ -75,6 +75,12 @@ class Thing:
     def holds(self, x: int, y: int) -> bool:
         return self.rect is None or self.rect[0] <= x < self.rect[2] and self.rect[1] <= y < self.rect[3]
 
+    def around(self, other: Thing) -> bool:
+        """Is this the page or the window that the other thing is in, and not a thing beside it?"""
+        if self.role in FIELDS or self.rect is None or other.rect is None:
+            return self.role in WHOLE
+        return self.holds(other.rect[0], other.rect[1]) and self.holds(other.rect[2] - 1, other.rect[3] - 1)
+
 
 class MacHand(OwnHand):
     only_hers = True
@@ -125,9 +131,9 @@ class MacHand(OwnHand):
             self._silent = 0
             while not self.api.focused(thing):
                 if self.clock() >= end:
-                    if (there := self.api.caret(window.pid)) is None or there.role not in WHOLE:
+                    if (there := self.api.caret(window.pid)) is None or not there.around(thing):
                         raise NotOwn("the text field at that point doesn't take the caret while its window is behind")
-                    self._silent = window.number  # Firefox gives it the caret and names the page; what she types is looked for in the field
+                    self._silent = window.number  # Firefox gives it the caret and names its whole window; what she types is looked for in the field
                     break
                 self.sleep(0.02)
             self._caret = window.number, thing
@@ -271,7 +277,7 @@ class MacHand(OwnHand):
         """The field with the caret. Safari and Firefox don't tell for a page while its window is behind: there it is the one she clicked."""
         end, silent = self.clock() + CARET, self._silent == window.number
         while True:
-            if (thing := self.api.caret(window.pid)) is not None and not (silent and thing.role in WHOLE):
+            if (thing := self.api.caret(window.pid)) is not None and (not silent or thing.role in FIELDS):
                 return thing
             if silent:
                 return self._caret[1] if self._caret is not None else None
