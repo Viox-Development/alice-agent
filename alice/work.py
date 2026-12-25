@@ -19,16 +19,23 @@ from pathlib import Path
 from typing import Any
 
 from alice.config import alice_home
+from alice.session import _atomic_write, _read_text
 
 _lock = threading.Lock()
 MAX_CREATED = 300
 MAX_SUGGESTED = 30
 
 
-def _load(name: str) -> list[dict[str, Any]]:
+def _load(name: str, to_change: bool = False) -> list[dict[str, Any]]:
+    """to_change: the rows are about to be saved again, so a file that is there but can't be read raises OSError. Taken
+    for an empty one, saving would drop everything in it."""
     try:
-        data = json.loads((alice_home() / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(_read_text(alice_home() / name))
+    except (FileNotFoundError, ValueError):
+        return []
+    except OSError:
+        if to_change:
+            raise
         return []
     return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
 
@@ -36,9 +43,7 @@ def _load(name: str) -> list[dict[str, Any]]:
 def _save(name: str, rows: list[dict[str, Any]]) -> None:
     path = alice_home() / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    _atomic_write(path, json.dumps(rows, ensure_ascii=False, indent=1))
 
 
 # ----------------------------------------------------------------------- Create: files ALICE made
@@ -49,7 +54,7 @@ def record_created(files: list[dict[str, Any]], sid: str = "") -> None:
     now = time.time()
     list_created()  # the first file: gather the earlier ones before this one goes on top
     with _lock:
-        rows = _load("created.json")
+        rows = _load("created.json", to_change=True)
         paths = {str(f.get("path")) for f in files}
         rows = [r for r in rows if str(r.get("path")) not in paths]
         for f in files:
@@ -100,7 +105,7 @@ def list_created(include_archived: bool = False) -> list[dict[str, Any]]:
 
 def archive_created(path: str) -> bool:
     with _lock:
-        rows = _load("created.json")
+        rows = _load("created.json", to_change=True)
         hit = False
         for r in rows:
             if str(r.get("path")) == path:
@@ -118,7 +123,7 @@ def add_suggestion(title: str, prompt: str, why: str = "", source: str = "") -> 
     if not title or not prompt:
         raise ValueError("a suggestion needs a title and a prompt")
     with _lock:
-        rows = _load("suggested.json")
+        rows = _load("suggested.json", to_change=True)
         same = next((r for r in rows if r.get("title", "").lower() == title.lower()), None)
         if same:  # the same proposal again: refresh it, don't list it twice
             same.update({"prompt": prompt, "why": why.strip()[:600], "ts": time.time()})
@@ -138,7 +143,7 @@ def list_suggestions() -> list[dict[str, Any]]:
 def take_suggestion(sid: str) -> dict[str, Any] | None:
     """Remove the suggestion and return it (accepted or dismissed)."""
     with _lock:
-        rows = _load("suggested.json")
+        rows = _load("suggested.json", to_change=True)
         row = next((r for r in rows if r.get("id") == sid), None)
         if row is not None:
             _save("suggested.json", [r for r in rows if r is not row])
@@ -353,7 +358,7 @@ def feed_for(sid: str) -> list[dict[str, Any]]:
 
 def add_card(sid: str, after: int, kind: str, data: dict[str, Any]) -> dict[str, Any]:
     with _lock:
-        rows = _load("feed.json")
+        rows = _load("feed.json", to_change=True)
         row = {"id": secrets.token_hex(4), "sid": sid, "after": int(after), "ts": time.time(), "day": _day(),
                "kind": kind, **data}
         rows.append(row)
@@ -368,7 +373,7 @@ def card(cid: str) -> dict[str, Any] | None:
 def update_card(cid: str, data: dict[str, Any]) -> dict[str, Any] | None:
     """Change an open card's data in place (the same id, so the chat redraws it instead of adding another)."""
     with _lock:
-        rows = _load("feed.json")
+        rows = _load("feed.json", to_change=True)
         row = next((r for r in rows if r.get("id") == cid), None)
         if row is None:
             return None
@@ -379,7 +384,7 @@ def update_card(cid: str, data: dict[str, Any]) -> dict[str, Any] | None:
 
 def answer_card(cid: str, choice: str) -> dict[str, Any] | None:
     with _lock:
-        rows = _load("feed.json")
+        rows = _load("feed.json", to_change=True)
         row = next((r for r in rows if r.get("id") == cid), None)
         if row is None:
             return None
