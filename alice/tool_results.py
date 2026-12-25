@@ -56,6 +56,12 @@ def save(text: str, call_id: str, tool: str) -> Path | None:
     return path
 
 
+def first(text: str, limit: int, tool: str) -> str:
+    """The start of a result for a live voice model, which gets less of a long one. A page of read_file goes whole: the
+    file counts as read up to where the page says it ends."""
+    return text if tool in NO_PERSIST else text[:limit]
+
+
 def shape(text: str, limit: int, call_id: str, tool: str) -> str:
     """If over the limit, save the whole text and return head, tail and file path; otherwise return the text itself."""
     from alice.tools.base import truncate

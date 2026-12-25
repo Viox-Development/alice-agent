@@ -762,3 +762,15 @@ def test_heard_line_is_english_and_still_read_by_the_log_readers(tmp_path):
     m = anticipate._LINE.match(line)  # noqa: SLF001
     assert m is not None and m.group(4) == "Alice, hava nasıl?"
     assert any(rx.search(line) and rx.search(line).group(1) == "Alice, hava nasıl?" for rx in evals._LOG_RX)  # noqa: SLF001
+
+
+def test_a_page_of_a_file_reaches_the_live_model_whole():
+    """The file counts as read up to the end of the page: its end can't be cut off without a word (#1872)."""
+    page = "x" * 9000 + "\n... (9 more lines; continue with offset=80)"
+    sent = []
+    s = LiveSession.__new__(LiveSession)
+    s.agent, s.log = SimpleNamespace(_enable_groups_for=lambda **k: None, _execute_calls=lambda c: [ToolResult(page)]), lambda m: None
+    for name in ("read_file", "browser"):
+        s._run_call(SimpleNamespace(send=lambda d: sent.append(json.loads(d))), {"id": name, "name": name, "args": {}})
+    got = [m["toolResponse"]["functionResponses"][0]["response"]["result"] for m in sent]
+    assert got[0].startswith(page) and len(got[1]) < 7000

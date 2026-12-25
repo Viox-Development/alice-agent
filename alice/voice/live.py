@@ -18,6 +18,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from alice import tool_results
 from alice.i18n import _, speech_language, speech_language_name, speech_tag
 from alice.tools.base import ToolResult
 from alice.voice import deeds, live_models, on_screen
@@ -2175,7 +2176,7 @@ class LiveSession(CutIn):
                 cancel()
         if res is None:  # hung: the timeout reply was sent, the conversation continues with the next request
             return
-        text = res.text[:6000]
+        text = tool_results.first(res.text, 6000, run_name)
         name = run_name
         if name == "reflex" and (line := on_screen.record(getattr(self.agent, "ctx", None), turn.get("at"), called,
                                                           getattr(self, "model", ""))):
