@@ -24,7 +24,7 @@ SX_DRAW.connect = async () => {
     // The state is short; a long explanation ("… missing — page → Bot → Reset Token") goes on its own line below.
     const [short, ...more] = String(c.ready ? _("ready") : c.status || _("not ready")).split(" — ");
     const meta = el("div");
-    meta.appendChild(sxText("div", "sx-item-m", (c.ready ? _("ready") : c.env ? _("no key") : short) + (c.description ? " · " + c.description : "")));
+    meta.appendChild(sxText("div", "sx-item-m", (c.ready ? _("ready") : c.env ? (SX_GOOGLE.has(c.name) ? _("not connected") : _("no key")) : short) + (c.description ? " · " + c.description : "")));
     if (more.length) meta.appendChild(sxText("div", "sx-item-m is-help", more.join(" — ")));
     if (ALICE_WEB && c.kind === "oauth2" && !c.ready && !SX_GOOGLE.has(c.name)) {
       meta.append(sxText("div", "sx-item-m is-help", _("In the service's own settings for your app, add this as the redirect address:")), connectAddress());
@@ -41,6 +41,7 @@ SX_DRAW.connect = async () => {
     const parts = c.env && !SX_GOOGLE.has(c.name) ? partsOf(c.env) : [];
     const it = parts.length ? sxKey(parts, { title: c.title, sub: meta, acts, dot: c.ready ? "ok" : "off" })
       : sxItem(c.title, meta, acts, { dot: c.ready ? "ok" : "off" });
+    it.dataset.service = c.name;
     it.title = (c.actions || []).join(", ") + (c.help ? "\n" + c.help : "");
     return it;
   };
@@ -89,33 +90,45 @@ function sxNewService(page) {
   }, "p");
   s.appendChild(sxLine(_("Add a service"), _("Small letters, digits, - and _; it becomes the file's name"), sxEntry(name, go), { stack: true }));
 }
+function sxGoogleSteps(gs, g) {
+  const ol = el("ol", "sx-steps-list");
+  (g.steps || []).forEach((st, i) => {
+    const li = el("li");
+    const w = el("div", "sx-steps-w");
+    const last = ALICE_WEB && i === g.steps.length - 1;
+    w.append(sxText("b", "", st.title), sxText("span", "", !last ? st.how
+      : _("Create client: application type Web application, name ALICE, and tick 'Use this client for an AI-powered agent'. Under Authorized redirect URIs add the address below, then Create. Copy the Client ID and the Client secret from the window that opens.")));
+    if (last) w.appendChild(connectAddress());
+    li.append(w, sxBtn(_("Open"), () => (ALICE_WEB ? openAddress(st.url) : sxSetup("google_open", { step: i })), "q"));
+    ol.appendChild(li);
+  });
+  gs.appendChild(ol);
+  if (g.found_json) gs.appendChild(sxLine(_("Found in Downloads: ") + g.found_json, _("Is this the file you downloaded from Google?"),
+    sxBtn(_("Use this"), () => sxSetup("google_client", { use_download: true }).then(sxDone(_("Google client saved"))).then(sxRedraw), "p")));
+  const id = sxField(_("Client ID (….apps.googleusercontent.com) or the JSON content"), "");
+  const secret = sxField(_("Client secret"), "", { type: "password" });
+  const row = el("div", "sx-entry");
+  row.append(id, secret, sxBtn(_("Save"), () => sxSetup("google_client", { text: id.value, secret: secret.value }).then(sxDone(_("Google client saved"))).then(sxRedraw), "p"));
+  gs.appendChild(row);
+}
 /* Google: the client steps until it's saved, then the Calendar and Drive connections and the Gmail accounts ALICE reads
    mail from (data: /api/setup's google, /api/assistant's gmail and google_ready). */
 function sxGoogle(page, g, lines, assistant, clientKey, signedIn) {
+  const shared = g.client || ALICE_WEB ? [] : g.shared || [];  // what ALICE's own Google client is allowed for
   const gs = sxSection(page, "Google", g.client ? _("Calendar, Drive and the Gmail accounts ALICE reads mail from.")
+    : shared.length ? _("Press Connect and choose your Google account.")
     : _("At each step \"Open\" opens the right page; do it, then go to the next. At the end, choose the downloaded file here."));
-  if (!g.client) {
-    const ol = el("ol", "sx-steps-list");
-    (g.steps || []).forEach((st, i) => {
-      const li = el("li");
-      const w = el("div", "sx-steps-w");
-      const last = ALICE_WEB && i === g.steps.length - 1;
-      w.append(sxText("b", "", st.title), sxText("span", "", !last ? st.how
-        : _("Create client: application type Web application, name ALICE, and tick 'Use this client for an AI-powered agent'. Under Authorized redirect URIs add the address below, then Create. Copy the Client ID and the Client secret from the window that opens.")));
-      if (last) w.appendChild(connectAddress());
-      li.append(w, sxBtn(_("Open"), () => (ALICE_WEB ? openAddress(st.url) : sxSetup("google_open", { step: i })), "q"));
-      ol.appendChild(li);
-    });
-    gs.appendChild(ol);
-    if (g.found_json) gs.appendChild(sxLine(_("Found in Downloads: ") + g.found_json, _("Is this the file you downloaded from Google?"),
-      sxBtn(_("Use this"), () => sxSetup("google_client", { use_download: true }).then(sxDone(_("Google client saved"))).then(sxRedraw), "p")));
-    const id = sxField(_("Client ID (….apps.googleusercontent.com) or the JSON content"), "");
-    const secret = sxField(_("Client secret"), "", { type: "password" });
-    const row = el("div", "sx-entry");
-    row.append(id, secret, sxBtn(_("Save"), () => sxSetup("google_client", { text: id.value, secret: secret.value }).then(sxDone(_("Google client saved"))).then(sxRedraw), "p"));
-    gs.appendChild(row);
+  if (shared.length) {
+    for (const it of lines) if (shared.includes(it.dataset.service)) gs.appendChild(it);
+    if (shared.includes("gmail")) sxGmail(gs, assistant);
+    const all = shared.length > SX_GOOGLE.size;
+    const own = sxLine(_("Use a Google client of your own"), all ? _("For your own project in Google Cloud. It takes about ten minutes.")
+      : _("Needed for the Google services that aren't listed here. It takes about ten minutes."),
+      sxBtn(_("Show the steps"), () => { own.remove(); sxGoogleSteps(gs, g); }, "q"));
+    gs.appendChild(own);
     return;
   }
+  if (!g.client) return sxGoogleSteps(gs, g);
   if (clientKey.length) gs.appendChild(sxKey(clientKey, { title: _("Google client"), sub: _("saved ✓") }));
   if (ALICE_WEB && !signedIn) {  // one that came from the person's computer is a Desktop app, which Google sends nowhere else
     gs.append(sxNote(_("In a browser the Google client has to be of the type Web application, with the address below as its redirect address. One made for ALICE on your computer (Desktop app) doesn't work here.")), connectAddress());
@@ -129,6 +142,9 @@ function sxGoogle(page, g, lines, assistant, clientKey, signedIn) {
   }
   if (g.unverified) gs.appendChild(sxNote(g.unverified));
   for (const it of lines) gs.appendChild(it);
+  sxGmail(gs, assistant);
+}
+function sxGmail(gs, assistant) {
   const connect = async (account) => {
     const x = ALICE_WEB ? await connectService({ name: "gmail", account })
       : await api("/api/assistant/action", { action: "gmail_connect", account });

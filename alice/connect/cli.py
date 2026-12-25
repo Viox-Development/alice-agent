@@ -180,12 +180,11 @@ def _list(manifests: dict) -> int:
 
 
 def _oauth(m) -> int:
-    cid = os.environ.get(m.auth.client_id_env, "").strip()
+    cid, secret = oauth.client_to_connect(m.name, m.auth.client_id_env, m.auth.client_secret_env)
     if not cid:
         console.print(_("[yellow]no {env}.[/] Add it to ~/.alice/.env.", env=m.auth.client_id_env)
                       + ("\n[dim]" + _(m.auth.help) + "[/]" if m.auth.help else ""))
         return 1
-    secret = os.environ.get(m.auth.client_secret_env, "").strip() if m.auth.client_secret_env else ""
     console.print(_("Asking for permission for [bold]{label}[/] in the browser…", label=m.label))
     try:
         oauth.authorize(m.auth, m.name, cid, secret, emit=lambda s: console.print(f"[dim]{s}[/]"))

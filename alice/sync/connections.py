@@ -109,6 +109,8 @@ def here() -> dict[str, dict[str, str]]:
             continue
         if oauth.needs_sign_in(name) or len(out) >= MAX:
             continue
+        if store.get(name).get("shared"):  # ALICE's own Google client is for the computer the person signed in on
+            continue
         cid, secret = oauth.client(name, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
         fields = _clean(name, {**store.get(name), "client_id": cid, "client_secret": secret})
         if fields is not None:

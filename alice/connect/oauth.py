@@ -22,7 +22,7 @@ import webbrowser
 from typing import Any, Callable
 
 from alice.i18n import _
-from alice.connect import store
+from alice.connect import shared_google, store
 from alice.connect.manifest import Auth
 from alice.localhttp import LocalThreadingHTTPServer
 from alice.places import way
@@ -113,8 +113,6 @@ def permission_url(auth: Auth, client_id: str, redirect: str, state: str, challe
 
 def exchange(auth: Auth, name: str, client_id: str, client_secret: str, code: str, redirect: str, verifier: str) -> dict[str, Any]:
     """Trade the code for a token and keep it. Raises OAuthError."""
-    import httpx
-
     data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client_id}
     if auth.pkce:
         data["code_verifier"] = verifier
@@ -123,12 +121,23 @@ def exchange(auth: Auth, name: str, client_id: str, client_secret: str, code: st
     if client_secret:
         data["client_secret"] = client_secret
     try:
-        r = httpx.post(auth.token_url, data=data, headers={"Accept": "application/json"}, timeout=30)
+        r = _token_request(auth.token_url, data, timeout=30)
     except Exception as e:  # noqa: BLE001
         raise OAuthError(_("could not get the token: {error}", error=e)) from e
     if r.status_code >= 400:
         raise OAuthError(_("could not get the token (HTTP {code}): {text}", code=r.status_code, text=r.text[:200]))
-    return _save(name, _json(r))
+    row = _save(name, _json(r))
+    if name.startswith(GOOGLE_CONNECTIONS):  # whose client it was: only that one can renew it
+        store.save(name, shared=client_id if client_secret == shared_google.SECRET else "")
+    return row
+
+
+def _token_request(url: str, data: dict[str, str], timeout: float) -> Any:
+    import httpx
+
+    if data.get("client_secret") == shared_google.SECRET:
+        return shared_google.post(data, timeout)
+    return httpx.post(url, data=data, headers={"Accept": "application/json"}, timeout=timeout)
 
 
 def ask_browser(page: Callable[[str, str, str], str], port: int, timeout: float, open_browser: Callable[[str], Any],
@@ -209,7 +218,16 @@ def client(name: str, id_env: str, secret_env: str) -> tuple[str, str]:
     row = store.get(name)
     if row.get("synced") and row.get("client_id"):
         return str(row["client_id"]), str(row.get("client_secret") or "")
+    if row.get("shared"):
+        return str(row["shared"]), shared_google.SECRET
     return os.environ.get(id_env, "").strip(), (os.environ.get(secret_env, "").strip() if secret_env else "")
+
+
+def client_to_connect(name: str, id_env: str, secret_env: str) -> tuple[str, str]:
+    """(client id, client secret) for a new sign-in: the one in .env, or for Google ALICE's own."""
+    if cid := os.environ.get(id_env, "").strip():
+        return cid, (os.environ.get(secret_env, "").strip() if secret_env else "")
+    return shared_google.client(name) if id_env == "GOOGLE_CLIENT_ID" else ("", "")
 
 
 def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> dict[str, Any]:
@@ -256,11 +274,9 @@ PASSING = (429, 500, 502, 503, 504)  # the service's trouble, not the sign-in's
 
 def _post_patiently(url: str, data: dict[str, str]) -> Any:
     """Ask for a new token, again after a pause while the network or the service is in trouble."""
-    import httpx
-
     for wait in (*RETRY_AFTER, None):
         try:
-            r = httpx.post(url, data=data, headers={"Accept": "application/json"}, timeout=15)
+            r = _token_request(url, data, timeout=15)
         except Exception as e:  # noqa: BLE001
             if wait is None:
                 raise OAuthError(_("could not refresh the token: {error}", error=e)) from e
@@ -318,7 +334,7 @@ def dead_message(name: str, why: str = "") -> str:
            else f"alice connect {name}")
     text = _("{name}: the sign-in is invalid; sign in again (the provider doesn't accept the refresh token{why}). ALICE "
              "can't renew it itself. Connect again: {cmd}.", name=name, why=f": {why}" if why else "", cmd=way(cmd))
-    if name.startswith(GOOGLE_CONNECTIONS):
+    if name.startswith(GOOGLE_CONNECTIONS) and not store.get(name).get("shared"):
         from alice.setup_google import PUBLISH_STEP, STEPS
 
         text += _(" If this happens every week, the OAuth app in Google Cloud is still in 'Testing', where Google ends "

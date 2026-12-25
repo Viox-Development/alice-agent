@@ -2835,7 +2835,6 @@ class AppState:
 
     def connect_auth(self, name: str) -> dict[str, Any]:
         """Start OAuth flow in the background: opens consent page in browser, reports completion as an event."""
-        import os
 
         from alice.connect import oauth, openrouter
         from alice.connect.manifest import discover
@@ -2848,10 +2847,9 @@ class AppState:
             return {"ok": False, "error": _("no such connection: {name}", name=name)}
         if m.auth.kind != "oauth2":
             return {"ok": False, "error": _("{label} works with a key: enter {env} on its line under Connections → Services", label=m.label, env=m.auth.env)}
-        cid = os.environ.get(m.auth.client_id_env, "").strip()
+        cid, secret = oauth.client_to_connect(m.name, m.auth.client_id_env, m.auth.client_secret_env)
         if not cid:
             return {"ok": False, "error": _("{env} is missing; enter it on its line under Connections → Services", env=m.auth.client_id_env)}
-        secret = os.environ.get(m.auth.client_secret_env, "").strip() if m.auth.client_secret_env else ""
 
         def run() -> None:
             say = lambda s: self.bus.publish({"type": "info", "text": f"{m.label}: {s}"})  # noqa: E731
@@ -3113,7 +3111,7 @@ class AppState:
         return _("one of: {choices}", choices=", ".join(str(x) for x in allowed))
 
     def assistant_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
-        from alice.connect import store
+        from alice.connect import oauth, store
         from alice.tools import gmail
 
         if action == "rules_trust":
@@ -3130,7 +3128,7 @@ class AppState:
             acc = str(d.get("account", "")).strip().lower()
             if not re.fullmatch(r"[a-z0-9_-]{1,30}", acc):
                 return {"ok": False, "error": _("the name may only use letters, digits, - and _ (e.g. school)")}
-            if not os.environ.get("GOOGLE_CLIENT_ID", "").strip():
+            if not oauth.client_to_connect(gmail.PREFIX + acc, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")[0]:
                 return {"ok": False, "error": _("set up Google first: Connections → Services → Google")}
 
             def run() -> None:

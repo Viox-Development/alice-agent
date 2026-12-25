@@ -23,7 +23,12 @@ out.
 
 ## Google
 
-Google wants you to make a client of your own once. It is free and takes about ten minutes, and ALICE walks you through
+If the Services page shows **Connect** under Google, press it and choose your account; that is all. ALICE then signs in with
+her own Google client. Your tokens stay on your computer; ALICE's server only adds the client's key when you sign in and when
+the sign-in is renewed, and keeps nothing. Google services that aren't offered there yet, ALICE in a browser and cloud chats
+need a client of your own, as below.
+
+Google wants you to make such a client once. It is free and takes about ten minutes, and ALICE walks you through
 it: press **Google** on the Services page, or run
 
 ```bash
