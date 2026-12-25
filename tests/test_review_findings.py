@@ -54,7 +54,7 @@ def finding(file="a.py", line=1, severity="medium", title="t", **kw) -> Finding:
 # ------------------------------------------------------------------------------------------------ text helpers
 def test_finding_text_includes_verdict_scenario_and_fix():
     f = finding(severity="high", line=7, title="Off by one", scenario="empty list", fix="use <=", verdict="CONFIRMED")
-    assert f.text() == ("[high] a.py:7 Off by one (CONFIRMED)\n  d\n  Ne zaman bozulur: empty list\n  Fix: use <=")
+    assert f.text() == ("[high] a.py:7 Off by one (CONFIRMED)\n  d\n  When it breaks: empty list\n  Fix: use <=")
     assert finding().text() == "[medium] a.py:1 t\n  d"
 
 

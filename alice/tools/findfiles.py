@@ -243,7 +243,7 @@ class FindFiles(Tool):
             # A relative path is resolved against the chat's working folder (it used to be relative to the process cwd).
             p = ctx.resolve(path)
             if not p.exists():
-                raise ToolError(f"dosya yok: {p}")
+                raise ToolError(f"no such file: {p}")
             if sys.platform == "win32":
                 os.startfile(str(p))  # type: ignore[attr-defined]
             else:

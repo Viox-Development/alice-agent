@@ -134,6 +134,9 @@ class Tool:
 
     name: str = ""
     description: str = ""
+    # The full description (alice/tools/details): when to use the tool, when not, every rule and examples. `description` is its
+    # short form, for Gemini Live, which cuts at 1000 characters, and for models with a narrow context.
+    details: str = ""
     parameters: dict[str, Any] = {"type": "object", "properties": {}}
     risk: str = READ
     # True: a tool with no side effects that uses no thread-bound objects; back-to-back calls run in parallel.
@@ -307,3 +310,12 @@ def smart_truncate(text: str, limit: int, failed: bool = False) -> str:
     else:
         mid += "] ...\n\n"
     return head + mid + tail
+
+
+def full_spec(tool: Any) -> dict[str, Any]:
+    """tool.spec() with its full description (Tool.details), for the models that read and write text. Tools without one (a
+    connector's, an MCP server's, a plugin's) have only spec()."""
+    spec = tool.spec()
+    if details := getattr(tool, "details", ""):
+        spec["function"]["description"] = details
+    return spec

@@ -316,7 +316,7 @@ def test_checklist_list_empty(ctx, monkeypatch):
     import alice.sims.checklists as cl
 
     monkeypatch.setattr(cl, "load_all", lambda: {})
-    assert flight_mod.Flight().run(ctx, action="checklist_list").text == "kontrol listesi yok"
+    assert flight_mod.Flight().run(ctx, action="checklist_list").text == "no checklists"
 
 
 def test_checklist_full_flow(ctx, user_checklist):
@@ -391,7 +391,7 @@ def dcs_env(monkeypatch, tmp_path):
 
 def test_kneeboard_show_empty_and_with_notes(ctx, dcs_env):
     f = flight_mod.Flight()
-    assert f.run(ctx, action="kneeboard_show").text == "not yok"
+    assert f.run(ctx, action="kneeboard_show").text == "no notes"
     f.run(ctx, action="kneeboard_note", text="  bingo 1500 ")
     out = f.run(ctx, action="kneeboard_show").text
     assert out.endswith(" bingo 1500") and len(out.split(" ")[0]) == 5  # "HH:MM"
@@ -416,7 +416,7 @@ def test_kneeboard_clear(ctx, dcs_env):
     f.run(ctx, action="kneeboard_note", text="a")
     f.run(ctx, action="kneeboard_clear")
     assert dcs_env["renders"][-1][1] == []
-    assert f.run(ctx, action="kneeboard_show").text == "not yok"
+    assert f.run(ctx, action="kneeboard_show").text == "no notes"
 
 
 def test_kneeboard_build_with_explicit_mission(ctx, dcs_env, tmp_path):

@@ -25,7 +25,7 @@ def _script(tmp_path, code: str) -> str:
 def test_app_state_runs(ctx):
     res = AppState().run(ctx)
     assert not res.is_error
-    assert "Servis ve Mod" in res.text
+    assert "Service and mode" in res.text
 
 
 def test_app_state_uses_real_config_roles(tmp_path):

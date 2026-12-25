@@ -350,7 +350,7 @@ def test_run_screenshot_returns_image(ctx, monkeypatch):
 def test_run_wait_is_clamped(ctx, sleeps, seconds, expected):
     r = computer.Computer().run(ctx, action="wait", seconds=seconds)
     assert sleeps == [expected]
-    assert "beklendi" in r.text and not r.images
+    assert "waited" in r.text and not r.images
 
 
 def test_run_cursor_position_without_and_with_screen(ctx, pg):
@@ -480,7 +480,7 @@ def test_computer_task_runs_agent(ctx, fake_agent_mod):
     assert fake_agent_mod["ask"] == ("asker", "vision")
     assert emitted == ["adım 1"]
     assert fake_agent_mod["logs"][0] == "started: not defteri aç"
-    assert fake_agent_mod["logs"][-1] == "bitti: done: özet"
+    assert fake_agent_mod["logs"][-1] == "finished: done: özet"
     assert not ca._RUNNING.locked()
 
 

@@ -41,7 +41,7 @@ class AppState(Tool):
             mode_info = f"Mode: {state.get('mode', 'unknown')}"
             if state.get("forced"):
                 mode_info += " (pinned by hand)"
-            out.append(f"### Servis ve Mod\n{mode_info}")
+            out.append(f"### Service and mode\n{mode_info}")
             running = state.get("running", False)
             out.append(f"Core status: {'Running' if running else 'Stopped'}")
             if running:

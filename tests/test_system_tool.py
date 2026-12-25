@@ -59,7 +59,7 @@ def test_gpu_unknown_on_linux_without_nvidia(monkeypatch):
         raise AssertionError("komut çalıştırılmamalı")
 
     monkeypatch.setattr(system, "subprocess", SimpleNamespace(run=boom))
-    assert system._gpu() == "bilinmiyor"
+    assert system._gpu() == "unknown"
 
 
 # ------------------------------------------------------------------ SystemInfo

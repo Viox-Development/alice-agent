@@ -38,7 +38,10 @@ def test_warm_cache_history_is_never_rewritten(workdir):
         n = len(sent)
         return tool_call("read_file", {"path": "big.txt"}, cid=f"c{n}") if n <= 25 else "bitti"
 
-    agent, _, _ = make_agent(script, workdir, compact_at_tokens=10**7, max_steps=40, finish_nudges=0,
+    # A window wide enough for all 25 reads: this is about trimming, and a full window is compacted, warm or not.
+    providers = {"a": {"base_url": "http://a", "api_key_env": "", "max_input_tokens": 400_000},
+                 "b": {"base_url": "http://b", "api_key_env": "", "max_input_tokens": 400_000}}
+    agent, _, _ = make_agent(script, workdir, providers=providers, compact_at_tokens=10**7, max_steps=40, finish_nudges=0,
                              verify_claims=False)
     agent.run_turn("dosyayı defalarca oku")
     assert len(sent) == 26

@@ -35,7 +35,7 @@ class Watcher:
     once: bool = True
     stop: threading.Event = field(default_factory=threading.Event)
     hits: int = 0
-    state: str = "izliyor"
+    state: str = "watching"
 
     def describe(self) -> str:
         left = max(0, int((self.deadline - time.time()) / 60))
@@ -100,8 +100,8 @@ class Monitor(Tool):
             if w is None:
                 raise ToolError(f"no watch #{id}")
             w.stop.set()
-            w.state = "durduruldu"
-            return ToolResult(f"#{w.id} durduruldu")
+            w.state = "stopped"
+            return ToolResult(f"#{w.id} stopped")
         if action != "start":
             raise ToolError(f"unknown action: {action}")
         if kind not in ("process", "file", "command"):

@@ -153,4 +153,4 @@ def test_gpu_tool_error_still_gives_a_report(monkeypatch):
 
     monkeypatch.setattr(system.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
     monkeypatch.setattr(system.subprocess, "run", hang)
-    assert system._gpu() == "bilinmiyor"
+    assert system._gpu() == "unknown"

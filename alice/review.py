@@ -86,7 +86,7 @@ class Finding:
         head = f"[{self.severity}] {self.file}:{self.line} {self.title}" + (f" ({self.verdict})" if self.verdict else "")
         body = [self.detail]
         if self.scenario:
-            body.append(f"Ne zaman bozulur: {self.scenario}")
+            body.append(f"When it breaks: {self.scenario}")
         if self.fix:
             body.append(f"Fix: {self.fix}")
         return head + "\n  " + "\n  ".join(body)
@@ -151,11 +151,12 @@ def _agent(cfg: Any, router: Any, cwd: Path, system: str) -> Any:
     from alice.agent import Agent, NullUI
     from alice.permissions import Permissions
     from alice.tools import ToolContext, all_tools
+    from alice.tools.base import full_spec
 
     tools = [t for t in all_tools(cfg) if t.name in READ_TOOLS]
     ctx = ToolContext(cwd=cwd, config=cfg, router=router)
     agent = Agent(cfg, router, tools, ctx, Permissions("auto"), NullUI(approve="n"), system_prompt=system, is_child=True)
-    agent.tool_specs = lambda: [t.spec() for t in tools]  # independent of the group filter: read-only tools only
+    agent.tool_specs = lambda: [full_spec(t) for t in tools]  # independent of the group filter: read-only tools only
     return agent
 
 

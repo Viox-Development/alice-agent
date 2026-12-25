@@ -584,7 +584,7 @@ class ComputerAgent:
             n += 1
             step_t0 = time.monotonic()
             if self.stop():
-                return TaskResult("stopped", "durduruldu", steps)
+                return TaskResult("stopped", "stopped", steps)
             if global_kill_switch.aborted:  # double Esc: stop the loop right here (#1378)
                 return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
             if time.monotonic() > deadline:

@@ -251,7 +251,7 @@ def test_read_pdf_pages(ctx, workdir):
     pytest.importorskip("pypdf")
     (workdir / "d.pdf").write_bytes(_pdf(["Birinci sayfa", "Ikinci sayfa", "Ucuncu sayfa"]))
     out = ReadFile().run(ctx, path="d.pdf").text
-    assert "sayfa 1/3" in out and "Birinci sayfa" in out and "Ucuncu sayfa" in out
+    assert "page 1/3" in out and "Birinci sayfa" in out and "Ucuncu sayfa" in out
     out = ReadFile().run(ctx, path="d.pdf", pages="2").text
     assert "Ikinci sayfa" in out and "Birinci" not in out
     with pytest.raises(ToolError, match="out of range"):
@@ -264,7 +264,7 @@ def test_read_ipynb(ctx, workdir):
                      "outputs": [{"output_type": "stream", "text": ["1\n"]}]}]}
     (workdir / "n.ipynb").write_text(json.dumps(nb), encoding="utf-8")
     out = ReadFile().run(ctx, path="n.ipynb").text
-    assert "cell 1 [markdown]" in out and "print(1)" in out and "# output:" in out and "# 1" in out
+    assert "cell 0 [markdown]" in out and "print(1)" in out and "# output:" in out and "# 1" in out
 
 
 # ------------------------------------------------------------------ groups
@@ -294,14 +294,19 @@ def test_requests_are_small_and_tools_load_on_demand(tmp_path):
     assert {s["function"]["name"] for s in specs} >= {"read_file", "run_command", "memory", "load_tools"}
     assert "youtube" not in {s["function"]["name"] for s in specs}
     # The core plus the preloaded foundation tools (groups.PRELOAD: windows, browser, reflex, file_ops, todo_write,
-    # react; this is a plain folder, not a code project). The core alone stays under 6000 (previously ~9.200).
+    # react; this is a plain folder, not a code project). With the full descriptions (alice/tools/details) the core
+    # is ~13.200 tokens and all of it ~20.800; the short ones, for narrow models and Live, stay as small as they were.
     from alice.tools.groups import PRELOAD
 
     names = {s["function"]["name"] for s in specs}
     assert PRELOAD <= names
     core_only = [s for s in specs if s["function"]["name"] not in PRELOAD]
-    assert estimate_tokens([], core_only) < 6000
-    assert estimate_tokens([], specs) < 9500
+    assert estimate_tokens([], core_only) < 14000
+    assert estimate_tokens([], specs) < 22000
+    agent._short = True
+    short = agent.tool_specs()
+    assert estimate_tokens([], [s for s in short if s["function"]["name"] not in PRELOAD]) < 6000
+    assert estimate_tokens([], short) < 9500
     system = agent.messages[0]["content"]
     assert "# Loadable tools" in system and "youtube" in system and "blender" in system
     assert "file_ops" not in system.split("# Loadable tools", 1)[1]  # preloaded tools aren't listed as loadable

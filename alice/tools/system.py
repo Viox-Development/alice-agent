@@ -31,7 +31,7 @@ def _gpu() -> str:
             return r.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         pass  # no GPU name: the rest of the report still works
-    return "bilinmiyor"
+    return "unknown"
 
 
 class SystemInfo(Tool):

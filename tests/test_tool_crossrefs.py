@@ -16,6 +16,7 @@ from alice.connect.manifest import load_file
 from alice.connect.tool import ConnectTool
 from alice.providers.thinking import BACKGROUND_HEADS
 from alice.tools import builtin_tools
+from alice.tools.details import FLOWING_DETAILS
 from alice.voice import assistant
 
 TOOLS = builtin_tools()
@@ -26,9 +27,10 @@ BUILTIN_CONNECTORS = sorted((Path(__file__).parent.parent / "alice" / "connect" 
 def _texts() -> list[tuple[str, str]]:
     """Every model-facing text that tells the model which tool to call: tool and parameter descriptions and the
     chat and voice prompts."""
-    out = [("SYSTEM_PROMPT", prompts.SYSTEM_PROMPT), ("MEMORY_RULE", prompts.MEMORY_RULE), ("VOICE_PROMPT", assistant.VOICE_PROMPT)]
+    out = [("SYSTEM_PROMPT", prompts.SYSTEM_PROMPT), ("MEMORY_RULE", prompts.MEMORY_RULE), ("VOICE_PROMPT", assistant.VOICE_PROMPT),
+           ("computer_task (flowing)", FLOWING_DETAILS)]
     for t in TOOLS:
-        out.append((t.name, t.description))
+        out += [(t.name, t.description), (f"{t.name} (full)", t.details)]
         for k, p in ((t.parameters or {}).get("properties") or {}).items():
             out.append((f"{t.name}.{k}", str(p.get("description", ""))))
     return out

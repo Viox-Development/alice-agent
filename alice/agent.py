@@ -33,7 +33,7 @@ from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cach
                                     estimate_tokens, strip_images)
 from alice import traces
 from alice.telemetry import request
-from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
+from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, full_spec, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.
@@ -297,6 +297,7 @@ OLD_OUTPUT_CHARS = 1200  # long older ones are shortened to this many characters
 # conversation into the cache every ~8 steps). A growing conversation is handled by summarization instead.
 CACHE_COLD_S = 300
 CACHE_LONG_S = 55 * 60  # cliproxy writes a 1-hour cache; leave a small margin before it expires
+FULL_TEXTS_FROM = 64_000  # tokens of context from which a model gets the full tool descriptions (~21K in the main chat)
 IMAGE_SLACK = 3  # screenshots are pruned in bulk once there are keep_images + this many
 # "auto" summarization: at most this many tokens, even on 1M-window models. Every step resends the whole conversation;
 # at 80% of a 1M window (800K; cliproxy is configured with max_input_tokens = 1000000) a single step of a long chat
@@ -688,7 +689,7 @@ class Agent:
         the user turned off."""
         off = self.tools_off()
         if str(self.config.agent.get("tool_groups", "auto")) == "all":
-            return [t.spec() for t in self.tools.values() if not tool_is_off(t.name, off)]
+            return [self._spec_of(t) for t in self.tools.values() if not tool_is_off(t.name, off)]
         from alice.tools.groups import visible_tools
 
         tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()), self.preloaded(),
@@ -724,7 +725,23 @@ class Agent:
             order.extend(new)
             self.__dict__["_deferred_tools"] = set()
             self.__dict__.pop("_flush_tools", None)
-        return [by[n].spec() for n in order if n in by]
+        return [self._spec_of(by[n]) for n in order if n in by]
+
+    def _spec_of(self, tool: Tool) -> dict[str, Any]:
+        return tool.spec() if self._short_texts() else full_spec(tool)
+
+    def _short_texts(self) -> bool:
+        """The short descriptions instead of the full ones: in a spoken conversation (every token there is waiting time), with
+        every tool sent at once (~100K tokens in full), and for a model whose context the full ones would take a third of."""
+        if self.role == "voice" or self.profile == "live" or getattr(self, "_short", False) or getattr(self, "_lean", False):
+            return True
+        if str(self.config.agent.get("tool_groups", "auto")) == "all":
+            return True
+        try:
+            ref = self._serving_ref()
+            return bool(ref) and self.router.context_limit(ref) < FULL_TEXTS_FROM
+        except Exception:  # noqa: BLE001 - no router or model yet: nothing is known to be narrow
+            return False
 
     DEFER_TOOLS_TOKENS = 20000  # in a conversation shorter than this, rewriting the cache is cheap: the definition is sent right away
 
@@ -1371,8 +1388,11 @@ class Agent:
                 except AllProvidersFailed as e:
                     # If the remaining models' context is too small for the conversation: compact enough to fit that model and try once more.
                     room = fits_after_compact(e.errors)
+                    # The tool definitions alone fill the narrow model: the short descriptions, and if those are still too
+                    # much, only their first lines
                     if room and estimate_tokens(self.messages[:1], self.tool_specs()) > room * 0.45:
-                        self._lean = True  # even the tool definitions fill the narrow model: send short definitions
+                        self._short = True
+                        self._lean = estimate_tokens(self.messages[:1], self.tool_specs()) > room * 0.45
                     if not room or not self._maybe_compact(force=True, limit=room):
                         raise
                     if not hidden and not held:
@@ -1389,8 +1409,8 @@ class Agent:
                 self._cache_after(res)
                 msg = res.message
                 _sanitize_calls(msg)
-                if getattr(self, "_lean", False) and self._roomy(res):
-                    self._lean = False  # a wide-context model is back: return to the full tool definitions
+                if (getattr(self, "_short", False) or getattr(self, "_lean", False)) and self._roomy(res):
+                    self._short = self._lean = False  # a wide-context model is back: return to the full tool definitions
                 if self.on_usage is not None:
                     try:
                         self.on_usage(res.usage or {})
@@ -3234,7 +3254,11 @@ class Agent:
             limit = self.router.context_limit(f"{res.provider}:{res.model}")
         except Exception:  # noqa: BLE001
             return False
-        return limit > estimate_tokens(self.messages[:1], self.tool_specs()) * 3
+        was, self._short, self._lean = (getattr(self, "_short", False), getattr(self, "_lean", False)), False, False
+        try:
+            return limit > estimate_tokens(self.messages[:1], self.tool_specs()) * 3  # room for the full ones, not the short
+        finally:
+            self._short, self._lean = was
 
     def _specs(self) -> list[dict[str, Any]]:
         specs = self.tool_specs()

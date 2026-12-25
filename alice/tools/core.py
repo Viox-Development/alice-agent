@@ -154,7 +154,7 @@ class Rules(Tool):
             except (TypeError, ValueError) as e:
                 raise ToolError(str(e)) from e
             rs.add(rule)
-            return ToolResult(f"kural kuruldu: {rule.summary()}")
+            return ToolResult(f"rule set: {rule.summary()}")
         if not id:
             raise ToolError("id is required")
         ok = rs.remove(id) if action == "remove" else rs.set_enabled(id, action == "enable")

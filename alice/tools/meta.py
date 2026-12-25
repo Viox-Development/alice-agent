@@ -328,7 +328,7 @@ class SubagentsTool(Tool):
             raise ToolError(f"unknown action: {action}")
         rows = [f"{s.id} [{s.status}] {s.label} · {s.steps} steps"
                 + f" · model {s.model or 'the chat model'} · folder {s.workdir or 'the chat folder'}"
-                + (f" · son: {s.last}" if s.status == "running" and s.last else "")
+                + (f" · last: {s.last}" if s.status == "running" and s.last else "")
                 + (f"\n   result: {s.result[:200]}" if s.result else "") for s in subs.values()]
         return ToolResult("\n".join(rows) or "no subagents in this chat")
 

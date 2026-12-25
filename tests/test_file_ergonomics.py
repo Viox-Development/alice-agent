@@ -151,7 +151,7 @@ def test_grep_no_match_reports_scope_and_filters(ctx, workdir):
     (workdir / "a.py").write_text("def foo():\n    return 1\n", encoding="utf-8")
     out = Grep().run(ctx, pattern=r"def \w+", glob="*.md").text
     assert "no matches" in out
-    assert "pattern=" in out and "glob='*.md'" in out and "taranan alan" in out
+    assert "pattern=" in out and "glob='*.md'" in out and "searched in" in out
 
 
 def test_grep_truncation_note_counts_total(ctx, workdir):
@@ -265,8 +265,8 @@ def test_read_pdf_with_pypdf(monkeypatch, tmp_path):
     seen = _fake_pypdf(monkeypatch, ["  first page  ", "second page", None])
     out = read_pdf(p, None, 10_000)
     assert seen == [str(p)]
-    assert out == "--- sayfa 1/3 ---\nfirst page\n\n--- sayfa 2/3 ---\nsecond page\n\n--- sayfa 3/3 ---\n"
-    assert read_pdf(p, "2-3", 10_000).startswith("--- sayfa 2/3 ---\nsecond page")
+    assert out == "--- page 1/3 ---\nfirst page\n\n--- page 2/3 ---\nsecond page\n\n--- page 3/3 ---\n"
+    assert read_pdf(p, "2-3", 10_000).startswith("--- page 2/3 ---\nsecond page")
 
 
 def test_read_pdf_with_pypdf_cuts_long_text_and_reports_bad_ranges(monkeypatch, tmp_path):
@@ -274,7 +274,7 @@ def test_read_pdf_with_pypdf_cuts_long_text_and_reports_bad_ranges(monkeypatch, 
 
     _fake_pypdf(monkeypatch, ["x" * 500])
     out = read_pdf(tmp_path / "doc.pdf", None, 100)
-    assert out.startswith("--- sayfa 1/1 ---\nxxx") and out.endswith("[cut; ask for a smaller range with pages]")
+    assert out.startswith("--- page 1/1 ---\nxxx") and out.endswith("[cut; ask for a smaller range with pages]")
     assert len(out.split("\n...")[0]) == 100
     with pytest.raises(ToolError, match="out of range"):
         read_pdf(tmp_path / "doc.pdf", "5", 100)
@@ -448,4 +448,4 @@ def test_grep_ripgrep_timeout_returns_a_note(monkeypatch, ctx, workdir):
 
     monkeypatch.setattr(files.subprocess, "run", slow)
     out = Grep().run(ctx, pattern="foo").text
-    assert "no matches" in out and "60 sn" in out
+    assert "no matches" in out and "60 s limit" in out

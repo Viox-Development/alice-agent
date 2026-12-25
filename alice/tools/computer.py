@@ -692,8 +692,9 @@ class Computer(Tool):
                 return ToolResult(desc, images=[b64])
             if action == "wait":
                 seconds = as_number(1.0 if seconds is None else seconds, "seconds")
-                time.sleep(max(0.0, min(seconds, 30.0)))
-                msg = f"{seconds} sn beklendi"
+                seconds = max(0.0, min(seconds, 30.0))
+                time.sleep(seconds)
+                msg = f"waited {seconds:g} s"
             elif action == "cursor_position":
                 pg = _pyautogui()
                 px, py = pg.position()
@@ -852,13 +853,13 @@ class ComputerTask(Tool):
 
                 res = FlowAgent(Desk(ctx), router_ask(ctx.router, role), emit=emit, stop=ctx.cancelled,
                                 hear=lambda: drive.hear_out(ctx)).run(goal, max_steps=steps)
-                log_line(f"bitti: {res.status}: {res.summary}")
+                log_line(f"finished: {res.status}: {res.summary}")
                 return ToolResult(res.report(), is_error=res.status == "error")
             agent = ComputerAgent(Screen(ctx, monitor=max(0, as_number(monitor or 0, "monitor", int))),
                                   router_asker(ctx.router, role),
                                   emit=emit, stop=ctx.cancelled, hear=lambda: drive.hear_out(ctx))
             res = agent.run(goal, max_steps=steps)
-            log_line(f"bitti: {res.status}: {res.summary}")
+            log_line(f"finished: {res.status}: {res.summary}")
         finally:
             views.task_end()
             _RUNNING.release()

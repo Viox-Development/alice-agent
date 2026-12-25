@@ -12,6 +12,7 @@ from typing import Any
 
 from alice.providers.router import estimate_tokens
 from alice.tools import builtin_tools
+from alice.tools.base import full_spec
 from alice.tools.groups import GROUPS, select_groups, visible_tools
 
 # (label, message, context): "project" = inside a code project, "home" = the home folder.
@@ -28,7 +29,7 @@ CASES = [
 
 
 def size(tools) -> dict[str, int]:
-    specs = [t.spec() for t in tools]
+    specs = [full_spec(t) for t in tools]
     return {"tools": len(specs), "tokens": estimate_tokens([], specs),
             "chars": len(json.dumps(specs, ensure_ascii=False))}
 

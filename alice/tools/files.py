@@ -69,7 +69,7 @@ def _limit_note(reason: str) -> str:
 
 
 def _with_note(body: str, note: str) -> ToolResult:
-    # Put the note first in a cut search, so weak models don't take "eşleşme yok" for a definitive result.
+    # Put the note first in a cut search, so weak models don't take "no matches" for a definitive result.
     return ToolResult(note + body, is_error=bool(note))
 
 
@@ -175,7 +175,7 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
         try:
             reader = PdfReader(str(p))
             total = len(reader.pages)
-            parts = [f"--- sayfa {i + 1}/{total} ---\n{(reader.pages[i].extract_text() or '').strip()}"
+            parts = [f"--- page {i + 1}/{total} ---\n{(reader.pages[i].extract_text() or '').strip()}"
                      for i in _page_range(pages, total)]
         except ToolError:
             raise
@@ -194,7 +194,7 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
         text = r.stdout
     else:
         raise ToolError("reading PDFs needs pypdf: run 'pip install pypdf' with run_command, then try again")
-    if not text.strip() or not re.sub(r"--- sayfa \d+/\d+ ---", "", text).strip():
+    if not text.strip() or not re.sub(r"--- page \d+/\d+ ---", "", text).strip():
         return f"{p}: the PDF has no text (it may be a scanned image; use the screen/vision tools to see the pages)"
     if len(text) > max_chars:
         text = text[:max_chars] + "\n... [cut; ask for a smaller range with pages]"
@@ -208,7 +208,7 @@ def render_notebook(p: Path) -> str:
     except ValueError as e:
         raise ToolError(f"could not read the ipynb: {e}") from e
     out: list[str] = []
-    for i, cell in enumerate(nb.get("cells") or [], 1):
+    for i, cell in enumerate(nb.get("cells") or []):  # from 0, as notebook_edit counts them
         src = cell.get("source") or ""
         src = "".join(src) if isinstance(src, list) else str(src)
         out.append(f"# %% cell {i} [{cell.get('cell_type', '?')}]")
@@ -812,7 +812,7 @@ class Glob(Tool):
                 note = _limit_note("stopped by the user")
                 break
             if time.monotonic() > deadline:
-                note = _limit_note(f"{SEARCH_SECONDS:.0f} sn doldu")
+                note = _limit_note(f"{SEARCH_SECONDS:.0f} s limit reached")
                 break
             rel_root = os.path.relpath(root, base).replace("\\", "/")
             rel_root = "" if rel_root == "." else rel_root + "/"
@@ -893,13 +893,13 @@ class Grep(Tool):
         shown_total = f"{total}" if exact_total else f"at least {total}"
         if not page:
             if offset and total:
-                # offset is past the last page: "eşleşme yok" would mislead; there are matches, just not on this page.
+                # offset is past the last page: "no matches" would mislead; there are matches, just not on this page.
                 body = f"no results on this page ({shown_total} matching lines, offset={offset} is past the last page)"
             else:
                 body = f"no matches (pattern={pattern!r}"
                 if glob:
                     body += f", glob={glob!r}"
-                body += f", taranan alan: {scanned})"
+                body += f", searched in: {scanned})"
                 if glob:
                     body += ("\n[HINT: the glob filter may be too narrow; first see the files with files_with_matches, "
                              "then look at a single file with path.]")
@@ -946,9 +946,9 @@ class Grep(Tool):
             r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                                cwd=base if base.is_dir() else None, creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
-            return [], _limit_note("60 sn doldu")
+            return [], _limit_note("60 s limit reached")
         if r.returncode == 2 and not r.stdout.strip():
-            # rg error (bad regex, missing path): swallowing it as "eşleşme yok" misleads the model.
+            # rg error (bad regex, missing path): swallowing it as "no matches" misleads the model.
             raise ToolError(f"rg error: {(r.stderr or '').strip()[:300]}")
         lines = [ln[2:] if ln.startswith("./") or ln.startswith(".\\") else ln for ln in r.stdout.splitlines()]
         return lines, ""
@@ -974,7 +974,7 @@ class Grep(Tool):
                     truncated = True
                     break
                 if time.monotonic() > deadline:
-                    note = _limit_note(f"{SEARCH_SECONDS:.0f} sn doldu")
+                    note = _limit_note(f"{SEARCH_SECONDS:.0f} s limit reached")
                     truncated = True
                     break
             if n >= SEARCH_MAX_FILES:
@@ -1069,7 +1069,7 @@ class FileOps(Tool):
         "action": {"type": "string", "enum": ["move", "copy", "delete", "mkdir"], "description": "The operation to "
                                                                                                  "perform."},
         "path": {"type": "string", "description": "Source file/folder (for mkdir, the folder to create)."},
-        "paths": {"type": "array", "items": {"type": "string", "description": "Kaynak yol."},
+        "paths": {"type": "array", "items": {"type": "string", "description": "Source path."},
                   "description": "Several sources at once, instead of path; destination must then be a folder."},
         "destination": {"type": "string", "description": "move/copy target: a new path, or a folder to put it in."},
         "overwrite": {"type": "boolean", "description": "Overwrite the target if it exists. Default false."},

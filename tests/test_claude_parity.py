@@ -275,7 +275,8 @@ def test_notebook_edit_replace_insert_delete(workdir):
     tool = NotebookEdit()
     from alice.tools.files import ReadFile
 
-    ReadFile().run(ctx, "a.ipynb")  # editing without reading is rejected (as in Claude Code)
+    shown = ReadFile().run(ctx, "a.ipynb").text  # editing without reading is rejected (as in Claude Code)
+    assert "cell 0 [code]" in shown and "cell 1 [markdown]" in shown  # the numbers it takes below
     tool.run(ctx, "a.ipynb", 0, source="print(2)\nprint(3)")
     data = json.loads(p.read_text(encoding="utf-8"))
     assert data["cells"][0]["source"] == ["print(2)\n", "print(3)"] and data["cells"][0]["outputs"] == []

@@ -1,4 +1,4 @@
-"""Tool groups: instead of sending definitions for all ~90 tools (~42K tokens) on every request, send only what is needed.
+"""Tool groups: instead of sending definitions for all ~105 tools (~100K tokens) on every request, send only what is needed.
 
 Core tools always go. Other groups (or, for large groups, single tools) are added via keywords in the user's message
 filtered by the context (code project or not, voice), tools used recently in the conversation, or when the model
@@ -30,7 +30,7 @@ CORE = {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "run
 # the system prompt sends every request to these first (open apps with windows, web with browser, on-screen work with
 # reflex, moves/deletes with file_ops, plans with todo_write, a reaction instead of a reply with react). Keyword
 # guessing opened them most of the time anyway, but in a long chat (warm cache) a guessed group is only hinted, so the
-# model spent a turn on load_tools or called them blind. Their definitions are ~3.5K tokens, sent with the cached tool
+# model spent a turn on load_tools or called them blind. Their definitions are ~7.6K tokens, sent with the cached tool
 # list. [agent] preload_tools turns it off (false) or picks other tools (a list of names).
 PRELOAD = frozenset({"windows", "browser", "reflex", "file_ops", "todo_write", "react"})
 # In a code project the core already has read/edit/grep/run_command, and the desktop tools are rarely what is asked
@@ -476,7 +476,7 @@ class LoadTools(Tool):
         if deferred:
             # The cache is warm: the definitions join the tool list later (changing the list rewrites the whole
             # conversation into the cache). The model sees the parameters here and can call the tool by name.
-            specs = [agent.tools[n].spec()["function"] for n in sorted(deferred) if n in agent.tools]
+            specs = [agent._spec_of(agent.tools[n])["function"] for n in sorted(deferred) if n in agent.tools]
             text += ("\nDefinitions (call these tools by name):\n"
                      + "\n".join(json.dumps({"name": s.get("name"), "description": s.get("description"),
                                              "parameters": s.get("parameters")}, ensure_ascii=False) for s in specs))

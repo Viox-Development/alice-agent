@@ -200,7 +200,7 @@ def test_mail(tmp_path):
 def test_notebook(tmp_path):
     p = tmp_path / "a.ipynb"
     p.write_text(json.dumps({"cells": [{"cell_type": "code", "source": ["a=1\n", "a"], "outputs": [{"data": {"text/plain": "1"}}]}]}))
-    assert _x(p).kind == "notebook" and _x(p).text == "# %% cell 1 [code]\na=1\na\n# output:\n# 1"
+    assert _x(p).kind == "notebook" and _x(p).text == "# %% cell 0 [code]\na=1\na\n# output:\n# 1"
     p.write_text("not json")
     assert _x(p).text == "not json"
 

@@ -204,7 +204,7 @@ def test_risk_and_summary():
     assert t.risk_for({"action": "search"}) == READ
     assert t.summary({"action": "send", "to": "a@x", "subject": "S"}) == "send [?] → a@x: S"
     assert t.summary({"action": "draft", "account": "okul"}) == "draft [okul] → (cevap): "
-    assert t.summary({"action": "search", "query": "is:unread"}) == "search [hepsi] is:unread"
+    assert t.summary({"action": "search", "query": "is:unread"}) == "search [all] is:unread"
     assert t.summary({"action": "read", "account": "okul", "id": "m1"}) == "read [okul] m1"
 
 
