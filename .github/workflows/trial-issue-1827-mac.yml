@@ -8,12 +8,12 @@ permissions:
 jobs:
   mac:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        app: [cocoa, textedit, safari, chrome, electron, firefox]
-        os: [macos-15-intel]
+        app: [all]
+        os: [macos-15-intel, macos-26]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -23,8 +23,9 @@ jobs:
           pip install -q pyobjc-framework-Quartz pyobjc-framework-Cocoa pyobjc-framework-ApplicationServices
           pip install -q -e .
           sw_vers; ls /Applications | grep -iE "chrome|firefox|edge|safari" || true
-      - if: matrix.app == 'electron'
+      - if: true
         run: |
           mkdir /tmp/el && cd /tmp/el && npm init -y >/dev/null && npm i electron 2>&1 | tail -3; ls node_modules/.bin
           echo "ELECTRON=/tmp/el/node_modules/.bin/electron" >> "$GITHUB_ENV"
-      - run: perl -e "alarm 600; exec @ARGV" python -u trial/sky.py ${{ matrix.app }}
+      - run: |
+          for a in cocoa textedit chrome safari electron firefox; do echo "#### $a"; perl -e "alarm 280; exec @ARGV" python -u trial/hand.py $a 2>&1 | grep -v "^MEDIA\|volume" | cut -c1-700 || true; pkill -f trial/app.py || true; sleep 1; done
