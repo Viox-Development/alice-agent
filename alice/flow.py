@@ -81,6 +81,9 @@ An empty reply shows you the next picture. Return one while something loads; nev
 - Download or install software only if the task names it; else fail and ask.
 - Cookie banners: dismiss or reject them without asking. Never type a password, a code or a card number, never pay, never click
   past a browser's security warning: fail and hand that to the user.
+- Never send a message to anybody unless the TASK says so. Don't solve it with code or a terminal unless the TASK asks for that.
+- Code in an editor: enter right after text starts the next line; tab before the next text only if the editor hasn't indented it.
+- If the user moved the mouse or typed meanwhile, what was done stays done: look at the current screen before you repeat a line.
 - For a question, leave the page or image that answers it visible, and put the answer in stop."""
 
 _POINT = re.compile(r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)")

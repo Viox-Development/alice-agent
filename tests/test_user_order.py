@@ -153,3 +153,14 @@ def test_what_waits_in_the_bar():
     assert len(j.rows) == Jobs.MOST
     j.clear()
     assert j.text() == ""
+
+
+@pytest.mark.parametrize("label, stops", [("Proceed to example.com (unsafe)", True), ("Send money", True), ("Send", False)])
+def test_the_models_own_flag_does_not_open_a_hand_off(label, stops):
+    from alice.reflex.agent import _gate_step
+
+    agent = SimpleNamespace(allow_irreversible=True, decider=None, confirm=lambda *a: "now", step_ctx=None, execution_mode="drive")
+    item = SimpleNamespace(label=label, role="Button", context="", bounds=None, id="1")
+    scr = SimpleNamespace(title="t", location="l")
+    got = _gate_step(agent, "click", item, {}, "send it", 1, [], scr)
+    assert (got is not None) is stops
