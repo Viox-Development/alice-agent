@@ -2410,6 +2410,8 @@ class Agent:
             elif hook_verdict == "ask" and verdict == "allow":
                 verdict = "ask"
             risk = tool.risk_for(args) if verdict == "ask" else ""
+        except ToolError as e:  # summary_for couldn't say what the user would approve: its message says why
+            return ToolResult(str(e), is_error=True)
         except Exception as e:  # noqa: BLE001 - weak model's wrong-typed arg (list, null) must not break turn/history
             return ToolResult(f"invalid argument: {type(e).__name__}: {e}. Fix the parameter types and try again.",
                               is_error=True)

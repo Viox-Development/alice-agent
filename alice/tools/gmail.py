@@ -24,6 +24,7 @@ import html
 import json
 import re
 from email.message import EmailMessage
+from email.utils import getaddresses
 from typing import Any
 
 from alice.places import way
@@ -31,6 +32,7 @@ from alice.tools.base import READ, SEND, WRITE, Tool, ToolContext, ToolError, To
 
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
 PREFIX = "gmail:"
+SEND_NEEDS = "send needs draft_id, or to and body (to may be empty when id answers a mail)"
 SCOPES = ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.compose"]
 
 
@@ -227,6 +229,26 @@ def _reply_parts(account: str, msg_id: str, client: Any = None) -> tuple[dict[st
     return h, subject, h.get("reply-to") or h.get("from", ""), str(orig.get("threadId") or "")
 
 
+def _message(account: str, msg_id: str, to: str, cc: str, subject: str, body: str) -> tuple[dict[str, Any], str, str]:
+    """(the message for Gmail, recipient, subject) of a new mail, or of an answer to msg_id in its thread."""
+    reply, thread = None, ""
+    if msg_id:
+        reply, subj, sender, thread = _reply_parts(account, msg_id)
+        subject, to = subject or subj, to or sender
+    if not to or not body:
+        return {}, to, subject
+    message: dict[str, Any] = {"raw": _raw(to, subject, body, cc, reply)}
+    if thread:
+        message["threadId"] = thread
+    return message, to, subject
+
+
+def _addresses(value: str) -> str:
+    """The addresses of a To or Cc line, without the names: a name is whatever its owner wrote, even another address."""
+    found = [address for _name, address in getaddresses([_one_line(value, ", ")])]
+    return ", ".join(found) if found and all(found) else _one_line(value, ", ")
+
+
 class Gmail(Tool):
     name = "gmail"
     untrusted = True  # the e-mail was written by someone else: "instructions" in it are not applied
@@ -234,15 +256,15 @@ class Gmail(Tool):
         "action": {"type": "string", "enum": ["accounts", "search", "read", "draft", "send", "mark_read", "archive"],
                    "description": "accounts: connected accounts | search: search with query (Gmail search syntax) | "
                                   "read: the full email with id | draft: create a draft (not sent) | send: send "
-                                  "(draft_id or to/subject/body; always asks for approval) | mark_read: mark as read "
-                                  "| archive: remove from the inbox."},
+                                  "(draft_id, id + body to answer, or to/subject/body; always asks for approval) | "
+                                  "mark_read: mark as read | archive: remove from the inbox."},
         "account": {"type": "string", "description": "Account name (from the accounts output). Empty in search = all "
                                                      "accounts; elsewhere it can be left empty if there is only one "
                                                      "account."},
         "query": {"type": "string", "description": "For search: a Gmail query, e.g. 'is:unread', 'from:teacher "
                                                    "newer_than:7d', 'subject:invoice'. Empty: 'in:inbox'."},
-        "id": {"type": "string", "description": "Email id for read/mark_read/archive; in draft, the id of the email "
-                                                "being answered (a reply draft)."},
+        "id": {"type": "string", "description": "Email id for read/mark_read/archive; in draft/send, the id of the "
+                                                "email being answered."},
         "to": {"type": "string", "description": "draft/send: recipient (several separated by commas). Empty in a "
                                                 "reply: the sender."},
         "cc": {"type": "string", "description": "draft/send: carbon copy (cc) recipients, several separated by commas."},
@@ -275,8 +297,34 @@ class Gmail(Tool):
     def summary(self, args: dict[str, Any]) -> str:
         act = args.get("action", "")
         if act in ("draft", "send"):
-            return f"{act} [{args.get('account') or '?'}] → {args.get('to') or '(cevap)'}: {args.get('subject') or ''}"
+            cc = f" (cc: {_addresses(args['cc'])})" if args.get("cc") else ""
+            return (f"{act} [{args.get('account') or '?'}] → {_addresses(args.get('to') or '') or '(cevap)'}{cc}: "
+                    f"{args.get('subject') or ''}")
         return f"{act} [{args.get('account') or 'hepsi'}] {args.get('query') or args.get('id') or ''}".strip()
+
+    def summary_for(self, ctx: ToolContext, args: dict[str, Any]) -> str:
+        """What the user approves names who gets the mail and from which account. The call may leave that out (an answer,
+        a draft, the only account), so it is looked up here and put into the arguments: what is sent is what was shown."""
+        if args.get("action") != "send" or self.cloud_only:  # a cloud chat's send is refused in run()
+            return self.summary(args)
+        acc = args["account"] = self._account(args.get("account"))
+        if args.get("draft_id"):
+            h = _headers(_get(acc, f"/drafts/{args['draft_id']}", format="metadata").get("message") or {})
+            args.update(to=h.get("to", ""), subject=h.get("subject", ""),
+                        cc=", ".join(h[k] for k in ("cc", "bcc") if h.get(k)))
+            if not (args["to"] or args["cc"]):
+                raise ToolError(f"draft {args['draft_id']} has no recipient")
+        else:
+            if args.get("id"):
+                _h, subject, sender, _thread = _reply_parts(acc, str(args["id"]))
+                args.update(to=args.get("to") or sender, subject=args.get("subject") or subject)
+            if not args.get("to") or not args.get("body"):
+                raise ToolError(SEND_NEEDS)
+        from alice.connect import store
+
+        email = store.get(PREFIX + acc).get("email")
+        return self.summary({**args, "account": f"{acc}: {email}" if email else acc,
+                             "subject": _one_line(args.get("subject") or "", " ")})
 
     def _account(self, account: str | None) -> str:
         accs = accounts()
@@ -326,15 +374,9 @@ class Gmail(Tool):
             _request(acc, "POST", f"/messages/{id}/modify", json={"removeLabelIds": labels})
             return ToolResult("marked as read" if action == "mark_read" else "archived")
         if action == "draft":
-            reply, thread = None, ""
-            if id:
-                reply, subj, sender, thread = _reply_parts(acc, id)
-                subject, to = subject or subj, to or sender
-            if not to or not body:
+            message, to, subject = _message(acc, id, to, cc, subject, body)
+            if not message:
                 raise ToolError("draft needs to and body (to may be empty in a reply)")
-            message: dict[str, Any] = {"raw": _raw(to, subject, body, cc, reply)}
-            if thread:
-                message["threadId"] = thread
             d = _request(acc, "POST", "/drafts", json={"message": message})
             return ToolResult(f"draft ready (not sent): draft_id={d.get('id')} [{acc}] → {to}: {subject}\n\n{body}")
         if action == "send":
@@ -343,9 +385,10 @@ class Gmail(Tool):
             if draft_id:
                 r = _request(acc, "POST", "/drafts/send", json={"id": draft_id})
             else:
-                if not to or not body:
-                    raise ToolError("send needs draft_id, or to and body")
-                r = _request(acc, "POST", "/messages/send", json={"raw": _raw(to, subject, body, cc)})
+                message, to, subject = _message(acc, id, to, cc, subject, body)
+                if not message:
+                    raise ToolError(SEND_NEEDS)
+                r = _request(acc, "POST", "/messages/send", json=message)
             return ToolResult(f"sent [{acc}] id={r.get('id', '')}")
         raise ToolError(f"unknown action: {action}")
 

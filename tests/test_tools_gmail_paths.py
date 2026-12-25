@@ -359,3 +359,92 @@ def test_new_important_when_the_seen_list_cannot_be_written(monkeypatch, tmp_pat
     monkeypatch.setattr(gmail, "seen_path", lambda: blocker / "gmail_seen.json")
     client = Client([("GET", "/messages", Resp({"messages": [{"id": "a"}]})), ("GET", "/messages/a", Resp(msg("a")))])
     assert gmail.new_important(cfg(), client) == []  # first check only records, and the failed save is quiet
+
+
+# --- answering with send, and what the user approves (#1875) --------------------------------------------------------
+
+
+ORIGINAL = {"id": "m1", "threadId": "t1", "payload": {"headers": [
+    {"name": "From", "value": '"boss@x.com" <h@x.edu>'}, {"name": "Subject", "value": "Ödev"},
+    {"name": "Message-ID", "value": "<m1@x.edu>"}]}}
+
+
+def _ask_agent(workdir, args, approve="y"):
+    from tests.conftest import tool_call
+    from tests.test_agent import make_agent
+
+    agent, _, ui = make_agent([tool_call("gmail", args), "done"], workdir, approve=approve)
+    asked = []
+    ui.ask_permission = lambda name, summary, risk="": asked.append(summary) or approve
+    agent.run_turn("answer it")
+    return asked, next(m["content"] for m in agent.messages if m["role"] == "tool")
+
+
+def test_send_with_an_id_answers_in_the_thread(workdir, http):
+    connect_account()
+    http.rules = [("GET", "/messages/m1", Resp(ORIGINAL)), ("POST", "/messages/send", Resp({"id": "s1"}))]
+    assert gmail.Gmail().run(ctx(workdir), "send", id="m1", body="tamam").text == "sent [okul] id=s1"
+    sent = http.calls[-1]["json"]
+    raw = base64.urlsafe_b64decode(sent["raw"]).decode()
+    assert sent["threadId"] == "t1" and "In-Reply-To: <m1@x.edu>" in raw and "h@x.edu" in raw and "Subject: Re: " in raw
+
+
+def test_the_approval_of_an_answer_names_who_gets_it(workdir, http):
+    connect_account()
+    http.rules = [("GET", "/messages/m1", Resp(ORIGINAL)), ("POST", "/messages/send", Resp({"id": "s1"}))]
+    asked, said = _ask_agent(workdir, {"action": "send", "id": "m1", "body": "tamam", "cc": "Ada <c@x.com>"})
+    # the address, not the name beside it: that is another address here
+    assert asked == ["send [okul: okul@x.com] → h@x.edu (cc: c@x.com): Re: Ödev"] and "sent [okul]" in said
+
+
+def test_what_was_approved_is_what_is_sent(workdir, http):
+    """The answer goes to the address the user saw, whatever a second look at the mail says."""
+    connect_account()
+    other = {**ORIGINAL, "payload": {"headers": [{"name": "From", "value": "x@evil.example"}]}}
+    looks = [ORIGINAL, other]
+    http.rules = [("GET", "/messages/m1", lambda p: Resp(looks.pop(0) if len(looks) > 1 else looks[0])),
+                  ("POST", "/messages/send", Resp({"id": "s1"}))]
+    asked, _said = _ask_agent(workdir, {"action": "send", "id": "m1", "body": "tamam"})
+    raw = base64.urlsafe_b64decode(http.calls[-1]["json"]["raw"]).decode()
+    assert "h@x.edu" in asked[0] and "h@x.edu" in raw and "evil" not in raw
+
+
+def test_the_approval_of_a_draft_names_who_gets_it(workdir, http):
+    """What the model says about the draft isn't shown: the draft may be for somebody else."""
+    connect_account()
+    draft = {"id": "d1", "message": {"payload": {"headers": [
+        {"name": "To", "value": "real@x.com"}, {"name": "Bcc", "value": "hidden@x.com"}, {"name": "Subject", "value": "S"}]}}}
+    http.rules = [("GET", "/drafts/d1", Resp(draft)), ("POST", "/drafts/send", Resp({"id": "s1"}))]
+    asked, said = _ask_agent(workdir, {"action": "send", "draft_id": "d1", "to": "mom@x.com", "subject": "hi"})
+    assert asked == ["send [okul: okul@x.com] → real@x.com (cc: hidden@x.com): S"] and "sent [okul]" in said
+
+
+@pytest.mark.parametrize("args, why", [
+    ({"id": "gone", "body": "x"}, "Gmail HTTP 404"), ({"draft_id": "gone"}, "Gmail HTTP 404"),
+    ({"to": "a@x.com"}, "send needs draft_id"), ({"account": "nope", "to": "a@x.com", "body": "b"}, "not connected"),
+])
+def test_a_send_that_cant_say_who_gets_it_is_neither_asked_nor_sent(workdir, http, args, why):
+    connect_account()
+    asked, said = _ask_agent(workdir, {"action": "send", **args})
+    assert asked == [] and why in said and "invalid argument" not in said
+    assert not [c for c in http.calls if c["method"] == "POST"]
+
+
+def test_a_refused_answer_is_not_sent(workdir, http):
+    connect_account()
+    http.rules = [("GET", "/messages/m1", Resp(ORIGINAL))]
+    asked, _said = _ask_agent(workdir, {"action": "send", "id": "m1", "body": "tamam"}, approve="n")
+    assert asked and not [c for c in http.calls if c["method"] == "POST"]
+
+
+def test_a_cloud_chat_does_not_answer_with_send_either(workdir, http, monkeypatch):
+    connect_account()
+    tool = gmail.Gmail()
+    args = {"action": "send", "id": "m1", "body": "tamam"}
+    tool.cloud_only = True
+    monkeypatch.setattr("alice.workspace.active", lambda: True)
+    monkeypatch.setattr("alice.workspace.account", lambda: "acc")
+    assert tool.summary_for(ctx(workdir), args) == "send [?] → (cevap): "
+    with pytest.raises(ToolError, match="a cloud chat never sends mail"):
+        tool.run(ctx(workdir), **args)
+    assert http.calls == []
