@@ -489,9 +489,34 @@ def day_tools() -> list[dict[str, str]]:
     return [t for t in TOOLS_OF_DAY if t["key"] not in gone]
 
 
+def tool_from_work(rows: list[dict[str, Any]], now: float | None = None) -> dict[str, Any] | None:
+    """Today's tool shown on the user's own work, when something open calls for it: a new ability is easier to see on a
+    real task than in an example. Each kind at most once a month, then the fixed list goes on."""
+    from alice.i18n import _
+
+    now = now or time.time()
+    seen = {str(r.get("key")) for r in _load("feed.json") if r.get("kind") == "tool" and now - float(r.get("ts") or 0) < 30 * 86400}
+    for t in rows:
+        title = str(t.get("title") or "").strip()
+        if not title:
+            continue
+        if t.get("phase") == "stopped" and "own_continue" not in seen:
+            return {"key": "own_continue", "icon": "tasks", "go": "",
+                    "line": _("A task that stopped goes on from where it was"),
+                    "title": _("Finish \"{title}\"", title=title), "body": str(t.get("reason") or ""),
+                    "send": _("Look at the task \"{title}\" and carry it on from where it stopped", title=title)}
+        if t.get("phase") == "waiting" and "own_watch" not in seen:
+            return {"key": "own_watch", "icon": "clock", "go": "",
+                    "line": _("ALICE can keep an eye on what you are waiting for"),
+                    "title": _("Watch \"{title}\"", title=title), "body": str(t.get("reason") or ""),
+                    "send": _("Check every morning whether what the task \"{title}\" waits for has arrived, and tell me when it has",
+                              title=title)}
+    return None
+
+
 def next_tool() -> tuple[int, dict[str, str]]:
     """Today's tool: the next one in the list after the ones already shown (it starts again after the last)."""
-    shown = sum(1 for r in _load("feed.json") if r.get("kind") == "tool")
+    shown = sum(1 for r in _load("feed.json") if r.get("kind") == "tool" and not str(r.get("key") or "").startswith("own_"))
     tools = day_tools()
     i = shown % len(tools)
     return i, tools[i]

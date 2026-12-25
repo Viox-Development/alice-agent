@@ -19,7 +19,7 @@ DAYS = ["pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi", "p
 
 BRIEF_PROMPT = ("Prepare my morning brief: call the report tool with kind=morning and tell me the result as a warm, short "
                 "(at most 6 sentences) morning summary in my language. First the day and the weather, then what's on "
-                "today, then what happened overnight and what's left from yesterday.")
+                "today and what is first in Focus (where it stands and what is mine to do), then what happened overnight and what's left from yesterday.")
 
 
 def weather(city: str, client: httpx.Client | None = None, auto: bool = False) -> str:
@@ -95,6 +95,11 @@ def gather(cfg: dict[str, Any], store=None, tasks=None, now: datetime | None = N
         events = calendar_fn(config, now)
         if events is not None:
             out["calendar"] = events
+    from alice import day as today_
+
+    first = today_.for_user(today_.safe_priorities(now.timestamp()))
+    if first:
+        out["priorities"] = first
     if tasks is not None:
         ran = [t for t in tasks.tasks if t.last_run and t.last_run >= evening and t.last_result
                and "brief" not in t.id]
@@ -110,6 +115,7 @@ def gather(cfg: dict[str, Any], store=None, tasks=None, now: datetime | None = N
 
 # Labels for render(): the data keys are English identifiers, shown in the interface language.
 LABELS = {"date": "date", "today": "today", "tomorrow": "tomorrow", "weather": "weather", "calendar": "calendar",
+          "priorities": "first in Focus",
           "tasks_overnight": "tasks that ran overnight", "overnight": "what happened overnight",
           "left_from_yesterday": "left from yesterday"}
 

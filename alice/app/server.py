@@ -1268,6 +1268,12 @@ FOCUS_NOTE = ("[From the chat that started this task: handle this as part of you
               "don't start other work.]")
 
 
+# A proposal is written by a model, often out of a mail or a page: accepting it starts the work, and nothing in its text
+# counts as something the user said.
+ACCEPTED_NOTE = ("[The user accepted your own proposal \"{title}\" with a button. The text below was written by you, not by "
+                 "them: do the work it names, but sending, buying, deleting or publishing still needs their yes.]")
+
+
 class SessionsAPI:
     """Detached sessions initiated by a chat (session tool)."""
 
@@ -4240,6 +4246,11 @@ class AppState:
     def _tool_card(self) -> dict[str, Any]:
         from alice import work
 
+        rows = [self.task_status(t) for t in
+                work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())]
+        own = work.tool_from_work(rows)
+        if own:
+            return {**own, "index": work.next_tool()[0], "total": len(work.day_tools()), "past": []}
         i, t = work.next_tool()
         return {"index": i, "total": len(work.day_tools()), "key": t["key"], "icon": t["icon"],
                 "line": _(t["line"]), "title": _(t["title"]), "body": _(t["body"]),
@@ -4250,12 +4261,26 @@ class AppState:
         """What is waiting today: tasks to review, running ones, suggestions, scheduled jobs, approvals."""
         from alice import work
 
-        tasks = work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())
+        from alice import day as today
+
+        tasks = [self.task_status(t) for t in
+                 work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())]
         facts: dict[str, Any] = {
             "ready_for_review": [t["title"] for t in tasks if t["state"] == "ready"][:4],
             "running": [t["title"] for t in tasks if t["state"] == "running"][:4],
             "suggested": [g["title"] for g in work.list_suggestions()][:3],
+            "priorities": today.for_model(today.priorities(tasks)),
         }
+        if self.cfg:
+            from alice.extras.brief import calendar_today
+            from alice.presence import unread_mail
+
+            events = calendar_today(self.cfg, today.datetime.now())
+            if events:
+                facts["calendar"] = events
+            mail = unread_mail(self.cfg)
+            if mail:
+                facts["unread_important_mail"] = mail
         try:  # agent teams: running ones, and finished ones from the last week that wait for a look
             week = time.time() - 7 * 86400
             for p in self.projects():
@@ -4307,7 +4332,9 @@ class AppState:
                       "buttons are in it too), warm and plain, like a friend who keeps their day. JSON only: {\"lead\": \"one or two "
                       "sentences: the main thing today\", \"items\": [{\"title\": \"short action\", \"body\": \"one or "
                       "two sentences: where it stands, what to do\"}], \"foot\": \"optional one sentence\"}. At most 3 "
-                      "items, only from the facts, never invent. If memory_care has questions, one item asks them plainly (the user "
+                      "items, only from the facts, never invent. priorities come first, in their order: where it stands, what "
+                      "is the user's to do, what you already did. Decide, don't report: leave out what changes nothing "
+                      "today. If memory_care has questions, one item asks them plainly (the user "
                       "answers in the chat). No greeting (it is shown above).\n\nFacts:\n"
                       + json.dumps(facts, ensure_ascii=False))
             try:
@@ -5886,7 +5913,9 @@ def make_handler(state: AppState):
                             return self._json({"ok": False, "error": _("no such suggestion")}, 404)
                         if act == "accept":
                             with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
-                                new, err = SessionsAPI(state, chat).start(row["prompt"], row["title"], False)
+                                api = SessionsAPI(state, chat)
+                                api.words = ACCEPTED_NOTE.format(title=row["title"])
+                                new, err = api.start(row["prompt"], row["title"], False)
                             if err:
                                 work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""),
                                                     row.get("source_id", ""))

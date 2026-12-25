@@ -20,12 +20,9 @@ def _when(ts: Any) -> str:
 
 
 def _line(t: dict[str, Any]) -> str:
-    bits = [str(t.get("phase") or t.get("state") or "")]
-    if t.get("reason"):
-        bits.append(str(t["reason"]))
-    if t.get("due"):
-        bits.append(f"due {t['due']}")
-    return f"{t['id']}  {t.get('title') or '(untitled)'}  [{'; '.join(b for b in bits if b)}]  last step {_when(t.get('updated'))}"
+    from alice.day import phase_text
+
+    return f"{t['id']}  {t.get('title') or '(untitled)'}  [{phase_text(t)}]  last step {_when(t.get('updated'))}"
 
 
 def _changed(ctx: ToolContext) -> None:
