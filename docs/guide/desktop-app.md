@@ -43,6 +43,10 @@ Under the box you choose the **folder** she works in, the **model**, how much sh
 Keep writing. She reads your message at the next step and takes it into account. `/btw` asks something on the side
 without touching the job. **Stop** ends it.
 
+For work with several steps she keeps a **task list** under the steps and ticks it off as she goes. "Added task",
+"Started task" and "Completed task" each get a line among the steps: click one for its description and its times. The
+list stays with the chat when you close the app, and when a long chat is summarized.
+
 Under your message you see whether it is **Queued**, **Delivered** or **Read**.
 
 ## Read her answers

@@ -551,7 +551,9 @@ function toolRow(id, name, summary, running) {
   }
   if (id) S.tools.set(id, t);
   // Tools in a row are gathered in one "steps" card; an answer, plan or permission card in between starts a new card.
+  // The task list stands under the card of the steps that work on it, so it doesn't start a new one.
   let box = lastContent();
+  if (box && box.classList.contains("todo")) box = box.previousElementSibling;
   if (!box || !box.classList.contains("steps")) box = add(makeSteps());
   const card = box;
   box = card._body;
@@ -632,10 +634,20 @@ function renderDiff(diff, title) {
 function parseTodo(text) {
   const out = [];
   for (const line of (text || "").split("\n")) {
-    const m = line.match(/^\[( |~|x)\]\s*(.*)$/);
+    const m = line.match(/^\[( |~|x)\]\s*(?:#\d+ )?(.*)$/);
     if (m) out.push({ state: m[1] === "x" ? "done" : m[1] === "~" ? "doing" : "", text: m[2] });
   }
   return out;
+}
+function todoRow(e) {
+  const t = makeTool("todo_write", e.text, false);
+  t.classList.add("ok", "todo-ev");
+  t._v.textContent = TODO_VERB[e.what];
+  if (e.about.length) t._body.appendChild(el("p", "todo-about", e.about.join("\n")));
+  const times = el("dl", "todo-times");
+  for (const [k, v] of e.times || []) if (TODO_TIME[k]) times.append(el("dt", "", TODO_TIME[k]), el("dd", "", v));
+  t._body.appendChild(times);
+  return t;
 }
 function renderTodo(text, big) {
   const items = parseTodo(text);
@@ -707,14 +719,15 @@ function finishTool(t, ev, live) {
   if (t._name === "todo_write" && !ev.is_error) {
     setTodo(ev.text || "");
     // The older plan card of the same turn is removed; the current one stays at the end (one plan, as in Codex).
-    for (let n = t.previousElementSibling; n && !n.classList.contains("turn-user"); n = n.previousElementSibling) {
+    for (let n = list.lastElementChild; n && !n.classList.contains("turn-user"); n = n.previousElementSibling) {
       if (n.classList.contains("todo")) { n.remove(); break; }
     }
-    // The plan card sits right below the steps card, not inside it.
+    // The plan card sits right below the steps card, not inside it; what changed on it is a step like any other.
     const todo = renderTodo(ev.text || "");
+    const rows = todoEvents(ev.text).map(todoRow);
     if (steps) {
       steps.after(todo);
-      t.replaceWith();
+      t.replaceWith(...rows);
       if (!steps._body.childElementCount) steps.replaceWith();
       else updateSteps(steps);
     } else t.replaceWith(todo);

@@ -364,7 +364,7 @@ const handlers = {
     stick();
   },
   tool_start: (ev) => { if (S.chatBuilt) { showTyping(false); stepStart(ev.id, ev.name, ev.summary); } },
-  tool_end: (ev) => { if (S.chatBuilt) { stepEnd(ev.id, ev.name, ev.is_error); if (S.busy) showTyping(true); } },
+  tool_end: (ev) => { if (S.chatBuilt) { stepEnd(ev.id, ev.name, ev.is_error, ev.text); if (S.busy) showTyping(true); } },
   // a message written while ALICE works is answered at once; the work goes on
   reply: (ev) => { if (S.chatBuilt && ev.text) { closeSteps(); addNode(el("div", "a")).innerHTML = md(ev.text); if (S.busy) showTyping(true); stick(); } },
   reaction: (ev) => { if (S.chatBuilt) showReactions(userRowFor(ev.text), ev.emojis); },
@@ -737,7 +737,28 @@ function stepStart(id, name, summary) {
   updateSteps(S.steps);
   stick();
 }
-function stepEnd(id, name, isErr) {
+// The task list (todo_write): each change is a step, a tap opens its times and description; the list stands under the card.
+function taskSteps(text) {
+  if (!S.steps) S.steps = addNode(makeSteps());
+  for (const e of todoEvents(text)) {
+    const r = el("div", "step task");
+    const times = (e.times || []).filter(([k]) => TODO_TIME[k]).map(([k, v]) => `${TODO_TIME[k]} ${v}`);
+    r.append(el("b", "", TODO_VERB[e.what]), el("span", "", e.text), el("p", "", [...e.about, times.join(" · ")].join("\n")));
+    r.addEventListener("click", () => r.classList.toggle("open"));
+    S.steps._b.appendChild(r);
+  }
+  const items = wvParsePlan(text);
+  $$("#msgs .tasks").forEach((n) => n.remove());
+  if (items.length) {
+    const box = el("ul", "tasks");
+    for (const it of items) box.appendChild(el("li", it.state, it.text));
+    S.steps.after(box);
+  }
+  updateSteps(S.steps);
+  stick();
+}
+function stepEnd(id, name, isErr, text) {
+  if (name === "todo_write") { if (!isErr) taskSteps(text || ""); return; }
   if (!S.steps) return;
   const r = (id && S.steps._ids.get(id)) || $$(".step.run", S.steps._b).pop();
   if (r) { r.classList.remove("run"); if (isErr) r.classList.add("err"); }
@@ -782,7 +803,7 @@ function renderHistoryBatch(items) {
       if (it.rids) wvMarkReceipt(it.rids, it.receipt, it.text);
     }
     else if (it.type === "assistant") { closeSteps(); if (it.text) addNode(el("div", "a")).innerHTML = md(it.text); }
-    else if (it.type === "tool") { stepStart(null, it.name, it.summary); stepEnd(null, it.name, it.is_error); }
+    else if (it.type === "tool") { stepStart(null, it.name, it.summary); stepEnd(null, it.name, it.is_error, it.text); }
     else if (it.type === "info" && (it.level === "err" || it.level === "warn")) addNode(el("div", "note " + it.level, it.text));
     else if (it.type === "card") { closeSteps(); const n = cardNode(it.card); if (n) addNode(n); }
   }

@@ -27,16 +27,16 @@ def test_todo_write_renders_marks_and_stores_state(ctx):
     todos = [{"content": "plan", "status": "done"}, {"content": "kod", "status": "in_progress"},
              {"content": "test", "status": "pending"}, {"content": "garip", "status": "bilinmeyen"}]
     r = meta.TodoWrite().run(ctx, todos=todos)
-    assert r.text == "[x] plan\n[~] kod\n[ ] test\n[ ] garip"
-    assert ctx.state["todos"] is todos
+    assert r.text == "[x] #1 plan\n[~] #2 kod\n[ ] #3 test\n[ ] #4 garip"
+    assert [t["status"] for t in ctx.state["todos"]] == ["done", "in_progress", "pending", "pending"]
 
 
 def test_todo_write_empty_and_summary(ctx):
     t = meta.TodoWrite()
     assert t.run(ctx, todos=[]).text == "the list is empty"
     assert t.summary({"todos": [{"status": "done"}, {"status": "pending"}, {"status": "done"}]}) == "3 tasks, 2 done"
-    assert t.summary({}) == "0 tasks, 0 done"
-    assert t.summary({"todos": None}) == "0 tasks, 0 done"
+    assert t.summary({}) == t.summary({"todos": None}) == ""
+    assert t.summary({"add": [{"content": "Write it"}], "update": [{"id": 2, "status": "done"}]}) == "Write it, #2 done"
 
 
 # ================================================================== meta: Memory

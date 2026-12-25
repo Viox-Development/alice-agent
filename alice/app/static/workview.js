@@ -131,10 +131,27 @@ function wvToolSteps(items, running, label) {
 }
 
 // A plan as the plan tool writes it ("[x] done", "[~] doing", "[ ] to do"), as steps.
+// What a change to the list did (alice/todos.py _event): "Started #2 · the task", then its times and description, indented.
+const TODO_VERB = { Added: _("Added task"), Started: _("Started task"), Completed: _("Completed task"), Removed: _("Removed task"),
+  Changed: _("Changed task"), Reopened: _("Reopened task") };
+const TODO_TIME = { added: _("Added"), started: _("Started"), completed: _("Completed") };
+function todoEvents(text) {
+  const out = [];
+  for (const line of (text || "").split("\n")) {
+    const m = line.match(/^(Added|Started|Completed|Removed|Changed|Reopened) #(\d+) · (.*)$/);
+    if (m) out.push({ what: m[1], id: +m[2], text: m[3], times: null, about: [] });
+    else if (/^  /.test(line) && out.length) {
+      const e = out[out.length - 1];
+      if (e.times) e.about.push(line.replace(/^  > /, ""));
+      else e.times = line.trim().split(" · ").map((t) => t.match(/^(\w+) (\d\d:\d\d)$/)).filter(Boolean).map((t) => [t[1], t[2]]);
+    } else break;  // the list itself begins
+  }
+  return out;
+}
 function wvParsePlan(text) {
   const out = [];
   for (const line of String(text || "").split("\n")) {
-    const m = line.match(/^\s*\[( |~|x|X)\]\s*(.*)$/);
+    const m = line.match(/^\s*\[( |~|x|X)\]\s*(?:#\d+ )?(.*)$/);
     if (m) out.push({ state: /x/i.test(m[1]) ? "done" : m[1] === "~" ? "doing" : "", text: m[2].trim() });
   }
   return out;
