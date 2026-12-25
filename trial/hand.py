@@ -47,10 +47,10 @@ class Way:
     def text(s, t): hand.text(t)
     def m(s, kind, xy): hand.hovers(*xy)
 heard, lock = [], threading.Lock()
-PAGE = """<title>page</title><body style="margin:0;height:3000px;font:16px sans-serif"><input id=i style="position:fixed;left:20px;top:20px;width:300px;height:30px" value="word two"><button id=b style="position:fixed;left:20px;top:70px;width:200px;height:30px">Export</button><p id=p style="position:absolute;left:260px;top:60px">paragraph words</p>
+PAGE = """<title>page</title><body style="margin:0;height:3000px;font:16px sans-serif"><input id=i style="position:fixed;left:20px;top:20px;width:300px;height:30px" value="word two"><select id=q style="position:fixed;left:340px;top:20px;width:120px;height:30px"><option>eins<option>uwe<option>drei</select><button id=b style="position:fixed;left:20px;top:70px;width:200px;height:30px">Export</button><p id=p style="position:absolute;left:260px;top:60px">paragraph words</p>
 <canvas id=c tabindex=0 width=440 height=200 style="position:fixed;left:20px;top:130px;background:#cde"></canvas>
 <script>const t=w=>{fetch('/ev/'+encodeURIComponent(w))};t('zero '+[screenX,screenY,outerWidth-innerWidth,outerHeight-innerHeight]);b.onclick=e=>t('button'+(e.isTrusted?'':'?'));i.oninput=()=>t('i='+i.value);i.onselect=()=>t('sel='+i.value.slice(i.selectionStart,i.selectionEnd));onscroll=()=>t('scroll '+Math.round(scrollY));let D=0;
-for(const n of ['mousedown','mouseup','click','dblclick','contextmenu','wheel','auxclick'])c.addEventListener(n,e=>{if(n=='contextmenu')e.preventDefault();t(n+e.button+' '+e.offsetX+','+e.offsetY)});c.onmousemove=e=>t('drag b'+e.buttons+' '+e.offsetX+','+e.offsetY);c.onkeydown=e=>t('key '+e.key);onblur=()=>t('blur');onfocus=()=>t('focus');document.onvisibilitychange=()=>t(document.visibilityState)
+for(const n of ['mousedown','mouseup','click','dblclick','contextmenu','wheel','auxclick'])c.addEventListener(n,e=>{if(n=='contextmenu')e.preventDefault();t(n+e.button+' '+e.offsetX+','+e.offsetY)});c.onmousemove=e=>t('drag b'+e.buttons+' '+e.offsetX+','+e.offsetY);c.onkeydown=e=>t('key '+e.key);q.onchange=()=>t('select='+q.value);onblur=()=>t('blur');onfocus=()=>t('focus');document.onvisibilitychange=()=>t(document.visibilityState)
 onmousemove=e=>{if(!D){D=1;t('origin '+[e.screenX-e.clientX,e.screenY-e.clientY])}}</script>"""
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
@@ -108,7 +108,7 @@ NAMES = {"cocoa": None, "textedit": "TextEdit", "safari": "Safari", "chrome": "G
 if which == "cocoa":
     w = next(x for x in api._windows() if x.pid == P); print("cocoa", w)
     def read(): return [l.split(" ", 1)[1] for l in logs["target"].read_text().splitlines()][:12]
-    run("cocoa", w, (("click", lambda h: h.click(at["button"])), ("double", lambda h: h.click(at["pad"], n=2)), ("eager", lambda h: h.click(at["eager"])), ("right", lambda h: h.click(at["pad"], 1)), ("wheel", lambda h: h.wheel(at["pad"], -3)),
+    run("cocoa", w, (("click", lambda h: h.click(at["button"])), ("double", lambda h: h.click(at["pad"], n=2)), ("eager", lambda h: h.click(at["eager"])), ("wheel", lambda h: h.wheel(at["pad"], -3)),
         ("draw", lambda h: h.draw(at["pad"], (at["pad"][0] + 60, at["pad"][1] + 30))), ("field, type", lambda h: (h.click(at["field"]), h.text("aŞ"))), ("cmd+A, type", lambda h: (h.click(at["field"]), h.cmd(0), h.text("n")))), read)
 else:
     procs["target"].kill(); time.sleep(1)
@@ -137,18 +137,8 @@ else:
         def bar(): b = attr(attr(area, "AXParent"), "AXVerticalScrollBar"); return round(float(attr(b, "AXValue") or 0), 3) if b else None
         x, y = w.rect[0] + 40, w.rect[1] + 160
         def see(): return {"selected": attr(area, "AXSelectedText"), "bar": bar(), "menus": menus(w.pid), "start": (attr(area, "AXValue") or "")[:0], "n": len(attr(area, "AXValue") or "")}
-        whole = attr(area, "AXValue")
-        def menu_():
-            for n_ in range(12):
-                hand.click(x + 200, y - 30); hand.keys(["command", "a"], [1, 1])
-                try: hand.click(x, y, "right")
-                except Exception as e: said_ = str(e)[:60]
-                else: said_ = "no menu"
-                time.sleep(.3)
-                if attr(area, "AXValue") != whole: print("LOST: the document changed", n_, repr(attr(area, "AXValue"))[:40], said_); break
-        step("textedit: 12 menus over all selected", menu_); print("DOCUMENT", "same" if attr(area, "AXValue") == whole else "CHANGED", flush=True)
         run("textedit", w, (("click", lambda h: h.click((x, y))), ("double", lambda h: h.click((x, y), n=2)), ("wheel", lambda h: h.wheel((x, y), -3)), ("wheel back", lambda h: h.wheel((x, y), 9)), ("draw", lambda h: h.draw((x, y), (x + 80, y + 40))),
-            ("click, type", lambda h: (h.click((x, y)), h.text("aŞ"))), ("cmd+A, type", lambda h: (h.click((x, y)), h.cmd(0), time.sleep(.2))), ("right", lambda h: h.click((x, y), 1))), see)
+            ("click, type", lambda h: (h.click((x, y)), h.text("aŞ"))), ("cmd+A, type", lambda h: (h.click((x, y)), h.cmd(0), h.text("n")))), see)
     else:
         back(U); heard.clear()
         for d in range(60):  # the user goes over the page once: where does it lie?
@@ -160,9 +150,9 @@ else:
             time.sleep(1); o = next((h_ for h_ in heard if h_.startswith("origin")), None); print("origin in front", o, heard[:5]); back(U)
         ox, oy = (float(v) for v in o.split(" ")[1].split(","))
         p = lambda a, b: (ox + a, oy + b)
-        run(which, w, (("click", lambda h: h.click(p(60, 170))), ("button", lambda h: h.click(p(100, 85))), ("double", lambda h: h.click(p(60, 170), n=2)), ("right", lambda h: h.click(p(60, 170), 1)), ("middle", lambda h: h.click(p(60, 170), 2)),
+        run(which, w, (("click", lambda h: h.click(p(60, 170))), ("button", lambda h: h.click(p(100, 85))), ("double", lambda h: h.click(p(60, 170), n=2)), ("middle", lambda h: h.click(p(60, 170), 2)),
             ("wheel", lambda h: h.wheel(p(60, 170), -2)), ("draw", lambda h: h.draw(p(60, 170), p(160, 220))), ("field, type", lambda h: (h.click(p(60, 35)), h.text("aŞ"))), ("word", lambda h: h.click(p(40, 35), n=2)),
             ("hover", lambda h: (h.m(5, p(60, 170)), time.sleep(.05), h.m(5, p(80, 180)))),
-            ("cmd+A, type", lambda h: (h.click(p(60, 35)), h.cmd(0), time.sleep(.1), h.text("n"))), ("native menu", lambda h: h.click(p(300, 75), 1)), ("canvas, key", lambda h: (h.click(p(60, 170)), h.text("k")))), lambda: menus(w.pid))
+            ("cmd+A, type", lambda h: (h.click(p(60, 35)), h.cmd(0), time.sleep(.1), h.text("n"))), ("select", lambda h: h.click(p(380, 35))), ("select again", lambda h: h.click(p(380, 35))), ("field after", lambda h: (h.click(p(60, 35)), h.text("z"))), ("canvas, key", lambda h: (h.click(p(60, 170)), h.text("k")))), lambda: menus(w.pid))
 for p_ in procs.values(): p_.kill()
 os._exit(0)

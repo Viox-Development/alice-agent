@@ -8,12 +8,12 @@ permissions:
 jobs:
   mac:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
-        app: [all]
-        os: [macos-15-intel, macos-26]
+        app: [cocoa textedit safari, chrome electron firefox]
+        os: [macos-15-intel]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -28,4 +28,4 @@ jobs:
           mkdir /tmp/el && cd /tmp/el && npm init -y >/dev/null && npm i electron 2>&1 | tail -3; ls node_modules/.bin
           echo "ELECTRON=/tmp/el/node_modules/.bin/electron" >> "$GITHUB_ENV"
       - run: |
-          for a in cocoa textedit chrome safari electron firefox; do echo "#### $a"; perl -e "alarm 280; exec @ARGV" python -u trial/hand.py $a 2>&1 | grep -v "^MEDIA\|volume" | cut -c1-700 || true; pkill -f trial/app.py || true; sleep 1; done
+          for a in ${{ matrix.app }}; do echo "#### $a"; perl -e "alarm 150; exec @ARGV" python -u trial/hand.py $a > /tmp/$a.txt 2>&1 </dev/null || true; pkill -9 -f trial/app.py || true; grep -v "^MEDIA\|volume" /tmp/$a.txt | cut -c1-600; done
