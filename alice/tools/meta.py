@@ -988,7 +988,8 @@ class ExitPlanMode(Tool):
             return ToolResult("An approval card can't be shown in this interface. Write the plan in your answer and wait for the "
                               "user's approval; don't change files before it comes.")
         approve, change = _("Approve and apply"), _("Change")
-        answer = (ask(_("Approve the plan?\n\n") + plan.strip()[:6000], [approve, change], False) or "").strip()
+        # Whole, however long: the model takes all of it as approved.
+        answer = (ask(_("Approve the plan?\n\n") + plan.strip(), [approve, change], False) or "").strip()
         if answer == approve:
             back = getattr(perms, "before_plan", None) or str(ctx.config.agent.get("permission_mode", "auto"))
             perms.mode = back if back != "plan" else "auto"
