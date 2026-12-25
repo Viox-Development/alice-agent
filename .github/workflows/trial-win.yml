@@ -1,0 +1,23 @@
+name: Trial Windows
+on:
+  push:
+    branches: ["trial/issue-1828-background"]
+permissions:
+  contents: read
+jobs:
+  background:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
+      - run: pip install -e ".[dev,computer]" pynput
+      - name: Do it
+        env: {PYTHONUTF8: "1"}
+        run: python -u scripts/background_check.py background
+      - if: always()
+        run: python scripts/ui_shots_log.py background
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: background, path: background/, retention-days: 7}
