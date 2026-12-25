@@ -171,6 +171,7 @@ def test_check_ready_warns_when_no_api_keys(isolated_home, capsys, monkeypatch):
     if router.first_available("brain") is None:  # with no keys and no Ollama, the warning is already "model yok"
         assert not cli._check_ready(router)
         return
+    assert cli._check_ready(router, hint=False) and not capsys.readouterr().out  # the first screen says it
     assert cli._check_ready(router)
     out = capsys.readouterr().out
     assert "No API key at all" in out and "GEMINI_API_KEY" in out

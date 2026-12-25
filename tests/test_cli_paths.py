@@ -16,6 +16,7 @@ from rich.console import Console
 from alice import cli
 from alice.config import alice_home, init_home, set_config_value
 from alice.permissions import Permissions
+from alice.providers.router import Router
 from alice.tools.base import ToolResult
 from tests.conftest import make_config
 
@@ -82,7 +83,6 @@ def test_prompt_enter_backslash_and_newline_bindings(workdir):
     from prompt_toolkit.keys import Keys
     from prompt_toolkit.output import DummyOutput
 
-    from alice.providers.router import Router
     from alice.tools.base import ToolContext
 
     cfg = make_config({"brain": ["a:m1"]})
@@ -109,7 +109,8 @@ def test_repl_keeps_going_when_the_session_cannot_be_saved(monkeypatch, workdir,
 
     cfg = make_config({"brain": ["a:m1"]})
     turns = []
-    agent = SimpleNamespace(messages=[{"role": "system", "content": "s"}], run_turn=turns.append)
+    agent = SimpleNamespace(messages=[{"role": "system", "content": "s"}], run_turn=turns.append,
+                            permissions=Permissions("auto"))
     inputs = iter(["hello"])
 
     class PS:
@@ -127,7 +128,7 @@ def test_repl_keeps_going_when_the_session_cannot_be_saved(monkeypatch, workdir,
     cleaned = []
     monkeypatch.setattr(cli, "cleanup", cleaned.append)
     ctx = SimpleNamespace(cwd=workdir, state={})
-    cli.repl(agent, None, ctx, cfg, resume=None)
+    cli.repl(agent, Router(cfg, lists={}), ctx, cfg, resume=None)
     assert turns == ["hello"] and cleaned == [ctx]
 
 

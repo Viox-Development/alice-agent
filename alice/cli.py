@@ -59,7 +59,7 @@ from alice.config import Config, alice_home, init_home, load_config, refresh_hom
 from alice.i18n import _, language
 from alice.notes import level_of
 from alice.decider import Decider
-from alice import kasa, traces
+from alice import kasa, termui, traces
 from alice.permissions import MODES, Permissions
 from alice.providers.router import Router, is_ready, parse_ref, reason_text
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup
@@ -133,7 +133,7 @@ class RichUI:
     # ---------------------------------------------------------------- helpers
     def _spin_start(self, label: str) -> None:
         self._spin_stop()
-        self._spin = console.status(f"[dim]{label}[/]", spinner="dots")
+        self._spin = console.status(f"[dim]{label}[/]", spinner="alice", spinner_style=termui.VIOLET)
         self._spin.start()
 
     def _spin_stop(self) -> None:
@@ -222,7 +222,7 @@ class RichUI:
         self._spin_stop()
         self._live_stop()
         color = "red" if risk == "danger" else ("magenta" if risk == "send" else "yellow")
-        console.print(f"[{color}]? " + _("Permission needed") + f"[/] [bold]{name}[/] ({risk})\n  {escape(summary)}")
+        console.print(f"[{termui.GOLD}]{termui.LIGHT}[/] [{color}]" + _("Permission needed") + f"[/] [bold]{name}[/] ({risk})\n  {escape(summary)}")
         while True:
             ans = console.input("  " + _("[bold][y][/]yes  [bold][n][/]no  [bold][a][/]always this session  "
                                               "[bold][p][/]always in this project (saved)") + " > ").strip().lower()
@@ -238,7 +238,7 @@ class RichUI:
     def ask_choice(self, question: str, options: list[str], multi: bool = False) -> str:
         self._spin_stop()
         self._live_stop()
-        console.print(f"[cyan]? {escape(question)}[/]")
+        console.print(f"[{termui.GOLD}]{termui.LIGHT}[/] {escape(question)}")
         for i, o in enumerate(options, 1):
             console.print(f"  [bold]{i}[/] {escape(o)}")
         hint = _("numbers separated by commas") if multi else _("a number")
@@ -251,7 +251,8 @@ class RichUI:
 
     def info(self, msg: str, level: str = "") -> None:
         self._spin_stop()
-        console.print(f"[yellow]{escape(msg)}[/]")
+        color = {"err": termui.RED, "warn": termui.GOLD}.get(level_of(msg, level), "dim")
+        console.print(f"[{color}]{termui.LIGHT} {escape(msg)}[/]")
 
 
 class JsonUI:
@@ -334,9 +335,9 @@ def build(cfg: Config, cwd: Path, mode: str, verbose: bool = False) -> tuple[Age
     return agent, router, ctx
 
 
-def _check_ready(router: Router) -> bool:
+def _check_ready(router: Router, hint: bool = True) -> bool:
     if router.first_available("brain"):
-        if not any(pc.needs_key and pc.api_key for pc in router.providers_cfg.values()):
+        if hint and not any(pc.needs_key and pc.api_key for pc in router.providers_cfg.values()):
             # The only keyless option is local Ollama; often not installed, tell what to do instead of an error list.
             console.print(_("[yellow]No API key at all; only local Ollama will be tried.[/] Add at least one key to {env} "
                             "(GEMINI_API_KEY is the easiest), then run [bold]alice doctor[/].",
@@ -352,24 +353,38 @@ def _ktok(n: int) -> str:
     return f"{n / 1_000_000:.1f}M" if n >= 1_000_000 else f"{n / 1000:.1f}k"
 
 
-def status_line(agent: Agent, router: Router, ctx: ToolContext) -> str:
-    model = router.last_ref.get("brain") or router.first_available("brain") or _("no model")
+def _model_now(router: Router) -> str:
+    return ((router.role_overrides.get("brain") or [""])[0] or router.last_ref.get("brain")
+            or router.first_available("brain") or "")
+
+
+def status_line(agent: Agent, router: Router, ctx: ToolContext, width: int = 200) -> termui.Fragments:
+    """The line under the input. In a narrow terminal the parts at the end are left out."""
+    model = _model_now(router)
     toks = agent.context_tokens()
-    req = sum(r["requests"] for r in router.usage.today().values())
-    dec = agent.decider.names[0] if agent.decider else "-"
+    window = router.context_limit(model) if model else agent.compact_at
+    full = toks / window if window else 0
+    mode = agent.permissions.mode
     cwd = str(ctx.cwd)
     if len(cwd) > 40:
         cwd = "…" + cwd[-39:]
-    window = router.context_limit(model) if ":" in model else agent.compact_at
-    return " " + _("{model} │ mode: {mode} │ context {used}/{window} │ today {req} requests │ decider: {dec} │ {cwd}",
-                   model=model, mode=agent.permissions.mode, used=_ktok(toks), window=_ktok(window), req=req,
-                   dec=dec, cwd=cwd) + " "
+    parts: list[termui.Fragments] = [
+        [(termui.MODE_COLORS.get(mode, ""), _("mode: {mode}", mode=mode))],
+        [("" if model else "ansiyellow", model or _("no model"))],
+        [("ansiyellow" if full >= 0.8 else termui.DIM,
+          _("context {used}/{window}", used=_ktok(toks), window=_ktok(window)))],
+        [(termui.DIM, cwd)],
+        [(termui.DIM, _("today {req} requests", req=sum(r["requests"] for r in router.usage.today().values())))],
+        [(termui.DIM, _("decider: {dec}", dec=agent.decider.names[0] if agent.decider else "-"))],
+    ]
+    return termui.fit(parts, width)
 
 
 def make_prompt_session(agent: Agent, router: Router, ctx: ToolContext):
     from prompt_toolkit import PromptSession
     from prompt_toolkit.history import FileHistory
     from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.styles import Style
 
     kb = KeyBindings()
 
@@ -383,6 +398,14 @@ def make_prompt_session(agent: Agent, router: Router, ctx: ToolContext):
         else:
             buf.validate_and_handle()
 
+    @kb.add("tab")
+    def _complete(event):
+        buf = event.current_buffer
+        if buf.complete_state:
+            buf.complete_next()
+        else:
+            buf.start_completion(select_first=True)
+
     @kb.add("s-tab")  # cycle permission mode
     def _cycle_mode(event):
         order = list(MODES)
@@ -395,13 +418,63 @@ def make_prompt_session(agent: Agent, router: Router, ctx: ToolContext):
         event.current_buffer.insert_text("\n")
 
     alice_home().mkdir(parents=True, exist_ok=True)
-    return PromptSession(
+    ps: PromptSession = PromptSession(
         history=FileHistory(str(alice_home() / "history")),
         multiline=True,
         key_bindings=kb,
-        prompt_continuation=lambda width, line_number, wrap_count: "  ",
-        bottom_toolbar=lambda: status_line(agent, router, ctx),
+        completer=termui.SlashCompleter(lambda: ctx.cwd),
+        complete_while_typing=True,
+        style=Style.from_dict(termui.STYLE),
     )
+    termui.lay_out(ps, lambda: status_line(agent, router, ctx, ps.app.output.get_size().columns))
+    return ps
+
+
+def _answers(router: Router, model: str) -> bool:
+    """Can this model be asked? For a server on this computer (Ollama, the subscription proxy) that means it runs."""
+    import socket
+    from urllib.parse import urlsplit
+
+    provider = router.providers_cfg.get(model.partition(":")[0])
+    if provider is None:
+        return False
+    url = urlsplit(provider.base_url)
+    if url.hostname not in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        with socket.create_connection((url.hostname, url.port or 80), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _uncommitted(cwd: Path) -> int | None:
+    """How many files git calls changed; None when it can't say soon (a huge repository must not hold up the chat)."""
+    import subprocess
+
+    try:
+        r = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain"], cwd=cwd, capture_output=True,
+                           stdin=subprocess.DEVNULL, timeout=1.5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return len(r.stdout.splitlines()) if r.returncode == 0 else None
+
+
+def _welcome(agent: Agent, router: Router, ctx: ToolContext) -> termui.Welcome:
+    from alice import session as sess
+    from alice.app.server import git_branch
+
+    chats = []
+    for sid, _cwd, about in sess.list_sessions(3):
+        try:
+            chats.append((termui.since((sess.sessions_dir() / f"{sid}.json").stat().st_mtime), about))
+        except OSError:
+            continue  # deleted meanwhile
+    model = _model_now(router)
+    branch = git_branch(ctx.cwd)
+    return termui.Welcome(__version__, model, agent.permissions.mode, ctx.cwd, answers=_answers(router, model),
+                          first=not chats and not (alice_home() / "history").exists(), chats=chats, branch=branch,
+                          changes=_uncommitted(ctx.cwd) if branch else None)
 
 
 def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: str | None) -> None:
@@ -420,13 +493,12 @@ def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: st
 
     ctx.state[kasa.SESSION_KEY] = sid  # the memory vault's session is this chat's (a resumed one continues it)
     ps = make_prompt_session(agent, router, ctx)
-    console.print(f"[bold magenta]ALICE[/] v{__version__}  [dim]" + _("/help commands · Enter sends · Alt+Enter or \\ at "
-                                                                    "the end of a line for a new line · Ctrl+C stops")
-                  + "[/]")
+    termui.show_welcome(console, _welcome(agent, router, ctx))
     prefill = ""
     while True:
         try:
-            text = ps.prompt("\n› ", default=prefill).strip()
+            console.print()
+            text = ps.prompt("› ", default=prefill).strip()
             prefill = ""
         except KeyboardInterrupt:
             continue
@@ -434,6 +506,8 @@ def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: st
             break
         if not text:
             continue
+        if text.lower() in ("exit", "quit"):  # what every other shell program takes; it used to go to the model
+            break
         if text.startswith("/"):
             res = handle_slash(text, agent, router, ctx, cfg)
             if res == "exit":
@@ -1549,7 +1623,8 @@ def _dispatch(argv: list[str]) -> int:
         agent.ui = JsonUI(json_out, stream=a.output_format == "stream-json")
     if a.model:
         router.role_overrides["brain"] = [a.model]
-    if not _check_ready(router):
+    # Without a message to answer first, the chat opens on its first screen, which says when no model can answer.
+    if not _check_ready(router, hint=bool(prompt)):
         return 2
     if a.oneshot:
         t0 = time.monotonic()
