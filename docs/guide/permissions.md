@@ -59,6 +59,8 @@ done. This holds in every mode, unless you asked for exactly that step.
 - When your last message says plainly to send or to post something ("write it and send it"), she does it once without the
   countdown. "Write it but don't send it" or "show me first" keeps it. Paying, deleting, agreeing to terms and passwords
   always ask.
+- A limit you set for the chat ("never send anything without asking me") stays until you take it back ("you don't have to
+  ask any more"). Until then the countdown comes even after "write it and send it".
 - Cookie banners, filters and the order of a list don't ask.
 - A browser's security warning and a money transfer are yours to press. She stops there and tells you.
 
