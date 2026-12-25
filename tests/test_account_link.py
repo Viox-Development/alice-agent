@@ -97,6 +97,12 @@ class Server:
                                           key=lambda _t: RSA_KEY.public_key()))
         self.address = "1.2.3.4"
 
+    def no_mails(self):
+        """Empties the mailboxes once the mail thread is done: a code still on its way would land after this and be
+        read as the newer one."""
+        self.post.wait(self.api.links.mail)
+        self.post.sent.clear()
+
     def transport(self, method, path, headers, body):
         r = self.api.handle(method, path, headers, body, self.address)
         return r.status, json.loads(json.dumps(r.body))
@@ -160,7 +166,7 @@ def by_mail(server, app, address="ada@example.com", mode="signin"):
     out = page.call("email/code", code=server.post.code(address))
     if out["next"] == "create":
         out = page.call("create")
-    server.post.sent.clear()
+    server.no_mails()
     return app.finish_link(begun["link"], out["code"])
 
 
@@ -234,13 +240,13 @@ def test_a_code_dies_after_five_tries_ten_minutes_or_one_use(server, tmp_path):
     wrong = f"{(int(code) + 1) % 10 ** 6:06d}"
     for _ in range(link.CODE_TRIES - 1):
         assert page.call("email/code", 400, code=wrong)["code"] == "code"
-    server.post.sent.clear()
+    server.no_mails()
     page.call("email/again")  # a new code brings no new tries
     code = server.post.code("ada@example.com")
     wrong = f"{(int(code) + 1) % 10 ** 6:06d}"
     assert page.call("email/code", 410, code=wrong)["code"] == "tries"
     assert page.call("email/code", 410, code=code)["code"] == "gone"
-    server.post.sent.clear()
+    server.no_mails()
     page = Page(server, app.begin_link())
     page.call("open")
     page.call("email", email="ada@example.com")
@@ -274,7 +280,7 @@ def test_the_server_sends_no_more_than_its_mails_a_day(tmp_path):
     page.call("open")
     assert "note" not in page.call("email", email="a@example.com")
     server.post.code("a@example.com")
-    server.post.sent.clear()
+    server.no_mails()
     # The rest is kept for people who have an account, and the answer doesn't say who that is.
     stranger, known = (page.call("email", email=x) for x in ("b@example.com", "ada@example.com"))
     assert stranger == {"next": "code", "address": "b@example.com", "note": link.MAIL_FEW}
@@ -288,7 +294,7 @@ def test_the_server_sends_no_more_than_its_mails_a_day(tmp_path):
     server.post.wait(server.api.links.mail)
     assert [to for to, _ in server.post.sent] == ["ada@example.com"] * 2
     # The account's own computer still gets its code, however many mails strangers asked for.
-    server.post.sent.clear()
+    server.no_mails()
     assert by_mail(server, owner, mode="confirm") == {"state": "approved", "new": False}
     server.store.close()
 
@@ -410,7 +416,7 @@ def test_google_alone_opens_no_account_for_a_mailbox_it_does_not_run(server, tmp
     page.call("open")
     page.google()
     assert page.call("open")["next"] == "code" and server.store.account_count() == 0
-    server.post.sent.clear()
+    server.no_mails()
     page.call("email/again")
     out = page.call("email/code", code=server.post.code("ada@work.example"))
     assert out == {"next": "create", "address": "ada@work.example"}
@@ -454,7 +460,7 @@ def test_the_mailbox_is_told_that_google_was_added_whatever_happens_on_the_page_
     page.call("google", 400)
     while server.store.attempt("mail-all", "", 5, link.DAY):
         pass  # and a used-up day doesn't silence it
-    server.post.sent.clear()
+    server.no_mails()
     assert eve.finish_link(begun["link"], done["code"]) == {"state": "pending", "new": False}
     server.post.wait(server.api.links.mail)
     assert [(to, m["Subject"]) for to, m in server.post.sent] == [
@@ -1036,7 +1042,7 @@ def test_a_device_the_server_knows_is_not_offered_a_new_account(server, tmp_path
     server.google.person = {"sub": "g-9", "email": "nine@gmail.com", "email_verified": True}
     p.google()
     assert p.call("open")["error"] == st.KNOWN_DEVICE
-    server.post.sent.clear()
+    server.no_mails()
     assert by_mail(server, pc)["state"] == "approved"  # the way it did before still works
 
 
@@ -1064,7 +1070,7 @@ def test_new_accounts_are_limited_for_the_whole_server(tmp_path):
     page.call("email/code", code=server.post.code("late@example.com"))
     assert "today" in page.call("create", 429)["error"]
     server.clock.now += 24 * 3600
-    server.post.sent.clear()
+    server.no_mails()
     by_mail(server, device(server, tmp_path, "e"), "late@example.com")
     server.store.close()
 
