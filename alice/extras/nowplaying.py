@@ -72,11 +72,14 @@ def parse_playerctl(out: str | None) -> dict[str, Any] | None:
             "status": status.lower() or "unknown"}
 
 
-async def _session():
+async def _manager():
     from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
 
-    mgr = await Manager.request_async()
-    return mgr.get_current_session()
+    return await Manager.request_async()
+
+
+async def _session():
+    return (await _manager()).get_current_session()
 
 
 MAC_APPS = ("Spotify", "Music")
@@ -152,6 +155,41 @@ def control(action: str) -> bool:
         return bool(await getattr(s, method)())
 
     return bool(_run(go))
+
+
+def _pause_windows() -> bool | None:
+    async def go():
+        players, done = list((await _manager()).get_sessions()), []
+        for p in players:
+            if STATUS.get(int(p.get_playback_info().playback_status)) == "playing":
+                try:
+                    done.append(bool(await p.try_pause_async()))
+                except Exception:  # noqa: BLE001 - that player has just closed: the others are still to be paused
+                    done.append(False)
+        return _paused(len(players), done)
+
+    return _run(go)
+
+
+def _pause_mac() -> bool | None:
+    states = {app: (_osascript(f'if application "{app}" is running then tell application "{app}" to return player state '
+                               "as text") or "").strip() for app in MAC_APPS}
+    done = [_osascript(f'tell application "{app}" to pause') is not None for app, s in states.items() if s == "playing"]
+    return _paused(sum(map(bool, states.values())), done)
+
+
+def _paused(players: int, done: list[bool]) -> bool | None:
+    """None: the media key has to do it. Never after one was paused: the key could start that one again."""
+    return True if players and (any(done) or all(done)) else None
+
+
+def pause() -> bool | None:
+    """Pause every player that plays now, and leave one that doesn't alone: play_pause would start it. None: the system
+    doesn't say what plays (no package, no player it knows of), so the caller has only the media key."""
+    if sys.platform.startswith("linux"):
+        # playerctl's pause does nothing to a player that isn't playing. Without -a it looks at one player only.
+        return None if shutil.which("playerctl") is None else _playerctl("-a", "pause") is not None
+    return _pause_mac() if sys.platform == "darwin" else _pause_windows()
 
 
 def describe(n: dict[str, Any] | None) -> str:

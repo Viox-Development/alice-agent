@@ -135,12 +135,19 @@ def cancel_shutdown() -> str:
     return _("shutdown cancelled") if ok else _("no shutdown to cancel")
 
 
+def _pause() -> None:
+    from alice.extras import nowplaying
+
+    if nowplaying.pause() is None:
+        key("play_pause")
+
+
 def pause_in(minutes: float) -> str:
     """Pause the music after X minutes (sleep timer). Works only while the process stays open."""
     old = _timers.pop("pause", None)
     if old:
         old.cancel()
-    t = threading.Timer(minutes * 60, lambda: key("play_pause"))
+    t = threading.Timer(minutes * 60, _pause)
     t.daemon = True
     t.start()
     _timers["pause"] = t
