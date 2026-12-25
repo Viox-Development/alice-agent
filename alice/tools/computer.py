@@ -596,12 +596,14 @@ def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -
 class Computer(Tool):
     name = "computer"
     description = (
-        "Takes screenshots and uses the mouse/keyboard one step at a time (low level).\n"
-        "- Take action=screenshot first; x,y coordinates are in that image's pixel space. Don't guess coordinates "
-        "without looking.\n"
-        "- For screen work (single or multi-step) use reflex first (fast); for web pages, browser; if reflex "
-        "can't do it, computer_task. Clicking by coordinates is the last resort.\n"
-        "- For 'what is on the screen', a screenshot is enough."
+        "Takes screenshots and uses the mouse and keyboard one action at a time.\n"
+        "- Consult a screenshot (action=screenshot) before you click: x,y are pixels of that image. "
+        "Don't guess coordinates. Aim at the center of the element, not its edge.\n"
+        "- If a click did nothing, wait, take a new screenshot and adjust the place instead of "
+        "repeating it.\n"
+        "- Prefer reflex for screen work, browser for web pages, ui_act for listed elements, "
+        "computer_task when reflex can't. Clicking by coordinates is the last resort.\n"
+        "- For 'what is on the screen' one screenshot is enough."
     )
     parameters = obj({
         "action": {"type": "string", "enum": ["screenshot", "click", "double_click", "right_click", "middle_click",
@@ -886,12 +888,15 @@ class Look(Tool):
 
     name = "look"
     description = (
-        "See one part of the screen sharply: a close-up of the monitor you are on.\n"
-        "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
-        "the choice depends on it.\n"
-        "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
-        "If it is still unclear, say so. It clicks nothing. To act on what you read, call reflex with the name as it is written there; to show it, draw. "
-        "With picture = \"close_up\" both take a place in this picture."
+        "Zooms in on one part of the screen: a close-up of the monitor you are on, at full "
+        "resolution, so small text and fine detail are legible.\n"
+        "- Use it when text or icons in the picture you have are too small to read or tell apart and "
+        "the answer depends on it. Not for what you can already read, nor before every click: it "
+        "costs one more answer.\n"
+        "- A reading aid only, it clicks nothing. To act on what you read, call reflex with the name "
+        "as written there; to show it, draw. With picture = \"close_up\" both take a place in this "
+        "picture.\n"
+        "- If it is still unclear, say so instead of guessing."
     )
     parameters = obj({
         "box": {"type": "array", "items": {"type": "number"}, "description": "The part to see, as [top, left, bottom, right], "

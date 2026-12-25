@@ -224,16 +224,17 @@ class WebFetch(Tool):
     name = "web_fetch"
     untrusted = True
     parallel_safe = True
-    description = ("Fetches a URL in the background and returns readable Markdown: menus, ads, and footers are stripped, "
-                   "headings, lists, tables, and code are preserved, and links are numbered as text⟨n⟩ and listed at the end. "
-                   "JSON is pretty-printed and PDFs are converted to text (nothing opens on screen). If a site blocks plain "
-                   "requests or renders via JavaScript, it automatically falls back to a stealth browser.\n"
-                   "- Pass prompt to select relevant sections and extract only the requested info with a small model, "
-                   "using far fewer tokens on long pages.\n"
-                   "- If a long page is truncated, pass start to read the rest. To explore a site across multiple pages, "
-                   "use web_crawl.\n"
-                   "- For pages requiring login, clicking, or forms, use browser. For API calls (POST, custom headers), "
-                   "use http_request.")
+    description = (
+        "Fetches a URL and returns the page as Markdown (links numbered, listed at the end); JSON is "
+        "formatted, a PDF becomes text. Nothing opens on screen; a page that blocks plain requests is"
+        " read with a hidden browser.\n"
+        "- With prompt, a small fast model answers it from the page: far fewer tokens on long pages.\n"
+        "- Use URLs the user gave or a search or page returned; don't build one from memory, search "
+        "instead.\n"
+        "- A page too long for one call: go on with start. Several pages of a site: web_crawl.\n"
+        "- Fails on pages behind a login: use browser, or the service's own tool. API calls (POST, "
+        "headers): http_request."
+    )
     parameters = obj({
         "url": {"type": "string", "description": "Full URL, e.g. 'https://tr.wikipedia.org/wiki/Ankara'."},
         "prompt": {"type": "string", "description": "What you want to learn from the page, e.g. 'installation steps' or "
@@ -416,11 +417,14 @@ class WebSearch(Tool):
     name = "web_search"
     untrusted = True
     parallel_safe = True
-    description = ("Searches the web and returns result titles, URLs, and snippets without opening anything on screen. "
-                   "Use for current information, news, prices, or unfamiliar topics; follow up with web_fetch (with prompt) "
-                   "for details.\n"
-                   "- After an answer from results, give the links you used.\n"
-                   "- If the user wants to view the search in their browser, use windows action=navigate.")
+    description = (
+        "Searches the web and returns titles, URLs and snippets; nothing opens on screen. For current"
+        " information, news, prices and what you don't know for sure; read a result with web_fetch.\n"
+        "- When searching for recent information, use the current month and year.\n"
+        "- allowed_domains / blocked_domains filter the results.\n"
+        "- After answering from results, end with the links you used, as markdown links.\n"
+        "- To show the search in the user's browser: windows action=navigate."
+    )
     parameters = obj({
         "query": {"type": "string", "description": "Search query, e.g. 'Ankara weather tomorrow'."},
         "max_results": {"type": "integer", "description": "Maximum number of results to return. Default 8."},

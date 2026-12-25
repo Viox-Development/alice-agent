@@ -54,16 +54,18 @@ def _deliver(ctx: ToolContext) -> Callable[[str], Any]:
 class Monitor(Tool):
     name = "monitor"
     description = (
-        "Watches something in the background and comes back to this conversation when an event happens; the user can keep "
-        "typing meanwhile. For 'tell me/continue when the build finishes', 'if the server errors'. Use it instead of "
-        "process_wait for long waits. The plain end of a run_command background=true process is already reported; watch "
-        "it only for a pattern. For a set time use schedule.\n"
-        "action=start: kind=process (its output or its end), file (lines appended to a log), command (run every `every` "
-        "seconds until its output matches). once=false: every match.\n"
-        "Silence is not success: the pattern must match every way this can end, not only the good one ('passed|FAILED|"
-        "Error|Traceback|Killed'), or a crash looks like still running.\n"
-        "action=list / stop (id).\n"
-        "When the event happens you get a message starting with '[Watch #id]': continue the work from there.")
+        "Starts a background watch: you keep working, and each event arrives in this chat as a "
+        "message starting with '[Watch #id]'. It is not a reply from the user.\n"
+        "- One notification when a command ends: run_command background=true already does that. A set"
+        " time: schedule. A result your next step needs now: process_wait.\n"
+        "- start: kind=process (a pid's output or end), file (lines added to a log), command (run "
+        "every `every` seconds until its output matches; 30 or more for remote APIs). once=false: one"
+        " message per match.\n"
+        "- Silence is not success: the pattern must match every way it can end, not only the good one"
+        " ('passed|FAILED|Error|Traceback|Killed'). Otherwise a crash looks the same as still "
+        "running.\n"
+        "- list, stop (id)."
+    )
     parameters = obj({
         "action": {"type": "string", "enum": ["start", "list", "stop"], "description": "What to do."},
         "kind": {"type": "string", "enum": ["process", "file", "command"], "description": "start: what to watch."},

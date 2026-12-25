@@ -435,10 +435,12 @@ class LoadTools(Tool):
     name = "load_tools"
     parallel_safe = True
 
-    description = ("Opens tools whose definitions are not loaded yet (the 'Loadable tools' "
-                   "list in the system instructions); they can be used from the next step on. Call this before saying "
-                   "'I can't' when a needed tool is not loaded. Pass a group name or a tool name; for MCP "
-                   "'mcp:<server>'. Ask only for the groups you need ('all' is not accepted).")
+    description = (
+        "Loads tools whose definitions are not here yet: in the 'Loadable tools' list only their "
+        "names are known, so they cannot be called. From the next step on they are callable like any "
+        "other. Call this before you say 'I can't'. Pass group or tool names, for MCP 'mcp:<server>';"
+        " only what you need ('all' is not accepted)."
+    )
 
     parameters = obj({"groups": {"type": "array", "items": {"type": "string"},
                                  "description": "Group or tool names, e.g. [\"desktop\", \"youtube\"]."}}, ["groups"])
