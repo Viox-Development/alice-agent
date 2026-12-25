@@ -74,6 +74,8 @@ class FakeX:
         self.at = (x, y)
         self.note("move", x, y)
 
+    def away(self) -> None: self.note("away")
+
     def under(self) -> Place:
         w = self.dialogs.get(APP, 0) if self.at[0] // 1000 == 1 and self.dialogs else self.top_at(*self.at)
         return Place(w, w, w + 0x10 if w else 0, bool(w) and self.at[1] >= 10)
@@ -166,6 +168,21 @@ def test_buttons_double_click_and_wheel(x, hand, pg):
         pg.hscroll(1, 1200, 300)
     assert [e[1] for e in x.did("down")] == [1, 1, 3, 2, 5, 5, 7]
     assert len(x.did("up")) == 7
+
+
+def test_the_pointer_leaves_the_window_once_between_a_press_and_the_wheel(x, hand):
+    """Firefox hears no wheel after a press until it has (#1827)."""
+    hand.scroll(-1, 1200, 300)
+    assert not x.did("away")
+    hand.click(1200, 300)
+    hand.scroll(-1, 1200, 300)
+    hand.scroll(-1, 1200, 300)
+    assert [e[0] for e in x.did("down", "away")] == ["down", "down", "away", "down", "down"] and x.at == (1200, 300)
+    hand.click(1200, 300)
+    hand.scroll(-1, 2200, 300)  # another window: it has left the first
+    hand.mouse_down(1200, 300)
+    hand.scroll(-1, 1200, 300)  # not with a button down
+    assert len(x.did("away")) == 1
 
 
 def test_a_stroke_goes_down_along_and_up(x, hand, pg):

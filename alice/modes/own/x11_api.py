@@ -19,7 +19,8 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, NamedTuple
+from contextlib import contextmanager
+from typing import Any, Iterator, NamedTuple
 
 NAME = re.compile(r"^ALICE (\d+)\.(\d+)\.\d+ pointer$")  # the process that made the pair, and when that started
 COUNT = itertools.count(1)  # two chats may each have a pair
@@ -180,10 +181,7 @@ class X11:
 
     def _remove(self, d: Any, pointer: int) -> bool:
         """Her pointer first goes to a window nobody sees, and every app has heard of that before the pointer is no more."""
-        sheet = self.root.create_window(0, 0, 1, 1, 0, 0, window_class=2, override_redirect=True)
-        try:
-            sheet.map()
-            self.u.sync()
+        with self._sheet():
             for button in range(1, 6):
                 d.xtest_fake_input(5, button)
             d.xtest_fake_input(6, 0, x=0, y=0)
@@ -193,10 +191,24 @@ class X11:
                     return False
                 time.sleep(SETTLED)
             self._hierarchy(d, struct.pack("=HHHBBHH", 2, 3, pointer, 2, 0, 0, 0))  # what hangs on it floats, and goes with it
+        return all(i != pointer for i, *_rest in self.devices())
+
+    @contextmanager
+    def _sheet(self) -> Iterator[None]:
+        """A window of one pixel that shows nothing and belongs to no app."""
+        sheet = self.root.create_window(0, 0, 1, 1, 0, 0, window_class=2, override_redirect=True)
+        try:
+            sheet.map()
+            self.u.sync()
+            yield
         finally:
             sheet.destroy()
             self.u.sync()
-        return all(i != pointer for i, *_rest in self.devices())
+
+    def away(self) -> None:
+        """Her pointer leaves the window it is in, wherever that one lies."""
+        with self._sheet():
+            self.move(0, 0)
 
     def _hierarchy(self, d: Any, change: bytes) -> None:
         _requests().Hierarchy(display=d.display, opcode=d.xi, n=1, data=list(change))

@@ -45,6 +45,7 @@ class XHand(OwnHand):
     def __init__(self, api: Any, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  show: Callable[[int, int], Any] | None = None):
         super().__init__(api, clock, sleep, show)
+        self._pressed = 0  # the window she last pressed in, until her pointer has left it
         self._window_since = 0.0
         self._front_then = 0
         self._busy = threading.RLock()  # held while a step is under way: the pair doesn't go in the middle of one
@@ -188,6 +189,7 @@ class XHand(OwnHand):
         from alice.safety.killswitch import held_tracker
 
         held_tracker.register_callback(self.let_go)  # double Esc lifts it, whatever this thread is doing
+        self._pressed = place.client
         self.api.press(button, place.deepest)
 
     def _release(self, button: int) -> None:
@@ -294,6 +296,11 @@ class XHand(OwnHand):
         """delta: notches, up or to the right."""
         x, y = (int(x), int(y)) if x is not None and y is not None else (self.at or self.api.cursor())
         place = self._go(x, y)
+        if self._pressed == place.client and self._down is None:  # Firefox hears no wheel after a press until the pointer has left its window once
+            self._pressed = 0
+            self.api.away()
+            place = self._go(x, y)
+            self.sleep(OVER)
         self._moved(x, y, show=False)
         code = (7 if delta > 0 else 6) if sideways else (4 if delta > 0 else 5)
         for _ in range(min(NOTCHES, abs(int(delta)))):
