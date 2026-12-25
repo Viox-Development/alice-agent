@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [firefox, electron, chrome]
+        app: [firefox]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

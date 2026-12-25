@@ -174,6 +174,14 @@ for prog, cmd in (APPS[which],):
             return out
         print("   link0", chain(268, 45)); step(f"{prog}: press the link first", lambda: hand.click(box[0] + 268, found + 45)); print("   link1", chain(268, 45), title())
         print("   link2", chain(268, 48), chain(262, 50))
+        el = api.thing_at(PID, x, found); print("   FOCUS field", el and (el.role, el.subrole, el.name, api.focused(el)))
+        for wake in (False, True):
+            if wake: api.wake(PID); time.sleep(1.5)
+            for n in range(3):
+                th = api.caret(PID); print("   FOCUS before", wake, th and (th.role, th.subrole, th.name, th.rect))
+                el = api.thing_at(PID, x, found); print("   FOCUS set", AX.AXUIElementSetAttributeValue(el.ref, "AXFocused", True)); time.sleep(.4)
+                th = api.caret(PID); print("   FOCUS after", th and (th.role, th.subrole, th.name, th.rect), "field says", api.focused(el), "window", AX.AXUIElementCopyAttributeValue(AX.AXUIElementCreateApplication(PID), "AXFocusedWindow", None)[0], flush=True)
+        api.wake(PID, False)
         tries(prog, (x, found), None if prog == "TextEdit" else (box[0] + 420, found), more)
     if found and prog != "TextEdit":
         for dx, dy in ((100, 50), (268, 45)):
