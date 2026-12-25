@@ -65,6 +65,18 @@ undercover = "off"          # on: commits and comments don't mention ALICE; auto
 
 A workflow worth keeping goes to `.alice/workflows/` in the project; say its name to run it again.
 
+## Deep research
+
+`/deep-research which HOTAS should I buy for DCS?` sends up to 40 agents out:
+
+1. If the answer depends on something you haven't said, such as your budget, she asks first.
+2. Five agents search from different angles, and up to 15 pages are read.
+3. The nine most important claims go to two agents each, who try to prove them wrong. What both refute is dropped, and
+   what one of them refutes is marked as disputed.
+4. You get the answer, how sure each finding is, and links to the sources.
+
+It takes some minutes and a lot of tokens. For a quick question, just ask.
+
 ## Turn mistakes into tests
 
 When ALICE gets something wrong, keep it and see whether a later version does better:

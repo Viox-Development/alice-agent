@@ -132,7 +132,7 @@ def test_saved_workflows_by_name_project_first(workdir):
         (d / "broken.py").write_text("import os", encoding="utf-8")
     other = META.replace('"demo"', '"other"') + 'return await workflow("demo")'
     (alice_home() / "workflows" / "saved" / "y.py").write_text(other, encoding="utf-8")
-    assert set(wf.saved(workdir)) == {"demo", "other"}
+    assert set(wf.saved(workdir)) - {"deep-research"} == {"demo", "other"}
     assert "project" in wf.Workflow().run(agent.ctx, name="demo").text
     assert "project" in wf.Workflow().run(agent.ctx, name="other").text  # nested workflow()
     assert "project" in wf.Workflow().run(agent.ctx, script_path=".alice/workflows/x.py").text

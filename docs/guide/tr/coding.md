@@ -65,6 +65,18 @@ undercover = "off"          # on: commit ve yorumlarda ALICE geçmez; auto: yaln
 
 Saklamaya değer iş akışını projede `.alice/workflows/` klasörüne koyar; adını söyleyince yeniden çalıştırır.
 
+## Derin araştırma
+
+`/deep-research DCS için hangi HOTAS'ı alayım?` 40'a kadar ajan gönderir:
+
+1. Cevap söylemediğin bir şeye bağlıysa, mesela bütçene, önce onu sorar.
+2. Beş ajan farklı açılardan arar, en çok 15 sayfa okunur.
+3. En önemli dokuz iddia ikişer ajana gider, onlar da yanlışlamaya çalışır. İkisinin de çürüttüğü atılır, birinin
+   çürüttüğü tartışmalı diye işaretlenir.
+4. Cevabı, her bulgunun ne kadar kesin olduğunu ve kaynak linklerini alırsın.
+
+Birkaç dakika sürer ve çok token harcar. Kısa bir soru için düz sorman yeter.
+
 ## Hataları teste çevir
 
 ALICE bir şeyi yanlış yapınca sakla, sonraki sürüm daha iyi mi gör:

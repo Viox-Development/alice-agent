@@ -148,7 +148,7 @@ finders and several checks per finding.
 - Give exactly one of `script`, `name` and `script_path`. A new script goes straight into `script`; don't write it to a \
 file first. The syntax, the functions, the limits and an example are in the description of the `script` parameter: read \
 it before you write one.
-- `name`: a saved workflow, from the project's .alice/workflows folder or the user's own saved ones.
+- `name`: a saved workflow, from the project's .alice/workflows folder or the user's own saved ones, or 'deep-research', which ALICE comes with: it searches a question from 5 angles, reads up to 15 pages, has the most important claims checked twice and returns a report with sources. args is {"question": the full question, "language": the user's language}. About 40 agents, so only when they ask for deep or thorough research. If the question leaves open what the answer depends on (budget, purpose, country), ask 2 or 3 questions first. For anything smaller, web_search.
 - `args`: real JSON values, not a list packed into a string.
 - META's description is what the user reads in the approval question, along with the phases and the most agents it may \
 start. Make it say plainly what will happen.

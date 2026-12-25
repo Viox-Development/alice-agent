@@ -62,7 +62,7 @@ def test_broken_saved_scripts_are_skipped(workdir):
     d.mkdir(parents=True)
     (d / "bad.py").write_text("not a workflow", encoding="utf-8")
     (d / "good.py").write_text(META + "return 1", encoding="utf-8")
-    assert list(wf.saved(workdir)) == ["demo"]
+    assert list(wf.saved(workdir)) == ["demo", "deep-research"]
 
 
 def test_script_path_is_read_relative_to_the_chat(workdir):
