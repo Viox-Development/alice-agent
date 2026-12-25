@@ -1,0 +1,26 @@
+name: Trial media
+on:
+  push:
+    branches: [trial/issue-1828-media]
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -qy pulseaudio pulseaudio-utils playerctl mpv mpv-mpris dbus-x11 xvfb >/dev/null 2>&1; pip install -q -e ".[computer]" python-xlib 2>&1 | tail -1
+          cat > /tmp/go.sh <<'X'
+          pulseaudio --start --exit-idle-time=-1; sleep 1; pactl load-module module-null-sink sink_name=n; pactl set-default-sink n; pactl set-sink-volume n 40%
+          python -c "
+          import wave
+          for n in 'one','two','three':
+              w=wave.open(f'/tmp/{n}.wav','wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b'\0\1'*8000*120)"
+          mpv --no-video --really-quiet /tmp/one.wav /tmp/two.wav /tmp/three.wav & sleep 4
+          export ALICE_HOME=/tmp/home; python trial/media_linux.py
+          X
+          xvfb-run -a dbus-run-session -- bash /tmp/go.sh
