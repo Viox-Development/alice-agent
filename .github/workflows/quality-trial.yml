@@ -1,5 +1,5 @@
 name: Quality findings (trial)
-# Trial branch only: the lists of the Security and quality tab as files, nothing is uploaded to the tab.
+# Trial branch only: the lists of the Security and quality tab in the job log, nothing is uploaded to the tab.
 on:
   push:
     branches: ["trial/quality-findings*"]
