@@ -37,6 +37,7 @@ class World:
         self.bound: set[int] = set()
         self.started: list[FakeSv] = []
         self.bind_on_start = True
+        self.live = False
 
     def make(self, port):
         sv = FakeSv(port)
@@ -59,7 +60,7 @@ def world(monkeypatch):
 
 def hud(world, unsupported=None):
     return OnDemandHud(listen=lambda p: p in world.bound, make=world.make, unsupported=lambda: unsupported,
-                       clock=lambda: world.now, sleep=world.sleep, watch=False)
+                       clock=lambda: world.now, sleep=world.sleep, watch=False, wanted=lambda: world.live)
 
 
 def cfg(**hud):
@@ -86,6 +87,16 @@ def test_starts_a_hud_when_none_listens_and_closes_it_when_idle(world):
     assert world.started[0].stopped and client.pointing() is False
     world.bound.clear()
     assert h.ensure(cfg()) == "" and len(world.started) == 2  # the next drawing starts it again
+
+
+def test_it_does_not_close_while_alice_live_is_open(world):
+    h = hud(world)
+    h.ensure(cfg())
+    world.now += IDLE_STOP * 5
+    world.live = True
+    assert h.stop_if_idle() is False
+    world.live = False
+    assert h.stop_if_idle() is True
 
 
 def test_off_in_settings_says_so_without_starting(world):

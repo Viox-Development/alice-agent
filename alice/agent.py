@@ -27,7 +27,7 @@ from alice.permissions import Permissions
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
-from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT,
+from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT,
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
@@ -338,7 +338,7 @@ def _is_request(m: dict[str, Any]) -> bool:
     if isinstance(c, list):
         c = next((p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
     return (m.get("role") == "user" and not m.get("_nudge") and not m.get("_image") and isinstance(c, str)
-            and bool(c.strip()) and not is_summary(c))
+            and bool(c.strip()) and not is_summary(c) and not c.startswith(OWN_STEP))
 
 
 RUNNING_HEAD = "## Ongoing work: the user's latest request (verbatim)"

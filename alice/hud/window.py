@@ -59,6 +59,8 @@ OWN = (ISLAND_KEY, POINTER_KEY, BUBBLE_KEY)
 REST = (34, 30)  # px at k=1: where her pointer stands from yours when she only has something to say
 FAR = 460  # px at k=1: yours is this far away and still, so hers comes over
 STILL = 0.4  # s
+LIVE_TITLE = "ALICE Live"  # the bar's window (alice/reflex/observers.py BAR_TITLE): while it is open, her pointer stays on the screen
+LIVE_EVERY = 0.5  # s between two looks for it
 BACKDROP_EVERY = 0.12   # sec: the frosted glass backdrop is refreshed this often (in a game, the glass moves when the background does)
 CALM_EVERY = 1 / 15     # sec: while only the pulse is beating, the Island is drawn at most this often
 
@@ -217,6 +219,10 @@ class Win32:
     def topmost(self, hwnd: int) -> None:
         self.user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
+    def live_open(self) -> bool:
+        """Is ALICE Live's bar open?"""
+        return bool(self.user32.FindWindowW(None, LIVE_TITLE))
+
     def cursor_pos(self) -> tuple[int, int] | None:
         """Real cursor position (physical pixels): ALICE's cursor first starts moving from here."""
         pt = self.wt.POINT()
@@ -320,6 +326,8 @@ class HudWindow:
         self.island = style.Island(self.w, self.h)
         self.pointer = style.Pointer(self.h)
         self.bubble = ink.Bubble(self.pointer.k)
+        self._live = (-1e9, False)  # when the bar was looked for, and was it there
+        self._stands: tuple | None = None  # her pointer as it was drawn last, when nothing of it moved
         self._mouse: tuple[tuple[float, float], float] = ((-1.0, -1.0), 0.0)  # yours: where, since when
         if isinstance(self.win32, Win32):  # on a real screen: the glass backdrop really gets blurred
             self.island.backdrop = self._backdrop_source()
@@ -477,12 +485,27 @@ class HudWindow:
         dy = REST[1] if mouse[1] + (REST[1] + 40) * k < y + h else -REST[1] - 20
         return mouse[0] + dx * k, mouse[1] + dy * k
 
+    def _stays(self, now: float) -> bool:
+        """Does her pointer stay when nothing sends for it? While ALICE Live is open it does: it was gone 1.5 s after each click, and
+        came flying from the user's own pointer for the next one."""
+        if self.model.hidden or self.model.effective_mode() == "quiet":
+            return False
+        if now - self._live[0] >= LIVE_EVERY:
+            ask = getattr(self.win32, "live_open", None)
+            try:
+                self._live = (now, bool(ask is not None and ask()))
+            except Exception:  # noqa: BLE001 - no answer: as without the bar
+                self._live = (now, False)
+        return self._live[1]
+
     def _paint_pointer(self, items: list, now: float) -> None:
-        """ALICE's cursor: slides to the newest cursor command; fades out when no command is left. While she has something
-        to say it stays, or comes to yours if it was not on the screen, and her words stand beside it."""
+        """ALICE's cursor: slides to the newest cursor command; fades out when no command is left, unless ALICE Live is open. While
+        she has something to say it stays, or comes to yours if it was not on the screen, and her words stand beside it."""
         cur = max((i for i in items if i.kind == "cursor"), key=lambda i: i.seq, default=None)
         say = max((i for i in items if i.kind == "say"), key=lambda i: i.seq, default=None)
-        p, mouse = self.pointer, self._mouse_at(now) if cur is not None or say is not None else None
+        p, stays = self.pointer, self._stays(now)
+        away = not p.active or p.gone_at is not None
+        mouse = self._mouse_at(now) if cur is not None or say is not None or stays and away else None
         if cur is not None and cur.seq != p.seq:
             p.seq = cur.seq
             p.go(float(cur.data["x"]), float(cur.data["y"]), str(cur.data.get("action") or ""), now, mouse)
@@ -490,18 +513,21 @@ class HudWindow:
             p.tag = str(cur.data.get("name") or "")[:16]
         elif cur is not None and (cur.data["x"], cur.data["y"]) != p.end:  # what it points at moved
             p.go(float(cur.data["x"]), float(cur.data["y"]), "", now, mouse)
-        elif cur is None and say is not None:
-            if not p.active or p.gone_at is not None:
+        elif cur is None and (say is not None or stays):
+            if away:
                 p.go(*self._rest_spot(mouse), "", now, mouse)
-                p.rgb, p.tag = style.tint_rgb(say.data.get("tint")), ""
-            elif mouse is not None and now - self._mouse[1] > STILL and math.dist(mouse, p.end) > FAR * p.k:
+                p.rgb, p.tag = style.tint_rgb(say.data.get("tint") if say is not None else "blue"), "ALICE" if stays else ""
+            elif not stays and mouse is not None and now - self._mouse[1] > STILL and math.dist(mouse, p.end) > FAR * p.k:
                 p.go(*self._rest_spot(mouse), "", now, mouse)
         elif cur is None:
             p.leave(now)
         self.bubble.update(say, now)
         p.name = "" if self.bubble.active else p.tag  # her words say whose it is
-        img, x, y, moving = p.frame(now) if p.active else (None, 0.0, 0.0, False)
-        self._put(POINTER_KEY, img, x, y, (p.name, p.rgb), moving, now)
+        stands = (p.start, p.end, p.t0, p.shown_at, p.gone_at, p.name, p.rgb, self.opacity)
+        if stands != self._stands or POINTER_KEY not in self.slots:  # it may stand there for hours: drawn once
+            img, x, y, moving = p.frame(now) if p.active else (None, 0.0, 0.0, False)
+            self._put(POINTER_KEY, img, x, y, (p.name, p.rgb), moving, now)
+            self._stands = None if moving or img is None else stands
         img, x, y, moving = self.bubble.frame(now, p.at(now), self.screens)
         self._put(BUBBLE_KEY, img, x, y, (self.bubble.seq, self.bubble.page), moving, now)
 

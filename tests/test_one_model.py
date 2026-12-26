@@ -23,6 +23,7 @@ from alice.config import default_config_dict
 from alice.modes import drive
 from alice.reflex.perceive import Item
 from alice.safety.killswitch import global_kill_switch
+from alice.session import OWN_STEP
 from alice.tools.base import ToolResult
 from alice.tools.meta import Reflex
 from alice.voice import kept_line, latency, live_models, live_usage, one_model, one_model_bar
@@ -918,7 +919,7 @@ def test_words_that_come_late_or_never_do_not_lose_the_answer(monkeypatch):
     monkeypatch.setattr(BarSession, "LATE_WORDS", 0.3)
     s, _ = bar(on_end(calls("windows", action="open", app="youtube")))
     d = s.decide(*held(LOUD))
-    assert d.words == "(said aloud)" and d.call["function"]["name"] == "windows"
+    assert d.words.startswith(OWN_STEP) and d.call["function"]["name"] == "windows"
 
 
 def test_merhaba_into_the_open_microphone_is_answered_in_the_bar(app, monkeypatch):
@@ -2025,7 +2026,7 @@ def test_what_it_used_today_is_counted_and_priced_and_kept_without_words():
 def test_an_old_picture_is_forgotten_early():
     s, _ = bar(lambda m, w: None)
     window = s._setup("gemini-live-1")["setup"]["contextWindowCompression"]
-    assert 5000 < window["slidingWindow"]["targetTokens"] + 5000 < window["triggerTokens"] < 65_000 / 3
+    assert 5000 < window["slidingWindow"]["targetTokens"] + 5000 < window["triggerTokens"] < 40_000  # every answer reads all of it
 
 
 def test_the_latency_report_tells_the_two_apart():

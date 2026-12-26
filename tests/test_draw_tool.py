@@ -154,14 +154,41 @@ def says(sent):
 
 
 def test_an_answer_that_grows_is_one_answer(screen):
+    screen.her.clock = lambda: 100.0
     for text in ("Merhaba", "Merhaba, **buradayım**"):
         screen.her.say(CFG, text)
     screen.her.say(CFG, "Merhaba, buradayım.", final=True)
+    screen.her.heard(CFG)
     screen.her.say(CFG, "Başka", final=True)
-    got = says(screen.sent)
-    assert [m["turn"] for m in got] == [1, 1, 1, 2] and got[1]["text"] == "Merhaba, buradayım"
+    got = [m for m in says(screen.sent) if m["state"] == "say"]
+    assert [m["turn"] for m in got] == [1, 1, 1, 3] and got[1]["text"] == "Merhaba, buradayım"
     assert 2.0 <= got[2]["ttl"] < 5 < got[0]["ttl"]
     assert all(HudModel().apply(m, 0.0) for m in got)
+
+
+def test_what_she_says_over_the_steps_goes_on_in_one_bubble(screen):
+    now = [100.0]
+    screen.her.clock = lambda: now[0]
+    screen.her.say(CFG, "Aşağı ve sağa", final=True)
+    first = says(screen.sent)[-1]
+    now[0] += 1
+    screen.her.step(CFG)  # a step without a word: what stands there is still being read
+    assert says(screen.sent)[-1]["text"] == "Aşağı ve sağa" and says(screen.sent)[-1]["ttl"] == pytest.approx(first["ttl"] - 1)
+    screen.her.say(CFG, "yaparak devam", final=False)
+    screen.her.say(CFG, "yaparak devam ediyorum.", final=True)
+    got = says(screen.sent)[-1]
+    assert got["text"] == "Aşağı ve sağa yaparak devam ediyorum." and got["turn"] == first["turn"] and got["ttl"] > first["ttl"] - 1
+    screen.her.say(CFG, "Bu söz geri alınıyor")
+    screen.her.step(CFG)  # taken back: only that piece goes
+    assert says(screen.sent)[-1]["text"] == got["text"]
+    screen.her.say(CFG, "uzun " * 40, final=True)
+    assert says(screen.sent)[-1]["turn"] == first["turn"] + 1, "too much for one bubble: a new one"
+    now[0] += 60
+    screen.her.say(CFG, "Oldu.", final=True)
+    assert says(screen.sent)[-1]["text"] == "Oldu.", "read long ago"
+    screen.her.wipe()
+    screen.her.step(CFG)
+    assert says(screen.sent)[-1]["text"] == "Oldu." and screen.sent[-1]["kind"] == "clear"
 
 
 def test_a_very_long_answer_fits_in_one_message(screen):

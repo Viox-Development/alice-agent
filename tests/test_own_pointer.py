@@ -404,6 +404,29 @@ def test_the_corner_stops_her_too(win, hand):
         hand.click(1050, 60)
 
 
+def test_only_passing_through_a_corner_does_not_stop_her(win, hand):
+    hand.click(1050, 60)
+    win.pointer_at, slept = (0, 0), []
+    hand.sleep = lambda s: (slept.append(s), setattr(win, "pointer_at", (300, 300)) if len(slept) == 3 else None)
+    hand.click(1050, 60)
+    assert len(win.of(0x0202)) == 2
+
+
+def test_with_her_own_hand_nothing_the_user_does_takes_over(monkeypatch):
+    m = drive.UserTakeoverMonitor(on_takeover=lambda: None)
+    monkeypatch.setattr(m, "listen", lambda: True)
+    monkeypatch.setattr(drive, "drive_allowed", lambda config: True)
+    monkeypatch.setattr("alice.safety.killswitch.live_blocked_reason", lambda config: "")
+    monkeypatch.setattr(drive, "_window_at", lambda at: (CHROME, ""))
+    ctx = NS(config=NS(data={}), state={})
+    drive.before_input(ctx, m, NS(window=CHROME))
+    m.mouse(5.0, 5.0)
+    assert not m.mouse(900.0, 700.0) and not m.click(at=(1050.0, 60.0)) and not m.key("a") and not m.taken
+    drive.before_input(ctx, m)  # the user's own mouse
+    m.anchor = (5.0, 5.0)
+    assert m.mouse(900.0, 700.0) and m.taken
+
+
 def test_double_esc_lifts_the_button_at_once(win, hand):
     from alice.safety.killswitch import held_tracker
 

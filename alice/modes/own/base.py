@@ -9,6 +9,7 @@ from typing import Any, Callable
 from alice.modes.own import NotOwn
 from alice.tools.base import ToolError
 
+CORNER_LOOKS = 12  # looks, 0.05 s apart, for which the user's pointer has to stay in a corner
 SHOWN_EVERY = 0.04  # s between two places of the pointer on the HUD
 
 
@@ -34,9 +35,17 @@ class OwnHand:
         self._shown = 0.0
 
     def _emergency(self) -> None:
-        """The user's pointer pushed into a corner of the screen stops ALICE, on this way too."""
-        x, y = self.api.cursor()
-        there = any(abs(x - cx) <= 1 and abs(y - cy) <= 1 for cx, cy in self.api.corners())
+        """The user's pointer pushed into a corner of the screen, and held there, stops ALICE on this way too. Only passing through one
+        is their own work: the button that closes a window is there."""
+        def cornered() -> bool:
+            x, y = self.api.cursor()
+            return any(abs(x - cx) <= 1 and abs(y - cy) <= 1 for cx, cy in self.api.corners())
+
+        there = cornered()
+        for _i in range(0 if self._corner or not there else CORNER_LOOKS):
+            self.sleep(0.05)
+            if not (there := cornered()):
+                break
         if there and not self._corner:
             self._corner = True
             from alice.tools.computer import _pyautogui

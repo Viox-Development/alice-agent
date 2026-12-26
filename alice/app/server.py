@@ -4096,6 +4096,8 @@ class AppState:
             floor.stop_all(floor.BAR)
             chat.ui.publish({"type": "live_said", "text": _("Stopped")})
             return True, None
+        if chat.busy and text.startswith(sess.OWN_STEP) and not self._turn_ends(chat):
+            return False, _("ALICE is running right now")  # nothing the user wrote: it is not to steer the job as their words
         if chat.busy:
             # If ALICE is waiting for an answer on a question card, the sent message is the answer to that question.
             # Previously message went to inbox; since agent waited in question tool, inbox unread, message was "lost".
@@ -4794,7 +4796,7 @@ class AppState:
                     note: str = "", files: list[dict[str, Any]] | None = None) -> None:
         agent, pub = chat.agent, chat.ui.publish
         # Background work's text is a task's result or a system note, never the user's message (#1219)
-        kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else ""
+        kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else sess.SYSTEM_NOTE if text.startswith(sess.OWN_STEP) else ""
         lead = note  # run() has its own "note" (the model's switch)
         left = self._work_left(chat, text) if kind == sess.TASK_RESULT else []
         quiet, noted = bool(left), prompt
@@ -6390,6 +6392,9 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": "local only"}, 403)  # never a window from the LAN
                     port = self.server.server_address[1]
                     live.launch(f"http://127.0.0.1:{port}/live?t={state.token}")
+                    from alice.hud.companion import ALICE
+
+                    ALICE.warm(state.cfg)  # her pointer is on the screen as long as the bar is
                     return self._json({"ok": True})
                 if p == "/api/mode":
                     mode = d.get("mode")

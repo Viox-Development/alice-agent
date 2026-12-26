@@ -250,21 +250,52 @@ def steps_so_far(messages: Any, most: int = 12) -> str:
     return "; ".join(([f"{cut} more before"] if cut > 0 else []) + rows[-most:])
 
 
+EARLIER, HOURS = 24, 6.0  # of the requests before the newest ones: how many are named, and how old they may be
+_STAMP = re.compile(r"\[[^\[\]\d]{1,12}(\d\d:\d\d), \w+ (\d{4}-\d\d-\d\d)")  # the time that every message of the user ends with
+
+
+def _when(m: dict[str, Any]) -> datetime | None:
+    found = _STAMP.search(str(m.get("content") or ""))
+    try:
+        return datetime.strptime(" ".join(found.group(2, 1)), "%Y-%m-%d %H:%M") if found else None
+    except ValueError:
+        return None
+
+
+def _earlier(asked: list[tuple[str, datetime | None]], now: datetime | None = None) -> str:
+    """The requests before the newest ones, a few words each: a session that forgot them knew nothing of what they had talked about
+    three minutes before. Older than a few hours they are another day's, and are left to `memory`."""
+    now = now or datetime.now()
+    rows = [f"{at:%H:%M} {_short(text, 90)}" for text, at in asked if at is not None and 0 <= (now - at).total_seconds() + 60 < HOURS * 3600]
+    return "Before that they said: " + " | ".join(rows[-EARLIER:]) if rows else ""
+
+
 def story(messages: Any, limit: int = 6, width: int = 240, chars: int = 2400) -> str:
-    """The last requests of a chat with what was done for each, for a live model that wasn't there or has forgotten it. The steps
-    were left out before, so "bir daha yap" or "onu geri al" had nothing to be about."""
+    """The last requests of a chat with what was done for each, for a live model that wasn't there or has forgotten it, and before them
+    a line with the older ones. The steps were left out before, so "bir daha yap" or "onu geri al" had nothing to be about."""
+    from alice.session import OWN_STEP
+    from alice.voice import endings
     from alice.voice.live import canned_reply
     from alice.voice.one_alice import words_of
 
     rows: list[list[str]] = []
+    asked: list[tuple[str, datetime | None]] = []  # one for each of `rows`
     done: list[str] = []
+    said = ""  # what she says over several steps is one answer, cut where a step came between
     came = {str(m.get("tool_call_id")): str(m.get("content") or "") for m in messages or [] if m.get("role") == "tool"}
 
     def close() -> None:
+        nonlocal said
         if done and rows:
             more = len(done) - 6
             rows[-1].append("(done: " + "; ".join(done[-6:]) + (f"; {more} steps before these" if more > 0 else "") + ")")
         done.clear()
+        if said:
+            if not rows:
+                rows.append([])
+                asked.append(("", None))
+            rows[-1].append(f"ALICE: {_short(said, width)}")
+            said = ""
 
     for m in list(messages or [])[1:]:
         role = m.get("role")
@@ -275,18 +306,18 @@ def story(messages: Any, limit: int = 6, width: int = 240, chars: int = 2400) ->
         if not (isinstance(text, str) and text.strip()):
             continue
         if role == "user":
+            if text.startswith((OWN_STEP, "(said aloud)", "(sesli söylendi)")):
+                continue  # she went on with what they had asked for: no request of theirs
             close()
             rows.append([f"User: {_short(text, width)}"])
-        else:
-            if not m.get("tool_calls"):
-                close()
-            if not canned_reply(text):  # it would say the same again
-                (rows[-1] if rows else rows.append([]) or rows[-1]).append(f"ALICE: {_short(text, width)}")
+            asked.append((text, _when(m)))
+        elif not canned_reply(text):  # it would say the same again
+            said = endings.joined(said + " " if said and not said[-1].isspace() else said, text.strip())
     close()
     out = ["\n".join(r) for r in rows[-limit:]]
     while len(out) > 1 and sum(map(len, out)) > chars:  # the newest count most
         out.pop(0)
-    return "\n".join(out)
+    return "\n".join([*([before] if (before := _earlier(asked[:len(asked) - len(out)])) else []), *out])
 
 
 # ------------------------------------------------------------------ how long it thinks

@@ -856,6 +856,11 @@ const LIVE_SCENES = {
     ["plan", "Open Spotify\nSearch for \"lofi\"\nPlay the first playlist"], ["busy", false]],
   done: [["user"], ["busy", true], ["tool", "t1", "Opened the Downloads folder"], ["end", "t1"], ["tool", "t2", "Sorted the files by date"],
     ["end", "t2"], ["reply", "Your three newest downloads are **report.pdf**, **photo.jpg** and **setup.exe**."], ["busy", false]],
+  // a talk: what was said before above what is said now, and one sentence over two steps
+  talk: [["user", "2048'i aç ve oyna"], ["busy", true], ["says", "Açtım, tahta hazır. Köşeyi doldurarak başlıyorum."], ["busy", false],
+    ["user", "Kaç puan oldu?"], ["busy", true], ["says", "Şu an **1.284**. En büyük taş 128."], ["busy", false],
+    ["user", "Güzel, ikişer hamle yaparak devam et"], ["busy", true], ["says", "Dizilim fena değil. Aşağı ve sağa"], ["tool", "t1", "Pressing the down arrow"],
+    ["end", "t1"], ["says", "yaparak taşları köşeye sıkıştırıyorum."], ["tool", "t2", "Pressing the right arrow"]],
   background: [["mode", "background"], ["user"], ["busy", true], ["tool", "t1", "Renaming 24 photos in Pictures\\Trip"]],
   listening: [["listen"]],
   // #1555: what the bar heard so far, while the user is still talking
@@ -922,7 +927,7 @@ async function liveShots() {
             ? "radial-gradient(60% 80% at 20% 10%, #3b4a6b, transparent), linear-gradient(160deg, #1c2233, #2d2238 60%, #3a2b26)"
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
-          Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
+          Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", talk: [], you: "", lead: "", piece: "", replyErr: false,
             ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, gone: false, note: "", micNote: null, one: true, oneKey: true, hears: { state: "", said: "" }, confirmEach: false, privacyOpen: false, privacy: null, attached: null, files: [], dropping: false, commands: null, partial: "",
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
@@ -932,7 +937,8 @@ async function liveShots() {
           for (const [k, a, b] of steps) {
             if (k === "menu") document.getElementById("mode").click();
             else if (k === "mode") L.mode = a;
-            else if (k === "user") h.user({});
+            else if (k === "user") h.user({ text: a });
+            else if (k === "says") { h.stream_start({}); h.delta({ text: a }); }
             else if (k === "busy") { L.busy = a; if (!a) { for (const s of L.steps) if (s.state === "now") s.state = L.taken ? "stop" : "done"; if (L.phase !== "preview" && !L.taken) L.phase = "done"; } else if (L.phase === "idle") L.phase = "thinking"; }
             else if (k === "tool") h.tool_start({ id: a, name: "computer", summary: b });
             else if (k === "end") h.tool_end({ id: a, name: "computer", is_error: false });

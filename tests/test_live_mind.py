@@ -355,3 +355,44 @@ def test_the_log_tells_a_step_that_was_not_confirmed_from_one_that_never_was():
     assert "(hands) says NOT CONFIRMED" in told_ and "gizli" not in told_
     s._last = "RESULT: done"
     assert "does not fit its steps" in s._why_back()
+
+
+def at(minutes, text, now):
+    from datetime import timedelta
+
+    when = now - timedelta(minutes=minutes)
+    return {"role": "user", "content": f"{text}\n\n[saat {when:%H:%M}, {when:%a %Y-%m-%d}, UTC+03:00; core mode: work]", "_display": text}
+
+
+def test_the_story_names_the_requests_before_the_newest_ones():
+    from datetime import datetime
+
+    now = datetime.now()
+    chat = CHAT[:1] + [m for i in range(9) for m in (at(9 - i, f"istek {i}", now), {"role": "assistant", "content": f"cevap {i}"})]
+    first, *rest = live_mind.story(chat).splitlines()
+    assert first.startswith("Before that they said: ") and all(f"istek {i}" in first for i in range(3)) and "istek 3" not in first
+    assert rest[0] == "User: istek 3" and rest[-1] == "ALICE: cevap 8"
+    chat[1] = at(60 * 24, "dünkü iş", now)
+    assert "dünkü" not in live_mind.story(chat)
+
+
+def test_a_step_of_her_own_is_no_request_in_the_story():
+    from alice.session import OWN_STEP
+
+    chat = [*CHAT[:6], {"role": "user", "content": f'{OWN_STEP}: "2048" sekmesine tıkla]', "_kind": "system_note"},
+            {"role": "assistant", "content": "Açtım."}, {"role": "user", "content": "(said aloud)"}]
+    text = live_mind.story(chat)
+    assert "2048" not in text and text.count("User:") == 1 and text.endswith("ALICE: Açtım.")
+
+
+def test_a_sentence_said_over_two_steps_is_told_as_one():
+    step = {"id": "a", "function": {"name": "hands", "arguments": "{}"}}
+    text = live_mind.story([*CHAT[:2], {"role": "assistant", "content": "Aşağı ve sağa", "tool_calls": [step]},
+                            {"role": "tool", "tool_call_id": "a", "content": "RESULT: done"}, {"role": "assistant", "content": "yaparak devam ediyorum."}])
+    assert "ALICE: Aşağı ve sağa yaparak devam ediyorum." in text
+
+
+def test_an_answer_that_was_cut_is_told_from_a_whole_one():
+    from alice.voice.endings import open_end
+
+    assert open_end("Aşağı ve sağ") and not open_end("Oldu.") and not open_end("Hazır mısın? ") and not open_end("")

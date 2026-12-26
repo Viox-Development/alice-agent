@@ -34,7 +34,7 @@ from typing import Any, Callable
 
 from alice import feature_flags as flags
 from alice.hud.companion import ALICE, wipe_words
-from alice.i18n import _, spoken
+from alice.i18n import spoken
 from alice.agent import ALL_DONE
 from alice.providers.openai_compat import ChatResult
 from alice.tools import going_on
@@ -993,6 +993,8 @@ class BarSession(ScreenSession):
         if not (self.in_turn or step.calls):
             self._acted = False  # (a rule that was kept) the next request has nothing behind it yet
         step.text = endings.shown(step.text)
+        if self._cut and endings.open_end(step.text):
+            step.text = step.text.rstrip() + "…"  # they spoke into it: the rest of the sentence never came
         self._pointer("said" if step.text.strip() else "quiet", step.text)
         if self._wipes(step.heard) and step.calls:
             self._answer(step.calls, WIPED)
@@ -1214,7 +1216,9 @@ class BarSession(ScreenSession):
         return bool(self.in_turn and self._wanted and self._voice_at < self._entered)
 
     def words_of(self, step: Step) -> str:
-        """What the user said for this step; its transcript may come a moment after it."""
+        """What the user said for this step; its transcript may come a moment after it. Where none comes, the step's own goal, which
+        `_guessed` tells apart: it is what ALICE means to do, not what they said."""
+        self._guessed = False
         if not step.heard and self._nobody_spoke():
             return self._wanted
         args = (step.calls[0].get("args") or {}) if step.calls else {}
@@ -1228,6 +1232,7 @@ class BarSession(ScreenSession):
         if step.heard and time.monotonic() - step.at > self.WORDS_GRACE:
             time.sleep(self.SETTLED)  # the rest of them
         self._awaited = None
+        self._guessed = not step.heard
         return " ".join((step.heard or meant).split())
 
     # ------------------------------------------------------------------ listening
@@ -1304,11 +1309,10 @@ class BarSession(ScreenSession):
     def first(self, step: Step, closed: float | None = None) -> Decision:
         """The turn a step starts with. Raises LiveError when the words it answers are unknown."""
         words = self.words_of(step)
-        if not words and (step.calls or step.text.strip()):
-            words = _("(said aloud)")  # what came of it is worth more than its words
-        if not words:
+        if not words and not (step.calls or step.text.strip()):
             raise LiveError("the words of the request did not arrive")
-        out = Decision(words)
+        # What came of it is worth more than its words, but nothing that they didn't say is put down as theirs
+        out = Decision(own_step(words) if self._guessed else words)
         if closed is None and self.ear is not None:
             closed = self.ear.last_word(self._heard_at, step.at)
             if closed is not None and closed < self._left and not step.heard:
@@ -1520,11 +1524,18 @@ class BarSession(ScreenSession):
         return self._next(self.STEP_WAIT, stopped)
 
 
+def own_step(goal: str) -> str:
+    """The chat's line for a turn that no words of the user are known for."""
+    from alice.session import OWN_STEP
+
+    return OWN_STEP + (f": {goal}]" if goal else "]")
+
+
 def _wish(messages: list[dict[str, Any]], before: str = "") -> str:
     """What the user asked for in this turn, with what they said on top of it. `before`: what that was at the last step. In the middle of
     a job the chat may be summed up, and then the summary stands where the request was: the model was told that the user had asked for
     "[Summary of the earlier conversation]", and it began again."""
-    from alice.session import OLD_SUMMARY_HEAD, SUMMARY_HEAD
+    from alice.session import OLD_SUMMARY_HEAD, OWN_STEP, SUMMARY_HEAD
 
     said: list[str] = []
     for m in reversed(messages):
@@ -1534,6 +1545,8 @@ def _wish(messages: list[dict[str, Any]], before: str = "") -> str:
         if words.startswith((SUMMARY_HEAD, OLD_SUMMARY_HEAD)):
             said = [before, *(s for s in said if s not in before)]
             break
+        if words.startswith(OWN_STEP):
+            continue  # what she does there is still for what they asked last
         said.insert(0, words[:300])
         if not m.get("_steer"):
             break

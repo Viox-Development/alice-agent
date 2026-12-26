@@ -52,6 +52,9 @@ const live = {
   mode: "drive", allowed: { drive: true, guide: true, dry_run: true, background: false },
   // session: ALICE Live's own chat (alice-live, #1546); the bar sends there and draws only its events (#1547)
   phase: "idle", busy: false, session: "alice-live", taken: false, paused: false, keepFocus: false,
+  // reply: what stands in her bubble, `lead` + `piece`: the words before the last step and those after it. you: the words it answers.
+  // talk: the exchanges before this one. alone: this answer is whole, nothing is added to it
+  talk: [], you: "", lead: "", piece: "", alone: false,
   steps: [], reply: "", replyErr: false, replyStays: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
   // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
   autoStop: 0, early: 0,
@@ -500,10 +503,13 @@ function draw() {
     $("#micNoteTitle").textContent = live.micNote.title;
     $("#micNoteText").textContent = live.micNote.text;
   }
+  const end = card.scrollTop + card.clientHeight >= card.scrollHeight - 24;  // read further up, it stays there
+  drawTalk();
   replyEl.hidden = !live.reply;
   replyEl.classList.toggle("is-err", live.replyErr);
   if (live.reply) replyEl.innerHTML = live.replyErr ? "" : md(live.reply);
   if (live.reply && live.replyErr) replyEl.textContent = live.reply;
+  if (end) card.scrollTop = card.scrollHeight;
   $("#plan").hidden = !live.plan;
   $("#cardTitle").textContent = cardTitle();
   card.dataset.plain = String(!$("#cardTitle").textContent);
@@ -514,6 +520,54 @@ function draw() {
   // a question never hides: it waits on the user
   card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
   fitWindow();
+}
+
+/* The talk: their words on the right, hers on the left, the last two exchanges above the one that runs. Only the newest answer
+   stood here, without what it was to, and every step wiped it, so that a sentence was left as its last word. */
+const TALK = 2, TALK_FOR = 180000;  // how many exchanges, and for how long one still belongs to what is said now
+const FULL_STOP = /[.!?…:)"”*`]\s*$/;
+function drawTalk() {
+  const list = $("#talk"), rows = [];
+  if (live.reply && !live.replyErr) {
+    for (const t of live.talk.filter((x) => Date.now() - x.at < TALK_FOR).slice(-TALK)) rows.push(["you", t.you, true], ["alice", t.alice, true]);
+    rows.push(["you", live.you, false]);
+  }
+  const shown = rows.filter((r) => r[1]), key = JSON.stringify(shown);
+  list.hidden = !shown.length;
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren(...shown.map(([who, text, past]) => {
+    const li = el("li", "lv-say");
+    li.dataset.who = who;
+    li.dataset.past = String(past);
+    if (who === "alice") li.innerHTML = md(text); else li.textContent = text;
+    return li;
+  }));
+}
+function keepTalk() {  // the exchange is over: it stands above the next one
+  if (live.reply && !live.replyErr) live.talk = [...live.talk, { you: live.you, alice: live.reply, at: Date.now() }].slice(-6);
+  live.you = "";
+  setReply("");
+}
+function setReply(text) {
+  live.alone = false;
+  live.lead = "";
+  live.piece = live.reply = text;
+  live.replyErr = live.replyStays = false;
+}
+// The words after a step go on where those before it stopped. Of a long job only the last few sentences stay.
+function nextPiece() {
+  if (live.alone) keepTalk();  // an answer of its own, to words said meanwhile: the job's own go on below it
+  let lead = live.replyErr ? "" : live.reply.trimEnd();
+  if (lead.length > 280) lead = lead.slice(-280).replace(/^[\s\S]*?[.!?…]\s+/, "");
+  live.lead = lead;
+  live.piece = "";
+}
+function addPiece(text) {
+  live.piece = text;
+  const glue = !live.lead ? "" : FULL_STOP.test(live.lead) && /\n|^\s*([#|>*-]|\d+\.)\s/.test(text) ? "\n\n" : " ";
+  live.reply = live.lead + (text ? glue + (live.lead ? text.trimStart() : text) : "");
+  live.replyErr = live.replyStays = false;
 }
 
 /* An answer leaves by itself once there was time to read it: nothing of a finished job stays over the user's work. Not while
@@ -535,7 +589,7 @@ function leave() {
 }
 function over() {  // the last request is done with
   live.steps = [];
-  live.reply = "";
+  keepTalk();
   live.replyErr = live.replyStays = false;
   live.micNote = null;
   if (live.phase === "done") live.phase = live.listening ? "listening" : "idle";
@@ -621,6 +675,7 @@ async function newConversation() {
   const r = await api("/api/clear", { sid: live.session });
   if (r && r.ok === false) { showError(r.error || _("could not start over")); return; }
   newTurn();
+  live.talk = [];
   live.phase = "idle";
   note(_("New conversation"));
   q.focus();
@@ -698,8 +753,7 @@ function applyState(s) {
 /* ------------------------------------------------------------------ a turn */
 function newTurn() {
   live.steps = [];
-  live.reply = "";
-  live.replyErr = live.replyStays = false;
+  keepTalk();
   live.plan = null;
   live.commands = null;
   if (live.privacyOpen) closePrivacy();
@@ -879,8 +933,7 @@ const handlers = {
   // speech-to-text found no words in what was said
   live_unheard: () => { live.hears = { state: "unheard", said: "" }; draw(); },
   live_said: (ev) => {
-    live.reply = ev.text || "";
-    live.replyErr = live.replyStays = false;
+    setReply(ev.text || "");
     if (!live.busy && live.phase === "thinking") live.phase = "done";  // answered without a turn
     draw();
   },
@@ -889,27 +942,37 @@ const handlers = {
     if (!ev.text) return;
     live.fresh = true;
     live.cardHidden = false;
+    keepTalk();
     handlers.live_said(ev);
+    live.alone = true;
   },
   live_files: () => { live.files = live.files.filter((f) => !f.given); drawFiles(); },
-  user: () => {
+  user: (ev) => {
+    const text = String(ev.text || "").trim();
     if (!live.busy) newTurn();
+    else if (text && text !== live.you) keepTalk();  // said while she works
+    if (text) live.you = text;
     live.phase = "thinking";
     draw();
   },
+  report: () => { if (!live.busy) newTurn(); draw(); },  // a turn that no words of the user began
   busy: (ev) => setBusy(Boolean(ev.value)),
-  // each answer takes the place of what stood there: an error, or the words before the last step
+  // an answer goes on after what she said before the last step, and takes the place of an error
   stream_start: () => { live.fresh = true; },
   delta: (ev) => {
-    if (live.fresh || live.replyErr) live.reply = "";
-    live.fresh = live.replyErr = live.replyStays = false;
-    live.reply += ev.text || "";
+    if (live.fresh || live.replyErr) nextPiece();
+    live.fresh = false;
+    addPiece(live.piece + (ev.text || ""));
     draw();
   },
-  stream_reset: () => { live.reply = ""; draw(); },
+  stream_reset: () => { if (!live.fresh) addPiece(""); draw(); },
   stream_end: (ev) => {
     if (ev.text && ev.failed) { showError(ev.text, true); return; }
-    if (ev.text) { live.reply = ev.text; live.replyErr = live.replyStays = false; }
+    if (ev.text) {
+      if (live.fresh || live.replyErr) nextPiece();
+      live.fresh = false;
+      addPiece(ev.text);
+    }
     draw();
   },
   tool_start: (ev) => {

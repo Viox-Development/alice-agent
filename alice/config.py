@@ -330,7 +330,8 @@ stream_commands = false
 [drive]
 # false: ALICE refuses to use the mouse and keyboard and shows the steps instead (Guide).
 allow_drive_mode = true
-# Windows: ALICE clicks, types and drags with a mouse and a keyboard of her own, so yours stay free while she works. Where
+# Windows: ALICE clicks, types and drags with a mouse and a keyboard of her own, so yours stay free while she works, and
+# nothing you do with them stops her, in any window (Esc twice, Stop, or yours held in a corner of the screen does). Where
 # an app doesn't take that, she uses yours for that one step. Linux with X11: the same in Background mode. false: always yours.
 own_pointer = true
 # How deliberately ALICE drives: "deliberate" (longer click preview, slower typing), "balanced" or "fast".

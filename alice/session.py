@@ -205,7 +205,10 @@ OLD_ACK_SUMMARY = "Özeti aldım, kaldığım yerden devam ediyorum."
 TASK_RESULT = "task_result"
 SYSTEM_NOTE = "system_note"
 _RESULT_HEADS = ("[Session finished]", "[Oturum bitti]", "[Subagent ", "[Workflow ", "[Command pid=")
-_NOTE_HEADS = (NUDGE_PREFIX.strip(), OLD_NUDGE_PREFIX.strip(), "[Watch #", "[PR watch]", "[PR takibi]")
+# ALICE Live went on with a step, and no words of the user were made out for it. Her own goal stood in the chat as their request:
+# asked why she had opened a game, she said "you asked me to".
+OWN_STEP = "[No words of the user were understood here; ALICE went on by herself"
+_NOTE_HEADS = (OWN_STEP, NUDGE_PREFIX.strip(), OLD_NUDGE_PREFIX.strip(), "[Watch #", "[PR watch]", "[PR takibi]")
 
 
 def injected_kind(text: Any) -> str:
