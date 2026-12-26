@@ -263,7 +263,7 @@ class Check:
         self.expect(self.stt == 0, f"{name}: speech-to-text was never asked")
 
     def hear_in_a_hurry(self, page: Page, said: bytes) -> None:
-        self.words, self.reply, self.hurry, self.answered = "merhaba", "Merhaba, buradayım.", True, False
+        self.words, self.reply, self.hurry, self.answered = "merhaba", "Merhaba, hoş geldin.", True, False
         self.sound.clear()
         page.run("document.querySelector('#mic').click()")
         until(lambda: len(self.sound) > 32000 and page.run("live.hears.state === 'hearing'"), 15, "nobody was heard")
@@ -520,7 +520,7 @@ class Check:
             page = self.open(microphone(rate, channels))
             try:
                 if rate == 48000:
-                    self.hear(page, f"{rate}-{channels}", said, "merhaba", "Merhaba, buradayım.")
+                    self.hear(page, f"{rate}-{channels}", said, "merhaba", "Merhaba, hoş geldin.")
                 else:
                     self.hear(page, f"{rate}-{channels}", said)
             finally:

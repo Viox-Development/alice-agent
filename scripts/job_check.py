@@ -122,6 +122,10 @@ class Messy(skydive_check.Live):
             name, at = self._asked.pop(str(r.get("id")), ("?", now))
             self.took.append((name, now - at))
         told = m.get("clientContent") or {}
+        if rows := self._with_its_picture(m):
+            if self.brain is not None:
+                threading.Thread(target=self._go, args=(rows,), daemon=True).start()
+            return
         if told.get("turnComplete"):
             text = "\n".join(str(p.get("text") or "") for t in told["turns"] for p in t["parts"])
             self.notes.append(text)
@@ -129,7 +133,8 @@ class Messy(skydive_check.Live):
                 threading.Thread(target=self._go, args=(text,), daemon=True).start()
             return
         if all(r.get("scheduling") == "SILENT" for r in (m.get("toolResponse") or {}).get("functionResponses") or [{}]):
-            self.results += m["toolResponse"]["functionResponses"]  # it needs no answer
+            self.quiet = (m.get("toolResponse") or {}).get("functionResponses") or []
+            self.results += self.quiet  # it needs no answer, or its picture comes right behind it
             return
         super()._on(m, _ws)
 

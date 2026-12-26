@@ -222,7 +222,7 @@ _PRESSES = re.compile(r"\b(dugme\w*|buton\w*|simge\w*|ikon\w*) (bas|tikla)\w*$|^
 
 
 def _one_press(words: str) -> bool:
-    """"Ders programı satırındaki Aç düğmesine bas": one press, and its button may well be there afterwards. A real model pressed on."""
+    """Only a button to press, "... düğmesine bas": one press, and it may well be there afterwards. A real model pressed on."""
     from alice.reflex.target import norm
 
     said = norm(words).strip(" .!")

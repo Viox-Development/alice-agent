@@ -577,7 +577,7 @@ def _and_all(ctx: ToolContext, told: str) -> str:
 
 
 def _with_its_row(ctx: ToolContext, goal: str) -> str:
-    """The goal, or the request when only that tells the row: of "Ders programı satırındaki Aç düğmesine bas" a real model said "Aç"."""
+    """The goal, or the request when only that tells the row: asked for the button of one row, a real model gave only what stands on it."""
     request = _request(ctx)
     asked = norm(request).strip(" .!")
     if _ROW.search(norm(goal)) or not _ROW.search(asked) or _MORE.search(asked) or not re.search(r"\b(tikla|bas)$", asked):
@@ -613,7 +613,7 @@ def _request(ctx: ToolContext) -> str:
 
 
 def _last_line(ctx: ToolContext, goal: str) -> bool:
-    """Is this line of a menu the end of a plain request ("Görünüm menüsünden Yakınlaştırma altındaki %150 seçeneğini seç")? A real model
+    """Is this line of a menu the end of a plain request, one that named the menu and what to choose in it? A real model
     had chosen it right, and then opened the menu again and chose it four times more."""
     said = norm(_request(ctx)).strip(" .!")
     if not re.search(r"\b(sec|tikla|bas|ac|kapat)$", said) or _MORE.search(said):  # in English the line's name stands anywhere

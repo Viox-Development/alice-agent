@@ -169,6 +169,7 @@ def test_the_button_of_the_row_that_was_meant_is_pressed(lst):
 def test_a_thing_without_a_name_is_followed_too(lst):
     lst.show([NAMES[8], *NAMES[:6]])
     lst.things = []
+    assert "nothing was clicked yet" in lst.open("üçüncü satırdaki düğmeye tıkla") and not lst.clicks()  # shown from near first
     lst.open("üçüncü satırdaki düğmeye tıkla")
     assert abs(lst.clicks()[0][1] - row(3)[1]) <= 2
 
