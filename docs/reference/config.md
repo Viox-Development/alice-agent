@@ -897,6 +897,10 @@ Feature: [Models, router and providers](../FEATURES.md#models-router-and-provide
 # "off": never. Or one model, as "provider:model".
 [reflex]
 eye = "auto"
+# Who decides each step on the screen (what to click next, is it done). "auto": the same models, looking at the window every time;
+# about two seconds a step. Without one of them connected, or with "jev", the decision engine above: 0.2 s, but it guesses in windows
+# whose buttons have no names. Or one model, as "provider:model".
+decides = "auto"
 ```
 
 ## routing
