@@ -104,17 +104,22 @@ def _rgb(value: Any) -> Colour | None:
     return rgb[0], rgb[1], rgb[2]
 
 
-def _tool(screen: Region, value: Any, what: str) -> tuple[int, int] | None:
+def _tool(ctx: ToolContext, screen: Region, value: Any, what: str) -> tuple[int, int] | None:
     """The place of the pen or the bucket. With its name the click goes on the thing of that name, as `reflex` does it: two
     tools stand side by side and are a few pixels each in the picture."""
-    from alice.tools.pointed import settle_on
+    from alice.tools import pointed
 
     if value in (None, "", [], {}):
         return None
     x, y = _spot(screen, value, what)
     name = str(value.get("name") or "").strip() if isinstance(value, dict) else ""
     if name:
-        x, y, _here, _known = settle_on(f'"{name}"', x, y, screen.holds)
+        edges = (screen.left, screen.top, screen.left + screen.width, screen.top + screen.height)
+        try:
+            x, y, _here, _known = pointed.settle_on(f'"{name}"', x, y, screen.holds, edges, ctx.state.get("shown_names") or ())
+        except pointed.Ask as e:  # another tool is there: a look at it, as for a click, and nothing is drawn with the wrong one
+            told = pointed._ask(ctx, screen, x, y, *e.args, goal=name)
+            raise ToolError(f"{what}: {told.text}") from None
     return x, y
 
 
@@ -628,8 +633,8 @@ class Artist:
         self.rect = Region(self.whole.left + left + room, self.whole.top + top + room, right - left - 2 * room, bottom - top - 2 * room)
         if self.rect.width < 40 or self.rect.height < 40:
             raise ToolError("the box is too small to draw in; give the whole free part of the canvas, or make the window larger")
-        self.tools.pen = _tool(self.screen, pen, "pen")
-        self.tools.bucket = _tool(self.screen, bucket, "bucket")
+        self.tools.pen = _tool(self.ctx, self.screen, pen, "pen")
+        self.tools.bucket = _tool(self.ctx, self.screen, bucket, "bucket")
         self.real: dict[Colour, Colour] = {}
         for row in colours if isinstance(colours, list) else []:
             colour = _rgb((row.get("colour") or row.get("color")) if isinstance(row, dict) else None)

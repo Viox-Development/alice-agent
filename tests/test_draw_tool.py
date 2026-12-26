@@ -301,9 +301,9 @@ def test_what_comes_after_the_end_of_an_answer_does_not_take_its_place(screen, m
     monkeypatch.setattr(one_model, "ALICE", screen.her)
     s = BarSession(CFG, SimpleNamespace(ctx=screen.ctx, tools={}, messages=[]), open_mic=True)
     s.on_step, s.TAIL = (lambda step: None), 0.01
-    s._saw({"serverContent": {"outputTranscription": {"text": "Merhaba, buradayım"}}})
+    s._saw({"serverContent": {"outputTranscription": {"text": "Merhaba, hoş geldin"}}})
     s._saw({"serverContent": {"generationComplete": True}})
     time.sleep(0.1)
     s._saw({"serverContent": {"outputTranscription": {"text": "."}}})
     s._saw({"serverContent": {"turnComplete": True}})
-    assert [m["text"] for m in says(screen.sent)] == ["Merhaba, buradayım"] * 2
+    assert [m["text"] for m in says(screen.sent)] == ["Merhaba, hoş geldin"] * 2

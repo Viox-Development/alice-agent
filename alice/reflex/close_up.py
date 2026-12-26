@@ -79,6 +79,14 @@ def last(ctx: Any) -> Region:
     return part
 
 
+def around(screen: Region, x: int, y: int, times: float = 1.0) -> Region:
+    """The part round a pixel in which a thing can be told from what stands next to it. `times`: so much wider and higher."""
+    k = max(1.0, screen.height / 1080) * times
+    w, h = min(screen.width, round(AROUND[0] * k)), min(screen.height, round(AROUND[1] * k))
+    return Region(min(max(screen.left, x - w // 2), screen.left + screen.width - w),
+                  min(max(screen.top, y - h // 2), screen.top + screen.height - h), w, h)
+
+
 def show_point(ctx: Any, screen: Region, x: int, y: int) -> bool:
     """Leave a live model a close-up of the place it points at, with the point in it. False: it isn't one, or no picture."""
     from PIL import ImageDraw
@@ -86,10 +94,8 @@ def show_point(ctx: Any, screen: Region, x: int, y: int) -> bool:
     shots = ctx.state.get("close_looks")
     if not isinstance(shots, list):
         return False
-    k = max(1.0, screen.height / 1080)
-    w, h = min(screen.width, round(AROUND[0] * k)), min(screen.height, round(AROUND[1] * k))
-    part = Region(min(max(screen.left, x - w // 2), screen.left + screen.width - w),
-                  min(max(screen.top, y - h // 2), screen.top + screen.height - h), w, h)
+    part = around(screen, x, y)
+    w, h = part.width, part.height
     try:
         img = enlarged(capture(part))
     except Exception:  # noqa: BLE001 - no picture of this screen

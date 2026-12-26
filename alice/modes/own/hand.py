@@ -26,6 +26,7 @@ WPF = ("HwndWrapper[",)
 MENU = "#32768"  # Windows' own menus ask where the pointer was when a message was sent, and that is the user's
 TK = ("TkTopLevel", "TkChild")  # takes a click from a message, but asks the system where the pointer is when it moves
 OLE_DRAG = "CLIPBRDWNDCLASS"  # the window that has the mouse while the system carries something from one place to another
+FRAME = "the menu bar, the title bar and the frame of a window go by the user's own pointer"
 BUTTONS = {"left": (0x01, 0x0201, 0x0202, 0x0203, 0x0001), "right": (0x02, 0x0204, 0x0205, 0x0206, 0x0002),
            "middle": (0x04, 0x0207, 0x0208, 0x0209, 0x0010)}  # its key, down, up, double, MK_
 MODIFIERS = {0x10: (0x10, 0xA0), 0x11: (0x11, 0xA2), 0x12: (0x12, 0xA4)}  # shift, ctrl, alt: with the left one of the two
@@ -49,6 +50,7 @@ GIVE_BACK = 0.08  # s an app has to take a real input before the user's window i
 WATCH_FRONT = 0.5  # s after an input in which an app that comes to the front by itself is sent back
 MISSES = 2  # times in a row that a way showed nothing before the next one is tried: once may be a click on nothing
 FORGOTTEN = 120.0  # s after which an app that took nothing is tried again
+MENU_FOR = 30.0  # s at most that the user's window waits behind an open menu of hers
 STAYS_MINE = 60.0  # s the window ALICE clicked last has her keyboard
 REPEAT_AFTER, REPEAT = 0.4, 0.033  # s: a held key, as a keyboard repeats it
 HELD_FOR = 3.0  # s Ctrl stays down for an app that is too busy to look: a Firefox that had just started took Ctrl+T for a T
@@ -383,6 +385,9 @@ class Hand(OwnHand):
         x, y = int(x), int(y)
         hwnd = self._window(x, y)
         way = self._way(hwnd, "press")
+        if way == MESSAGE and self.api.on_frame(hwnd, x, y):
+            self._sent.pop()
+            raise NotOwn(FRAME)
         vk, down, _up, _double, mk = BUTTONS[button]
         front = self._front()
         d: dict[str, Any] = {"hwnd": hwnd, "way": way, "button": button, "mk": mk, "vk": vk, "at": (x, y), "front": front, "shared": False}
@@ -492,6 +497,9 @@ class Hand(OwnHand):
             return self.move(x, y)
         hwnd = self._window(x, y)
         front, way = self._front(), self._way(hwnd, "click")
+        if way == MESSAGE and self.api.on_frame(hwnd, x, y):
+            self._on_frame(hwnd, x, y, front, button == "left" and clicks == 1)
+            return
         self._keyed = False
         self._moved(x, y, show=False)
         if way != MESSAGE:
@@ -591,6 +599,35 @@ class Hand(OwnHand):
         self._keep_front(front, hwnd)
         if way == MESSAGE and gone:
             raise LetGo
+
+    def _on_frame(self, hwnd: int, x: int, y: int, front: int, once: bool) -> None:
+        """A menu bar is Windows' own, not the app's: a message about a place in the app says nothing to it, and the menu stayed shut."""
+        root = self.api.root(hwnd)
+        # A menu stands open only in the window in front. Not in Background mode, where the front is the user's
+        came = front != root and once and self.borrow is not None and self.api.bring_back(root)
+        if came:  # what it does as it comes to the front would shut the menu again
+            self.api.caught_up(root)
+            self.sleep(COMES)
+        if not ((front == root or came) and once and self.elements.press(x, y)):
+            if came:
+                self.api.bring_back(front)
+            self._sent.pop()
+            raise NotOwn(FRAME)
+        self._keyed = False
+        self._moved(x, y, show=False)
+        self._no_grip()
+        self._mine(hwnd)
+        if came:
+            threading.Thread(target=self._when_shut, args=(front, root), name="alice-menu", daemon=True).start()
+
+    def _when_shut(self, front: int, root: int) -> None:
+        """The user's window in front again, once the menu that opened in hers is shut."""
+        end, shut = self.clock() + MENU_FOR, 0
+        while shut < 5 and self.clock() < end:  # shut for a moment, and not on the way to the next menu
+            shut = 0 if self.api.gui(root)[1] else shut + 1
+            self.sleep(0.06)
+        if front and self.api.alive(front) and self.api.foreground() == root and not self.api.user_presses():
+            self.api.bring_back(front)
 
     def hovers(self, x: int, y: int) -> None:
         """NotOwn: with no button down only the user's own pointer lies over a thing. A window that hears of any other one is told by

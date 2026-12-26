@@ -390,7 +390,7 @@ def backdrop(d: dict[str, Any]) -> None:
     root.title("ALICE test backdrop")
     x, y, w, h = d["area"]
     root.overrideredirect(True)
-    root.geometry(f"{w}x{h}{x:+d}{y:+d}")
+    root.geometry(f"{w}x{h}+{x}+{y}")  # "+-3440" is left of the main monitor; "-3440" would count from the right edge
     root.config(bg="#4a5560")
     tk.Label(root, text=d["words"], bg="#4a5560", fg="#c7ced4", font=("Segoe UI", 13), justify="right").place(relx=0.99, rely=0.96, anchor="se")
 

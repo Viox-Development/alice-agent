@@ -490,6 +490,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 CLICKED = "RESULT: clicked, and the screen answered."  # the same when the model said what it expects to see
+ALL_DONE = "That was all they asked for."  # said of the last step of a plain request (alice/tools/pointed.py)
 CLICK_DONE = "RESULT: goal done."  # what the reflex tool says of a click that changed the screen (tools/meta.py)
 
 
@@ -2419,9 +2420,9 @@ class Agent:
         screen that isn't there, or is a second way to do the same and undoes it."""
         if not isinstance(self.ctx.state.get("close_looks"), list) or result is None or self.lasting:
             return False  # close_looks: a live model, which is shown the screen. In a game a key that changes nothing is normal
-        from alice.tools.hands import unclear
+        from alice.tools.hands import not_done, unclear
 
-        return before["function"]["name"] in ("reflex", "hands", "ui_act") and unclear(result.text or "") and prep[0].risk_for(prep[1]) != "read"
+        return before["function"]["name"] in ("reflex", "hands", "ui_act") and (unclear(result.text or "") or not_done(result.text or "")) and prep[0].risk_for(prep[1]) != "read"
 
     def _await(self, fut: Any) -> ToolResult:
         """Wait for the result of a parallel or early-started tool; if Durdur (Stop) is pressed, return

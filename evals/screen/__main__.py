@@ -98,7 +98,7 @@ def one(job: Job, seed: int, n: int, desk: Any, alice: Any, out: Path) -> dict[s
                    result=round(max(0.0, since[0] - begun), 1) if reached and since and inputs and not case.cannot else None)
         row["borrowed"] = borrowed.is_set() and case.during is None
         if not job.apart:
-            row["results"] = alice.results()
+            row["results"], row["calls"] = alice.results(), alice.arguments()
         if alice.model is not None:
             row["refused"] = list(alice.model.refused)
         if alice.model is not None and alice.model.trouble:

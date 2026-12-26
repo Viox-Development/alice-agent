@@ -23,6 +23,7 @@ THINKS = 0.3  # s before it answers (--thinks): Gemini Live takes about 1.8 from
 AGAIN = 3  # the same answer this many times: it is asked for as "again and again"
 MOST = 40  # steps it writes in one call
 REFUSED = re.compile(r"^not |NOT DONE|nothing was sent|user_resumed", re.I)  # the step wasn't made: any model tries it once more
+PUT_RIGHT = re.compile(r"^done: (?:right )?click on '(?!.*What is at that point is called)", re.S)  # ALICE pressed the named thing although the point was beside it
 Calls = list[tuple[str, dict[str, Any]]]
 
 
@@ -32,14 +33,16 @@ class Line:
     def __init__(self, answer: Callable[[str], None]) -> None:
         self.answer, self.closed = answer, False
         self.inbox: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.said = ""  # results that a picture comes right behind
 
     def send(self, raw: str) -> None:
         if self.closed:
             raise ConnectionError("closed")
         m = json.loads(raw)
         rows = (m.get("toolResponse") or {}).get("functionResponses") or []
+        self.said = " ".join([*([self.said] if self.said else []), *(str((r.get("response") or {}).get("result") or "") for r in rows)])
         if (m.get("clientContent") or {}).get("turnComplete") or any(r.get("scheduling") != "SILENT" for r in rows):
-            said = " ".join(str((r.get("response") or {}).get("result") or "") for r in rows)
+            said, self.said = self.said, ""
             threading.Thread(target=self.answer, args=(said,), daemon=True).start()
 
     def recv(self, timeout: float | None = None) -> str:
@@ -196,7 +199,10 @@ class StandIn:
                 if back:
                     self.refused.append(" ".join(result.split())[:300])
                 self._again = self._again + 1 if back else 0
+                before = self._last
                 self._last = answer = self._last if on or 0 < self._again <= 2 else next(self._answers)
+                if isinstance(before, list) and before[0].get("off") and isinstance(answer, list) and not back and PUT_RIGHT.search(result):
+                    self._last = answer = answer[1:] or next(self._answers)  # any model reads that it was pressed, and doesn't press it twice
                 if on:  # it looks at the picture and lets it go on
                     self._n += 1
                     msg: dict[str, Any] = {"toolCall": {"functionCalls": [{"id": f"s{self._n}.0", "name": "hands", "args": {}}]}}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace as NS
 from typing import Any
@@ -28,6 +29,7 @@ class FakeWindows:
     """The user is in window USER at the left; ALICE's targets are at the right."""
 
     def __init__(self) -> None:
+        self.frame = False  # the point is on a menu bar or a title bar
         self.patience: list[float] = []  # how long each wait for a busy window may take
         self.classes = {USER: "Notepad", CHROME: "Chrome_WidgetWin_1", 101: "Chrome_RenderWidgetHostHWND", PAINT: "MSPaintApp",
                         201: "Microsoft.UI.Content.DesktopChildSiteBridge", WPF: "HwndWrapper[App;;1]", DIALOG: "#32770", 999: "CLIPBRDWNDCLASS"}
@@ -56,6 +58,7 @@ class FakeWindows:
     def pid(self, h: int) -> int: return self.root(h)
     def rect(self, h: int) -> tuple[int, int, int, int]: return (0, 0, 900, 900) if h == USER else (1000, 0, 1900, 900)
     def client(self, _h: int, x: int, y: int) -> tuple[int, int]: return x % 1000, y
+    def on_frame(self, _h: int, _x: int, y: int) -> bool: return y < 0 or self.frame
     def gui(self, h: int) -> tuple[int, int]: return self.places.get(self.root(h), h), self.capture.get(self.root(h), 0)
     def hides_text(self, h: int) -> bool: return h in self.hidden
     def covers_screen(self, _h: int) -> bool: return self.full
@@ -882,3 +885,37 @@ def test_ctrl_stays_down_longer_for_a_busy_app_than_a_wait_between_letters(win, 
     win.patience.clear()
     hand.keys(["ctrl", "t"], [0x11, 0x54])
     assert win.patience == [HELD_FOR]
+
+
+# ------------------------------------------------------------------------------------------------- menu bars and title bars
+def test_a_menu_bar_is_opened_and_gets_no_message(win, hand):
+    """The message for a place in the app said nothing to Windows' own menu bar: it stayed shut, and she clicked again and again."""
+    win.front, win.frame = win.root(PAINT), True
+    hand.click(1200, 300)
+    assert hand.elements.pressed == [(1200, 300)] and not win.sent
+
+
+def test_the_window_comes_to_the_front_for_its_menu_and_the_users_is_given_back(win, hand):
+    win.front, win.frame = USER, True
+    hand.click(1200, 300)
+    assert hand.elements.pressed
+    for t in threading.enumerate():
+        if t.name == "alice-menu":
+            t.join(5)
+    assert win.front == USER
+
+
+def test_a_title_bar_that_offers_nothing_is_for_the_real_pointer(win, hand):
+    win.front, win.frame, hand.elements.offers = USER, True, False
+    with pytest.raises(NotOwn):
+        hand.click(1200, 300)
+    with pytest.raises(NotOwn):
+        hand.mouse_down(1200, 300)
+    assert win.front == USER and not win.sent
+
+
+def test_in_background_mode_a_menu_bar_does_not_come_to_the_front(win, hand):
+    win.front, win.frame, hand.borrow = USER, True, None
+    with pytest.raises(NotOwn):
+        hand.click(1200, 300)
+    assert win.front == USER and not hand.elements.pressed

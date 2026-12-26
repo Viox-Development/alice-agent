@@ -90,7 +90,10 @@ class Alice:
             return line
         one_model.ScreenSession._open = opened  # type: ignore[method-assign]
         if habit:
+            from alice.reflex import eye
+
             live_models.look = lambda key, get=None: None  # type: ignore[assignment]
+            eye.where = lambda *a, **k: None  # type: ignore[assignment]  # the stand-in runs without a key and without the net
         self.app = AppState(cfg, home, "auto", provider_factory=lambda pc: Nobody())
         self.chat = self.app.live_chat()
         self.sid = self.chat.sid
@@ -172,6 +175,10 @@ class Alice:
     def trips(self) -> int:
         """How often the model was waited for between two steps: its answers with tool calls in them."""
         return sum(m.get("role") == "assistant" and bool(m.get("tool_calls")) for m in self.chat.agent.messages)
+
+    def arguments(self) -> list[str]:
+        """What each of these calls was given."""
+        return [str(c["function"]["arguments"])[:400] for m in self.chat.agent.messages if m.get("role") == "assistant" for c in m.get("tool_calls") or []]
 
     def results(self) -> list[str]:
         return [" ".join(str(m.get("content") or "").split())[:400] for m in self.chat.agent.messages if m.get("role") == "tool"]

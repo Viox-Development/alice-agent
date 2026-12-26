@@ -144,8 +144,20 @@ def force_foreground(hwnd: int) -> bool:
         finally:
             if attached:
                 u.AttachThreadInput(me, fg_thread, False)
-    time.sleep(0.1)
-    return u.GetForegroundWindow() == hwnd
+    if _in_front(u, hwnd, 0.1):
+        return True
+    u.SwitchToThisWindow(hwnd, True)  # as Alt+Tab does; a busy window takes a moment to come
+    return _in_front(u, hwnd, 0.5)
+
+
+def _in_front(u: Any, hwnd: int, seconds: float) -> bool:
+    """Does this window come to the front within this time?"""
+    end = time.monotonic() + seconds
+    while u.GetForegroundWindow() != hwnd:
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.02)
+    return True
 
 
 def window_op(title: str, op: str) -> str:

@@ -95,7 +95,9 @@ def test_hey_alice_works_with_the_bars_hands_and_says_what_came_of_it(both, monk
     speak(both)
     assert ran == [FIRST] and not both.mind.ran and where[0].startswith("alice-chat-")  # the chat's own thread
     assert rows(both) == [("user", "mavi videoya tıkla"), ("assistant", "reflex"), ("tool", "clicked"), ("assistant", "Videoyu açtım.")]
-    assert ws.of("toolResponse")[0]["functionResponses"][0].get("scheduling") != "SILENT"  # one plain click is told too
+    # One plain click is told too: the result goes first, and the picture behind it is what the model answers
+    at = next(i for i, m in enumerate(ws.sent) if "toolResponse" in m)
+    assert next(m for m in ws.sent[at:] if "clientContent" in m)["clientContent"]["turnComplete"] is True
     assert "Called by name" in ws.sent[0]["setup"]["systemInstruction"]["parts"][0]["text"]
     assert chat.agent.ui is ui and both.one.agent is mind and both.one.chat is None and not both.st.hey_alice._session
     seen = []
