@@ -34,6 +34,7 @@ NEAR = ((0, -14), (0, 14), (-16, 0), (16, 0), (0, -28), (0, 28), (-34, 0), (34, 
 CLICK_REACH = 40.0  # thousandths of the screen: how far from the point the thing with that name is still the one to click
 SCROLL = 6  # notches: about a screenful less a few lines
 WAKES = 0.3  # s a browser gets to name its things
+SECOND = 0.15  # s it gets to say what is at a point it has just been asked about for the first time
 LOOK_NEAR = 0.35  # s at most for looking round a point
 
 NOT_DONE = "NOT DONE"  # alice/voice/deeds.py knows a step that failed by it
@@ -84,10 +85,13 @@ def small(goal: str) -> bool:
 
 def under_awake(x: int, y: int) -> list[Under]:
     """`under`, for the point of a click. A browser begins to name its things only when it is asked for the first time, and answers
-    that one with an empty pane: the first click in a page was taken for one on something without a name."""
+    that one with an empty pane: the first click in a page was taken for one on something without a name. And to the first question
+    about a point it often says "the page", and what is really there 50 ms later: the arrow before the one that was meant was pressed."""
     chain = under(x, y)
-    end = time.monotonic() + WAKES
-    while not any(r[0] for r in chain) and (not chain or chain[0][1] in ("Pane", "")) and time.monotonic() < end and _browser(x, y):
+    began = time.monotonic()
+    while (not chain or chain[0][1] in ("Pane", "Document", "")) and _browser(x, y):
+        if time.monotonic() - began >= (SECOND if any(r[0] for r in chain) else WAKES):
+            break
         time.sleep(0.03)
         chain = under(x, y)
     return chain
@@ -273,7 +277,7 @@ def settle_on(goal: str, x: int, y: int, on: Any, screen: Edges | None = None, s
         one = beside(quoted, x, y, screen, CLICK_REACH, only=True) if quoted else fitter(goal, named, x, y, screen)
     if one is not None:
         mid = round((one.rect[0] + one.rect[2]) / 2), round((one.rect[1] + one.rect[3]) / 2)
-        if on(*mid) and any(r[0] and (r[0] in one.name or one.name in r[0]) for r in under(*mid)):  # it can really be seen there
+        if on(*mid) and any(r[0] and (r[0] in one.name or one.name in r[0]) for r in under_awake(*mid)):  # it can really be seen there
             return *mid, f"'{one.name[:70]}'", True
     if is_window_chrome(named[1], named[0], goal):
         raise why.Failed(f"{NOT_DONE}: at that point is {_call(named)} of the window, not what you named. Nothing was clicked. "

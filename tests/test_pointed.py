@@ -526,3 +526,17 @@ def test_a_name_in_single_quotes_is_a_name(screen):
     screen.things = [("2", "Button", (-520, 230, -485, 260)), ("3", "Button", (-480, 230, -445, 260))]
     assert "'2'" in screen.reflex(goal="'2' tuşuna tıkla", at=[485, 537]) and pointed.small("2 tuşuna bas")
     assert -520 <= screen.clicks()[0][0] <= -485
+
+
+def test_a_browser_that_says_the_page_at_first_is_asked_once_more(monkeypatch):
+    page, button = [("Kısa videolar", "Document", (0, 0, 900, 600))], [("Önceki video", "Button", (10, 10, 130, 42))]
+    answers = [page, button]
+    monkeypatch.setattr(pointed, "_browser", lambda x, y: True)
+    monkeypatch.setattr(pointed, "under", lambda x, y, up=4: answers.pop(0) if len(answers) > 1 else answers[0])
+    assert pointed.under_awake(70, 26) == button
+    answers = [page]
+    began = time.monotonic()
+    assert pointed.under_awake(400, 500) == page and time.monotonic() - began < 1  # there really is only the page
+    monkeypatch.setattr(pointed, "_browser", lambda x, y: False)
+    answers = [page, button]
+    assert pointed.under_awake(70, 26) == page  # another app says at once what is there

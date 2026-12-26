@@ -123,6 +123,7 @@ class Messy(skydive_check.Live):
             self.took.append((name, now - at))
         told = m.get("clientContent") or {}
         if rows := self._with_its_picture(m):
+            self.ws.say({"serverContent": {"turnComplete": True}})  # the service first ends the answer the picture cut short
             if self.brain is not None:
                 threading.Thread(target=self._go, args=(rows,), daemon=True).start()
             return

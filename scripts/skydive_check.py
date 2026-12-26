@@ -99,6 +99,7 @@ class Live:
 
     def _on(self, m: dict[str, Any], _ws: Any) -> None:
         if rows := self._with_its_picture(m):
+            self.ws.say({"serverContent": {"turnComplete": True}})  # the service first ends the answer the picture cut short
             if self.brain is not None:
                 threading.Thread(target=self._go, args=(rows,), daemon=True).start()
             return
