@@ -476,7 +476,7 @@ class Check:
         try:
             at = self.rect("Paylaş")
             x, y = (at[0] + at[2]) // 2, (at[1] + at[3]) // 2
-            here = (x - 20, y - 20, x + 200, y + 110)
+            here = (max(0, x - 340), y - 20, x + 200, y + 110)  # near the right edge her words go to the left of it
             time.sleep(1.5)
             client.show("cursor", 1.5, x=x, y=y, action="click", id="computer", name="ALICE", tint="blue")
             time.sleep(4.0)
