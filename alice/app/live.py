@@ -955,6 +955,7 @@ def _see_through(window: Any) -> bool:
             form.Refresh()
 
         form.Invoke(Action(on_its_thread))
+        _no_backdrop(hwnd)
         user.SetWindowRgn(wintypes.HWND(hwnd), None, True)
         time.sleep(0.15)  # it is drawn
         if _black_corners(hwnd):  # a black square round the bar, or a black desktop: then a cut window looks the same
@@ -969,6 +970,22 @@ def _opaque(form: Any) -> None:
     from System.Drawing import Color  # type: ignore[import-not-found]
 
     form.BackColor = form.webview.DefaultBackgroundColor = Color.White
+
+
+def _no_backdrop(hwnd: int) -> None:
+    """On a dark Windows pywebview gives each window Mica (DWMWA_SYSTEMBACKDROP_TYPE 38), and again at every change of a Windows
+    setting: a lighter square round the see-through bar. The bar's process has this one window, so pywebview's is always off."""
+    forms = sys.modules.get("webview.platforms.winforms")
+    real = getattr(forms, "DwmSetWindowAttribute", None)
+    if real is None:
+        return
+    if not getattr(real, "no_backdrop", False):
+        def plain(hwnd: int, attr: int, value: int, size: int = 4) -> Any:
+            return real(hwnd, attr, 1 if attr == 38 else value, size)  # 1: none
+
+        plain.no_backdrop = True  # type: ignore[attr-defined]
+        forms.DwmSetWindowAttribute = plain  # type: ignore[union-attr]
+    forms.DwmSetWindowAttribute(hwnd, 38, 1)  # type: ignore[union-attr]
 
 
 def _black_corners(hwnd: int) -> bool:

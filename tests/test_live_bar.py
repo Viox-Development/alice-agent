@@ -444,6 +444,18 @@ def test_the_window_is_see_through_or_cut_to_shape(monkeypatch, corner, failed, 
     assert cuts == [None] if soft else cuts[-1] is not None
 
 
+def test_a_dark_windows_draws_no_square_round_the_bar(monkeypatch):
+    """pywebview gives a window Mica on a dark Windows, and again whenever a Windows setting changes."""
+    set_, forms = [], SimpleNamespace()
+    forms.DwmSetWindowAttribute = lambda hwnd, attr, value, size=4: set_.append((hwnd, attr, value))
+    monkeypatch.setitem(sys.modules, "webview.platforms.winforms", forms)
+    live._no_backdrop(7)
+    live._no_backdrop(7)  # not wrapped twice
+    forms.DwmSetWindowAttribute(7, 20, 1)
+    forms.DwmSetWindowAttribute(7, 38, 2)  # what pywebview does at a change
+    assert set_ == [(7, 38, 1), (7, 38, 1), (7, 20, 1), (7, 38, 1)]
+
+
 def test_what_is_open_and_the_bar_are_one_surface():
     """The menu and every card stood apart from the bar, with the desktop showing in between."""
     shell = HTML[HTML.index('id="shell"'):]
@@ -463,7 +475,7 @@ def test_page_has_the_bar_card_and_menu():
     for part in ('id="bar"', 'id="card"', 'id="menu"', 'id="q"', 'id="mic"', 'id="stop"', 'id="mode"', 'id="ask"',
                  'id="plan"', 'id="taken"', 'id="steps"', 'id="reply"'):
         assert part in HTML, part
-    assert "pywebview-drag-region" in HTML  # the frameless window is moved by its bar
+    assert "pywebview-drag-region" not in HTML and "pywebviewMoveWindow" in JS  # the page moves its frameless window itself
 
 
 def test_every_mode_has_a_tint_name_and_icon():
