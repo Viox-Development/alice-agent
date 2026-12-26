@@ -284,6 +284,15 @@ def no_own_mouse(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_window_in_front(monkeypatch):
+    """No test looks at the window that is really in front. With a 2048 game open there "scroll down" was an arrow key, past the
+    actions a test had faked, and went into the user's game. A test that is about the windows gives its own."""
+    from alice.reflex import instant
+
+    monkeypatch.setattr(instant, "_windows", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def no_marks_left(monkeypatch):
     """What one test draws is not looked after in the next: the follower's own thread would go on taking pictures of the
     screen there, for as long as the marks live (#1679). In a test it sees no desktop at all."""
