@@ -60,10 +60,12 @@ class OpenCommands(CommandSession):
         self.on_heard: Callable[[str], None] = lambda text: None
         self.asleep = self.killed = self.leaving = self.mending = False
         self.lost, self.sound = "", b""
+        self.look = lambda: None  # no pictures go to this model
         # what the bar gives
         self.on_step: Callable[[Any], None] = lambda step: None
         self.on_speech: Callable[[], Any] = lambda: None  # somebody speaks: a job that runs waits for the words
         self.on_nothing: Callable[[], None] = lambda: None  # ...and there were none for it
+        self.look_ahead: Callable[[], None] | None = None  # reads the user's window for the step to come (#1587)
         self.along: Any = None  # what the user attached to what they say next
         self._ws: Any = None
         self._over = threading.Event()
@@ -126,9 +128,6 @@ class OpenCommands(CommandSession):
     def show(self, att: Any) -> None:
         if not (isinstance(att, dict) and att.get("kind") == "files"):  # the files go with the request anyway
             self.along = att
-
-    def look(self) -> None:
-        """No pictures go to this model."""
 
     def pause_hands(self, _seconds: float) -> None:
         self.on_speech()
@@ -295,8 +294,6 @@ class OpenCommands(CommandSession):
                 self._decided = now
                 return
         self._send({"type": "response.create"})
-
-    look_ahead: Callable[[], None] | None = None  # reads the user's window for the step to come (#1587)
 
     def _decide_now(self, heard: str) -> None:
         out = self._out

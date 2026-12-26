@@ -63,14 +63,15 @@ class Server:
         return [m for m in self.sent if m["type"] == kind]
 
 
-def opened(server, pause=0.3, busy=lambda: False):
+def opened(server, pause=0.3, busy=lambda: False, connect=True):
     agent = NS(tools={"reflex": NS(spec=lambda: {"function": {"name": "reflex", "description": "d"}})},
                messages=[{"role": "system", "content": "s"}], ctx=NS(state={}), ui=NS())
     s = OpenCommands(NS(data={"voice": {}, "providers": {}}), agent, connect=lambda *a: server, pause=pause, busy=busy)
     s._proxy = {"base": "http://127.0.0.1:1", "key": "k"}
     s.steps, s.ear, s.told = [], NS(answered=lambda kept=False: s.told.append(kept)), []
     s.on_step = s.steps.append
-    s.connect()
+    if connect:
+        s.connect()
     return s
 
 
@@ -182,6 +183,23 @@ def test_a_dropped_connection_is_known_and_keeps_the_sentence_for_the_next_one()
     assert not s.usable and VOICE in s.sound
 
 
+def test_after_a_long_silence_the_open_microphone_still_hears():
+    """After 15 s without a word `Ear` lets a session sleep, and wakes it with the next one."""
+    server = Server(["Bana Ankara'yı anlat"], [("hand_over", {"request": "x"})])
+    s = opened(server, connect=False)
+    ear = OpenEar(lambda: s, lambda why: None, NS(feed=lambda f: [[any(f)]], quiet=0.0))
+    s.on_step = lambda step: (ear.answered(), s.steps.append(step))
+    until(lambda: ear.session is s)
+    s.asleep = True
+    for _i in range(4):
+        ear.feed(VOICE)
+    for _i in range(3):
+        ear.feed(QUIET)
+    until(lambda: s.steps)
+    assert not s.asleep and not ear.closed.is_set()
+    ear.close()
+
+
 # ------------------------------------------------------------------------------------------------- the bar
 class Session:
     model, cfg, usable, in_turn = "gpt", None, True, False
@@ -199,10 +217,10 @@ class Session:
     def hear(self, pcm, speech):
         self.got += pcm
 
-    def show(self, att): ...
-    def look(self): ...
-    def no_more(self): ...
-    def close(self): ...
+    def nothing(self, *_a):
+        return None
+
+    show = look = no_more = close = nothing
 
 
 def bar(monkeypatch, session, **conf):
