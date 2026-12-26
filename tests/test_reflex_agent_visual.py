@@ -39,12 +39,17 @@ def test_goal_is_translated_by_the_fast_model_keeping_names_and_quoted_text():
 
     [(role, messages, kw)] = router.calls
     assert role == "fast" and kw == {"temperature": 0, "max_tokens": 200}
-    system, user = messages
-    assert user == {"role": "user", "content": goal}  # the goal goes to the model unchanged
-    assert system["role"] == "system"
-    assert "quoted text exactly as written" in system["content"]
-    assert "'hedef' stays 'hedef'" in system["content"]  # an ordinary word used as a name is not translated
-    assert system["content"].endswith("Return only the translation.")
+    [asked] = messages  # one message: with the goal alone in it, the model took it for a request and answered it
+    assert asked["role"] == "user" and asked["content"].endswith(f"<instruction>{goal}</instruction>")  # the goal unchanged
+    assert "quoted text exactly as written" in asked["content"]
+    assert "'hedef' stays 'hedef'" in asked["content"]  # an ordinary word used as a name is not translated
+
+
+@pytest.mark.parametrize("answer", [
+    "Ekranda tıklama yapamam. Ben bir komut satırı aracıyım ve masaüstündeki simgelere erişimim yok, bunun yerine şunu yapabilirsiniz.",
+    "I can't click.\n\n- Try Ctrl+X"])
+def test_an_answer_instead_of_a_translation_leaves_the_users_words(answer):
+    assert make_translator(FakeRouter(answer))("Makas simgesine tıkla") == "Makas simgesine tıkla"
 
 
 def test_quotes_around_the_whole_answer_are_removed():

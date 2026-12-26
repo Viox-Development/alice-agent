@@ -4,7 +4,7 @@
 
 Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as `alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); `alice config get|set|list` changes it from the command line.
 
-Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[traces]`](#traces), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[live]`](#live), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
+Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[traces]`](#traces), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[live]`](#live), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[reflex]`](#reflex), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
 
 ## File header
 
@@ -885,6 +885,18 @@ openrouter_jev_model = "~typesafe/jev-latest"
 openrouter_jev_api_key_env = "OPENROUTER_API_KEY"
 # Decisions below this confidence are handed to the brain (System 2) in the reflex loop.
 min_confidence = 0.55
+```
+
+## reflex
+
+Feature: [Models, router and providers](../FEATURES.md#models-router-and-providers)
+
+```toml
+# When nothing on the screen has the name the user said (an icon, a thing in a picture), a chat model that sees is asked once
+# where it is, with a picture of that window. "auto": Claude Sonnet, Claude Haiku or GPT-6.1 Terra, whichever you have connected.
+# "off": never. Or one model, as "provider:model".
+[reflex]
+eye = "auto"
 ```
 
 ## routing

@@ -109,6 +109,10 @@ Normally several models share the work: one hears you, one decides, one looks at
 it all** (Settings → ALICE → Computer control), a single Gemini Live model hears you, watches the screen and clicks. It
 is faster and you can talk to her while she works. You need a Gemini API key; a free one is enough.
 
+With several models, a thing that has no name on the screen, such as an icon, is found by a chat model that sees: she sends it
+one picture of that window. That is Claude Sonnet, Claude Haiku or GPT-6.1 Terra, whichever you have connected. `eye = "off"`
+under `[reflex]` in config.toml turns it off.
+
 What changes for you:
 
 - One press opens the microphone and it stays open until you press again, or after a minute without a word.

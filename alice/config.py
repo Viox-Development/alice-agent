@@ -720,6 +720,12 @@ openrouter_jev_api_key_env = "OPENROUTER_API_KEY"
 # Decisions below this confidence are handed to the brain (System 2) in the reflex loop.
 min_confidence = 0.55
 
+# When nothing on the screen has the name the user said (an icon, a thing in a picture), a chat model that sees is asked once
+# where it is, with a picture of that window. "auto": Claude Sonnet, Claude Haiku or GPT-6.1 Terra, whichever you have connected.
+# "off": never. Or one model, as "provider:model".
+[reflex]
+eye = "auto"
+
 # Automatic model routing with Jev (alice/providers/jev_route.py). For every message Jev gives a few small judgements
 # (is it code, how much thinking, how many steps, is it chat); the code layer picks:
 #   strong: code, deep thinking, multi-step work -> the models below, then the brain chain

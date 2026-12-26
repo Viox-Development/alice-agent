@@ -491,6 +491,8 @@ class Reflex(Tool):
             observer = _prepared(ctx, title) or DesktopObserver(ctx, title, goal, echoes=_last_user_text(ctx))
         loop = for_context(ctx, observer, allow_irreversible=allow_irreversible)
         loop.rules_only = sees
+        if sees:  # it points itself, and has an eye of its own (alice/tools/pointed.py)
+            loop.eye = None
         if target == "desktop" and not (title or "").strip():
             loop.elsewhere = lambda s, g: look_elsewhere(ctx, s, g, skip=foreground_title())
         if hold_seconds:

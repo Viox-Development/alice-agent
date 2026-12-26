@@ -493,6 +493,13 @@ def _first_model(state: Any, role: str) -> str:
     return str(chain[0]) if chain else ""
 
 
+def _eye_model(state: Any, cfg: Any) -> str:
+    from alice.reflex import eye
+
+    router = getattr(state, "router", None)
+    return eye.model_for(router, ((getattr(cfg, "data", None) or {}).get("reflex", {}) or {}).get("eye", "auto")) if router is not None else ""
+
+
 def _speech_to_text(cfg: Any) -> list[str]:
     import os
 
@@ -517,6 +524,8 @@ def privacy(state: Any) -> dict[str, Any]:
     cfg = getattr(state, "cfg", None)
     models = [m for m in dict.fromkeys(_first_model(state, r) for r in ("brain", "fast")) if m]
     vision = _first_model(state, "vision")
+    if (looks := _eye_model(state, cfg)) and looks not in (*models, vision):  # it gets a picture of the window too
+        vision = ", ".join(m for m in (vision if vision not in models else "", looks) if m)
     perms: list[dict[str, str]] = []
     try:
         from alice.safety.readiness import check_computer_use_readiness
