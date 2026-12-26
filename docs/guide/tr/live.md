@@ -112,6 +112,10 @@ Normalde işi birkaç model paylaşır: biri duyar, biri karar verir, biri ekran
 (Ayarlar → ALICE → Bilgisayar kontrolü) açıkken seni tek bir Gemini Live modeli duyar, ekranı izler ve tıklar. Daha
 hızlıdır, çalışırken onunla konuşabilirsin. Gemini API anahtarı ister, ücretsizi yeter.
 
+Birkaç model birlikte çalışırken ekranda adı olmayan bir şeyi, örneğin bir simgeyi, gören bir sohbet modeli bulur: ona o
+pencerenin tek bir resmi gider. Bu, bağladıklarından Claude Sonnet, Claude Haiku ya da GPT-6.1 Terra olur. config.toml'da
+`[reflex]` altındaki `eye = "off"` bunu kapatır.
+
 Senin için ne değişir:
 
 * Bir basış mikrofonu açar; yeniden basana kadar ya da bir dakika hiç konuşmazsan kapanana kadar açık kalır.

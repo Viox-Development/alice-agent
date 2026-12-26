@@ -32,7 +32,7 @@ One short order of models per job, your subscriptions first, then your free keys
 |---|---|
 | Docs | [guide/models.md](guide/models.md), [guide/keys.md](guide/keys.md), [dev/architecture.md](dev/architecture.md), [dev/jev.md](dev/jev.md) |
 | Code | [`alice/providers/`](../alice/providers/), [`alice/decider.py`](../alice/decider.py) |
-| Config | [`[roles]`](reference/config.md#roles), [`[thinking]`](reference/config.md#thinking), [`[routing]`](reference/config.md#routing), [`[decider]`](reference/config.md#decider), [`[providers]`](reference/config.md#providers), [`[models]`](reference/config.md#models) |
+| Config | [`[roles]`](reference/config.md#roles), [`[thinking]`](reference/config.md#thinking), [`[routing]`](reference/config.md#routing), [`[decider]`](reference/config.md#decider), [`[reflex]`](reference/config.md#reflex), [`[providers]`](reference/config.md#providers), [`[models]`](reference/config.md#models) |
 | Commands | `alice models` |
 | Settings | ALICE → Models, Connections → Model keys and accounts |
 

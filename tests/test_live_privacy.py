@@ -89,3 +89,9 @@ def test_the_bar_and_settings_show_it():
     js = (STATIC / "settings-alice.js").read_text(encoding="utf-8")
     page = js[js.index("SX_DRAW.computer"):js.index("/* ================================================================== Tools")]
     assert 'api("/api/live/privacy")' in page and '_("What ALICE Live sends and keeps")' in page
+
+
+def test_the_model_that_looks_for_a_thing_is_named_too():
+    chains = {"brain": ["a:claude-opus-5-6"], "fast": ["a:small"], "vision": ["a:claude-opus-5-6", "a:claude-sonnet-5-6"]}
+    assert live.privacy(fake(chains=chains))["vision"] == "a:claude-sonnet-5-6"
+    assert live.privacy(fake({"reflex": {"eye": "off"}}, chains))["vision"] == ""

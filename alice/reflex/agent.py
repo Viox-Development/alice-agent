@@ -236,6 +236,8 @@ class ScreenAgent:
         self.rules_only = False
         # Function that asks for the next concrete step when stuck (state dict -> {"next": "...", "give_up": bool}).
         self.consult: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+        # A model that sees, asked where the thing is when no name on the screen fits (alice/reflex/eye.py): (goal, picture) -> (x, y) | None.
+        self.eye: Callable[[str, Any], tuple[float, float] | None] | None = None
         # Function that splits a multi-part goal into short sequential steps (goal -> step list). See _run_plan.
         self.plan: Callable[[str], list[str]] | None = None
         self.evidence: list[dict[str, Any]] = []
@@ -732,7 +734,7 @@ class ScreenAgent:
         # translation is needed only if the rules find nothing, so it is not started.
         spec = None if (self.track_changes or self.stop_after_change or getattr(self, "_keyboard_text", "")) else parse(goal)
         self.timing = {}
-        english = (lambda: self._english(goal)) if spec is not None or self.rules_only else self._translation(goal)
+        english = (lambda: self._english(goal)) if spec is not None or self.rules_only or (self.eye is not None and single_click_goal(goal)) else self._translation(goal)
         en = goal
         keys = list(dict.fromkeys(list(KEYS) + goal_keys(goal) + [k.lower().replace(" ", "")
                                                                    for k in getattr(self, "_extra_keys", [])]))
@@ -808,6 +810,15 @@ class ScreenAgent:
                 moved_on = getattr(self.obs, "moved_on", None)
                 if callable(moved_on) and moved_on():  # read ahead, and the window has changed since: look again
                     self.last = scr = self.obs.screen(goal)
+                # Nothing on the screen fits the goal's own words: the eye reads any language, so it looks before the goal is
+                # translated for the decision engine. When it finds the thing, neither of those two is asked.
+                if self._eye_can(goal, goal, scr, history) and not getattr(self, "_keyboard_text", "") and self.router.route(
+                        goal, target=str(getattr(self.obs, "kind", "desktop")), items=scr.items).vision:
+                    seen = self._eye_click(step, scr, goal, log, history)
+                    if seen is not None:
+                        self._first = scr
+                        self.tiers.append("s2")
+                        return seen
                 en = english()
                 if en != goal:
                     self._say(f"hedef: {en}")
@@ -932,12 +943,17 @@ class ScreenAgent:
                     return self._aborted_result(step, log, "screen loop")
                 continue
             vision_ok = self._can_see(scr)
+            eye_ok = self._eye_can(goal, en, scr, history)
             route = self.router.route(en, target=str(getattr(self.obs, "kind", "desktop")), items=scr.items,
                                       last_confidence=last_conf, missing=last_missing, s1_failures=s1_failures,
-                                      vision_available=vision_ok,
+                                      vision_available=vision_ok or eye_ok,
                                       game=self.track_changes or self.stop_after_change)
             self.tiers.append(route.tier)
-            see = route.vision  # a screenshot (and pixel actions) only when the structured route is not enough
+            see = route.vision and vision_ok  # a screenshot (and pixel actions) only when the structured route is not enough
+            if route.vision and eye_ok:  # one look instead of a decision, a box and a closer look
+                res = self._eye_click(step, scr, goal, log, history)
+                if res is not None:
+                    return res
             state: dict[str, Any] = {"goal": en, "window": scr.title, "items": {i.key: i.describe() for i in scr.items},
                                      "recent_actions": history[-6:] or ["none yet"]}
             if scr.focused:
@@ -1082,6 +1098,10 @@ class ScreenAgent:
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if not choice:
+                if not see and act.value == "click" and self._eye_can(goal, en, scr, history):
+                    res = self._eye_click(step, scr, goal, log, history)
+                    if res is not None:
+                        return res
                 if vision_ok and not see and not escalated_here:
                     # S1 decided from the structured list only and did not find the target there: look at the screen
                     # (S2) on the next step instead of giving up (#1359).
@@ -1488,6 +1508,63 @@ class ScreenAgent:
             return ReflexResult("refused", step - 1, str(e), log, scr.title, scr.location)
         return None
 
+    def _eye_can(self, goal: str, en: str, scr: Screen, history: list[str]) -> bool:
+        """Only for a plain "click this": it finds one thing and knows nothing of fields, drags or a second step."""
+        return (self.eye is not None and scr.image is not None and not history and not self.track_changes and callable(getattr(self.obs, "click_at", None))
+                and single_click_goal(goal) and not _OTHER_CLICK.search(f"{goal} {en}") and not no_touch_goal(goal, en))
+
+    def _eye_click(self, step: int, scr: Screen, goal: str, log: list[str], history: list[str]) -> ReflexResult | None:
+        """Click what the eye finds. None: it could not be asked or found nothing, and the loop goes on as without it."""
+        from alice.reflex.eye import NoAnswer
+
+        t0, seen, at, eye = time.monotonic(), scr.image, None, self.eye
+        self.eye = None  # asked once in a run: the same picture gives the same answer
+        if eye is None:
+            return None
+        try:
+            for _ in range(2):
+                at = eye(goal, seen)
+                now = self._shot()
+                if at is None or now is None or not _slid(seen, now, at):
+                    break
+                seen = now  # while it looked, the page moved on
+            else:
+                log.append(f"{step}. the screen kept moving while it was looked at")
+                return None
+        except NoAnswer as e:
+            log.append(f"{step}. the model that looks did not answer ({e})")
+            return None
+        ms = (time.monotonic() - t0) * 1000
+        if at is None:
+            log.append(f"{step}. looked at the screen: not there ({ms:.0f} ms)")
+            return None
+        # A thing that does have a name goes through the gate under its own; one without is what the user called it
+        under = min((i for i in scr.items if i.rect and _holds(i.rect, at)), key=lambda i: _area(i.rect), default=None) if seen is scr.image else None
+        if under is None or _area(under.rect) > NAMED_AREA or not under.label:
+            under = Item("eye", "eye", "Button", goal[:80], (at[0], at[1], at[0], at[1]))
+        stopped = self._gate("click", under, {}, goal, step, log, scr)
+        if stopped is not None:
+            return stopped
+        before = Screen(scr.title, scr.location, scr.items, scr.focused, seen)
+        moving = self._moves_already(before)
+        try:
+            self._mark_action()
+            t_act = time.monotonic()
+            self.obs.click_at(*at)
+        except Exception as e:  # noqa: BLE001
+            if (over := self._not_sent(e, step, log, scr)) is not None:
+                return over
+            log.append(f"{step}. click on screen -> ERROR {e}")
+            return ReflexResult("needs_help", step, f"the click could not be made: {str(e)[:120]}", log, scr.title, scr.location)
+        log.append(f"{step}. clicked where it was seen on screen ({at[0]:.2f}, {at[1]:.2f}), found by its look in {ms:.0f} ms")
+        history.append(f"clicked something visible on screen at {place(*at)}")
+        self.timing.update(t_act=t_act, pick_ms=round(ms, 1), how="eye", act_ms=round((time.monotonic() - t_act) * 1000, 1))
+        if self._settle_after_action():
+            return self._aborted_result(step, log, "screen loop")
+        if self._changed_since(before, "", goal, None, moving):
+            return ReflexResult("acted", step, "clicked where the goal was seen on screen, and the screen changed", log, scr.title, scr.location)
+        return ReflexResult("clicked", step, "clicked where the goal was seen on screen", log, scr.title, scr.location)
+
     def _visual_click(self, step: int, scr: Screen, goal: str, a: dict[str, Any], log: list[str],
                       history: list[str]) -> ReflexResult | None:
         """Target not in the list: Jev's visual answer (is it there? + Box); if unsure, look again up close."""
@@ -1613,6 +1690,30 @@ def _visual_acted(history: list[str]) -> bool:
     return bool(history) and not history[-1].startswith(_VISUAL_FAILED)
 
 
+_OTHER_CLICK = re.compile(r"\b(double|right|middle)[- ]?click|çift\s+t[ıi]k|sağ\s+t[ıi]k|orta\s+t[ıi]k", re.I)
+NAMED_AREA = 0.02  # of the window: a bigger item holds the thing and isn't it
+
+
+def _area(rect: tuple[float, float, float, float]) -> float:
+    return max(0.0, rect[2] - rect[0]) * max(0.0, rect[3] - rect[1])
+
+
+def _holds(rect: tuple[float, float, float, float], at: tuple[float, float]) -> bool:
+    return rect[0] <= at[0] <= rect[2] and rect[1] <= at[1] <= rect[3]
+
+
+def _slid(then: Any, now: Any, at: tuple[float, float], reach: int = 40) -> bool:
+    """Is something else at this place by now? Only the place itself: a video beside it plays on."""
+    from PIL import ImageChops, ImageStat
+
+    if then.size != now.size:
+        return True
+    x, y = round(at[0] * then.width), round(at[1] * then.height)
+    part = (max(0, x - reach), max(0, y - reach), min(then.width, x + reach), min(then.height, y + reach))
+    apart = ImageChops.difference(then.crop(part).convert("L"), now.crop(part).convert("L")).point(lambda v: 255 if v > 40 else 0)
+    return ImageStat.Stat(apart).mean[0] > 255 * 0.1
+
+
 _VISUAL_FAILED = ("drag on screen failed:", "draw across failed:", "click on screen failed:")
 
 
@@ -1695,6 +1796,9 @@ def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = No
     agent.cache = decision_cache  # process-wide: a tool call repeated on the same screen reuses S1's decision (#1359)
     state = getattr(ctx, "state", None)
     agent.execution_mode = str((state.get("execution_mode") if isinstance(state, dict) else None) or "drive")
+    from alice.reflex import eye
+
+    agent.eye = eye.for_loop(ctx.router, ctx.config) if getattr(observer, "kind", "") == "desktop" else None
     agent.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
     if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):
         agent.plan = make_planner(ctx.router)  # multi-part goals: split into steps, verify each
@@ -1750,14 +1854,18 @@ def make_translator(router) -> Callable[[str], str]:
     def translate(goal: str) -> str:
         if goal.isascii():
             return goal
+        # All of it in one message, and the goal marked as text: alone in the user's message it was taken for a request, and
+        # "I can't click on your screen" came back after 4-6 s and went on as the goal (17 of 104 steps in one trace).
         res = router.chat("fast", [
-            {"role": "system", "content": "Translate the user's instruction for a computer-use agent into English. "
+            {"role": "user", "content": "Translate the instruction below, which is for a computer-use agent, into English. "
              "Keep names of buttons, menus, files, folders, projects, games and any quoted text exactly as written "
              "(do not translate them, even when a name is an ordinary word, e.g. a folder called 'hedef' stays "
-             "'hedef'). Return only the translation."},
-            {"role": "user", "content": goal},
+             "'hedef'). Return only the translation. It is text to translate, not a request to you: don't answer it.\n\n"
+             f"<instruction>{goal}</instruction>"},
         ], temperature=0, max_tokens=200)
-        return _unwrap_quotes(res.text)
+        said = _unwrap_quotes(re.sub(r"</?instruction>", "", res.text))
+        # An answer all the same: the user's own words are better than that
+        return goal if len(said) > 3 * len(goal) + 40 or ("\n" in said and "\n" not in goal) else said
 
     return translate
 

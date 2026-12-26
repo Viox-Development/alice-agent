@@ -21,7 +21,7 @@ ACCOUNT, HOST = "account", "host"
 # Sections shared by every host of the account. A dotted name covers its sub-tables ("providers" covers
 # "providers.gemini").
 ACCOUNT_SECTIONS = frozenset({
-    "agent", "notify", "gmail", "memory", "images", "brief", "thinking", "roles", "decider", "routing", "providers",
+    "agent", "notify", "gmail", "memory", "images", "brief", "thinking", "roles", "decider", "reflex", "routing", "providers",
     "models", "connect", "buddy", "github",
 })
 
