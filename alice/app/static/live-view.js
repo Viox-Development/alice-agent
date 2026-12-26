@@ -35,7 +35,7 @@ const ICON = {
 };
 // The four ways ALICE works (alice/modes/policy.py MODES), each with its tint.
 const MODES = {
-  drive: { tint: "blue", name: () => _("Drive"), desc: () => _("ALICE uses the mouse and keyboard. Move the mouse to take over.") },
+  drive: { tint: "blue", name: () => _("Drive"), desc: () => _("ALICE clicks and types for you. Esc twice stops her.") },
   guide: { tint: "aqua", name: () => _("Guide"), desc: () => _("ALICE only shows you the way. She never clicks or types.") },
   dry_run: { tint: "yellow", name: () => _("Preview mode"), desc: () => _("ALICE plans the steps and shows them. Nothing runs until you say so.") },
   background: { tint: "violet", name: () => _("Background"), desc: () => _("ALICE works out of sight, without taking your screen or pointer.") },

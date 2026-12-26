@@ -515,7 +515,7 @@ function dmLiveDraw() {
     o.setAttribute("aria-disabled", String(!!(st.allowed && st.allowed[o.dataset.k] === false)));
   }
   card.querySelector(".dm-live-note").textContent = {
-    drive: _("ALICE uses the mouse and keyboard. Move the mouse to take over."),
+    drive: _("ALICE clicks and types for you. Esc twice stops her."),
     guide: _("ALICE only shows you the way. She never clicks or types."),
     dry_run: _("ALICE plans the steps and shows them. Nothing runs until you say so."),
     background: _("ALICE works out of sight, without taking your screen or pointer."),
