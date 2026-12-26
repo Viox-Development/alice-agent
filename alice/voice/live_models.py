@@ -80,9 +80,20 @@ def look(key: str, get: Callable[..., Any] | None = None) -> None:
         _next_look = time.monotonic() + wait
 
 
+def keys(cfg: Any) -> list[str]:
+    """The user's Gemini keys in their order: GEMINI_API_KEY, then GEMINI_API_KEY_2, _3 (as alice/config.py api_keys)."""
+    env = str((((getattr(cfg, "data", None) or {}).get("providers", {}) or {}).get("gemini", {}) or {}).get("api_key_env") or "GEMINI_API_KEY")
+    more = sorted((int(m.group(1)), v) for k, v in os.environ.items() if (m := re.fullmatch(re.escape(env) + r"_(\d+)", k)))
+    return list(dict.fromkeys(k for k in (os.environ.get(env, "").strip(), *(v.strip() for _n, v in more)) if k))
+
+
 def _key(cfg: Any) -> str:
-    env = (((getattr(cfg, "data", None) or {}).get("providers", {}) or {}).get("gemini", {}) or {}).get("api_key_env")
-    return os.environ.get(str(env or "GEMINI_API_KEY"), "")
+    """The key that is asked: the first one with money. A second key pasted in Settings was never used by the live voice, which
+    went on asking the first one, whose balance was empty. One that had none is asked again only when no other is left."""
+    have, now = keys(cfg), time.monotonic()
+    with _lock:
+        until = {k: _broke[k][1] for k in have if k in _broke}
+    return next((k for k in have if k not in until), None) or next((k for k in have if until[k] <= now), None) or (have[0] if have else "")
 
 
 def refresh(cfg: Any) -> None:
@@ -119,27 +130,33 @@ def money(why: str) -> str:
     return "cap" if _CAP.search(why) else "credits" if _EMPTY.search(why) else ""
 
 
-def broke(cfg: Any, why: str) -> bool:
-    """No model of this key answers for a while. True: the user should hear of it, which is every six hours at most."""
-    key, now = _key(cfg), time.monotonic()
+def broke(cfg: Any, why: str, key: str = "") -> bool:
+    """No model of this key (the one that was asked) answers for a while. True: the user should hear of it, which is every six
+    hours at most, and not while another key goes on."""
+    key, now = key or _key(cfg), time.monotonic()
     with _lock:
         _broke[key] = (why, now + UNPAID)
+    if not unpaid(cfg):
+        return False
+    with _lock:
         new = now - _told.get((key, why), -1e9) > 6 * 3600
         if new:
             _told[key, why] = now
     return new
 
 
-def paid(cfg: Any) -> None:
-    """A session opened: whatever was wrong with the money is over."""
+def paid(cfg: Any, key: str = "") -> None:
+    """A session opened: whatever was wrong with this key's money is over."""
+    key = key or _key(cfg)  # it takes the lock itself
     with _lock:
-        _broke.pop(_key(cfg), None)
+        _broke.pop(key, None)
 
 
 def unpaid(cfg: Any, now: bool = True) -> str:
-    """Why nothing is asked with this key now. `now` False: also when it may be tried again, and wasn't yet."""
+    """Why nothing is asked now: no key has money. `now` False: also when it may be tried again, and wasn't yet."""
+    key = _key(cfg)  # it takes the lock itself
     with _lock:
-        why, until = _broke.get(_key(cfg), ("", 0.0))
+        why, until = _broke.get(key, ("", 0.0))
     return why if not now or until > time.monotonic() else ""
 
 
