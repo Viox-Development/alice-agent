@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{LANG}}">
+<html lang="{{LANG}}" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,107 +15,111 @@
 <script src="/static/md.js"></script>
 <script src="/static/window-api.js" defer></script>
 <script src="/static/attach.js" defer></script>
+<script src="/static/live-view.js" defer></script>
 <script src="/static/live.js" defer></script>
 </head>
 <body>
-<!-- ALICE Live (#1538): one surface. The bar is always there; the menu, or a card with something to answer or to read, opens out of it. -->
+<!-- ALICE Live (#1538): a small dark bar with one line of words and one round button. What there is to read or to answer, and the
+     one menu (behind ALICE's picture), open out of it. live-view.js draws it all from the state in live.js. -->
 <main id="live" data-phase="idle" data-mode="drive" data-tint="blue">
-<div id="shell" class="lv-shell">
+<div id="shell" class="lv">
   <div id="top" class="lv-top">
-  <section id="card" class="lv-card" aria-live="polite" hidden>
-    <div class="lv-card-head">
-      <span id="cardTitle" class="lv-card-t"></span>
-      <button id="cardHide" class="at-ib lv-ib-sm" title="Hide" aria-label="Hide" data-i18n-attr="title aria-label">
-        <svg class="at-i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-      </button>
-    </div>
-    <!-- the user's own commands and what to say for them (#1562) -->
-    <div id="cmds" class="lv-cmds" hidden>
-      <p id="cmdsEmpty" class="lv-hist-empty" data-i18n hidden>No commands of your own yet. Each Markdown file in .alice/commands in your ALICE folder is one; "phrases:" in its header says what to say for it here.</p>
-      <ul id="cmdsList" class="lv-cmds-list"></ul>
-    </div>
-    <!-- what goes with the next message (#1558, #1588): the window, the text selected in it or a part of the screen -->
-    <div id="att" class="lv-att" hidden>
-      <img id="attImg" class="lv-att-img" alt="">
-      <span id="attIcon" class="at-ic" hidden><svg class="at-i" viewBox="0 0 24 24"><path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1"/><path d="M7 22h1a4 4 0 0 0 4-4v-1"/><path d="M7 2h1a4 4 0 0 1 4 4v1"/></svg></span>
-      <span class="lv-att-t"><b id="attTitle"></b><small id="attText"></small></span>
-      <button id="attWhole" class="at-btn is-sm" data-i18n hidden>Whole window</button>
-      <button id="attDrop" class="at-ib lv-ib-sm" title="Remove" aria-label="Remove" data-i18n-attr="title aria-label">
+  <section id="card" class="lv-card" hidden>
+    <header id="cardHead" class="lv-head">
+      <h2 id="cardTitle"></h2>
+      <button id="cardHide" class="lv-x" title="Close" aria-label="Close" data-i18n-attr="title aria-label">
         <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
+    </header>
+
+    <!-- the user's own commands and what to say for them (#1562) -->
+    <div id="cmds" class="lv-cmds" hidden>
+      <p id="cmdsEmpty" class="lv-dim" data-i18n hidden>No commands of your own yet. Each Markdown file in .alice/commands in your ALICE folder is one; "phrases:" in its header says what to say for it here.</p>
+      <ul id="cmdsList"></ul>
     </div>
-    <!-- the files that go with it, dropped on the bar, pasted or picked (#1726, attach.js) -->
-    <div id="files" class="lv-files" hidden></div>
+
     <!-- what Live sends where and keeps, and the OS permissions it needs (#1559) -->
     <div id="privacy" class="lv-priv" hidden>
       <div id="privList" class="lv-priv-list"></div>
-      <p class="lv-priv-foot" data-i18n>ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps.</p>
-      <div id="privPerms" class="lv-priv-perms"></div>
+      <p class="lv-dim" data-i18n>ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps.</p>
+      <div id="privPerms" class="lv-priv-list"></div>
     </div>
+
+    <!-- her answer, under the words it answers -->
+    <div id="says" class="lv-says" hidden>
+      <p id="you" class="lv-dim"></p>
+      <div id="reply" class="lv-reply" aria-live="polite" hidden></div>
+    </div>
+
+    <!-- a Preview's plan (#1374): nothing ran; Run live is the user's go-ahead -->
+    <ol id="steps" class="lv-steps"></ol>
+    <div id="plan" class="lv-acts" hidden>
+      <button id="planNo" class="at-btn is-sm" data-i18n>Cancel</button>
+      <button id="planYes" class="at-btn is-sm is-p" data-i18n>Run live</button>
+    </div>
+
+    <!-- the microphone gives no sound, or the live model the user chose can't take it now -->
+    <div id="micNote" class="lv-note" data-tint="orange" role="status" hidden>
+      <span class="at-ic"><svg class="at-i" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M9 9v3a3 3 0 0 0 5.1 2.1"/><path d="M15 9.3V5a3 3 0 0 0-5.7-1.3"/><path d="M19 10v1a7 7 0 0 1-.6 2.8"/><path d="M5 10v1a7 7 0 0 0 10 6.3"/><path d="M12 18v4"/></svg></span>
+      <span class="lv-two"><b id="micNoteTitle"></b><small id="micNoteText"></small></span>
+    </div>
+
     <!-- the user took the mouse and keyboard back (#1375) -->
-    <div id="taken" class="lv-note" data-tint="green" hidden>
+    <div id="taken" class="lv-note" data-tint="green" role="status" hidden>
       <span class="at-ic"><svg class="at-i" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></span>
-      <span class="lv-note-t"><b data-i18n>You have control</b><small id="takenPaused" data-i18n>ALICE waits. When you let go of the mouse and keyboard, she goes on from here.</small><small id="takenStopped" data-i18n>ALICE stopped when you moved the mouse. Tell her to go on when you're ready.</small></span>
+      <span class="lv-two"><b data-i18n>You have control</b><small id="takenPaused" data-i18n>ALICE waits. When you let go of the mouse and keyboard, she goes on from here.</small><small id="takenStopped" data-i18n>ALICE stopped when you moved the mouse. Tell her to go on when you're ready.</small></span>
     </div>
+
     <!-- the safety gate's question (#1379): Confirm goes ahead, Cancel or the end of the countdown doesn't -->
-    <div id="ask" class="lv-ask" data-tint="orange" hidden>
-      <span class="lv-ring" aria-hidden="true">
-        <svg viewBox="0 0 36 36"><circle class="lv-ring-bg" cx="18" cy="18" r="15.5"/><circle id="askArc" class="lv-ring-fg" cx="18" cy="18" r="15.5" pathLength="100"/></svg>
-        <b id="askLeft"></b>
-      </span>
-      <span class="lv-ask-t"><small id="askLead">ALICE is about to</small><b id="askText"></b></span>
-      <span class="lv-ask-b">
+    <div id="ask" class="lv-ask" data-tint="orange" role="alertdialog" aria-labelledby="askLead askText" hidden>
+      <span class="lv-two"><small id="askLead"></small><b id="askText"></b></span>
+      <div class="lv-acts">
+        <span class="lv-left"><i id="askArc" aria-hidden="true"></i><small id="askLeft"></small></span>
         <button id="askNo" class="at-btn is-sm" data-i18n>Cancel</button>
         <button id="askYes" class="at-btn is-sm is-p" data-i18n>Confirm</button>
-      </span>
+      </div>
     </div>
     <!-- any other question: a permission or a choice, its answers as buttons -->
-    <div id="choice" class="lv-choice" hidden>
-      <p id="choiceText" class="lv-choice-t"></p>
-      <div id="choiceBtns" class="lv-choice-b"></div>
+    <div id="choice" class="lv-ask" data-tint="orange" role="alertdialog" aria-labelledby="choiceText" hidden>
+      <b id="choiceText"></b>
+      <div id="choiceBtns" class="lv-acts is-many"></div>
     </div>
-    <!-- the microphone gives no sound, or the live model the user chose can't take it now -->
-    <div id="micNote" class="lv-note" data-tint="orange" hidden>
-      <span class="at-ic"><svg class="at-i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg></span>
-      <span class="lv-note-t"><b id="micNoteTitle"></b><small id="micNoteText"></small></span>
-    </div>
-    <ol id="steps" class="lv-steps"></ol>
-    <!-- what was said just before, theirs and hers, and then their words that #reply answers -->
-    <ol id="talk" class="lv-talk" hidden></ol>
-    <div id="reply" class="lv-reply" hidden></div>
-    <!-- a Preview's plan (#1374): nothing ran; Run live is the user's go-ahead -->
-    <div id="plan" class="lv-plan" hidden>
-      <button id="planNo" class="at-btn is-sm" data-i18n>Cancel</button>
-      <button id="planYes" class="at-btn is-sm is-p">
-        <svg class="at-i" viewBox="0 0 24 24"><path d="M6 4.5v15l13-7.5z"/></svg><span data-i18n>Run live</span>
+
+    <!-- what goes with the next message (#1558, #1588): the window, the text selected in it or a part of the screen; and files,
+         dropped on the bar, pasted or picked (#1726, attach.js) -->
+    <div id="att" class="lv-att" hidden>
+      <img id="attImg" alt="">
+      <span id="attIcon" class="at-ic" hidden><svg class="at-i" viewBox="0 0 24 24"><path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1"/><path d="M7 22h1a4 4 0 0 0 4-4v-1"/><path d="M7 2h1a4 4 0 0 1 4 4v1"/></svg></span>
+      <span class="lv-two"><b id="attTitle"></b><small id="attText"></small></span>
+      <button id="attWhole" class="at-btn is-sm" data-i18n hidden>Whole window</button>
+      <button id="attDrop" class="lv-x" title="Remove" aria-label="Remove" data-i18n-attr="title aria-label">
+        <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
+    <div id="files" class="lv-files" hidden></div>
   </section>
 
-  <div id="menu" class="lv-menu" role="menu" aria-label="How ALICE works" data-i18n-attr="aria-label" hidden></div>
+  <div id="menu" class="lv-menu" role="group" hidden></div>
   </div>
 
   <input id="pick" type="file" multiple hidden>
   <div id="bar" class="lv-bar pywebview-drag-region">
-    <span id="orb" class="lv-orb pywebview-drag-region" aria-hidden="true"><img src="/static/alice.png" alt=""></span>
-    <div class="lv-mid pywebview-drag-region">
-      <span id="status" class="lv-status pywebview-drag-region" hidden></span>
-      <input id="q" class="lv-input" type="text" autocomplete="off" spellcheck="false" placeholder="Talk or type"
+    <!-- ALICE herself: everything there is to choose is behind her picture. Turning, she works; with a sign, in another mode than Drive -->
+    <button id="mode" class="lv-orb" aria-haspopup="dialog" aria-expanded="false">
+      <img src="/static/alice.png" alt=""><span class="lv-sign" aria-hidden="true"><svg class="at-i" viewBox="0 0 24 24" id="modeIcon"></svg></span>
+    </button>
+    <!-- one line: what is written, or, while nothing is, what ALICE hears or does -->
+    <div id="mid" class="lv-mid pywebview-drag-region">
+      <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Talk or type"
              aria-label="Tell ALICE what to do" data-i18n-attr="placeholder aria-label">
+      <span id="status" class="lv-line" role="status" hidden></span>
     </div>
-    <button id="mode" class="lv-mode" aria-haspopup="menu" aria-expanded="false" title="How ALICE works" data-i18n-attr="title">
-      <svg class="at-i" viewBox="0 0 24 24" id="modeIcon"></svg><span id="modeName"></span>
-      <svg class="at-i lv-chev" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+    <!-- the microphone is the round button; while ALICE works Stop is, and the microphone stands beside it -->
+    <button id="mic" class="lv-mic" title="Talk" aria-label="Talk" aria-pressed="false" data-i18n-attr="title aria-label">
+      <span class="lv-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="lv-dot"><svg class="at-i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg></span>
     </button>
-    <button id="mic" class="at-ib" title="Talk" aria-label="Talk" aria-pressed="false" data-i18n-attr="title aria-label">
-      <svg class="at-i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg>
-    </button>
-    <button id="stop" class="at-btn is-sm is-d lv-stop" title="Stop ALICE (Esc twice)" data-i18n-attr="title" hidden>
-      <svg class="at-i" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span data-i18n>Stop</span>
-    </button>
-    <button id="close" class="at-ib" title="Close" aria-label="Close" data-i18n-attr="title aria-label">
-      <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-    </button>
+    <button id="stop" class="lv-stop" title="Stop ALICE (Esc twice)" aria-label="Stop ALICE (Esc twice)" data-i18n-attr="title aria-label" hidden><span class="lv-dot"></span></button>
   </div>
 </div>
 </main>

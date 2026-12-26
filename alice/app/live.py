@@ -40,7 +40,7 @@ LIVE_MODES = ("drive", "guide", "dry_run", "background")
 DEFAULT_HOTKEY = "<ctrl>+<alt>+<space>"
 
 # The window: the capsule is 56 px high with 8 px around it; the card above it grows the window up to MAX_H.
-WIDTH = 640
+WIDTH = 400
 BAR_H = 72
 MAX_H = 460
 MENU_H = 640  # the mode menu lists more than a card shows: a window as tall as the card cut its first rows off
@@ -732,7 +732,7 @@ def _browser_window(url: str) -> None:
 
 
 def region_rects(rects: Any, width: int, height: int) -> list[tuple[int, int, int, int, int]]:
-    """The page's shapes (x, y, w, h, radius in CSS px, from live.js) clipped to the window and made whole numbers;
+    """The page's shapes (x, y, w, h, radius in CSS px, from live-view.js) clipped to the window and made whole numbers;
     anything malformed is dropped, so a bad message can't shape the window into nothing."""
     out: list[tuple[int, int, int, int, int]] = []
     for r in rects if isinstance(rects, list) else []:
@@ -789,16 +789,16 @@ class WindowApi:
 
     TASKBAR = 48  # px at the bottom of the screen that a menu does not open over
 
-    def side(self, height: Any) -> str:
+    def side(self, height: Any, menu: Any = False) -> str:
         """Where a menu or a card that makes the window `height` opens: above the bar, or below it when the bar was moved up so
-        far that it has more room there. Asked while only the bar is there."""
+        far that it has more room there (also a little over its upper edge). Asked while only the bar is there."""
         try:
-            need, y = int(height), int(getattr(self._window, "y", 0) or 0) - self.top
+            need, y = min(int(height), MENU_H if menu else MAX_H), int(getattr(self._window, "y", 0) or 0) - self.top
         except (TypeError, ValueError):
             return "up"
         above, below = y + BAR_H, self.screen[1] - y - self.TASKBAR
         if self.height == BAR_H:
-            self._down = y >= 0 and above < need and below > above
+            self._down = y > -BAR_H // 2 and above < need and below > above
         return "down" if self._down else "up"
 
     def fit(self, height: Any, menu: Any = False) -> int:

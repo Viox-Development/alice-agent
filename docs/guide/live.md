@@ -2,7 +2,7 @@
 
 English · [Türkçe](tr/live.md)
 
-ALICE Live is a small bar at the bottom of the screen. It stays on top of every window, and from there ALICE works on
+ALICE Live is a small dark bar at the bottom of the screen. It stays on top of every window, and from there ALICE works on
 what you see: she clicks, types, scrolls, opens programs and fills forms.
 
 Open it with **Ctrl+Alt+Space** in any program, or with the pointer button at the bottom of ALICE's left side. It needs
@@ -27,7 +27,7 @@ which one.
 
 ### Correct or stop her
 
-Speak or type while she works. "Not that one, the other" changes what she is doing. **"Stop"**, the red button, or Esc
+Speak or type while she works. "Not that one, the other" changes what she is doing. **"Stop"**, the round button, or Esc
 twice ends it at once.
 
 She looks at the screen before she says that something is done, and tells you when she couldn't do it.
@@ -36,7 +36,8 @@ She looks at the screen before she says that something is done, and tells you wh
 
 ## Choose how she works
 
-The colored label in the bar is the mode.
+Click ALICE's picture in the bar: everything there is to choose is in that menu, the mode first. In another mode than Drive
+its sign stands on her picture.
 
 | Mode | What she does |
 |---|---|
@@ -45,7 +46,7 @@ The colored label in the bar is the mode.
 | **Preview mode** | lists the steps first; nothing happens until you press **Run live** |
 | **Background** | works in a program without taking your mouse or your window; turn it on first with **Background actions** in the settings |
 
-With **Ask before each step** in the mode menu, Drive and Background wait for your **Allow** before every click and key.
+With **Ask before each step** in the same menu, Drive and Background wait for your **Allow** before every click and key.
 
 ### Your mouse stays yours
 
@@ -90,7 +91,7 @@ nothing happens. When you have just said "write it and send it", she sends it wi
 
 ## Show her something
 
-All of these are in the bar's menu, and go with your next message:
+All of these are in the menu behind ALICE's picture (**Add to your message**), and go with your next message:
 
 - **Attach files**, or drop them on the bar
 - **Attach the window you were using** (Ctrl+Shift+A). If text is selected in it, only the text goes.
@@ -118,8 +119,8 @@ under `[reflex]` in config.toml turns it off.
 What changes for you:
 
 - One press opens the microphone and it stays open until you press again, or after a minute without a word.
-- A microphone button filled with red is listening to you. Hollow and orange means that no sound comes in just now; the bar
-  says why, and it goes on by itself once there is sound.
+- With a square in the round button and four strokes beside it, ALICE is listening to you. Orange strokes mean that no sound comes
+  in just now; the bar says why, and it goes on by itself once there is sound.
 - Some inputs carry the computer's own sound as well as your voice: a streaming mixer's mix, "Stereo Mix", a virtual cable.
   ALICE takes music, videos and the voices of a call out of it and hears only you (Windows and Linux). When she can't tell
   them apart, the bar says so once and names a better microphone. "Hey Alice" does the same.
@@ -164,7 +165,7 @@ After you change a shortcut, restart the core (Settings → System → Core).
 
 ## What it sends and keeps
 
-The bar's menu has **What ALICE Live sends and keeps**, with the names of the services you use. In short:
+**Privacy** in the bar's menu shows what ALICE Live sends and keeps, with the names of the services you use. In short:
 
 - What you say goes to the voice or speech service, what you type to the chat model, and the screen to the model that
   looks at it.

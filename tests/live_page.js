@@ -78,7 +78,7 @@ const ctx = {
 };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
-for (const f of ["window-api.js", "attach.js", "live.js"]) vm.runInContext(fs.readFileSync(path.join(STATIC, f), "utf8"), ctx);
+for (const f of ["window-api.js", "attach.js", "live-view.js", "live.js"]) vm.runInContext(fs.readFileSync(path.join(STATIC, f), "utf8"), ctx);
 const L = win.LIVE.live, send = (ev) => win.LIVE.handlers[ev.type](ev);
 const key = (t, k) => doc.fire(t, k);
 const line = () => ($.status.hidden ? "" : $.status.textContent);

@@ -9,7 +9,7 @@ on:
       - "alice/app/live.py"
       - "alice/app/live_voice.py"
       - "alice/app/window.py"
-      - "alice/app/static/live.*"
+      - "alice/app/static/live*"
       - "alice/app/static/mic-worklet.js"
       - "alice/voice/one_model*.py"
       - "scripts/live_bar_windows.py"

@@ -13,7 +13,7 @@ import pytest
 from alice.app.statics import STATIC, STATIC_FILES
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-PAGES = {"index.html": "app.js", "m.html": "m.js", "live.html": "live.js", "quick.html": "quick.js"}
+PAGES = {"index.html": "app.js", "m.html": "m.js", "live.html": "live-view.js", "quick.html": "quick.js"}
 
 
 def _html(*texts: str) -> list[str]:

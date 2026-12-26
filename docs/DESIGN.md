@@ -211,12 +211,18 @@ they need on the phone and `m-settings.css` fits them in, so a page is written o
 
 ## ALICE Live
 
-The computer-control bar (`live.html`, `live.css`, #1538) sits over other programs, so it is raised paper: the
-`--at-raised` surface at 92% with a blur behind it, a hairline and `--at-shadow`, in a full-radius capsule with the
-card above it at `--at-r-xl`. Its tint is the mode's: Drive blue, Guide aqua, Preview yellow, Background violet;
-a question that waits for the user is orange, the user's own control green. ALICE's picture sits in a ring of the
-tint: solid while she works, following the voice's level while she listens. Nothing else moves but the shimmer on
-the line saying what she does.
+The computer-control bar (`live.html`, `live.css`, drawn by `live-view.js`, #1538) sits over other programs, so it is
+small and says little: a dark bar, 384 by 56 pixels, with light on its edge. It is dark on every desktop
+(`<html data-theme="dark">`). In it are ALICE's picture, one line of words and one round white button.
+
+* The line is the field to type in; while nothing is written it says what ALICE hears or does. Never two things at once.
+* The round button is the microphone; it is a square while she listens, and Stop while she works. Four thin strokes
+  beside it show what it hears.
+* Everything there is to choose is in one menu behind her picture. A new option goes there, not into the bar.
+* What there is to answer or to read opens out of the bar, as one surface with it, and leaves by itself. Only what is
+  said now stands there; the conversation is in ALICE's own window.
+* Colour is for what waits for the user (orange), for a step to allow (the mode's tint) and for what failed (red).
+  The arc round her picture turns while she works; nothing else moves but the strokes.
 
 ## Writing a screen
 

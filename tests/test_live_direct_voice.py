@@ -355,7 +355,7 @@ def test_what_live_sends_names_the_live_voice_model(app):
     assert live.privacy(st)["voice"] == ""  # no proxy here
     st._live_voice, _ = voice(None)
     assert live.privacy(st)["voice"] == "ChatGPT"
-    for name in ("live.js", "settings-alice.js"):
+    for name in ("live-view.js", "settings-alice.js"):
         assert "live voice model; when it doesn't answer, to speech-to-text" in (STATIC / name).read_text(encoding="utf-8")
 
 

@@ -15,7 +15,7 @@ from alice.app.server import AppUI, EventBus
 from alice.modes import dry_run, step_confirm
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
-JS = (STATIC / "live.js").read_text(encoding="utf-8")
+JS = (STATIC / "live.js").read_text(encoding="utf-8") + (STATIC / "live-view.js").read_text(encoding="utf-8")
 
 
 class UI:
@@ -128,6 +128,6 @@ def test_a_step_question_is_an_ordinary_one_not_a_danger():
 
 
 def test_the_bar_offers_the_switch_and_asks_allow_or_skip():
-    assert 'flip("/api/live/confirm", !live.confirmEach)' in JS and 'el("div", "lv-opt lv-opt-sw")' in JS
-    assert 'live.ask.step ? _("Allow") : _("Confirm")' in JS and 'live.ask.step ? _("Skip") : _("Cancel")' in JS
+    assert 'flip("/api/live/confirm", !live.confirmEach)' in JS and 'setAttribute("role", "switch")' in JS
+    assert 'step ? _("Allow") : _("Confirm")' in JS and 'step ? _("Skip") : _("Cancel")' in JS
     assert "step: Boolean(ev.step)" in JS

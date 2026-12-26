@@ -23,7 +23,7 @@ from alice.tools.groups import CORE, LIVE_CORE, LIVE_PRELOAD, LoadTools
 from tests.conftest import FakeProvider, make_config
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
-JS = (STATIC / "live.js").read_text(encoding="utf-8")
+JS = (STATIC / "live.js").read_text(encoding="utf-8") + (STATIC / "live-view.js").read_text(encoding="utf-8")
 
 
 @pytest.fixture

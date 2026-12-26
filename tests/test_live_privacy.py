@@ -13,7 +13,7 @@ from alice.app import live
 from alice.safety import readiness
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
-JS = (STATIC / "live.js").read_text(encoding="utf-8")
+JS = (STATIC / "live.js").read_text(encoding="utf-8") + (STATIC / "live-view.js").read_text(encoding="utf-8")
 
 
 class Router:

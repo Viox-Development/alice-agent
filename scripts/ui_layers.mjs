@@ -223,7 +223,7 @@ async function desktopLayers({ browser, base, token, out, errors, setTheme, w, h
 // scrolls when it could not.
 async function liveLayers({ browser, base, token, out, errors }) {
   for (const h of [640, 460, 320]) {
-    const ctx = await browser.newContext({ viewport: { width: 640, height: h }, reducedMotion: "reduce", bypassCSP: true });
+    const ctx = await browser.newContext({ viewport: { width: 400, height: h }, reducedMotion: "reduce", bypassCSP: true });
     const page = await ctx.newPage();
     page.on("pageerror", (e) => errors.push(`live layers ${h}: ${e.message}`));
     await page.goto(`${base}/live?t=${token}&win=1`, { waitUntil: "domcontentloaded" });

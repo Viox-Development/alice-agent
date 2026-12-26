@@ -16,7 +16,7 @@ from alice.safety.privacy import WindowInfo
 from tests.conftest import FakeProvider, make_config
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
-JS = (STATIC / "live.js").read_text(encoding="utf-8")
+JS = (STATIC / "live.js").read_text(encoding="utf-8") + (STATIC / "live-view.js").read_text(encoding="utf-8")
 
 
 @pytest.fixture(autouse=True)

@@ -27,7 +27,7 @@ diye sorar.
 
 ### Düzelt ya da durdur
 
-Çalışırken konuş ya da yaz. "O değil, öbürü" yaptığı işi değiştirir. **"Dur"**, kırmızı düğme ya da iki kez Esc hemen
+Çalışırken konuş ya da yaz. "O değil, öbürü" yaptığı işi değiştirir. **"Dur"**, yuvarlak düğme ya da iki kez Esc hemen
 bitirir.
 
 Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler.
@@ -36,7 +36,8 @@ Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler
 
 ## Nasıl çalışacağını seç
 
-Çubuktaki renkli etiket moddur.
+Çubukta ALICE'in resmine tıkla: seçilecek her şey o menüde, en üstte mod var. Sür dışındaki modlarda işareti resmin
+üstünde durur.
 
 | Mod | Ne yapar |
 |---|---|
@@ -45,7 +46,7 @@ Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler
 | **Önizleme** | önce adımları listeler; **Gerçekten yap** demeden bir şey olmaz |
 | **Arka plan** | fareni ve pencereni almadan bir programda çalışır; önce ayarlardan **Arka plan işlemleri** açılır |
 
-Mod menüsündeki **Her adımdan önce sor** açıkken Sür ve Arka plan her tıklama ve tuştan önce **İzin ver** demeni
+Aynı menüdeki **Her adımdan önce sor** açıkken Sür ve Arka plan her tıklama ve tuştan önce **İzin ver** demeni
 bekler.
 
 ### Faren sende kalır
@@ -93,7 +94,7 @@ basmazsan bir şey olmaz. Az önce "yaz ve gönder" dediysen kart çıkarmadan b
 
 ## Ona bir şey göster
 
-Hepsi çubuğun menüsünde, sonraki mesajınla gider:
+Hepsi ALICE'in resmine tıklayınca açılan menüde (**Mesajına ekle**), sonraki mesajınla gider:
 
 * **Dosya ekle** ya da dosyayı çubuğa bırak
 * **Kullandığın pencereyi ekle** (Ctrl+Shift+A). İçinde seçili yazı varsa yalnız o yazı gider.
@@ -121,7 +122,7 @@ pencerenin tek bir resmi gider. Bu, bağladıklarından Claude Sonnet, Claude Ha
 Senin için ne değişir:
 
 * Bir basış mikrofonu açar; yeniden basana kadar ya da bir dakika hiç konuşmazsan kapanana kadar açık kalır.
-* Mikrofon düğmesi dolu kırmızıysa seni dinliyordur. İçi boş ve turuncuysa o an ses gelmiyordur; nedenini çubukta yazar, ses gelince kendiliğinden düzelir.
+* Yuvarlak düğmede kare, yanında dört çizgi varsa seni dinliyordur. Çizgiler turuncuysa o an ses gelmiyordur; nedenini çubukta yazar, ses gelince kendiliğinden düzelir.
 * Bazı girişlerde senin sesinin yanında bilgisayarın kendi sesi de olur: yayın mikserinin karışımı, "Stereo Mix", sanal kablo. ALICE müziği, videoyu ve aramadaki sesleri oradan ayıklar, yalnız seni duyar (Windows ve Linux). Ayırt edemezse çubukta bir kez söyler ve daha iyi bir mikrofonun adını verir. "Hey Alice" da aynısını yapar.
 * Kalıcı bir isteği tutar: "bundan sonra her parmak şıklattığımda Gönder'e bas". Dur diyene ya da geri alana kadar geçerlidir, yeniden başlatsan da unutmaz.
 * Birkaç şeyi birden iste ya da çalışırken bir şey daha söyle: kalanları aklında tutar, sırayla yapar.
@@ -163,7 +164,7 @@ Kısayolu değiştirince çekirdeği yeniden başlat (Ayarlar → Sistem → Çe
 
 ## Neyi gönderir, neyi saklar
 
-Çubuğun menüsündeki **ALICE Live neyi gönderir, neyi saklar** kullandığın servislerin adlarıyla gösterir. Kısaca:
+Çubuğun menüsündeki **Gizlilik**, neyin gönderilip neyin saklandığını kullandığın servislerin adlarıyla gösterir. Kısaca:
 
 * Söylediğin ses ya da yazıya dökme servisine, yazdığın sohbet modeline, ekran da ona bakan modele gider.
 * Bilgisayarında **Yeni konuşma** diyene kadar konuşmanın yazısı, resimsiz küçük bir adım kaydı ve işlerin ne kadar

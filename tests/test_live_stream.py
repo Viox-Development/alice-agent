@@ -15,7 +15,7 @@ from alice.config import default_config_dict
 from tests.conftest import FakeProvider, make_config
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
-JS = (STATIC / "live.js").read_text(encoding="utf-8")
+JS = (STATIC / "live.js").read_text(encoding="utf-8") + (STATIC / "live-view.js").read_text(encoding="utf-8")
 
 
 def test_off_by_default():
@@ -87,4 +87,4 @@ def test_partials_are_refused_unless_streaming_is_on(app, monkeypatch):
 def test_the_bar_streams_shows_and_measures():
     assert 'rec.start(live.stream ? 1000 : undefined);' in JS and 'api("/api/live/partial"' in JS
     assert 'api("/api/live/prewarm", {});' in JS
-    assert 'case "listening": return live.note ? live.note : live.partial ?' in JS
+    assert 'case "listening": return live.partial ?' in JS
