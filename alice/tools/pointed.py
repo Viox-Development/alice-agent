@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import re
 import sys
-import threading
 import time
 from typing import Any, Callable
 
@@ -33,8 +32,8 @@ REACT = 1.0  # s at most for the first sign that a click did something: a page t
 NEAR = ((0, -14), (0, 14), (-16, 0), (16, 0), (0, -28), (0, 28), (-34, 0), (34, 0), (-26, -22), (26, -22), (-26, 22), (26, 22))
 CLICK_REACH = 40.0  # thousandths of the screen: how far from the point the thing with that name is still the one to click
 SCROLL = 6  # notches: about a screenful less a few lines
-WAKES = 0.3  # s a browser gets to name its things
-SECOND = 0.15  # s it gets to say what is at a point it has just been asked about for the first time
+WAKES = 1.0  # s a browser that names nothing yet gets to begin with it
+SECOND = 0.3  # s it gets to say what is at a point it has just been asked about for the first time
 LOOK_NEAR = 0.35  # s at most for looking round a point
 
 NOT_DONE = "NOT DONE"  # alice/voice/deeds.py knows a step that failed by it
@@ -502,24 +501,10 @@ def _in_flight(ctx: ToolContext, goal: str, x: int, y: int, began: float) -> str
 
 
 def new_request(state: dict[str, Any]) -> None:
-    """The user asked for something: it may well mean the same things again. And a browser names its things only some time after it was
-    asked for the first time, so it is asked now, while the model still thinks: a real model's first click went to the wrong row."""
+    """The user asked for something: it may well mean the same things again. (A browser was asked for its names here, ahead of the
+    click. That question and the click's own came together, and the click's was answered up to 0.5 s later, or with the page.)"""
     for key in ("eye_pressed", "eye_near", "sure_click", "keys_row", "key_told", "keys_told", "by_look"):
         state.pop(key, None)
-    if sys.platform == "win32" and state.get("eye") is not None:
-        threading.Thread(target=_wake, daemon=True, name="alice-names").start()
-
-
-def _wake() -> None:
-    try:
-        from alice.reflex.observers import user_windows
-
-        front = next(iter(user_windows()), None)
-        if front is not None:
-            left, top, right, bottom = front.rect
-            under_awake((left + right) // 2, (top + bottom) // 2)
-    except Exception:  # noqa: BLE001 - only a head start
-        pass
 
 
 def _by_look(ctx: ToolContext) -> dict[tuple[str, ...], list[Any]]:
