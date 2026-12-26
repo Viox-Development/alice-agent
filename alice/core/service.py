@@ -601,7 +601,8 @@ class Core:
         from alice import health_report
 
         def send(title: str, body: str) -> bool:
-            return self.notifier.send(Notification(title, body, "warn", "core", kind="alert"))
+            # Only to read: held back during a game, it was read aloud later out of nowhere, error texts and all
+            return self.notifier.send(Notification(title, body, "warn", "core", kind="alert", read_only=True))
 
         health_report.report(self.cfg, self.store, send)
 
@@ -609,7 +610,7 @@ class Core:
         from alice.extras import weekly
 
         weekly.maybe_send(self.store, self.router(), lambda t, b: self.notifier.send(
-            Notification(t, b, "info", "memory", kind="info", emotion="cheerful")))
+            Notification(t, b, "info", "memory", kind="info", emotion="cheerful", read_only=True)))
 
     def _kasa_care(self) -> None:
         """Once a day after 03:00, ALICE tidies its memory vault (alice/kasa_care.py). In a thread: it is a model run
@@ -642,7 +643,7 @@ class Core:
         from alice import night
 
         night.maybe_run(self.store)
-        night.maybe_tell(lambda t, b: self.notifier.send(Notification(t, b, "info", "night", kind="info")))
+        night.maybe_tell(lambda t, b: self.notifier.send(Notification(t, b, "info", "night", kind="info", read_only=True)))
 
     def _ask_about_notes(self, n: int) -> None:
         self.notifier.send(Notification(
