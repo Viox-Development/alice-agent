@@ -227,11 +227,23 @@ button { font: inherit; }
 .lv-step[data-state=plan] { color: var(--at-text); }
 .lv-step[data-state=stop] .lv-step-n { color: var(--at-text-2); }
 
+/* the talk: their words on the right in the mode's tint, hers on the left; what was said before stands back */
+.lv-talk { display: flex; flex-direction: column; gap: var(--at-s-1); }
+.lv-talk[hidden], .lv-reply[hidden] { display: none; }
+:is(.lv-say, .lv-reply:not(.is-err)) { width: fit-content; max-width: 88%; padding: var(--at-s-2) var(--at-s-3); border-radius: 18px;
+  font-size: var(--at-fs-body); line-height: 1.45; overflow-wrap: anywhere; }
+:is(.lv-say[data-who=alice], .lv-reply:not(.is-err)) { background: var(--at-ghost); border-end-start-radius: 6px; }
+.lv-say[data-who=you] { align-self: flex-end; margin-top: var(--at-s-1); border-end-end-radius: 6px;
+  background: color-mix(in srgb, var(--k) 18%, transparent); }
+.lv-say[data-past=true] { opacity: .62; }
+.lv-reply:not(.is-err) { animation: at-rise var(--at-slow) var(--at-ease) both; }
+.lv-reply:not(.is-err):has(:is(pre, table, ul, ol)) { width: auto; max-width: 100%; }
+
 /* ALICE's answer: short, plain text and a little markdown */
 .lv-reply { font-size: var(--at-fs-body); line-height: 1.5; overflow-wrap: anywhere; }
 .lv-reply > :first-child { margin-top: 0; }
-.lv-reply > :last-child { margin-bottom: 0; }
-.lv-reply p { margin: 0 0 var(--at-s-2); }
+:is(.lv-reply, .lv-say) > :last-child { margin-bottom: 0; }
+:is(.lv-reply, .lv-say) p { margin: 0 0 var(--at-s-2); }
 .lv-reply :is(ul, ol) { margin: 0 0 var(--at-s-2); padding-left: 20px; list-style: disc; }
 .lv-reply ol { list-style: decimal; }
 .lv-reply code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px var(--at-s-1); border-radius: 5px; background: var(--at-ghost); }

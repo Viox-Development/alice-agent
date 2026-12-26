@@ -142,3 +142,15 @@ def test_an_idle_chat_takes_a_system_note_as_a_hidden_turn(monkeypatch, workdir)
         assert not [e for e in events if e.get("type") == "user"]
     finally:
         state.shutdown()
+
+
+def test_a_step_alice_takes_by_herself_is_not_the_users_message():
+    from alice import session as sess
+    from alice.agent import _last_request, user_words
+    from alice.voice.one_model_bar import _wish, own_step
+
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "otel oyununu oyna"}, {"role": "assistant", "content": "Tamam."},
+            {"role": "user", "content": own_step('"2048" sekmesine tıkla')}]
+    assert sess.hidden_kind(msgs[-1]) == sess.SYSTEM_NOTE
+    assert [i["type"] for i in display_history(msgs)].count("user") == 1
+    assert user_words(msgs, 5) == ["otel oyununu oyna"] and _last_request(msgs) == "otel oyununu oyna" and _wish(msgs) == "otel oyununu oyna"

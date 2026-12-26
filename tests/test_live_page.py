@@ -64,7 +64,7 @@ def test_nothing_of_an_old_error_is_left_in_a_new_job(tmp_path):
       const failed = [line(), card()];
       send({ type: "user" });
       out({ error, answer, failed, next: [line(), card()] });""")
-    assert got == {"error": "model x failed, trying the next", "answer": "The answer", "failed": ["Stopped", "it broke"], "next": ["Thinking…", None]}
+    assert got == {"error": "model x failed, trying the next", "answer": "First words The answer", "failed": ["Stopped", "it broke"], "next": ["Thinking…", None]}
 
 
 def test_an_error_shows_even_after_the_card_was_put_away(tmp_path):
@@ -290,3 +290,44 @@ def test_with_the_microphone_open_files_go_to_the_live_model_and_stay_until_they
     assert got["two"][-1] == {"id": "e1", "files": [{"id": "id1", "name": "a.pdf"}, {"id": "id2", "name": "b.pdf"}], "images": []}
     assert got["one"] == [{"id": "e1", "files": [{"id": "id2", "name": "b.pdf"}], "images": []}]
     assert got["after"] is None and "too large" in got["said"]
+
+
+TALK = """const rows = () => $.talk.hidden ? [] : $.talk.children.map((c) => c.dataset.who + (c.dataset.past === "true" ? " before" : "") + ": " + c.textContent);
+      const says = (...t) => { send({ type: "stream_start" }); for (const x of t) send({ type: "delta", text: x }); };
+      const over = async () => { state.busy = false; send({ type: "busy", value: false }); await wait(50); };
+      const asks = (t) => { state.busy = true; send({ type: "user", text: t }); send({ type: "busy", value: true }); };
+"""
+
+
+def test_a_sentence_goes_on_over_the_steps_and_stands_under_what_it_answers(tmp_path):
+    got = page(tmp_path, TALK + """
+      asks("2048 oyna"); says("Dizilim fena değil. Aşağı ve sağa ");
+      send({ type: "tool_start", id: "t1", name: "hands", summary: "key down" }); send({ type: "tool_end", id: "t1", name: "hands" });
+      says("yaparak taşları ", "köşeye sıkıştıralım."); send({ type: "stream_end", text: "yaparak taşları köşeye sıkıştıralım." }); await wait(50);
+      out([rows(), $.reply.textContent]);""")
+    assert got == [["you: 2048 oyna"], "Dizilim fena değil. Aşağı ve sağa yaparak taşları köşeye sıkıştıralım."]
+
+
+def test_the_exchanges_before_stand_above_the_new_one_and_are_not_shown_for_long(tmp_path):
+    got = page(tmp_path, TALK + """
+      for (const [a, b] of [["bir", "Bir."], ["iki", "İki."], ["üç", "Üç."]]) { asks(a); says(b); await over(); }
+      const three = [rows(), $.reply.textContent];
+      await wait(200000); asks("dört"); const waits = $.talk.hidden; says("Dört."); await wait(50);
+      out({ three, waits, later: rows() });""")
+    assert got["three"] == [["you before: bir", "alice before: Bir.", "you before: iki", "alice before: İki.", "you: üç"], "Üç."]
+    assert got["waits"] and got["later"] == ["you: dört"]
+
+
+def test_what_is_said_while_she_works_gets_a_bubble_of_its_own(tmp_path):
+    got = page(tmp_path, TALK + """
+      asks("listeyi temizle"); says("Başlıyorum."); send({ type: "user", text: "ilk satır kalsın", steer: true });
+      send({ type: "user", text: "ilk satır kalsın", steer: true });  // told twice, by the ear and by the chat
+      says("Tamam, ilki kalıyor."); await wait(50); out([rows(), $.reply.textContent]);""")
+    assert got == [["you before: listeyi temizle", "alice before: Başlıyorum.", "you: ilk satır kalsın"], "Tamam, ilki kalıyor."]
+
+
+def test_a_turn_she_begins_herself_has_no_words_of_the_user(tmp_path):
+    got = page(tmp_path, TALK + """
+      asks("bir"); says("Bir."); await over(); state.busy = true; send({ type: "report", kind: "system_note", text: "x" }); send({ type: "busy", value: true });
+      says("Devam ediyorum."); await wait(50); out([rows(), $.reply.textContent]);""")
+    assert got == [["you before: bir", "alice before: Bir."], "Devam ediyorum."]

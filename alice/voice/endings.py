@@ -52,6 +52,11 @@ def shown(text: str, whole: bool = True) -> str:
     return out
 
 
+def open_end(text: str) -> bool:
+    """It breaks off in the middle of a sentence."""
+    return bool(text.strip()) and not re.search(r"[.!?…:)\"”'’*`]\s*$", text)
+
+
 def joined(text: str, piece: str) -> str:
     """The next words of an answer. Two sentences that came from two steps had no space between them: "deniyorum.Oldu."."""
     return text + (" " if re.search(r"[a-zçğıöşü]{2}[.!?…]$", text) and piece[:1].isupper() else "") + piece

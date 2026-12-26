@@ -692,7 +692,8 @@ class ScreenSession(LiveSession):
         before = self._before()
         self.log("live one model: the oldest part of the session is forgotten there; told again in short" if before else
                  "live one model: the oldest part of the session is forgotten there")
-        return ("\nA note, not the user: you no longer see the beginning of this session. This is what was asked, done and said:\n" + before
+        return ("\nA note, not the user: you no longer see the beginning of this session. This is what was asked, done and said; only what "
+                "stands after \"User:\" or \"they said\" came from them, the rest was you:\n" + before
                 if before else "")
 
     def _before(self) -> str:
@@ -765,9 +766,11 @@ class ScreenSession(LiveSession):
 
     # Tokens beyond the instructions and tools. At the first number the service forgets the oldest part of the session down
     # to the second. Every answer reads, and with a paid key pays for, all that is left. With 10,000 and 3,000 a session forgot
-    # after nine still pictures, half a minute of a busy screen, what the user had just said; the instructions have become shorter
-    # by about what this is longer, so an answer reads no more than before.
-    TRIGGER, TARGET = 16_000, 7_000
+    # after nine still pictures, half a minute of a busy screen, what the user had just said. With 16,000 and 7,000 a talk of ten
+    # minutes was forgotten twelve times (2026-12-27): asked what had been agreed on at the start, it made something up. More to read
+    # takes longer: the first word came after 0.8 to 1.3 s with those, after up to 2.3 s with twice as much. This is between the two,
+    # and what goes is told again (live_mind.story).
+    TRIGGER, TARGET = 24_000, 14_000
 
     def _shape(self, setup: dict[str, Any]) -> dict[str, Any]:
         # Without it a session that gets pictures ends after two minutes.
