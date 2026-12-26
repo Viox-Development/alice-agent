@@ -181,10 +181,13 @@ def _by_her_own_keyboard(ctx: Any, action: str, url: str, title: str | None) -> 
 
     began = hand.api.title(window)
     hand.turn_to(window)
-    with drive.driving(ctx):
-        press_keys("ctrl+t")
     # Until the new tab is there the address would go into the page, perhaps into a chat somebody is writing in
-    if not blank(began) and not shows(lambda t: t != began, NEW_TAB):
+    for _again in range(2):  # a Firefox that had just started lost the keys now and then, and took them the second time
+        with drive.driving(ctx):
+            press_keys("ctrl+t")
+        if blank(began) or shows(lambda t: t != began, NEW_TAB):
+            break
+    else:
         raise _refuse(action, f"{name} took no new tab from ALICE's own keyboard. {ELSE}")
     tab = hand.api.title(window)
     with drive.driving(ctx):
