@@ -416,7 +416,7 @@ class Check:
                 page.run("document.querySelector('#mode').click()")
                 time.sleep(0.7)
             x, y, k = page.run(f"(() => {{ const r = document.querySelector('{spot}').getBoundingClientRect(); return ["
-                               + ("r.left + 52" if spot == "#bar" else "r.left + r.width / 2") + ", r.top + r.height / 2, devicePixelRatio]; }})()")
+                               + ("r.left + 52" if spot == "#bar" else "r.left + r.width / 2") + ", r.top + r.height / 2, devicePixelRatio]; })()")
             left, top, _r, _b = self.rect(self.window())
             at = [round(left + x * k), round(top + y * k)]
             down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
