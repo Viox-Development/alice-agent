@@ -687,6 +687,58 @@ def test_an_empty_balance_is_said_after_one_try(monkeypatch):
     assert not live_models.unpaid(sw.cfg, now=False)
 
 
+class Purse:
+    """The service, with keys that have no money (`empty`). `asked` holds the key of each session."""
+
+    def __init__(self, *empty, early=True):
+        self.empty, self.early, self.asked = set(empty), early, []
+
+    def __call__(self, url, **k):
+        key = url.rsplit("key=", 1)[-1]
+        self.asked.append(key)
+        broke, early = key in self.empty, self.early
+
+        class One(Service):
+            def send(self, raw):
+                if broke and (early or asks(json.loads(raw))):
+                    self.say(ConnectionError(EMPTY))
+                else:
+                    super().send(raw)
+
+        return One()
+
+
+def test_the_next_key_goes_on_when_the_first_has_no_money(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY_2", "test-0002")
+    told, purse = [], Purse("test-0000")
+    sw, _, _, _ = switch(None)
+    sw.one._connect, sw.one.agent.ui = purse, NS(info=lambda text, level="": told.append(text))
+    sw.one._open()
+    assert purse.asked == ["test-0000", "test-0002"] and not told and not live_models.unpaid(sw.cfg, now=False)
+    # The empty one is not asked before every session, also not when its ten minutes are over
+    live_models._broke.update({k: (why, 0.0) for k, (why, _t) in live_models._broke.items()})
+    sw.one._open()
+    assert purse.asked[2:] == ["test-0002"] and live_models._key(sw.cfg) == "test-0002"
+
+
+def test_with_no_money_on_any_key_each_is_asked_once_and_it_is_said(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY_2", "test-0002")
+    told, purse = [], Purse("test-0000", "test-0002")
+    sw, _, _, _ = switch(None)
+    sw.one._connect, sw.one.agent.ui = purse, NS(info=lambda text, level="": told.append(text))
+    with pytest.raises(LiveError):
+        sw.one._open()
+    assert purse.asked == ["test-0000", "test-0002"] and len(told) == 1 and live_models.unpaid(sw.cfg) == "credits"
+
+
+def test_the_key_that_was_asked_is_the_one_that_is_empty(monkeypatch):
+    """Two sessions fail at once on the first key: the second one must not lose its turn for that."""
+    monkeypatch.setenv("GEMINI_API_KEY_2", "test-0002")
+    sw, _, _, _ = switch(None)
+    assert not live_models.broke(sw.cfg, "credits", "test-0000") and not live_models.broke(sw.cfg, "credits", "test-0000")
+    assert live_models._key(sw.cfg) == "test-0002" and not live_models.unpaid(sw.cfg)
+
+
 def test_an_empty_balance_during_a_sentence_asks_no_other_model():
     used = []
 

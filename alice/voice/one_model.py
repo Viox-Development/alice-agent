@@ -23,7 +23,6 @@ from __future__ import annotations
 import copy
 import base64
 import json
-import os
 import queue
 import re
 import threading
@@ -277,9 +276,7 @@ def value(cfg: Any, key: str, default: Any = None) -> Any:
 
 
 def has_key(cfg: Any) -> bool:
-    data = getattr(cfg, "data", None) or {}
-    env = ((data.get("providers", {}) or {}).get("gemini", {}) or {}).get("api_key_env", "GEMINI_API_KEY")
-    return bool(os.environ.get(str(env), ""))
+    return bool(live_models.keys(cfg))
 
 
 def ready(cfg: Any) -> bool:
@@ -747,7 +744,7 @@ class ScreenSession(LiveSession):
     def _no_money(self, why: str) -> bool:
         """An empty balance or a spend cap stops every model of the key: none of them is asked, and the user is told once."""
         kind = live_models.money(why)
-        if kind and live_models.broke(self.cfg, kind):
+        if kind and live_models.broke(self.cfg, kind, self._asked):
             self._tell(_("The Gemini balance is empty. Top it up at aistudio.google.com/billing.")
                        if kind == "credits" else
                        _("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend."))
@@ -813,7 +810,12 @@ class ScreenSession(LiveSession):
                 try:
                     ws = super()._open()
                 except LiveError as e:
-                    if self._no_money(str(e)) or str(e).startswith("could not connect"):
+                    if self._no_money(str(e)):
+                        if live_models.unpaid(self.cfg):
+                            raise
+                        self.log("live one model: the Gemini key that was asked has no money left; the next one is used")
+                        return self._open()
+                    if str(e).startswith("could not connect"):
                         raise  # not about the model
                     why.append(str(e)[:300])
                     self.log(f"live one model: {str(e)[:300]}")
@@ -821,7 +823,7 @@ class ScreenSession(LiveSession):
                         break  # a hiccup isn't about the pictures: the next model answers now, not after a second wait
                     continue
                 self.model, self.how = MARK + model, self._level(model)
-                live_models.paid(self.cfg)
+                live_models.paid(self.cfg, self._asked)
                 for name, reason in failed:
                     if LiveError(reason).limited:
                         self._rest(name, reason)

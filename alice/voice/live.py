@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import queue
 import re
 import sys
@@ -755,9 +754,7 @@ class LiveSession(CutIn):
     @property
     def key(self) -> str:
         """As it is now: one pasted or replaced in Settings used to reach "Hey Alice" only after a restart."""
-        data = getattr(self.cfg, "data", None) or {}
-        env = ((data.get("providers", {}) or {}).get("gemini", {}) or {}).get("api_key_env", "GEMINI_API_KEY")
-        return os.environ.get(str(env), "")
+        return live_models._key(self.cfg)
 
     @property
     def available(self) -> bool:
@@ -917,7 +914,7 @@ class LiveSession(CutIn):
             return
         kind = live_models.money(why)
         if kind:
-            live_models.broke(self.cfg, kind)
+            live_models.broke(self.cfg, kind, self._asked)
         elif LiveError(why).limited:
             live_models.rest(model, live_models.how_long(why))
 
@@ -927,10 +924,11 @@ class LiveSession(CutIn):
             from websockets.sync.client import connect
         errors = []
         t0 = time.monotonic()
+        self._asked = self.key
         for model in self._order():
             want = (self.affective or self.proactive) and model not in self._no_extras
             for extras in ([True, False] if want else [False]):
-                url = (URL_ALPHA if extras else URL).format(key=self.key)
+                url = (URL_ALPHA if extras else URL).format(key=self._asked)
                 try:
                     ws = connect(url, open_timeout=8, max_size=None)
                 except Exception as e:  # noqa: BLE001
@@ -958,11 +956,14 @@ class LiveSession(CutIn):
                 _close(ws)
             self._limit(model, errors[-1])
             if live_models.money(errors[-1]):
+                if self.key != self._asked and not live_models.unpaid(self.cfg):
+                    return LiveSession._open(self)  # another key has money
                 break  # the key's, not the model's
             if self.newest and not LiveError(errors[-1]).limited:
                 self._refused[model] = time.monotonic() + live_models.REST
         raise LiveError("; ".join(errors) or "no live model")
 
+    _asked = ""  # the key of the session that is open, or was last tried
     SETUP_WAIT = 10.0  # s for the service to take a session
     _no_resume: set[str] = set()  # models that refused the field, in any session
     _refused: dict[str, float] = {}  # models that don't take this session's setup -> until when they are not asked
