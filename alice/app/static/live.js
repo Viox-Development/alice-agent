@@ -1283,8 +1283,41 @@ document.addEventListener("keyup", (e) => {
 // let go in another window, or one came in front: the key's end is never told here, and it went on recording for a minute
 window.addEventListener("blur", () => { if (spaceHeld) { spaceHeld = false; stopRec(); } });
 document.addEventListener("pointerdown", (e) => {
-  if (!menu.hidden && !menu.contains(e.target) && !$("#mode").contains(e.target)) openMenu(false);
+  if (e.button !== 2 && !menu.hidden && !menu.contains(e.target) && !$("#mode").contains(e.target)) openMenu(false);
 });
+
+/* ------------------------------------------------------------------ moving the bar
+   It is taken anywhere, its buttons and what is open included: with the right button always, with the left one except where text
+   can be selected. A few pixels are still a click. (pywebview's own drag region knows the left button only, and moved the
+   window under every click and every selection.) */
+const SLIP = 4;
+let grip = null, dragged = false;
+shell.addEventListener("pointerdown", (e) => {
+  dragged = false;
+  if (e.button !== 2 && (e.button !== 0 || (e.target.closest("#q") && q.value) || e.target.closest("#says"))) return;
+  grip = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.screenX, sy: e.screenY, tall: window.innerHeight, frame: 0 };
+});
+window.addEventListener("pointermove", (e) => {
+  if (!grip || e.pointerId !== grip.id) return;
+  if (!(e.buttons & 3)) { grip = null; return; }  // let go where it could not be told
+  if (!dragged && Math.hypot(e.screenX - grip.sx, e.screenY - grip.sy) < SLIP) return;
+  if (!dragged) { dragged = true; try { shell.setPointerCapture(e.pointerId); } catch (_e) { /* it is gone already */ } }
+  grip.at = [e.screenX, e.screenY];
+  grip.frame = grip.frame || requestAnimationFrame(follow);
+});
+function follow() {
+  if (!grip) return;
+  grip.frame = 0;
+  // the window grows away from the bar: what was taken is then further from its upper edge
+  const grown = root.dataset.down === "true" ? 0 : window.innerHeight - grip.tall, pw = window.pywebview;
+  if (pw && pw._jsApiCallback) pw._jsApiCallback("pywebviewMoveWindow", [grip.at[0] - grip.x, grip.at[1] - grip.y - grown], "move");
+}
+const letGo = () => { if (grip && grip.frame) { cancelAnimationFrame(grip.frame); follow(); } grip = null; };
+window.addEventListener("pointerup", letGo);
+window.addEventListener("pointercancel", letGo);
+// after a move the button is let go: that is no click, and no menu of the browser
+window.addEventListener("click", (e) => { if (dragged) { dragged = false; e.preventDefault(); e.stopPropagation(); } }, true);
+window.addEventListener("contextmenu", (e) => { if (dragged || !e.target.closest("#q, #says")) e.preventDefault(); dragged = false; });
 whenWinApi(fitWindow);
 
 /* ------------------------------------------------------------------ start */

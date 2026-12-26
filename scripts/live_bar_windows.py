@@ -382,10 +382,63 @@ class Check:
                     x += max(i.width for _, i in column)
                 sheet.save(self.out / f"looks-{where}-{theme}.png")
             if where == "low":
+                self.backdrop()
+                self.taken_anywhere(page)
                 self.moving(page)
             self.expect(len(self.bottoms) == 1, f"{where}: the bar stays where it is ({sorted(self.bottoms)})")
         finally:
             self.close()
+
+    def backdrop(self) -> None:
+        """Windows is dark here (the workflow sets it): no square round the bar, also after a Windows setting has changed."""
+        import ctypes
+
+        def kind() -> int:
+            v = ctypes.c_int()
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(self.window(), 38, ctypes.byref(v), 4)  # type: ignore[attr-defined]
+            return v.value
+
+        before = kind()
+        ctypes.windll.user32.SendNotifyMessageW(0xFFFF, 0x001A, 0, "ImmersiveColorSet")  # type: ignore[attr-defined]  # WM_SETTINGCHANGE
+        time.sleep(1.5)
+        self.expect(before == kind() == 1, f"no backdrop behind the bar on a dark Windows ({before}, after a change {kind()})")
+
+    def taken_anywhere(self, page: Page) -> None:
+        """The real mouse takes the bar at its parts, with either button, and it goes along; a button taken is not pressed."""
+        import ctypes
+
+        user = ctypes.windll.user32  # type: ignore[attr-defined]
+        page.run(f"(() => {{ {self.RESET}; draw(); }})()")
+        time.sleep(0.5)
+        for name, spot, right in (("her picture", "#mode", True), ("the line", "#q", True), ("the microphone", "#mic", True), ("the microphone", "#mic", False),
+                                  ("the bar", "#bar", False), ("an open menu", ".lv-it", True)):
+            if name == "an open menu":
+                page.run("document.querySelector('#mode').click()")
+                time.sleep(0.7)
+            x, y, k = page.run(f"(() => {{ const r = document.querySelector('{spot}').getBoundingClientRect(); return ["
+                               + ("r.left + 52" if spot == "#bar" else "r.left + r.width / 2") + ", r.top + r.height / 2, devicePixelRatio]; })()")
+            left, top, _r, _b = self.rect(self.window())
+            at = [round(left + x * k), round(top + y * k)]
+            down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
+            for back in (1, -1):  # there, and back to where it was
+                user.SetCursorPos(*at)
+                time.sleep(0.1)
+                user.mouse_event(down, 0, 0, 0, 0)
+                for _ in range(10):
+                    at = [at[0] - 9 * back, at[1] - 6 * back]
+                    user.SetCursorPos(*at)
+                    time.sleep(0.03)
+                time.sleep(0.2)
+                user.mouse_event(up, 0, 0, 0, 0)
+                time.sleep(0.4)
+                if back == 1:
+                    gone = [a - b for a, b in zip(self.rect(self.window())[:2], (left, top))]
+            pressed = page.run("[L.listening, L.ear, !document.querySelector('#menu').hidden]".replace("L.", "window.LIVE.live."))
+            want = [False, False, name == "an open menu"]
+            ok = abs(gone[0] + 90) <= 2 and abs(gone[1] + 60) <= 2 and [bool(p) for p in pressed] == want
+            self.expect(ok, f"taken at {name} with the {'right' if right else 'left'} button: it moved by {gone}, pressed {pressed}")
+        page.run(f"(() => {{ {self.RESET}; draw(); }})()")
+        time.sleep(0.5)
 
     def moving(self, page: Page) -> None:
         """The menu while it opens and while it closes, picture by picture: does the bar stay, is anything there for a moment?"""

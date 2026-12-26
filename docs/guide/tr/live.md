@@ -8,6 +8,9 @@ ALICE Live ekranın altında duran küçük bir çubuk. Her pencerenin üstünde
 Hangi programda olursan ol **Ctrl+Alt+Space** ile ya da ALICE'in sol tarafının altındaki imleç düğmesiyle aç.
 **Bilgisayar kontrolü** özelliği kurulu olmalı ([Kurulum](install.md#seçmeli-özellikler)).
 
+Çubuğu farenin sağ tuşuyla taşı: çubuğun ya da üstünde açık olan şeyin neresinden istersen basılı tut. Sol tuş da taşır, yalnız
+yazıların üstünde taşımaz.
+
 ## Ne yapacağını söyle
 
 Çubuğa yazıp Enter'a bas ya da mikrofona basıp konuş. Bitirdiğini kendisi anlar.

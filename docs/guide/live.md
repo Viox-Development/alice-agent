@@ -8,6 +8,9 @@ what you see: she clicks, types, scrolls, opens programs and fills forms.
 Open it with **Ctrl+Alt+Space** in any program, or with the pointer button at the bottom of ALICE's left side. It needs
 the **Computer control** feature ([Install](install.md#optional-features)).
 
+Move the bar with the right mouse button: hold it anywhere on the bar, or on what is open above it. The left button does it too,
+except on text.
+
 ## Tell her what to do
 
 Type in the bar and press Enter, or press the microphone and speak. She notices when you are done.
