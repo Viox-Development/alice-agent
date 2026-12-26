@@ -161,7 +161,7 @@ def test_latency_mail_and_health_reports(tmp_path, monkeypatch):
 
     monkeypatch.setattr(health_report, "report", lambda cfg, store, send: send("Disk almost full", "C: 97%"))
     core._health_report()
-    assert sent[-1].title == "Disk almost full" and sent[-1].severity == "warn"
+    assert sent[-1].title == "Disk almost full" and sent[-1].severity == "warn" and sent[-1].read_only
 
 
 def test_weekly_sends_through_the_notifier(tmp_path, monkeypatch):
@@ -171,6 +171,7 @@ def test_weekly_sends_through_the_notifier(tmp_path, monkeypatch):
     core._router = "router"
     monkeypatch.setattr(weekly, "maybe_send", lambda store, router, send: send("Your week", router))
     core._weekly()
+    assert sent[-1].read_only
     assert (sent[-1].title, sent[-1].body, sent[-1].emotion) == ("Your week", "router", "cheerful")
 
 

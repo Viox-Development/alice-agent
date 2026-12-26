@@ -29,6 +29,7 @@ class Notification:
     kind: str = "alert"     # alert | task | mode | info | flight
     emotion: str = ""       # if empty, voice chooses the tone itself from severity and topic
     spoken: bool = True     # False: shown only, never read aloud (a finished reply is already on screen, #1018)
+    read_only: bool = False  # a report on ALICE herself or on the week: shown wherever news is shown, never read aloud
 
 
 # PowerShell's own AUMID: the last resort, the toast then says "Windows PowerShell".

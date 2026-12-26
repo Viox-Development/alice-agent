@@ -290,6 +290,7 @@ def test_notifications_are_spoken_unless_the_mode_is_silent(voice_env, out):
     speak(Notification("Title", "Body text", "warn", "pc", emotion="calm"), Policy("normal"))
     speak(Notification("Only title", "", "info", "pc"), Policy("normal"))
     speak(Notification("Quiet", "shh", "info", "pc"), Policy("quiet", voice=False))
+    speak(Notification("ALICE health report", "HTTP 402", "warn", "core", read_only=True), Policy("normal"))
     assert voice_env.speaker.said == [("Body text", "calm", "warn", "pc"), ("Only title", None, "info", "pc")]
 
 

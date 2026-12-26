@@ -423,8 +423,8 @@ def _start_voice(cfg, core):
     core.hooks.append(gpu_hook)
 
     def speak(n, pol):
-        # In quiet mode (voice = false), notification is text-only. A finished reply is never read aloud (#1018).
-        if pol.voice and getattr(n, "spoken", True):
+        # In quiet mode (voice = false), notification is text-only. A finished reply is never read aloud (#1018), nor is a report.
+        if pol.voice and getattr(n, "spoken", True) and not getattr(n, "read_only", False):
             speaker.say(n.body or n.title, n.emotion or None, severity=n.severity, topic=n.topic)
 
     core.notifier.channels.append(speak)
