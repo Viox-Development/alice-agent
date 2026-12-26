@@ -152,6 +152,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
         "one_key": _one_key(cfg),  # ...and there is a key for it: it can be chosen in the bar's menu
         "one": _one(cfg),  # the one live model hears and answers (#1590): the page sends it the sound itself
+        "opens": _opens(state),  # pressed once, the microphone stays open for ChatGPT's live voice too
         "stream": stream_on(cfg),  # start while the user is still talking (#1555)
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
@@ -538,6 +539,7 @@ def privacy(state: Any) -> dict[str, Any]:
     return {
         "models": models,  # what gets your words and, unless a vision model reads them first, screenshots
         "vision": vision if vision and vision not in models else "",
+        "opens": _opens(state),
         "voice": _direct_voice(state),  # the live voice model that hears you first; "" = none
         "one_model": one_model_info(cfg),  # the one live model that hears you and watches the screen (#1590)
         "speech": _speech_to_text(cfg),  # what gets your voice when you talk ("local": Whisper on this computer)
@@ -563,6 +565,13 @@ def _direct_voice(state: Any) -> str:
         return "ChatGPT" if state.live_voice.available() else ""
     except Exception:  # noqa: BLE001 - said only when it is sure
         return ""
+
+
+def _opens(state: Any) -> bool:
+    try:
+        return bool(state.live_voice.opens())
+    except Exception:  # noqa: BLE001 - the microphone then takes one request at a time
+        return False
 
 
 def _privacy_seen(cfg: Any = None) -> bool:

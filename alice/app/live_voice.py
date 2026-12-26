@@ -42,6 +42,20 @@ def on(cfg: Any) -> bool:
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _along(got: Any) -> dict[str, Any]:
+    """What the user attached to the words of `got` (a window, a part of the screen, a selection), as the chat takes it."""
+    from alice.app import attachments
+
+    att = getattr(got, "along", None)
+    if not isinstance(att, dict):
+        return {}
+    name = str(att.get("title") or att.get("app") or "window")[:60]
+    if att.get("kind") == "selection":
+        name = "Selected text - " + name
+    files, _bad = attachments.clean_files([{"name": name + ".txt", "text": str(att["text"])}] if att.get("text") else [])
+    return {**({"images": [str(att["image"])]} if att.get("image") else {}), **({"files": files} if files else {})}
+
+
 @dataclass
 class Talk:
     id: str
@@ -66,8 +80,12 @@ class Talk:
 MIXED = ("plain", "room", "mixed", "unsure")
 
 
-def _closed_text(why: str) -> str:
+def _closed_text(why: str, chatgpt: bool = False) -> str:
     """Why the open microphone was closed when it wasn't the user who did it."""
+    if chatgpt and why == "turned off":
+        return _("Microphone off: the settings changed. Press it again")
+    if chatgpt and why.startswith("failed: "):
+        return _("Microphone off: ChatGPT's live voice doesn't answer. Press it again, and speech-to-text hears you")
     return {
         "nobody spoke for a while": _("Microphone off: nobody spoke for a minute"),
         "turned off": _("Microphone off: the one live model was turned off in Settings"),
@@ -129,6 +147,24 @@ class LiveVoice:
             return bool(CommandSession(self.state.cfg, None).available)
         except Exception:  # noqa: BLE001 - no live voice model: the recording is transcribed
             return False
+
+    def opens(self) -> bool:
+        """Does the microphone stay open after a press, with ChatGPT's live voice? Not where only the user ends what they say
+        ([live] auto_stop = 0). With the one live model it always does."""
+        return not self.one_model() and auto_stop(self.state.cfg) > 0 and self.available()
+
+    def _open_session(self) -> Any:
+        """What hears the open microphone when it isn't the one live model."""
+        from alice.app import live
+        from alice.voice.live_open import OpenCommands
+
+        s = OpenCommands(self.state.cfg, self.state.live_chat().agent, log=self._log, pause=auto_stop(self.state.cfg),
+                         busy=lambda: bool(self.state.live_chat().busy))
+        s.on_step = lambda step: self._heard(s, step)
+        s.on_speech = self._at_work
+        s.on_nothing = lambda: live.listening(self.state, False)
+        s.look_ahead = lambda: live.read_ahead(self.state)
+        return s
 
     # ------------------------------------------------------------------ one live model (#1590)
     def one_model(self) -> bool:
@@ -221,7 +257,7 @@ class LiveVoice:
         chat = self.state.live_chat()
         if chat.busy and not self.state._turn_ends(chat):  # a typed request is being worked on: the words join it
             session.leave()
-            ok, error = self.state.send(got.words, sid=sess.LIVE_SID)
+            ok, error = self.state.send(got.words, sid=sess.LIVE_SID, **_along(got))
             if not ok:
                 self._not_begun(error)
             return
@@ -237,8 +273,10 @@ class LiveVoice:
         # The files given with these words: the live model has seen them, the chat keeps them (for a hand-over, and later)
         given = ear.files if ear is not None else None
         more = {"files": given["files"], "images": given["sent"]} if given else {}
+        for key, extra in _along(got).items():
+            more[key] = [*more.get(key, []), *extra]
         ok, error = self.state.send(got.words.strip(), sid=sess.LIVE_SID, first=self._keep(got),
-                                    timing={"via": "one-model", "since_ms": got.times.get("ready_ms"), **got.times}, **more)
+                                    timing={"via": "one-model" if self.one_model() else "voice", "since_ms": got.times.get("ready_ms"), **got.times}, **more)
         if ok and given:
             self.took_files(ear)
         return ok, error
@@ -269,8 +307,11 @@ class LiveVoice:
         self._log(f"live bar: the request could not start: {error}")
         self._publish({"type": "info", "level": "err", "text": error or _("could not send")})
 
-    def _open_ear(self, name: str = "") -> dict[str, Any]:
+    def _open_ear(self, name: str = "", chatgpt: bool = False) -> dict[str, Any]:
+        """`chatgpt`: its live voice hears the user, not the one live model."""
         from alice.voice import one_model
+        from alice.voice.live import LiveError
+        from alice.voice.live_open import OpenEar
         from alice.voice.one_model_bar import FAILED, Ear, voice_gate
 
         self.state.live_chat()
@@ -281,20 +322,28 @@ class LiveVoice:
                 if self._ear_id == tid:
                     self.ear, self._ear_id = None, ""
                     self._listens_no_more()
-            failed = one_model.why_text(self.state.cfg, why[len(FAILED):]) if why.startswith(FAILED) else ""
-            self.state.bus.publish({"type": "live", "ear": False, "ear_id": tid, "closed": _closed_text(why), "why": failed})
+            lost = why.startswith(FAILED)
+            if lost and chatgpt:  # the next press goes the way of a recording
+                self._rest_until = time.monotonic() + (LIMIT_REST if LiveError(why).limited else FAIL_REST)
+            failed = one_model.why_text(self.state.cfg, why[len(FAILED):]) if lost and not chatgpt else ""
+            self.state.bus.publish({"type": "live", "ear": False, "ear_id": tid, "closed": _closed_text(why, chatgpt), "why": failed})
 
         def tell(state: str, text: str = "", better: str = "") -> None:
             if state in MIXED:
                 self.state.bus.publish({"type": "live", "ear_id": tid, "mic": state, "better": better})
                 return
             if state in ("waiting", "waited"):  # a line in the bar for a few seconds, over the words it is about
-                self._publish({"type": "info", "level": "live", "text": _("Still waiting for Gemini…") if state == "waiting" else ""})
+                self._publish({"type": "info", "level": "live", "text":
+                               "" if state == "waited" else _("Still waiting for ChatGPT…") if chatgpt else _("Still waiting for Gemini…")})
                 return
             self.state.bus.publish({"type": "live", "ear_id": tid, "hears": state, "said": text})
 
-        ear = Ear(lambda: self._bar_session(open_mic=True), closed, voice_gate(self.state.cfg, self._log), self._log,
-                  on=lambda: one_model.enabled(self.state.cfg), tell=tell, name=name)
+        gate = voice_gate(self.state.cfg, self._log)
+        if chatgpt:
+            ear: Any = OpenEar(self._open_session, closed, gate, self._log, on=self.opens, tell=tell, name=name)
+        else:
+            ear = Ear(lambda: self._bar_session(open_mic=True), closed, gate, self._log,
+                      on=lambda: one_model.enabled(self.state.cfg), tell=tell, name=name)
         with self._lock:
             old, self.ear, self._ear_id = self.ear, ear, tid
         if old is not None:
@@ -328,8 +377,10 @@ class LiveVoice:
                   + ("the one live model" if one else "the live voice model" if self.available() else "speech-to-text"))
         if one and not one_model.has_key(self.state.cfg):
             return {"ok": True, "live": False, "why": _("There is no Gemini API key. Add one in Settings > Model keys and accounts.")}
+        if page and not one and open_mic and self.opens():
+            return self._open_ear(mic, chatgpt=True)
         if page and not one:
-            return {"ok": True, "live": False, "why": _("The one live model was just turned off in Settings. Press the microphone again.")}
+            return {"ok": True, "live": False, "record": True, "why": _("The one live model was just turned off in Settings. Press the microphone again.")}
         if not one and not self.available():
             return {"ok": True, "live": False}
         chat = self.state.live_chat()
@@ -542,7 +593,7 @@ class LiveVoice:
         self._listens_no_more()
         if waits:
             ear.over.wait(ear.CONNECT + ear.ANSWER + 3)  # a connection that is still opening counts too
-        if ear.why.startswith(FAILED):
+        if ear.why.startswith(FAILED) and self.one_model():
             return {"ok": False, "live": False, "why": one_model.why_text(self.state.cfg, ear.why[len(FAILED):])}
         return {"ok": not (waits and ear.missed), "live": True, "done": True, "missed": ear.missed if waits else ""}
 

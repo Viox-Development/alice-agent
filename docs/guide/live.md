@@ -11,6 +11,8 @@ the **Computer control** feature ([Install](install.md#optional-features)).
 ## Tell her what to do
 
 Type in the bar and press Enter, or press the microphone and speak. She notices when you are done.
+With a live voice model (ChatGPT's or Gemini's) the microphone stays open for the next request until you press it again, or
+after a minute without a word. What is plainly said to somebody else, in a call or a video, does nothing.
 
 > "Open Spotify and play something calm"\
 > "Click the second video"\

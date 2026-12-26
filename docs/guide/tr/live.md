@@ -11,6 +11,8 @@ Hangi programda olursan ol **Ctrl+Alt+Space** ile ya da ALICE'in sol tarafının
 ## Ne yapacağını söyle
 
 Çubuğa yazıp Enter'a bas ya da mikrofona basıp konuş. Bitirdiğini kendisi anlar.
+Canlı ses modeliyle (ChatGPT ya da Gemini) mikrofon, yeniden basana kadar ya da bir dakika hiç konuşmazsan kapanana kadar
+sonraki isteğin için açık kalır. Aramada ya da videoda başkasına söylenen şey bir şey yaptırmaz.
 
 > "Spotify'ı aç, sakin bir şey çal"\
 > "İkinci videoya tıkla"\

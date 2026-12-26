@@ -334,3 +334,20 @@ def test_another_microphone_than_the_mixed_one_is_opened_as_usual(tmp_path):
       await startRec(true); await settle(); await pieces(1, 0.4);
       console.log(JSON.stringify([opened.map((a) => a === true), tracks, plains(), mixedMics.last]));""")
     assert got == [[False, True], 1, [False], "Headset"]
+
+
+def test_with_chatgpts_live_voice_a_press_keeps_the_microphone_open_too(tmp_path):
+    got = page(tmp_path, OPEN + """live.one = false; live.opens = true;
+      await startRec(true); await settle(); await pieces(5, 0.3); await run(4000); await pieces(20, 0);
+      const on = [live.listening, live.ear, tracks];
+      pressMic(); await settle(); await run(400);
+      console.log(JSON.stringify({ on, off: [live.listening, tracks], recorded: posts.filter((p) => p[0] === "/api/transcribe").length }));""")
+    assert got == {"on": [True, True, 1], "off": [False, 0], "recorded": 0}
+
+
+def test_without_the_live_voice_after_all_the_press_makes_a_recording(tmp_path):
+    got = page(tmp_path, """live.opens = true; voiceStart = { ok: true, live: false, record: true };
+      sound = (t) => (t > 1000 && t < 2500 ? 0.3 : 0.002);
+      await startRec(true); await settle(); await run(5000);
+      console.log(JSON.stringify([live.opens, live.listening, tracks, sent]));""")
+    assert got == [False, False, 0, ["aşağı kaydır"]]

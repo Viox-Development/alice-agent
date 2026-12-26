@@ -126,3 +126,12 @@ def test_claim_is_a_no_op_off_windows(monkeypatch):
     monkeypatch.setattr(winident.sys, "platform", "darwin")
     monkeypatch.setattr(winident, "set_process_id", lambda aumid=winident.AUMID: 1 / 0)
     winident.claim()
+
+
+def test_the_shortcut_pinned_to_the_taskbar_counts_too(monkeypatch, tmp_path):
+    pinned = tmp_path / "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/ALICE.lnk"
+    pinned.parent.mkdir(parents=True)
+    monkeypatch.setattr(winident, "_shell_folder", lambda csidl: tmp_path if csidl == 0x1A else None)
+    assert winident.shortcut_paths() == []
+    pinned.write_bytes(b"x")
+    assert winident.shortcut_paths() == [pinned]
