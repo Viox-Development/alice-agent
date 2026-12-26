@@ -337,7 +337,7 @@ def test_what_it_says_of_the_last_job_is_not_called_a_lie(monkeypatch, words, go
                                            (["ctrl+t"], False), (["right", "enter"], False), (["f5"], False)])
 def test_a_move_in_a_game_is_not_looked_at_as_long_as_a_page_that_opens(screen, monkeypatch, keys, at_once):
     seen = {}
-    monkeypatch.setattr(pointed, "what_changed", lambda monitor, earlier, before, most, where, rest: seen.update(most=most, rest=rest) or True)
+    monkeypatch.setattr(pointed, "what_changed", lambda monitor, earlier, before, most, where, rest, window=None: seen.update(most=most, rest=rest) or True)
     screen.reflex(goal="tuşa bas", keys=keys)
     assert (seen["most"], seen["rest"]) == ((hands.REACT_KEYS, hands.REST_PLAY) if at_once else (pointed.REACT, hands.REST))
 

@@ -80,8 +80,9 @@ on what the screen will show, look at the newest picture first. A result may say
 you: hold it against the picture, go on with the first part that is missing, and never do a step again that worked. Go on until
 all of it is there; the first step is not the job.
 If small text or an icon in the pictures is not clear and the answer or the choice depends on it, call look with a tight box
-round it; don't guess. The same before a click on something tiny in a crowd that you can't read: then at, with picture =
-"close_up", is a point in what you got. Don't look at what you can already read.
+round it; don't guess. A close-up is only for reading: every point you give is one of the whole screen picture. Before a click on
+a tiny icon you need no look: say in goal what it is and point as well as you can, it is found by its look near there. Don't look
+at what you can already read.
 Know before a step what you will see if it works, and give it as expect. After it the picture decides, not that something
 changed: that is there, so it is done, and you say so; it isn't, so it is not done, and you don't say it is. Can't you tell?
 Look closer before you do anything again: the same step twice, or one thing in two ways at once, undoes itself. If it is not
@@ -136,9 +137,8 @@ SEEN_REFLEX = {
         "expect": {"type": "string", "description": "What will be seen on the screen if it works, in a few words: what opens, appears, goes "
                                                     "away or is marked. Leave it out in a game."},
         "at": {"type": "array", "items": {"type": "number"},
-               "description": "[y, x]: the middle of the thing in the newest picture, each 0-1000, y first"},
-        "picture": {"type": "string", "enum": ["screen", "close_up"], "description": "Which picture `at` is a point of: the whole screen "
-                                                                                      "(default), or the last close-up you got"},
+               "description": "[y, x]: the middle of the thing in the newest picture of the whole screen, each 0-1000, y first. Never a "
+                              "point of a close-up"},
         "text": {"type": "string", "description": "Text to type. A new line presses Enter."},
         "keys": {"type": "array", "items": {"type": "string"}, "description": "Keys to press, in order, after the click and the text: "
                                                                               "'enter', 'down', 'ctrl+s'"},
@@ -193,24 +193,40 @@ def left_a_picture(name: str, result: str) -> bool:
     from alice.tools.pointed import CLOSE
 
     return name == "look" or name == "sketch" and result.startswith("done:") or any(
-        name == n and mark in result for n, mark in (("hands", WATCHED), ("draw", SHOWN), ("reflex", CLOSE)))
+        name == n and mark in result for n, mark in (("hands", WATCHED), ("draw", SHOWN), ("reflex", CLOSE), ("sketch", CLOSE)))
 
 
 def finished(words: str, result: str) -> bool:
     """Was this one plain step all the user asked for ("aşağı kaydır", "şuna tıkla"), and does its result say that it was
     made? Then nobody has to find words for it (#1603). A question, a step that failed or one that waits for a yes has some."""
-    from alice.agent import CLICK_DONE, CLICKED
+    from alice.agent import ALL_DONE, CLICK_DONE, CLICKED
     from alice.reflex.instant import match_instant_command
     from alice.reflex.target import on_screen_request
     from alice.voice.listen import strip_wake
 
     words = " ".join((strip_wake(words) or words).split())
-    if not words or "?" in words or deeds.failed(result):
+    if not words or "?" in words:
+        return False
+    if ALL_DONE in result:  # also said of a step that was asked for once more, and not made
+        return True
+    if deeds.failed(result):
         return False
     plan = match_instant_command(words)
     if plan is not None:
         return plan.mutating and bool(re.search(r"(^|\n)instant command \(.*\): (done|acted):", result))
-    return (CLICK_DONE in result or CLICKED in result) and on_screen_request(words)
+    return (CLICK_DONE in result or CLICKED in result) and (on_screen_request(words) or _one_press(words))
+
+
+_JOINS = re.compile(r"\b(ve|sonra|ardindan|once|kere|kez|defa|tane|and|then|after|before|twice|times)\b|[,;]")
+_PRESSES = re.compile(r"\b(dugme\w*|buton\w*|simge\w*|ikon\w*) (bas|tikla)\w*$|^(press|click|hit) .*\b(button|icon)$")
+
+
+def _one_press(words: str) -> bool:
+    """Only a button to press, "... düğmesine bas": one press, and it may well be there afterwards. A real model pressed on."""
+    from alice.reflex.target import norm
+
+    said = norm(words).strip(" .!")
+    return bool(_PRESSES.search(said)) and not _JOINS.search(said)
 
 
 # ------------------------------------------------------------------ the setting
@@ -294,6 +310,24 @@ def why_text(cfg: Any, why: str) -> str:
 
 
 # ------------------------------------------------------------------ what both sessions share
+AFTER_STEP = "[Not the user: what the screen shows after that step.]"
+NAMES = {"close": "A close-up of the place, only to look at:", "screen": "The whole screen as it is now. Points are places in this one:"}
+EMPTY_END = 2.0  # s in which the end of the answer that a picture cut short may come
+NO_WORD = 6.0  # s after that end: when nothing followed, it was the end of an answer without a word after all
+
+
+def apart(data: str) -> tuple[str, list[dict[str, Any]], bool]:
+    """A step's result without its pictures, the pictures, and whether the model is to answer.
+
+    Inside a result Google shrinks a picture to some 60 to 85 tokens and says nothing about it; as a message it has 1100 and more.
+    Measured on 2026-12-26 with one toolbar, icons hit out of 12: gemini-live-1 0 and 7, gemini-4-live 2 and 10. So after its first
+    step ALICE hardly saw what she had done."""
+    msg = json.loads(data)
+    rows = msg["toolResponse"]["functionResponses"]
+    pictures = [p for r in rows for p in r.pop("parts", [])]
+    return json.dumps(msg, ensure_ascii=False) if pictures else data, pictures, any(r.get("scheduling") != "SILENT" for r in rows)
+
+
 class Wire:
     """The service's connection, with an eye on what passes: whether the user's request has been taken up, and whether
     the connection ended by itself."""
@@ -314,6 +348,10 @@ class Wire:
         self.meter, self.model = live_usage.Meter(), ""
         self.thinks = False  # it thinks between its steps (live_mind.think_before)
         self.window: live_mind.Window | None = None  # what the service still remembers
+        self._pictures: list[dict[str, Any]] = []  # of steps whose results went out while others are still being made
+        self._aloud = False  # one of those results is to be answered
+        self._cut = False  # such an end came, and nothing since
+        self._empty = 0.0  # until then the end of an answer without a word in it is only the one a picture cut short
 
     def send(self, data: str) -> None:
         if data.startswith('{"realtimeInput": {"audio"'):
@@ -322,8 +360,11 @@ class Wire:
             for row in json.loads(data)["toolResponse"]["functionResponses"]:
                 self.calls.pop(str(row.get("id")), None)
             data = self.change(data)
+            if data.startswith('{"toolResponse"') and not self.thinks and self._with_pictures(data):
+                return
             if self.thinks:
-                data = live_mind.plain_results(data)
+                # It answers the result and then the picture: "12 icons", "there is no picture". So there the picture stays in the result
+                data = live_mind.plain_results(json.dumps(_unnamed(json.loads(data)), ensure_ascii=False) if '"of"' in data else data)
             rows = json.loads(data).get("toolResponse", {}).get("functionResponses", [{}])
             self.owed = bool(self.calls) or any(r.get("scheduling") != "SILENT" for r in rows)
             self.asked()
@@ -332,9 +373,54 @@ class Wire:
             self.asked()
         self.ws.send(data)
 
-    def settle(self, still: Callable[[], bool]) -> None:
+    def _with_pictures(self, data: str) -> bool:
+        """The results, and then what the steps left on the screen as a message of its own. False: there is no picture to send."""
+        bare, pictures, aloud = apart(data)
+        self._pictures += pictures
+        if not self._pictures:
+            return False
+        self._aloud = self._aloud or aloud
+        if self.calls:  # the model waits for the others anyway, and a message now would drop them
+            self.owed = True
+            self.asked()
+            self.ws.send(bare)
+            return True
+        pictures, aloud, self._pictures, self._aloud = self._pictures[-4:], self._aloud, [], False
+        msg = json.loads(bare)
+        for row in msg["toolResponse"]["functionResponses"]:  # else it answers this first, without having seen anything
+            row["scheduling"] = "SILENT"
+        self.owed = aloud
+        self.asked()
+        if aloud:
+            self._empty = time.monotonic() + EMPTY_END
+        self.ws.send(json.dumps(msg, ensure_ascii=False))
+        parts: list[dict[str, Any]] = [{"text": AFTER_STEP}]
+        for p in pictures:
+            parts += [{"text": NAMES.get(str(p.get("of")), NAMES["close"])}, {"inlineData": p["inlineData"]}]
+        self.ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": parts}], "turnComplete": aloud}}, ensure_ascii=False))
+        return True
+
+    def _whole(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """The message without the end of an answer that never began: the picture that went out behind a result cut it short."""
+        sc = msg.get("serverContent") or {}
+        if msg.get("toolCall") or any(sc.get(k) for k in ("modelTurn", "outputTranscription", "turnComplete")):
+            self._cut = False
+        if not self._empty:
+            return msg
+        if msg.get("toolCall") or sc.get("modelTurn") or sc.get("outputTranscription") or time.monotonic() > self._empty:
+            self._empty = 0.0
+            return msg
+        ends = ("turnComplete", "generationComplete", "interrupted")
+        if not any(sc.get(k) for k in ends):
+            return msg
+        if sc.get("turnComplete"):
+            self._empty, self._cut = 0.0, True
+            self.settle(lambda: self._cut, NO_WORD)
+        return {**msg, "serverContent": {k: v for k, v in sc.items() if k not in ends}}
+
+    def settle(self, still: Callable[[], bool], after: float = 0.2) -> None:
         """No answer will come to the last result: a moment from now the turn is over, if that is `still` so."""
-        self._own = (time.monotonic() + 0.2, {"serverContent": {"turnComplete": True}}, still)
+        self._own = (time.monotonic() + after, {"serverContent": {"turnComplete": True}}, still)
 
     def _note(self, msg: dict[str, Any]) -> None:
         self.meter.add(msg.get("usageMetadata") or {}, self.model)
@@ -383,6 +469,8 @@ class Wire:
                     if self.thinks:
                         msg = live_mind.only_the_end(msg)
                         raw = json.dumps(msg)
+                    elif (whole := self._whole(msg)) is not msg:
+                        msg, raw = whole, json.dumps(whole)
                     self._note(msg)
                     self._on_message(msg)
                     if "goAway" not in msg:  # LiveSession would end the conversation in the middle of a sentence
@@ -409,6 +497,14 @@ class Wire:
         keep, self.keep = self.keep, None
         if keep is None or not keep(self):
             self.ws.close()
+
+
+def _unnamed(msg: dict[str, Any]) -> dict[str, Any]:
+    """Pictures as the service takes them, without our own word for what they show."""
+    for row in (msg.get("toolResponse") or {}).get("functionResponses") or []:
+        for p in row.get("parts") or []:
+            p.pop("of", None)
+    return msg
 
 
 class ScreenSession(LiveSession):
@@ -471,12 +567,23 @@ class ScreenSession(LiveSession):
             state["talk_stop"] = lambda: self.redirect  # for what goes on by itself for a while (alice/tools/play.py)
             state["close_looks"] = []  # `look` leaves its picture here, for `_show`
             state["seen_screen"] = self.seen
+            state["eye"] = self._eye
+            from alice.tools import pointed
+
+            pointed.new_request(state)
 
     def _close_look(self) -> str:
         """The picture the oldest `look` left ("" = none)."""
         state = getattr(getattr(self.agent, "ctx", None), "state", None)
         looks = state.get("close_looks") if isinstance(state, dict) else None
         return looks.pop(0) if looks else ""
+
+    def _eye(self, goal: str, take: Callable[[], str]) -> tuple[float, float] | None:
+        """Where a small thing is in a close-up, asked beside the session (alice/reflex/eye.py). The same rules as for every picture that goes out."""
+        from alice.reflex import eye
+
+        jpeg = self.feed.shot(take) if self.feed is not None else None
+        return eye.where(goal, jpeg, self.model.removeprefix(MARK), key=live_models._key(self.cfg)) if jpeg else None
 
     def _let_go(self) -> None:
         self.redirect = False
@@ -487,6 +594,7 @@ class ScreenSession(LiveSession):
             state.pop("talk_stop", None)
             state.pop("close_looks", None)
             state.pop("seen_screen", None)
+            state.pop("eye", None)
 
     # -------------------------------------------------------------- her words beside her pointer (alice/hud/companion.py)
     def _pointer(self, what: str, text: str = "") -> None:
@@ -526,20 +634,25 @@ class ScreenSession(LiveSession):
         type(self).refused.setdefault(model, set()).add(extra)
 
     @staticmethod
-    def _part(jpeg: str) -> dict[str, Any]:
-        return {"inlineData": {"mimeType": "image/jpeg", "data": jpeg}}
+    def _part(jpeg: str, of: str = "") -> dict[str, Any]:
+        """`of`: "close" or "screen", what `Wire` says of it; it doesn't go out itself."""
+        return {"inlineData": {"mimeType": "image/jpeg", "data": jpeg}, **({"of": of} if of else {})}
 
     def _show(self, row: dict[str, Any]) -> None:
-        """Put the screen a step left into its result. In the stream it would wait for the rest of the second, and Google
-        doesn't promise which of the two the model reads first. It is also four times as fine as a picture of the stream."""
+        """Put the screen a step left with its result; `Wire` sends it right behind it. In the stream it would wait for the rest of the
+        second, and Google doesn't promise which of the two the model reads first. It is also four times as fine as a picture of the stream."""
         if self.feed is None:
             return
         said = str((row.get("response") or {}).get("result") or "")
         if left_a_picture(str(row.get("name")), said) and (close := self._close_look()):
             jpeg = self.feed.shot(lambda: close)  # None when no picture may go out now
             if jpeg and self._may("parts"):
-                row["parts"] = [self._part(jpeg)]
+                row["parts"] = [self._part(jpeg, "close")]
                 self._used.add("parts")
+                if row.get("name") == "reflex" and (whole := self.feed.shot(self.still)):
+                    # With only the close-up in front of it, it gave the next point as a place in that
+                    self.seen.picture(whole)
+                    row["parts"].append(self._part(whole, "screen"))
             elif jpeg and self.wire is not None:
                 self.wire.ws.send(json.dumps({"realtimeInput": {"video": {"data": jpeg, "mimeType": "image/jpeg"}}}))
             return
@@ -549,7 +662,7 @@ class ScreenSession(LiveSession):
         jpeg = self.feed.shot(self.still)
         self.seen.picture(jpeg)
         if jpeg:
-            row["parts"] = [self._part(jpeg)]
+            row["parts"] = [self._part(jpeg, "screen")]
             self._used.add("parts")
 
     def _look(self, ws: Any) -> bool:
@@ -1009,6 +1122,8 @@ class OneModelSession(ScreenSession):
         msg = json.loads(data)
         row = msg["toolResponse"]["functionResponses"][0]
         wish = self.lasting or self._request
+        if isinstance(state := getattr(getattr(self.agent, "ctx", None), "state", None), dict):
+            state["the_request"] = (self._request, time.monotonic())
         if self._steps > 1 and wish.strip():  # pictures push the request itself out of the service's short memory
             row["response"]["the_user_asked"] = wish.strip()[-300:]
             data = json.dumps(msg, ensure_ascii=False)
@@ -1024,7 +1139,7 @@ class OneModelSession(ScreenSession):
         if str(row.get("id")) not in self.gone:
             return json.dumps(msg) if shoot else data
         text = f"[what came of {row.get('name')}, the step that ran while the user spoke] {row['response'].get('result')}"
-        return json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}, *row.get("parts", [])]}],
+        return json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}, *({"inlineData": p["inlineData"]} for p in row.get("parts", []))]}],
                                              "turnComplete": self._waiting <= 0}})
 
     def converse(self, first_text: str, frames: "queue.Queue[bytes]", stop: threading.Event, first_audio: bytes = b"",
@@ -1241,9 +1356,9 @@ class OneModelSession(ScreenSession):
             return res
         with self.feed.hold():
             res = self._do(call)
-        from alice.tools.hands import unclear
+        from alice.tools.hands import not_done, unclear
 
-        if fn["name"] in ("reflex", "hands", "ui_act") and res is not None and unclear(res.text or "") and not self.lasting:
+        if fn["name"] in ("reflex", "hands", "ui_act") and res is not None and (unclear(res.text or "") or not_done(res.text or "")) and not self.lasting:
             self._put_off = self._waiting  # planned for a screen that isn't there, or a second way to do the same (alice/agent.py)
         self._shoot = True  # the model reads the result with the screen it left in front of it
         return res

@@ -99,7 +99,8 @@ def test_focus_window_mac_raises_a_refused_activate(gw, monkeypatch):
 class User32:
     """Foreground window state; SetForegroundWindow is refused `refusals` times first."""
 
-    def __init__(self, fg=1, iconic=False, refusals=0, fg_thread=5):
+    def __init__(self, fg=1, iconic=False, refusals=0, fg_thread=5, switches=False):
+        self.switches = switches
         self.fg, self.iconic, self.refusals, self.fg_thread = fg, iconic, refusals, fg_thread
         self.calls: list[tuple] = []
 
@@ -131,6 +132,11 @@ class User32:
 
     def BringWindowToTop(self, h):
         self.calls.append(("BringWindowToTop", h))
+
+    def SwitchToThisWindow(self, h, alt_tab):
+        self.calls.append(("SwitchToThisWindow", h))
+        if self.switches:
+            self.fg = h
 
 
 @pytest.fixture
@@ -168,6 +174,11 @@ def test_force_foreground_same_thread_is_not_attached_and_refusal_is_reported(wi
     u = windll(User32(fg=1, refusals=5, fg_thread=9), me=9)
     assert desktop.force_foreground(42) is False
     assert not any(c[0] == "AttachThreadInput" for c in u.calls)
+
+
+def test_force_foreground_switches_as_alt_tab_does_when_all_else_is_refused(windll):
+    u = windll(User32(fg=1, refusals=5, switches=True))
+    assert desktop.force_foreground(42) is True and u.calls[-1] == ("SwitchToThisWindow", 42)
 
 
 # ------------------------------------------------------------------ files, Start menu, Steam

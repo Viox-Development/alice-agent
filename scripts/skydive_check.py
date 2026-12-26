@@ -58,6 +58,7 @@ class Live:
         one_model_bar.voice_gate = lambda cfg, log=None: Gate()  # type: ignore[assignment]
         self.ws = Service(self._on)
         self.last: Any = ""  # its last answer, given again when ALICE sends it back
+        self.quiet: Rows = []  # results nobody is to answer yet: the screen they left comes right behind them
 
         def opened(s: Any) -> Any:
             s.model = "one-model stand-in"
@@ -85,13 +86,31 @@ class Live:
             self.st.live_voice.mic(self.tid, frame)
             time.sleep(0.1)
 
+    def _with_its_picture(self, m: dict[str, Any]) -> Rows:
+        """The results this message brings the pictures of, with the pictures in them ([] = it is another message)."""
+        if "clientContent" not in m:  # the microphone goes on in between
+            return []
+        rows, self.quiet = self.quiet, []
+        shown = [p for t in (m.get("clientContent") or {}).get("turns") or [] for p in t["parts"] if "inlineData" in p]
+        if not rows or not shown:
+            return []
+        rows[-1]["parts"] = shown
+        return rows
+
     def _on(self, m: dict[str, Any], _ws: Any) -> None:
+        if rows := self._with_its_picture(m):
+            self.ws.say({"serverContent": {"turnComplete": True}})  # the service first ends the answer the picture cut short
+            if self.brain is not None:
+                threading.Thread(target=self._go, args=(rows,), daemon=True).start()
+            return
         if (m.get("clientContent") or {}).get("turnComplete") and self.last:
             self.ws.say(says(self.last))  # "are you sure?": this model is, for the practice window shows nothing
         if "toolResponse" in m:
             rows = m["toolResponse"]["functionResponses"]
             self.results += rows
-            if self.brain is not None:
+            if all(r.get("scheduling") == "SILENT" for r in rows):
+                self.quiet = rows
+            elif self.brain is not None:
                 threading.Thread(target=self._go, args=(rows,), daemon=True).start()
 
     def _go(self, rows: Rows | None) -> None:
@@ -192,9 +211,9 @@ def main(out: Path) -> int:
     win.scene("draw")
 
     def hello() -> Iterator[Any]:
-        yield "Selam! Buradayım."
+        yield "Selam! Hoş geldin."
     took = live.ask("selam", hello)
-    check("0:51 selam", live.said() == "Selam! Buradayım.", f"answered in {took:.1f} s: {live.said()!r}")
+    check("0:51 selam", live.said() == "Selam! Hoş geldin.", f"answered in {took:.1f} s: {live.said()!r}")
 
     # 0:27 a lasting rule, and three sounds without a word
     def rule() -> Iterator[Any]:

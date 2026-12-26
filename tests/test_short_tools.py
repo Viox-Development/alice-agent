@@ -424,7 +424,14 @@ def test_no_address_is_typed_into_a_page_that_took_no_new_tab(ctx, opera):
     opera.takes = ()
     with pytest.raises(policy.BackgroundRefusalError, match="took no new tab"):
         use(ctx, action="navigate", target="example.com")
-    assert opera.did == [("to", 700), "ctrl+t"]
+    assert opera.did == [("to", 700), "ctrl+t", "ctrl+t"]
+
+
+def test_a_browser_that_lost_the_keys_once_gets_them_again(ctx, opera, monkeypatch):
+    lost = [True]
+    monkeypatch.setattr(computer, "press_keys", lambda keys: opera.did.append("lost") if lost and lost.pop() else opera.press(keys))
+    assert use(ctx, action="navigate", target="example.com").startswith("opened in a new tab")
+    assert opera.did == [("to", 700), "lost", "ctrl+t", "https://example.com", "enter"]
 
 
 def test_a_page_that_is_not_seen_to_open_is_not_said_to_be_open(ctx, opera):

@@ -40,6 +40,7 @@ class Thing:
 @dataclass
 class Found:
     near: Thing | None = None
+    alone: bool = True  # no other thing has all of the name
     far: list[Thing] = field(default_factory=list)  # nearest first, only when nothing is near
 
 
@@ -79,13 +80,13 @@ def pick(things: Iterable[Thing], want: str, box: Rect, screen: tuple[float, flo
         rows.append(((-fit, round((dx * dx + dy * dy) ** 0.5 / 4), -overlap(box, t.rect)), dx <= reach and dy <= reach, t))
     rows.sort(key=lambda r: r[0])
     near = next((t for _key, there, t in rows if there), None)
-    if near is not None:
-        return Found(near)
     far: list[Thing] = []
     for (fit_, *_rest), _there, t in rows:  # a link and the text in it are one thing
         if fit_ == -1 and not any(min(_area(t.rect), _area(o.rect)) * 0.5 < _shared(t.rect, o.rect) for o in far):
             far.append(t)
-    return Found(None, far)
+    if near is not None:
+        return Found(near, not any(t is not near and min(_area(t.rect), _area(near.rect)) * 0.5 >= _shared(t.rect, near.rect) for t in far))
+    return Found(None, far=far)
 
 
 def _shared(a: Rect, b: Rect) -> float:
@@ -188,9 +189,9 @@ def having(words: list[str], x: int, y: int, screen: Rect, reach: float) -> list
         return []
 
 
-def beside(want: str, x: int, y: int, screen: Rect, reach: float, only: bool = False) -> Thing | None:
+def beside(want: str, x: int, y: int, screen: Rect, reach: float, only: bool = False, alone: bool = False) -> Thing | None:
     """For a click: the thing with this name at the point or right beside it. `only`: also further away, when nothing else has
-    the name. None where it can't be asked."""
+    the name. `alone`: nothing at all when several have it. None where it can't be asked."""
     import sys
 
     if sys.platform != "win32":
@@ -198,6 +199,8 @@ def beside(want: str, x: int, y: int, screen: Rect, reach: float, only: bool = F
     try:
         box = (x - 8.0, y - 8.0, x + 8.0, y + 8.0)
         found = _asks()(box, want, screen, reach)
+        if alone and not found.alone:
+            return None
         return found.near or (found.far[0] if only and len(found.far) == 1 else None)
     except Exception:  # noqa: BLE001 - no UI Automation here: the point is all there is
         return None

@@ -574,3 +574,19 @@ def test_the_plan_takes_no_more_time_for_each_shape_when_there_are_many():
         return len(made.areas), time.process_time() - began
     (few, short), (many, long) = plan(10), plan(40)
     assert few >= 10 and many >= 40 and long < 9 * short  # 4 times as many shapes take 3.4 times as long
+
+
+def test_another_tool_at_the_place_of_the_pen_is_asked_about(app, monkeypatch):
+    """The question went out as "Ask: (('Fırçalar', ...": the model could do nothing with it."""
+    from alice.tools import pointed
+
+    def settle_on(goal, x, y, on, edges=None, seen=()):
+        if ("Fırçalar", "kursun kalem") not in seen:
+            raise pointed.Ask(("Fırçalar", "kursun kalem"), "'Fırçalar' (RadioButton)")
+        return x, y, "", False
+
+    monkeypatch.setattr(pointed, "settle_on", settle_on)
+    pen = {"name": "Kurşun Kalem", "at": spot(TOOLS["pen"])}
+    with pytest.raises(ToolError, match="pen: NOT DONE.*'Fırçalar'"):
+        draw(app, '<circle cx="100" cy="50" r="40"/>', pen=pen)
+    assert draw(app, '<circle cx="100" cy="50" r="40"/>', pen=pen).text.startswith("done:")

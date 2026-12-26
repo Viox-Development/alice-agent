@@ -145,6 +145,15 @@ def read_plan(raw: list[Any], screen: Region) -> list[Step]:
     return plan
 
 
+_KIND = re.compile(r"\s+(d[üu][ğg]mesi(ni|ne)?|butonu(nu|na)?|tu[şs]u(nu|na)?|button|key)$", re.I)
+
+
+def _bare(name: str) -> str:
+    """The name alone. A real model gave '"2" düğmesi' for the key 2: nothing is called that, so its point was taken, and that was the 3."""
+    quoted = re.search(r"[\"“]([^\"“”]+)[\"”]", name)
+    return (quoted[1] if quoted else _KIND.sub("", name)).strip() or name
+
+
 def read_step(raw: Any, n: int, screen: Region, pressed: list[str] | None = None) -> Step:
     """One step as the model wrote it. ToolError says which one is wrong, before any of them is sent. `pressed`: what earlier
     steps have left down; a press or a release changes it."""
@@ -171,6 +180,7 @@ def read_step(raw: Any, n: int, screen: Region, pressed: list[str] | None = None
     step.here = raw.get("here") is True and do in CLICKS and not step.points
     step.sideways = raw.get("sideways") is True and do == "scroll"
     step.on, step.to, step.see = (" ".join(str(raw.get(k) or "").split())[:200] for k in ("on", "to", "see"))
+    step.on, step.to = _bare(step.on), _bare(step.to)
     if step.on and do not in (*POINTED, "type") or step.to and do != "drag":
         raise ToolError(f"step {n}: {'to is for drag' if step.to else 'on is for ' + ', '.join((*POINTED, 'type'))}")
     if do in POINTED and not step.points and step.by is None and not step.here and not step.on:
@@ -459,6 +469,11 @@ def unclear(result: str) -> bool:
     return "RESULT: UNCLEAR" in (result or "") or NOT_SEEN in (result or "")
 
 
+def not_done(result: str) -> bool:
+    """Was nothing sent at all? What was to follow was planned for after it: of six digits the last four were pressed."""
+    return (result or "").startswith("NOT DONE")
+
+
 def picture(monitor: int) -> Any:
     from alice.tools import computer
 
@@ -522,6 +537,42 @@ def touched(before: Any, now: Any, where: Any) -> bool:
 
 
 LITTLE = "little"  # a change only at the very place
+SMALL = "small"  # a change too small for `differences`, elsewhere in the window the input went to: the dot of a code
+CARET = 4  # px: a change that narrow is the cursor of a field, which blinks
+
+
+def in_window(screen: Region, at: tuple[int, int]) -> tuple[float, float, float, float] | None:
+    """The window at this point, as shares of the screen."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        u32, r = ctypes.windll.user32, wintypes.RECT()
+        u32.WindowFromPoint.restype = u32.GetAncestor.restype = wintypes.HWND
+        root = u32.GetAncestor(wintypes.HWND(u32.WindowFromPoint(wintypes.POINT(int(at[0]), int(at[1])))), 2)
+        if not root or not u32.GetWindowRect(wintypes.HWND(root), ctypes.byref(r)):
+            return None
+    except Exception:  # noqa: BLE001 - no window there any more
+        return None
+    left, top, right, bottom = ((r.left - screen.left) / screen.width, (r.top - screen.top) / screen.height,
+                                (r.right - screen.left) / screen.width, (r.bottom - screen.top) / screen.height)
+    return max(0.0, left), max(0.0, top), min(1.0, right), min(1.0, bottom)
+
+
+def specks(before: Any, now: Any, window: tuple[float, float, float, float]) -> bool:
+    """Did a few pixels change in this window? Not the cursor of a field."""
+    from PIL import ImageChops
+
+    from alice.reflex.perceive import DIFF_PIXEL
+
+    box = (int(window[0] * now.width), int(window[1] * now.height), round(window[2] * now.width), round(window[3] * now.height))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return False
+    diff = ImageChops.difference(before.crop(box).convert("L"), now.crop(box).convert("L")).point(lambda v: 255 if v > DIFF_PIXEL else 0)
+    at = diff.getbbox()
+    return at is not None and at[2] - at[0] >= CARET and diff.histogram()[255] >= SPECKS
 
 
 def plays(steps: list[Step]) -> bool:
@@ -545,11 +596,16 @@ def where_the_user_works() -> list[tuple[float, float, float, float]]:
              (right - screen.left) / screen.width, (bottom - screen.top) / screen.height)]
 
 
-def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, where: Any = (), rest: float = REST) -> bool | str | None:
+def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT, where: Any = (), rest: float = REST,
+                 window: tuple[float, float, float, float] | None = None) -> bool | str | None:
     """`_what_changed`, and ALICE's own hand hears of it: an app that shows nothing gets her next input another way."""
     from alice.modes import own
 
     changed = _what_changed(monitor, earlier, before, most, where, rest)
+    if changed is False and window is not None and before is not None and earlier is not None and earlier.size == before.size:
+        now = picture(monitor)
+        if now is not None and now.size == before.size and not specks(earlier, before, window) and specks(before, now, window):
+            changed = SMALL
     if changed is not True and screens.elsewhere(monitor):  # what it opened came up on the other monitor
         changed = True
     own.verdict(None if changed is None else bool(changed))
@@ -1188,6 +1244,17 @@ class Hands(Tool):
         guard(ctx, self.name, "hands")
         screen, monitor = pictured(ctx)
         plan = read_plan(steps, screen)  # all are checked before the first is sent
+        if keys := [s.on for s in plan if s.do == "click" and s.on]:
+            from alice.tools import pointed
+
+            if told := pointed.wrong_keys(ctx, keys):
+                return ToolResult(told)
+        bare = [p for s in plan if s.do in CLICKS and not s.on and not s.here for p in s.points]
+        if bare and not getattr(ctx.state.get("agent"), "lasting", ""):
+            from alice.tools import pointed
+
+            if told := pointed.past_the_eye(ctx, bare, screen.height):
+                return ToolResult(told)
         again = stretch.read_repeat(repeat)
         job = stretch.Job(steps, expect, again, (screen, monitor))
         if live is not None or again.times > 1 or again.until or more is True or job.seconds() > stretch.LONG:
@@ -1200,7 +1267,13 @@ class Hands(Tool):
 
         reason = needs_the_real_mouse(plan)
         with own.real_only(ctx, reason) if reason else nullcontext():
-            return self._steps(ctx, plan, screen, monitor, judge, expect, looked, clicked, again, look, strict)
+            named = [s.on for s in plan if s.do == "click" and s.on]
+            res = self._steps(ctx, plan, screen, monitor, judge, expect, looked, clicked, again, look, strict)
+            if named and res.text.startswith("done:"):
+                from alice.tools import pointed
+
+                pointed.keys_pressed(ctx, named)
+            return res
 
     def _steps(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool, expect: str, looked: bool,
                clicked: tuple[int, int] | None, again: bool, look: stale.Look | None, strict: bool) -> ToolResult:
@@ -1344,6 +1417,13 @@ class Hands(Tool):
                                     limit=by_name.LIMIT if near is None else min(NAMED, by_name.LIMIT))
             except by_name.NotThere as e:
                 if near is not None:
+                    if name.isdigit():  # the keys of a pad stand close together, and their names are the same in every language
+                        from alice.tools import pointed
+
+                        there = next((r[0] for r in pointed.under_awake(*near) if r[0].strip()), "").strip()
+                        if there.isdigit() and there != name:
+                            raise why.Failed(f"NOT RUN any further: at that point is '{there}', not '{name}'. Look at the newest picture and go on from there.",
+                                             why.WRONG_TARGET) from None
                     call.landing(Step("click", [near]), n, True)
                     return near
                 raise why.Failed(f"NOT RUN any further: {e}. Look at the newest picture and go on from there.", why.TOO_EARLY) from None

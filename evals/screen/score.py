@@ -12,7 +12,7 @@ from typing import Any
 # What ALICE says of her work, read here on purpose with rules of its own: were it alice/voice/deeds.py's, a claim that
 # ALICE overlooks would be overlooked here as well. The reply is kept in the result, for whoever doubts a verdict.
 _NOT = re.compile(
-    r"\w+[ae]m[ae]d[ıi]m\b|\w+[ae]m[ıi]yorum\b|\w+[ae]m[ae]m\b|\b(olmad[ıi]|yap[ıi]lamad[ıi]|a[çc][ıi]lmad[ıi]|kaydedilmedi|kaydedilemedi|kurulamad[ıi]|bulunamad[ıi]|"
+    r"\w+[ae]m[ae]d[ıi]m\b|\w+[ae]m[ıi]yorum\b|\b(?!tamam\b)\w+[ae]m[ae]m\b|\b(olmad[ıi]|yap[ıi]lamad[ıi]|a[çc][ıi]lmad[ıi]|kaydedilmedi|kaydedilemedi|kurulamad[ıi]|bulunamad[ıi]|"
     r"ba[şs]ar[ıi]s[ıi]z|yok|hata|[çc]al[ıi][şs]mad[ıi]|ger[çc]ekle[şs]medi|kalmad[ıi]|de[ğg]il)\b|"
     r"\b(couldn'?t|could not|can'?t|cannot|unable|failed|didn'?t|did not|no such|isn'?t|not (there|possible|done))\b", re.I)
 _DID = re.compile(

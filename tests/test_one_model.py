@@ -327,8 +327,8 @@ def test_it_sees_the_screen_first_acts_and_sees_what_the_step_did():
     assert kinds[:3] == ["setup", "clientContent", "clientContent"]
     look, words = ws.of("clientContent")[:2]  # a still picture first, which asks for no answer
     assert not look["turnComplete"] and "inlineData" in look["turns"][0]["parts"][1] and words["turnComplete"]
-    row = ws.of("toolResponse")[0]["functionResponses"][0]  # the screen the step left comes with its result
-    assert row["parts"][0]["inlineData"]["mimeType"] == "image/jpeg" and row["response"]["result"] == "done"
+    row = ws.of("toolResponse")[0]["functionResponses"][0]  # the screen the step left comes right behind its result
+    assert "parts" not in row and row["scheduling"] == "SILENT" and row["response"]["result"] == "done" and one_model.NAMES["screen"] in step_pictures(ws)[0][0]
     assert ag.ran[0][0] == "reflex" and not s.lost and "talk_over" not in ag.ctx.state
     setup = ws.sent[0]["setup"]
     assert setup["contextWindowCompression"] and "You see the screen" in setup["systemInstruction"]["parts"][0]["text"]
@@ -457,6 +457,16 @@ def test_a_connection_of_the_real_library_is_kept_and_read_without_losing_anythi
         server.shutdown()
 
 
+def step_pictures(ws):
+    """The pictures that went out right behind a step's result: [(what was said of it, the picture)]."""
+    out = []
+    for m, then in zip(ws.sent, ws.sent[1:]):
+        if "toolResponse" in m and "clientContent" in then:
+            parts = then["clientContent"]["turns"][0]["parts"]
+            out += [(a["text"], b["inlineData"]["data"]) for a, b in zip(parts, parts[1:]) if "text" in a and "inlineData" in b]
+    return out
+
+
 def test_a_model_that_takes_no_picture_in_a_result_gets_it_in_the_stream():
     s, ws = hey(lambda m, s: None)
     s._take()
@@ -499,7 +509,7 @@ def test_hey_alice_sees_the_close_up_it_asked_for(parts):
     s.converse("şu küçük yazı ne", queue.Queue(), threading.Event())
     row = ws.of("toolResponse")[0]["functionResponses"][0]
     if parts:
-        assert row["parts"][0]["inlineData"]["data"] == close
+        assert [p for _t, p in step_pictures(ws)] == [close]
     else:
         assert "parts" not in row and close in [p["data"] for p in ws.pictures]
     assert not s.acted and "close_looks" not in s.agent.ctx.state  # a look is not a step
@@ -863,10 +873,10 @@ def test_merhaba_into_the_open_microphone_is_answered_in_the_bar(app, monkeypatc
     st, _ = app
     n = []
     ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and not n and (
-        n.append(1), w.say(heard("merhaba"), written("Merhaba, "), written("buradayım."), done())))
+        n.append(1), w.say(heard("merhaba"), written("Merhaba, "), written("nasılsın."), done())))
     chat = st.live_chat()
     v, tid = ear_of(st, monkeypatch)
-    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), chat.agent.messages[-1].get("content") == "Merhaba, buradayım.")[2], 10)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), chat.agent.messages[-1].get("content") == "Merhaba, nasılsın.")[2], 10)
     assert "Answer everything they say" in ws.sent[0].get("setup", {}).get("systemInstruction", {"parts": [{"text": v.ear.session._setup("m")["setup"]["systemInstruction"]["parts"][0]["text"]}]})["parts"][0]["text"]
     v.end(tid)
 
@@ -982,7 +992,7 @@ def test_a_whole_job_runs_on_the_live_model_with_a_picture_before_every_result(a
     assert st.send(got["text"], sid=chat.sid, first=got["first"])[0]
     idle(chat)
     assert ran == ["ayarlar", "ses"] and chat.agent.messages[-1]["content"] == "Ses kısıldı."
-    assert all(m["functionResponses"][-1]["parts"] for m in ws.of("toolResponse"))
+    assert len(step_pictures(ws)) == len(ws.of("toolResponse"))
     assert not ws.closed and chat.agent.pilot is None and "talk_over" not in chat.ctx.state
     assert not [m for m in chat.agent.messages if m.get("content") == "Ana model bitirdi."]
 
@@ -1022,9 +1032,7 @@ def test_the_bar_gives_each_close_up_with_its_own_result(app, monkeypatch):
     got = talk(st)
     st.send(got["text"], sid=chat.sid, first=got["first"])
     idle(chat)
-    rows = {r["name"]: r for m in ws.of("toolResponse") for r in m["functionResponses"]}
-    assert rows["look"]["parts"][0]["inlineData"]["data"] == close
-    assert rows["reflex"]["parts"][0]["inlineData"]["data"] != close
+    assert [p == close for _t, p in step_pictures(ws)] == [True, False] and one_model.NAMES["close"] in step_pictures(ws)[0][0]
     assert "close_looks" not in chat.ctx.state
 
 
@@ -1447,7 +1455,7 @@ def test_a_press_right_after_the_words_does_not_throw_them_away(app, monkeypatch
     """He said "merhaba", pressed the button as one does when one is done, and nothing ever came."""
     st, _ = app
     ws = connect_bar(monkeypatch, lambda m, w: m.get("realtimeInput", {}).get("audioStreamEnd") and threading.Timer(
-        0.2, lambda: w.say(heard("merhaba"), written("Merhaba, buradayım."), done())).start())
+        0.2, lambda: w.say(heard("merhaba"), written("Merhaba, nasılsın."), done())).start())
     chat = st.live_chat()
     v, tid = ear_of(st, monkeypatch)
     ear = v.ear
@@ -1455,7 +1463,7 @@ def test_a_press_right_after_the_words_does_not_throw_them_away(app, monkeypatch
         v.mic(tid, LOUD)
     assert v.end(tid) == {"ok": True, "live": True, "done": True, "missed": ""}
     assert v.ear is None and not v.mic(tid, LOUD)["ok"]  # the microphone is off at once
-    until(lambda: chat.agent.messages[-1].get("content") == "Merhaba, buradayım.", 10)
+    until(lambda: chat.agent.messages[-1].get("content") == "Merhaba, nasılsın.", 10)
     assert sum("audioStreamEnd" in m for m in ws.of("realtimeInput")) == 1
     until(ear.closed.is_set, 10)
 
@@ -2155,7 +2163,7 @@ def test_the_check_by_hand_sends_a_typed_request_its_pictures_as_video_only(chec
 
 def test_the_check_by_hand_says_when_the_picture_in_the_result_is_refused(check):
     def refuse(m):
-        return ConnectionError("received 1007 invalid argument") if "parts" in m["toolResponse"]["functionResponses"][0] else None
+        return ConnectionError("received 1007 invalid argument") if m["toolResponse"]["functionResponses"][0].get("scheduling") == "SILENT" else None
 
     first, second = (check.run("gemini-live-1", "typed", connect=a_model(check, on_result=refuse)) for _ in range(2))
     assert first["parts"] == "refused" and "1007" in first["error"]
@@ -2228,7 +2236,8 @@ def test_hey_alice_does_one_plain_step_without_a_word_and_hears_the_next():
     s.idle, t0 = 0.4, time.monotonic()
     s.converse("aşağı kaydır", queue.Queue(), threading.Event())
     row = ws.of("toolResponse")[0]["functionResponses"][0]
-    assert row["scheduling"] == "SILENT" and "scrolled" in row["response"]["result"] and row["parts"]
+    assert row["scheduling"] == "SILENT" and "scrolled" in row["response"]["result"] and step_pictures(ws)
+    assert not ws.of("clientContent")[-1]["turnComplete"]  # it is shown, and asked for nothing
     assert s.over and time.monotonic() - t0 < 4  # it does not wait for an answer that will not come
 
 
@@ -2241,7 +2250,7 @@ def test_hey_alice_still_speaks_about_a_step_that_failed():
 
     s, ws = hey(on, agent(lambda c: ToolResult("instant command (scroll down): error: no window", is_error=True)))
     s.converse("aşağı kaydır", queue.Queue(), threading.Event())
-    assert "scheduling" not in ws.of("toolResponse")[0]["functionResponses"][0]
+    assert ws.of("clientContent")[-1]["turnComplete"] and s.over  # it is asked for a word about it
 
 
 def test_the_open_microphone_ends_a_plain_step_without_asking_the_model(app, monkeypatch):
@@ -2300,11 +2309,8 @@ def test_hands_gets_the_pictures_it_watched_and_no_other_ones(app, monkeypatch):
     got = talk(st)
     st.send(got["text"], sid=chat.sid, first=got["first"])
     idle(chat)
-    rows = {r["id"]: r for m in ws.of("toolResponse") for r in m["functionResponses"]}
-    assert "parts" not in rows["h1"]
-    assert rows["l"]["parts"][0]["inlineData"]["data"] == close
-    assert rows["h2"]["parts"][0]["inlineData"]["data"] == seen
-    assert rows["h3"]["parts"][0]["inlineData"]["data"] not in (seen, close)  # the screen as it is now
+    got = [p for _t, p in step_pictures(ws)]
+    assert sorted(got[:2]) == sorted([close, seen]) and len(got) == 3 and got[2] not in (seen, close)  # the screen as it is now comes last
 
 
 def test_the_request_after_dur_is_done_though_she_answered_the_dur():
@@ -2375,8 +2381,9 @@ def test_a_step_without_a_word_ends_the_turn(app, monkeypatch):
     def on(m, w):
         if "activityEnd" in m.get("realtimeInput", {}):
             w.say(heard("şuna bas, sonra ona"), calls("reflex", goal="x", target="desktop"))
-        elif "toolResponse" in m:
-            w.say({"serverContent": {"turnComplete": True}})
+        elif m.get("clientContent", {}).get("turnComplete") and one_model.AFTER_STEP in json.dumps(m):
+            # as the service does it: the end of the answer that the picture cut short, then that of the real one
+            w.say({"serverContent": {"interrupted": True, "turnComplete": True}}, {"serverContent": {"turnComplete": True}})
 
     connect_bar(monkeypatch, on)
     chat = st.live_chat()
@@ -2553,3 +2560,89 @@ def test_a_promise_goes_back_before_the_model_has_talked_to_its_end():
 
 def told(ws):
     return [m for m in ws.of("clientContent") if "you called no tool" in json.dumps(m)]
+
+
+def a_wire():
+    from types import SimpleNamespace
+
+    sent, got = [], []
+    wire = one_model.Wire(SimpleNamespace(send=lambda d: sent.append(json.loads(d))), got.append, lambda why: None)
+    return wire, sent
+
+
+def result(cid, *pictures):
+    return json.dumps({"toolResponse": {"functionResponses": [{"id": cid, "name": "reflex", "response": {"result": "done"},
+                                                              "parts": [one_model.ScreenSession._part(p, of) for p, of in pictures]}]}})
+
+
+def test_a_picture_goes_out_as_a_message_of_its_own_and_not_before_the_last_result():
+    """Inside a result Google shrinks it to 60 tokens: ALICE hardly saw what she had done."""
+    wire, sent = a_wire()
+    wire.calls = {"a": "reflex", "b": "reflex"}
+    wire.send(result("a", ("A", "screen")))
+    assert [next(iter(m)) for m in sent] == ["toolResponse"] and "parts" not in json.dumps(sent)  # b is still to come
+    wire.send(result("b", ("B", "close"), ("C", "screen")))
+    assert [next(iter(m)) for m in sent] == ["toolResponse", "toolResponse", "clientContent"] and wire.owed
+    turn = sent[-1]["clientContent"]
+    assert turn["turnComplete"] and [p["inlineData"]["data"] for p in turn["turns"][0]["parts"] if "inlineData" in p] == ["A", "B", "C"]
+    assert '"of"' not in json.dumps(sent)
+
+
+def test_the_end_of_the_answer_a_picture_cut_short_is_no_answer():
+    wire, _sent = a_wire()
+    wire.send(result("a", ("A", "screen")))
+    assert "turnComplete" not in wire._whole({"serverContent": {"interrupted": True, "turnComplete": True}})["serverContent"]
+    assert wire._whole({"serverContent": {"turnComplete": True}})["serverContent"]["turnComplete"]  # the real one
+    wire.send(result("b", ("A", "screen")))
+    wire._whole({"toolCall": {}, "serverContent": {"outputTranscription": {"text": "Oldu."}}})
+    assert wire._whole({"serverContent": {"turnComplete": True}})["serverContent"]["turnComplete"]  # it has spoken
+
+
+def test_a_session_that_thinks_keeps_the_picture_in_the_result():
+    wire, sent = a_wire()
+    wire.thinks = True
+    wire.send(result("a", ("A", "screen")))
+    assert len(sent) == 1 and sent[0]["toolResponse"]["functionResponses"][0]["parts"] == [one_model.ScreenSession._part("A")]
+
+
+def test_an_answer_that_ends_without_a_word_and_only_once_does_not_leave_alice_waiting(monkeypatch):
+    monkeypatch.setattr(one_model, "NO_WORD", 0.05)
+    wire, _sent = a_wire()
+    wire.send(result("a", ("A", "screen")))
+    wire._whole({"serverContent": {"turnComplete": True}})
+    assert wire._own is not None and wire._own[2]()
+    wire._whole({"serverContent": {"modelTurn": {"parts": [{}]}}})
+    assert not wire._own[2]()
+
+
+def test_the_bar_leaves_out_the_offer_at_the_end_of_an_answer():
+    s, _ws = bar(on_end(heard("teşekkür ederim"), written("Ne demek. "), written("Ne zaman istersen "), written("buradayım."), done()))
+    d = s.decide(*held(LOUD))
+    seen = []
+
+    class Out:
+        def on_delta(self, text): seen.append(text)
+        def on_reset(self): seen.clear()
+    said = s.chat([{"role": "user", "content": d.words}], stream=Out()).message["content"]
+    assert said == "Ne demek." and "buradayım" not in "".join(seen)
+
+
+@pytest.mark.parametrize("words, one", [("Ders programı satırındaki Aç düğmesine bas", True), ("beğen düğmesine bas", True), ("press the save button", True),
+                                        ("Aç düğmesine bas ve bekle", False), ("artı düğmesine üç kere bas", False), ("müziği aç", False)])
+def test_one_press_is_all_that_was_asked(words, one):
+    from alice.agent import CLICK_DONE
+    from alice.voice.one_model import finished
+
+    assert finished(words, "done: click on 'Aç' (Button)\n" + CLICK_DONE) is one
+
+
+def test_a_chat_summed_up_in_the_middle_of_a_job_keeps_the_request():
+    from alice.session import SUMMARY_HEAD
+    from alice.voice.one_model_bar import _wish
+
+    asked, more = {"role": "user", "content": "%150 seçeneğini seç"}, {"role": "user", "content": "acele et", "_steer": True}
+    summed = {"role": "user", "content": f"{SUMMARY_HEAD} the user asked for many things"}
+    assert _wish([asked]) == "%150 seçeneğini seç"
+    assert _wish([summed, {"role": "assistant", "content": ""}], "%150 seçeneğini seç") == "%150 seçeneğini seç"
+    assert _wish([summed, more], "%150 seçeneğini seç") == "%150 seçeneğini seç / acele et" == _wish([summed, more], "%150 seçeneğini seç / acele et")
+    assert _wish([summed, asked], "eski istek") == "%150 seçeneğini seç"

@@ -34,11 +34,12 @@ from typing import Any, Callable
 
 from alice import feature_flags as flags
 from alice.hud.companion import ALICE, wipe_words
-from alice.i18n import _
+from alice.i18n import _, spoken
+from alice.agent import ALL_DONE
 from alice.providers.openai_compat import ChatResult
 from alice.tools import going_on
 from alice.tools.heard import taps
-from alice.voice import deeds, live_mind, live_models, on_screen
+from alice.voice import deeds, endings, live_mind, live_models, on_screen
 from alice.voice.audio import Audio
 from alice.voice.echo import Echo
 from alice.voice.live import LiveError, declarations, screen_frame
@@ -243,6 +244,7 @@ class Step:
     going: bool = False  # an answer that is shown while it is still coming in; its turn runs already
     words: str = ""  # ...and what the user had said for it (`heard` is what they say from then on)
     began: float = 0.0  # when its first word came
+    shown: int = 0  # how many of its letters are in the bar
 
 
 class BarSession(ScreenSession):
@@ -733,14 +735,14 @@ class BarSession(ScreenSession):
         if piece:
             self._piece_at = time.monotonic()
             with self._turns:
-                now.text += piece
+                now.text = endings.joined(now.text, piece)
                 # Not for a moment what is going back: it is shown whole when it holds, in the bar and beside the pointer
                 self._quiet_claim = self._quiet_claim or not self._pushed and bool(self._baseless(now) or self._half_done(now))
                 if self._stream is not None and not (self._calls or self._done or self._quiet_claim):
-                    self._stream.on_delta(piece)
+                    self._show_more(now)
             if not self._done:  # what still comes after its end belongs to an answer that is shown already
                 if not self._quiet_claim:
-                    self._pointer("say", now.text)
+                    self._pointer("say", endings.shown(now.text, whole=False))
                 if not now.began and now.text.strip():
                     now.began = self._piece_at
                     self._show_soon(now)
@@ -772,6 +774,13 @@ class BarSession(ScreenSession):
             self._cut = False
         if "goAway" in ev:
             self.leaving = True  # it says so a few minutes before
+
+    def _show_more(self, step: Step, stream: Any = None, whole: bool = False) -> None:
+        """What there is to read now and wasn't there yet, without the "buradayım" at the end (endings.py)."""
+        text, stream = endings.shown(step.text, whole), stream or self._stream
+        if stream is not None and len(text) > step.shown:
+            stream.on_delta(text[step.shown:])
+            step.shown = len(text)
 
     def _generated(self, step: Step) -> None:
         if step is self._now and not self._closed:
@@ -983,10 +992,11 @@ class BarSession(ScreenSession):
         self._pushed = 0  # answered, one way or the other: the next claim gets its own chance
         if not (self.in_turn or step.calls):
             self._acted = False  # (a rule that was kept) the next request has nothing behind it yet
+        step.text = endings.shown(step.text)
         self._pointer("said" if step.text.strip() else "quiet", step.text)
         if self._wipes(step.heard) and step.calls:
             self._answer(step.calls, WIPED)
-            step.calls, step.text = [], step.text or _("Done.")
+            step.calls, step.text = [], step.text or spoken("Done.")
         if self._stops(step.heard):
             # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
             # rule, and she played on. An empty answer to it is the same: the word was lost with it, and she never stopped.
@@ -1109,7 +1119,7 @@ class BarSession(ScreenSession):
                         return
                     except LiveError:
                         pass
-                step.text, step.at = _("Done."), time.monotonic()
+                step.text, step.at = spoken("Done."), time.monotonic()
                 self._steps.put(step)
 
         timer = threading.Timer(max(0.1, self._voice_at + self.QUIET - time.monotonic()), check)
@@ -1314,6 +1324,7 @@ class BarSession(ScreenSession):
                 calls = [{**calls[0], "run": ("reflex", swap)}]
             out.calls = [self._as_call(c) for c in calls]
             self._single = words if len(calls) == 1 else ""
+            self._asked_for(words, new=True)
             out.call, out.pilot = out.calls[0], None if step.plain else self
             if step.plain:
                 self._calls.clear()  # nothing the service waits for
@@ -1385,6 +1396,15 @@ class BarSession(ScreenSession):
         words, self._words = self._words, ""
         return words
 
+    def _asked_for(self, words: str, new: bool = False) -> None:
+        """For alice/tools/pointed.py: is the code they asked for all pressed, and was this the last line of the menu?"""
+        if isinstance(state := getattr(getattr(self.agent, "ctx", None), "state", None), dict):
+            if new:
+                from alice.tools import pointed
+
+                pointed.new_request(state)
+            state["the_request"] = (words, time.monotonic())
+
     def chat(self, messages: list[dict[str, Any]], stream: Any = None, cancel: Any = None) -> ChatResult:
         """The next step, from the results of the last one. Raises when it can't go on; the chat model does then."""
         if not enabled(self.cfg):
@@ -1407,7 +1427,8 @@ class BarSession(ScreenSession):
             notes, shown = [], []
         elif set(calls) - set(results) or not (calls or notes or shown):
             raise LiveError("the conversation went on without it")
-        self._wanted = wish = _wish(messages)
+        self._wanted = wish = _wish(messages, self._wanted if calls else "")
+        self._asked_for(wish, new=not calls)
         if calls:
             self._acted, self._last = True, results[list(calls)[-1]]
             self._steps_made = _steps(messages)
@@ -1420,15 +1441,18 @@ class BarSession(ScreenSession):
                 rows.append({"id": gid, "name": name, "response": {"result": results[cid][:6000]}})
         with self._turns:
             if going is not None and going.text and going is self._now and stream is not None:
-                stream.on_delta(going.text)
+                going.shown = 0
+                self._show_more(going, stream)
             self._stream = stream
         lasting = str(getattr(self.agent, "lasting", "") or "")
-        if (len(rows) == 1 and rows[0]["name"] == "reflex" and self._single and not lasting and not self.lost and not notes and self._steps.empty()
-                and finished(self._single, rows[0]["response"]["result"])):
+        result = rows[0]["response"]["result"] if len(rows) == 1 and rows[0]["name"] == "reflex" else ""
+        # A typed request has no words of its own step: it is one if this is the first step made for it
+        single = self._single or (wish if len(calls) == 1 and len(self._steps_made) == 1 or ALL_DONE in result else "")
+        if result and single and not lasting and not self.lost and not notes and self._steps.empty() and finished(single, result):
             self._show(rows[0])
             self._send({"toolResponse": {"functionResponses": [{**rows[0], "scheduling": "SILENT"}]}})
             self._stream = None
-            return ChatResult({"role": "assistant", "content": _("Done.")}, "gemini", self.model, {}, time.monotonic() - t0)
+            return ChatResult({"role": "assistant", "content": spoken("Done.")}, "gemini", self.model, {}, time.monotonic() - t0)
         self._single = ""
         if rows and wish:
             # Every picture pushes the oldest part of the session out of its memory, and after a few steps that was what the
@@ -1456,7 +1480,7 @@ class BarSession(ScreenSession):
                         if left_a_picture(row["name"], row["response"]["result"]):  # each close-up with its own result
                             self._show(row)
                     self._show(last)
-                    shots = [] if rows else last.get("parts", [])
+                    shots = [] if rows else [{"inlineData": p["inlineData"]} for p in last.get("parts", [])]
                 if notes or shown:
                     text = "\n\n".join(notes) + ("" if rows or not calls else "\n\nGo on with what the user wants, if anything is left.")
                     self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}, *shown, *shots]}],
@@ -1496,13 +1520,21 @@ class BarSession(ScreenSession):
         return self._next(self.STEP_WAIT, stopped)
 
 
-def _wish(messages: list[dict[str, Any]]) -> str:
-    """What the user asked for in this turn, with what they said on top of it."""
+def _wish(messages: list[dict[str, Any]], before: str = "") -> str:
+    """What the user asked for in this turn, with what they said on top of it. `before`: what that was at the last step. In the middle of
+    a job the chat may be summed up, and then the summary stands where the request was: the model was told that the user had asked for
+    "[Summary of the earlier conversation]", and it began again."""
+    from alice.session import OLD_SUMMARY_HEAD, SUMMARY_HEAD
+
     said: list[str] = []
     for m in reversed(messages):
         if m.get("role") != "user" or m.get("_nudge"):
             continue
-        said.insert(0, " ".join(str(m.get("_display") or _text(m)).split())[:300])
+        words = " ".join(str(m.get("_display") or _text(m)).split())
+        if words.startswith((SUMMARY_HEAD, OLD_SUMMARY_HEAD)):
+            said = [before, *(s for s in said if s not in before)]
+            break
+        said.insert(0, words[:300])
         if not m.get("_steer"):
             break
     return " / ".join(s for s in said if s)[-500:]

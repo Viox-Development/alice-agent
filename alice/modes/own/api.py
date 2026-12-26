@@ -196,6 +196,14 @@ class Win32:
         self.u.ScreenToClient(hwnd, C.byref(p))
         return int(p.x), int(p.y)
 
+    def on_frame(self, hwnd: int, x: int, y: int) -> bool:
+        """Outside of what the app draws itself: a menu bar, a title bar, a scroll bar of Windows' own."""
+        r = W.RECT()
+        if not self.u.GetClientRect(hwnd, C.byref(r)):
+            return False
+        cx, cy = self.client(hwnd, x, y)
+        return not (0 <= cx < r.right and 0 <= cy < r.bottom)
+
     def gui(self, hwnd: int) -> tuple[int, int]:
         """(focus, capture) of the thread this window belongs to."""
         g = _GUI(cb=C.sizeof(_GUI))

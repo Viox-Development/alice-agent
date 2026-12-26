@@ -919,8 +919,8 @@ class Look(Tool):
         "the answer depends on it. Not for what you can already read, nor before every click: it "
         "costs one more answer.\n"
         "- A reading aid only, it clicks nothing. To act on what you read, call reflex with the name "
-        "as written there; to show it, draw. With picture = \"close_up\" both take a place in this "
-        "picture.\n"
+        "as written there, or as it looks, and its point in the whole screen picture; to show it, "
+        "draw, which with picture = \"close_up\" takes a place in this picture.\n"
         "- If it is still unclear, say so instead of guessing."
     )
     parameters = obj({
