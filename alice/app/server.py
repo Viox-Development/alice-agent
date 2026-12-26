@@ -6392,6 +6392,9 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": "local only"}, 403)  # never a window from the LAN
                     port = self.server.server_address[1]
                     live.launch(f"http://127.0.0.1:{port}/live?t={state.token}")
+                    from alice.hud.companion import ALICE
+
+                    ALICE.warm(state.cfg)  # her pointer is on the screen as long as the bar is
                     return self._json({"ok": True})
                 if p == "/api/mode":
                     mode = d.get("mode")

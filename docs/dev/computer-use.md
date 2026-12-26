@@ -82,7 +82,7 @@ again before any input call.
 
 `alice/modes/drive.py` watches the physical mouse and keyboard while ALICE works and for up to 15 seconds between two
 inputs. A move past `[drive] takeover_tolerance` pixels, a click or a key stops her like a double Esc: everything held is
-let go. While she uses a mouse of her own, only a click or a key in the window she works in counts. Her own events don't count, and neither does the user answering her question. What the user says is heard before
+let go. While she uses a mouse of her own, nothing the user does with theirs counts, in any window; Esc twice, "dur" and Stop end her job. Her own events don't count, and neither does the user answering her question. What the user says is heard before
 the next input (`alice/modes/interject.py`).
 
 Before a step that can't be undone, `alice/safety/` shows the confirmation pill. `killswitch.py` is the double Esc.

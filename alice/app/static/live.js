@@ -523,7 +523,7 @@ function draw() {
 }
 
 /* The talk: their words on the right, hers on the left, the last two exchanges above the one that runs. Only the newest answer
-   stood here, without what it was to, and every step wiped it, so that a sentence was left as "birleştirelim.". */
+   stood here, without what it was to, and every step wiped it, so that a sentence was left as its last word. */
 const TALK = 2, TALK_FOR = 180000;  // how many exchanges, and for how long one still belongs to what is said now
 const FULL_STOP = /[.!?…:)"”*`]\s*$/;
 function drawTalk() {

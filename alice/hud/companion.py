@@ -26,6 +26,7 @@ MOST = 1200  # characters; the whole answer is in the bar
 SUM = 280  # characters of an answer that was written, not said: its beginning, as a longer one is read in the bar
 STREAM_TTL = 20.0  # s: words that stop coming and are never finished go away after this
 HEARD_TTL = 12.0  # s: the longest she is seen thinking
+ONE_BUBBLE = 150  # characters: what she says over several steps goes on in one bubble as long as it is short enough to be seen at once
 OPEN_AGAIN = 30.0  # s: a HUD that could not open is not tried at every word
 
 _MARKUP = re.compile(r"[*_`#]+")
@@ -76,6 +77,8 @@ class Companion:
         self._open = False  # an answer is being said
         self._shut_until = 0.0
         self._said = ""  # the last whole answer
+        self._lead, self._until = "", 0.0  # what stands in the bubble from the steps before, and until when it is read
+        self._look: dict[str, Any] = {}
         self._hooked = False
         self._words = False  # something of hers may be beside the pointer
 
@@ -90,20 +93,29 @@ class Companion:
             self._later(cfg, None)
 
     def say(self, cfg: Any, text: str, final: bool = False, tint: str = "blue") -> None:
-        """The answer so far; `final`: this is all of it."""
+        """The answer so far; `final`: this is all of it, up to the next step. What she says after that step goes on behind it: each
+        step wiped the words of the one before, after a second or two, in the middle of a sentence."""
+        from alice.voice import endings
+
         text = " ".join(_MARKUP.sub("", text or "").split())
         if not text or not self.on(cfg):
             return
         now = self.clock()
         if not self._open:
-            self._turn, self._began, self._open = self._turn + 1, now, True
+            self._began, self._open = now, True
+            if not self._lead or now >= self._until or len(self._lead) + len(text) > ONE_BUBBLE:
+                self._turn, self._lead = self._turn + 1, ""
         if len(text) > MOST:
             text = text[:MOST].rsplit(" ", 1)[0] + "…"
+        whole = endings.joined(self._lead + " ", text) if self._lead else text
+        self._look = {"tint": tint}
         ttl = STREAM_TTL
         if final:
             self._open, self._said = False, text
-            ttl = max(2.0, read_seconds(text) - (now - self._began))  # some of it has been read while it came
-        self._show(cfg, {"text": text, "state": "say", "ttl": ttl, "tint": tint})
+            # some of it has been read while it came, after what stood there before
+            self._until = max(now + 2.0, max(self._began, self._until if self._lead else 0.0) + read_seconds(text))
+            self._lead, ttl = whole, self._until - now
+        self._show(cfg, {"text": whole, "state": "say", "ttl": ttl, "tint": tint})
 
     def answered(self, cfg: Any, text: str, tint: str = "blue") -> None:
         """The answer a request in the bar ended with, whoever gave it. The live model's own is beside the pointer already."""
@@ -113,13 +125,13 @@ class Companion:
         if len(text) > SUM:
             end = max(text.rfind(mark, 0, SUM) for mark in (". ", "! ", "? "))
             text = text[:end + 1] if end > SUM // 3 else text[:SUM].rsplit(" ", 1)[0] + "…"
-        self._open = False
+        self._open, self._lead = False, ""
         self.say(cfg, text, final=True, tint=tint)
 
     def heard(self, cfg: Any, tint: str = "blue") -> None:
         """The user said something, and the answer is on its way."""
         if self.on(cfg):
-            self._open, self._said = False, ""
+            self._open, self._said, self._lead = False, "", ""
             self._turn += 1
             self._show(cfg, {"text": "", "state": "heard", "ttl": HEARD_TTL, "tint": tint})
 
@@ -130,9 +142,17 @@ class Companion:
         self._words = True
         self._later(cfg, {"kind": "say", "id": SAY_ID, "turn": self._turn, **ondemand.guide_label(cfg), **fields})
 
+    def step(self, cfg: Any) -> None:
+        """A step without words, or words that are taken back: what she said before it stays for as long as it takes to read."""
+        left, self._open = self._until - self.clock(), False
+        if self._lead and left > 0.2 and self._words:
+            self._show(cfg, {"text": self._lead, "state": "say", "ttl": left, **self._look})
+        else:
+            self.quiet()
+
     def quiet(self) -> None:
         """Her words go; the drawings stay."""
-        self._open = False
+        self._open, self._lead = False, ""
         with self._wake:
             if self._next is not None and self._next[1] is not None:
                 self._next = None

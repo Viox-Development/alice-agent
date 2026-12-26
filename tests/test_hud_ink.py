@@ -234,6 +234,32 @@ def test_her_pointer_comes_to_yours_to_say_something_and_goes(monkeypatch):
     assert not w.slots, "read: nothing is left"
 
 
+def test_while_alice_live_is_open_her_pointer_stays_where_it_is(monkeypatch):
+    from alice.reflex import observers
+
+    assert window.LIVE_TITLE == observers.BAR_TITLE
+    win = Win()
+    win.open, win.live_open = True, lambda: win.open
+    w = hud(win)
+    now = run(w, monkeypatch, 100.0, 1.0)
+    assert set(w.slots) == {window.POINTER_KEY} and w.pointer.name == "ALICE", "there before it has anything to do"
+    w.inbox.put({"kind": "cursor", "x": 1200, "y": 300, "action": "click", "id": "computer", "ttl": 1.5, "name": "ALICE"})
+    now = run(w, monkeypatch, now, 4.0)
+    w.inbox.put({"kind": "say", "text": "Tıkladım.", "turn": 1, "id": "say", "ttl": 3})
+    win.mouse = (100, 900)
+    now = run(w, monkeypatch, now, 2.0)
+    assert w.pointer.end == (1200, 300) and window.BUBBLE_KEY in w.slots, "it doesn't come to the user's to say it"
+    now = run(w, monkeypatch, now, 4.0)
+    before = dict(win.painted)
+    monkeypatch.setattr(w.pointer, "frame", lambda now: pytest.fail("drawn again while it stands"))
+    now = run(w, monkeypatch, now, 1.0)
+    assert win.painted == before and window.POINTER_KEY in w.slots
+    monkeypatch.undo()
+    win.open = False
+    run(w, monkeypatch, now, 2.0)
+    assert not w.slots, "the bar is closed: hers goes with it"
+
+
 def test_her_words_stand_at_what_she_points_at(monkeypatch):
     w = hud(Win())
     w.inbox.put({"kind": "cursor", "x": 1200, "y": 300, "action": "point", "id": "guide:pointer", "ttl": 5, "name": "ALICE"})

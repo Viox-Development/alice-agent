@@ -460,6 +460,44 @@ class Check:
         self.expect(not ALICE.drawn and "Sil" not in self.log.read_text(encoding="utf-8-sig"),
                     "live: \"sil\" takes the drawing off and presses nothing")
 
+    def stays(self) -> None:
+        """While ALICE Live's bar is open her pointer stands where she clicked last, and what she says over her steps stays beside it."""
+        import pyautogui
+
+        from alice.hud import client
+        from alice.hud.companion import ALICE
+
+        ALICE.wipe()
+        pyautogui.moveTo(300, 560)
+        time.sleep(0.6)
+        clean = self.grab()
+        bar = subprocess.Popen([sys.executable, "-c", "import tkinter as t; w = t.Tk(); w.title('ALICE Live'); w.geometry('200x40+5+5'); "  # noqa: S603
+                                "w.after(60000, w.destroy); w.mainloop()"])
+        try:
+            at = self.rect("Paylaş")
+            x, y = (at[0] + at[2]) // 2, (at[1] + at[3]) // 2
+            here = (x - 20, y - 20, x + 200, y + 110)
+            time.sleep(1.5)
+            client.show("cursor", 1.5, x=x, y=y, action="click", id="computer", name="ALICE", tint="blue")
+            time.sleep(4.0)
+            self.expect(self.differs(clean, self.grab(), here) > 150, "stays: 4 s after the click her pointer is still there")
+            self.shot("stays-1-after-the-click")
+            for words in ("Paylaş'a bastım.", "Şimdi kişiyi seçiyorum."):
+                ALICE.say(self.cfg, words, final=True)
+                time.sleep(0.9)
+                ALICE.step(self.cfg)
+            pyautogui.moveTo(700, 600)
+            time.sleep(0.9)
+            self.shot("stays-2-two-steps-one-bubble")
+            self.expect(self.differs(clean, self.grab(), here) > 700, "stays: her words stand beside it, not at the user's pointer")
+        finally:
+            bar.kill()
+            bar.wait(10)
+        ALICE.wipe()
+        pyautogui.moveTo(300, 560)
+        time.sleep(2.0)
+        self.expect(self.differs(clean, self.grab(), here) < 60, "stays: the bar is closed, her pointer goes")
+
     # -------------------------------------------------------------- small things on a wide screen
     TITLES = ("Dağ yürüyüşü - YouTube", "Ekmek tarifi - YouTube", "Gelen kutusu", "Hava durumu", "Depo · GitHub", "Takvim", "Haberler",
               "Çeviri", "Harita", "Sözlük", "Belgeler", "Fotoğraflar", "Notlar", "Forum")
@@ -664,6 +702,7 @@ class Check:
                 self.written(look)
                 if look == "light":
                     self.live()
+                    self.stays()
                     self.fields()
                 else:
                     self.cost()

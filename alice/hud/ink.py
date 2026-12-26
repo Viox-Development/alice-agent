@@ -471,7 +471,7 @@ class Bubble:
         k, (x, y) = self.k, tip
         sx, sy, sw, sh = screen_of(x, y, screens)
         edge = 8 * k
-        right, below = x + 20 * k, y + 22 * k
+        right, below = x + 26 * k, y + 25 * k
         left = right if right + w <= sx + sw - edge else x - 10 * k - w
         top = below if below + h <= sy + sh - edge else y - 10 * k - h
         return min(max(left, sx + edge), sx + sw - w - edge), min(max(top, sy + edge), sy + sh - h - edge)

@@ -1164,7 +1164,7 @@ class Pointer:
 
     def __init__(self, sh: int):
         self.k = scale_for(sh)
-        self.size = round(120 * self.k)
+        self.size = round(190 * self.k)  # her name beside it was cut off at 120
         self.seq = -1
         self.start = self.end = self.ctrl = (0.0, 0.0)
         self.t0, self.dur = -1e9, 0.0
@@ -1239,7 +1239,7 @@ class Pointer:
             img.alpha_composite(_down(big, img.size))
         _pointer_glyph(img, c, c, 30 * k, k, self.rgb)
         if self.name:
-            img.alpha_composite(_name_tag(self.name, k, self.rgb), (round(c + 18 * k), round(c + 24 * k)))
+            img.alpha_composite(_name_tag(self.name, k, self.rgb), (round(c + 21 * k), round(c + 25 * k)))
         return _with_alpha(img, alpha), x - c, y - c, moving
 
 
@@ -1262,18 +1262,38 @@ def _name_tag(text: str, k: float, rgb: tuple[int, int, int]) -> Image.Image:
 
 @lru_cache(maxsize=8)
 def _pointer_layer(size: int, s: float, k: float, rgb: tuple[int, int, int] = BRAND_BLUE) -> Image.Image:
-    """Blue arrow whose tip sits at (cx, cy): white edge, slight shadow (so it stands out on any background)."""
-    pts = [(0, 0), (0, 0.78), (0.21, 0.6), (0.36, 0.95), (0.5, 0.89), (0.35, 0.55), (0.62, 0.55)]
-    c = size / 2
-    poly = [(c + a * s, c + b * s) for a, b in pts]
-    shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).polygon([(x + 1.5 * k, y + 2.5 * k) for x, y in poly], fill=(0, 0, 0, 90))
-    out = shadow.filter(ImageFilter.GaussianBlur(3 * k))
-    big = _big((size, size))
-    d = ImageDraw.Draw(big)
-    d.polygon([(x * SS, y * SS) for x, y in poly], fill=(*rgb, 255), outline=(255, 255, 255, 255),
-              width=round(2.2 * k * SS))
-    out.alpha_composite(_down(big, (size, size)))
+    """An arrowhead without a tail, its corners round, in her colour from light at the tip to full; its tip sits at the middle.
+    A thin white edge and a soft shadow keep it apart from any background."""
+    r, edge = 0.085 * s, 1.9 * k
+    c = size / 2 + 0.72 * (r + edge)  # the round tip, edge included, is where she points
+    poly = [(c + a * s, c + b * s) for a, b in ((0, 0), (0.24, 0.76), (0.37, 0.37), (0.76, 0.24))]
+
+    def head(grow: float) -> Image.Image:
+        """The shape with corners of radius `grow`, as a mask."""
+        big = Image.new("L", (size * SS, size * SS), 0)
+        d = ImageDraw.Draw(big)
+        pts, w = [(x * SS, y * SS) for x, y in poly], round(grow * SS)
+        d.polygon(pts, fill=255)
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):
+            d.line([(x0, y0), (x1, y1)], fill=255, width=2 * w + 1)
+            d.ellipse([x0 - w, y0 - w, x0 + w, y0 + w], fill=255)
+        return big.resize((size, size), Image.LANCZOS)
+
+    outer, inner = head(r + edge), head(r)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste((8, 12, 24, 110), (0, round(2.5 * k)), outer)
+    out = out.filter(ImageFilter.GaussianBlur(3.2 * k))
+    white = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    white.putalpha(outer)
+    out.alpha_composite(white)
+    ramp = Image.linear_gradient("L").rotate(45, expand=False, resample=Image.BICUBIC)  # light at the upper left
+    span = max(2, round(1.1 * s))
+    shade = Image.new("L", (size, size), 255)
+    shade.paste(ramp.crop((37, 37, 219, 219)).resize((span, span)), (round(size / 2), round(size / 2)))
+    light = Image.new("RGBA", (size, size), tuple(round(v + (255 - v) * 0.38) for v in rgb) + (255,))
+    fill = Image.composite(Image.new("RGBA", (size, size), (*rgb, 255)), light, shade)
+    fill.putalpha(inner)
+    out.alpha_composite(fill)
     return out
 
 

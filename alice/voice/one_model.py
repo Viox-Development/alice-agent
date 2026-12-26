@@ -598,7 +598,7 @@ class ScreenSession(LiveSession):
         """what: "heard" | "say" | "said" (all of it) | "quiet". Never waits, and nothing here depends on it."""
         ctx = getattr(self.agent, "ctx", None)
         if what == "quiet":
-            ALICE.quiet()
+            ALICE.step(self.cfg)
         elif what == "heard":
             ALICE.heard(self.cfg, tint_of(ctx))
         else:

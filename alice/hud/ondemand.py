@@ -49,13 +49,14 @@ class OnDemandHud:
 
     def __init__(self, listen: Callable[[int], bool] = listening, make: Callable[[int], Any] | None = None,
                  unsupported: Callable[[], str | None] | None = None, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, watch: bool = True):
+                 sleep: Callable[[float], None] = time.sleep, watch: bool = True, wanted: Callable[[], bool] | None = None):
         self.listen = listen
         self.make = make or _supervisor
         self.unsupported = unsupported or _unsupported
         self.clock = clock
         self.sleep = sleep
         self.watch = watch
+        self.wanted = wanted or _live_open  # her pointer stands on the screen as long as ALICE Live is open
         self.sv: Any = None  # the HUD this process started, if any
         self.up = False  # it was heard listening
         self.port = PORT
@@ -125,7 +126,7 @@ class OnDemandHud:
     def stop_if_idle(self) -> bool:
         """Close a HUD started here after IDLE_STOP seconds with nothing drawn; True if it was closed."""
         with self._lock:
-            if self.sv is None or self.clock() - self.last < IDLE_STOP:
+            if self.sv is None or self.clock() - self.last < IDLE_STOP or self.wanted():
                 return False
             sv, self.sv = self.sv, None
             client.for_drawing(self.port, False)
@@ -144,6 +145,15 @@ class OnDemandHud:
 
         self._watcher = threading.Thread(target=run, daemon=True, name="alice-hud-ondemand")
         self._watcher.start()
+
+
+def _live_open() -> bool:
+    from alice.modes import drive
+
+    try:
+        return drive.bar_is_open()
+    except Exception:  # noqa: BLE001 - no answer: the time alone counts
+        return False
 
 
 def _supervisor(port: int) -> Any:

@@ -583,10 +583,16 @@ def _taken(m: UserTakeoverMonitor) -> UserTakeover:
     return UserTakeover(f"user_takeover: the user took over ({m.why}); stop and ask before using the mouse or keyboard again")
 
 
+def _nowhere() -> tuple[int, ...]:
+    """The windows in which the user's own click or key takes over from a hand of ALICE's own: none. It was the one she worked in, and
+    whoever clicked beside her in the same browser window stopped her. Esc twice, "dur" and Stop end her job."""
+    return ()
+
+
 def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None, own: Any = None) -> None:
     """Right before ALICE's own mouse / keyboard input in Drive mode: refuse when Drive is off in the settings or the
     user has taken over; otherwise watch the user from now on. own: the hand of ALICE's own she sends with
-    (alice/modes/own/). The user goes on with their mouse and keyboard then, and takes over only in the window she works in."""
+    (alice/modes/own/). The user goes on with their mouse and keyboard then, in any window, and nothing of that takes over."""
     from alice.modes.policy import current_mode
 
     config = getattr(ctx, "config", None)
@@ -614,7 +620,7 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None, own: Any = No
     if not feature_flags.enabled("drive_takeover_guard"):
         return
     m.driver = _job(ctx)
-    m.within = own.window_now if own is not None else None
+    m.within = _nowhere if own is not None else None
     m.pausing = on_takeover(config) == "pause"
     m.on_takeover = _let_go if m.pausing else _abort_all
     m.talk_keys = _talk_keys(config)
@@ -707,7 +713,7 @@ def _own_driving(ctx: Any, m: UserTakeoverMonitor, hand: Any) -> Iterator[None]:
 
     @contextmanager
     def borrow() -> Iterator[None]:
-        before_input(ctx, m)
+        before_input(ctx, m, hand)  # a moment of the user's mouse is no job on it: what they do with it meanwhile stops nothing either
         from alice.tools.computer import unpark_mouse
 
         x, y = hand.at or (0, 0)
@@ -716,7 +722,7 @@ def _own_driving(ctx: Any, m: UserTakeoverMonitor, hand: Any) -> Iterator[None]:
             yield
         finally:
             m.arm(_pointer(m))
-            m.within = hand.window_now
+            m.within = _nowhere
 
     token = _sending.set(_job(ctx))
     try:

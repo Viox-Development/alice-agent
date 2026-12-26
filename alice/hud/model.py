@@ -26,7 +26,7 @@ CONTROL = ("clear", "toggle", "mode", "context", "history", "move")
 # quiet: only critical. A user setting like in game HUDs (reduce, not remove).
 MODES = ("auto", "all", "game", "quiet")
 MODE_NAMES = {"auto": "automatic", "all": "all", "game": "game", "quiet": "quiet"}  # shown via _()
-GAME_KEEP = ("kill", "voice", "say", "__mode__")  # still shown in game mode even at info level (id prefixes)
+GAME_KEEP = ("kill", "voice", "say", "computer", "__mode__")  # still shown in game mode even at info level (id prefixes)
 HISTORY_MAX, HISTORY_SHOW = 8, 3
 MAX_ITEMS = 6          # at most this many items at once: the HUD informs, it does not cover the screen
 MAX_DRAWN = 24         # drawings at once
