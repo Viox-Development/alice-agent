@@ -725,6 +725,10 @@ min_confidence = 0.55
 # "off": never. Or one model, as "provider:model".
 [reflex]
 eye = "auto"
+# Who decides each step on the screen (what to click next, is it done). "auto": the same models, looking at the window every time;
+# about two seconds a step. Without one of them connected, or with "jev", the decision engine above: 0.2 s, but it guesses in windows
+# whose buttons have no names. Or one model, as "provider:model".
+decides = "auto"
 
 # Automatic model routing with Jev (alice/providers/jev_route.py). For every message Jev gives a few small judgements
 # (is it code, how much thinking, how many steps, is it chat); the code layer picks:

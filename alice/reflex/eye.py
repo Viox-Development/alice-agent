@@ -91,11 +91,16 @@ def model_for(router: Any, setting: str = "auto") -> str:
         return ""
     if setting.lower() not in ("auto", "true"):
         return setting
+    return next(iter(models_for(router)), "")
+
+
+def models_for(router: Any) -> list[str]:
+    """The connected models that were measured to point well, the surest first."""
     try:
         order = list(router.chain("vision"))
     except Exception:  # noqa: BLE001 - no such order here
-        return ""
-    return next((ref for name in POINTS for ref in order if name in ref), "")
+        return []
+    return [ref for name in POINTS for ref in order if name in ref]
 
 
 def for_loop(router: Any, config: Any) -> Callable[[str, Any], tuple[float, float] | None] | None:

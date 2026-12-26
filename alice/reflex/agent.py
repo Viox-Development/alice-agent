@@ -31,6 +31,7 @@ from typing import Any, Callable, Sequence
 
 from alice.decider import Box, Choice, DeciderError, Noul, padded_fraction, prepare_image
 from alice.reflex import chain
+from alice.reflex.seer import SURE_MIN
 from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
 from alice.reflex.verify import needs_gate
@@ -238,6 +239,8 @@ class ScreenAgent:
         self.consult: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         # A model that sees, asked where the thing is when no name on the screen fits (alice/reflex/eye.py): (goal, picture) -> (x, y) | None.
         self.eye: Callable[[str, Any], tuple[float, float] | None] | None = None
+        # A model that sees decides the steps itself instead of the decision engine (alice/reflex/seer.py); None: the engine does.
+        self.seer: Any = None
         # Function that splits a multi-part goal into short sequential steps (goal -> step list). See _run_plan.
         self.plan: Callable[[str], list[str]] | None = None
         self.evidence: list[dict[str, Any]] = []
@@ -292,7 +295,16 @@ class ScreenAgent:
 
         return wait
 
+    def use_seer(self, seer: Any) -> None:
+        """Let this model decide. It reads any language, sees the whole goal and says itself when it is stuck: a translation, a
+        plan made without the screen and an adviser that knows the screen by its words only would be guesses on top."""
+        self.seer = seer
+        if seer is not None:
+            self.translate = self.plan = self.consult = None
+
     def _can_see(self, scr: Screen) -> bool:
+        if self.seer is not None:
+            return self.visual and scr.image is not None
         return (self.visual and scr.image is not None and callable(getattr(self.obs, "click_at", None))
                 and bool(getattr(self.decider, "supports_images", False)))
 
@@ -949,7 +961,10 @@ class ScreenAgent:
                                       vision_available=vision_ok or eye_ok,
                                       game=self.track_changes or self.stop_after_change)
             self.tiers.append(route.tier)
-            see = route.vision and vision_ok  # a screenshot (and pixel actions) only when the structured route is not enough
+            seer = self.seer if vision_ok else None
+            if self.seer is not None and seer is None:
+                return ReflexResult("needs_help", step - 1, "there is no picture of this window to look at", log, scr.title, scr.location)
+            see = (route.vision or seer is not None) and vision_ok  # a screenshot (and pixel actions) only when the structured route is not enough
             if route.vision and eye_ok:  # one look instead of a decision, a box and a closer look
                 res = self._eye_click(step, scr, goal, log, history)
                 if res is not None:
@@ -974,8 +989,8 @@ class ScreenAgent:
             compare: tuple[str, str] | None = None
             if see:
                 state["screen"] = SCREEN_REF
-                images = {SCREEN_REF: prepare_image(scr.image)}
-                if self.track_changes and history and start_image is not None:
+                images = {SCREEN_REF: seer.picture(scr.image) if seer is not None else prepare_image(scr.image)}
+                if seer is None and self.track_changes and history and start_image is not None:
                     # Before/after (Cradle, EFR): let Jev compare changes without text (a card opened, a unit moved) by looking.
                     state["screen_at_start"] = START_REF
                     images[START_REF] = prepare_image(start_image)
@@ -991,8 +1006,15 @@ class ScreenAgent:
                                            f"{type(self.decider).__name__}:{getattr(self.decider, 'names', '')}")
                          if images is None and self.cache is not None else None)
             try:
-                d = self._decide(state, questions, images, cache_key=cache_key)
+                if seer is not None:
+                    d = seer.decide(state, questions, images, items=scr.items)
+                    if self._clocks is not None:
+                        self._clocks.mark_intent(tier="s2")
+                else:
+                    d = self._decide(state, questions, images, cache_key=cache_key)
             except DeciderError as e:
+                if seer is not None:
+                    return ReflexResult("error", step - 1, f"the model that looks at the screen did not answer: {e}", log, scr.title, scr.location)
                 if images is None:
                     return ReflexResult("error", step - 1, f"decision engine error: {e}", log, scr.title, scr.location)
                 self.visual = False  # the image request was refused: continue without images for this run
@@ -1011,8 +1033,8 @@ class ScreenAgent:
             last_conf, last_missing, last_key = act.confidence, missing, cache_key
             if "changed_as_asked" in a:  # visual comparison: did the wanted change happen (the code counts either verdict as enough)
                 done = max(done, a["changed_as_asked"].value)
-            item = _pick(a, "item", scr.items)
-            if item is not None and "item" in a:
+            item = _pick(a, "item", scr.items) if seer is None else d.seen
+            if seer is None and item is not None and "item" in a:
                 item = self._steady_item(state, scr, a["item"], images, dead.get(sig, set())) or item
             self._say(f"[{step}] {act.value} {item.describe() if item and act.value != 'press_key' else ''}"
                       f"{a['key'].value if act.value == 'press_key' else ''} (confidence {act.confidence:.2f}, "
@@ -1029,7 +1051,7 @@ class ScreenAgent:
                          "item": item.describe() if item else None,
                          "item_conf": round(a["item"].confidence, 3) if "item" in a else None,
                          "key": a["key"].value if act.value == "press_key" else None, "done": round(done, 3),
-                         "missing": round(missing, 3), "ms": round(ms), "visual": see,
+                         "missing": round(missing, 3), "ms": round(ms), "visual": see, "by": d.engine,
                          "changed_as_asked": round(a["changed_as_asked"].value, 3) if "changed_as_asked" in a else None,
                          "list": [f"{i.key} {i.describe()}" + (f" @{tuple(round(v, 3) for v in i.rect)}" if i.rect else "")
                                   for i in scr.items]})
@@ -1057,6 +1079,9 @@ class ScreenAgent:
             if (ended := self._ended(step - 1, log, scr)) is not None:  # said while the decision was made
                 return ended
             choice = act.value
+            if seer is not None and (d.why or act.confidence < SURE_MIN):
+                what = f"it would {choice.replace('_', ' ')}" + (f" {item.describe(False)}" if item is not None else "")
+                return ReflexResult("needs_help", step - 1, d.why or f"not sure enough to act ({act.confidence:.2f}): {what}", log, scr.title, scr.location)
             if missing >= MISSING_MIN and choice in ("click", "double_click", "right_click", "type_text", "drag"):
                 choice = (VISUAL_DRAG if choice == "drag" and "drag_source" in a else VISUAL_ACTION) if see else ""
             if choice in TOUCHING and no_touch_goal(goal, en):
@@ -1127,7 +1152,8 @@ class ScreenAgent:
             if choice == "type_text":
                 # Where to type is asked separately: on the "item" question Jev picked 'Desktop' in Explorer's left tree
                 # and "typed" there (it was clicked and the Desktop opened).
-                item = _pick(a, "field", [i for i in scr.items if i.editable]) or item
+                if seer is None:
+                    item = _pick(a, "field", [i for i in scr.items if i.editable]) or item
                 if item is not None and not_a_field(item):
                     # There is no text field in the list and the chosen element is a button: clicking and typing would submit an empty form.
                     return ReflexResult("needs_help", step - 1, f"the field to type in isn't in the list ('{item.label[:40]}' is a "
@@ -1153,7 +1179,7 @@ class ScreenAgent:
             stopped = self._gate(choice, item, a, goal, step, log, scr)
             if stopped is not None:
                 return stopped
-            drop = _pick(a, "drop", scr.items) if choice == "drag" else None
+            drop = None if choice != "drag" else d.drop if seer is not None else _pick(a, "drop", scr.items)
             # The same action on the same screen a third time: a loop. In Unciv it went back and forth between 'Pick a
             # tech!' and 'Close' for 15 steps; since every click changed the screen, the "screen did not change" guard
             # did not catch it.
@@ -1189,7 +1215,7 @@ class ScreenAgent:
                 self._mark_action()
                 t_act = time.monotonic()
                 if "t_act" not in self.timing:
-                    self.timing.update(t_act=t_act, pick_ms=round((t_act - t_obs) * 1000 - obs_ms, 1), how="jev")
+                    self.timing.update(t_act=t_act, pick_ms=round((t_act - t_obs) * 1000 - obs_ms, 1), how="jev" if seer is None else "seer")
                 with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
                     self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
                 self.timing.setdefault("act_ms", round((time.monotonic() - t_act) * 1000, 1))
@@ -1796,12 +1822,14 @@ def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = No
     agent.cache = decision_cache  # process-wide: a tool call repeated on the same screen reuses S1's decision (#1359)
     state = getattr(ctx, "state", None)
     agent.execution_mode = str((state.get("execution_mode") if isinstance(state, dict) else None) or "drive")
-    from alice.reflex import eye
+    from alice.reflex import eye, seer
 
     agent.eye = eye.for_loop(ctx.router, ctx.config) if getattr(observer, "kind", "") == "desktop" else None
     agent.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
     if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):
         agent.plan = make_planner(ctx.router)  # multi-part goals: split into steps, verify each
+    if getattr(observer, "kind", "") == "desktop":
+        agent.use_seer(seer.for_loop(ctx.router, ctx.config))
     return agent
 
 

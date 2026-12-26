@@ -186,13 +186,16 @@ class Game(Tool):
         from alice.reflex.agent import ScreenAgent, make_translator
         from alice.reflex.game import code_lessons, reflect
         from alice.reflex.loop import make_text_writer
+        from alice.reflex.seer import for_loop
         from alice.tools.meta import reflex_verdict
 
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
+        looks = for_loop(ctx.router, getattr(ctx, "config", None))
         agent = ScreenAgent(self._observer(ctx, sess, goal), ctx.decider, make_text_writer(ctx.router),
-                            make_translator(ctx.router), emit=ctx.emit, trace_path=alice_home() / "reflex-trace.jsonl")
+                            None if looks else make_translator(ctx.router), emit=ctx.emit, trace_path=alice_home() / "reflex-trace.jsonl")
         agent.track_changes = True
+        agent.seer = looks  # it sees the board, Jev reads words off it
         agent.stop_after_change = intent is not None  # move = first screen-changing action; verify via the board
         why =f"\n\nThis move was chosen because: {intent.get('why', '')}\nExpected: {intent.get('expect', '')}" \
             if intent else ""
