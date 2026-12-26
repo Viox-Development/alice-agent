@@ -393,6 +393,7 @@ def test_quick_bar_registers_the_live_shortcut(monkeypatch):
 HTML = (STATIC / "live.html").read_text(encoding="utf-8")
 CSS = (STATIC / "live.css").read_text(encoding="utf-8")
 JS = (STATIC / "live.js").read_text(encoding="utf-8")
+VIEW = (STATIC / "live-view.js").read_text(encoding="utf-8")  # what it looks like
 
 
 def test_page_is_drawn_with_the_design_language():
@@ -450,10 +451,12 @@ def test_what_is_open_and_the_bar_are_one_surface():
     rules = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
     assert "position: absolute" not in re.search(r"\.lv-menu \{[^}]*\}", rules).group(0)
     # one scale: 2 (two lines of one thing), 4, 8, 12, 16; where a round thing meets a round end the distance follows the shape
-    own = {"0", "2px", "14px", "20px", "36px", "52px", "10px", "1px"}
+    own = {"0", "1px", "2px", "4px", "6px", "8px", "7px", "10px", "14px", "20px", "34px"}
     for prop, value in re.findall(r"\b(gap|padding(?:-[a-z-]+)?|margin(?:-[a-z-]+)?): ([^;]+);", rules):
-        for part in re.sub(r"calc\([^)]*\)*|var\([^)]*\)", "", value).split():
-            assert part.lstrip("-") in own | {"auto"} or part in ("-6px", "-3px"), (prop, value)
+        while "(" in value:  # what a token or a sum gives is on the scale
+            value = re.sub(r"[a-z-]*\([^()]*\)", "", value)
+        for part in value.split():
+            assert part.lstrip("-") in own | {"auto"}, (prop, value)
 
 
 def test_page_has_the_bar_card_and_menu():
@@ -466,8 +469,8 @@ def test_page_has_the_bar_card_and_menu():
 def test_every_mode_has_a_tint_name_and_icon():
     for mode in MODES:
         key = mode if re.fullmatch(r"\w+", mode) else json.dumps(mode)
-        assert re.search(rf"\b{key}: \{{ tint: \"\w+\"", JS), mode
-        assert re.search(rf"\b{key}: '<", JS), mode
+        assert re.search(rf"\b{key}: \{{ tint: \"\w+\"", VIEW), mode
+        assert re.search(rf"\b{key}: '<", VIEW), mode
 
 
 def test_safety_gate_question_shows_in_the_bar_with_its_countdown():

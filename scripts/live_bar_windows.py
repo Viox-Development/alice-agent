@@ -355,7 +355,7 @@ class Check:
                              f"{', scrolls ' + str(got['over']) if any(v > 2 for v in got['over']) else ''}){' ' + json.dumps(bad) if bad else ''}")
         return ImageGrab.grab((max(0, left - 16), max(0, top - 16), right + 16, bottom + 16))
 
-    def looks(self, where: str, themes: tuple[str, ...] = ("light", "dark"), high: bool = False) -> None:
+    def looks(self, where: str, themes: tuple[str, ...] = ("dark",), high: bool = False) -> None:
         """Every state in one window, one after the other."""
         import ctypes
 

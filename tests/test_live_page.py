@@ -30,13 +30,13 @@ JOB = """send({ type: "user" }); send({ type: "busy", value: true }); state.busy
 
 def test_the_step_is_the_line_and_the_answer_leaves_by_itself(tmp_path):
     got = page(tmp_path, JOB + """
-      const working = [line(), card(), $.stop.hidden, $.close.hidden];
+      const working = [line(), card(), $.stop.hidden];
       finish("Mail is open.");
       const done = [line(), card()];
       await wait(3000); const still = card();
       await wait(9000);
       out({ working, done, still, later: [line(), card()] });""")
-    assert got == {"working": ["Opening Mail", None, False, True], "done": ["Done", "Mail is open."], "still": "Mail is open.", "later": ["", None]}
+    assert got == {"working": ["Opening Mail", None, False], "done": ["Done", "Mail is open."], "still": "Mail is open.", "later": ["", None]}
 
 
 def test_a_short_answer_that_stands_beside_the_pointer_too_leaves_the_bar_sooner(tmp_path):
@@ -64,7 +64,7 @@ def test_nothing_of_an_old_error_is_left_in_a_new_job(tmp_path):
       const failed = [line(), card()];
       send({ type: "user" });
       out({ error, answer, failed, next: [line(), card()] });""")
-    assert got == {"error": "model x failed, trying the next", "answer": "First words The answer", "failed": ["Stopped", "it broke"], "next": ["Thinking…", None]}
+    assert got == {"error": "model x failed, trying the next", "answer": "First words The answer", "failed": ["Something went wrong", "it broke"], "next": ["Thinking…", None]}
 
 
 def test_an_error_shows_even_after_the_card_was_put_away(tmp_path):
@@ -96,17 +96,17 @@ def test_a_question_asked_before_the_bar_opened_is_shown_and_can_be_answered(tmp
 def test_a_question_comes_before_what_was_open_in_the_card(tmp_path):
     assert page(tmp_path, JOB + """L.privacy = { models: [], speech: [], permissions: [] }; L.privacyOpen = true; win.LIVE.draw();
       send({ type: "permission", id: "p", name: "safety_gate", pill: true, summary: "Send the mail", seconds: 10 });
-      out([$.privacy.hidden, $.ask.hidden, $.cardTitle.textContent]);""") == [True, False, "ALICE needs you"]
+      out([$.privacy.hidden, $.ask.hidden, $.cardHead.hidden]);""") == [True, False, True]  # it is answered, not put away
 
 
 def test_when_alice_is_gone_the_bar_says_so_and_can_be_closed(tmp_path):
     got = page(tmp_path, JOB + """
       down = true; await wait(1500); const early = line();
       await wait(3000);
-      const gone = [line(), $.stop.hidden, $.close.hidden];
+      const gone = [line(), $.stop.hidden]; key("keydown", { key: "Escape" }); const closed = asked.some((a) => a[0] === "hide");
       down = false; state.busy = false; await wait(3100);
-      out({ early, gone, back: line() });""")
-    assert got == {"early": "Opening Mail", "gone": ["ALICE isn't running. Close this bar and open it again", True, False], "back": ""}
+      out({ early, gone, closed, back: line() });""")
+    assert got == {"early": "Opening Mail", "gone": ["ALICE isn't running. Close this bar and open it again", True], "closed": True, "back": ""}
 
 
 def test_words_that_could_not_be_sent_wait_in_the_field(tmp_path):
@@ -201,10 +201,9 @@ def test_a_window_that_is_cut_to_shape_shows_it_at_once(tmp_path):
     assert got[0] == ["window", 592, ""] and ["cut", 1] in got and not [d for d in got if d[0] == "slide"]
 
 
-def test_the_bar_wears_the_look_chosen_in_alice(tmp_path):
-    got = page(tmp_path, """const look = () => doc.documentElement.dataset.theme || "system"; const seen = [look()];
-      for (const theme of ["dark", "light", "system"]) { send({ type: "live", theme }); seen.push(look()); } out(seen);""")
-    assert got == ["system", "dark", "light", "system"]
+def test_the_bar_is_dark_on_every_desktop():
+    html = (HERE.parent / "alice" / "app" / "static" / "live.html").read_text(encoding="utf-8")
+    assert '<html lang="{{LANG}}" data-theme="dark">' in html  # mode.js gives it the dark colours
 
 
 def test_what_alice_answers_while_she_works_is_shown(tmp_path):
@@ -229,7 +228,7 @@ def test_a_failed_request_is_not_done_and_its_reason_waits_to_be_read(tmp_path):
       send({ type: "user" }); send({ type: "stream_end", text: "Again.", failed: true }); state.busy = false; send({ type: "busy", value: false });
       $.cardHide.click();
       out({ failed, later, next, left: card() });""")
-    assert got == {"failed": ["Stopped", "No model could answer.", True], "later": ["Stopped", "No model could answer."],
+    assert got == {"failed": ["Something went wrong", "No model could answer.", True], "later": ["Something went wrong", "No model could answer."],
                    "next": ["Done", "Mail is open."], "left": None}
 
 
@@ -250,7 +249,7 @@ def test_files_dropped_or_pasted_go_with_the_next_message(tmp_path):
     got = page(tmp_path, FILES + """
       doc.fire("dragenter", { dataTransfer: { types: ["Files"] } }); const over = [line(), $.shell.dataset.drop];
       drop(file("teklif.pdf", 10, "application/pdf"), file("not.txt")); await wait(50);
-      const dropped = [names(), $.card.hidden, line(), $.shell.dataset.drop, $.cardTitle.textContent];
+      const dropped = [names(), $.card.hidden, line(), $.shell.dataset.drop];
       doc.fire("paste", { clipboardData: { files: [file("ses.mp3")] } }); await wait(50);
       $.files.children[2].children[2].click(); await wait(50);  // taken back
       $.q.value = "özetle"; $.q.fire("keydown", { key: "Enter" }); await wait(50);
@@ -258,7 +257,7 @@ def test_files_dropped_or_pasted_go_with_the_next_message(tmp_path):
       drop(file("a.zip")); await wait(50); $.q.fire("keydown", { key: "Enter" }); await wait(50);  // no words: the file is the message
       out({ over, dropped, first, after: names(), second: sends()[1], forgot: posts.filter((p) => p[1].cancel).map((p) => p[1].id) });""")
     assert got["over"] == ["Let go to attach", "true"]
-    assert got["dropped"] == [["teklif.pdf", "not.txt"], False, "", "false", "Goes with your next message"]
+    assert got["dropped"] == [["teklif.pdf", "not.txt"], False, "", "false"]
     assert got["first"] == [{"text": "özetle", "sid": "alice-live", "files": [{"id": "id1", "name": "teklif.pdf"}, {"name": "not.txt", "text": "selam"}]}]
     assert got["after"] is None and got["forgot"] == ["id2"]
     assert got["second"] == {"text": "", "sid": "alice-live", "files": [{"id": "id3", "name": "a.zip"}]}
@@ -292,7 +291,7 @@ def test_with_the_microphone_open_files_go_to_the_live_model_and_stay_until_they
     assert got["after"] is None and "too large" in got["said"]
 
 
-TALK = """const rows = () => $.talk.hidden ? [] : $.talk.children.map((c) => c.dataset.who + (c.dataset.past === "true" ? " before" : "") + ": " + c.textContent);
+TALK = """const rows = () => [$.you.textContent, $.reply.textContent];
       const says = (...t) => { send({ type: "stream_start" }); for (const x of t) send({ type: "delta", text: x }); };
       const over = async () => { state.busy = false; send({ type: "busy", value: false }); await wait(50); };
       const asks = (t) => { state.busy = true; send({ type: "user", text: t }); send({ type: "busy", value: true }); };
@@ -304,30 +303,96 @@ def test_a_sentence_goes_on_over_the_steps_and_stands_under_what_it_answers(tmp_
       asks("2048 oyna"); says("Dizilim fena değil. Aşağı ve sağa ");
       send({ type: "tool_start", id: "t1", name: "hands", summary: "key down" }); send({ type: "tool_end", id: "t1", name: "hands" });
       says("yaparak taşları ", "köşeye sıkıştıralım."); send({ type: "stream_end", text: "yaparak taşları köşeye sıkıştıralım." }); await wait(50);
-      out([rows(), $.reply.textContent]);""")
-    assert got == [["you: 2048 oyna"], "Dizilim fena değil. Aşağı ve sağa yaparak taşları köşeye sıkıştıralım."]
+      out(rows());""")
+    assert got == ["2048 oyna", "Dizilim fena değil. Aşağı ve sağa yaparak taşları köşeye sıkıştıralım."]
 
 
-def test_the_exchanges_before_stand_above_the_new_one_and_are_not_shown_for_long(tmp_path):
+def test_only_what_is_said_now_stands_in_the_card(tmp_path):
+    """What was said before is in ALICE's own window."""
     got = page(tmp_path, TALK + """
-      for (const [a, b] of [["bir", "Bir."], ["iki", "İki."], ["üç", "Üç."]]) { asks(a); says(b); await over(); }
-      const three = [rows(), $.reply.textContent];
-      await wait(200000); asks("dört"); const waits = $.talk.hidden; says("Dört."); await wait(50);
-      out({ three, waits, later: rows() });""")
-    assert got["three"] == [["you before: bir", "alice before: Bir.", "you before: iki", "alice before: İki.", "you: üç"], "Üç."]
-    assert got["waits"] and got["later"] == ["you: dört"]
+      for (const [a, b] of [["bir", "Bir."], ["iki", "İki."]]) { asks(a); says(b); await over(); }
+      const two = rows(); asks("üç"); const waits = $.says.hidden; says("Üç."); await wait(50); out([two, waits, rows()]);""")
+    assert got == [["iki", "İki."], True, ["üç", "Üç."]]
 
 
-def test_what_is_said_while_she_works_gets_a_bubble_of_its_own(tmp_path):
+def test_what_is_said_while_she_works_takes_the_place_of_what_was_said_before(tmp_path):
     got = page(tmp_path, TALK + """
       asks("listeyi temizle"); says("Başlıyorum."); send({ type: "user", text: "ilk satır kalsın", steer: true });
       send({ type: "user", text: "ilk satır kalsın", steer: true });  // told twice, by the ear and by the chat
-      says("Tamam, ilki kalıyor."); await wait(50); out([rows(), $.reply.textContent]);""")
-    assert got == [["you before: listeyi temizle", "alice before: Başlıyorum.", "you: ilk satır kalsın"], "Tamam, ilki kalıyor."]
+      says("Tamam, ilki kalıyor."); await wait(50); out(rows());""")
+    assert got == ["ilk satır kalsın", "Tamam, ilki kalıyor."]
 
 
 def test_a_turn_she_begins_herself_has_no_words_of_the_user(tmp_path):
     got = page(tmp_path, TALK + """
       asks("bir"); says("Bir."); await over(); state.busy = true; send({ type: "report", kind: "system_note", text: "x" }); send({ type: "busy", value: true });
-      says("Devam ediyorum."); await wait(50); out([rows(), $.reply.textContent]);""")
-    assert got == [["you before: bir", "alice before: Bir."], "Devam ediyorum."]
+      says("Devam ediyorum."); await wait(50); out(rows());""")
+    assert got == ["", "Devam ediyorum."]
+
+
+# ------------------------------------------------------------------ what went wrong before the bar was drawn anew
+ASK = 'send({ type: "permission", id: "p", name: "safety_gate", pill: true, summary: "Send the mail", seconds: 10 });'
+
+
+def test_a_question_is_never_behind_a_menu(tmp_path):
+    assert page(tmp_path, JOB + "$.mode.click(); const open = !$.menu.hidden; " + ASK
+                + " out([open, $.menu.hidden, $.card.hidden, $.ask.hidden]);") == [True, True, False, False]
+
+
+def test_stopped_by_the_user_is_not_done(tmp_path):
+    got = page(tmp_path, JOB + """$.stop.click(); await settle(); state.busy = false; send({ type: "busy", value: false });
+      const stopped = [line(), $.live.dataset.phase]; await wait(20000); const later = line();
+      send({ type: "user" }); finish("Mail is open."); out([stopped, later, line()]);""")
+    assert got == [["Stopped", "stopped"], "", "Done"]
+
+
+def test_a_button_is_not_replaced_while_it_is_pressed(tmp_path):
+    assert page(tmp_path, JOB + """send({ type: "ask_choice", id: "c", question: "Which?", options: ["A", "B"] });
+      const a = $.choiceBtns.children[0]; win.LIVE.draw(); const same = a === $.choiceBtns.children[0];
+      send({ type: "ask_choice", id: "d", question: "Which?", options: ["A", "C"] });
+      out([same, $.choiceBtns.children.map((b) => b.textContent)]);""") == [True, ["A", "C"]]
+
+
+def test_what_is_typed_stays_when_something_else_is_sent(tmp_path):
+    """A spoken request emptied the field; so did an answer that came while the user wrote on."""
+    assert page(tmp_path, """$.q.value = "half a sen"; ctx.words = "open my mail"; vm.runInContext('send(words, "", { via: "voice" })', ctx); await settle();
+      const spoken = $.q.value; $.q.fire("keydown", { key: "Enter" }); $.q.value = "half a sentence more"; await settle(); const more = $.q.value;
+      $.q.fire("keydown", { key: "Enter" }); await settle(); out([spoken, more, $.q.value]);""") == ["half a sen", "half a sentence more", ""]
+
+
+def test_enter_twice_sends_once(tmp_path):
+    assert page(tmp_path, """$.q.value = "open my mail"; $.q.fire("keydown", { key: "Enter" }); $.q.fire("keydown", { key: "Enter" }); await settle();
+      out(posts.filter((p) => p[0] === "/api/send").length);""") == 1
+
+
+def test_that_the_user_has_the_mouse_can_be_put_away(tmp_path):
+    got = page(tmp_path, JOB + """state.taken = true; state.busy = false; await wait(1100); const shown = [$.card.hidden, $.taken.hidden, line()];
+      $.cardHide.click(); await wait(9000); out([shown, [$.card.hidden, line()]]);""")
+    assert got == [[False, False, "Stopped"], [True, ""]]
+
+
+def test_a_plan_shows_although_the_card_was_put_away_and_comes_back_when_it_could_not_be_sent(tmp_path):
+    got = page(tmp_path, JOB + """send({ type: "stream_start" }); send({ type: "delta", text: "First" }); $.cardHide.click(); const away = $.card.hidden;
+      send({ type: "tool_end", id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview:\\n1. Open Mail", options: ["Run live", "Cancel"] } });
+      state.busy = false; send({ type: "busy", value: false }); const plan = [$.card.hidden, $.plan.hidden];
+      reply = () => ({ ok: false, error: "no model" }); $.planYes.click(); await settle();
+      out({ away, plan, failed: [$.plan.hidden, $.steps.children.length, $.q.value, card()] });""")
+    assert got == {"away": True, "plan": [False, False], "failed": [False, 1, "", "no model"]}
+
+
+def test_esc_closes_what_is_open_before_the_bar(tmp_path):
+    got = page(tmp_path, """const esc = () => { key("keydown", { key: "Escape" }); return asked.some((a) => a[0] === "hide"); };
+      L.commands = []; win.LIVE.draw(); const panel = [esc(), $.card.hidden];
+      $.q.value = "half a sentence"; const written = [esc(), line()]; const again = esc(); out([panel, written, again]);""")
+    assert got == [[False, True], [False, "Esc again closes ALICE Live"], True]
+
+
+def test_a_question_nobody_answered_says_it_was_not_done(tmp_path):
+    assert page(tmp_path, JOB + ASK + 'send({ type: "permission_done", id: "p", pill: "timeout" }); out([$.card.hidden, line()]);') == [
+        True, "Nobody answered in time, so it wasn't done"]
+
+
+def test_a_question_that_is_over_leaves_although_its_end_was_not_heard(tmp_path):
+    assert page(tmp_path, JOB + "state.pending = [{ id: 'p', type: 'permission' }]; await wait(100); " + ASK
+                + " await wait(1500); const waits = $.ask.hidden; state.pending = []; await wait(3000); out([waits, $.ask.hidden, line()]);") == [
+        False, True, "Opening Mail"]

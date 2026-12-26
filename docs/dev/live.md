@@ -1,7 +1,7 @@
 # Live and the live voice
 
 What is behind the [ALICE Live](../guide/live.md) bar and "Hey Alice". The bar itself is `alice/app/live.py` with
-`live.html`, `live.css` and `live.js`; the voice side is in `alice/voice/`.
+`live.html`, `live.css`, `live-view.js` (what it looks like) and `live.js`; the voice side is in `alice/voice/`.
 
 ## How a request runs
 

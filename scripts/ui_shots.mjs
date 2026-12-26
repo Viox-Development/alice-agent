@@ -891,9 +891,13 @@ const LIVE_SCENES = {
   micnote: [["micnote"]],
   error: [["user"], ["busy", true], ["error", "Gemini Live couldn't be reached: the connection was refused"], ["busy", false]],
   gone: [["gone"]],
+  // stopped by the user; a permission with several answers; words written over what she would say
+  stopped: [["user", "Sort my downloads"], ["busy", true], ["tool", "t1", "Opening the Downloads folder"], ["stopped"], ["busy", false]],
+  choice: [["user", "Clean up the folder"], ["busy", true], ["choice", "Which files may go?", ["Everything older than a year", "Only the installers", "Nothing"]]],
+  typing: [["typed", "Open my calendar and move the dentist to Friday"]],
 };
 async function liveShots() {
-  const ctx = await browser.newContext({ viewport: { width: 640, height: 460 }, deviceScaleFactor: 1.5, reducedMotion: "reduce", bypassCSP: true });
+  const ctx = await browser.newContext({ viewport: { width: 400, height: 640 }, deviceScaleFactor: 1.5, reducedMotion: "reduce", bypassCSP: true });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`live: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error") errors.push(`live console: ${m.text()}`); });
@@ -917,7 +921,6 @@ async function liveShots() {
       });
     }
     shot = theme;
-    await setTheme(page, theme);
     const tag = lang === "en" ? theme : `${lang}-${theme}`;
     for (const [name, steps] of Object.entries(LIVE_SCENES)) {
       try {
@@ -927,15 +930,16 @@ async function liveShots() {
             ? "radial-gradient(60% 80% at 20% 10%, #3b4a6b, transparent), linear-gradient(160deg, #1c2233, #2d2238 60%, #3a2b26)"
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
-          Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", talk: [], you: "", lead: "", piece: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, gone: false, note: "", micNote: null, one: true, oneKey: true, hears: { state: "", said: "" }, confirmEach: false, privacyOpen: false, privacy: null, attached: null, files: [], dropping: false, commands: null, partial: "",
+          Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", you: "", lead: "", piece: "", replyErr: false,
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, gone: false, note: "", micNote: null, one: true, oneKey: true, hears: { state: "", said: "" }, halted: false, takenSeen: false, replyStays: false, confirmEach: false, privacyOpen: false, privacy: null, attached: null, files: [], dropping: false, commands: null, partial: "",
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
-          document.getElementById("menu").hidden = true;
+          openMenu(false);
+          document.getElementById("q").value = "";
           document.getElementById("shell").dataset.drop = "false";
           document.getElementById("files").replaceChildren();
-          document.documentElement.style.removeProperty("--lv-level");
+          document.getElementById("live").style.removeProperty("--lv-level");
           for (const [k, a, b] of steps) {
-            if (k === "menu") document.getElementById("mode").click();
+            if (k === "menu") openMenu(true);
             else if (k === "mode") L.mode = a;
             else if (k === "user") h.user({ text: a });
             else if (k === "says") { h.stream_start({}); h.delta({ text: a }); }
@@ -991,6 +995,9 @@ async function liveShots() {
             else if (k === "hearing") L.hears = { state: "hearing", said: a };
             else if (k === "error") h.info({ level: "err", text: a });
             else if (k === "gone") L.gone = true;
+            else if (k === "stopped") L.halted = true;
+            else if (k === "typed") document.getElementById("q").value = a;
+            else if (k === "choice") h.ask_choice({ id: "c1", question: a, options: b });
             else if (k === "micnote") L.micNote = { title: "No sound from Microphone (Realtek(R) Audio)", text: "Check that it isn't muted and that it is the input chosen in Windows' sound settings." };
             else if (k === "ear") { L.ear = L.listening = true; L.phase = "listening"; }
             else if (k === "listen") { L.listening = true; L.phase = "listening"; document.getElementById("live").style.setProperty("--lv-level", "0.6"); }
