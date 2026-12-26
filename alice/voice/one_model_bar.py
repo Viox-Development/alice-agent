@@ -1741,11 +1741,12 @@ class Ear:
         known = [t for t in (self._last_word, heard_at) if t > 0]
         return min(*known, before) if known else None
 
-    def answered(self) -> None:
-        """A step or a sentence came for what was said."""
+    def answered(self, kept: bool = False) -> None:
+        """A step or a sentence came for what was said. `kept`: nothing came of it, so what is attached waits for the next words."""
         self._due, self._words = 0.0, ""
         self._waiting(False)
-        self.attached = None
+        if not kept:
+            self.attached = None
         self._until = time.monotonic() + self.LATE  # its turn is about to begin
         self._say("listening")
         self.missed = ""
@@ -1894,9 +1895,7 @@ class Ear:
             return
         self._failures += 1
         self._reason = why
-        limited = LiveError(why).limited
-        hopeless = s is None or live_models.unpaid(s.cfg) or (limited and not live_models.fresh(s.cfg))
-        if hopeless or self._failures >= self.TRIES:
+        if self._hopeless(why, s) or self._failures >= self.TRIES:
             self.log(f"live bar: the live model can't be used ({why[:300]})")
             self.close(FAILED + why)
             return
@@ -1905,6 +1904,10 @@ class Ear:
             self._wait[:0] = s.sound
         self._ended = False
         self._open()
+
+    def _hopeless(self, why: str, s: Any) -> bool:
+        """Another connection would end the same way."""
+        return s is None or bool(live_models.unpaid(s.cfg)) or (LiveError(why).limited and not live_models.fresh(s.cfg))
 
     def _give_up(self, s: BarSession) -> None:
         """No answer came for so long that the user is told to say it again. It must not come after all, so this connection

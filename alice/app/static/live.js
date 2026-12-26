@@ -70,6 +70,7 @@ const live = {
   // the microphone stays open and the one live model listens until it is pressed again (#1590)
   ear: false,
   one: false,  // [live] one_model is on: the sound goes to it and to nobody else
+  opens: false,  // without it: a press opens the microphone for ChatGPT's live voice until the next one, the same way
   oneKey: false,  // there is a Gemini key, so it can be turned on in the menu
   // what the open microphone hears (Ear in alice/voice/one_model_bar.py): {state, said}; and what is wrong with the
   // microphone or the way it takes, said in the card until the next words come through: {title, text}
@@ -391,7 +392,7 @@ function drawPrivacy() {
     ...(one ? [privLine("mic", _("Your voice, your words, your screen and your files, live"), oneModelText(one)),
       privLine("text", _("A job the live model hands over"), _("To the chat model: {models}", { models }))]
       : [privLine("text", _("What you type, say or attach"), _("To the chat model: {models}", { models })),
-    privLine("mic", _("Your voice, while you talk"), p.voice
+    privLine("mic", p.opens ? _("Your voice, while the microphone is on") : _("Your voice, while you talk"), p.voice
       ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: p.voice, speech })
       : _("To speech-to-text: {speech}", { speech }))]),
     privLine("monitor", _("The screen, when ALICE looks at it"), p.vision
@@ -679,6 +680,7 @@ function applyState(s) {
   if (typeof s.confirm_each === "boolean") live.confirmEach = s.confirm_each;
   if (typeof s.stream === "boolean") live.stream = s.stream;
   if (typeof s.one === "boolean") live.one = s.one;
+  if (typeof s.opens === "boolean") live.opens = s.opens;
   if (typeof s.one_key === "boolean") live.oneKey = s.one_key;
   if (typeof s.beside === "number") live.beside = s.beside;
   if (typeof s.theme === "string") applyTheme(s.theme);
@@ -1353,6 +1355,11 @@ async function startOne(open) {
   if (!one || one.out !== out) { if (r && r.id) api("/api/live/voice/cancel", { id: r.id }); return; }  // closed meanwhile
   if (!r || !r.live) {
     closeOne();
+    if (r && r.record && open) {  // no live voice after all: this press makes one recording
+      live.opens = false;
+      if (wantRec) startRec(true);
+      return;
+    }
     notGemini((r && (r.why || r.error)) || "");
     draw();
     return;
@@ -1420,7 +1427,7 @@ let dropRec = () => {};  // gives the microphone back without sending anything
 async function startRec(open) {
   wantRec = true;
   if (live.privacyOpen) closePrivacy();  // read: what the microphone does or can't do is said in its place
-  if (live.one) { startOne(open === true); return; }
+  if (live.one || (open === true && live.opens)) { startOne(open === true); return; }
   if (rec || opening || one) return;
   opening = true;
   live.hears = { state: "", said: "" };

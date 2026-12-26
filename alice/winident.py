@@ -21,6 +21,7 @@ from typing import Any, Callable
 from xml.sax.saxutils import escape
 
 AUMID = "Viox.ALICE"
+STAMPED = AUMID + " taskbar"  # what `_stamp_existing` has done
 DISPLAY_NAME = "ALICE"
 REG_KEY = "Software\\Classes\\AppUserModelId\\" + AUMID
 
@@ -115,12 +116,27 @@ def stamp_shortcut(paths: list[Path], aumid: str = AUMID) -> bool:
 
 
 def shortcut_paths() -> list[Path]:
-    """ALICE.lnk on the Start menu and the desktop (where `alice shortcut` / the installer put them), if they exist."""
-    return [p / "ALICE.lnk" for p in (_shell_folder(0x02), _shell_folder(0x10)) if p and (p / "ALICE.lnk").is_file()]
+    """ALICE.lnk on the Start menu and the desktop (where `alice shortcut` / the installer put them), and the copy Windows
+    makes when the user pins ALICE to the taskbar, if they exist. A pinned one from before the AUMID started ALICE beside
+    itself: its window got a button of its own."""
+    roaming = _shell_folder(0x1A)
+    pinned = roaming / "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar" if roaming else None
+    return [p / "ALICE.lnk" for p in (_shell_folder(0x02), _shell_folder(0x10), pinned) if p and (p / "ALICE.lnk").is_file()]
+
+
+def refresh_shortcuts(paths: list[Path]) -> None:
+    """Tell the shell that these files changed: the taskbar keeps what it read of a pinned shortcut."""
+    try:
+        import ctypes
+
+        for p in paths:  # SHCNE_UPDATEITEM, SHCNF_PATHW
+            ctypes.windll.shell32.SHChangeNotify(0x2000, 0x0005, ctypes.c_wchar_p(str(p)), None)  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        pass  # not Windows; else it is read again at the next sign-in
 
 
 def _shell_folder(csidl: int) -> Path | None:
-    """A shell folder of this user (0x02 Start menu Programs, 0x10 Desktop, also when moved to OneDrive)."""
+    """A shell folder of this user (0x02 Start menu Programs, 0x10 Desktop, 0x1A roaming AppData, also when moved to OneDrive)."""
     try:
         import ctypes
 
@@ -133,21 +149,23 @@ def _shell_folder(csidl: int) -> Path | None:
 
 
 def _stamp_existing() -> None:
-    """Once per install: shortcuts made before #1198 get the AUMID (a marker file records that it was done)."""
+    """Once per install: shortcuts made before #1198 get the AUMID (a marker file records that it was done). STAMPED changes when
+    more shortcuts count."""
     from alice.config import alice_home
 
     marker = alice_home() / ".aumid-shortcut"
     try:
-        if marker.read_text(encoding="utf-8").strip() == AUMID:
+        if marker.read_text(encoding="utf-8").strip() == STAMPED:
             return
     except OSError:
         pass  # not done yet
     links = shortcut_paths()
     if links and not stamp_shortcut(links):
         return  # try again next start
+    refresh_shortcuts(links)
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(AUMID, encoding="utf-8")
+        marker.write_text(STAMPED, encoding="utf-8")
     except OSError:
         pass  # done again next start; harmless
 

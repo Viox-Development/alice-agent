@@ -54,6 +54,7 @@ class Decision:
     times: dict[str, int] = field(default_factory=dict)  # ms after the user finished: heard, decided
     calls: list[dict[str, Any]] = field(default_factory=list)  # several steps at once; `call` is the first of them
     pilot: Any = None  # the session that goes on after the first step (alice/voice/one_model_bar.py)
+    along: Any = None  # what the user attached to these words, when the chat has yet to get it
     going: bool = False  # an answer in words that is still coming in: `pilot` has it
 
 

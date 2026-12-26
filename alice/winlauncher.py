@@ -245,15 +245,19 @@ def _marker() -> Path:
     return alice_home() / ".launcher-shortcuts"
 
 
+def _retargeted() -> str:
+    return str(target_dir() / ROLES["app"][0]) + " taskbar"  # with the pinned one
+
+
 def shortcuts_current() -> bool:
     try:
-        return _marker().read_text(encoding="utf-8").strip() == str(target_dir() / ROLES["app"][0])
+        return _marker().read_text(encoding="utf-8").strip() == _retargeted()
     except OSError:
         return False
 
 
 def retarget_shortcuts() -> bool:
-    """Point ALICE.lnk (Start menu, desktop) at alice-app.exe and the autostart entry at alice-core.exe, once per
+    """Point ALICE.lnk (Start menu, desktop, pinned to the taskbar) at alice-app.exe and the autostart entry at alice-core.exe, once per
     launcher folder. Only shortcuts that start this Python's pythonw/python or the app launcher's old name are changed;
     their arguments stay."""
     from alice import winident
@@ -282,9 +286,11 @@ def retarget_shortcuts() -> bool:
         return False
     if r.returncode != 0:
         return False
-    winident.stamp_shortcut([lnk for lnk, _e in jobs if lnk.name == "ALICE.lnk"])  # saving may drop the AUMID
+    links = [lnk for lnk, _e in jobs if lnk.name == "ALICE.lnk"]
+    winident.stamp_shortcut(links)  # saving may drop the AUMID
+    winident.refresh_shortcuts(links)
     try:
-        _marker().write_text(str(target_dir() / ROLES["app"][0]), encoding="utf-8")
+        _marker().write_text(_retargeted(), encoding="utf-8")
     except OSError:
         pass  # done again next start; harmless
     return True
