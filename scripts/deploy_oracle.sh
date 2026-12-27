@@ -671,6 +671,8 @@ EOF
 cat > "$UNITS"/alice-backup.timer <<'EOF'
 [Unit]
 Description=Daily ALICE server data backup
+# Whoever signs in to the server reads it when the last night brought no good backup.
+ExecStopPost=/bin/sh -c 'mkdir -p /etc/motd.d; if [ "$$SERVICE_RESULT" = success ]; then rm -f /etc/motd.d/alice-backup; else echo "The last ALICE backup failed or reported a problem: journalctl -u alice-backup" > /etc/motd.d/alice-backup; fi'
 
 [Timer]
 OnCalendar=*-*-* 04:30:00
@@ -1063,7 +1065,10 @@ if [ -n "$WEB" ]; then
 fi
 if [ -n "$SITE_AT" ]; then answers / "script-src https://$HOST/static/;"; fi
 # A backup of the new version's data, opened and checked like a restore would (the first one encrypted with age, too).
-/usr/local/sbin/alice-backup || echo "WARNING: the backup after the update reports a problem: sudo alice-backup"
+made=0
+/usr/local/sbin/alice-backup || made=$?
+if [ "$made" = 3 ]; then echo "WARNING: the backup after the update reports a problem: sudo alice-backup"
+elif [ "$made" != 0 ]; then problems+=("no backup could be made with the new version: sudo alice-backup says why"); fi
 if [ ! -e "$ETC/kit-shown" ]; then
   echo "SAVE THE RECOVERY KIT: without it no backup opens on another machine. Once, from your own PC:"
   echo "  ssh <this server> \"sudo alice-backup kit\" > alice-server-kit.txt     (then keep that file off the server)"

@@ -81,7 +81,16 @@ IDENTITY=$ETC/backup.identity  # age's secret key; its public half is read from 
 DEVICE_KEY=$ETC/device.key
 
 as_alice() {  # the server user owns the databases; root never opens them
-  if [[ $TEST == 1 ]]; then "$@"; else runuser -u alice -- "$@"; fi
+  # With the one capability that alice-api has: the kernel then keeps alice's other processes out of this one, as there.
+  if [[ $TEST == 1 ]]; then "$@"; return; fi
+  setpriv --reuid=alice --regid=alice --init-groups --no-new-privs --inh-caps=+net_bind_service \
+    --ambient-caps=+net_bind_service -- "$@"
+}
+need_alice() {  # before anything of a run: no database is opened by a helper that isn't what as_alice says
+  local has
+  [[ $TEST == 0 ]] || return 0
+  has=$(as_alice sed -n 's/^CapEff:[[:space:]]*0*//p' /proc/self/status) || has=''
+  [[ $has == 400 ]] || die "NO BACKUP WAS MADE OR CHECKED: setpriv (util-linux) can't start a program as alice with CAP_NET_BIND_SERVICE here. The older backups are kept"
 }
 
 as_person() {  # user id, command: no network, no capability, no large file, no end without a limit
@@ -196,6 +205,7 @@ cmd_verify() {
   fi
   [[ -f $file ]] || die "no such backup: $file"
   need_identity
+  need_alice
   work_folder
   mkdir "$WORK/check"
   check_archive "$file" "$WORK/check" "$(kind_of "$file")"
@@ -206,6 +216,7 @@ cmd_unpack() {
   local file=$1 dir=$2
   [[ -f $file ]] || die "no such backup: $file"
   [[ ! -e $dir ]] || die "$dir is there already: name a new folder"
+  need_alice
   mkdir -m 0700 -- "$dir"
   check_archive "$file" "$dir" "$(kind_of "$file")"
 }
@@ -254,6 +265,7 @@ need_identity() { [[ -s $IDENTITY ]] || die "$IDENTITY missing (deploy_oracle.sh
 cmd_backup() {
   read_conf
   need_identity
+  need_alice
   local day out tmp stage work n=0 rel f s rc=0
   day=${ALICE_BACKUP_DATE:-$(date +%F)}
   [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "bad date"

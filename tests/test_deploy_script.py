@@ -572,6 +572,36 @@ def test_the_site_is_built_out_of_sight_of_the_server():
     assert SH.index("site-setup.sh\" ${SITE") < SH.index('step "caddy (HTTPS)"')
 
 
+# ------------------------------------------------------------------------------------------- folders that a service owns
+ALICE_BACKUP = (SERVER / "alice-backup").read_text(encoding="utf-8")
+
+
+@needs_bash
+@pytest.mark.parametrize(("setpriv", "good"), [
+    ("echo 400", True), ("echo", False), ("echo 3fffffffff", False), ("return 127", False)])
+def test_a_backup_starts_only_when_its_helper_runs_as_it_must(setpriv, good):
+    """Without setpriv, or where the capability can't be given, there is no backup and it says so (exit 2)."""
+    part = ALICE_BACKUP[ALICE_BACKUP.index("as_alice() {"):ALICE_BACKUP.index("as_person() {")]
+    start = f'TEST=0; die() {{ echo "$*" >&2; exit 2; }}; setpriv() {{ {setpriv}; }}\n'
+    done = subprocess.run(["bash", "-euo", "pipefail", "-c", start + part + "\nneed_alice; echo on"], capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == ((0, "on\n") if good else (2, "")), done.stderr
+    assert good or "NO BACKUP WAS MADE" in done.stderr
+
+
+def test_every_way_to_the_databases_asks_for_the_helper_first():
+    for name in ("cmd_backup", "cmd_verify", "cmd_unpack"):
+        body = ALICE_BACKUP.split(f"\n{name}() {{\n")[1].split("\n}\n")[0]
+        work = min(body.find(x) % 10**6 for x in ("check_archive", "SQLITE_COPY", "work_folder"))
+        assert 0 < body.index("need_alice") < work, name
+
+
+def test_a_night_without_a_backup_is_told_to_whoever_signs_in():
+    unit = SH.split('"$UNITS"/alice-backup.service <<\'EOF\'\n')[1].split("\nEOF\n")[0]
+    assert 'if [ "$$SERVICE_RESULT" = success ]; then rm -f /etc/motd.d/alice-backup; else echo ' in unit
+    after = SH[SH.rindex("\n/usr/local/sbin/alice-backup"):]
+    assert after.index("problems+=(") < after.index("${#problems[@]} -gt 0")
+
+
 # ------------------------------------------------------------------------------------------- podman and new user ids
 @needs_bash
 @pytest.mark.parametrize(("known", "after", "asked", "ends"), [

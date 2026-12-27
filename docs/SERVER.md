@@ -594,6 +594,10 @@ Google secret are in neither: put them back by hand, or make new ones.
 * Every SQLite database (each account's `core.db`, `cloud-chats.sqlite3`, `standing-tasks.db`, the server's
   `accounts.sqlite3`, ...) is copied with SQLite's online backup, a consistent snapshot while the cores write; their
   `-wal`/`-shm`/`-journal` files are not in the archive.
+* The copies are made and checked by the user `alice`, through `setpriv` with the one capability that `alice-api` has. Where
+  that can't be done no backup is made (exit 2), and it says so.
+* A night without a good backup leaves `alice-backup.service` failed, and a line that whoever signs in to the server reads
+  (`/etc/motd.d/alice-backup`) until one succeeds. A deploy that can't make one afterwards ends with an error.
 * Each new backup is checked before it counts: decrypted, unpacked into a work folder, and every database must pass
   `PRAGMA integrity_check`. A file that can't be unpacked is thrown away and the older backups stay. A damaged database is
   reported (exit 3, and the unit fails), but the backup is kept. `sudo alice-backup verify [FILE]` runs the same check on
