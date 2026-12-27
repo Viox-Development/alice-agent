@@ -161,12 +161,17 @@ def _exact(text: str) -> str:
 
 
 # ------------------------------------------------------------------ before
-def stands(f: Focus | None, text: str) -> bool:
-    """Is this very text all that the field holds?"""
-    if f is None or not f.field or not (want := _exact(text)):
+def stood(f: Focus | None, text: str) -> list[str]:
+    """What a field held before this text is typed into it, as it is told in one way and the other."""
+    return list(_all_of(f, 2 * len(text) + 40)) if f is not None and f.field else []
+
+
+def stands(held: list[str], text: str) -> bool:
+    """Is this very text all that the field held?"""
+    if not (want := _exact(text)):
         return False
     # "milk", Enter, "milk", Enter: in a list the next line may well be the same
-    return any(_exact(have) == want and not (text.endswith("\n") and have.endswith(("\n", "\r"))) for have in _all_of(f, len(text) + 40))
+    return any(_exact(have) == want and not (text.endswith("\n") and have.endswith(("\n", "\r"))) for have in held)
 
 
 def ready(clicked: tuple[int, int] | None, look: Callable[[], Focus | None], there: Callable[[tuple[int, int]], Focus | None],
@@ -234,15 +239,17 @@ def judge(text: str, before: str | None, after: str | None) -> str:
     return NOT_IN if plain(before) == have else OTHER
 
 
-def beside(f: Focus, text: str, clicked: bool) -> str:
-    """What the field holds besides the text that has just been typed, if that is hardly meant. Its words are not told."""
+def beside(f: Focus, text: str, held: list[str]) -> str:
+    """What the field holds besides the text that has just been typed, if that is hardly meant. Its words are not told.
+    `held`: what it held before. What a browser has completed did not stand there, and is no other text."""
     want = _exact(text)
     if not want or not f.field:
         return ""
     for have in map(_exact, _all_of(f, 2 * len(text) + 40)):
         if len(have) == 2 * len(want) and any(have == want[:i] + want + want[i:] for i in range(len(want) + 1)):
             return TWICE
-        if clicked and f.kind == EDIT and want in have and not have.endswith(want):
+        behind = have.partition(want)[2]
+        if f.kind == EDIT and behind and any(_exact(h).endswith(behind) for h in held):
             return MIDDLE
     return ""
 

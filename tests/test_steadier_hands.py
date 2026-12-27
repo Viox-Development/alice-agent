@@ -544,15 +544,19 @@ def test_a_text_that_is_not_the_same_is_put_right(chat):
 
 
 def test_what_stands_there_counts_as_it_is_written():
-    def holds(have, text, **kw):
-        with pytest.MonkeyPatch.context() as m:
-            m.setattr(typed, "_all_of", lambda f, n: iter([have]))
-            return typed.stands(field(el=object(), **kw), text)
+    def holds(have, text):
+        return typed.stands([have], text)
 
     assert holds("bir iki\n", "bir iki") and holds("bir\xa0iki\ufeff", "bir iki") and holds("a\rb", "a\nb") and holds("süt", "süt\n")
     assert not holds("Bir iki", "bir iki") and not holds("biriki", "bir iki") and not holds("bir iki üç", "bir iki") and not holds("", "\n")
     assert not holds("süt\n", "süt\n")  # a list: the next line may be the same
-    assert not holds("bir iki", "bir iki", kind=typed.DOCUMENT, writable=False) and not typed.stands(None, "bir iki")
+    assert not typed.stood(field(el=object(), kind=typed.DOCUMENT, writable=False), "bir iki") and not typed.stood(None, "bir iki")
+
+
+def test_what_a_browser_completes_is_no_other_text(monkeypatch):
+    monkeypatch.setattr(typed, "_all_of", lambda f, n: iter(["youtube.com"]))
+    assert typed.beside(field(el=object()), "you", [""]) == ""
+    assert typed.beside(field(el=object()), "you", ["tube.com"]) == typed.MIDDLE
 
 
 def test_a_browser_that_tells_of_the_text_a_moment_later_is_waited_for(monkeypatch):

@@ -1675,7 +1675,8 @@ class Hands(Tool):
             ctx.state[why.SECRET] = True
         # A live model made the same call twice, and the sentence went into the middle of itself (2026-12-27). Not in a round of many,
         # and not after a key: there it is meant
-        already = call.just_clicked and not call.again and typed.stands(into, step.text)
+        held = typed.stood(into, step.text) if call.just_clicked and not call.again else []
+        already = typed.stands(held, step.text)
         text = step.text[len(step.text.rstrip("\n")):] if already else step.text  # Enter is still pressed
         before = typed.before_caret(into, min(typed.BACK, len(text) + 20)) if into is not None and not already else None
         for at in range(0, len(text), CHUNK):
@@ -1702,7 +1703,7 @@ class Hands(Tool):
             return "the field shows something else than what you typed: it may have completed or changed it. Look before you go on."
         if call.typed != typed.IN:
             return ""
-        more = "" if call.again else typed.beside(into, step.text, call.just_clicked)
+        more = "" if call.again else typed.beside(into, step.text, held)
         return more if call.judge else f"{typed.LANDED} {more}".rstrip()
 
 
