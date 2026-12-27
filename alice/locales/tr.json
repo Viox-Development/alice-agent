@@ -6113,5 +6113,6 @@
  "→ everyone:": "→ herkes:",
  "→ you": "→ sana",
  "→ you:": "→ sana:",
- "✓ got it ({n} s)": "✓ alındı ({n} sn)"
+ "✓ got it ({n} s)": "✓ alındı ({n} sn)",
+ "{path}: only keys are read from this file. Left out: {names}": "{path}: bu dosyadan yalnız anahtarlar okunur. Alınmayanlar: {names}"
 }
