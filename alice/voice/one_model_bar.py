@@ -924,7 +924,7 @@ class BarSession(ScreenSession):
                 return
             step = self._plain()
             plan = match_instant_command(step.heard) if step is not None else None
-            if step is None or plan is None or plan.irreversible or not plan.mutating or self.on_step is None:
+            if step is None or plan is None or plan.irreversible or plan.grows or not plan.mutating or self.on_step is None:
                 return
             self._now, self._early = Step(), (plan, step.heard, time.monotonic())
             self.log("live bar: a plain command, done before the sentence was over")
@@ -943,13 +943,14 @@ class BarSession(ScreenSession):
             return False
         self._early = None
         plan, words, at = early
-        if time.monotonic() - at > self.ANSWERS:
-            return False
+        late = time.monotonic() - at > self.ANSWERS
         if not step.calls:
-            return not more  # "kaydırdım": it can be seen
+            return not more and not late  # "kaydırdım": it can be seen
         args = step.calls[0].get("args") or {}
         meant = match_instant_command(str(args.get("goal") or args.get("request") or "").replace('"', ""))
         same = meant is not None and (meant.kind, meant.arg) == (plan.kind, plan.arg)
+        if late and (more or not same):  # a slow model's own call for the same words is still not done twice
+            return False
         if not more or same:
             self._unmet = step.heard if more else ""  # the rest of what they said is for the next step
             self._answer(step.calls, f"done already, as they said it: {words}. " + ("Now the rest of what they asked." if more else ""),

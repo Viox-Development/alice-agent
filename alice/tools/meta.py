@@ -433,7 +433,9 @@ class Reflex(Tool):
         from alice.modes.policy import guard
         from alice.tools.computer import as_bool
         from alice.reflex.agent import for_context, multi_part_goal
+        from alice.guard import tainted as guard_tainted
         from alice.reflex.instant import match_instant_command, resolvable
+        from alice.reflex.places import web
         from alice.reflex.observers import BrowserObserver, DesktopObserver, foreground_title, look_elsewhere
         from alice.reflex.target import parse
         from alice.tools import pointed
@@ -459,6 +461,8 @@ class Reflex(Tool):
         # [computer_use] instant_commands = false (#1383): every goal goes through the decision loop, as before #1357.
         plan = (match_instant_command(goal) if target == "desktop" and not (inputs or text or keys or press_first or at)
                 and enabled("instant_commands", getattr(ctx, "config", None)) else None)
+        if plan is not None and plan.place and web(plan.place) and guard_tainted(ctx):
+            plan = None  # an address or a search can carry off what was read: not without a look after a page or a message was read
         if plan is not None and resolvable(plan):
             state = getattr(ctx, "state", None)
             mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
@@ -558,7 +562,7 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
         times = instant.VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1
         if plan.kind == "key" and (sent := quiet.media_keys(ctx, "reflex", quiet.only_media(plan.arg) * times)) is not None:
             return sent
-        if plan.kind != "media":  # that goes to the player itself
+        if plan.kind not in ("media", "volume"):  # that goes to the player itself
             guard(ctx, "reflex", plan.kind)  # these keys go to the window the user works in
     front = instant.front_window() if not title and plan.kind in ("scroll", "key", "window", "again") else None
     behind = front is not None and not front.foreground  # the bar is in front of the window that is meant

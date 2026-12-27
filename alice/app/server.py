@@ -4187,6 +4187,10 @@ class AppState:
             self.live_voice.begin(chat, "", "")
             if chat.agent.pilot is not None:
                 clock.via = "one-model"
+        elif not (chat.live or background or files or images or client) and prompt == text:
+            from alice.app.live_voice import plain_first
+
+            chat.agent.first = plain_first(chat, said)
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files)
         return True, None

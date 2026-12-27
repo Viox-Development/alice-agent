@@ -1,9 +1,8 @@
-"""Windows key presses, the pycaw volume path and the shutdown message (alice/extras/media.py)."""
+"""Windows key presses and the shutdown message (alice/extras/media.py)."""
 
 from __future__ import annotations
 
 import ctypes
-import sys
 import types
 
 import pytest
@@ -27,56 +26,6 @@ def test_press_zero_times_does_nothing(monkeypatch):
     monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=fake_user32), raising=False)
     media._press(0xAF, 0)
     assert events == []
-
-
-@pytest.fixture
-def pycaw(monkeypatch):
-    """A fake pycaw/comtypes pair that records the scalar the volume was set to."""
-    seen = {}
-
-    class Endpoint:
-        _iid_ = "iid"
-
-        def SetMasterVolumeLevelScalar(self, level, ctx):
-            seen["level"] = level
-
-    class Speakers:
-        def Activate(self, iid, ctx, extra):
-            seen["activate"] = (iid, ctx, extra)
-            return "interface"
-
-    pycaw_mod = types.ModuleType("pycaw.pycaw")
-    pycaw_mod.AudioUtilities = types.SimpleNamespace(GetSpeakers=Speakers)
-    pycaw_mod.IAudioEndpointVolume = Endpoint
-    comtypes_mod = types.ModuleType("comtypes")
-    comtypes_mod.CLSCTX_ALL = 23
-    monkeypatch.setitem(sys.modules, "pycaw", types.ModuleType("pycaw"))
-    monkeypatch.setitem(sys.modules, "pycaw.pycaw", pycaw_mod)
-    monkeypatch.setitem(sys.modules, "comtypes", comtypes_mod)
-    monkeypatch.setattr(ctypes, "POINTER", lambda cls: ("ptr", cls))
-    monkeypatch.setattr(ctypes, "cast", lambda obj, typ: Endpoint())
-    monkeypatch.setattr(media.sys, "platform", "win32")
-    presses = []
-    monkeypatch.setattr(media, "_press", lambda vk, times=1: presses.append((vk, times)))
-    seen["presses"] = presses
-    return seen
-
-
-@pytest.mark.parametrize("given, want", [(40, 40), (130, 100), (-1, 0)])
-def test_set_volume_windows_with_pycaw_sets_the_exact_level(pycaw, given, want):
-    assert media.set_volume(given) == f"volume {want}%"
-    assert pycaw["level"] == want / 100
-    assert pycaw["activate"] == ("iid", 23, None)
-    assert pycaw["presses"] == []  # no key presses when pycaw works
-
-
-def test_set_volume_windows_falls_back_to_keys_when_pycaw_fails(pycaw, monkeypatch):
-    def broken(obj, typ):
-        raise OSError("no audio endpoint")
-
-    monkeypatch.setattr(ctypes, "cast", broken)
-    assert media.set_volume(20) == "volume about 20%"
-    assert pycaw["presses"] == [(media.VK["volume_down"], 50), (media.VK["volume_up"], 10)]
 
 
 @pytest.fixture

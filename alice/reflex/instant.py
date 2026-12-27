@@ -12,6 +12,9 @@ People rarely speak in bare imperatives (#1594): "biraz aşağı kaydırır mıs
 away before the grammar looks at the words. "Biraz daha" and "tekrar" repeat the last scroll or volume change, for
 `REPEAT_FOR` seconds only.
 
+Folders, sites, Windows' own pages and a search on a site open the same way ("downloads klasörünü aç", "youtube'da lofi ara");
+which words name one, and where it is, is in alice/reflex/places.py.
+
 `resolvable` says whether a plan can run here without guessing: an app that exists, a browser in front for "back", a
 player that is playing for "pause the video". ALICE Live asks both before any model (alice/app/live_voice.py).
 
@@ -33,6 +36,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
+from alice.reflex import places
 from alice.reflex.target import norm
 
 _IS_MAC = sys.platform == "darwin"
@@ -44,7 +48,7 @@ REPEAT_FOR = 15.0  # s: how long "biraz daha" and "tekrar" still mean the last s
 
 @dataclass(frozen=True)
 class InstantPlan:
-    """What an instant command does. kind: scroll | key | open | focus | window | media | again | query."""
+    """What an instant command does. kind: scroll | key | open | focus | window | media | volume | lock | again | query."""
 
     kind: str
     # scroll direction, key combination, app name, window title, window action (close, minimize...) or media action
@@ -54,6 +58,8 @@ class InstantPlan:
     irreversible: bool = False  # cannot be taken back (close tab): needs the user's explicit ask
     amount: str = ""  # "small" ("biraz", "a bit") | "large" ("çok", "a lot") | ""
     browser: bool = False  # only with a browser in front
+    place: str = ""  # open: a folder, site or page instead of an app (alice/reflex/places.py)
+    grows: bool = False  # ends in words that may still go on ("search youtube for lofi" ... "hip hop")
     game: bool = False  # arrow keys for the game in front, one or several (alice/reflex/play.py)
 
     def describe(self) -> str:
@@ -104,7 +110,8 @@ def _verb_forms() -> dict[str, str]:
     aorist = {"kaydir": "ir", "ac": "ar", "gec": "er", "don": "er", "git": "gider", "in": "er", "cik": "ar", "kis": "ar", "dusur": "ur",
               "artir": "ir", "yukselt": "ir", "azalt": "ir", "kapat": "ir", "kapa": "r", "baslat": "ir", "calistir": "ir",
               "yap": "ar", "bas": "ar", "goster": "ir", "durdur": "ur", "duraklat": "ir", "yenile": "r", "tekrarla": "r",
-              "yinele": "r", "al": "ir", "ettir": "ir", "kucult": "ur", "buyut": "ur", "atla": "r", "degistir": "ir"}
+              "yinele": "r", "ara": "r", "arat": "ir", "gir": "er", "getir": "ir", "ayarla": "r", "cek": "er", "indir": "ir",
+              "cikar": "ir", "yapistir": "ir", "kopyala": "r", "sec": "er", "kilitle": "r", "yakinlastir": "ir", "uzaklastir": "ir", "al": "ir", "ettir": "ir", "kucult": "ur", "buyut": "ur", "atla": "r", "degistir": "ir"}
     out: dict[str, str] = {}
     for verb, end in aorist.items():
         plain = "kapat" if verb == "kapa" else verb
@@ -199,6 +206,9 @@ _KEYS: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(r"^(open )?(a )?new tab$|^yeni (bir |bi )?sekme( ac)?$"), f"{_MOD}+t", "new tab"),
     (re.compile(r"^(mute|unmute|sesi kapat)$"), "volumemute", "mute"),
     (re.compile(r"^(bunu |son (islemi|yaptigimi|yaptigini) )?geri al$|^undo( (that|it|this))?$"), f"{_MOD}+z", "undo"),
+    (re.compile(r"^(secili (olani|metni|yaziyi) |secileni )?kopyala$|^copy( the selection| the selected text)?$"), f"{_MOD}+c", "copy"),
+    (re.compile(r"^(buraya |bunu buraya )?yapistir$|^paste( (it|that))?( here)?$"), f"{_MOD}+v", "paste"),
+    (re.compile(r"^(hepsini|tumunu|tum metni) sec$|^select (all|everything)( the text)?$"), f"{_MOD}+a", "select all"),
     (re.compile(r"^yinele$|^redo( (that|it|this))?$"), "command+shift+z" if _IS_MAC else "ctrl+y", "redo"),
     (re.compile(r"^(sayfanin )?en (alta|altina|asagi|asagiya|sona|sonuna) (in|git|kaydir|don)$|"
                 r"^sayfanin (altina|sonuna) (in|git|kaydir|don)$|"
@@ -217,6 +227,8 @@ _BROWSER_KEYS: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(rf"^{_IT}yenile$|^(reload|refresh)( (it|the page|this page))?$"), f"{_MOD}+r", "reload"),
     (re.compile(r"^(kapattigim|kapanan|son kapanan|son kapattigim) sekmeyi (geri )?ac$|"
                 r"^reopen (the )?(last |closed |last closed )?tab$"), f"{_MOD}+shift+t", "reopen the closed tab"),
+    (re.compile(rf"^{_IT}yakinlastir$|^zoom in$"), "command+=" if _IS_MAC else "ctrl+add", "zoom in"),
+    (re.compile(rf"^{_IT}uzaklastir$|^zoom out$"), "command+-" if _IS_MAC else "ctrl+subtract", "zoom out"),
     (re.compile(r"^tam ekran( yap| ac)?$|^tam ekrana (gec|al)$|^tam ekrandan cik$|"
                 r"^(go |make it |enter |exit )?full ?screen$"), "command+ctrl+f" if _IS_MAC else "f11", "full screen"),
 ]
@@ -241,6 +253,47 @@ _KEY_NAMES = {"enter": "enter", "escape": "escape", "esc": "escape", "space": "s
               "sag ok": "right"}
 _PRESS = re.compile(rf"^((press|hit) (the )?(?P<en>{'|'.join(_KEY_NAMES)})( key)?|"
                     rf"(?P<tr>{'|'.join(_KEY_NAMES)})('?y?[aeiu]| tusuna)? bas)$")
+
+# "Ctrl C'ye bas", "press ctrl+shift+t": only combinations that close, delete and send nothing.
+_CHORDS = frozenset("ctrl+a ctrl+c ctrl+v ctrl+z ctrl+y ctrl+f ctrl+s ctrl+t ctrl+l ctrl+tab ctrl+shift+t ctrl+shift+tab alt+tab "
+                    "win win+d win+e win+i win+v win+tab f5 f11".split())
+_CHORD = r"(?P<{0}>(?:(?:ctrl|control|kontrol|alt|shift|win|windows)(?: ?\+ ?| |$))*(?:f\d\d?|tab|win|windows|[a-z])?)"
+_PRESS_CHORD = [re.compile(rf"^(?:press|hit) (?:the )?{_CHORD.format('keys')}(?: keys?)?$"),
+                re.compile(rf"^{_CHORD.format('keys')}(?:'?y?[ae]| tusuna| tuslarina)? bas$")]
+_LOCK = re.compile(r"^(bilgisayari|pc'?yi|ekrani) kilitle$|^lock (the |my )?(computer|pc|screen)$")
+
+# "Sesi yüzde 30 yap", "set the volume to 40": the level, not a step.
+_TENS = {"sifir": 0, "on": 10, "yirmi": 20, "otuz": 30, "kirk": 40, "elli": 50, "altmis": 60, "yetmis": 70, "seksen": 80, "doksan": 90,
+         "yuz": 100, "yari": 50}
+_ONES = {"bir": 1, "iki": 2, "uc": 3, "dort": 4, "bes": 5, "alti": 6, "yedi": 7, "sekiz": 8, "dokuz": 9}
+_TO = r"(?P<to>'?y?[ae])?"
+_LEVEL_TR = re.compile(rf"^(?:bilgisayarin )?(?:sesi|sesini|ses|ses seviyesini) (?:%|yuzde )?(?P<n>\d{{1,3}}|(?:{'|'.join(_TENS)})(?: (?:{'|'.join(_ONES)}))?|"
+                       rf"{'|'.join(_ONES)}){_TO} (?P<do>yap|ayarla|getir|al|cek|indir|cikar|kis|dusur|azalt|artir|yukselt)$")
+_LEVEL_EN = re.compile(r"^(?:(?:set|change|turn|put) (?:the |my )?(?:volume|sound) (?:up |down )?(?:to|at) |volume )(?P<n>\d{1,3}) ?(?:%|percent)?$")
+
+
+def _level(t: str) -> int | None:
+    m = _LEVEL_TR.match(t)
+    if m is not None:
+        if m["to"] is None and m["do"] not in ("yap", "ayarla"):
+            return None  # "sesi 10 artır" is a step, not a level
+        if t.startswith("sesini"):
+            return None  # an app's or a video's
+    elif (m := _LEVEL_EN.match(t)) is None:
+        return None
+    words = m["n"].split()
+    n = int(words[0]) if words[0].isdigit() else sum(_TENS.get(w, _ONES.get(w, 0)) for w in words)
+    return n if 0 <= n <= 100 else None
+
+
+def _chord(t: str) -> str:
+    for rx in _PRESS_CHORD:
+        if (m := rx.match(t)) is not None:
+            names = [{"control": "ctrl", "kontrol": "ctrl", "windows": "win"}.get(k, k) for k in re.split(r"[ +]+", m["keys"].strip()) if k]
+            keys = "+".join(names)
+            return keys if keys in _CHORDS and not (_IS_MAC and names[0] in ("ctrl", "win", "alt")) else ""
+    return ""
+
 
 _QUERY = re.compile(r"^(what|which) (window|app|application) is (active|open|in front|focused)$|"
                     r"^(hangi|ne) (pencere|uygulama) (aktif|acik|onde)$|^(aktif|onde(ki)?) pencere (ne|hangisi)$")
@@ -312,7 +365,12 @@ def match_instant_command(text: str) -> InstantPlan | None:
     if ways := play.moves(text):
         return InstantPlan("key", " ".join(ways), "move " + ", ".join(ways), game=True)
     said, low = _words(text)
-    if not low or len(low) > 7 or _CALL_BACK.search(norm(text)):
+    if not low:
+        return None
+    if (got := places.match(said, low)) is not None:
+        place, name, grows = got
+        return InstantPlan("open", name, f"open {name}", place=place, grows=grows)
+    if len(low) > 7 or _CALL_BACK.search(norm(text)):
         return None
     t = " ".join(low)
     if _QUERY.match(t):
@@ -332,6 +390,10 @@ def match_instant_command(text: str) -> InstantPlan | None:
     for rx, combo, label in _VOLUME:
         if rx.match(core):
             return InstantPlan("key", combo, label, amount=amount)
+    if (level := _level(t)) is not None:
+        return InstantPlan("volume", str(level), f"volume {level}%", grows=t[-1].isdigit())
+    if _LOCK.match(t):
+        return InstantPlan("lock", "", "lock the computer")
     for rx, combo, label in _KEYS:
         if rx.match(t):
             return InstantPlan("key", combo, label)
@@ -352,6 +414,8 @@ def match_instant_command(text: str) -> InstantPlan | None:
     if m := _PRESS.match(t):
         key = _KEY_NAMES[m.group("en") or m.group("tr")]
         return InstantPlan("key", key, f"press {key}")
+    if keys := _chord(t):
+        return InstantPlan("key", keys, f"press {keys}")
     if len(low) > 6 or _COMPOUND.search(t):
         return None  # a second job or a qualifier: the planner decides
     return _named(said, low)
@@ -433,7 +497,7 @@ def _app_window(name: str, windows: list[Any]) -> bool:
 def _as_called(plan: InstantPlan, app_known: Callable[[str], bool] | None = None, windows: list[str] | None = None) -> InstantPlan:
     """The plan with the app's own name, where what was said is that name with an ending. Only a name in the Start menu or
     of an open app counts: a piece of a word that some window's title or a command also has is a guess."""
-    names = _without_ending(plan)
+    names = [] if plan.place else _without_ending(plan)
     if not names or (_window_named(plan.arg, windows) if plan.kind == "focus" else (app_known or known_app)(plan.arg)):
         return plan
     open_now = [*(_open_windows() if windows is None else windows), *(_windows() if windows is None else [])]
@@ -521,12 +585,24 @@ def _playing() -> dict[str, Any] | None:
         return None
 
 
+def _target(plan: InstantPlan, front: Any = None) -> str:
+    """What opens for a plan with a place; "" when that can't be told. A site that is on this computer as an app is that app."""
+    kind, _sep, name = plan.place.partition(":")
+    if kind == "site" and any(norm(app).strip() == name for app, _id in _start_apps()):  # "github" is not GitHub Desktop
+        return name
+    return places.find(plan.place, front or front_window())
+
+
 def resolvable(plan: InstantPlan, *, windows: list[str] | None = None,
                app_known: Callable[[str], bool] | None = None, front: Any = None) -> bool:
     """Can this plan run without guessing? "open X" / "switch to X" in a reflex goal often name something inside a
     window ("open Privacy", "Ayarlar'ı aç"), so they take the fast path only when X is a real app or an open window;
     otherwise the screen agent looks for it on screen. "Back" and "reload" need a browser in front, "tekrar" a scroll
     just before, and "pause the video" something that plays. `front`: the window in front, when it is known."""
+    if plan.place:
+        return bool(_target(plan, front))
+    if plan.kind == "lock":
+        return _IS_WIN
     if plan.kind in ("focus", "open"):
         named = _as_called(plan, app_known, windows)
         return named is not plan or (_window_named(plan.arg, windows) if plan.kind == "focus"
@@ -626,7 +702,17 @@ def _default_actions() -> dict[str, Callable[..., Any]]:
 
         return control(action)
 
-    return {"scroll": _wheel, "key": key, "game_key": game_key, "open": open_app, "focus": focus, "active": active, "window": window,
+    def volume(level: int) -> str:
+        from alice.extras.media import set_volume
+
+        return set_volume(level)
+
+    def lock() -> bool:
+        import ctypes
+
+        return bool(ctypes.windll.user32.LockWorkStation())  # type: ignore[attr-defined]
+
+    return {"volume": volume, "lock": lock, "scroll": _wheel, "key": key, "game_key": game_key, "open": open_app, "focus": focus, "active": active, "window": window,
             "media": media}
 
 
@@ -691,8 +777,17 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
                 acts["key"](plan.arg)
             return finish(InstantResult("acted", f"pressed {plan.arg} ({plan.label})", plan, first_action_ms=first_ms))
         if plan.kind == "open":
-            out = str(acts["open"](plan.arg) or "")
+            target = _target(plan) if plan.place else plan.arg
+            if not target:
+                return finish(InstantResult("error", f"'{plan.arg}' was not found here", plan))
+            out = str(acts["open"](target) or "")
             return finish(InstantResult("acted", out or f"opened {plan.arg}", plan, first_action_ms=first_ms))
+        if plan.kind == "volume":
+            return finish(InstantResult("acted", str(acts["volume"](int(plan.arg)) or ""), plan, first_action_ms=first_ms))
+        if plan.kind == "lock":
+            if not acts["lock"]():
+                return finish(InstantResult("error", "Windows did not lock", plan))
+            return finish(InstantResult("acted", "locked the computer", plan, first_action_ms=first_ms))
         if plan.kind == "focus":
             got = str(acts["focus"](plan.arg) or "")
             front = str(acts["active"]() or "")
