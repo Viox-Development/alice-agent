@@ -148,27 +148,26 @@ FLOW = {
 }
 # The seen prompt says "for more than one step it is hands"; with that alone the model never gave a long job away (measured).
 FLOW_PROMPT = """
-# Long jobs
-computer_task is a second pair of hands. It looks after every step and does the next one at once, where each look costs you an answer
-of two seconds. So a job of four inputs or more, or of more than one screen, goes to it as a whole, with your first call. Count before
-you act: a form with two fields and a button is five inputs (click, type, click, type, click), three cells of a table are six, four
-things to move are four. The same for a setting to look for, a way through pages, copying from one window to another. That you see
-every place already is no reason to do it yourself. Put the whole job into goal, in the user's words
+# More than one step
+computer_task is the usual way to work on the screen. It writes the inputs as commands, looks after every one and does the next at
+once, where each look costs you an answer of two seconds. You do one step yourself: one click, one text into one field, one key, one
+scroll. Everything beyond that goes to computer_task as a whole, with your first call: a form, cells of a table, things to move or
+tick, buttons one after another, a way through menus or pages, copying from one window to another. That you see every place already
+is no reason to do it yourself. Put the whole job into goal, in the user's words
 with every name and number, and add nothing. Don't begin it yourself and don't cut it into pieces. When the result comes, look at the
 picture: if something is missing, do that part yourself.
 Yours stay: one click, a field and Enter, a scroll, a slider, two or three buttons, what is in the way: reflex or hands. Games: hands.
 Music: play. Drawing: sketch.
 When a step of yours is not the last one, say in left all that is still to come: from there it goes on by itself."""
 DID_THE_REST = "The whole job was done from here in one go, this step with all that you said was left:\n"
-_PARTS = re.compile(r"[,;\n]|\b(?:ve|sonra|ard[ıi]ndan|and|then)\b", re.I)
 # What the live model is told of its own hands, with and without a second pair
 _ALL_BY_HAND = """So for more than one step it is hands, and
 you hand over a whole stretch: a form with all its fields, a way through menus, every file of a folder, a move and the one after
 it, in one call,"""
-_FEW_BY_HAND = """So for two or three inputs it is hands, all
-in one call, and for a longer job computer_task ("Long jobs" below). Where hands does go on for longer, in a game or when the user says so, you
+_FEW_BY_HAND = """So for one step it is reflex, and
+for more than one computer_task ("More than one step" below). Where hands does go on for longer, in a game or when the user says so, you
 hand over a whole stretch in one call,"""
-_NOT_LONG = "\n- A job of four inputs or more (a form, several cells, several things to move or tick): computer_task, the whole of it, not this."
+_NOT_LONG = "\n- More than one step (a form, several cells, things to move or tick, a way through menus): computer_task, the whole of it, not this."
 
 
 def _with_flow(prompt: str, tools: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
@@ -1391,10 +1390,10 @@ class BarSession(ScreenSession):
         return out
 
     def _whole(self, calls: list[dict[str, Any]], words: str) -> list[dict[str, Any]]:
-        """The first step of a long job, as the whole of it. Told to give such a job to computer_task the model still begins it
-        by itself more often than not, but it says in `left` what is to come. Two parts or more, or one after a step that was made
-        already, would cost an answer of two seconds each; the other hand looks and goes on at once. Once in a turn: when something
-        is missing after it, the model does that itself."""
+        """Everything on the screen beyond one step, as the whole of it: one step is the live model's, and what it says is `left`, a
+        second step or a list of three goes to the hand that writes commands. Told to give such a job away the model still begins
+        it by itself more often than not, and with the real mouse it finished 2 of 9 such jobs where the commands finished 6 of 7.
+        Once in a turn: when something is missing after it, the model does that itself."""
         if not self._flows or self._given or len(calls) != 1 or str(getattr(self.agent, "lasting", "") or ""):
             return calls
         name, args = str(calls[0].get("name") or ""), calls[0].get("args") or {}
@@ -1403,14 +1402,20 @@ class BarSession(ScreenSession):
             return calls
         if any(tool == "computer_task" for tool, _given, _came in self._steps_made):
             return calls
-        parts = [p for p in _PARTS.split(left) if re.search(r"\w", p)]
-        if not parts or len(parts) + len(self._steps_made) < 2:
-            return calls
+        left = left if re.search(r"\w", left) else ""
+        made = sum(tool in ("reflex", "hands", "ui_act") for tool, _given, _came in self._steps_made)
+        steps = args.get("steps") if name == "hands" else None
         first = str(args.get("goal") or "") if name == "reflex" else ""
-        goal = f"{words.strip() or first}\n" + (f"First: {first}. " if first and words.strip() else "") + f"Still to come: {left}"
-        if self._steps_made:
+        if not (left or made or isinstance(steps, list) and len(steps) >= 3) or not (words.strip() or first):
+            return calls
+        goal = words.strip() or first
+        if first and words.strip():
+            goal += f"\nNext: {first}"
+        if left:
+            goal += f"\nStill to come: {left}"
+        if made:
             goal += "\nSome of it is done already; the picture shows what."
-        self.log(f"live bar: the rest of the job in one go ({len(parts)} parts)")
+        self.log(f"live bar: the rest of the job in commands ({'left' if left else 'a second step' if made else 'a list of steps'})")
         return [{**calls[0], "run": ("computer_task", {"goal": goal[:1500]}), "whole": True}]
 
     def _as_call(self, fc: dict[str, Any]) -> dict[str, Any]:

@@ -31,7 +31,7 @@ def test_the_model_is_told_one_thing_about_long_jobs():
     assert "computer_task" not in text + json.dumps(tools) and one_model_bar._ALL_BY_HAND in text
     assert one_model_bar._ALL_BY_HAND in one_model.ONE_MODEL_PROMPT  # else nothing would be put in its place
     _s, tools, text = bar()
-    assert "# Long jobs" in text and one_model_bar._FEW_BY_HAND in text and one_model_bar._ALL_BY_HAND not in text
+    assert "# More than one step" in text and one_model_bar._FEW_BY_HAND in text and one_model_bar._ALL_BY_HAND not in text
     assert all("computer_task" in tools[n] for n in ("reflex", "hands")) and "computer_task" not in tools["play"]
 
 
@@ -40,8 +40,8 @@ def step(name="reflex", **args):
 
 
 @pytest.mark.parametrize("left, made, given", [
-    ("şehir, haber kutusu, kaydet", 0, True), ("şehri yaz ve kaydet", 0, True), ("kaydet", 0, False), ("kaydet", 1, True), ("", 3, False), (" - ", 3, False)])
-def test_what_is_left_decides(left, made, given):
+    ("şehir, haber kutusu, kaydet", 0, True), ("kaydet", 0, True), ("", 1, True), ("", 0, False), (" - ", 0, False)])
+def test_one_step_is_the_models_and_all_beyond_it_goes_to_the_commands(left, made, given):
     s, _tools, _text = bar()
     s._steps_made = [("reflex", "{}", "done")] * made
     got = s._whole(step(left=left), FORM)
@@ -49,6 +49,15 @@ def test_what_is_left_decides(left, made, given):
     if given:
         name, args = got[0]["run"]
         assert name == "computer_task" and FORM in args["goal"] and left in args["goal"] and ("done already" in args["goal"]) is bool(made)
+
+
+def test_a_list_of_steps_goes_too():
+    s, _tools, _text = bar()
+    one = {"do": "click", "points": [[1, 1]]}
+    assert "run" not in s._whole([{"id": "c1", "name": "hands", "args": {"steps": [one, one]}}], FORM)[0]
+    assert s._whole([{"id": "c1", "name": "hands", "args": {"steps": [one] * 3}}], FORM)[0]["run"] == ("computer_task", {"goal": FORM})
+    s._steps_made = [("windows", "{}", "opened")]
+    assert "run" not in s._whole(step(), FORM)[0], "opening an app was no step on the screen"
 
 
 def test_what_stays_with_the_model():
