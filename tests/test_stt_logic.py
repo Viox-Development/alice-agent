@@ -406,6 +406,13 @@ def test_router_transcribe_file_routes():
 
 
 # ---------------------------------------------------------------- make_stt
+@pytest.fixture
+def no_keys(monkeypatch):
+    """make_stt takes its engines from the keys it finds: the ones set on this PC must not add to a test's list."""
+    for name in ("ELEVENLABS_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def cfg_with(voice=None, providers=None) -> Config:
     data = default_config_dict()
     data.setdefault("voice", {}).update(voice or {})
@@ -414,7 +421,7 @@ def cfg_with(voice=None, providers=None) -> Config:
     return Config(data)
 
 
-def test_make_stt_without_key_uses_local_only(monkeypatch):
+def test_make_stt_without_key_uses_local_only(no_keys, monkeypatch):
     monkeypatch.setattr("alice.voice.tts.core_policy", lambda: {"local_gpu": False})
     r = make_stt(cfg_with({"stt": ["groq:whisper-large-v3-turbo", "local:medium"], "language": "de",
                            "stt_cpu_model": "base", "wake_local": "tiny", "wake_local_gpu": None}))
@@ -425,7 +432,7 @@ def test_make_stt_without_key_uses_local_only(monkeypatch):
     assert r.wake_gate.model_name == "tiny" and r.wake_gate.gpu_model == "" and r.wake_gate.allow_gpu() is False
 
 
-def test_make_stt_with_key_and_defaults(monkeypatch):
+def test_make_stt_with_key_and_defaults(no_keys, monkeypatch):
     monkeypatch.setattr("alice.voice.tts.core_policy", lambda: {})
     monkeypatch.setenv("MY_GROQ", "k1")
     r = make_stt(cfg_with({"stt": ["groq", "local", "bogus:x"], "wake_local": ""},
@@ -437,7 +444,7 @@ def test_make_stt_with_key_and_defaults(monkeypatch):
     assert r.wake_gate is None
 
 
-def test_make_stt_default_engine_list(monkeypatch):
+def test_make_stt_default_engine_list(no_keys, monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "g")
     cfg = cfg_with()
     cfg.data["voice"].pop("stt", None)
