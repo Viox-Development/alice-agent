@@ -6,7 +6,8 @@ them into parts and prints the RAM, the private RAM, the graphics card memory an
 * core: the background core (`alice core run`), with the app, voice and quick bar it hosts
 * app: an `alice app` process (the window side when the app runs in the core)
 * window: the desktop window's WebView2 / Chromium processes
-* browser: the built-in headless browser (`~/.alice/builtin-browser`), found even when nobody's child
+* browser: the built-in headless browser (`~/.alice/builtin-browser`), found even when nobody's child, and the browser
+  tool's driver
 * voice: the local voice server (tts_server)
 * mcp: MCP servers (node, npx, uvx, github-mcp-server, ...)
 * shell: shells and console hosts (pwsh, powershell, cmd, bash, conhost)
@@ -167,8 +168,10 @@ def child_part(name: str, cmdline: str, mcp: Iterable[str] = (), guess_mcp: bool
     flat = low.replace("\\", "/")
     if any(sig.split(" ", 1)[-1] in flat and sig.split(" ", 1)[0] in flat for sig in mcp):
         return "mcp"
-    if "builtin-browser" in flat:
+    if "builtin-browser" in flat or "render-profile" in flat:  # and the one web pages are read with (tools/stealth.py)
         return "browser"
+    if "playwright" in flat and "run-driver" in flat:
+        return "browser"  # what the browser tool drives it with: a Node process, but no MCP server
     if stem.startswith("msedgewebview2") or "app-window" in low:
         return "window"
     if "tts_server" in low:
@@ -280,10 +283,15 @@ def read_processes(psutil: Any = None) -> dict[int, Proc]:
     if psutil is None:
         import psutil  # noqa: PLC0415 - a dependency of ALICE, only needed here
     procs: dict[int, Proc] = {}
-    for p in psutil.process_iter(["pid", "ppid", "name", "cmdline"]):
+    # On Windows every single "ppid" reads the table of all processes: 97 s for 537 of them while a game ran, against
+    # 0.2 s with the table read once. psutil's own children() reads it this way.
+    table = getattr(psutil, "_ppid_map", None)
+    parents = table() if callable(table) else None
+    for p in psutil.process_iter(["pid", "name", "cmdline"] + (["ppid"] if parents is None else [])):
         info = p.info
         cmd = info.get("cmdline") or []
-        procs[info["pid"]] = Proc(info["pid"], info.get("ppid") or 0, info.get("name") or "",
+        parent = info.get("ppid") if parents is None else parents.get(info["pid"])
+        procs[info["pid"]] = Proc(info["pid"], parent or 0, info.get("name") or "",
                                   " ".join(cmd) if isinstance(cmd, list) else str(cmd))
     return procs
 
