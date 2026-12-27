@@ -27,7 +27,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from typing import Any
@@ -299,6 +299,7 @@ class AccountStore:
         self._totp_key = _derive(secret, b"totp-at-rest")
         self._clock = clock
         self._lock = threading.RLock()  # one connection for every server thread: reads take it too
+        self._checking: Counter[str] = Counter()  # passwords being checked now, by address and by name and address
         self._subject_key = _derive(secret, b"identity-subject")
         self.derive: Callable[[bytes], bytes] = lambda label: _derive(secret, label)  # 32 bytes for another use (push.py)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -838,16 +839,35 @@ class AccountStore:
                 self._log(db, now, account, device.device_id, "password", False, address)
             raise SignInError(_KEYS_USED_UP) from None
 
-    def _hold(self, name: str, address: str, known: bool) -> None:
+    @contextmanager
+    def _checks(self, name: str, address: str, known: bool):
+        """_hold(), with the tries that are still being checked counted as wrong ones: asked all at once, they would
+        otherwise pass before the first of them is written down. Such a try counts only while it is checked, so one that
+        was right, or that the busy server turned away, leaves nothing behind."""
+        keys = (address[:64], f"{name}\0{address}")
+        with self._lock:
+            self._hold(name, address, known, *(self._checking[k] for k in keys))
+            self._checking.update(keys)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._checking.subtract(keys)
+                for k in keys:
+                    if self._checking[k] <= 0:
+                        del self._checking[k]
+
+    def _hold(self, name: str, address: str, known: bool, from_address: int = 0, for_name: int = 0) -> None:
         """Stop guessing without giving anyone a way to keep the owner out. An address that was wrong too often waits,
         for every name or for this one, and is told so before any password is hashed; what it is told doesn't depend
         on whether the name exists. Tries from other addresses never count against it. Many people can share one address
-        (a school, a mobile network), so a device the account already has (known) waits only for its own name."""
+        (a school, a mobile network), so a device the account already has (known) waits only for its own name.
+        from_address, for_name: tries that aren't written down yet."""
         now = self._clock()
         wrong = 0 if known else self._row(
             "SELECT COUNT(*) FROM signins WHERE address = ? AND ok = 0 AND method = 'password' AND at > ?",
-            (address[:64], now - ADDRESS_WINDOW))[0]
-        if wrong >= ADDRESS_LIMIT or not self.attempt("password", f"{name}\0{address}", NAME_LIMIT, ADDRESS_WINDOW,
+            (address[:64], now - ADDRESS_WINDOW))[0] + from_address
+        if wrong >= ADDRESS_LIMIT or not self.attempt("password", f"{name}\0{address}", NAME_LIMIT - for_name, ADDRESS_WINDOW,
                                                       count=False):
             raise LimitError()
 
@@ -859,24 +879,26 @@ class AccountStore:
         good by typing wrong passwords, and guessing gets nowhere."""
         now = self._clock()
         name = name.strip().lower()
-        row = self._row("SELECT id, password, totp, totp_last, failures FROM accounts WHERE name = ?", (name,))
+        row = self._row("SELECT id, password, totp, totp_last FROM accounts WHERE name = ?", (name,))
         who = device.device_id if device is not None else ""
         known = row is not None and device is not None and (self.device(row[0], who) or _NOBODY).state == "approved"
-        self._hold(name, address, known)
-        with _hashing():
-            # The hash runs even when the account doesn't exist, so the time taken doesn't tell either.
-            good = passwords.verify_password(password, row[1] if row else None, self._pepper)
-        step = None
-        if row is not None and row[4] >= PASSWORD_STOP and not known:
-            good = (self.attempt("stopped", f"{row[0]}\0{address}", STOPPED_TRIES, 24 * 3600)
-                    and self.attempt("stopped", row[0], STOPPED_TRIES_ALL, 24 * 3600)) and good
-        if row is not None and good:
-            secret = crypto.decrypt(self._totp_key, row[2], "totp", aad=row[0].encode())
-            step = passwords.check_totp(secret, totp_code, last_step=row[3], now=now)
-        if row is None or step is None:
-            self.attempt("password", f"{name}\0{address}", NAME_LIMIT, ADDRESS_WINDOW)
-            self._failed(row[0] if row else None, who, address, now)
-            raise SignInError()
+        with self._checks(name, address, known):
+            with _hashing():
+                # The hash runs even when the account doesn't exist, so the time taken doesn't tell either.
+                good = passwords.verify_password(password, row[1] if row else None, self._pepper)
+            step = None
+            # Read again: others may have been wrong while this one waited for its turn.
+            failures = self._row("SELECT failures FROM accounts WHERE id = ?", (row[0],)) if row is not None else None
+            if row is not None and failures is not None and failures[0] >= PASSWORD_STOP and not known:
+                good = (self.attempt("stopped", f"{row[0]}\0{address}", STOPPED_TRIES, 24 * 3600)
+                        and self.attempt("stopped", row[0], STOPPED_TRIES_ALL, 24 * 3600)) and good
+            if row is not None and good:
+                secret = crypto.decrypt(self._totp_key, row[2], "totp", aad=row[0].encode())
+                step = passwords.check_totp(secret, totp_code, last_step=row[3], now=now)
+            if row is None or step is None:
+                self.attempt("password", f"{name}\0{address}", NAME_LIMIT, ADDRESS_WINDOW)
+                self._failed(row[0] if row else None, who, address, now)
+                raise SignInError()
         self.forget_attempts("password", f"{name}\0{address}")
         rehash = None
         if passwords.needs_rehash(row[1]):
