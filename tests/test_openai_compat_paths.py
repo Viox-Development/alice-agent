@@ -203,3 +203,11 @@ def test_empty_stream_cut_by_max_tokens_is_too_large():
     with pytest.raises(ProviderError) as e:
         p.chat_stream("m", [], on_delta=lambda s: None)
     assert e.value.kind == "too_large"
+
+
+def test_the_line_stays_open_between_the_calls_of_a_job():
+    p = OpenAICompatProvider(ProviderConfig("x", "http://x"))
+    try:
+        assert p._client._transport._pool._keepalive_expiry == p.IDLE_LINE == 120.0
+    finally:
+        p._client.close()
