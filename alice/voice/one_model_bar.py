@@ -1396,11 +1396,15 @@ class BarSession(ScreenSession):
         second step or a list of three goes to the hand that writes commands. Told to give such a job away the model still begins
         it by itself more often than not, and with the real mouse it finished 2 of 9 such jobs where the commands finished 6 of 7.
         Once in a turn: when something is missing after it, the model does that itself."""
-        if not self._flows or self._given or len(calls) != 1 or str(getattr(self.agent, "lasting", "") or ""):
+        if not self._flows or self._given or not calls or str(getattr(self.agent, "lasting", "") or ""):
+            return calls
+        many = len(calls) > 1  # a step in each of several calls: two are left to it at first, as in one call of hands
+        if many and (any(str(c.get("name")) not in ("reflex", "hands", "ui_act") or (c.get("args") or {}).get("repeat") or (c.get("args") or {}).get("more")
+                         for c in calls) or len(calls) < 3 and not self._tried):
             return calls
         name, args = str(calls[0].get("name") or ""), calls[0].get("args") or {}
         left = " ".join(str(args.get("left") or "").split())
-        if name not in ("reflex", "hands") or args.get("repeat") or args.get("more"):  # a game, or work that goes on by itself
+        if name not in ("reflex", "hands") and not many or args.get("repeat") or args.get("more"):  # a game, or work that goes on by itself
             return calls
         if any(tool == "computer_task" for tool, _given, _came in self._steps_made):
             return calls
@@ -1408,7 +1412,7 @@ class BarSession(ScreenSession):
         made = max(self._tried, sum(tool in ("reflex", "hands", "ui_act") for tool, _given, _came in self._steps_made))
         steps = args.get("steps") if name == "hands" else None
         first = str(args.get("goal") or "") if name == "reflex" else ""
-        if not (left or made or isinstance(steps, list) and len(steps) >= 3) or not (words.strip() or first):
+        if not (left or made or many or isinstance(steps, list) and len(steps) >= 3) or not (words.strip() or first):
             return calls
         goal = words.strip() or first
         if first and words.strip():
@@ -1418,6 +1422,8 @@ class BarSession(ScreenSession):
         if made:
             goal += "\nSome of it was done or tried already; the picture shows what."
         self.log(f"live bar: the rest of the job in commands ({'left' if left else 'a second step' if made else 'a list of steps'})")
+        if many:
+            self._answer(calls[1:], "this step is made together with the first one: its result tells of all of them")
         return [{**calls[0], "run": ("computer_task", {"goal": goal[:1500]}), "whole": True}]
 
     def _as_call(self, fc: dict[str, Any]) -> dict[str, Any]:

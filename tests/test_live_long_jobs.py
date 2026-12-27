@@ -60,6 +60,16 @@ def test_a_list_of_steps_goes_too():
     assert "run" not in s._whole(step(), FORM)[0], "opening an app was no step on the screen"
 
 
+def test_steps_in_a_call_each_are_a_list_too():
+    """A real model pressed six buttons so, the first at the wrong place, and then all of them twice more."""
+    s, _tools, _text = bar()
+    told = []
+    s._answer = lambda calls, text: told.append([c["id"] for c in calls])
+    calls = [{**step()[0], "id": f"c{n}"} for n in range(6)]
+    got = s._whole(calls, FORM)
+    assert len(got) == 1 and got[0]["id"] == "c0" and got[0]["run"][0] == "computer_task" and told == [["c1", "c2", "c3", "c4", "c5"]]
+
+
 def test_a_step_that_came_to_nothing_counts_too():
     s, _tools, _text = bar()
     s._as_call(step()[0])
@@ -73,7 +83,8 @@ def test_what_stays_with_the_model():
     s, _tools, _text = bar(False)
     assert "run" not in s._whole(step(left=left), FORM)[0], "off"
     s, _tools, _text = bar()
-    assert "run" not in s._whole([*step(left=left), *step(left=left)], FORM)[0], "several at once: it knows them all"
+    assert "run" not in s._whole([*step(), *step()], FORM)[0], "two at once are as good as one call of hands"
+    assert "run" not in s._whole([*step(), *step("sketch"), *step()], FORM)[0], "not all of them are steps on the screen"
     for other in (step("play", left=left), step("hands", left=left, repeat={"times": 9}), step("hands", left=left, more=True)):
         assert "run" not in s._whole(other, FORM)[0]
     s.agent.lasting = "ben dur diyene kadar oyna"
