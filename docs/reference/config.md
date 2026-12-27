@@ -41,8 +41,8 @@ default_model = ""
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
 # Permission questions of agents ALICE starts (task subagents, project agents, workflow agents):
-# "parent" = ALICE decides first: in yolo they pass, in auto ALICE's model answers (it hands a step that can't be undone
-# or goes outward to you), in ask they come to you. "user" = every question comes to you.
+# "parent" = ALICE decides first: in yolo they pass, in auto ALICE's model answers, in ask they come to you. In auto a
+# step that sends, pays, deletes or can't be undone always comes to you. "user" = every question comes to you.
 child_permissions = "parent"
 max_steps = 80
 # ALICE's foundation tools sent with full definitions in the main chat from the first message, on top of the core

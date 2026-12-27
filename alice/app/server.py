@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
-from alice import __version__, hosts, moves, places, todos, traces
+from alice import __version__, guard, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app import once
@@ -1009,7 +1009,7 @@ class Chat:
         self.agent.checkpoints = {}
         # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
-        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title"):
+        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside"):
             self.ctx.state.pop(k, None)
         self.held, self.told, self.trouble = None, "", ""
         self.set_sid(sid)
@@ -1329,7 +1329,7 @@ class SessionsAPI:
             pass  # the title is set again on the next save
         parent.ctx.state.setdefault("linked_sessions", []).append(sid)
         words, self.words = self.words, ""
-        ok, err = app.send(prompt, sid=sid, note=words)
+        ok, err = app.send(prompt, sid=sid, note=guard.handed(parent.ctx, words))
         if not ok:
             return "", err or "could not start the session"
         app.bus.publish({"type": "sessions"})
@@ -1428,7 +1428,7 @@ class SessionsAPI:
         words, self.words = self.words, ""
         if not self._may_steer(sid):
             return "no such session was started from this chat"
-        note = f"{FOCUS_NOTE}\n{words}" if words else FOCUS_NOTE
+        note = guard.handed(self.chat.ctx, f"{FOCUS_NOTE}\n{words}" if words else FOCUS_NOTE)
         live = self.app.find_chat(sid)
         before = self.state_of(sid)
         switched = ""
@@ -4600,7 +4600,7 @@ class AppState:
                 continue  # it would be told at every start
             if parent and all((sess.sessions_dir() / f"{x}.json").exists() for x in (sid, parent)):  # not deleted
                 text = (f"[Session finished] '{m.get('title') or sid}' ({sid}) {OUTCOME_TEXT['waiting']}:\n"
-                        f"{(held or '(no answer)')[:3000]}")
+                        + (guard.wrap("task", held[:3000]) if held else "(no answer)"))  # what it read isn't known any more
                 threading.Thread(target=self.deliver, args=(parent, text), daemon=True, name="alice-report").start()
 
     def deliver(self, sid: str, text: str, tries: int = 30) -> str:
@@ -4631,6 +4631,9 @@ class AppState:
         the end of the last one's turn reports. Every result a helper brought used to end in a report of its own. An
         error, a limit or a question goes through at once. What comes in after the report is told only if the task has
         something new to say (LATE_NOTE)."""
+        # Kept over turns: an answer held back, or a later one, can still rest on what an earlier turn read.
+        if source := guard.tainted(chat.ctx):
+            chat.ctx.state["report_outside"] = source
         since, chat.report_from = chat.report_from, None
         late, chat.late = chat.late, False
         parent = chat.ctx.state.get("report_to")
@@ -4696,7 +4699,8 @@ class AppState:
 
     def _tell_parent(self, chat: Chat, final: str, how: str = "") -> None:
         title = chat.ctx.state.get("report_title") or chat.sid
-        text = f"[Session finished] '{title}' ({chat.sid}){how}:\n{(final or '(no answer)')[:3000]}"
+        text = f"[Session finished] '{title}' ({chat.sid}){how}:\n"
+        text += guard.result(str(chat.ctx.state.get("report_outside") or ""), (final or "(no answer)")[:3000])
         parent = str(chat.ctx.state.get("report_to"))
         with self._report_lock:
             self._reports_coming[parent] = self._reports_coming.get(parent, 0) + 1

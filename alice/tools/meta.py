@@ -226,7 +226,7 @@ class Task(Tool):
     def run(self, ctx: ToolContext, prompt: str, max_steps: int | None = None, agent: str = "", name: str = "",
             background: bool = False, id: str = "", model: str = "", permission_mode: str = "", thinking: str = "",
             cwd: str = "", worktree: bool = False) -> ToolResult:  # noqa: A002 - the name the model sees
-        from alice import subagents
+        from alice import guard, subagents
 
         parent = ctx.state.get("agent")
         if parent is None:
@@ -248,9 +248,11 @@ class Task(Tool):
                               "chat as a message when it finishes; don't guess what it will find until then. The user "
                               "sees the progress in the Agents tab of the side panel.")
         subagents.wait(sub, ctx.cancelled)
+        if sub.outside:
+            guard.mark(ctx, sub.outside)
         head = (f"[subagent {sub.id} · {sub.label}, {sub.steps} steps{'' if sub.status == 'done' else ', ' + sub.status}]"
                 + setup)
-        return ToolResult(f"{head}\n{sub.result}\n\n(A follow-up question to the same subagent: task id={sub.id})",
+        return ToolResult(f"{head}\n{guard.result(sub.outside, sub.result)}\n\n(A follow-up question to the same subagent: task id={sub.id})",
                           is_error=sub.status == "failed")
 
 
@@ -327,7 +329,7 @@ class SubagentsTool(Tool):
         return f"{args.get('action')} {args.get('id') or ''}".strip()
 
     def run(self, ctx: ToolContext, action: str, id: str = "", prompt: str = "") -> ToolResult:  # noqa: A002
-        from alice import subagents
+        from alice import guard, subagents
 
         subs = subagents.registry(ctx)
         sid = str(id or "").strip()
@@ -351,7 +353,9 @@ class SubagentsTool(Tool):
             if sub is None:
                 raise ToolError(f"no such subagent: {sid}. The ones in this chat: {', '.join(subs) or '(none)'}")
             if action == "show":
-                return ToolResult(subagents.details(sub))
+                if sub.outside:
+                    guard.mark(ctx, sub.outside)
+                return ToolResult(guard.result(sub.outside, subagents.details(sub)))
             return ToolResult(f"{sub.id} is stopping" if subagents.stop(sub) else f"{sub.id} is not running")
         if action != "list":
             raise ToolError(f"unknown action: {action}")
@@ -359,7 +363,10 @@ class SubagentsTool(Tool):
                 + f" · model {s.model or 'the chat model'} · folder {s.workdir or 'the chat folder'}"
                 + (f" · last: {s.last}" if s.status == "running" and s.last else "")
                 + (f"\n   result: {s.result[:200]}" if s.result else "") for s in subs.values()]
-        return ToolResult("\n".join(rows) or "no subagents in this chat")
+        source = next((s.outside for s in subs.values() if s.outside and s.result), "")
+        if source:
+            guard.mark(ctx, source)
+        return ToolResult(guard.result(source, "\n".join(rows)) or "no subagents in this chat")
 
 
 class Reflex(Tool):
