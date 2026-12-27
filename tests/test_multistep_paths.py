@@ -261,9 +261,18 @@ def test_a_failed_step_stops_the_rest():
     assert out.startswith("fail: 0/2") and "✗ 1. one -> b" in out and "  2. two" in out
 
 
-def test_a_report_without_a_result_line_counts_as_done():
-    r = runner_with([Step("one")], ["I did it."])
+def test_a_report_without_a_result_line_is_looked_at():
+    r = runner_with([Step("one")], ["I did it.", "VERIFIED: YES - it is there"])
     assert r.run().startswith("done: 1/1")
+    assert len(r.prompts) == 2 and "I did it." in r.prompts[1]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("report", ["", "I did it."])
+def test_a_step_nobody_could_confirm_is_not_done_and_not_done_twice(report):
+    r = runner_with([Step("one"), Step("two")], [report, "I looked around.", "Hard to say."])
+    out = r.run()
+    assert out.startswith("fail: 0/2") and "? 1. one -> not confirmed" in out and "you could not check it" in out
+    assert len(r.prompts) == 3  # type: ignore[attr-defined]
 
 
 def test_stopping_during_a_step_ends_the_task():
@@ -291,9 +300,11 @@ def test_stopping_between_steps_skips_the_rest():
     assert r.run().startswith("stopped: 1/2")
 
 
-def test_verification_that_cannot_tell_still_passes():
-    r = runner_with([Step("one", check="file there")], ["RESULT: DONE - ok", "I looked around."])
+def test_verification_that_cannot_tell_is_asked_once_more():
+    r = runner_with([Step("one", check="file there")], ["RESULT: DONE - ok", "I looked around.", "VERIFIED: YES - there"])
     assert r.run().startswith("done: 1/1")
+    r = runner_with([Step("one", check="file there")], ["RESULT: DONE - ok", "I looked around.", ""])
+    assert r.run().startswith("fail: 0/1")
 
 
 def test_the_plan_with_several_steps_is_announced():
