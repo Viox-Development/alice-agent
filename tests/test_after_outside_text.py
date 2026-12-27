@@ -305,12 +305,36 @@ def test_a_ci_log_of_a_fork_is_data(workdir, monkeypatch):
     ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
     monkeypatch.setattr(gh, "origin_repo", lambda cwd: "me/app")
     head = {"repo": {"full_name": "me/app"}}
-    api = SimpleNamespace(get=lambda path: {"head": head})
+    asked: list[str] = []
+
+    def get(path):
+        asked.append(path)
+        if path.endswith("/pulls"):
+            return [{"head": head}]
+        return {"head": head} if "/pulls/" in path else {"permissions": {"push": path == "/repos/me/second"}}
+
+    api, sha = SimpleNamespace(get=get), "abc1234def"
     strange = gh.GitHub._strange_run
-    assert strange(ctx, api, "me/app", 0) is False and strange(ctx, api, "me/app", 3) is False
-    assert strange(ctx, api, "other/app", 0) is True
+    assert not strange(ctx, api, "me/app", 0) and not strange(ctx, api, "me/app", 3) and not strange(ctx, api, "me/app", 0, sha)
+    assert not strange(ctx, api, "me/second", 0, "main") and not strange(ctx, api, "me/second", 0)
+    assert asked.count("/repos/me/second") == 1  # the rights are asked once
+    assert strange(ctx, api, "other/app", 0)
     head["repo"]["full_name"] = "someone/app"
-    assert strange(ctx, api, "me/app", 3) is True
+    for repo in ("me/app", "me/second"):  # a fork's code, however it is named
+        assert strange(ctx, api, repo, 3) and strange(ctx, api, repo, 0, sha) and strange(ctx, api, repo, 0, "pull/3/head"), repo
+
+
+def test_ones_own_pr_and_issue_named_from_another_folder_are_not_marked(workdir, monkeypatch):
+    from alice.tools import github as gh
+
+    monkeypatch.setattr(gh, "origin_repo", lambda cwd: "")
+    own = {"number": 4, "title": "Bug", "user": {"login": "me"}, "author_association": "OWNER"}
+    rows = [own]
+    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
+    ctx.state["github_api"] = SimpleNamespace(token="t", get=lambda path, **kw: rows)
+    assert gh.GitHub().run(ctx, "issues", repo="me/app").text == "#4 Bug" and not guard.tainted(ctx)
+    rows.append({**own, "number": 5, "author_association": "NONE"})
+    assert "<untrusted_content" in gh.GitHub().run(ctx, "issues", repo="me/app").text and guard.tainted(ctx)
 
 
 # ------------------------------------------------------------------------------------------ steps that can't be undone

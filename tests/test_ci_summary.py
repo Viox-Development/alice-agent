@@ -3,6 +3,8 @@ cancelled, running and log-less checks told apart, repetition capped, secrets ma
 
 from __future__ import annotations
 
+import pytest
+
 from alice.tools import github as gh
 from tests.test_github import api_with, run_gh
 
@@ -72,8 +74,11 @@ def test_red_ci_names_each_failing_job_its_key_lines_and_link():
     assert len(out) < 1200
 
 
+OWN = {("GET", "/repos/o/r"): {"permissions": {"push": True}}}  # named from another folder: the user may push to it
+
+
 def test_ci_logs_puts_the_summary_first_and_short_excerpts_after_it():
-    out = run_gh(api_with(red_ci()), action="ci_logs", repo="o/r", branch="dev").text
+    out = run_gh(api_with({**red_ci(), **OWN}), action="ci_logs", repo="o/r", branch="dev").text
     head, _, rest = out.partition("\n\nLog excerpts")
     assert head == summary(red_ci())
     assert "### CI / test (ubuntu) (failure)" in rest and "E       assert 1 == 2" in rest
@@ -119,9 +124,17 @@ def test_non_failure_states():
 
 def test_ci_wait_ends_red_with_the_short_summary(monkeypatch):
     monkeypatch.setattr(gh, "WAIT_POLL", 0)
-    out = run_gh(api_with(red_ci()), action="ci_wait", repo="o/r", branch="dev").text
+    out = run_gh(api_with({**red_ci(), **OWN}), action="ci_wait", repo="o/r", branch="dev").text
     assert out.startswith("CI for abc1234: red.") and "Failed:\n- CI / test (ubuntu): https://gh/job/21" in out
     assert "###" not in out and out.endswith("Log excerpts: action=ci_logs.")
+
+
+@pytest.mark.parametrize("rights", [{("GET", "/repos/o/r"): {"permissions": {"push": False}}}, {}])  # {}: 404
+@pytest.mark.parametrize("action", ["ci_logs", "ci_wait"])
+def test_the_ci_log_of_a_repo_without_rights_is_outside_content(monkeypatch, action, rights):
+    monkeypatch.setattr(gh, "WAIT_POLL", 0)
+    out = run_gh(api_with({**red_ci(), **rights}), action=action, repo="o/r", branch="dev").text
+    assert out.startswith('<untrusted_content source="github"') and "CI for abc1234: red." in out
 
 
 def test_a_token_that_cannot_list_actions_jobs_still_gets_the_summary():
