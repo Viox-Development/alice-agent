@@ -5159,6 +5159,11 @@ def make_handler(state: AppState):
                 return True
             return (urlparse(origin).hostname or "") in state.allowed_hosts
 
+        def _this_computer(self) -> bool:
+            """Was this asked on this computer itself? The relay and the account tunnel reach the phone server from
+            this computer's own address, so nothing that came to that server counts."""
+            return not self.phone and str(self.client_address[0]) in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
         api_v1 = False  # this request came as /api/v1/...
 
         def _v1(self) -> None:
@@ -6313,6 +6318,8 @@ def make_handler(state: AppState):
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
                 if p.startswith("/api/live/voice/"):  # the bar's microphone, straight to the live voice model
+                    if not self._this_computer():
+                        return self._json({"ok": False, "error": "local only"}, 403)
                     if p == "/api/live/voice/end":  # after a long sentence the early connection may be gone
                         from alice.app import live
 
@@ -6359,7 +6366,7 @@ def make_handler(state: AppState):
                 if p == "/api/live/attach":  # ALICE Live: the window in front (#1558), its selection or an area (#1588)
                     from alice.app import live_attach
 
-                    if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                    if not self._this_computer():
                         return self._json({"ok": False, "error": "local only"}, 403)  # this computer's own screen
                     try:
                         if d.get("part") == "area":
@@ -6388,8 +6395,8 @@ def make_handler(state: AppState):
                 if p == "/api/live/open":  # the sidebar's Live button: the bar's window on this computer
                     from alice.app import live
 
-                    if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
-                        return self._json({"ok": False, "error": "local only"}, 403)  # never a window from the LAN
+                    if not self._this_computer():
+                        return self._json({"ok": False, "error": "local only"}, 403)  # never a window from elsewhere
                     port = self.server.server_address[1]
                     live.launch(f"http://127.0.0.1:{port}/live?t={state.token}")
                     from alice.hud.companion import ALICE
