@@ -179,7 +179,8 @@ def test_mac_wrap_uses_a_profile_for_the_project_folder(monkeypatch, workdir):
     assert argv[:2] == ["sandbox-exec", "-p"] and argv[3:] == ["ls"] and env == {}
     profile = argv[2]
     assert json.dumps(str(workdir.resolve())) in profile and "(deny network*)" in profile
-    assert f"(deny file-read* (subpath {json.dumps(str(secret))}))" in profile
+    denied = profile.split("(deny file-read* ", 1)[1].split("(deny network*)")[0]
+    assert f"(subpath {json.dumps(str(secret))})" in denied
 
 
 def test_bwrap_wrap_masks_secret_files_and_folders(monkeypatch, workdir):
@@ -205,7 +206,8 @@ def test_mac_profile_lists_every_secret_path():
 
 
 # ------------------------------------------------------------------------------------------- secrets
-def test_secret_paths_are_only_the_ones_that_exist():
+def test_secret_paths_are_only_the_ones_that_exist(monkeypatch):
+    monkeypatch.setattr(sandbox.sys, "platform", "linux")
     home = alice_home()
     assert sandbox.secret_paths() == []
     (home / "cliproxy").mkdir(parents=True)
@@ -213,6 +215,14 @@ def test_secret_paths_are_only_the_ones_that_exist():
     (home / "phone-token").write_text("t", encoding="utf-8")
     (home / "notes.md").write_text("not secret", encoding="utf-8")
     assert sandbox.secret_paths() == [home / "phone-token", home / "cliproxy" / "keys.txt"]
+
+
+def test_on_a_mac_secrets_are_hidden_before_they_are_written(monkeypatch):
+    monkeypatch.setattr(sandbox.sys, "platform", "darwin")  # its rules are about paths, whether something is there yet or not
+    home = alice_home()
+    got = sandbox.secret_paths()
+    assert {home / ".env", home / "app.json", home / "phone-token", home / "cliproxy" / "keys.txt"} <= set(got)
+    assert home / "notes.md" not in got and not any(p == home for p in got)
 
 
 def test_hide_secrets_labels_each_file_and_keeps_going_on_errors(monkeypatch, tmp_path):
