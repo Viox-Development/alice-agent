@@ -23,7 +23,7 @@ from alice.decider import Decider
 from alice.i18n import _
 from alice.mediatype import data_url
 from alice.modes.interject import Interjection
-from alice.permissions import Permissions
+from alice.permissions import Permissions, cannot_be_undone
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
@@ -2579,7 +2579,10 @@ class Agent:
             from alice.modes import drive
 
             with drive.question() as q:  # reaching for the answer is not taking the mouse back (#1581)
-                ans = self.ui.ask_permission(name, shown, risk)
+                # A child's question says when the step can't be undone: that one is the user's (alice/child_permissions.py).
+                child = self.is_child or callable(getattr(self.ui, "task_parent", None))
+                ans = self.ui.ask_permission(name, shown, SEND if child and risk != DANGER
+                                             and cannot_be_undone(tool, args, risk) else risk)
                 q.allowed = ans in ("y", "p", "a")
             from alice.child_permissions import take_note
 

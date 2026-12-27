@@ -12,7 +12,7 @@ import pytest
 from alice import guard, sandbox, subagents
 from alice import permissions as perm
 from alice.tools import all_tools
-from alice.tools.base import EXEC, ToolContext
+from alice.tools.base import DANGER, EXEC, READ, SEND, WRITE, ToolContext
 from tests.conftest import make_config, tool_call
 from tests.test_agent import make_agent
 from tests.test_monitor_sessions import _app, _wait
@@ -311,3 +311,26 @@ def test_a_ci_log_of_a_fork_is_data(workdir, monkeypatch):
     assert strange(ctx, api, "other/app", 0) is True
     head["repo"]["full_name"] = "someone/app"
     assert strange(ctx, api, "me/app", 3) is True
+
+
+# ------------------------------------------------------------------------------------------ steps that can't be undone
+def test_what_cannot_be_undone():
+    tools = {t.name: t for t in all_tools()}
+    fake = SimpleNamespace
+    for tool, args, risk in [(tools["run_command"], {"command": "rm -rf x"}, DANGER), (tools["gmail"], {}, SEND),
+                             (tools["github"], {"action": "pr_comment"}, WRITE),
+                             (tools["http_request"], {"url": "https://shop.example/order", "method": "POST"}, EXEC),
+                             (fake(name="mcp__shop__create_order"), {}, WRITE), (fake(name="mcp__chat__sendMessage"), {}, WRITE)]:
+        assert perm.cannot_be_undone(tool, args, risk), (tool.name, args)
+    for tool, args, risk in [(tools["run_command"], {"command": "npm install"}, EXEC), (tools["write_file"], {"path": "a"}, WRITE),
+                             (tools["github"], {"action": "pr_create"}, WRITE), (tools["git"], {"action": "push"}, WRITE),
+                             (tools["http_request"], {"url": "http://localhost:3000/api", "method": "POST"}, EXEC),
+                             (tools["http_request"], {"url": "https://e.example", "save_to": "x"}, WRITE),
+                             (fake(name="mcp__chat__list_posts"), {}, READ)]:
+        assert not perm.cannot_be_undone(tool, args, risk), (tool.name, args)
+
+
+def test_a_command_is_left_as_it_is_when_nothing_was_read(places):
+    ctx = ToolContext(cwd=places.proj, config=make_config({"brain": ["a:m"]}))
+    argv, env = sandbox.prepared(["x"], places.proj, ctx, {"A": "1"})
+    assert argv == ["x"] and env == {"A": "1"}

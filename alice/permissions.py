@@ -801,6 +801,36 @@ def _request_carries_data(args: dict[str, Any]) -> bool:
     return False
 
 
+_SENDING_WORDS = frozenset({"send", "post", "reply", "comment", "publish", "share", "invite", "email", "pay", "buy", "order",
+                            "purchase", "checkout", "book", "subscribe"})
+
+
+def cannot_be_undone(tool: Tool, args: dict[str, Any], risk: str) -> bool:
+    """A step only the user can say yes to, also when a child agent asks for it (alice/child_permissions.py): it sends,
+    pays, deletes, or changes something outside this computer that can't be taken back."""
+    if risk in (SEND, DANGER):
+        return True
+    if risk == READ:
+        return False
+    if tool.name == "github":
+        return args.get("action") in ("pr_comment", "issue_create", "review_reply")
+    if tool.name == "http_request":
+        from urllib.parse import urlsplit
+
+        url = str(args.get("url") or "")
+        try:
+            host = urlsplit(url if "://" in url else "https://" + url).hostname
+        except ValueError:
+            host = ""
+        return (str(args.get("method") or "GET").upper() not in ("GET", "HEAD")
+                and host not in ("localhost", "127.0.0.1", "::1"))  # the project's own server under test
+    if tool.name.startswith("mcp__") and not _mcp_page_action(tool.name):
+        from alice.mcp import _WORD_BREAK
+
+        return bool({w.lower() for w in _WORD_BREAK.split(tool.name.split("__", 2)[-1]) if w} & _SENDING_WORDS)
+    return False
+
+
 _MCP_BROWSER = frozenset({"browser", "playwright", "puppeteer", "chrome", "chromium"})
 _MCP_PAGE_VERBS = frozenset({"navigate", "goto", "open", "click", "dblclick", "hover", "scroll", "type", "fill",
                              "press", "key", "select", "check", "uncheck", "snapshot", "screenshot", "wait",
