@@ -212,6 +212,9 @@ class Copy:
         self.idle = 0.0  # s in which it explained nothing
         self.says = 0  # how often what else there was had nothing to do with this, against how often it had
         self.asking = 0.0  # s that somebody has spoken without an answer to that
+        self.own = 0.0  # s in which somebody spoke into a real microphone, and it had all of it
+        self.voice = 0.0  # how loud that was, as a power
+        self.plays = 0.0  # s without a break in which it had something else than silence while nobody spoke
         self.waits = False  # for the user's first words, to see whether they are in this output too
         self.x = np.zeros(0)
         self.part = 0.0  # its power in the last stretch
@@ -407,6 +410,7 @@ def find(heard: Any, played: Any) -> tuple[int, float, float]:
 _free: dict[tuple[str, str], bool] = {}  # is the output free of the user's voice?
 _doubt: set[tuple[str, str]] = set()  # it seemed to be, and then took their words away: only something it hasn't proves it now
 _there: set[tuple[str, str]] = set()  # its sound is in the microphone's as a true copy
+_mine: set[tuple[str, str]] = set()  # it plays the user's own microphone: what it has while nobody speaks is mostly their room or keyboard
 _maybe: set[tuple[str, str]] = set()  # free as far as one can tell while nobody has spoken: taken out only until somebody does
 _own: dict[str, float] = {}  # microphones that hear nothing of it, and until when nobody needs to look again
 
@@ -451,6 +455,8 @@ class MixedIn:
     IDLE = 1.5  # s in which a copy that isn't sure yet explained nothing of the sound
     LATER = 0.3  # ...and so much later, for the user's voice may come into the output only then
     ANSWER = 2.0  # s of speech after which it should be known whether it is in the output too; if not, the user is told
+    OWN = 0.6  # s of the user's words, all of them in the output as well: it plays their microphone (a mixer's monitor)
+    PLAYS = 5.0  # ...and so many s of something else in it, without a break: music
     SURE = 3.0  # s with nothing but the copy after which the user is told that it can't be told apart
     SOFTER = 0.2  # what is left where nobody speaks is made this much quieter: a limiter leaves a trace of the copy
     FIRST = 0.002  # s: an output that has the sound of another one this much later got it from there
@@ -656,9 +662,14 @@ class MixedIn:
             self._which(aside, n, now)
         self._out += n
         if self._trial.copies and not all(now - c.line.sounded > 2.0 for c in self._trial.copies):
-            self._test(self._rest[a - 1:a + n], self._out - n)
+            all_of_it = self._test(self._rest[a - 1:a + n], self._out - n)
+            speaks, loud = self._somebody_speaks(now), self._trial.loud
             for c in self._trial.copies:
-                c.asking += n / RATE * (c.waits and self._somebody_speaks(now))
+                own = speaks and all_of_it and c.part > 0.1 * loud
+                c.asking += n / RATE * (speaks and c.waits)
+                c.own += n / RATE * own
+                c.voice = max(0.999 * c.voice, loud) if own else c.voice
+                c.plays = max(0.0, c.plays + n / RATE * (1 if all_of_it and not speaks and loud > c.voice / 300 else -1))
         return True
 
     def _ask(self, copies: list[Copy], now: float) -> None:
@@ -693,8 +704,8 @@ class MixedIn:
             self._asides.remove(aside)
             self._main = self._main.also(there)
 
-    def _test(self, sound: Any, a: int) -> None:
-        """Takes the outputs that aren't sure yet out of `sound`, only to see what is left."""
+    def _test(self, sound: Any, a: int) -> bool:
+        """Takes the outputs that aren't sure yet out of `sound`, only to see what is left. True: nothing is."""
         f, n = self._trial, len(sound) - 1
         was = f.state()
         left = f.take_out(sound, a)
@@ -712,13 +723,13 @@ class MixedIn:
                 for c in f.copies:
                     self._tries.pop(c.line.key, None)
                 self._try([c for c in f.copies if c.part < 0.3 * f.copied])
-                return
+                return False
         # With the user's voice in the output as well the filter soon learns to take that out. The one from before doesn't
         if self._kept is not None:
             left = f.without(sound, self._kept)
         self._left = np.concatenate([self._left, left])
         if f.loud < LOUD / 10 or f.n < RATE // 2:
-            return
+            return False
         alone = f.rest < self.ALONE * f.loud
         self._off = self._off + n / RATE if alone else 0.0
         if alone and (self._kept is None or _power(_white(left)) < self.ALONE * f.loud or self._off > self.SURE):
@@ -734,6 +745,7 @@ class MixedIn:
                 c.more = 0.0 if f.turned else c.more + n / RATE * more
         if any(c.idle > self.IDLE for c in f.copies):  # found at a place where it isn't: again from the beginning
             self._try([c for c in f.copies if c.idle <= self.IDLE])
+        return alone
 
     def _softer(self, rest: Any, left: float) -> Any:
         """A limiter or a compressor in the mixer leaves a little of the copy, and a voice in a call can be understood in it.
@@ -893,6 +905,10 @@ class MixedIn:
                     _free.setdefault(me, True)
             if c.whole > self.TRUE:
                 _there.add(me)
+            if c.own > self.OWN and me not in _mine and max(self._along(c.line, now), default=0.0) > 0.6:
+                _mine.add(me)
+                _doubt.add(me)
+                self._log("an output plays the user's own microphone: it isn't taken out")
             free = _free.get(me)
             if free is None and turn and c is asked:
                 self._compared = c.looked = now
@@ -913,7 +929,7 @@ class MixedIn:
             elif c.apart >= self.ROOM // (1 + 3 * self._walls.get(c.line.key, 0)) and me not in _there:
                 bad.append(c)
                 self._in_a_room(c, now)
-            elif c.asking > self.ANSWER or c.whole > self.SURE * (2 if self._others() else 1):  # with others in use it is a matter of time
+            elif c.plays > self.PLAYS if me in _mine else c.asking > self.ANSWER or c.whole > self.SURE * (2 if self._others() else 1):  # with others in use it is a matter of time
                 self._say("unsure")
         if good or bad:
             if good:
@@ -1074,19 +1090,24 @@ class MixedIn:
     def _quiet_elsewhere(self, line: Line, now: float) -> bool | None:
         """The real microphones of the computer, by how loud they are (nobody listens to them). True: some are on, and none of
         them goes along with this output, so it isn't the user who is heard in it. False: all of them do."""
+        along = self._along(line, now)
+        if not along:
+            return None
+        return True if max(along) < 0.35 else False if min(along) > 0.6 else None
+
+    def _along(self, line: Line, now: float) -> list[float]:
+        """How well each real microphone that is on goes along with this output, by how loud they are."""
         levels = [x for x in tuple(self.outputs.levels) if now - 4.0 < x[0] < now - 0.1]
         if len(levels) < 30:
-            return None
+            return []
         step = int(0.05 * RATE)
         out = np.array([np.abs(line.get(line.count(t) - 2 * step, 2 * step)).max() for t, _ in levels])
         if out.max() < 0.01:
-            return None
+            return []
         along = []
         for name in {n for _, each in levels for n in each if not self._is_me(n)}:
             its = np.array([each.get(name, 0.0) for _, each in levels])
             if its.max() >= 1e-4 and its.std() > 1e-7:  # else nobody uses it, and it says nothing
                 steady = np.log10(its + 1e-4).std() < 0.12  # a voice goes up and down by much more than 2 dB
                 along.append(0.0 if steady else _together(out, its))
-        if not along:
-            return None
-        return True if max(along) < 0.35 else False if min(along) > 0.6 else None
+        return along

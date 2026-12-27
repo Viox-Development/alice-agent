@@ -329,6 +329,7 @@ class Microphone:
         self.tell: Callable[[str, str], None] | None = None  # what is with this input (`MixedIn`), and a better one
         self._mixed: Any = None  # takes out what the computer plays, where this input has that in it too
         self._ready = b""
+        self._due = 0.0  # when the next frame should be there
 
     def _open(self):
         sd = self._sd
@@ -402,13 +403,28 @@ class Microphone:
             raise OSError("microphone is closed")
         size = self.FRAME * 2
         while len(self._ready) < size:  # now and then a little waits in there, and comes with the next one
-            data = bytes(self._stream.read(self.FRAME)[0])
+            data = self._frame()
             clean = data if self._mixed is None else self._mixed.clean(data)
             if clean and any(data) and not any(clean):
                 clean = b"\x01\0" + clean[2:]  # only the computer was heard; but nothing at all means a microphone that is off
             self._ready += clean
         data, self._ready = self._ready[:size], self._ready[size:]
         return self._apply_gain(data) if self.auto_gain else data
+
+    def _frame(self) -> bytes:
+        """The next 30 ms. The wait for them is slept here and not left to PortAudio: once this loop has stalled for longer than
+        `LATENCY`, Windows says for as long as the stream is open that sound is there when there is none, and PortAudio asks
+        again and again without a pause. One late moment in a game cost a whole processor core until ALICE was restarted."""
+        step = self.FRAME / self.RATE
+        wait = self._due - time.perf_counter()
+        if wait > 0:
+            time.sleep(min(wait, step))
+        began = time.perf_counter()
+        data = bytes(self._stream.read(self.FRAME)[0])
+        now = time.perf_counter()
+        # It came later than thought: a little later next time. Else a hair sooner each time, as the two clocks drift apart
+        self._due = now + step + 0.001 if now - began > 0.001 else self._due + step * 0.998
+        return data
 
     _room: tuple[float, ...] = ()  # the peaks of the last 2 s
     _still = 0

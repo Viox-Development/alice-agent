@@ -20,7 +20,7 @@ VOICES = Path(__file__).parent / "fixtures" / "voice"
 
 @pytest.fixture(autouse=True)
 def _nothing_known():
-    for known in (mixed_in._free, mixed_in._there, mixed_in._own, mixed_in._doubt, mixed_in._maybe):
+    for known in (mixed_in._free, mixed_in._there, mixed_in._own, mixed_in._doubt, mixed_in._maybe, mixed_in._mine):
         known.clear()
 
 
@@ -185,13 +185,32 @@ def test_an_output_with_the_users_own_voice_in_it_is_never_taken_out():
 @pytest.mark.parametrize("voice", [0.0, -0.04])  # by another way than the music, and by the same
 def test_an_output_that_was_quiet_while_the_user_was_and_then_has_their_voice(voice):
     """The music comes from something that is no output of the computer: only the headphones have it, and later the voice too."""
-    said, music = user(), piano(level=0.04)
+    long = 9.0 if voice == 0 else 18.0  # exactly as the music comes: then it takes music that goes on after the user
+    said, music, noise = user(long), piano(long, level=0.04), np.tile(NOISE, 2)[:int(long * RATE)]
     outputs = {"headphones": later(music, 0.03) + later(said, voice) * 1.5}
-    got, told, *_ = run(outputs, later(music, 0.07) + said + NOISE, {"Headset": said + NOISE * 3})
+    got, told, *_ = run(outputs, later(music, 0.07) + said + noise, {"Headset": said + noise * 3})
     assert told == ["mixed", "unsure"] and ("Mix (Virtual)", "headphones") not in mixed_in._free
     assert db(got[SPEAKS] - said[SPEAKS]) < db(music) + 3  # from the second sentence on it is all there, with the music
     first = slice(int(4.8 * RATE), int(5.7 * RATE))
     assert db(got[first]) > db(said[first]) - 3  # and of the first one but its beginning
+
+
+@pytest.mark.parametrize("webcam", [False, True])
+def test_a_mixer_that_plays_the_users_own_microphone_is_nothing_to_warn_of(webcam):
+    """Wave Link plays the microphone's mix to an output that nobody hears. A keyboard before the first word was taken for something
+    the computer plays, and then the user was told that their microphone also carries the computer's sound. It didn't."""
+    r, keys = np.random.default_rng(7), np.zeros(9 * RATE)
+    for t in np.arange(0.3, 3.7, 0.17):
+        i, k = int(t * RATE), int(0.09 * RATE)
+        keys[i:i + k] += r.normal(size=k) * np.exp(-np.arange(k) / k * 4) * 0.05
+    said = user()
+    mix = said + keys + NOISE
+    got, told, *_ = run({"monitor": later(mix, 0.01)}, mix, {"Headset": said + NOISE * 3, **({"Webcam": NOISE * 9} if webcam else {})})
+    assert "unsure" not in told and ("Mix (Virtual)", "monitor") in mixed_in._mine
+    assert ("Mix (Virtual)", "monitor") not in mixed_in._free  # nothing is taken out of the user's words, nor will be
+    assert db(got[SPEAKS] - mix[SPEAKS]) < -85
+    got, told, *_ = run({"monitor": later(mix, 0.01)}, mix, {"Headset": said + NOISE * 3})
+    assert told == [] and db(got - mix[:len(got)]) < -85  # and the next time it is known from the first moment on
 
 
 @pytest.mark.parametrize("voice", [-0.03, 0.1, 0.2])
