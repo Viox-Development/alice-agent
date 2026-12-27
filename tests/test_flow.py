@@ -140,6 +140,23 @@ def test_what_is_held_stays_held_until_release():
     assert held == [] and "hold" not in d.did[-1]
 
 
+def test_a_key_and_the_button_stay_down_for_a_while():
+    d = Desk()
+    hand(d, "hold right", "wait 500", "release")
+    assert d.did == [{"do": "wait", "seconds": 0.5, "hold": "right"}]
+    d = Desk()
+    r, _h = hand(d, "drag 5,5", "wait 4000", "wait 600", "release", "drag 1,1", "move 2,2", "release")
+    assert d.did == [{"do": "click", "points": [[5, 5]], "seconds": 4.6}, {"do": "drag", "points": [[1, 1], [2, 2]]}] and not r.missed
+
+
+@pytest.mark.parametrize("raw", [{"do": "wait", "seconds": 0.5, "hold": "right"}, {"do": "click", "points": [[5, 5]], "seconds": 4.6}])
+def test_the_hands_take_what_stays_down(raw):
+    from alice.tools.hands import read_plan
+
+    step = read_plan([raw], Region(0, 0, 1000, 1000))[0]
+    assert step.seconds == raw["seconds"] and step.hold == ([raw["hold"]] if "hold" in raw else [])
+
+
 def test_the_first_failure_takes_the_rest_with_it():
     d = Desk()
     d.fail[2] = ToolError("NOT TYPED: no field")
