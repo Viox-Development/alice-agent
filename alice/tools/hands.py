@@ -1065,6 +1065,7 @@ class Call:
     judge: bool = True
     hand: Any = None  # ALICE's own mouse and keyboard, where she has them (alice/modes/own/)
     clicked: tuple[int, int] | None = None  # where the last click went, for the text after it
+    just_clicked: bool = False  # ...and nothing was typed since
     drawing: bool = False  # the last step drew a line
     before: Any = None  # the screen before the step in front of a `wait`
     typed: str = ""  # what is known of the last text (alice/tools/typed.py)
@@ -1144,11 +1145,13 @@ class Call:
         if self.check is not None:
             self.check.did(step.points if step.do in (*CLICKS, "drag") or step.hold else [])
         if step.do in (*CLICKS, "drag"):
-            self.clicked = step.points[-1]
+            self.clicked, self.just_clicked = step.points[-1], True
             self.drawing = step.do == "drag" and len(step.points) > 2
             self.dropped = time.monotonic() if step.do == "drag" and not self.drawing else 0.0
         elif step.do == "key":  # tab, enter, ctrl+f: the keyboard may be somewhere else now
-            self.clicked = None
+            self.clicked, self.just_clicked = None, False
+        elif step.do == "type":
+            self.just_clicked = False
 
 
 class Hands(Tool):
@@ -1303,6 +1306,7 @@ class Hands(Tool):
         started = time.monotonic()
         call = self._call(ctx, pg, plan, screen, monitor, planned, before, looked)
         call.clicked, call.judge, call.again, call.look, call.strict = clicked, judge, again, look, strict
+        call.just_clicked = clicked is not None
         notes: list[str] = []
         try:
             for n, step in enumerate(plan, 1):
@@ -1669,26 +1673,37 @@ class Hands(Tool):
             raise why.Failed(f"NOT TYPED: {wrong}. Nothing was sent. Click the field first, in the newest picture.", why.WRONG_FIELD)
         if into is not None and into.password:
             ctx.state[why.SECRET] = True
-        before = typed.before_caret(into, min(typed.BACK, len(step.text) + 20)) if into is not None else None
-        for at in range(0, len(step.text), CHUNK):
+        # A live model made the same call twice, and the sentence went into the middle of itself (2026-12-27). Not in a round of many,
+        # and not after a key: there it is meant
+        already = call.just_clicked and not call.again and typed.stands(into, step.text)
+        text = step.text[len(step.text.rstrip("\n")):] if already else step.text  # Enter is still pressed
+        before = typed.before_caret(into, min(typed.BACK, len(text) + 20)) if into is not None and not already else None
+        for at in range(0, len(text), CHUNK):
             try:
                 if ctx.cancelled():
                     raise why.Failed("the user stopped ALICE", why.STOPPED)
                 with drive.driving(ctx):
                     request.acted(ctx)
-                    type_out(step.text[at:at + CHUNK])
+                    type_out(text[at:at + CHUNK])
             except ToolError as e:
                 if at:
                     e.args = (f"{e} ({at} of {len(step.text)} characters were typed)",)
                 raise
         if into is None:
             return ""
+        if already:
+            call.typed = typed.IN
+            return typed.ALREADY if call.judge else f"{typed.LANDED} {typed.ALREADY}"
         call.typed = typed.landed(into, step.text, before, pause)
         if call.typed == typed.NOT_IN:
             raise why.Failed("NOT TYPED: the text was sent, but it is not in the field. If the newest picture shows it there, go on "
                              "without typing it again; if not, click the field and type it once more.", why.NOT_TYPED)
-        return ("the field shows something else than what you typed: it may have completed or changed it. Look before you go on."
-                if call.typed == typed.OTHER else typed.LANDED if call.typed == typed.IN and not call.judge else "")
+        if call.typed == typed.OTHER:
+            return "the field shows something else than what you typed: it may have completed or changed it. Look before you go on."
+        if call.typed != typed.IN:
+            return ""
+        more = "" if call.again else typed.beside(into, step.text, call.just_clicked)
+        return more if call.judge else f"{typed.LANDED} {more}".rstrip()
 
 
 TOOLS = [Hands()]
