@@ -230,6 +230,8 @@ class Core:
         # (alice/core/cli.py).
         self.chat_delivery: Callable[[str, str], str] | None = None
         self.project_starter: Callable[[dict[str, Any]], str] | None = None  # scheduled project (provided by the app)
+        # (chat id, text, quiet): puts a job's result into the chat it was made in (a cloud core, alice/cloud.py)
+        self.job_report: Callable[[str, str, bool], None] | None = None
         # Welcome back after a long absence (alice/presence.py); greeter.voice is attached when voice starts.
         from alice.presence import Greeter
 
@@ -808,6 +810,14 @@ class Core:
                 sev = "warn" if is_project_failure(result) else "info"
             except Exception as e:
                 result, sev = _("task failed: {error}", error=e), "warn"
+            title = (_("Task (catch-up): {name}") if late else _("Task: {name}")).format(name=task.description or task.prompt[:40])
+            # Before the task is marked or removed: a once task's result is nowhere else afterwards.
+            report = getattr(self, "job_report", None)  # None when __init__ was skipped (tests)
+            if task.chat and report is not None:
+                try:
+                    report(task.chat, f"{title}\n\n{result[:2000]}", not task.notify)
+                except Exception as e:  # noqa: BLE001 - a chat that can't take it never stops the schedule
+                    self.store.add_event("error", _("{name} failed", name=title), repr(e)[:300], "warn", "core")
             with self._lock:
                 fresh = self.tasks.get(task.id) or task
                 self.tasks.mark_run(fresh, result, fresh.last_run)
@@ -815,7 +825,6 @@ class Core:
                     # A one-time task left in the list fired again on the same day every year
                     # ("call me in 1 minute" would call again the next year too), and removing it was left to the user.
                     self.tasks.remove(fresh.id)
-            title = (_("Task (catch-up): {name}") if late else _("Task: {name}")).format(name=task.description or task.prompt[:40])
             if task.notify:
                 self.notifier.send(Notification(title, result[:500], sev, "task", kind="task"))
             else:

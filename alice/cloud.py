@@ -627,7 +627,9 @@ def _run_account(account: str, once: bool) -> int:
             proxy.start()
         from alice.account.cloud_chat import listen
 
-        with listen(account, cfg):
+        with listen(account, cfg) as chats:
+            if chats is not None:
+                core.job_report = chats.report
             core.run_forever()
         return 0
     finally:
