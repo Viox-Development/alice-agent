@@ -1274,6 +1274,10 @@ class VoiceAssistant:
         try:
             self.ui.begin_turn()
             self._hud("think")
+            if getattr(self.agent, "first", self) is None:  # "saat kaç", "Spotify'ı aç": no model has to be asked
+                from alice.voice.on_screen import ready_step
+
+                self.agent.first = ready_step(self.agent, text)
             reply = self.agent.run_turn(with_clock(text)) or ""
         except Exception as e:
             self.speaker.say(_("Something went wrong, I put it on the screen."), "serious")

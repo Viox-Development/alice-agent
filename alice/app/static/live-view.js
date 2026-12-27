@@ -152,11 +152,17 @@ function drawCard() {
     $("#micNoteText").textContent = live.micNote.text;
   }
   drawAsk();
+  const g = !asks && !panel ? live.guide : null;
+  $("#guide").hidden = !g;
+  if (g) {
+    $("#guideLead").textContent = g.wrong ? _("That was “{name}”. Step {n} of {total}", { name: g.wrong, n: g.n, total: g.total }) : _("Step {n} of {total}", { n: g.n, total: g.total });
+    $("#guideText").textContent = g.text;
+  }
   drawAttached(!asks && !panel);
   $("#files").hidden = !live.files.length || asks || Boolean(panel);
 
   const goes = Boolean(live.attached || live.files.length), taken = live.taken && !live.takenSeen;
-  const waits = taken || asks || live.plan || panel || goes;
+  const waits = taken || asks || live.plan || live.guide || panel || goes;
   const has = Boolean(waits || live.reply || live.micNote);
   leaveSoon(!waits);
   const title = asks ? "" : live.commands ? _("Your commands") : panel ? _("What ALICE Live sends and keeps") : live.plan ? _("The plan") : "";
@@ -209,6 +215,8 @@ function drawAsk() {
 function drawTalk(may) {
   const text = may ? live.reply : "", you = live.replyErr ? "" : live.you, reply = $("#reply");
   $("#says").hidden = reply.hidden = !text;
+  $("#sayActs").hidden = !text || live.replyErr || live.busy;
+  $("#insert").hidden = live.mode !== "drive";
   $("#you").textContent = you;
   $("#you").title = you;
   return redo("reply", [text, live.replyErr], () => {

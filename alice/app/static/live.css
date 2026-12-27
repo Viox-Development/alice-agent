@@ -122,6 +122,7 @@ body { font-family: "Geist", var(--at-font); font-size: var(--at-fs-body); line-
 .lv-says > .lv-dim:empty { display: none; }
 .lv-reply { font-size: var(--at-fs-row); line-height: 1.5; overflow-wrap: anywhere; padding-inline-end: 34px; }
 .lv-reply > :last-child { margin-bottom: 0; }
+.lv-says-acts { display: flex; gap: var(--at-s-1); margin: 2px 0 calc(-1 * var(--at-s-2)) -6px; }
 .lv-reply p { margin: 0 0 var(--at-s-2); }
 .lv-reply :is(ul, ol) { margin: 0 0 var(--at-s-2); padding-inline-start: 20px; list-style: disc; }
 .lv-reply ol { list-style: decimal; }

@@ -375,7 +375,7 @@ def test_she_is_told_what_is_where(s, desk, clock):
 def test_an_app_the_user_keeps_out_is_not_named(monkeypatch):
     from alice.safety import privacy
 
-    monkeypatch.setattr(privacy, "current_policy", lambda: NS(active=True))
+    monkeypatch.setattr(privacy, "current_policy", lambda: NS(active=True, listed=True))
     monkeypatch.setattr(privacy, "visible_windows", lambda: [WindowInfo("KeePass", "keepass.exe", (0, 0, 9, 9), handle=5)])
     monkeypatch.setattr(privacy, "excluded_app", lambda w, pol: "KeePass" if "KeePass" in w.title else "")
     assert screens.shown(Window(5, "KeePass", (0, 0, 9, 9))) == ""

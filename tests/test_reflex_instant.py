@@ -63,7 +63,7 @@ NEAR = [
     "mesajı geri al", "videoyu geri al", "undo the last commit", "delete'e bas", "enter'a bas ve gönder",
     "aşağı kaydır ve ilk videoya tıkla", "aşağıdaki linke tıkla", "en alta tıkla", "en alttaki mesajı oku", "sayfayı kapat",
     "Spotify'ı kapat", "ekranı kapat", "tüm pencereleri kapat", "pencereyi kapat ve kaydet",
-    "bilgisayarı yeniden başlat", "müzik aç", "bir video aç", "ışığı aç", "sesi yüzde elli yap", "daha fazla göster",
+    "bilgisayarı yeniden başlat", "müzik aç", "bir video aç", "ışığı aç", "sesi yüzde elli artır", "Spotify'ın sesini 30 yap", "daha fazla göster",
     "go back to the inbox", "go back to Chrome", "play the next song", "videoyu tam ekran yap", "devam et", "dur", "can you",
     "scroll down until you see the price table", "geri dön ve ikinci sonucu aç",
 ]

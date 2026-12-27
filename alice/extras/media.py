@@ -1,7 +1,7 @@
 """Music, volume level and shutdown timer.
 
 Windows: media keys (Spotify, YouTube, every player listens to them) and volume keys; for an exact level,
-pycaw if it is installed. Linux: playerctl and pactl. macOS: osascript.
+Windows' own sound settings (Core Audio). Linux: playerctl and pactl. macOS: osascript.
 """
 
 from __future__ import annotations
@@ -94,22 +94,30 @@ def tap(name: str) -> str:
     return "" if said == _("ok") else said
 
 
+def _set_level(percent: int) -> None:
+    """The level of the speakers in use; an OSError when there are none."""
+    import ctypes
+
+    from alice.voice.pc_sound import _Com
+
+    com = _Com()
+    try:
+        speakers = com._out(com._made(), 4, (ctypes.c_int, ctypes.c_int), 0, 1)  # GetDefaultAudioEndpoint(eRender, eMultimedia)
+        level = com._out(speakers, 3, (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p),  # Activate(IAudioEndpointVolume)
+                         com._guid("5CDF2C82-841E-4546-9722-0CF74078229A"), 23, None)
+        com._call(level, 7, (ctypes.c_float, ctypes.c_void_p), percent / 100, None)  # SetMasterVolumeLevelScalar
+    finally:
+        com.close()
+
+
 def set_volume(percent: int) -> str:
     percent = max(0, min(100, int(percent)))
     if sys.platform == "win32":
         try:
-            import ctypes
-
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-
-            dev = AudioUtilities.GetSpeakers()
-            vol = ctypes.cast(dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None),
-                              ctypes.POINTER(IAudioEndpointVolume))
-            vol.SetMasterVolumeLevelScalar(percent / 100, None)
+            _set_level(percent)
             return _("volume {n}%", n=percent)
         except Exception:
-            # without pycaw: first drop to zero, then each press is ~2%.
+            # no sound output, or Windows refused: first drop to zero, then each press is ~2%.
             _press(VK["volume_down"], 50)
             _press(VK["volume_up"], round(percent / 2))
             return _("volume about {n}%", n=percent)

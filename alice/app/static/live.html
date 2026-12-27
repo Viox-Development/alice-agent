@@ -49,6 +49,14 @@
     <div id="says" class="lv-says" hidden>
       <p id="you" class="lv-dim"></p>
       <div id="reply" class="lv-reply" aria-live="polite" hidden></div>
+      <div id="sayActs" class="lv-says-acts" hidden>
+        <button id="copy" class="lv-x" title="Copy" aria-label="Copy" data-i18n-attr="title aria-label">
+          <svg class="at-i" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>
+        </button>
+        <button id="insert" class="lv-x" title="Write it where I was typing" aria-label="Write it where I was typing" data-i18n-attr="title aria-label">
+          <svg class="at-i" viewBox="0 0 24 24"><path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1"/><path d="M7 22h1a4 4 0 0 0 4-4v-1"/><path d="M7 2h1a4 4 0 0 1 4 4v1"/></svg>
+        </button>
+      </div>
     </div>
 
     <!-- a Preview's plan (#1374): nothing ran; Run live is the user's go-ahead -->
@@ -68,6 +76,15 @@
     <div id="taken" class="lv-note" data-tint="green" role="status" hidden>
       <span class="at-ic"><svg class="at-i" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></span>
       <span class="lv-two"><b data-i18n>You have control</b><small id="takenPaused" data-i18n>ALICE waits. When you let go of the mouse and keyboard, she goes on from here.</small><small id="takenStopped" data-i18n>ALICE stopped when you moved the mouse. Tell her to go on when you're ready.</small></span>
+    </div>
+
+    <!-- a guide the user does themselves: the step now; it goes on by itself when they have done it -->
+    <div id="guide" class="lv-ask" data-tint="aqua" role="status" hidden>
+      <span class="lv-two"><small id="guideLead"></small><b id="guideText"></b></span>
+      <div class="lv-acts">
+        <button id="guideStop" class="at-btn is-sm" data-i18n>Stop</button>
+        <button id="guideNext" class="at-btn is-sm is-p" data-i18n>Next</button>
+      </div>
     </div>
 
     <!-- the safety gate's question (#1379): Confirm goes ahead, Cancel or the end of the countdown doesn't -->

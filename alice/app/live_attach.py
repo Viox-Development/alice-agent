@@ -143,7 +143,7 @@ def area(cfg: Any, run: Any = None) -> dict[str, Any] | None:
     from alice.runtime import console_python
     from alice.safety import privacy
 
-    if privacy.current_policy().active and privacy.visible_windows(fresh=True) is None:
+    if privacy.current_policy().listed and privacy.visible_windows(fresh=True) is None:
         # the bar is in front and nothing tells what is behind it: an excluded app could be in the picture
         raise AttachError(_("can't pick an area here: this system doesn't tell which windows are open, so the apps you "
                             "excluded from screen captures couldn't be left out"))
