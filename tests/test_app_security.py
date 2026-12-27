@@ -209,7 +209,7 @@ def test_a_client_that_hangs_up_before_the_answer_leaves_nothing_in_the_log(app,
         raise ConnectionAbortedError(10053, "aborted")
 
     monkeypatch.setattr(socketserver._SocketWriter, "write", gone)  # noqa: SLF001 - the server's side only
-    with pytest.raises(httpx.RemoteProtocolError):
+    with pytest.raises((httpx.RemoteProtocolError, httpx.ReadError)):  # macOS may reset the line instead of closing it
         client.request(method, path, json={})
     assert not (alice_home() / "app.log").exists()
 
@@ -221,6 +221,6 @@ def test_a_connection_aborted_while_a_page_is_read_leaves_nothing_in_the_log(app
         raise ConnectionAbortedError(10053, "aborted")
 
     monkeypatch.setattr(state, "status", gone)
-    with pytest.raises(httpx.RemoteProtocolError):
+    with pytest.raises((httpx.RemoteProtocolError, httpx.ReadError)):
         client.get("/api/state")
     assert not (alice_home() / "app.log").exists()
