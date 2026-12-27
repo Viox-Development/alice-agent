@@ -139,6 +139,8 @@ class Memory(Tool):
 
         from alice import kasa
 
+        if kasa.switched_off(ctx.config):
+            raise ToolError("the user turned the memory off ([memory] enabled = false): nothing is read from it or kept in it")
         if isinstance(args, str):
             args = shlex.split(args)
         argv = [str(a) for a in args if str(a) != ""]

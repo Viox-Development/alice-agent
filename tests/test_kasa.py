@@ -427,7 +427,7 @@ def test_memory_page_reads_links_searches_and_saves(vault):
 
 def test_kasa_is_off_in_the_rest_of_the_suite(monkeypatch):
     monkeypatch.setenv("ALICE_KASA", "0")
-    assert not kasa.enabled()
+    assert not kasa.enabled({})
 
 
 def test_memory_enabled_false_in_config_toml_turns_the_memory_off(monkeypatch):
@@ -454,6 +454,37 @@ def test_an_agent_whose_config_turns_the_memory_off_gets_no_vault(monkeypatch):
     agent = SimpleNamespace(config=Config({"memory": {"enabled": False}}), is_child=False)
     assert kasa.attach(agent, "chat") is False
     assert not getattr(agent, "kasa", False)
+
+
+def test_memory_off_also_stops_the_sync_with_the_account_and_on_starts_it_again(monkeypatch):
+    from alice.config import alice_home
+    from alice.sync import pc
+
+    monkeypatch.delenv("ALICE_KASA", raising=False)
+    kasa.vault_dir().mkdir(parents=True, exist_ok=True)
+    file = alice_home() / "config.toml"
+    file.write_text("[memory]\nenabled = false\n", encoding="utf-8")
+    assert pc.memory_sync() is None
+    file.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    assert pc.memory_sync() is not None
+
+
+def test_memory_off_takes_the_tool_away(monkeypatch):
+    from types import SimpleNamespace
+
+    from alice.config import Config
+    from alice.tools import all_tools
+    from alice.tools.base import ToolError
+
+    ran: list = []
+    monkeypatch.setattr(kasa, "cli", lambda argv, **kw: (ran.append(argv), (0, "written"))[1])
+    off, on = Config({"memory": {"enabled": False}}), Config({})
+    tool = next(t for t in all_tools(on) if t.name == "memory")
+    assert "memory" not in {t.name for t in all_tools(off)}
+    with pytest.raises(ToolError, match="turned the memory off"):  # a chat that has the tool already
+        tool.run(SimpleNamespace(config=off, state={}), ["note-create"], "{}")
+    assert ran == []
+    assert tool.run(SimpleNamespace(config=on, state={}), ["note-create"], "{}").text == "written"
 
 
 @pytest.mark.skipif(shutil.which("git") is None or sys.platform != "win32", reason="windows only path check")
