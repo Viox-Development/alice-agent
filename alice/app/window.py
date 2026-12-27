@@ -20,6 +20,7 @@ import webbrowser
 from pathlib import Path, PurePath
 from typing import Any, Callable
 
+from alice.app import once
 from alice.config import alice_home
 from alice.i18n import _
 
@@ -600,6 +601,13 @@ def gaming() -> bool:
         return False
 
 
+def hide_history() -> None:
+    """The browser of ALICE's own windows writes the addresses it opened, with the key in them, to its history."""
+    from alice.sandbox import hide_secrets
+
+    hide_secrets()
+
+
 def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 watch: Callable[[], str | None] | None = None, quiet: bool | None = None) -> str:
     """Opens the window and waits until it closes. Returns which method was used.
@@ -676,6 +684,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
         for exe in _browser_candidates():
             profile = alice_home() / "app-window"
             profile.mkdir(parents=True, exist_ok=True)
+            hide_history()
             # The address of an app-mode window cannot be changed externally: when the core restarts, the window
             # is closed and reopened with the new address.
             box: dict[str, Any] = {"url": url, "next": None, "proc": None}
@@ -692,7 +701,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
             extra = ["--password-store=basic"] if sys.platform.startswith("linux") else []
             quiet_io = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if sys.platform.startswith("linux") else {}
             while True:
-                box["proc"] = subprocess.Popen([exe, f"--app={box['url']}", "--window-size=1320,880",
+                box["proc"] = subprocess.Popen([exe, f"--app={once.address(box['url'])}", "--window-size=1320,880",
                                                 f"--user-data-dir={profile}", "--no-first-run",
                                                 "--no-default-browser-check", *extra,
                                                 *(() if window_gpu() else NO_GPU)]
@@ -701,7 +710,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 if not box["next"]:
                     return "app"
                 box["url"], box["next"] = box["next"], None
-    webbrowser.open(url)
+    webbrowser.open(once.address(url))
     try:
         while True:
             time.sleep(3600)

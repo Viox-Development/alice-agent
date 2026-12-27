@@ -52,7 +52,10 @@ Every feature with its code, settings and commands is in [Features](../FEATURES.
   started them.
 
 The server listens on `127.0.0.1` with a token that changes at each start. The phone has a port of its own
-([Phone app](phone-app.md)). What a model writes is cleaned with DOMPurify before it is shown.
+([Phone app](phone-app.md)). Any program of the user can read a command line, so the token never stands on one: a
+browser window gets an address with a one-time code (`alice/app/once.py`), the Live bar's process reads its address from
+a pipe, and the files that hold it are hidden from sandboxed commands (`write_private` in `alice/keyfile.py`,
+`SECRET_NAMES` in `alice/sandbox.py`). What a model writes is cleaned with DOMPurify before it is shown.
 
 ## A turn
 

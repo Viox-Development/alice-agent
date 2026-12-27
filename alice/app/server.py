@@ -32,11 +32,12 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
 from alice import __version__, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
+from alice.app import once
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.app.pc_keys import PcKeys
 from alice.app.web_notes import WebNotes
@@ -5135,6 +5136,8 @@ def log_error() -> None:
 
 # ----------------------------------------------------------------------- HTTP
 def make_handler(state: AppState):
+    codes = once.Codes()  # for the windows that this server's pages open in
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "ALICE"
         timeout = REQUEST_TIMEOUT
@@ -5388,6 +5391,18 @@ def make_handler(state: AppState):
             except Exception:  # noqa: BLE001 - connection should not drop without a response
                 self._fail()
 
+        def _own_window(self) -> bool:
+            """Does the request come from this computer, and not over the phone's server?"""
+            return not self.phone and str(self.client_address[0]) in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+        def _open_once(self, path: str, query: str) -> None:
+            """A browser window that ALICE started, with a one-time code in its address (alice/app/once.py)."""
+            q = parse_qsl(query, keep_blank_values=True)
+            if not self._own_window() or not codes.take(dict(q).get("c", "")):
+                return self._deny()
+            there = urlencode([("t", state.token)] + [(k, v) for k, v in q if k not in ("c", "t")])
+            return self._send(303, b"", "text/plain", {"Location": f"{path}?{there}"})
+
         def _account_linked(self, q: dict[str, list[str]]) -> None:
             """The browser comes back from the account server's sign-in page (alice/account/link.py). It has no app
             token: the link's id and its one-time code, which only that page could hand over, take its place."""
@@ -5415,6 +5430,8 @@ def make_handler(state: AppState):
                 return self._deny()
             if not u.path.startswith(("/preview/", "/static/")) and not self._origin_ok():
                 return self._deny()  # preview requests resources from sandboxed iframe (Origin: null)
+            if u.path in once.PAGES and "c" in q:
+                return self._open_once(u.path, u.query)
             if u.path == "/":
                 if not self._token_ok(q):
                     return self._deny()
@@ -5934,6 +5951,10 @@ def make_handler(state: AppState):
             try:
                 if p.endswith("/action") and (no := places.refusal(p.split("/")[-2], str(d.get("action", "")))):
                     return self._json(no, 403)
+                if p == "/api/once":  # an address for a browser's command line, without the key
+                    if not self._own_window():
+                        return self._json({"ok": False, "error": "local only"}, 403)
+                    return self._json({"ok": True, "code": codes.new()})
                 if p == "/api/here":
                     r = state.here(d)
                     return self._json(r, 200 if r["ok"] else 400)

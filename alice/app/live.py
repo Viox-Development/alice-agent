@@ -665,8 +665,18 @@ def window_position(screen_w: int, screen_h: int, height: int = BAR_H, width: in
     return x, y
 
 
-def window_command(url: str, python: str | None = None) -> list[str]:
-    return [python or sys.executable, "-m", "alice.app.live", url]
+def window_command(python: str | None = None) -> list[str]:
+    """The bar's own process. It reads its address, which has the server's key in it, from its standard input: other
+    programs can read a command line, and on a Mac the environment too."""
+    return [python or sys.executable, "-m", "alice.app.live"]
+
+
+def _tell(window: Any, url: str) -> None:
+    try:
+        with window.stdin as pipe:
+            pipe.write(url.encode("utf-8") + b"\n")
+    except OSError:
+        pass  # it ended already: _opened sees that
 
 
 def has_webview() -> bool:
@@ -683,7 +693,8 @@ def launch(url: str) -> None:
         return
     if has_webview():
         with _bar_log() as log:
-            window = subprocess.Popen(window_command(url), stdout=subprocess.DEVNULL, stderr=log)
+            window = subprocess.Popen(window_command(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+        _tell(window, url)
         with _bar_lock:
             _bar["window"] = window
         threading.Thread(target=_opened, args=(window, url), daemon=True, name="alice-live-bar-opened").start()
@@ -716,14 +727,17 @@ def _opened(window: Any, url: str) -> None:
 
 
 def _browser_window(url: str) -> None:
+    from alice.app import once
     from alice.app.quick import screen_size
-    from alice.app.window import _browser_candidates
+    from alice.app.window import _browser_candidates, hide_history
 
+    url = once.address(url)
     sw, sh = screen_size()
     x, y = window_position(sw, sh, BAR_H + 40)  # the browser's title bar sits above the page
     profile = alice_home() / "live-window"
     for exe in _browser_candidates():
         profile.mkdir(parents=True, exist_ok=True)
+        hide_history()
         subprocess.Popen([exe, f"--app={url}", f"--window-size={WIDTH},{BAR_H + 40}", f"--window-position={x},{y}",
                           f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1113,5 +1127,12 @@ def window_main(url: str) -> int:
     return 0
 
 
-if __name__ == "__main__":  # python -m alice.app.live URL
-    sys.exit(window_main(sys.argv[1]) if len(sys.argv) > 1 else 2)
+def main(argv: list[str]) -> int:
+    """python -m alice.app.live, with the address on standard input. One on the command line works too: a core that has
+    been running since before an update starts the bar that way."""
+    url = argv[0] if argv else (sys.stdin.readline().strip() if sys.stdin is not None else "")
+    return window_main(url)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
