@@ -307,7 +307,12 @@ def release(home, monkeypatch):
         dest.write_bytes(blob()[1])
         return dest
 
+    class Pins(dict):
+        def __missing__(self, name):  # read when asked: a test may change what the archive holds
+            return hashlib.sha256(blob()[1]).hexdigest()
+
     monkeypatch.setattr(cs, "PINNED_VERSION", "v1.0.0")
+    monkeypatch.setattr(cs, "PINNED_SHA256", Pins())
     monkeypatch.setattr(cs, "_release_json", release_json)
     monkeypatch.setattr(cs, "_find_checksums", find_checksums)
     monkeypatch.setattr(cs, "_download", download)
@@ -346,6 +351,29 @@ def test_an_archive_without_the_binary_is_reported(release, home):
     release["files"] = {"README.md": b"r"}
     assert cs.install() == {"ok": False, "error": "cli-proxy-api not found in the archive"}
     assert not (home / "config.yaml").exists()
+
+
+def test_the_pinned_version_is_checked_against_the_hash_in_the_code(release, home, monkeypatch):
+    # The release's checksums.txt agrees with the download here, and still doesn't decide.
+    monkeypatch.setattr(cs, "PINNED_SHA256", {cs.asset_name("v1.0.0"): "0" * 64})
+    res = cs.install()
+    assert not res["ok"] and "is not the file ALICE expects for v1.0.0" in res["error"]
+    assert not (home / cliproxy.binary_name()).exists()
+
+
+def test_a_version_set_by_hand_is_checked_against_its_release(release, monkeypatch):
+    monkeypatch.setattr(cs, "PINNED_SHA256", {})
+    assert cs.install("v2.0.0")["ok"]
+
+
+def test_every_platform_has_a_hash_for_the_pinned_version():
+    """Fails after PINNED_VERSION is raised until PINNED_SHA256 has that version's six files: take each digest from
+    `gh api repos/router-for-me/CLIProxyAPI/releases/tags/<version>` and check it against the release's
+    checksums.txt."""
+    wanted = {cs.asset_name(cs.PINNED_VERSION, system, machine)
+              for system in ("Windows", "Darwin", "Linux") for machine in ("x86_64", "arm64")}
+    assert set(cs.PINNED_SHA256) == wanted
+    assert all(len(h) == 64 and set(h) <= set("0123456789abcdef") for h in cs.PINNED_SHA256.values())
 
 
 def test_install_async_runs_in_a_named_thread(monkeypatch):

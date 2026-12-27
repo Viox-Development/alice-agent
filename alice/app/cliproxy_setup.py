@@ -26,6 +26,17 @@ from alice.i18n import _
 
 REPO = "router-for-me/CLIProxyAPI"
 PINNED_VERSION = "v8.0.57"  # tested version; can be changed via [cliproxy] version in config
+# SHA-256 of PINNED_VERSION's file for each platform: the tag names a release, these name its bytes. To raise
+# PINNED_VERSION, replace all six: `gh api repos/router-for-me/CLIProxyAPI/releases/tags/<version>` lists each asset's
+# digest, and the release's checksums.txt has to say the same.
+PINNED_SHA256 = {
+    "CLIProxyAPI_8.0.57_darwin_aarch64.tar.gz": "dd620c0d24e000ffe908d0d8eeb4a6c7315a31d3776fa09f198856b09fd7821f",
+    "CLIProxyAPI_8.0.57_darwin_amd64.tar.gz": "428ad123451238972d208ba76d360df461517647e78bcb2ef8ab7cce5b3eebe1",
+    "CLIProxyAPI_8.0.57_linux_aarch64.tar.gz": "62ec089e714af886b152e5eaf9010aaa5feb17b2a964d17b338b03316ed22144",
+    "CLIProxyAPI_8.0.57_linux_amd64.tar.gz": "1e7b31c4bdbfeb91947fbb686933c36234ffa84c1beb781c7c020c035763545e",
+    "CLIProxyAPI_8.0.57_windows_aarch64.zip": "c059bcb52b19ddf393c1fb9135dea1f94472a43d47cd55e7e06f6cd0db9265c8",
+    "CLIProxyAPI_8.0.57_windows_amd64.zip": "45687b19ee71aad70236daefc31d33a8b9390b8ad1831c2c84acadc981a2964c",
+}
 _TIMEOUT = 60.0
 
 
@@ -231,12 +242,17 @@ def _install(version: str, force: bool, log: Callable[[str], None] | None, dest:
     emit(_("Downloading CLIProxyAPI {version}: {name}", version=version, name=name))
     release = _release_json(version)
     url = _asset_url(release, name)
-    checksums = _find_checksums(release)
-    want = checksum_for(checksums, name)
+    # The pinned version is checked against the hashes in this file; a version set by hand against its release's own.
+    pinned = version == PINNED_VERSION
+    want = PINNED_SHA256[name] if pinned else checksum_for(_find_checksums(release), name)
     with tempfile.TemporaryDirectory(prefix="alice-cliproxy-") as tmp:
         archive = _download(url, Path(tmp) / name)
         got = sha256_of(archive)
         if got != want:
+            if pinned:
+                return {"ok": False, "error": _("checksum mismatch: {name} is not the file ALICE expects for {version} "
+                                                "({got}… instead of {want}…); nothing was installed",
+                                                name=name, version=version, got=got[:12], want=want[:12])}
             return {"ok": False, "error": f"checksum mismatch ({got[:12]}… != {want[:12]}…)"}
         emit(_("Checksum matches, unpacking"))
         _extract(archive, home)

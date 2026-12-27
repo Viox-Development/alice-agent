@@ -6114,5 +6114,6 @@
  "→ you": "→ sana",
  "→ you:": "→ sana:",
  "✓ got it ({n} s)": "✓ alındı ({n} sn)",
- "{path}: only keys are read from this file. Left out: {names}": "{path}: bu dosyadan yalnız anahtarlar okunur. Alınmayanlar: {names}"
+ "{path}: only keys are read from this file. Left out: {names}": "{path}: bu dosyadan yalnız anahtarlar okunur. Alınmayanlar: {names}",
+ "checksum mismatch: {name} is not the file ALICE expects for {version} ({got}… instead of {want}…); nothing was installed": "sağlama toplamı uyuşmuyor: {name}, ALICE'in {version} için beklediği dosya değil ({want}… yerine {got}…); hiçbir şey kurulmadı"
 }
