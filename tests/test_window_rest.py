@@ -155,6 +155,8 @@ out.typed = during(() => { input.value = "half a sen"; }, () => { input.value = 
 out.busy = during(() => { S.busy = true; }, () => { S.busy = false; });
 out.queued = during(() => { S.queue.push({ text: "x" }); }, () => { S.queue.length = 0; });
 out.picture = during(() => { S.attachments.push("x"); }, () => { S.attachments.length = 0; });
+const DICT = p.get("DICT");
+out.dictated = during(() => { DICT.rec = {}; }, () => { DICT.rec = null; });
 out.reply = during(() => { LUM.drafts.t1 = { text: "x", files: [] }; }, () => { delete LUM.drafts.t1; });
 out.note = during(() => { KASA.tabs.push({ dirty: true, note: {} }); }, () => { KASA.tabs.pop(); });
 const card = p.doc.createElement("div"); p.doc.body.append(card);
@@ -164,6 +166,31 @@ out.free_again = rest();
 """, place="pc")
     assert out.pop("free") and out.pop("free_again") and out.pop("where") == "chat"
     assert not any(v for k, v in out.items() if k != "errors"), out
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@pytest.mark.parametrize("fails", [False, True])
+def test_what_was_dictated_keeps_the_page_until_it_is_in_the_box(server, fails):  # noqa: F811
+    out = page(server, DOM + """
+const rest = () => p.win.aliceRest() !== "", input = p.$("#input");
+let rec, answered;
+p.win.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [] }) };
+p.win.MediaRecorder = function () { rec = this; this.start = () => {}; this.stop = () => this.onstop(); };
+p.win.Blob = function () { this.size = 3; this.type = "audio/webm"; };
+p.win.FileReader = function () { this.readAsDataURL = () => { this.result = "data:x,AAAA"; this.onload(); }; };
+answers["/api/transcribe"] = () => new Promise((res, rej) => { answered = () => (FAILS ? rej(new Error("gone")) : res({ ok: true, text: "hello" })); });
+await p.get("luDictate")(p.$("#micBtn"), input, () => {});
+out.talking = rest();
+const end = rec.onstop();
+await p.settle(20);
+out.writing = rest();
+answered();
+await end.catch(() => {});
+out.text = input.value; input.value = "";
+out.after = rest();
+""".replace("FAILS", "true" if fails else "false"), place="pc")
+    assert out["talking"] is False and out["writing"] is False and out["after"] is True
+    assert out["text"] == ("" if fails else "hello")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")

@@ -8,6 +8,7 @@ function aliceRest() {
     : !["hidden", "file", "checkbox", "radio", "button", "submit", "range"].includes(e.type) && e.value !== e.defaultValue);
   const seen = (e) => e && !e.hidden && e.getClientRects().length > 0;
   if (S.busy || S.queue.length || S.attachments.length || S.textFiles.length || LUM.replyFiles.length) return "";
+  if (DICT.rec || DICT.writing) return "";  // what they dictate is only here until it is text in the box
   if ([...S.perms.values()].some((c) => c.isConnected && !c.classList.contains("answered"))) return "";  // a question waits here
   if (Object.values(LUM.drafts).some((d) => d.text || (d.files || []).length)) return "";
   if (KASA.tabs.some((t) => t.dirty || t.draft != null || t.saving)) return "";
