@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import threading
 import time
 from types import SimpleNamespace
 
@@ -122,6 +123,7 @@ class _FakeCore:
         self.interval = 15.0
         self.calls: list[str] = []
         self.greeter = SimpleNamespace(voice=None)  # the greeter in the real Core
+        self.stop_event = threading.Event()
         _FakeCore.instances.append(self)
 
     def prime(self):
@@ -137,6 +139,7 @@ class _FakeCore:
 
     def stop(self):
         self.calls.append("stop")
+        self.stop_event.set()
 
 
 @pytest.fixture
