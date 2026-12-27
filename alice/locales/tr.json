@@ -4175,6 +4175,7 @@
  "and {n} more items": "ve {n} madde daha",
  "and {n} more, see the technical details": "ve {n} tane daha, teknik ayrıntılara bak",
  "another ALICE process is updating right now": "başka bir ALICE süreci şu an güncelliyor",
+ "another ALICE window is using the built-in browser; close it there first": "yerleşik tarayıcıyı başka bir ALICE penceresi kullanıyor; önce orada kapat",
  "another GEMINI_API_KEY is set in the system's environment variables, and it is used in place of the one saved in Settings": "sistemin ortam değişkenlerinde başka bir GEMINI_API_KEY var ve Ayarlar'a kaydettiğinin yerine o kullanılıyor",
  "another chat is using the screen/browser; I'll carry on when its turn is done": "başka bir sohbet ekranı/tarayıcıyı kullanıyor; o turunu bitirince devam edeceğim",
  "another computer": "başka bir bilgisayar",

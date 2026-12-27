@@ -23,6 +23,7 @@ import httpx
 
 from alice.app import cliproxy
 from alice.i18n import _
+from alice.keyfile import hide, write_private
 
 REPO = "router-for-me/CLIProxyAPI"
 PINNED_VERSION = "v8.0.57"  # tested version; can be changed via [cliproxy] version in config
@@ -167,14 +168,8 @@ access:
 
 def _write_private(path: Path, text: str) -> None:
     """Write key-containing file so only the user can read it (0600 on POSIX; on Windows file is already in
-    the user profile, ACL comes from there)."""
-    if os.name == "nt":
-        path.write_text(text, encoding="utf-8")
-        return
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.chmod(path, 0o600)  # if file already exists os.open mode is not applied
+    the user profile, ACL comes from there), and no command in the sandbox."""
+    write_private(path, text)
 
 
 def ensure_config() -> dict[str, str]:
@@ -182,6 +177,7 @@ def ensure_config() -> dict[str, str]:
     home = cliproxy.home()
     home.mkdir(parents=True, exist_ok=True)
     (home / "auths").mkdir(exist_ok=True)
+    hide(home / "auths")  # the proxy writes the accounts' sign-ins there itself: new files take the folder's label
     keys_file = home / "keys.txt"
     keys: dict[str, str] = {}
     if keys_file.exists():

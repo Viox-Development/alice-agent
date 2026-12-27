@@ -32,6 +32,7 @@ from typing import Any, Callable
 
 from alice.config import alice_home
 from alice.i18n import _
+from alice.keyfile import write_private
 
 RESTART_GRACE = 90.0  # s: the window waits this long for the new address while the core restarts
 ATTACH_WAIT = 60.0    # s: timeout waiting for the app server to be ready after launching an inactive core
@@ -240,8 +241,8 @@ class AppHost:
             if self.server is None or self._stopped:
                 return
             try:
-                info_path().write_text(json.dumps({"url": self.server.url, "pid": os.getpid(),
-                                                   "window_owner": sys.platform == "win32"}), encoding="utf-8")
+                write_private(info_path(), json.dumps({"url": self.server.url, "pid": os.getpid(),
+                                                       "window_owner": sys.platform == "win32"}))
                 restarting_path().unlink(missing_ok=True)
             except OSError:
                 pass  # the window finds the server by port instead

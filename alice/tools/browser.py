@@ -303,7 +303,9 @@ def ensure_bridge(port: int, wait: float = 8.0) -> bool:
 
 
 def user_browser_endpoint(cdp: str | None, bridge_port: int | None = None) -> str | None:
-    if cdp and cdp_alive(cdp):
+    from alice.app import cdp_pipe
+
+    if cdp and (cdp_pipe.headers(cdp) or cdp_alive(cdp)):  # one of ALICE's own browsers, or a debugging port
         return cdp
     found = devtools_active_endpoint()
     if found and bridge_port:
@@ -413,7 +415,9 @@ class BrowserSession:
         self._cdp = None
         if endpoint:
             # The browser may ask the user once for permission to connect: give it time.
-            headers = None
+            from alice.app import cdp_pipe
+
+            headers = cdp_pipe.headers(endpoint) or None  # the built-in browser's key
             if getattr(self, "_bridge_port", None):
                 from alice.tools.browser_bridge import TOKEN_HEADER, read_token
 
@@ -690,7 +694,7 @@ def get_browser(ctx: ToolContext, separate: bool = False) -> BrowserSession:
             b = None
         if b is None or not getattr(b, "builtin", False):
             drop_browser(ctx)
-            b = BrowserSession(cdp=bb.endpoint, allow_launch=False)
+            b = BrowserSession(cdp=bb.endpoint, allow_launch=False)  # its key: _start
             b.builtin = True
             b.headless = True  # no window on screen: no framing on the HUD
             ctx.state["browser"] = b
