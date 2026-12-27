@@ -11,6 +11,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from alice.app import cdp_pipe
 from alice.tools import stealth
 
 # conftest replaces these for every test so nothing starts a browser; the tests here put the real ones back.
@@ -130,14 +131,13 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(stealth, "render", REAL_RENDER)
     monkeypatch.setattr(stealth, "available", REAL_AVAILABLE)
     monkeypatch.setattr(stealth, "_proc", Proc())
-    monkeypatch.setattr(stealth, "_port", 9555)
     monkeypatch.setattr(stealth, "_ua", EDGE_UA.replace("HeadlessChrome", "Chrome"))
     monkeypatch.setattr(stealth, "_last_used", 0.0)
     http: list = []
     state = NS(clock=clock, http=http, ws=None, close_error=None)
 
-    def fake_http(path, method="GET"):
-        http.append((path, method))
+    def fake_http(path):
+        http.append(path)
         if path.startswith("/json/new"):
             return {"id": "T1", "webSocketDebuggerUrl": "ws://127.0.0.1:9555/devtools/page/T1"}
         if path.startswith("/json/close") and state.close_error:
@@ -195,7 +195,7 @@ def test_a_page_is_rendered_with_the_hidden_automation_and_the_real_user_agent(e
     ev = sent["Runtime.evaluate"]
     assert ev["contextId"] == 7 and ev["returnByValue"] and ev["awaitPromise"]
     # The tab is closed afterwards, socket and target both, and the last use is recorded for the idle shutdown.
-    assert ws.closed and ("/json/close/T1", "GET") in env.http and ("/json/new?about:blank", "PUT") in env.http
+    assert ws.closed and "/json/close/T1" in env.http and "/json/new?about:blank" in env.http
     assert stealth._last_used == env.clock.t
     assert env.connected[0].endswith("/T1") and env.connected[1]["max_size"] == 64 * 2**20
 
@@ -332,7 +332,7 @@ def test_a_devtools_error_becomes_a_render_error_and_the_tab_is_closed(env):
                       **{k: v for k, v in page_results([PAGE]).items() if k != "Page.navigate"}})
     with pytest.raises(stealth.RenderError, match="Cannot navigate to invalid URL"):
         stealth.render("::bad", scroll=False)
-    assert ws.closed and ("/json/close/T1", "GET") in env.http
+    assert ws.closed and "/json/close/T1" in env.http
     assert stealth._last_used == env.clock.t
 
 
@@ -406,25 +406,26 @@ def launch(monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(stealth, "time", NS(monotonic=clock.monotonic, time=clock.time, sleep=clock.sleep))
     monkeypatch.setattr(stealth, "_proc", None)
-    monkeypatch.setattr(stealth, "_port", 0)
+    monkeypatch.setattr(stealth, "_pipe", None)
     monkeypatch.setattr(stealth, "_ua", "")
     monkeypatch.delenv("ALICE_RENDER_NO_SANDBOX", raising=False)
     import alice.app.builtin_browser as bbm
 
     monkeypatch.setattr(bbm, "find_chromium", lambda: "/usr/bin/chromium")
-    monkeypatch.setattr(bbm, "_free_port", lambda: 9666)
+    monkeypatch.setattr(bbm, "end_leftovers", lambda profile: None)
     popen: list = []
 
-    def fake_popen(args, **kw):
-        popen.append((args, kw))
-        return Proc()
+    def fake_browser(args):
+        popen.append(args)
+        return NS(proc=Proc(), close=lambda: closed.append(True))
 
-    monkeypatch.setattr(stealth.subprocess, "Popen", fake_popen)
+    closed: list = []
+    monkeypatch.setattr(cdp_pipe, "Browser", fake_browser)
     threads: list = []
     monkeypatch.setattr(stealth.threading, "Thread", lambda **kw: NS(start=lambda: threads.append(kw)))
-    state = NS(clock=clock, popen=popen, threads=threads, answers=deque([{"User-Agent": EDGE_UA}]), bbm=bbm)
+    state = NS(clock=clock, popen=popen, closed=closed, threads=threads, answers=deque([{"User-Agent": EDGE_UA}]), bbm=bbm)
 
-    def fake_http(path, method="GET"):
+    def fake_http(path):
         assert path == "/json/version"
         item = state.answers.popleft() if len(state.answers) > 1 else state.answers[0]
         if isinstance(item, Exception):
@@ -437,37 +438,30 @@ def launch(monkeypatch, tmp_path):
 
 def test_launch_hides_automation_and_strips_headless_from_the_user_agent(launch):
     stealth._launch()
-    args, kw = launch.popen[0]
+    args = launch.popen[0]
     assert args[0] == "/usr/bin/chromium" and args[-1] == "about:blank"
-    assert "--remote-debugging-port=9666" in args and "--headless=new" in args
+    assert "--headless=new" in args and not any("debugging-port" in a for a in args)
     assert "--disable-blink-features=AutomationControlled" in args
     assert "--enable-automation" not in args and "--no-sandbox" not in args
     profile = [a for a in args if a.startswith("--user-data-dir=")][0]
     assert profile.endswith("render-profile") and str(stealth.profile_dir()) in profile
     assert stealth.profile_dir().is_dir()  # created for the browser
-    assert kw["stdin"] == subprocess.DEVNULL and kw["stdout"] == subprocess.DEVNULL
-    assert stealth._port == 9666 and stealth._ua == EDGE_UA.replace("HeadlessChrome", "Chrome")
+    assert stealth._ua == EDGE_UA.replace("HeadlessChrome", "Chrome")
     assert launch.threads and launch.threads[0]["target"] is stealth._idle_watch and launch.threads[0]["daemon"]
 
 
 def test_launch_without_sandbox_when_asked(launch, monkeypatch):
     monkeypatch.setenv("ALICE_RENDER_NO_SANDBOX", "1")
     stealth._launch()
-    args = launch.popen[0][0]
+    args = launch.popen[0]
     assert args[1:3] == ["--no-sandbox", "--disable-gpu"]
 
 
-def test_launch_waits_for_the_devtools_port(launch):
-    launch.answers = deque([OSError("refused"), OSError("refused"), {"User-Agent": "UA Chrome/1"}])
-    stealth._launch()
-    assert launch.clock.slept == [0.2, 0.2] and stealth._ua == "UA Chrome/1"
-
-
-def test_launch_gives_up_and_stops_the_browser_when_the_port_never_answers(launch):
-    launch.answers = deque([OSError("refused")])
+def test_launch_gives_up_and_stops_the_browser_when_it_never_answers(launch):
+    launch.answers = deque([ConnectionError("did not answer")])
     with pytest.raises(stealth.RenderError, match="did not open"):
         stealth._launch()
-    assert stealth._proc is None and not launch.threads
+    assert stealth._proc is None and stealth._pipe is None and launch.closed and not launch.threads
 
 
 def test_launch_without_a_chromium(launch, monkeypatch):
@@ -475,36 +469,6 @@ def test_launch_without_a_chromium(launch, monkeypatch):
     with pytest.raises(stealth.RenderError, match="no Chromium-based browser"):
         stealth._launch()
     assert launch.popen == []
-
-
-# ----------------------------------------------------------------------------------------- local http
-
-
-class _Resp:
-    def __init__(self, body):
-        self.body = body
-
-    def read(self):
-        return self.body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
-@pytest.mark.parametrize("body,want", [(b'{"a": 1}', {"a": 1}), (b' [1, 2]', [1, 2]), (b"Target is closing", {}),
-                                       (b"", {})])
-def test_http_reads_json_only(monkeypatch, body, want):
-    import urllib.request
-
-    seen = []
-    monkeypatch.setattr(stealth, "_port", 9777)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: seen.append((req, timeout)) or _Resp(body))
-    assert stealth._http("/json/new?about:blank", "PUT") == want
-    req, timeout = seen[0]
-    assert req.full_url == "http://127.0.0.1:9777/json/new?about:blank" and req.get_method() == "PUT" and timeout == 5
 
 
 # --------------------------------------------------------------------------------------- shutdown, idle

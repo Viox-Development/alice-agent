@@ -615,3 +615,40 @@ def test_phone_server_installs_phone_handler(monkeypatch):
     monkeypatch.setattr(phone, "lan_ip", lambda: "10.0.0.7")
     ps = phone.PhoneServer(Config(default_config_dict()), store="S", state=fake_state())
     assert calls == ["PhoneHandler"] and ps.url.endswith(f"/m?t={ps.state.token}")
+
+
+def test_the_live_bars_own_requests_are_refused_on_the_phone_server(monkeypatch):
+    """The relay and the account tunnel reach the phone server from this computer's own address. What is only for the
+    bar on this computer (a picture of its window, opening the bar, its microphone) is refused there all the same."""
+    import http.client
+    import json
+    import threading
+
+    from alice.app import live, live_attach, relay
+    from alice.app.server import QuietHTTPServer, make_handler
+
+    did = []
+    monkeypatch.setattr(relay, "host", lambda: "")
+    monkeypatch.setattr(live, "launch", lambda url: did.append("open"))
+    monkeypatch.setattr(live_attach, "capture", lambda cfg, whole=False: did.append("attach") or {})
+    tok = "T" * 32
+    st = SimpleNamespace(token=tok, allowed_hosts={"127.0.0.1"}, cfg=Config(default_config_dict()), sid="",
+                         live_voice_action=lambda op, d: did.append(op) or {"ok": True})
+    httpd = QuietHTTPServer(("127.0.0.1", 0), phone.phone_handler(make_handler(st), st))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def post(path):
+        c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+        c.request("POST", path, body=b"{}", headers={"X-Alice-Token": tok})
+        r = c.getresponse()
+        body = json.loads(r.read())
+        c.close()
+        return r.status, body.get("error")
+
+    try:
+        for path in ("/api/live/attach", "/api/live/open", "/api/live/voice/start", "/api/v1/live/voice/mic"):
+            assert post(path) == (403, "local only"), path
+        assert did == []
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

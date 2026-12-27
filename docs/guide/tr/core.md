@@ -55,6 +55,18 @@ Tuttukları sonra tek mesajda gelir. Bir modu sabitlemek için Çekirdek sayfas�
 `alice core mode quiet`; `alice core mode auto` geri alır. Saatler ve programlar [ayar
 listesinde](../../reference/config.md#core), `[core]` bölümünde.
 
+## Oyundan önce
+
+`/free`, ALICE'in tuttuğu ama şu an kullanmadığı belleği boşaltır ve ne kadar olduğunu söyler. Oyundan ya da yerel bir
+modelden önce kullan; aynı düğme Çekirdek sayfasında **Bellek boşalt** adıyla var, ya da "bellek boşalt, oyun
+oynayacağım" de. Tarayıcısını (girişler kalır, açık sekmeler kapanır), boştaki MCP sunucularını ve ses modellerini
+kapatır. Kullanımda olan kalır: süren bir iş, üzerinde çalıştığı bir sayfa, konuşan biri. "Hey Alice" dinlemeye devam
+eder ve biri konuşunca modelini yeniden yükler.
+
+Gerisi de kendiliğinden geri gelir. Açık pencere belleğini tutar; on dakika içinde simge durumuna küçültürsen, ayarlar
+kapalıysa ve içinde gönderilmemiş ya da süren bir şey yoksa hemen boşaltır. `/free` olmadan da bunların çoğu birkaç
+boş dakikadan sonra olur; süreler [`[resources]`](../../reference/config.md#resources) bölümünde.
+
 ## Bilgisayara dönünce
 
 90 dakikadan uzun ayrı kalıp dönersen, söyleyecek bir şey varsa ALICE seni karşılar: bugünkü takvimden kalanlar ve

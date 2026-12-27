@@ -57,7 +57,9 @@ class Sub:
     options: dict[str, Any] = field(default_factory=dict)  # the picked options, to rebuild it the same way
     workdir: str = ""  # its own working folder (cwd or worktree); empty: the parent's
     telling: bool = False  # in the background: its result is not in the chat yet
+    outside: str = ""  # where it read outside content, if it did: its result is data then (alice/guard.py)
     model: str = ""  # the first model of its chain when it started (subagents list/show, #1389); empty: not known
+    asked: threading.Event = field(default_factory=threading.Event)  # stop() was called during this turn
 
     def snapshot(self) -> dict[str, Any]:
         now = self.ended or time.time()
@@ -379,6 +381,7 @@ def configure(parent: Any, child: Any, sub_id: str, prompt: str, opts: Options) 
 
 
 def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -> Sub:
+    from alice import guard
     from alice.tools.base import ToolError
 
     with _state_lock:  # check and "running" mark together: two follow-ups must not run one agent twice
@@ -389,6 +392,7 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
         if sub.status == "running":
             raise ToolError(f"{sub.id} is still running; wait for it to finish or stop it")
         prev_status, sub.status = sub.status, "running"
+        sub.asked.clear()  # a stop of the turn before is not one of this turn
     if sub.child is None:  # app was reopened: the subagent is re-created with its conversation from the record
         parent = ctx.state.get("agent")
         try:
@@ -397,6 +401,8 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
             cctx = child_context(ctx)
             if sub.workdir and Path(sub.workdir).is_dir():
                 cctx.cwd = Path(sub.workdir)
+            if sub.outside:
+                guard.mark(cctx, sub.outside)
             sub.child, _ = build_child(parent, sub.kind, _make_ui(sub, parent, ctx), cctx)
             if sub.options:  # the same model, mode and thinking level it started with
                 configure(parent, sub.child, sub.id, sub.prompt, Options(**sub.options))
@@ -405,6 +411,8 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
             raise
         sub.child.messages = sub.child.messages[:1] + sub.history_messages
         sub.history_messages = []
+    if source := guard.tainted(ctx):
+        guard.mark(getattr(sub.child, "ctx", None), source)  # the follow-up was written after reading it
     sub.turns += 1
     sub.result, sub.ended, sub.background = "", 0.0, background
     sub.started = time.time()
@@ -413,6 +421,8 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
 
 
 def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
+    from alice import guard
+
     ui: SubUI = sub.child.ui
     ui.changed(force=True)
     sid = str(ctx.state.get("session_id") or "")
@@ -421,6 +431,8 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
     idle = ctx.state.get("procs_idle")  # a task that waited for it (or a chat kept open for it) hears it is over
     parent = ctx.state.get("agent")
     sub.telling = sub.background
+    # run_turn clears the stop flag as it begins: a stop before the thread got that far was lost, and the job ran on
+    sub.child.stop_check = sub.asked.is_set
 
     def run() -> None:
         try:
@@ -429,6 +441,7 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
             sub.status = "stopped" if sub.child.cancel.is_set() else "done"
         except Exception as e:  # noqa: BLE001 - the subagent's error must not bring down the chat
             sub.result, sub.status = f"the subagent failed: {e}", "failed"
+        sub.outside = guard.tainted(getattr(sub.child, "ctx", None)) or sub.outside
         sub.ended = time.time()
         sub.history.append({"q": text, "a": sub.result})
         ui.changed(force=True)
@@ -443,7 +456,7 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
         try:
             if sub.status != "stopped" and callable(deliver):
                 deliver((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
-                        f"{sub.result[:6000]}\n\n(To continue it: task id={sub.id} prompt=...)"))
+                        f"{guard.result(sub.outside, sub.result[:6000])}\n\n(To continue it: task id={sub.id} prompt=...)"))
         finally:
             sub.telling = False
             if callable(idle):
@@ -464,6 +477,7 @@ def wait(sub: Sub, cancelled: Callable[[], bool]) -> None:
 def stop(sub: Sub) -> bool:
     if sub.status != "running" or sub.child is None:
         return False
+    sub.asked.set()
     sub.child.stop()
     return True
 
@@ -562,7 +576,7 @@ def export(ctx: ToolContext) -> list[dict[str, Any]]:
     for s in list(registry(ctx).values()):
         msgs = list(s.child.messages[1:]) if s.child is not None else s.history_messages
         out.append({**s.snapshot(), "prompt": s.prompt, "result": s.result, "max_steps": s.max_steps,
-                    "options": s.options, "workdir": s.workdir, "model": s.model,
+                    "options": s.options, "workdir": s.workdir, "model": s.model, "outside": s.outside,
                     "started": s.started, "ended": s.ended, "history": s.history[-10:],
                     "messages": strip_images(msgs[-MAX_SAVED_MESSAGES:], SAVED_IMAGE)})
     return out
@@ -592,6 +606,7 @@ def restore(ctx: ToolContext, rows: list[dict[str, Any]]) -> None:
             sub.options = {k: str(v) for k, v in opts.items() if k in ("model", "permission_mode", "thinking") and v}
             sub.workdir = str(d.get("workdir") or "")
             sub.model = str(d.get("model") or "")
+            sub.outside = str(d.get("outside") or "")
         except (TypeError, ValueError):
             continue
         subs[sub.id] = sub

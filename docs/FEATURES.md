@@ -271,9 +271,9 @@ The daily health report of ALICE's own parts, usage per model, and giving back m
 
 | | |
 |---|---|
-| Docs | [guide/troubleshooting.md](guide/troubleshooting.md), [guide/core.md#at-night](guide/core.md#at-night) |
-| Code | [`alice/health_report.py`](../alice/health_report.py), [`alice/resources.py`](../alice/resources.py) |
-| Settings | System → Health, System → Usage |
+| Docs | [guide/troubleshooting.md](guide/troubleshooting.md), [guide/core.md#at-night](guide/core.md#at-night), [guide/core.md#before-a-game](guide/core.md#before-a-game) |
+| Code | [`alice/health_report.py`](../alice/health_report.py), [`alice/resources.py`](../alice/resources.py), [`alice/give_back.py`](../alice/give_back.py) |
+| Settings | System → Health, System → Usage, System → Core |
 
 ### Memory vault
 

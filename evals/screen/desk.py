@@ -149,6 +149,10 @@ def browser() -> Path | None:
     return next((p for p in places if p.exists()), None)
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64  # five by default: while the runner starts the next window, a sixth request was refused
+
+
 class Page:
     """A page in a browser of its own: a fresh profile, nothing of the user's."""
 
@@ -158,7 +162,7 @@ class Page:
         self.title = f"Deneme {win + 1}"
         self.up = threading.Event()
         inbox: list[Any] = []
-        page = self
+        page, had = self, set[int]()
 
         class Site(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
@@ -178,16 +182,18 @@ class Page:
 
             def do_POST(self) -> None:
                 row = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if row["ev"] == "up":
-                    page.up.set()
-                screen.take(win, row)
+                if (n := row.pop("n", 0)) not in had:  # told again, because only the answer to it got lost
+                    had.add(n)
+                    screen.take(win, row)
+                    if row["ev"] == "up":
+                        page.up.set()
                 self.send_response(204)
                 self.end_headers()
 
             def log_message(self, *_a: Any) -> None:
                 pass
         self.inbox = inbox
-        self.site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        self.site = Server(("127.0.0.1", 0), Site)
         threading.Thread(target=self.site.serve_forever, daemon=True).start()
         exe = browser()
         if exe is None:
@@ -422,6 +428,8 @@ class Desk:
         self.fence.handles = {w.hwnd for w in self.windows if isinstance(w, Folder)}
         self._find_pages()
         time.sleep(0.4)
+        if any(isinstance(w, Page) and w.p.poll() is not None for w in self.windows):
+            raise RuntimeError("a practice window has closed by itself")
         screen.events.clear()
         return screen
 

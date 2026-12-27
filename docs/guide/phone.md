@@ -16,6 +16,14 @@ notifications. There is no iPhone app; the same page also opens in a phone's bro
 Phone and computer must be on the same Wi-Fi for this. The code holds the key to your ALICE, so don't show it to others.
 **New key** makes the old one useless.
 
+On a Wi-Fi network the app first checks that it is talking to your own computer. Only then does it send anything, and
+never the key itself. ALICE 0.10.0 and older can't answer that check: if there is no other way to reach her, the app asks
+whether this is your computer. After a yes the key does go there, so say it only at home, or update ALICE on the computer.
+
+The connection on your Wi-Fi isn't encrypted. Somebody else on it who listens can read along, and with what they heard
+can act in your place there for ten minutes. In a phone's browser that lasts until you make a new key, and a browser can't
+check which computer answers. On a network you don't trust, use the account or your relay (below).
+
 ## What is in the app
 
 | | |
@@ -26,7 +34,8 @@ Phone and computer must be on the same Wi-Fi for this. The code holds the key to
 | **Computer** | its screen, open windows, temperatures and music; lock, sleep, shut down; [ALICE Live](live.md) |
 | **More** | all settings, notes, health, the app itself |
 
-When ALICE needs your approval, you can press **Allow** or **Deny** in the notification without opening the app.
+When ALICE needs your approval, you can press **Allow** or **Deny** in the notification without opening the app. From
+Android 12 on, **Allow** needs the phone to be unlocked.
 
 What you write while the computer can't be reached waits on the phone and goes out by itself later. Chats you opened stay
 readable.

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import base64
 import io
-import os
 import subprocess
 import sys
 import threading
@@ -24,6 +23,7 @@ from typing import Any
 
 from alice.config import Config, alice_home
 from alice.i18n import _
+from alice.keyfile import write_private
 
 IDLE_NEW = 600  # if unused for this many seconds, quick bar opens with a new conversation
 
@@ -184,12 +184,7 @@ class QuickBar:
         try:
             path = url_file()
             path.parent.mkdir(parents=True, exist_ok=True)
-            # The URL carries the token: create the file private, and tighten an older file before writing to it.
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                if hasattr(os, "fchmod"):
-                    os.fchmod(f.fileno(), 0o600)
-                f.write(self.url)
+            write_private(path, self.url)  # the URL carries the token
         except OSError:
             pass  # only the Wayland shortcut path needs it
 
@@ -246,14 +241,17 @@ class QuickBar:
 
     @staticmethod
     def _launch(url: str) -> None:
-        from alice.app.window import _browser_candidates
+        from alice.app import once
+        from alice.app.window import _browser_candidates, hide_history
 
+        url = once.address(url)
         w, h = 680, 440
         sw, sh = screen_size()
         x, y = (sw - w) // 2, max(40, sh // 5)
         for exe in _browser_candidates():
             profile = alice_home() / "quick-window"
             profile.mkdir(parents=True, exist_ok=True)
+            hide_history()
             subprocess.Popen([exe, f"--app={url}", f"--window-size={w},{h}", f"--window-position={x},{y}",
                               f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

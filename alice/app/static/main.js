@@ -43,6 +43,7 @@ const handlers = {
     toBottom(stick);
   },
   update: renderUpdate,
+  rest: () => aliceRestSoon(),
   permission: onPermission,
   permission_done: onPermissionDone,
   ask_choice: onChoice,

@@ -9,6 +9,7 @@ supplied by the chat side of the app as ctx.state["deliver"]; without it (termin
 from __future__ import annotations
 
 import itertools
+import os
 import re
 import subprocess
 import threading
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from alice.tools.base import EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import DANGER, EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 MAX_MINUTES = 360
 CHUNK = 1_000_000  # bytes read from a log at a time
@@ -88,7 +89,11 @@ class Monitor(Tool):
     risk = READ
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        return EXEC if args.get("action") == "start" and args.get("kind") == "command" else READ
+        if args.get("action") != "start" or args.get("kind") != "command":
+            return READ
+        from alice.tools.shell import is_dangerous
+
+        return DANGER if is_dangerous(str(args.get("target") or "")) else EXEC  # as run_command would rate it
 
     def summary(self, args: dict[str, Any]) -> str:
         return f"{args.get('action')} {args.get('kind') or ''} {str(args.get('target') or '')[:60]}".strip()
@@ -157,9 +162,11 @@ class Monitor(Tool):
                 return _tail(path, pos), False
 
             return read_file
+        from alice import sandbox
         from alice.tools.shell import shell_argv
 
         cwd = str(ctx.cwd)
+        argv, env = sandbox.prepared(shell_argv(w.target), Path(cwd), ctx, dict(os.environ))
         last = [0.0]
         timeouts = [0]
 
@@ -168,7 +175,7 @@ class Monitor(Tool):
                 return "", False
             last[0] = time.monotonic()
             try:
-                r = subprocess.run(shell_argv(w.target), cwd=cwd, capture_output=True, timeout=min(120, w.every * 4),
+                r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=min(120, w.every * 4),
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except OSError as e:
                 w.problem = f"the command could not be started: {e}"

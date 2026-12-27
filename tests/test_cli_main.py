@@ -773,3 +773,13 @@ def test_python_dash_m_alice_runs_the_cli_and_exits_with_its_code(monkeypatch):
     with pytest.raises(SystemExit) as e:
         runpy.run_module("alice", run_name="__main__")
     assert e.value.code == 3
+
+
+def test_a_shortcut_from_0_9_0_still_opens_the_app(monkeypatch):
+    """It starts Scripts/ALICE.exe with "-m alice app". pip has put the `alice` command under that name since."""
+    seen: list = []
+    monkeypatch.setattr(cli, "_dispatch", lambda argv: seen.append(argv) or 0)
+    monkeypatch.setattr("alice.winident.claim", lambda: None)
+    for argv in (["-m", "alice", "app"], ["app"], ["-m", "alice"]):
+        assert cli.main(argv) == 0
+    assert seen == [["app"], ["app"], []]

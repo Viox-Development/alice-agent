@@ -848,6 +848,7 @@ class ComputerTask(Tool):
         if ctx.router is None:
             raise ToolError("no model router")
         from alice.computer_agent import _RUNNING, log_line
+        from alice.flow import for_log
 
         from alice.hud import views
 
@@ -864,7 +865,7 @@ class ComputerTask(Tool):
 
             def emit(s: str) -> None:
                 ctx.emit(s)
-                log_line(s)
+                log_line(for_log(s))
                 if m := re.match(r"(\d+)\. ", s):  # step finished: the model is now thinking about the next one
                     views.task_step(int(m.group(1)) + 1)
 

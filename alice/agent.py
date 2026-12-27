@@ -23,7 +23,7 @@ from alice.decider import Decider
 from alice.i18n import _
 from alice.mediatype import data_url
 from alice.modes.interject import Interjection
-from alice.permissions import Permissions
+from alice.permissions import Permissions, cannot_be_undone
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
@@ -31,7 +31,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
-from alice import todos, traces
+from alice import give_back, todos, traces
 from alice.telemetry import request
 from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, full_spec, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
@@ -580,6 +580,8 @@ class Agent:
         # That way a Stop that lands between the check and the start of the turn is not lost.
         self.stop_check: Any = None
         self.busy = False
+        self.busy_from = 0.0  # when the turn that runs now began (time.monotonic()): what it uses isn't closed under it
+        give_back.watch(self)
         self.end_turn = False  # a tool that delivered the turn's result sets it: no further model call is made
         self.halted = False  # the turn was cut short (step limit, token budget, refused calls, no model)
         # User messages that arrive while working (steer): they enter the conversation before the next model step.
@@ -1243,6 +1245,8 @@ class Agent:
                 self.ctx.state["workflow_budget"] = thinking.token_target(user_text)
                 self.ctx.state["workflow_budget_runs"] = []
         lead = str(self.ctx.state.pop("msg_note", "") or "")
+        if lead and not self.is_child:
+            guard.take_over(self.ctx, lead)
         if lead:  # read by the model only: the chat shows what was written (_display below)
             content_text = f"{lead}\n{content_text}"
         if self.permissions.mode == "plan" and not self.is_child:
@@ -1315,6 +1319,7 @@ class Agent:
         self._enable_groups_for(guess_text)
         final = ""
         steps = max_steps or self.step_limit()
+        self.busy_from = time.monotonic()
         self.busy = True
         self.lasting, self._idle = "", 0
         self._keep_on(user_text)
@@ -1938,6 +1943,8 @@ class Agent:
         """Add pending user messages to the conversation. Called only after tool results (no message goes between
         tool_calls and their results). True if anything was added. The lock is held until they are in the history:
         a quick reply arriving meanwhile (note_reply) finds its message either in the inbox or in the history."""
+        from alice import guard
+
         delivered: list[str] = []
         with self._inbox_lock:
             items, self._inbox = self._inbox, []
@@ -1947,6 +1954,7 @@ class Agent:
                 self._mark_background(text)
                 reply = self._replies.pop(text, "")
                 head = self._steer_notes.pop(text, "") or STEER_HEAD
+                guard.take_over(self.ctx, head)
                 pastes = self.pastes.pop(text, None)
                 body = f"{_answered_note(reply) if reply else head}\n{tag_pastes(text, pastes) if pastes else text}"
                 content: Any = body
@@ -2574,7 +2582,10 @@ class Agent:
             from alice.modes import drive
 
             with drive.question() as q:  # reaching for the answer is not taking the mouse back (#1581)
-                ans = self.ui.ask_permission(name, shown, risk)
+                # A child's question says when the step can't be undone: that one is the user's (alice/child_permissions.py).
+                child = self.is_child or callable(getattr(self.ui, "task_parent", None))
+                ans = self.ui.ask_permission(name, shown, SEND if child and risk != DANGER
+                                             and cannot_be_undone(tool, args, risk) else risk)
                 q.allowed = ans in ("y", "p", "a")
             from alice.child_permissions import take_note
 
@@ -2924,12 +2935,12 @@ class Agent:
         return f" Other models you can give them: {', '.join(others)}." if others else ""
 
     def _mark_background(self, text: str) -> None:
-        """A workflow result that contains outside content arrives as a message, not as a tool result: the turn that
-        reads it counts as tainted all the same (see guard)."""
+        """A workflow's, subagent's or task's result that contains outside content arrives as a message, not as a tool
+        result: the turn that reads it counts as tainted all the same (see guard)."""
         from alice import guard
 
-        if thinking.from_background(text) and "<untrusted_content" in text:
-            guard.mark(self.ctx, "workflow")
+        if thinking.from_background(text) and (source := guard.carried(text)):
+            guard.mark(self.ctx, source)
 
     def _cache_ttl_choice(self) -> str:
         """Claude API cache TTL for this session: "5m" or "1h", latched on first use.

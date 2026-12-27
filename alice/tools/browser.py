@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from typing import Any
 
+from alice import give_back
 from alice.config import alice_home
 from alice.i18n import _
 from alice.tools.base import COMPUTER, NETWORK, READ, Tool, ToolContext, ToolError, ToolResult, obj, truncate
@@ -303,7 +304,9 @@ def ensure_bridge(port: int, wait: float = 8.0) -> bool:
 
 
 def user_browser_endpoint(cdp: str | None, bridge_port: int | None = None) -> str | None:
-    if cdp and cdp_alive(cdp):
+    from alice.app import cdp_pipe
+
+    if cdp and (cdp_pipe.headers(cdp) or cdp_alive(cdp)):  # one of ALICE's own browsers, or a debugging port
         return cdp
     found = devtools_active_endpoint()
     if found and bridge_port:
@@ -343,6 +346,8 @@ class BrowserSession:
         _register_exit_cleanup()
         self.driver_pid = _driver_pid(self._pw)
         self.aborted = ""  # "timeout" | "stop": driver killed, this session can no longer be used
+        self.app_browser: Any = None  # the built-in browser this session works in
+        give_back.track(self)
         self.headless = bool(headless and not endpoint)  # not visible on screen: nothing to frame on the HUD
         self._bridge_port = None
         if bridge_port and endpoint:
@@ -394,6 +399,16 @@ class BrowserSession:
         except Exception:  # noqa: BLE001 - the process may already have exited
             pass
 
+    gives, gives_last = "browser", True
+
+    def give_back(self) -> str:
+        """The driver (a Node process of 60 to 100 MB) of a built-in browser that has been closed. The next action of this chat
+        connects again. Its own window and the user's browser are left alone."""
+        if self.app_browser is None or self.aborted or self.app_browser.running():
+            return ""
+        self.abort("closed")
+        return give_back.FREED
+
     def _mark_closed(self, *_args: Any) -> None:
         self._ctx_closed = True
 
@@ -413,7 +428,9 @@ class BrowserSession:
         self._cdp = None
         if endpoint:
             # The browser may ask the user once for permission to connect: give it time.
-            headers = None
+            from alice.app import cdp_pipe
+
+            headers = cdp_pipe.headers(endpoint) or None  # the built-in browser's key
             if getattr(self, "_bridge_port", None):
                 from alice.tools.browser_bridge import TOKEN_HEADER, read_token
 
@@ -690,8 +707,8 @@ def get_browser(ctx: ToolContext, separate: bool = False) -> BrowserSession:
             b = None
         if b is None or not getattr(b, "builtin", False):
             drop_browser(ctx)
-            b = BrowserSession(cdp=bb.endpoint, allow_launch=False)
-            b.builtin = True
+            b = BrowserSession(cdp=bb.endpoint, allow_launch=False)  # its key: _start
+            b.builtin, b.app_browser = True, bb
             b.headless = True  # no window on screen: no framing on the HUD
             ctx.state["browser"] = b
         b.ensure_page()

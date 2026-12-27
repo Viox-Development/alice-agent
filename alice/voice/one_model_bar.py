@@ -160,6 +160,7 @@ Yours stay: one click, a field and Enter, a scroll, a slider, two or three butto
 Music: play. Drawing: sketch.
 When a step of yours is not the last one, say in left all that is still to come: from there it goes on by itself."""
 DID_THE_REST = "The whole job was done from here in one go, this step with all that you said was left:\n"
+NOT_THE_REST = "The whole job was tried from here in one go, this step with all that you said was left, and it is NOT DONE to its end:\n"
 _TO_TELL = re.compile(r"\?|\b(s[oö]yle|anlat|oku|[oö]zetle|ka[cç]|ne\b|neler|hangi|nas[ıi]l|bana|tell|read|say|what|which|how|let me know)", re.I)  # it wants words
 # What the live model is told of its own hands, with and without a second pair
 _ALL_BY_HAND = """So for more than one step it is hands, and
@@ -359,10 +360,12 @@ class BarSession(ScreenSession):
         self._last = ""  # what the last step came to
         self._acted_until = -1e9  # when the last turn with a step in it ended
         self._wanted = ""  # what the user asked for in this turn, spoken or typed
+        self._in_full = ""  # the same to its last word, for whoever does the whole of it
         self._steps_made: list[tuple[str, str, str]] = []  # what this turn's steps were about, and what came of them (deeds.loose_ends)
         self._entered = 0.0  # when the turn began
         self._left_over = ""  # what the model said was still to come after its last step
         self._given: set[str] = set()  # calls of this turn that computer_task did together with the rest of the job
+        self._gave = False  # the commands were asked in this turn, whatever came of it
         self._tried = 0  # this turn's own steps on the screen, also those of which nothing came
         self._looked_over = 0  # times this turn's "done" went back to be held against the whole request
         self._look_began = 0.0  # when it last did; 0 when it has answered
@@ -1106,7 +1109,8 @@ class BarSession(ScreenSession):
         if (self.in_turn and step.text.strip() and not (step.calls or self._calls or self._cut or step.heard) and going_on.now(getattr(self.agent, "ctx", None)) is not None
                 and time.monotonic() - self._stopped >= self.REFUSE):
             return deeds.STILL_DOING
-        if (step.calls or self._calls or self._cut or not deeds.says_it_acts(step.text, step.heard or self._wanted) or self._stops(step.heard)
+        claims = deeds.says_it_acts(step.text, step.heard or self._wanted) or self.in_turn and self._acted and deeds.failed(self._last) and deeds.says_done(step.text)
+        if (step.calls or self._calls or self._cut or not claims or self._stops(step.heard)
                 or time.monotonic() - self._stopped < self.REFUSE):
             return ""
         if self.open_mic and not self.in_turn and not step.heard and self._voice_at < self._left:
@@ -1396,7 +1400,7 @@ class BarSession(ScreenSession):
         second step or a list of three goes to the hand that writes commands. Told to give such a job away the model still begins
         it by itself more often than not, and with the real mouse it finished 2 of 9 such jobs where the commands finished 6 of 7.
         Once in a turn: when something is missing after it, the model does that itself."""
-        if not self._flows or self._given or not calls or str(getattr(self.agent, "lasting", "") or ""):
+        if not self._flows or self._given or self._gave or not calls or str(getattr(self.agent, "lasting", "") or ""):
             return calls
         many = len(calls) > 1  # a step in each of several calls: two are left to it at first, as in one call of hands
         if many and (any(str(c.get("name")) not in ("reflex", "hands", "ui_act") or (c.get("args") or {}).get("repeat") or (c.get("args") or {}).get("more")
@@ -1408,6 +1412,8 @@ class BarSession(ScreenSession):
             return calls
         if any(tool == "computer_task" for tool, _given, _came in self._steps_made):
             return calls
+        if name == "hands" and (args.get("instead") or not args.get("steps")) or going_on.now(getattr(self.agent, "ctx", None)) is not None:
+            return calls  # it waits for work of its own that still goes on, or puts something in its place: given away, that was done twice
         left = left if re.search(r"\w", left) else ""
         made = max(self._tried, sum(tool in ("reflex", "hands", "ui_act") for tool, _given, _came in self._steps_made))
         steps = args.get("steps") if name == "hands" else None
@@ -1421,10 +1427,12 @@ class BarSession(ScreenSession):
             goal += f"\nStill to come: {left}"
         if made:
             goal += "\nSome of it was done or tried already; the picture shows what."
+            if done := [f"- {tool} {given[:200]}" for tool, given, _came in self._steps_made[-8:] if tool != "computer_task"]:
+                goal += " These steps worked, so don't do them again:\n" + "\n".join(done)  # a message that was sent leaves no trace to see
         self.log(f"live bar: the rest of the job in commands ({'left' if left else 'a second step' if made else 'a list of steps'})")
         if many:
             self._answer(calls[1:], "this step is made together with the first one: its result tells of all of them")
-        return [{**calls[0], "run": ("computer_task", {"goal": goal[:1500]}), "whole": True}]
+        return [{**calls[0], "run": ("computer_task", {"goal": goal}), "whole": True}]
 
     def _as_call(self, fc: dict[str, Any]) -> dict[str, Any]:
         name, args = fc.get("run") or (str(fc.get("name") or ""), fc.get("args") or {})
@@ -1435,6 +1443,7 @@ class BarSession(ScreenSession):
         call = _call(name, seen_args(name, args))
         call["id"] = f"{call['id']}_{len(self._calls)}"
         self._calls[call["id"]] = (str(fc.get("id") or ""), str(fc.get("name") or ""))
+        self._gave = self._gave or name == "computer_task"
         if fc.get("whole"):
             self._given.add(call["id"])
         elif name in ("reflex", "hands", "ui_act"):
@@ -1467,11 +1476,11 @@ class BarSession(ScreenSession):
             self._acted_until = time.monotonic()
         self.in_turn = self._acted = False
         self._answers_since += 1
-        self._wanted, self._going = "", None
+        self._wanted, self._in_full, self._going = "", "", None
         self._left = time.monotonic()
         self._let_go()
         calls, self._calls = self._calls, {}
-        self._given, self._tried = set(), 0
+        self._given, self._tried, self._gave = set(), 0, False
         if not self.open_mic:
             self.close()
             return
@@ -1522,9 +1531,10 @@ class BarSession(ScreenSession):
             notes, shown = [], []
         elif set(calls) - set(results) or not (calls or notes or shown):
             raise LiveError("the conversation went on without it")
+        self._in_full = _wish(messages, self._in_full if calls else "", each=4000, all_of_it=6000)
         self._wanted = wish = _wish(messages, self._wanted if calls else "")
         self._asked_for(wish, new=not calls)
-        results.update({i: DID_THE_REST + results[i] for i in self._given & set(results)})
+        results.update({i: (DID_THE_REST if results[i].startswith("done:") else NOT_THE_REST) + results[i] for i in self._given & set(results)})
         if calls:
             self._acted, self._last = True, results[list(calls)[-1]]
             self._steps_made = _steps(messages)
@@ -1604,7 +1614,7 @@ class BarSession(ScreenSession):
             raise HandOver("the job needs the main model")
         msg: dict[str, Any] = {"role": "assistant", "content": step.text.strip()}
         if step.calls:
-            msg["tool_calls"] = [self._as_call(c) for c in self._whole(step.calls, self._wanted)]
+            msg["tool_calls"] = [self._as_call(c) for c in self._whole(step.calls, self._in_full)]
         return ChatResult(msg, "gemini", self.model, step.usage, time.monotonic() - t0)
 
 
@@ -1627,7 +1637,7 @@ def own_step(goal: str) -> str:
     return OWN_STEP + (f": {goal}]" if goal else "]")
 
 
-def _wish(messages: list[dict[str, Any]], before: str = "") -> str:
+def _wish(messages: list[dict[str, Any]], before: str = "", each: int = 300, all_of_it: int = 500) -> str:
     """What the user asked for in this turn, with what they said on top of it. `before`: what that was at the last step. In the middle of
     a job the chat may be summed up, and then the summary stands where the request was: the model was told that the user had asked for
     "[Summary of the earlier conversation]", and it began again."""
@@ -1643,10 +1653,10 @@ def _wish(messages: list[dict[str, Any]], before: str = "") -> str:
             break
         if words.startswith(OWN_STEP):
             continue  # what she does there is still for what they asked last
-        said.insert(0, words[:300])
+        said.insert(0, words[:each])
         if not m.get("_steer"):
             break
-    return " / ".join(s for s in said if s)[-500:]
+    return " / ".join(s for s in said if s)[-all_of_it:]
 
 
 def _steps(messages: list[dict[str, Any]]) -> list[tuple[str, str, str]]:

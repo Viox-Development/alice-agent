@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from alice.tools.base import ToolResult
-from alice.voice import deeds, one_model
+from alice.voice import deeds, one_model, one_model_bar
 from tests.test_one_model import (LOUD, QUIET, agent, app, bar, calls, connect_bar, ear_of, heard, here, hey, idle,  # noqa: F401
                                   reflexes, says, talk, until)
 
@@ -221,6 +221,25 @@ def test_done_on_top_of_a_failed_step_goes_back_once(app, monkeypatch):
     st.send(got["text"], sid=chat.sid, first=got["first"])
     idle(chat)
     assert len(ran) == 2 and len(notes) == 1 and chat.agent.messages[-1]["content"] == "Siyahı seçtim."
+
+
+@pytest.mark.parametrize("text, yes", [("Oldu.", True), ("Tamam, oldu!", True), ("Hepsi oldu", True), ("Oldu bile.", True),
+                                       ("Ne oldu bilmiyorum.", False), ("Olmadı.", False), ("Bir sorun oldu.", False), ("", False)])
+def test_oldu_alone_says_that_it_is_done(text, yes):
+    assert deeds.says_done(text) is yes
+
+
+def test_oldu_on_top_of_a_failed_step_goes_back_and_elsewhere_it_stands(monkeypatch):
+    """A window had closed, the click was refused, and "Oldu." reached the user."""
+    s, _ws = bar(lambda m, w: None)
+    s._wanted, s.in_turn, s._acted = "kodu notlar alanına yaz", True, True
+    s._last = "ERROR: ALICE's own window is at that point, not the user's app (0 of 2 steps were done before it)"
+    step = one_model_bar.Step(text="Oldu.")
+    assert "last step's result says" in s._baseless(step)
+    s._last = "done: click\nRESULT: goal done."
+    assert s._baseless(step) == ""
+    s._acted, s._last = False, ""
+    assert s._baseless(step) == ""  # "all right"
 
 
 # ------------------------------------------------------------------ "ben dur diyene kadar"

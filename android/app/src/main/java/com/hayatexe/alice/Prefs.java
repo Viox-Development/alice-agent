@@ -6,6 +6,7 @@ import android.net.Uri;
 
 import com.hayatexe.alice.account.AccountClient;
 
+import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -40,19 +41,38 @@ final class Prefs {
         String lan = lan(c), relay = relay(c);
         boolean account = AccountHome.ready(c);
         if (!account && relay.isEmpty()) active = lan;
-        else if (!lan.isEmpty() && !token(c).isEmpty() && reachable(lan + "/api/state", token(c), 1500)) active = lan;
+        else if (!lan.isEmpty() && !token(c).isEmpty() && reachable(c, lan)) active = lan;
         else if (account) active = AccountHome.ORIGIN;
         else active = relay;
         return active;
     }
 
-    private static boolean reachable(String url, String tok, int ms) {
+    /** pick() for a process that a notification's button just started. */
+    static void picked(Context c) {
+        if (active == null) pick(c);
+    }
+
+    /** What opens ALICE at base: the key for an https address, whose certificate says who it is; at the home address only a
+     *  PC that showed it is the paired one gets anything, and then a pass (Lan). */
+    static String pass(Context c, String base) throws Lan.NotProved {
+        return base.startsWith("https://") ? token(c) : Lan.pass(c);
+    }
+
+    /** A request to ALICE at base, with what opens it in a header: not in the address, which a server log keeps. */
+    static HttpURLConnection open(Context c, String base, String path) throws IOException {
+        String pass = pass(c, base);
+        HttpURLConnection h = (HttpURLConnection) new URL(base + path).openConnection();
+        h.setInstanceFollowRedirects(false);
+        h.setRequestProperty("X-Alice-Token", pass);
+        return h;
+    }
+
+    private static boolean reachable(Context c, String base) {
         HttpURLConnection h = null;
         try {
-            h = (HttpURLConnection) new URL(url).openConnection();
-            h.setRequestProperty("X-Alice-Token", tok);  // the key goes in a header, not in the address
-            h.setConnectTimeout(ms);
-            h.setReadTimeout(ms + 1500);
+            h = open(c, base, "/api/state");
+            h.setConnectTimeout(1500);
+            h.setReadTimeout(3000);
             return h.getResponseCode() == 200;
         } catch (Exception e) {
             return false;
@@ -67,6 +87,10 @@ final class Prefs {
      *  until a hello came back: an older ALICE has no /api/v1, and the bundled UI couldn't talk to it. */
     static boolean coreV1(Context c) { return sp(c).getBoolean("core_v1", false); }
     static void setCoreV1(Context c, boolean on) { sp(c).edit().putBoolean("core_v1", on).apply(); }
+
+    /** The PC with this key has shown once that it has it (LanProof): no answer passes for an older ALICE any more. */
+    static boolean proved(Context c) { return !token(c).isEmpty() && token(c).equals(sp(c).getString("proved", "")); }
+    static void setProved(Context c) { if (!proved(c)) sp(c).edit().putString("proved", token(c)).apply(); }
 
     static boolean notifications(Context c) { return sp(c).getBoolean("notify", true); }
     static void setNotifications(Context c, boolean on) { sp(c).edit().putBoolean("notify", on).apply(); }
@@ -119,13 +143,14 @@ final class Prefs {
         return true;
     }
 
-    static void clear(Context c) { sp(c).edit().remove("base").remove("token").remove("relay").remove("core_v1").apply(); active = null; }
+    static void clear(Context c) { sp(c).edit().remove("base").remove("token").remove("relay").remove("core_v1").remove("proved").apply(); active = null; }
 
-    static String appUrl(Context c) {
+    /** The page to open. At the home address it asks the PC to show itself first: never on the main thread. */
+    static String appUrl(Context c) throws Lan.NotProved {
         if (cloud(c)) return PhoneUi.ENTRY;  // the cloud has no page of its own: the bundled UI
         if (viaAccount(c)) return AccountHome.ORIGIN + "/m";  // the PC adds the phone key itself
-        String r = relay(c);
-        return base(c) + "/m?t=" + Uri.encode(token(c)) + (r.isEmpty() ? "" : "&r=" + Uri.encode(r));
+        String base = base(c);
+        return base + "/m?t=" + Uri.encode(base.startsWith("https://") ? token(c) : Lan.pagePass(c));
     }
 
     /** The address "alice phone" gave, as Setup shows it; empty when the phone only uses the ALICE account. */

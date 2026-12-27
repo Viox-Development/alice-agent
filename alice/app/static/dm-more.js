@@ -132,20 +132,7 @@ function mxToday() {
   parts.push(warn ? (warn === 1 ? _("1 warning") : _("{n} warnings", { n: warn })) : _("no warnings"));
   return parts.join(", ") + ".";
 }
-function drawMoreTop() {
-  const body = $("#moreBody");
-  if (!body) return;
-  body.replaceChildren();
-  const r = S.remote || {};
-
-  body.appendChild(el("h1", "mx-title", _("More")));
-  const who = el("p", "mx-who" + (S.online ? "" : " is-off"));
-  const where = [ALICE_WEB ? webWho() || "ALICE" : r.host || _("Computer"), S.online ? (NATIVE && NATIVE.network ? NATIVE.network() : _("connected")) : _("not connected")];
-  if (S.online && rtt != null) where.push(rtt + " ms");
-  who.textContent = where.join(" · ");
-  body.appendChild(who);
-  body.appendChild(el("p", "mx-lead", mxToday()));
-
+function drawMoreNow(body, r) {
   const now = mxSec(body, _("Right now"));
   const quiet = (r.forced || "") === "quiet";
   mxToggle(now, _("Do not disturb"), _("ALICE sends no notifications until you turn this off."), quiet, async (on) => {
@@ -162,18 +149,33 @@ function drawMoreTop() {
     if (S.sys && S.sys.voice) S.sys.voice.enabled = on;
   }, !S.sys || ALICE_WEB);
   if (ALICE_WEB) hey.querySelector(".mx-line-w").appendChild(needsPc("hey"));
+}
+function drawMoreTop() {
+  const body = $("#moreBody");
+  if (!body) return;
+  body.replaceChildren();
+  const r = S.remote || {};
+
+  body.appendChild(el("h1", "mx-title", _("More")));
+  const who = el("p", "mx-who" + (S.online ? "" : " is-off"));
+  const where = [ALICE_WEB ? webWho() || "ALICE" : r.host || (AliceBackend.kind === "cloud" ? _("Cloud") : _("Computer")), S.online ? (NATIVE && NATIVE.network ? NATIVE.network() : _("connected")) : _("not connected")];
+  if (S.online && rtt != null) where.push(rtt + " ms");
+  who.textContent = where.join(" · ");
+  body.appendChild(who);
+  if (AliceBackend.can("remote/status")) body.appendChild(el("p", "mx-lead", mxToday()));
+  if (AliceBackend.can("system/action")) drawMoreNow(body, r);
 
   const alice = mxSec(body, "ALICE");
   const au = S.auto || {};
   // both counts are of the ones that are on, the same as the Automations page counts them (#1150)
   const rules = (au.rules || []).filter((x) => x.enabled !== false).length, tasks = (au.tasks || []).filter((x) => x.enabled !== false).length;
-  mxGo(alice, _("Automations"), au.rules ? _("{rules} rules · {tasks} tasks", { rules, tasks }) : "", openAutomations);
-  mxGo(alice, _("Notes"), "", openNotes);
+  if (AliceBackend.can("automations")) mxGo(alice, _("Automations"), au.rules ? _("{rules} rules · {tasks} tasks", { rules, tasks }) : "", openAutomations);
+  if (AliceBackend.can("notes")) mxGo(alice, _("Notes"), "", openNotes);
   const checks = (S.assist && S.assist.checks) || [];
   const bad = checks.filter((c) => c.status === "fail" || c.status === "warn").length;
-  mxGo(alice, _("Health"), checks.length ? (bad ? _("{n} warnings", { n: bad }) : _("no problems")) : "", openHealth, { warn: !!bad });
+  if (AliceBackend.can("assistant")) mxGo(alice, _("Health"), checks.length ? (bad ? _("{n} warnings", { n: bad }) : _("no problems")) : "", openHealth, { warn: !!bad });
   // every page of the computer's Settings window, with the same names (m-settings.js, #1154)
-  mxGo(alice, _("Settings"), "", openSettings);
+  if (AliceBackend.can("settings")) mxGo(alice, _("Settings"), "", openSettings);
   mxGo(alice, _("Chat history"), String(S.sessions.length || ""), () => { show("chat"); historySheet(); });
   const wfBusy = [...WFM.runs.values()].filter((x) => x.status === "running").length;
   if (WFM.runs.size) mxGo(alice, _("Workflows"), wfBusy ? _("{n} running", { n: wfBusy }) : String(WFM.runs.size), () => openWorkflows("more"));

@@ -109,9 +109,10 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                r"git\b|git ?hub|\brepo|depo|commit|push|pull|pull request|\bpr\b|merge|birleştir|branch|\bdal\b|"
                r"issue|klonla|clone|\bci\b|review|incele|gözden geçir|kod kontrol|yorum(lar)?a? (bak|cevap)"),
     "system": ({"system_info", "process_list", "process_kill", "metrics"},
-               "CPU/RAM/GPU/disk status, running processes, past measurements",
+               "CPU/RAM/GPU/disk status, giving back memory ALICE isn't using, running processes, past measurements",
                r"cpu|ram|gpu|işlemci|ekran kartı|sıcaklık|derece|bellek|disk|pil|batarya|performans|işlem|süreç|"
-               r"process|görev yöneticisi|kasıyor|yavaş|fps|metrik"),
+               r"process|görev yöneticisi|kasıyor|yavaş|fps|metrik|"
+               r"free (up )?(some |the |your )?memory|hafıza(yı|da)? (boşalt|aç|yer)"),
     "diagnostics": ({"app_state", "service_diagnose", "test_run"},
                     "the app/agent's current state (mode, loaded tool groups, background processes), health/logs of the "
                     "ALICE core service and background processes, running tests and showing only the summary and errors",

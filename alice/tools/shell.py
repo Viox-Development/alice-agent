@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from alice import hosts, winconsole
+from alice.tools import elsewhere
 from alice.tools.base import DANGER, EXEC, Tool, ToolContext, ToolError, ToolResult, obj, smart_truncate, truncate
 
 IS_WIN = sys.platform == "win32"
@@ -408,6 +409,7 @@ class RunCommand(Tool):
             raise ToolError("give only one of command or python")
         if not python and not command.strip():
             raise ToolError("missing required parameter: command (or python)")
+        elsewhere.worked_in(ctx, command, wd)  # for a relative path that read_file or grep doesn't find later
         if python:
             # The code goes to the interpreter on stdin, never through a shell: no quoting, no $ or backslash
             # mangling, multi-line works. `py -c "..."` through PowerShell broke on nearly every non-trivial snippet.

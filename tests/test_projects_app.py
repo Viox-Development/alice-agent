@@ -59,8 +59,10 @@ def test_project_lifecycle_over_api(app):
     assert [i["type"] for i in det["member"]["history"]][:2] == ["user", "tool"]
     assert det["member"]["files"] == ["src/a.py"]
     assert "+x = 1" in client.get(f"/api/project/diff?id={pid}&member=backend").json()["diff"]
-    lead = client.get(f"/api/project?id={pid}&member=alice").json()["member"]
-    assert lead["name"] == "alice" and lead["history"]  # the lead's conversation is visible too
+    # The lead's conversation is visible too. It has its own thread, which on a slow machine has not said its first word
+    # when the agent is already waiting for review.
+    lead = wait_for(client, f"{pid}&member=alice", lambda d: d["member"]["history"])["member"]
+    assert lead["name"] == "alice"
 
     # user asks for a revision, agent continues, user approves; a lazy lead is nudged and closes the project
     assert act(client, pid, action="revise", name="backend", text="bir şey daha").json()["ok"]

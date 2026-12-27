@@ -455,7 +455,7 @@ def test_outside_content_stays_marked(workdir):
     # Delivered as a message, the turn that reads it is tainted too; an ordinary message is not.
     agent2, _, _ = make_agent(["ok", "ok"], workdir)
     agent2.run_turn(out)
-    assert guard.tainted(agent2.ctx) == "workflow"
+    assert guard.tainted(agent2.ctx) == "workflow, web_fetch"
     agent2.run_turn("thanks")
     assert not guard.tainted(agent2.ctx)
 

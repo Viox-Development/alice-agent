@@ -64,6 +64,46 @@ def test_a_link_to_hash_does_not_open_the_apps_address_in_the_browser():
     assert got["p"] is True  # and the app does not jump either
 
 
+# The window's own document: a link in a file's preview, a report or a side answer, outside the chat list.
+PAGE = """
+let handler = null;
+const document = { addEventListener: (_type, fn) => { handler = fn; } };
+const list = { addEventListener() {} };
+function anywhere(href, more) {
+  const a = Object.assign(link(href), { target: "", hasAttribute: () => false }, more || {});
+  const e = { target: { closest: (s) => (s === "a[href]" ? a : null) }, defaultPrevented: false,
+              preventDefault() { this.defaultPrevented = true; } };
+  if (handler) handler(e);
+  return e.defaultPrevented;
+}
+"""
+
+
+def _document(body: str):
+    js = (STATIC / "ui.js").read_text(encoding="utf-8")
+    after = _part(js, 'list.addEventListener("click", chatClick);', "built-in browser panel")
+    return _run(PAGE + after.rsplit("\n/*", 1)[0] + "\n" + body)
+
+
+def test_a_link_outside_the_chat_opens_in_the_browser_too():
+    got = _document('const p = anywhere("https://example.com/a"); anywhere("//example.com/b"); const out = { p, opened };')
+    assert got["p"] is True
+    assert [url for _path, url in got["opened"]] == ["https://example.com/a", "//example.com/b"]
+
+
+def test_a_files_name_outside_the_chat_goes_nowhere():
+    got = _document('const p = anywhere("notes/other.md"); const out = { p, opened };')
+    assert got["p"] is True
+    assert got["opened"] == []
+
+
+def test_downloads_own_tabs_and_mail_addresses_are_left_alone():
+    got = _document('const out = { p: [anywhere("blob:x", { hasAttribute: () => true }), '
+                    'anywhere("https://example.com", { target: "_blank" }), anywhere("mailto:a@example.com")], opened };')
+    assert got["p"] == [False, False, False]
+    assert got["opened"] == []
+
+
 def test_the_chat_list_uses_the_handler():
     js = (STATIC / "ui.js").read_text(encoding="utf-8")
     assert 'list.addEventListener("click", chatClick);' in js

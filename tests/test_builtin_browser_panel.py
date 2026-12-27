@@ -3,7 +3,6 @@ No real browser, socket or process: the DevTools WebSocket, the /json HTTP endpo
 
 from __future__ import annotations
 
-import io
 import json
 import queue
 import subprocess
@@ -263,6 +262,19 @@ class FakeProc:
         return self.code
 
 
+class FakePipe:
+    """alice.app.cdp_pipe.Browser"""
+
+    endpoint = "ws://127.0.0.1:9222/browser"
+
+    def __init__(self):
+        self.closed = False
+        self.proc = FakeProc()
+
+    def close(self):
+        self.closed = True
+
+
 @pytest.fixture
 def browser(monkeypatch, tmp_path):
     FakePage.made = []
@@ -272,7 +284,7 @@ def browser(monkeypatch, tmp_path):
                        FakeDevTools().tab("W", "https://a.test/sw.js", "worker", "service_worker")])
     b = bbm.BuiltinBrowser(tmp_path / "profile")
     b.proc = FakeProc()
-    b.port = 9222
+    b.pipe = FakePipe()
     monkeypatch.setattr(b, "_http", dt)
     return b, dt
 
@@ -296,7 +308,7 @@ def test_current_tab_follows_the_pick_and_opens_a_blank_one_when_none(browser):
     assert b.current()["id"] == "A"  # a picked tab that no longer exists
     dt.tabs = []
     t = b.current()
-    assert ("PUT", "/json/new?about:blank") in dt.requests and t["url"] == "about:blank"
+    assert ("GET", "/json/new?about:blank") in dt.requests and t["url"] == "about:blank"
 
 
 def test_select_keeps_the_pick_when_activation_fails(browser):
@@ -315,7 +327,7 @@ def test_select_keeps_the_pick_when_activation_fails(browser):
 def test_new_tab_normalizes_and_quotes_the_address(browser, raw, path):
     b, dt = browser
     b.new_tab(raw)
-    assert dt.requests[-1] == ("PUT", path)
+    assert dt.requests[-1] == ("GET", path)
     assert b.target == dt.tabs[0]["id"] and b.current()["id"] == dt.tabs[0]["id"]
 
 
@@ -499,7 +511,7 @@ def test_endpoint_starts_the_browser(browser):
     b, dt = browser
     started = []
     b.start = lambda: started.append(True)
-    assert b.endpoint == "http://127.0.0.1:9222" and started
+    assert b.endpoint == "ws://127.0.0.1:9222/browser" and started
 
 
 def test_start_does_nothing_while_running_and_needs_a_chromium(browser, monkeypatch):
@@ -515,7 +527,7 @@ def test_start_does_nothing_while_running_and_needs_a_chromium(browser, monkeypa
 
 def _starting(b, monkeypatch, renders):
     monkeypatch.setattr(bbm, "find_chromium", lambda: "/opt/chrome")
-    monkeypatch.setattr(b, "_adopt_orphan", lambda: False)
+    monkeypatch.setattr(bbm, "end_leftovers", lambda profile: None)
     launches, kills = [], []
 
     def launch(exe):
@@ -552,63 +564,38 @@ def test_start_gives_up_when_the_page_never_renders(browser, monkeypatch):
     assert len(launches) == 2 and len(kills) == 2  # no browser is left behind
 
 
-def test_start_reuses_a_browser_left_from_an_earlier_run(browser, monkeypatch):
+def test_start_ends_what_an_earlier_run_left_before_it_launches(browser, monkeypatch):
     b, dt = browser
-    monkeypatch.setattr(bbm, "find_chromium", lambda: "/opt/chrome")
-    monkeypatch.setattr(b, "_launch", lambda exe: pytest.fail("no new browser while the old one answers"))
-    killed = []
-    monkeypatch.setattr(bbm, "_headless_browsers", lambda profile: [(9301, 11), (9302, 12)])
-    monkeypatch.setattr(bbm, "_kill_tree", killed.append)
-    monkeypatch.setattr(bbm, "_pid_alive", lambda pid: pid == 12)
-
-    def http(path, method="GET"):
-        if b.port == 9301:
-            raise OSError("refused")  # a dead shell holding the profile
-        return {}
-
-    monkeypatch.setattr(b, "_http", http)
-    b.proc = None
+    launches, _kills = _starting(b, monkeypatch, [True, True])
+    monkeypatch.setattr(bbm, "end_leftovers", lambda profile: launches.append(profile))
     b.start()
-    assert killed == [11] and b.attached_pid == 12 and b.port == 9302 and b.running()
+    assert launches == [b.profile, ("/opt/chrome", False)]
 
 
-def test_launch_flags_and_waiting_for_the_devtools_port(browser, monkeypatch):
+def test_launch_flags(browser, monkeypatch):
     b, dt = browser
-    seen = []
-    monkeypatch.setattr(bbm.subprocess, "Popen", lambda args, **kw: seen.append((args, kw)) or FakeProc())
-    monkeypatch.setattr(bbm, "_free_port", lambda: 9555)
+    seen, pipe = [], FakePipe()
+    monkeypatch.setattr(bbm.cdp_pipe, "Browser", lambda args: seen.append(args) or pipe)
     monkeypatch.setenv("ALICE_BROWSER_FLAGS", "--lang=tr --mute-audio")
-    calls = iter([OSError("not yet"), {}])
-
-    def http(path, method="GET"):
-        r = next(calls)
-        if isinstance(r, Exception):
-            raise r
-        return r
-
-    monkeypatch.setattr(b, "_http", http)
-    monkeypatch.setattr(bbm.time, "sleep", lambda s: None)
     b.no_sandbox = True
     b._launch("/opt/chrome")
-    args, kw = seen[0]
-    assert args[0] == "/opt/chrome" and args[-1] == "about:blank" and b.port == 9555
-    assert "--remote-debugging-port=9555" in args and f"--user-data-dir={b.profile}" in args
+    args = seen[0]
+    assert args[0] == "/opt/chrome" and args[-1] == "about:blank" and b.pipe is pipe and b.proc is pipe.proc
+    assert f"--user-data-dir={b.profile}" in args and not any("debugging-port" in a for a in args)
     assert {"--headless=new", "--no-sandbox", "--disable-gpu", "--lang=tr", "--mute-audio"} <= set(args)
-    assert kw["stdin"] is subprocess.DEVNULL and kw["stdout"] is subprocess.DEVNULL
 
 
-def test_launch_gives_up_when_the_devtools_port_never_answers(browser, monkeypatch):
+def test_launch_gives_up_when_the_browser_never_answers(browser, monkeypatch):
     b, dt = browser
-    proc = FakeProc()
-    monkeypatch.setattr(bbm.subprocess, "Popen", lambda args, **kw: proc)
-    monkeypatch.setattr(bbm, "_free_port", lambda: 9556)
-    dt.down = True
-    clock = iter([0.0, 1.0, 20.0])
-    monkeypatch.setattr(bbm.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(bbm.time, "sleep", lambda s: None)
+    b.proc = b.pipe = None
+
+    def silent(args):
+        raise ConnectionError("did not answer")
+
+    monkeypatch.setattr(bbm.cdp_pipe, "Browser", silent)
     with pytest.raises(BrowserError, match="did not open"):
         b._launch("/opt/chrome")
-    assert proc.calls[:2] == ["kill", "wait"] and b.proc is None
+    assert b.proc is None and not b.running()
 
 
 def test_renders_checks_a_small_expression(browser, monkeypatch):
@@ -652,27 +639,22 @@ def test_stop_closes_tabs_ends_the_process_and_forgets_the_panel_size(browser, m
     b.start = lambda: None
     conn, _tab = b.page()
     b._vp = ("A", (800, 600))
-    proc = b.proc
+    proc, pipe = b.proc, b.pipe
     b.stop()
     assert conn.closed and b._pages == {} and proc.calls == ["terminate", "wait"] and b.proc is None
     assert b._vp is None and not b.running()
+    assert b.pipe is None and pipe.closed
     stubborn = b.proc = FakeProc(exits_on_terminate=False)  # doesn't exit within 5 s: killed
-    killed = []
-    monkeypatch.setattr(bbm, "_kill_tree", killed.append)
-    b.attached_pid = 42
     b.stop()
-    assert stubborn.calls == ["terminate", "wait", "kill"] and killed == [42] and b.attached_pid == 0
+    assert stubborn.calls == ["terminate", "wait", "kill"]
     b.stop()  # nothing left: nothing happens
 
 
-def test_kill_ends_our_process_and_an_adopted_one(browser, monkeypatch):
+def test_kill_ends_our_process_and_lets_go_of_the_pipe(browser):
     b, dt = browser
-    proc = b.proc
-    killed = []
-    monkeypatch.setattr(bbm, "_kill_tree", killed.append)
-    b.attached_pid = 7
+    proc, pipe = b.proc, b.pipe
     b._kill()
-    assert proc.calls == ["kill", "wait"] and b.proc is None and killed == [7] and b.attached_pid == 0
+    assert proc.calls == ["kill", "wait"] and b.proc is None and b.pipe is None and pipe.closed
 
     class Slow(FakeProc):
         def wait(self, timeout=None):
@@ -684,34 +666,20 @@ def test_kill_ends_our_process_and_an_adopted_one(browser, monkeypatch):
     b._kill()  # nothing to do
 
 
-def test_http_reads_json_and_ignores_other_bodies(monkeypatch, tmp_path):
+def test_http_asks_the_pipe_and_fails_like_a_connection_without_one(tmp_path):
     b = bbm.BuiltinBrowser(tmp_path / "p")
-    b.port = 9333
-    seen = []
-
-    class Resp(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    bodies = iter([b' [{"id": "A"}]', b'{"Browser": "x"}', b"Target is closing"])
-
-    def urlopen(req, timeout):
-        seen.append((req.full_url, req.get_method(), timeout))
-        return Resp(next(bodies))
-
-    monkeypatch.setattr(bbm.urllib.request, "urlopen", urlopen)
-    assert b._http("/json/list") == [{"id": "A"}]
-    assert b._http("/json/new?about:blank", "PUT") == {"Browser": "x"}
-    assert b._http("/json/close/A") == {}
-    assert seen[0] == ("http://127.0.0.1:9333/json/list", "GET", 3) and seen[1][1] == "PUT"
+    with pytest.raises(OSError):
+        b._http("/json/list")
+    with pytest.raises(BrowserError):
+        b.start = lambda: None
+        assert not b.endpoint
+    b.pipe = types.SimpleNamespace(http=lambda path: [path])
+    assert b._http("/json/list") == ["/json/list"]
 
 
 def test_default_profile_lives_under_alice_home():
     b = bbm.BuiltinBrowser()
-    assert b.profile == bbm.alice_home() / "builtin-browser" and b.port == 0 and not b.running()
+    assert b.profile == bbm.alice_home() / "builtin-browser" and b.pipe is None and not b.running()
 
 
 def test_b64_size():
@@ -791,19 +759,14 @@ def test_headless_browsers_with_this_profile_are_found(monkeypatch, tmp_path):
 def test_headless_browsers_without_psutil(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "psutil", None)
     assert bbm._headless_browsers(tmp_path) == []
-    assert bbm._pid_alive(1) is False
+    assert bbm._in_use(1) is False
     bbm._kill_tree(1)  # nothing to do, no error
 
 
-def test_pid_alive_and_kill_tree(monkeypatch):
+def test_kill_tree(monkeypatch):
     killed = _fake_psutil(monkeypatch, children=[21, -1, 22])
-    assert bbm._pid_alive(20) is True
     bbm._kill_tree(20)
     assert killed == [21, 22, 20, ("wait", 20)]  # children first; a vanished child doesn't stop it
-    _fake_psutil(monkeypatch, status="zombie")
-    assert bbm._pid_alive(20) is False
-    _fake_psutil(monkeypatch, alive=False)
-    assert bbm._pid_alive(20) is False
     _fake_psutil(monkeypatch, kill_error=PermissionError("denied"))
     bbm._kill_tree(20)
 

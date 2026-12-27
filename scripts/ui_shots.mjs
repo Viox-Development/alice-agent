@@ -281,7 +281,7 @@ async function phone() {
   if (bundle) {
     // The UI the Android app carries, from its own origin, talking to the server's /api/v1 the way the app does: the
     // app sets window.ALICE_BACKEND before any page script, and so does this.
-    await ctx.addInitScript(([b, t]) => { window.ALICE_BACKEND = { kind: "pc", lan: b, active: b, token: t, app_version: "99.0.0" }; }, [base, token]);
+    await ctx.addInitScript(([b, t]) => { window.ALICE_BACKEND = { kind: "pc", lan: b, active: b, token: t, trusted: true, app_version: "99.0.0" }; }, [base, token]);
     await page.goto(bundle, { waitUntil: "domcontentloaded" });
   } else {
     await page.goto(`${base}/m?t=${token}`, { waitUntil: "domcontentloaded" });

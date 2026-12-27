@@ -16,7 +16,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 FOCUS = 0.5  # s for the field that was clicked to get the keyboard
 KEEPS = 0.15  # s after a click on a button, until the field that had the keyboard before is believed to have kept it
@@ -33,6 +33,13 @@ TAKES_NONE = {50000: "button", 50002: "check box", 50005: "link", 50006: "pictur
 
 IN, NOT_IN, OTHER = "in", "not in", "other"
 LANDED = "the text is in the field."
+# Told after LANDED. A click into a text that stands there puts the caret where it hit, and what is typed goes into the middle of it
+ALREADY = ("It stood there already, word for word, so it was not typed a second time. Only if they want it there twice: press ctrl+end "
+           "before the text.")
+TWICE = ("But the field holds it twice now: the same text stood there before. If once is meant, press ctrl+a before the text, that "
+         "replaces everything in the field.")
+MIDDLE = ("But it went into other text, there is more behind it in that field. If that is not meant, press ctrl+a before the text to "
+          "replace everything, or ctrl+end to add it at the end.")
 
 
 @dataclass
@@ -130,7 +137,43 @@ def before_caret(f: Focus, n: int) -> str | None:
         return None
 
 
+def _all_of(f: Focus, n: int) -> Iterator[str]:
+    """What the field holds, its first `n` characters at least, in the two ways a program may tell it."""
+    if f.password or f.el is None:
+        return
+    try:
+        text = _pattern(f.el, _TEXT, "IUIAutomationTextPattern")
+        if text is not None:
+            yield str(text.DocumentRange.GetText(n) or "")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        value = _pattern(f.el, _VALUE, "IUIAutomationValuePattern")
+        if value is not None:
+            yield str(value.CurrentValue or "")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _exact(text: str) -> str:
+    """Capitals, spaces and signs count here: whoever puts these right types nearly the same text again."""
+    return re.sub("[\u200b\ufeff\ufffc]", "", text).replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ").strip("\n")
+
+
 # ------------------------------------------------------------------ before
+def stood(f: Focus | None, text: str) -> list[str]:
+    """What a field held before this text is typed into it, as it is told in one way and the other."""
+    return list(_all_of(f, 2 * len(text) + 40)) if f is not None and f.field else []
+
+
+def stands(held: list[str], text: str) -> bool:
+    """Is this very text all that the field held?"""
+    if not (want := _exact(text)):
+        return False
+    # "milk", Enter, "milk", Enter: in a list the next line may well be the same
+    return any(_exact(have) == want and not (text.endswith("\n") and have.endswith(("\n", "\r"))) for have in held)
+
+
 def ready(clicked: tuple[int, int] | None, look: Callable[[], Focus | None], there: Callable[[tuple[int, int]], Focus | None],
           pause: Callable[[float], None]) -> tuple[Focus | None, str]:
     """(what has the keyboard, why the text must not go there). `clicked`: where the click right before it went. A field that is
@@ -196,14 +239,31 @@ def judge(text: str, before: str | None, after: str | None) -> str:
     return NOT_IN if plain(before) == have else OTHER
 
 
+def beside(f: Focus, text: str, held: list[str]) -> str:
+    """What the field holds besides the text that has just been typed, if that is hardly meant. Its words are not told.
+    `held`: what it held before. What a browser has completed did not stand there, and is no other text."""
+    want = _exact(text)
+    if not want or not f.field:
+        return ""
+    for have in map(_exact, _all_of(f, 2 * len(text) + 40)):
+        if len(have) == 2 * len(want) and any(have == want[:i] + want + want[i:] for i in range(len(want) + 1)):
+            return TWICE
+        behind = have.partition(want)[2]
+        if f.kind == EDIT and behind and any(_exact(h).endswith(behind) for h in held):
+            return MIDDLE
+    return ""
+
+
 def landed(f: Focus, text: str, before: str | None, pause: Callable[[float], None]) -> str:
     """Look until the text is there, for LANDS at most."""
     if f.password or before is None:
         return ""
     end = time.monotonic() + LANDS
     while True:
-        got = judge(text, before, before_caret(f, min(BACK, len(text) + 20)))
-        if got in (IN, "") or time.monotonic() >= end:
+        after = before_caret(f, min(BACK, len(text) + 20))
+        got = judge(text, before, after)
+        # The same text stood there before and nothing is new yet: a browser tells of what was typed a moment later
+        if got == IN or got == "" and after != before or time.monotonic() >= end:
             break
         pause(LOOK)
     if got == NOT_IN and not f.field:  # a terminal asks for a password without showing it

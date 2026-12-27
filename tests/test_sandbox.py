@@ -188,6 +188,102 @@ def test_windows_sandbox_cannot_read_api_keys(tmp_path, monkeypatch):
     assert "gizli-oturum" in files[2].read_text(encoding="utf-8")
 
 
+KEY_FILES = ("app.json", "quick-url", "account/session.json", "device/keys-x.dpapi", ".env.bak-mine")
+HISTORY = ("quick-window/Default/History", "live-window/Default/Sessions/Tabs_1", "app-window/Default/Favicons")
+
+
+def test_every_file_with_a_key_is_on_the_list(monkeypatch):
+    from alice.config import alice_home
+
+    for name in KEY_FILES + HISTORY:
+        p = alice_home() / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("made-up", encoding="utf-8")
+    for windows in (True, False):
+        monkeypatch.setattr(sandbox, "IS_WIN", windows)
+        hidden = sandbox.secret_paths()
+        for name in KEY_FILES + HISTORY:
+            p = alice_home() / name
+            assert p in hidden or any(d in p.parents for d in hidden), (windows, name)
+
+
+def test_on_a_mac_the_rules_cover_files_that_do_not_exist_yet(monkeypatch):
+    from alice.config import alice_home
+
+    monkeypatch.setattr(sandbox, "IS_WIN", False)
+    monkeypatch.setattr(sandbox.sys, "platform", "darwin")
+    assert not (alice_home() / "app.json").exists() and alice_home() / "app.json" in sandbox.secret_paths()
+
+
+def _written(monkeypatch):
+    """Every writer of a key file writes one, and no sandbox command starts afterwards."""
+    from types import SimpleNamespace
+
+    from alice import config, setup_google
+    from alice.account import device
+    from alice.app import cliproxy_setup, quick
+    from alice.app.host import AppHost, info_path
+    from alice.config import alice_home
+    from alice.keyfile import KeyFile
+
+    home = alice_home()
+    home.mkdir(parents=True, exist_ok=True)
+    host = AppHost(None)
+    host.server = SimpleNamespace(url="http://127.0.0.1:1/?t=made-up")
+    host.publish()
+    bar = quick.QuickBar.__new__(quick.QuickBar)
+    bar.state = SimpleNamespace(token="made-up")
+    bar.server = SimpleNamespace(httpd=SimpleNamespace(server_address=("127.0.0.1", 1)))
+    bar._write_url()
+    monkeypatch.setenv("MADE_UP_KEY", "")
+    config.set_env_value("MADE_UP_KEY", "made-up")
+    setup_google.set_env(home / "other.env", "MADE_UP_KEY", "made-up")
+    KeyFile(lambda: home / "connect.json").write({"a": "made-up"})
+    device._write_private(home / "device" / "keys-x.dpapi", b"made-up")
+    (home / "cliproxy").mkdir()
+    cliproxy_setup._write_private(home / "cliproxy" / "keys.txt", "made-up")
+    return [info_path(), quick.url_file(), home / ".env", home / "other.env", home / "connect.json",
+            home / "device" / "keys-x.dpapi", home / "cliproxy" / "keys.txt"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows düşük bütünlük seviyesi")
+def test_key_files_are_hidden_as_soon_as_they_are_written(monkeypatch):
+    """A command that was already running when ALICE wrote the file could read it until the next one started."""
+    import subprocess
+
+    files = _written(monkeypatch)
+    code = ("import sys\nfor p in sys.argv[1:]:\n try: open(p).read(); print('READ', p)\n"
+            " except PermissionError: print('hidden')")
+    r = subprocess.run([sys.executable, "-m", "alice.sandbox_run", "--", sys.executable, "-c", code, *map(str, files)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.stdout.splitlines() == ["hidden"] * len(files), r.stdout + r.stderr
+    assert all("made-up" in p.read_text(encoding="utf-8") for p in files)  # ALICE itself keeps reading them
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_key_files_are_the_users_alone(monkeypatch):
+    assert not any(p.stat().st_mode & 0o077 for p in _written(monkeypatch))
+
+
+def test_a_shorter_address_leaves_nothing_of_the_longer_one(tmp_path):
+    from alice.keyfile import write_private
+
+    p = tmp_path / "app.json"
+    write_private(p, "a much longer one\n")
+    write_private(p, "{}\n")
+    assert p.read_text(encoding="utf-8") == "{}\n"
+
+
+def test_bwrap_has_no_way_to_the_session_bus(workdir, tmp_path, monkeypatch):
+    """Over the bus or systemd's socket a command could have a program started outside the sandbox."""
+    fake_backend(monkeypatch)
+    monkeypatch.setattr(sandbox, "IS_WIN", False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    s = " ".join(sandbox.wrap(["ls"], workdir, ctx(workdir))[0])
+    assert f"--tmpfs {tmp_path} " in s and "--unsetenv DBUS_SESSION_BUS_ADDRESS" in s
+    assert s.index(f"--tmpfs {tmp_path} ") < s.index("--bind ")  # a project in there stays usable
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows düşük bütünlük seviyesi")
 def test_failed_read_is_not_blamed_on_sandbox(tmp_path):
     """Live log: once a sandbox note was added to the error of a Get-Item on a missing file, the model took it for

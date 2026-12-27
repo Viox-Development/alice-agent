@@ -36,7 +36,7 @@ Bu projedeki son değişikliklere bak, riskli yerleri listele. Odak: $ARGUMENTS
 ```
 
 `/changes hız` bu metni `$ARGUMENTS` yerine "hız" yazarak gönderir. `phrases` varsa [ALICE Live](live.md) içinde
-söyleyebilirsin de.
+söyleyebilirsin de; bu yalnız bu klasördeki komutlarda çalışır, projelerin kendi komutlarında çalışmaz.
 
 ## Skill'ler
 

@@ -48,7 +48,8 @@ _ORDER = re.compile(
     r"(ar m[ıi]s[ıi]n|er misin|[ıi]r m[ıi]s[ıi]n|ur musun|[üu]r m[üu]s[üu]n|sana|sene|abilir misin|ebilir misin|[ıiuü]n|y[ıiuü]n)?\b", re.I)
 
 _FAILED = re.compile(r"^ERROR\b|NOT DONE|NOT CONFIRMED|NOT RUN|NOT TYPED|the goal was NOT done|nothing was (clicked|sent|done)|REFUSED|SKIPPED|mode_refusal|"
-                     r"approval needed|^not run\b|\(unverified\)|\(failed\)|did not finish|no new window appeared|safety gate|GOING ON")
+                     r"approval needed|^not run\b|\(unverified\)|\(failed\)|did not finish|no new window appeared|safety gate|GOING ON|"
+                     r"^(fail|error|max_steps|stopped|needs_user):")  # how computer_task begins when it did not get to the end
 
 NOTHING_DONE = ("[A note, not the user: you said \"{said}\", but you called no tool, so nothing happened on their computer. If they asked "
                 "for something to be done, do it now: answer with the tool call and no words. If they didn't, give your answer again.]")
@@ -89,6 +90,14 @@ def says_it_acts(text: str, asked: str = "") -> bool:
     if _WITH_NOUN.search(text) or _EN_STATE.search(text) and not _NO.search(text) or (_EN.search(text) and not _NO_DEED_EN.search(text)):
         return True
     return any(not _NO_DEED.match(m.group(0)) for rx in (_DID, _DOES) for m in rx.finditer(text))
+
+
+_OVER = re.compile(r"(^|[.,!] ?)((hepsi|i[şs]te|evet|tamam|bu da) )?oldu( bile| art[ıi]k)?\s*([.,!]|$)", re.I)
+
+
+def says_done(text: str) -> bool:
+    """"Oldu." alone. It can also mean "all right", so it only counts as a claim where the last step says that it failed."""
+    return bool(_OVER.search(" ".join((text or "").split())))
 
 
 # Any "no" at all. What it is about nobody has to know here: it only decides whether the model looks once more.

@@ -330,7 +330,7 @@ function dmwChatPage() {
   renderPc = function () {
     const out = _dmwRenderPc.apply(this, arguments);
     const set = $("#dmChips");
-    if (set && !$("#dmwChat")) {
+    if (set && !$("#dmwChat") && AliceBackend.can("changes")) {  // its page is the computer's: changes, PRs, agents
       const host = el("div", "dmw-chathost");
       host.id = "dmwChat";
       set.before(host);

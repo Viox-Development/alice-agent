@@ -289,7 +289,7 @@ class LiveVoice:
         chat = self.state.live_chat()
         if chat.busy:
             return None
-        if match_phrase(step.heard.strip(), chat.ctx.cwd) is not None:
+        if match_phrase(step.heard.strip()) is not None:
             return False
         got = session.begin_answer(step)
         if got is None:

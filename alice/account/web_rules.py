@@ -64,6 +64,7 @@ POST: dict[str, Rule] = {
     "/api/reveal": NO_PROGRAM,
     "/api/voice/enroll": OWN_COMPUTER,  # listens to the microphone of the machine ALICE runs on
     "/api/live/open": OWN_COMPUTER,
+    "/api/once": OWN_COMPUTER,
     "/api/live/attach": OWN_COMPUTER,
     "/api/live/voice/": OWN_COMPUTER,
     "/api/connect/auth": "connect",  # the service comes back to this server (connect_return.py)

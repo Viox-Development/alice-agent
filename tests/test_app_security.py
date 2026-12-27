@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import socketserver
 
 import httpx
 import pytest
@@ -198,3 +199,28 @@ def test_phone_app_routes_need_token_and_actions_are_checked(app, monkeypatch):
     bad = client.post("/api/remote/action", json={"action": "format_c"})
     assert bad.status_code == 400 and "unknown" in bad.json()["error"]
     assert client.post("/api/remote/action", json={"action": "type", "text": ""}).json()["ok"] is False
+
+
+@pytest.mark.parametrize("method, path", [("GET", "/api/state"), ("POST", "/api/stop")])
+def test_a_client_that_hangs_up_before_the_answer_leaves_nothing_in_the_log(app, monkeypatch, method, path):
+    state, srv, client = app
+
+    def gone(self, b):  # what Windows says when the tab closed while the answer was being made
+        raise ConnectionAbortedError(10053, "aborted")
+
+    monkeypatch.setattr(socketserver._SocketWriter, "write", gone)  # noqa: SLF001 - the server's side only
+    with pytest.raises(httpx.RemoteProtocolError):
+        client.request(method, path, json={})
+    assert not (alice_home() / "app.log").exists()
+
+
+def test_a_connection_aborted_while_a_page_is_read_leaves_nothing_in_the_log(app, monkeypatch):
+    state, srv, client = app
+
+    def gone(sid=""):
+        raise ConnectionAbortedError(10053, "aborted")
+
+    monkeypatch.setattr(state, "status", gone)
+    with pytest.raises(httpx.RemoteProtocolError):
+        client.get("/api/state")
+    assert not (alice_home() / "app.log").exists()

@@ -400,16 +400,23 @@ class Permissions:
     @staticmethod
     def _risky_after_untrusted(tool: Tool, args: dict[str, Any], risk: str, ctx: ToolContext) -> bool:
         """Actions that need confirmation in a turn where external content was read: sending messages, running
-        commands, writing outside the working folder."""
-        if tool.name == "run_command":
+        commands outside the sandbox, opening programs that may have come with it, writing outside the working folder."""
+        shell = _shell_call(tool.name, args, risk)
+        if shell is not None:
             from alice import sandbox
 
             # sandboxed: cannot write outside the project; read-only (git status, Get-Content a file): nothing to stop
-            return not sandbox.usable(ctx, args) and not _read_only_run(args, ctx)
+            return not sandbox.usable(ctx, shell) and not _read_only_run(shell, ctx)
+        if _on_far_server(args):
+            return True
         if risk == SEND or tool.name == "process_kill" or "command" in args:
             return True
         if risk != READ and any(args.get(k) for k in ("code", "script", "script_path", "js")):
             return True  # code it writes runs outside the sandbox (make_tool, blender, workflow)
+        if risk == EXEC and not _starts_nothing_new(tool.name, args):
+            return True  # by what the call does, not by how its argument is called: "target" can be a command as well
+        if _opens_program(tool.name, args, ctx):
+            return True  # a program or script that may have come with what was read
         if tool.name == "browser" and args.get("action") in ("eval", "download"):
             return True  # script in the user's own browser (their sign-ins), or a file from the web onto the disk
         if (tool.name == "git" and args.get("action") == "push") or (tool.name == "github" and risk != READ):
@@ -420,19 +427,21 @@ class Permissions:
         if tool.name == "generate_image" and args.get("images"):
             return True  # local pictures would go to an image provider: ask when the request may be external content's
         if tool.name == "http_request" and (str(args.get("method") or "GET").upper() not in ("GET", "HEAD")
-                                            or _ENV_TEMPLATE.search(json.dumps(args, default=str))):
+                                            or _ENV_TEMPLATE.search(json.dumps(args, default=str))
+                                            or _request_carries_data(args)):
             return True  # a body, or a key put in by ${env:..}, would go to a host external content may have named
-        if any(_carries_data(str(v)) for k, v in args.items() if k in ("url", "urls") and v):
+        links = ("url", "urls", "target") if tool.name == "windows" else ("url", "urls")
+        if any(_carries_data(str(v)) for k, v in args.items() if k in links and v):
             return True  # data packed into a link (query, path or subdomain) is a way out for what was read
-        if risk == WRITE and _writes_git_dir(args, ctx):
+        if risk == WRITE and _writes_what_runs_later(args, ctx):
             return True  # hooks and .git/config run later: `git commit` or `git status` would run what was put there
+        if tool.name == "http_request" and risk == WRITE and _plain_download(args, ctx):
+            return False
         if risk == WRITE:
-            # The "path" and the files in the patch text (apply_patch has no "path": it was never checked before).
+            # Every path the call writes to (_write_targets), whatever its argument is called.
             # A prefix comparison counted C:\proje2 as inside C:\proje; the check now uses the folder boundary.
             try:
-                from alice.prompts import scratch_dir
-
-                roots = (Path(ctx.cwd).resolve(), scratch_dir().resolve())  # the scratch folder is the model's own
+                roots = _work_roots(ctx)
                 return any(not any(_inside(ctx.resolve(p), r) for r in roots) for p in _write_targets(args))
             except (OSError, ValueError, AttributeError, TypeError):
                 return True
@@ -458,7 +467,7 @@ class Permissions:
         if self.matching_rule(tool, args, ctx, "ask"):
             return "ask"
         risk = tool.risk_for(args)
-        if risk == READ and guard.tainted(ctx) and _reads_secret(args, ctx):
+        if risk == READ and guard.tainted(ctx) and (_on_far_server(args) or _reads_secret(args, ctx)):
             return "ask"  # a key file read after external content is the first half of sending it away
         if risk == READ:
             return "allow"
@@ -635,16 +644,191 @@ def _read_only_run(args: dict[str, Any], ctx: ToolContext) -> bool:
     return True
 
 
-def _writes_git_dir(args: dict[str, Any], ctx: ToolContext) -> bool:
-    """Does a write touch a .git folder (hooks, config)? What is put there runs on the next git command."""
-    targets = _write_targets(args)
-    targets += [p for p in (args.get("paths") or []) if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
-    if isinstance(args.get("destination"), str):
-        targets.append(args["destination"])
+# Files a shell reads at its start, wherever they are.
+_SHELL_PROFILES = frozenset({".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".zshenv", "profile.ps1",
+                             "microsoft.powershell_profile.ps1"})
+
+
+def _writes_what_runs_later(args: dict[str, Any], ctx: ToolContext) -> bool:
+    """Does a write touch a file that something runs by itself later: a .git folder (hooks, config), the autostart
+    folders, a shell's profile, or ALICE's own settings? A chat that works in the home folder has them all inside it."""
+    from alice.config import alice_home
+
     try:
-        return any(".git" in [part.lower() for part in Path(ctx.resolve(t)).parts] for t in targets)
+        own = alice_home().resolve()
+        roots = [r for r in _work_roots(ctx) if _inside(r, own)]  # the scratch folder, or a worktree ALICE keeps there
+        for raw in _write_targets(args):
+            t = Path(ctx.resolve(raw))
+            parts = [part.lower() for part in t.parts]
+            if (".git" in parts or "autostart" in parts or "launchagents" in parts or t.name.lower() in _SHELL_PROFILES
+                    or ("startup" in parts and "start menu" in parts)):
+                return True
+            if _inside(t, own) and not any(_inside(t, r) for r in roots):
+                return True
     except (OSError, ValueError, AttributeError, TypeError):
         return True
+    return False
+
+
+def _work_roots(ctx: ToolContext) -> tuple[Path, ...]:
+    from alice.prompts import scratch_dir
+
+    return Path(ctx.cwd).resolve(), scratch_dir().resolve()  # the scratch folder is the model's own
+
+
+# Tools that hand a command to the shell the way run_command does, in the sandbox after outside content.
+_SHELL_ARG = {"test_run": "command", "monitor": "target", "preview": "command"}
+
+
+def _shell_call(name: str, args: dict[str, Any], risk: str) -> dict[str, Any] | None:
+    """The command a call gives to the shell, as run_command's arguments; None when it gives none."""
+    if name == "run_command":
+        return args
+    if name not in _SHELL_ARG or risk not in (EXEC, DANGER):
+        return None
+    return {"command": f"{args.get(_SHELL_ARG[name]) or ''} {(args.get('path') or '') if name == 'test_run' else ''}".strip()}
+
+
+def _starts_nothing_new(name: str, args: dict[str, Any]) -> bool:
+    """EXEC calls with nothing in them for outside content to choose: stopping a process of ALICE's own, trying a hook
+    the user approved, a workflow (each step of its agents is checked by itself), a checker over a file. cargo is not
+    just a checker: it runs the project's build.rs."""
+    if name == "code_intel":
+        return not any(str(p).lower().endswith(".rs") for p in args.get("paths") or [])
+    return name in ("process_stop", "hooks", "workflow") or _mcp_page_action(name)
+
+
+# What starts something when it is opened, next to the scripts of tools/desktop.py.
+_PROGRAM_EXT = (".exe", ".lnk", ".url", ".msix", ".msixbundle", ".appx", ".appxbundle", ".appinstaller", ".application",
+                ".appref-ms", ".chm", ".settingcontent-ms", ".py", ".pyw", ".pyz", ".sh", ".command", ".app", ".desktop",
+                ".appimage")
+
+
+def _opens_program(name: str, args: dict[str, Any], ctx: ToolContext) -> bool:
+    """Does the call open a script, or a program from a folder where something that was just fetched or written lies (the
+    project, the scratch and temp folders, Downloads)? Apps by name, installed programs, documents and sites don't count."""
+    if args.get("action") != "open" or name not in ("windows", "find_files"):
+        return False
+    import os
+    import tempfile
+    from urllib.request import url2pathname
+
+    from alice.tools.desktop import is_script_target
+    from alice.tools.fetch_file import downloads_dir
+
+    raw = str(args.get("target" if name == "windows" else "path") or "").strip().strip('"')
+    low = raw.lower()
+    if low.startswith("ms-appinstaller:") or is_script_target(raw):
+        return True
+    if low.startswith("file:"):
+        raw = url2pathname(raw[5:].split("?", 1)[0])
+    elif re.match(r"[a-z][a-z0-9+.-]+:", low):
+        return False  # a site or an app's own link
+    try:
+        p = Path(ctx.resolve(os.path.expandvars(raw)))
+        runs = p.name.lower().rstrip(". ").endswith(_PROGRAM_EXT) or (
+            sys.platform != "win32" and p.is_file() and os.access(p, os.X_OK))
+        if not runs or not p.exists():  # "discord.exe" is an app's name, not a file of the project
+            return False
+        temp = Path(tempfile.gettempdir()).resolve()
+        if any(_inside(p, r) for r in (temp, downloads_dir().resolve(), _work_roots(ctx)[1])):
+            return True
+        # A chat in the home folder has the installed programs of AppData inside its working folder.
+        return _inside(p, _work_roots(ctx)[0]) and not (_inside(Path.home(), _work_roots(ctx)[0])
+                                                        and "appdata" in [x.lower() for x in p.parts])
+    except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+        return True
+
+
+def _on_far_server(args: dict[str, Any]) -> bool:
+    """A Windows network path (\\\\server\\share) whose server is on the internet: opening or reading it is a request to that
+    server, with the Windows sign-in. Computers of the home or office network (a plain name, a private address) don't count.
+    Looked at before the path is resolved, because resolving it already connects."""
+    if sys.platform != "win32":
+        return False
+    import ipaddress
+
+    values = [args.get(k) for k in ("path", "destination", "save_to", "file", "target", "cwd", "root")]
+    values += args["paths"] if isinstance(args.get("paths"), list) else []
+    for v in values:
+        m = re.match(r"(?:file:)?[\\/]{2,}(?:[?.][\\/]UNC[\\/])?([^\\/]+)[\\/]", v.strip().strip('"'), re.I) if isinstance(v, str) else None
+        host = m.group(1).lower() if m else ""
+        if "@" in host:  # server@80, server@SSL: over the web
+            return True
+        if "." not in host.strip("."):
+            continue
+        try:
+            if not ipaddress.ip_address(host).is_private:
+                return True
+        except ValueError:
+            if not host.endswith((".local", ".lan", ".home", ".internal", ".localhost", ".home.arpa")):
+                return True
+    return False
+
+
+# A file with one of these does something by lying in a folder: an installer next to it loads the library, Explorer reads
+# the shortcut for its icon.
+_ACTS_WHERE_IT_LIES = (".dll", ".lnk", ".url", ".ini", ".scf", ".library-ms")
+
+
+def _plain_download(args: dict[str, Any], ctx: ToolContext) -> bool:
+    """A new file in the user's Downloads, the place where a browser puts one. Opening a program from there asks."""
+    from alice.tools.fetch_file import downloads_dir
+
+    try:
+        dest = Path(ctx.resolve(str(args.get("save_to") or "")))
+        return dest.parent == downloads_dir().resolve() and not dest.exists() and dest.suffix.lower() not in _ACTS_WHERE_IT_LIES
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def _request_carries_data(args: dict[str, Any]) -> bool:
+    """Does a GET send more than a question: a body, or long or encoded text in its parameters or headers? The limits are
+    those of a link (_carries_data), where the parameters end up."""
+    if args.get("json") or args.get("body"):
+        return True
+    for key, usual in (("params", ()), ("headers", ("accept", "accept-language", "content-type", "user-agent"))):
+        given = args.get(key)
+        if isinstance(given, str) and given:
+            try:
+                given = json.loads(given)
+            except ValueError:
+                pass  # the tool refuses it; here it counts as the text it is
+        pairs = given.items() if isinstance(given, dict) else [("", given)] if given else []
+        texts = [f"{k}={v}" for k, v in pairs if str(k).lower() not in usual or len(str(v)) > 200]
+        if sum(map(len, texts)) > 300 or any(_encoded(m) for t in texts for m in _PIECE.findall(t)):
+            return True
+    return False
+
+
+_SENDING_WORDS = frozenset({"send", "post", "reply", "comment", "publish", "share", "invite", "email", "pay", "buy", "order",
+                            "purchase", "checkout", "book", "subscribe"})
+
+
+def cannot_be_undone(tool: Tool, args: dict[str, Any], risk: str) -> bool:
+    """A step only the user can say yes to, also when a child agent asks for it (alice/child_permissions.py): it sends,
+    pays, deletes, or changes something outside this computer that can't be taken back."""
+    if risk in (SEND, DANGER):
+        return True
+    if risk == READ:
+        return False
+    if tool.name == "github":
+        return args.get("action") in ("pr_comment", "issue_create", "review_reply")
+    if tool.name == "http_request":
+        from urllib.parse import urlsplit
+
+        url = str(args.get("url") or "")
+        try:
+            host = urlsplit(url if "://" in url else "https://" + url).hostname
+        except ValueError:
+            host = ""
+        return (str(args.get("method") or "GET").upper() not in ("GET", "HEAD")
+                and host not in ("localhost", "127.0.0.1", "::1"))  # the project's own server under test
+    if tool.name.startswith("mcp__") and not _mcp_page_action(tool.name):
+        from alice.mcp import _WORD_BREAK
+
+        return bool({w.lower() for w in _WORD_BREAK.split(tool.name.split("__", 2)[-1]) if w} & _SENDING_WORDS)
+    return False
 
 
 _MCP_BROWSER = frozenset({"browser", "playwright", "puppeteer", "chrome", "chromium"})
@@ -698,9 +882,11 @@ def _inside(target: Path, root: Path) -> bool:
 
 
 def _write_targets(args: dict[str, Any]) -> list[str]:
-    """Paths a write tool will touch: "path" and the files in the patch text (apply_patch used to never ask
-    when writing to a system folder)."""
+    """Paths a write tool will touch, whatever the argument is called: "path", a move or copy "destination", a download's
+    "save_to", the "paths" list and the files in the patch text."""
     out = [str(args["path"])] if "path" in args else []
+    out += [args[k] for k in ("destination", "save_to") if isinstance(args.get(k), str) and args[k]]
+    out += [p for p in args["paths"] if isinstance(p, str) and p] if isinstance(args.get("paths"), list) else []
     patch = args.get("patch")
     if isinstance(patch, str) and patch:
         from alice.tools.base import ToolError

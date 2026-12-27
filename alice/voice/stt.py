@@ -18,7 +18,7 @@ from typing import Any, Callable, Protocol
 
 import httpx
 
-from alice import hosts
+from alice import give_back, hosts
 from alice.i18n import spoken
 from alice.config import Config
 from alice.voice.audio import Audio
@@ -311,6 +311,9 @@ class GeminiEars:
         return " ".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
 
 
+RECORDING = 300.0  # s: a recording that began this long ago and never came was given up
+
+
 class LocalWhisper:
     """faster-whisper. large-v3-turbo if the GPU is allowed, otherwise a small model on the CPU."""
 
@@ -329,6 +332,8 @@ class LocalWhisper:
         self.name = "local-whisper"
         self._models: dict[str, Any] = {}
         self._lock = threading.Lock()
+        self._awaited = 0.0  # when it was last made ready for words that are being said; 0 once they have come
+        give_back.track(self)
 
     def _model(self):
         try:
@@ -368,6 +373,7 @@ class LocalWhisper:
 
     def _run(self, sound: Any, prompt: str) -> str:
         # faster-whisper decodes a file (wav/webm/ogg, all of them) through PyAV.
+        self._awaited = 0.0
         with self._lock:
             self.last_used = time.monotonic()
             segments, _ = self._model().transcribe(sound, language=self.language, vad_filter=True,
@@ -377,6 +383,7 @@ class LocalWhisper:
     def warm_up(self) -> None:
         """Load the model in the background, so the first sentence after the cloud engine stops isn't a cold start
         (a cold large-v3-turbo load outlasted the app's 60 s wait, #1550). Nothing happens if it's loaded or loading."""
+        self._awaited = time.monotonic()
         if self._models.get("cpu") is not None or self._models.get("cuda") is not None or self._warming:
             return
         self._warming = True
@@ -411,6 +418,22 @@ class LocalWhisper:
         finally:
             self._lock.release()
 
+    gives = "speech"
+
+    def give_back(self) -> str:
+        if not any(k in self._models for k in ("cuda", "cpu")):
+            return give_back.BUSY if self._warming else ""
+        # a recording from the app takes as long as the user talks, and loading a large model again takes a minute
+        if (self._awaited and time.monotonic() - self._awaited < RECORDING) or not self._lock.acquire(blocking=False):
+            return give_back.BUSY
+        try:
+            for k in ("cuda", "cpu"):
+                self._models.pop(k, None)
+        finally:
+            self._lock.release()
+        _free_cuda()
+        return give_back.FREED
+
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-zçğıöşü0-9 ]", " ", text.lower())).strip()
@@ -439,6 +462,9 @@ def speech_segments(segments, prompt: str = "Hey Alice.") -> list:
 
 # Words often said in flight and misheard ("yakıtım" (my fuel) -> "yakıştın", "cannon" -> "Canon").
 FLIGHT_HINT = "How much fuel do I have left? Bingo, cannon, waypoint, tanker, AoA, stall, landing gear, flaps."  # spoken()
+
+
+SENTENCE = 10.0  # s: a sentence that began this long ago and never came was noise
 
 
 class WakeGate:
@@ -470,6 +496,8 @@ class WakeGate:
         self._model: Any = None
         self._failed = False
         self._lock = threading.Lock()
+        self._awaited = 0.0  # when a sentence began that hasn't come yet; 0 once it has
+        give_back.track(self)
 
     def available(self) -> bool:
         if self._failed:
@@ -508,7 +536,7 @@ class WakeGate:
     def warm_up(self, log: Callable[[str], None] | None = None) -> None:
         """Load the model in the background so the first "Hey Alice" does not wait for the model to load. Also called
         when speech starts, to bring back a model dropped for being idle: then nothing happens if it is loaded."""
-        self.last_used = time.monotonic()
+        self.last_used = self._awaited = time.monotonic()
         if self._model is not None or self._warming or self._failed:
             return
         self._warming = True
@@ -549,6 +577,17 @@ class WakeGate:
         _free_cuda()  # the memory (also on the graphics card) goes back once the object is collected
         return True
 
+    gives = "wake"
+
+    def give_back(self) -> str:
+        if self._model is None:
+            return give_back.BUSY if self._warming else ""
+        if self.idle_unload <= 0:
+            return give_back.KEPT
+        if self._awaited and time.monotonic() - self._awaited < SENTENCE:
+            return give_back.BUSY  # somebody is talking right now
+        return give_back.FREED if self.unload_if_idle(self.last_used + self.idle_unload) else give_back.BUSY
+
     def sync(self, gpu_ok: bool) -> None:
         """Move the model to the right device when the mode changes: when DCS starts, leave the graphics card and
         switch to the CPU (leaving memory for the game); when it closes, return to the graphics card. The new model
@@ -586,6 +625,7 @@ class WakeGate:
         """Local transcription of the start of the sentence; None if the local model is unavailable."""
         if not self.available():
             return None
+        self._awaited = 0.0
         head = Audio(audio.pcm[: int(self.HEAD_SECONDS * audio.rate) * 2], audio.rate)
         t0 = self.last_used = time.monotonic()
         try:
@@ -618,6 +658,7 @@ class WakeGate:
         if not self.available():
             return None
         sound = _samples(audio)
+        self._awaited = 0.0
         self.last_used = time.monotonic()
         try:
             with self._lock:
