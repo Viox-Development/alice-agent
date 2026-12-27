@@ -576,6 +576,32 @@ def test_the_site_is_built_out_of_sight_of_the_server():
 ALICE_BACKUP = (SERVER / "alice-backup").read_text(encoding="utf-8")
 
 
+def test_root_writes_nothing_into_a_services_own_folder():
+    """What is made in there is made by its user; root's settings replace a name there instead of writing to it."""
+    for text, home in ((SH, "$HOME_DIR/"), (SETUP, "/var/lib/alice-ws/")):
+        text = re.sub(r"\\\n\s*", " ", re.sub(r"^\s*#.*$", "", text, flags=re.M))
+        for line in text.splitlines():
+            if home in line and not re.search(r"\b(as_alice|runuser -u alice(-ws)?) ", line):
+                assert not re.search(r"\b(install|chown|chmod|mkdir|touch|tee|cp)\b[^;]*" + re.escape(home), line), line
+                assert not re.search(r">\s*\"?" + re.escape(home), line), line
+    mail = (SERVER / "alice-mail").read_text(encoding="utf-8")
+    writes = re.findall(r"^.*\bcp\b.* \"\$CFG(?:\.new)?\"(?: *[;&|].*)?$", SH + mail, re.M)
+    assert len(writes) == 2 and all("--remove-destination" in w and "mv -T" in w for w in writes)
+
+
+@needs_bash
+def test_the_workspace_users_settings_are_written_by_that_user_twice_alike(tmp_path):
+    part = SETUP[SETUP.index("runuser -u alice-ws -- bash"):SETUP.index("\nAS_WS\n") + 7].replace("/var/lib/alice-ws", tmp_path.as_posix())
+    old = tmp_path / ".config" / "systemd" / "user" / "alice-ws.slice"  # from an older version
+    old.parent.mkdir(parents=True)
+    old.write_text("x", encoding="utf-8")
+    run = f"cd '{tmp_path.as_posix()}'; runuser() {{ [[ $1 == -u && $2 == alice-ws ]] && shift 3 && \"$@\"; }}\n"
+    for _ in range(2):
+        subprocess.run(["bash", "-euo", "pipefail", "-c", run + part], check=True)
+        assert not old.exists() and "CPUWeight=100" in old.with_name("workspaces.slice").read_text(encoding="utf-8")
+        assert (tmp_path / ".config" / "containers" / "containers.conf").read_text(encoding="utf-8").startswith("[containers]\n")
+
+
 @needs_bash
 @pytest.mark.parametrize(("setpriv", "good"), [
     ("echo 400", True), ("echo", False), ("echo 3fffffffff", False), ("return 127", False)])

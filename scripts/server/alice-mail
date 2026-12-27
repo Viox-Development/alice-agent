@@ -36,7 +36,8 @@ tomllib.loads(text)  # never leave a broken file
 new.write_text(text, encoding="utf-8")
 PY
   chown --reference="$CFG" "$WORK/config.toml"; chmod --reference="$CFG" "$WORK/config.toml"
-  cp -p -- "$WORK/config.toml" "$CFG.new"; mv -- "$CFG.new" "$CFG"
+  # The whole file is replaced, as in deploy_oracle.sh (put_config).
+  cp -pT --remove-destination -- "$WORK/config.toml" "$CFG.new"; mv -T -- "$CFG.new" "$CFG"
 }
 
 if [ "${1:-}" = off ]; then

@@ -147,6 +147,10 @@ sys.exit(0 if ctypes.CDLL(None).renameat2(-100, a, -100, b, 2) == 0 else 1)  # A
 PY
 }
 
+# $HOME_DIR is alice's own, so alice makes what goes in there. The settings are root's: the whole file is replaced.
+as_alice() { runuser -u alice -- "$@"; }
+put_config() { cp -aT --remove-destination -- "$1" "$CFG.new" && mv -T -- "$CFG.new" "$CFG"; }
+
 api_answers() { curl -fsS -m 5 "http://127.0.0.1:$API_PORT/v1/server" >/dev/null 2>&1; }
 wait_for_api() {
   for _ in $(seq 1 45); do
@@ -175,7 +179,7 @@ go_back() {
     for f in "$DB" "$DB-wal" "$DB-shm"; do
       [ ! -e "$f" ] || mv -- "$f" "$f.failed-$stamp"
     done
-    for f in "$SWITCH"/database/*; do cp -a -- "$f" "$HOME_DIR/server/"; done
+    for f in "$SWITCH"/database/*; do as_alice sh -c 'umask 077; cat > "$1"' sh "$HOME_DIR/server/${f##*/}" < "$f"; done
   fi
   if [ "$prev" = legacy ]; then
     if [ -L "$CODE" ] && [ -d "$RELEASES/legacy" ]; then
@@ -188,7 +192,7 @@ go_back() {
   for f in "${UNIT_FILES[@]}"; do
     if [ -e "$SWITCH/units/$f" ]; then cp -a -- "$SWITCH/units/$f" "$UNITS/$f"; else rm -f -- "${UNITS:?}/${f:?}"; fi
   done
-  [ ! -e "$SWITCH/config.toml" ] || cp -a -- "$SWITCH/config.toml" "$CFG"
+  [ ! -e "$SWITCH/config.toml" ] || put_config "$SWITCH/config.toml"
   [ ! -e "$SWITCH/alice.env" ] || cp -a -- "$SWITCH/alice.env" "$ETC/alice.env"
   systemctl daemon-reload
   systemctl start alice-api.service alice-server.service
@@ -267,7 +271,7 @@ install -d -m 0750 -o root -g alice "$ETC"
 install -d -m 0711 -o root -g root "$BACKUPS"  # passable: the backup's checks run as alice in a folder in it
 install -d -m 0755 -o root -g root "$RELEASES"
 # The account cores' unit hides these two, so they have to exist before it starts.
-install -d -m 0700 -o alice -g alice "$HOME_DIR/server" "$HOME_DIR/device"
+as_alice sh -c 'mkdir -p -- "$@" && chmod 0700 -- "$@"' sh "$HOME_DIR/server" "$HOME_DIR/device"
 if [ ! -s "$ETC/device.key" ]; then
   (umask 077; head -c 32 /dev/urandom > "$ETC/device.key.new")
   mv -- "$ETC/device.key.new" "$ETC/device.key"
@@ -608,7 +612,7 @@ for f in "${UNIT_FILES[@]}"; do
   install -d -m 0755 "$(dirname "$UNITS/$f")"
   install -m 0644 "$READY/$f" "$UNITS/$f"
 done
-cp -a -- "$READY/config.toml" "$CFG.new"; mv -- "$CFG.new" "$CFG"
+put_config "$READY/config.toml"
 cp -a -- "$READY/alice.env" "$ETC/alice.env.new"; mv -- "$ETC/alice.env.new" "$ETC/alice.env"
 systemctl daemon-reload
 systemctl enable --quiet alice-egress.service alice-api.service alice-server.service
@@ -667,12 +671,12 @@ Type=oneshot
 Nice=10
 IOSchedulingClass=idle
 ExecStart=/usr/local/sbin/alice-backup nightly
+# Whoever signs in to the server reads it when the last night brought no good backup.
+ExecStopPost=/bin/sh -c 'mkdir -p /etc/motd.d; if [ "$$SERVICE_RESULT" = success ]; then rm -f /etc/motd.d/alice-backup; else echo "The last ALICE backup failed or reported a problem: journalctl -u alice-backup" > /etc/motd.d/alice-backup; fi'
 EOF
 cat > "$UNITS"/alice-backup.timer <<'EOF'
 [Unit]
 Description=Daily ALICE server data backup
-# Whoever signs in to the server reads it when the last night brought no good backup.
-ExecStopPost=/bin/sh -c 'mkdir -p /etc/motd.d; if [ "$$SERVICE_RESULT" = success ]; then rm -f /etc/motd.d/alice-backup; else echo "The last ALICE backup failed or reported a problem: journalctl -u alice-backup" > /etc/motd.d/alice-backup; fi'
 
 [Timer]
 OnCalendar=*-*-* 04:30:00

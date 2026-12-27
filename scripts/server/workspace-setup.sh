@@ -188,9 +188,11 @@ for ctl in cpu memory pids; do
   grep -qw "$ctl" "/sys/fs/cgroup/user.slice/user-$ws_uid.slice/user@$ws_uid.service/cgroup.controllers" || exit 1
 done
 # The workspaces' slice inside the user manager: every container a scope with the default (equal) weight.
-install -d -o alice-ws -g alice-ws /var/lib/alice-ws/.config /var/lib/alice-ws/.config/systemd /var/lib/alice-ws/.config/systemd/user \
-  /var/lib/alice-ws/.config/containers
-cat >/var/lib/alice-ws/.config/systemd/user/workspaces.slice <<'EOF'
+# The user alice-ws writes its own settings.
+runuser -u alice-ws -- bash -euo pipefail <<'AS_WS'
+cd /var/lib/alice-ws
+mkdir -p .config/systemd/user .config/containers
+cat >.config/systemd/user/workspaces.slice <<'EOF'
 [Unit]
 Description=ALICE workspaces (one scope per account, equal CPU weight)
 
@@ -201,15 +203,15 @@ TasksAccounting=yes
 [Install]
 WantedBy=default.target
 EOF
-cat >/var/lib/alice-ws/.config/containers/containers.conf <<'EOF'
+cat >.config/containers/containers.conf <<'EOF'
 [containers]
 log_driver = "none"
 [engine]
 cgroup_manager = "systemd"
 events_logger = "file"
 EOF
-rm -f /var/lib/alice-ws/.config/systemd/user/alice-ws.slice
-chown alice-ws:alice-ws /var/lib/alice-ws/.config/systemd/user/workspaces.slice /var/lib/alice-ws/.config/containers/containers.conf
+rm -f .config/systemd/user/alice-ws.slice
+AS_WS
 runuser -u alice-ws -- env XDG_RUNTIME_DIR=/run/user/$ws_uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ws_uid/bus \
   systemctl --user daemon-reload
 runuser -u alice-ws -- env XDG_RUNTIME_DIR=/run/user/$ws_uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ws_uid/bus \
