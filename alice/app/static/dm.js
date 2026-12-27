@@ -128,6 +128,8 @@ const _dmShow = show;
 // eslint-disable-next-line no-func-assign
 show = function (tab) {
   dmDrawer(false);
+  // a saved tab or a notification's #bell must not open a page this backend has nothing for
+  if ((tab === "bell" && !AliceBackend.can("work")) || (tab === "proj" && !AliceBackend.can("projects"))) tab = "chat";
   _dmShow(tab);
   dmMarkTabs();
 };
@@ -321,7 +323,7 @@ function dmActivity() {
    session, this chat's settings as rows, the earlier sessions). m.js still builds and refreshes the computer's pieces
    by their ids; this only places and styles them. The part last picked opens again. */
 // On the web the sessions come first: the computer's part waits for ALICE on a computer.
-DM.pcSeg = ALICE_WEB ? "sess" : (() => { try { return localStorage.getItem("alice.pcSeg") === "sess" ? "sess" : "pc"; } catch (e) { return "pc"; } })();
+DM.pcSeg = ALICE_WEB || !AliceBackend.can("remote/status") ? "sess" : (() => { try { return localStorage.getItem("alice.pcSeg") === "sess" ? "sess" : "pc"; } catch (e) { return "pc"; } })();
 // the quick actions' icons, in m.js's order of the power buttons: lock, sleep, HUD, shut down
 const DM_PC_QUICK = ['<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', "moon",
   '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>', '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'];
@@ -335,6 +337,7 @@ const _dmRenderPc = renderPc;
 // eslint-disable-next-line no-func-assign
 renderPc = function () {
   if (STACK.pc.length) return;
+  if (!AliceBackend.can("remote/status")) { dmSessionsOnly(); return; }  // no computer behind this backend
   _dmRenderPc();
   const v = $("#v-pc"), body = $("#pcBody");
   const hd = v.querySelector(":scope > .hd");
@@ -369,7 +372,14 @@ renderPc = function () {
   pc.append(dmLiveCard(), $("#shutBanner"), $("#hero"), power, dmPcSec(_("Status"), mode), $("#tele"), $("#nowp"), cmd, $("#cmdActs"), $("#wins"));
   pcOnly(pc, "screen");
 
-  // Sessions: a new one, this chat's settings, the earlier ones
+  const sess = dmSessPane();
+  body.replaceChildren(pc, sess);
+  dmPcShow(DM.pcSeg);
+  dmDrawSessions();
+  drawChips();
+};
+// Sessions: a new one, this chat's settings, the earlier ones
+function dmSessPane() {
   const sess = el("div", "dm-pane");
   sess.id = "dmPaneSess";
   const nw = el("button", "dm-new");
@@ -382,12 +392,23 @@ renderPc = function () {
   const box = el("div");
   box.id = "dmSess";
   sess.append(nw, dmPcSec(_("This chat")), set, box);
-
-  body.replaceChildren(pc, sess);
-  dmPcShow(DM.pcSeg);
+  return sess;
+}
+// Where the page has no computer to show (the cloud), the Computer tab is only the sessions.
+function dmSessionsOnly() {
+  const v = $("#v-pc"), body = el("div", "scroll"), sess = dmSessPane();
+  body.id = "pcBody";
+  body.appendChild(sess);
+  const x = el("button", "dm-x");
+  x.setAttribute("aria-label", _("Close"));
+  x.appendChild(svg("x"));
+  x.addEventListener("click", () => show("chat"));
+  v.replaceChildren();
+  dmHead(v, _("Sessions"), x);
+  v.appendChild(body);
   dmDrawSessions();
   drawChips();
-};
+}
 /* ALICE Live on the phone (#1538): what ALICE is doing on the computer right now, Stop from the phone, and a job to
    start there in one of the four ways she works. It reads /api/live/state every two seconds while the Computer part is
    open, and talks to ALICE Live's own chat on the computer (alice-live, the one the bar shows, #1546), never to the
@@ -783,19 +804,43 @@ function dmAccount() {
     if (dmNativeHas("account")) item("cloud", _("Account and cloud"), () => NATIVE.account());
     else if (ALICE_WEB) item("cloud", _("Account and cloud"), () => { show("more"); popAll("more"); openWebAccount(); });
     item("moon", _("Appearance"), themeSheet);
-    item("hist", _("Activity"), dmActivity);
-    item("bolt", _("Automations"), () => { show("more"); openAutomations(); });
-    item("heart", _("Health"), () => { show("more"); openHealth(); });
+    if (AliceBackend.can("remote/status")) item("hist", _("Activity"), dmActivity);
+    if (AliceBackend.can("automations")) item("bolt", _("Automations"), () => { show("more"); openAutomations(); });
+    if (AliceBackend.can("assistant")) item("heart", _("Health"), () => { show("more"); openHealth(); });
     if (/Android/i.test(navigator.userAgent) && !(NATIVE && NATIVE.versionCode)) {
       item("dl", _("Install the Android app"), () => { if (ALICE_WEB) openAddress(APP_DOWNLOAD); else location.href = APP_DOWNLOAD; });  // GitHub's latest release
     }
     c.appendChild(el("hr", "dm-mi-sep"));
-    item("phone", _("Call ALICE"), () => startCall());
+    if (AliceBackend.can("call/start")) item("phone", _("Call ALICE"), () => startCall());
     item("plus", _("New chat"), async () => { await newChat(); show("chat"); });
     if (ALICE_WEB) item("out", _("Sign out"), () => webSignOut());
   });
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && DM.drawer) dmDrawer(false); });
+/* A control whose operation the backend doesn't have is not shown (backend.js can): each would end in "Not available in
+   the cloud yet", or open a page that stays empty. */
+(function dmHideUnsupported() {
+  const hide = (sel) => { const n = $(sel); if (n) n.hidden = true; };
+  if (!AliceBackend.can("call/start")) {  // her portrait stays, as the state she is in; it just isn't a button to call
+    const face = $("#faceBtn");
+    face.disabled = true;
+    for (const a of ["title", "data-i18n-attr"]) face.removeAttribute(a);
+    face.setAttribute("aria-label", "ALICE");
+  }
+  if (!AliceBackend.can("work")) hide('#dmTabs [data-tab="bell"]');
+  if (!AliceBackend.can("projects")) hide('#dmTabs [data-tab="proj"]');
+  if (!AliceBackend.can("remote/status")) {
+    const b = $("#pcBtn"), label = $("#pcBtn b");
+    label.removeAttribute("data-i18n");
+    label.textContent = _("Sessions");
+    b.removeAttribute("data-i18n-attr");
+    b.title = _("Sessions");
+  }
+  // whole list items: the buttons' own display rule would win over hidden
+  if (!AliceBackend.can("kasa/tree")) { const n = $("#chMemory"); if (n) n.parentElement.hidden = true; }
+  if (!AliceBackend.can("channel")) { hide("#drawer .dm-drawer-h"); hide("#chList"); $("#chNew").parentElement.hidden = true; }
+  if (!AliceBackend.can("work")) $("#chArchived").parentElement.hidden = true;
+})();
 setInterval(() => { if (!document.hidden && S.tab === "bell") dmLoadTasks(); }, 20000);
 dmLoadTasks();
 dmMarkTabs();
@@ -1001,7 +1046,7 @@ function dmFileCards(files) {
   for (const f of files || []) {
     if (!f || !f.name) continue;
     const [kind, tint] = luFileKind(f.name);
-    if (DM_PIC.test(f.name)) {
+    if (DM_PIC.test(f.name) && AliceBackend.can("file_get")) {
       const pic = el("button", "lu-file-pic");
       pic.type = "button";
       pic.setAttribute("aria-label", _("Open") + ": " + f.name);
@@ -1023,6 +1068,12 @@ function dmFileCards(files) {
     meta.append(el("b", "", f.name), el("small", "", kind + " · " + dmSize(f.size || 0)));
     open.append(tile, meta);
     open.addEventListener("click", () => { haptic(); dmFileOpen(f); });
+    if (!AliceBackend.can("file_get")) {  // a chat moved from a computer: its files aren't here, so the card only names them
+      open.disabled = true;
+      card.append(open);
+      box.appendChild(card);
+      continue;
+    }
     const dl = el("button", "lu-ib");
     dl.type = "button";
     dl.setAttribute("aria-label", _("Download") + ": " + f.name);
