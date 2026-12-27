@@ -259,6 +259,8 @@ def find(place: str, front: Any = None) -> str:
         root, _sep, name = what.partition("/")
         path = _named_dir(root, name) if name else known_dir(root)
         return str(path) if path is not None else ""
+    if kind == "dir":  # a folder in the one that was opened before (alice/reflex/follow.py)
+        return what if Path(what).is_dir() and not _choosing_a_file(front) else ""
     if kind == "system":
         if not _IS_WIN or "RecycleBin" in what and _MAIL.search(title):
             return ""

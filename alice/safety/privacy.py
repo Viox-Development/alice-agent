@@ -145,11 +145,26 @@ def excluded_app(win: WindowInfo, pol: CapturePolicy, target: str = "") -> str:
 
 
 # ------------------------------------------------------------------ window lists
-def _windows_win32() -> list[WindowInfo] | None:
+def program(handle: int, names: dict[int, str]) -> str:
+    """Windows: the program a window belongs to, "Discord.exe"; "" when Windows doesn't tell. `names`: the ones already asked for."""
     import ctypes
     import ctypes.wintypes as wintypes
 
     import psutil
+
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid))  # type: ignore[attr-defined]
+    if pid.value not in names:
+        try:
+            names[pid.value] = psutil.Process(pid.value).name()
+        except psutil.Error:
+            names[pid.value] = ""
+    return names[pid.value]
+
+
+def _windows_win32() -> list[WindowInfo] | None:
+    import ctypes
+    import ctypes.wintypes as wintypes
 
     u32 = ctypes.windll.user32  # type: ignore[attr-defined]
     fg = u32.GetForegroundWindow()
@@ -164,14 +179,7 @@ def _windows_win32() -> list[WindowInfo] | None:
             return True
         buf = ctypes.create_unicode_buffer(256)
         u32.GetWindowTextW(h, buf, 256)
-        pid = wintypes.DWORD()
-        u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-        if pid.value not in names:
-            try:
-                names[pid.value] = psutil.Process(pid.value).name()
-            except psutil.Error:
-                names[pid.value] = ""
-        out.append(WindowInfo(buf.value, names[pid.value], (r.left, r.top, r.right, r.bottom),
+        out.append(WindowInfo(buf.value, program(h, names), (r.left, r.top, r.right, r.bottom),
                               h == fg or u32.GetAncestor(fg, 3) == h, int(h)))
         return True
 
@@ -311,6 +319,8 @@ def guard_shot(shot: Any, target: str = "", pol: CapturePolicy | None = None,
         return shot
     wins = visible_windows() if windows is False else windows
     fg = foreground_window() if wins is None else None
+    if not any(excluded_app(w, pol, target) for w in (wins if isinstance(wins, list) else [fg] if fg is not None else [])):
+        return shot
     left, top = int(shot.pos.left), int(shot.pos.top)
     w, h = int(shot.size.width), int(shot.size.height)
     areas = masked_areas(pol, (left, top, left + w, top + h), wins if isinstance(wins, list) else None, fg, target)

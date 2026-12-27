@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from alice.reflex import here, places
+from alice.reflex import follow, here, places
 from alice.reflex.target import norm
 
 _IS_MAC = sys.platform == "darwin"
@@ -239,6 +239,7 @@ _WINDOW: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^(bu )?pencereyi (kucult|asagi al)$|^minimi[sz]e( (it|this|the window|this window))?$"), "minimize"),
     (re.compile(r"^(bu )?pencereyi buyut$|^maximi[sz]e( (it|this|the window|this window))?$"), "maximize"),
 ]
+_APP_WINDOW = re.compile(r"^(?P<name>\S+(?: \S+){0,2}?)(?: penceresini| uygulamasini)? (?P<do>kucult|buyut)$")  # "Spotify'ı küçült"; to quit an app is the model's
 _CALL_BACK = re.compile(r"\bbana geri don|\bgeri don\w* bana\b")  # "let me know", not the browser's back
 _DESKTOP = re.compile(r"^masaustunu (goster|ac)$|^masaustune (git|don|gec)$|^show (me )?(the |my )?desktop$")
 _MEDIA: list[tuple[re.Pattern[str], str, str]] = [
@@ -359,7 +360,21 @@ def _named(said: list[str], low: list[str]) -> InstantPlan | None:
 
 
 def match_instant_command(text: str) -> InstantPlan | None:
-    """The instant plan for an unambiguous one-step command, or None (the request goes to the planner)."""
+    """The instant plan for an unambiguous one-step command, or None (the request goes to the planner). With what was done just
+    before in mind (alice/reflex/follow.py): after "YouTube'u aç", "lofi ara" searches there."""
+    if len(text or "") <= 80:
+        said, low = _words(text)
+        n = 0 if {"yaz", "type"} & set(low) else follow.joined(said, low)
+        got = follow.match(said[n:], low[n:], also=n > 0 and low[n - 1].rstrip(",") in follow._ALSO) if low else None
+        if isinstance(got, InstantPlan):
+            return got
+        if got or n:
+            return _alone(got or " ".join(said[n:]))
+    return _alone(text)
+
+
+def _alone(text: str) -> InstantPlan | None:
+    """The plan for a request that says all of it itself."""
     if len(text or "") > here.TYPED + 40:
         return None
     if (got := here.match(text, _words(text)[1])) is not None:
@@ -413,6 +428,9 @@ def match_instant_command(text: str) -> InstantPlan | None:
     for rx, op in _WINDOW:
         if rx.match(t):
             return InstantPlan("window", op, f"{op} window", irreversible=op == "close")
+    if (m := _APP_WINDOW.match(t)) and norm(m["name"]) not in _GENERIC and not here._NOT_A_WINDOW.search(m["name"]):
+        op = {"kucult": "minimize", "buyut": "maximize"}[m["do"]]
+        return InstantPlan("window", op, f"{op} {m['name']}", name=m["name"])
     if _DESKTOP.match(t):
         return InstantPlan("window", "desktop", "show the desktop")
     for rx, action, label in _MEDIA:
@@ -628,8 +646,8 @@ def resolvable(plan: InstantPlan, *, windows: list[str] | None = None,
         front = front or front_window()
         # With the bar in front the field is asked once its window is there again (run_instant)
         return _IS_WIN and front is not None and (not front.foreground or here.field_ready())
-    if plan.kind == "window" and plan.arg in SIDES:
-        return _IS_WIN and _meant(plan, front) is not None
+    if plan.kind == "window" and (plan.arg in SIDES or plan.name):
+        return (_IS_WIN or plan.arg not in SIDES) and _meant(plan, front) is not None
     if plan.kind in ("focus", "open"):
         named = _as_called(plan, app_known, windows)
         return named is not plan or (_window_named(plan.arg, windows) if plan.kind == "focus"
@@ -817,15 +835,19 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
         if plan.kind == "key":
             for _press in range(VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1):
                 acts["key"](plan.arg)
+            follow.note(plan)
             return finish(InstantResult("acted", f"pressed {plan.arg} ({plan.label})", plan, first_action_ms=first_ms))
         if plan.kind == "open":
             target = _target(plan) if plan.place else plan.arg
             if not target:
                 return finish(InstantResult("error", f"'{plan.arg}' was not found here", plan))
             out = str(acts["open"](target) or "")
+            follow.note(plan, target)
             return finish(InstantResult("acted", out or f"opened {plan.arg}", plan, first_action_ms=first_ms))
         if plan.kind == "volume":
-            return finish(InstantResult("acted", str(acts["volume"](int(plan.arg)) or ""), plan, first_action_ms=first_ms))
+            told = str(acts["volume"](int(plan.arg)) or "")
+            follow.note(plan)
+            return finish(InstantResult("acted", told, plan, first_action_ms=first_ms))
         if plan.kind == "lock":
             if not acts["lock"]():
                 return finish(InstantResult("error", "Windows did not lock", plan))
@@ -850,7 +872,8 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
                 # Win+M, not Win+D: Win+D hides every window, the ALICE Live bar too
                 acts["key"]("win+m" if _IS_WIN else "win+d")
                 return finish(InstantResult("acted", "asked for the desktop", plan, first_action_ms=first_ms))
-            name = title or str(acts["active"]() or "")
+            named = _meant(plan) if plan.name else None
+            name = named.title if named is not None else "" if plan.name else title or str(acts["active"]() or "")
             if not name:
                 return finish(InstantResult("error", "no window in front could be read", plan))
             got = str(acts["window"](name, plan.arg) or name)

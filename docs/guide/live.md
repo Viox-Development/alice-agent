@@ -29,6 +29,10 @@ So do things that only have to be opened or set: "open my Downloads folder", "op
 YouTube", "search YouTube for lofi", "open Bluetooth settings", "set the volume to 30". This works with every model, and in
 an ordinary chat too. A folder opens by its name only if there is just one like it.
 
+She keeps the last thing in mind. After "open YouTube", "search lofi" is enough, and "search Minecraft" after that; after "set the
+volume to 50", "make it 70"; after "open Spotify", "close it". A folder inside the one you just opened opens by its name. When
+what is on your screen doesn't fit any more, she thinks about it instead of guessing.
+
 Three more need no model: "move this window to the left" (or to the right, or to the other screen), "type: I'll be there at
 five" into the field you are in, and "where is the Save button?", which she circles on your screen.
 

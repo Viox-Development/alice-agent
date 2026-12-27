@@ -29,6 +29,10 @@ Yalnız açılacak ya da ayarlanacak şeyler de öyle: "Downloads klasörünü a
 "YouTube'da lofi ara", "Bluetooth ayarlarını aç", "sesi yüzde 30 yap". Hangi modeli kullanırsan kullan çalışır, normal
 sohbette de. Bir klasör adıyla ancak o addan tek bir tane varsa açılır.
 
+Son yaptığını aklında tutar. "YouTube'u aç" dedikten sonra "lofi ara" yeter, ardından "bir de Minecraft" da; "sesi 50 yap"
+dedikten sonra "70 yap"; "Spotify'ı aç" dedikten sonra "onu sağa yasla". Az önce açtığın klasörün içindeki klasör de adıyla açılır.
+Ekranındaki artık buna uymuyorsa tahmin etmez, modele sorar.
+
 Üç şey daha modelsiz olur: "bu pencereyi sola yasla" (sağa ya da öbür ekrana), bulunduğun alana "şunu yaz: beşte oradayım" ve
 "Kaydet düğmesi nerede?"; onu ekranında daire içine alır.
 

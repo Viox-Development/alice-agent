@@ -1200,15 +1200,15 @@ class Windows(Tool):
     parameters = obj({
         "action": {"type": "string", "enum": ["list", "focus", "minimize", "maximize", "restore", "close", "left", "right", "other_screen", "open", "find",
                                               "navigate", "switch_tab"],
-                   "description": "list: open windows | focus/minimize/maximize/restore/close: the window matching title | left/right: put it on that "
-                   "half of its screen (two calls lay two windows side by side) | other_screen: move it to the next monitor | "
+                   "description": "list: open windows | focus/minimize/maximize/restore/close: the window matching title | left/right: that "
+                   "half of the screen | other_screen | "
                    "open: open target (app name, exe, file or URL; a URL opens in the default browser) | find: "
                    "find the exe path of the target program (Start menu, registry, Program Files, Steam) | navigate: "
                    "go to target in the user's browser; uses the tab if the site is already open in one, the front "
                    "tab if it is empty, otherwise a new tab | switch_tab: switch to the tab whose title contains "
                    "target."},
         "title": {"type": "string", "description": "Part of the window title, e.g. 'Discord' or 'Not Defteri' (Notepad). "
-                  "Required for focus/minimize/maximize/restore/close/left/right/other_screen; for navigate/switch_tab, the browser window."},
+                  "For navigate/switch_tab, the browser window."},
         "target": {"type": "string", "description": "open: 'Discord', 'notepad', 'C:/path/file.pdf' or "
                    "'https://...' | find: program name | navigate: URL or search phrase, e.g. 'github.com' | "
                    "switch_tab: part of the tab title, e.g. 'Gmail'."},
