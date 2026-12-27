@@ -48,7 +48,7 @@ def test_one_step_is_the_models_and_all_beyond_it_goes_to_the_commands(left, mad
     assert ("run" in got[0]) is given
     if given:
         name, args = got[0]["run"]
-        assert name == "computer_task" and FORM in args["goal"] and left in args["goal"] and ("done already" in args["goal"]) is bool(made)
+        assert name == "computer_task" and FORM in args["goal"] and left in args["goal"] and ("done or tried already" in args["goal"]) is bool(made)
 
 
 def test_a_list_of_steps_goes_too():
@@ -58,6 +58,14 @@ def test_a_list_of_steps_goes_too():
     assert s._whole([{"id": "c1", "name": "hands", "args": {"steps": [one] * 3}}], FORM)[0]["run"] == ("computer_task", {"goal": FORM})
     s._steps_made = [("windows", "{}", "opened")]
     assert "run" not in s._whole(step(), FORM)[0], "opening an app was no step on the screen"
+
+
+def test_a_step_that_came_to_nothing_counts_too():
+    s, _tools, _text = bar()
+    s._as_call(step()[0])
+    assert s._whole(step(), FORM)[0]["run"][0] == "computer_task"
+    s.leave()
+    assert "run" not in s._whole(step(), FORM)[0], "another request"
 
 
 def test_what_stays_with_the_model():
@@ -74,25 +82,49 @@ def test_what_stays_with_the_model():
     assert "run" not in s._whole(step(left=left), FORM)[0], "once: what is missing after it the model does itself"
 
 
-def test_a_form_is_done_in_one_go_and_the_model_hears_of_the_whole(app, monkeypatch):
+@pytest.mark.parametrize("asked, came, again", [
+    (FORM, "done: form dolu", False), (FORM + ", sonra ne yazdığını söyle", "done: form dolu", True), (FORM, "failed: düğme yok", True)])
+def test_a_form_is_done_in_one_go(app, monkeypatch, asked, came, again):
+    """When the other hand says it is done, the model isn't asked again: it pressed everything once more. Words that were asked for it still says."""
     st, _ = app
     monkeypatch.setitem(feature_flags._overrides, "stream_commands", True)
     sent = []
 
     def on(m, w):
         if "activityEnd" in m.get("realtimeInput", {}):
-            w.say(heard(FORM), calls("reflex", goal="\"Ad\" alanına yaz", at=[100, 100], text="Ayla", left="şehir, haber kutusu, kaydet"))
+            w.say(heard(asked), calls("reflex", goal="\"Ad\" alanına yaz", at=[100, 100], text="Ayla", left="şehir, haber kutusu, kaydet"))
         elif "toolResponse" in m:
             sent.append(m["toolResponse"]["functionResponses"])
             w.say(says("Doldurdum."))
     connect_bar(monkeypatch, on)
     chat = st.live_chat()
     clicks, jobs = reflexes(chat, monkeypatch), []
-    monkeypatch.setattr(chat.agent.tools["computer_task"], "run", lambda ctx, goal="", **kw: jobs.append(goal) or ToolResult("done: form dolu"))
+    monkeypatch.setattr(chat.agent.tools["computer_task"], "run", lambda ctx, goal="", **kw: jobs.append(goal) or ToolResult(came))
     got = talk(st)
     st.send(got["text"], sid=chat.sid, first=got["first"])
     idle(chat)
     assert clicks == [] and len(jobs) == 1 and FORM in jobs[0] and "haber kutusu" in jobs[0]
     row = sent[0][0]
-    assert (row["id"], row["name"]) == ("c1", "reflex") and row["response"]["result"].startswith(one_model_bar.DID_THE_REST) and "form dolu" in row["response"]["result"]
-    assert [m["content"] for m in chat.agent.messages if m["role"] == "assistant" and m.get("content")] == ["Doldurdum."]
+    assert (row["id"], row["name"]) == ("c1", "reflex") and row["response"]["result"] == one_model_bar.DID_THE_REST + came
+    answers = [m["content"] for m in chat.agent.messages if m["role"] == "assistant" and m.get("content")]
+    assert len(answers) == 1 and (answers == ["Doldurdum."]) is again
+
+
+@pytest.mark.parametrize("asked, again", [(FORM, False), (FORM + " ve Spotify'da Teoman aç", True)])
+def test_a_job_the_model_gave_away_itself_ends_there_too_unless_a_part_was_left_out(app, monkeypatch, asked, again):
+    st, _ = app
+    monkeypatch.setitem(feature_flags._overrides, "stream_commands", True)
+
+    def on(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard(asked), calls("computer_task", goal=FORM))
+        elif "toolResponse" in m:
+            w.say(says("Doldurdum."))
+    connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    monkeypatch.setattr(chat.agent.tools["computer_task"], "run", lambda ctx, goal="", **kw: ToolResult("done: form dolu"))
+    got = talk(st)
+    st.send(got["text"], sid=chat.sid, first=got["first"])
+    idle(chat)
+    answers = [m["content"] for m in chat.agent.messages if m["role"] == "assistant" and m.get("content")]
+    assert ("Doldurdum." in answers) is again

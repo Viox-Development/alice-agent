@@ -160,6 +160,7 @@ Yours stay: one click, a field and Enter, a scroll, a slider, two or three butto
 Music: play. Drawing: sketch.
 When a step of yours is not the last one, say in left all that is still to come: from there it goes on by itself."""
 DID_THE_REST = "The whole job was done from here in one go, this step with all that you said was left:\n"
+_TO_TELL = re.compile(r"\?|\b(s[oö]yle|anlat|oku|[oö]zetle|ka[cç]|ne\b|neler|hangi|nas[ıi]l|bana|tell|read|say|what|which|how|let me know)", re.I)  # it wants words
 # What the live model is told of its own hands, with and without a second pair
 _ALL_BY_HAND = """So for more than one step it is hands, and
 you hand over a whole stretch: a form with all its fields, a way through menus, every file of a folder, a move and the one after
@@ -362,6 +363,7 @@ class BarSession(ScreenSession):
         self._entered = 0.0  # when the turn began
         self._left_over = ""  # what the model said was still to come after its last step
         self._given: set[str] = set()  # calls of this turn that computer_task did together with the rest of the job
+        self._tried = 0  # this turn's own steps on the screen, also those of which nothing came
         self._looked_over = 0  # times this turn's "done" went back to be held against the whole request
         self._look_began = 0.0  # when it last did; 0 when it has answered
         self._quiet_claim = False  # the answer that is coming in is not shown before it is checked
@@ -1403,7 +1405,7 @@ class BarSession(ScreenSession):
         if any(tool == "computer_task" for tool, _given, _came in self._steps_made):
             return calls
         left = left if re.search(r"\w", left) else ""
-        made = sum(tool in ("reflex", "hands", "ui_act") for tool, _given, _came in self._steps_made)
+        made = max(self._tried, sum(tool in ("reflex", "hands", "ui_act") for tool, _given, _came in self._steps_made))
         steps = args.get("steps") if name == "hands" else None
         first = str(args.get("goal") or "") if name == "reflex" else ""
         if not (left or made or isinstance(steps, list) and len(steps) >= 3) or not (words.strip() or first):
@@ -1414,7 +1416,7 @@ class BarSession(ScreenSession):
         if left:
             goal += f"\nStill to come: {left}"
         if made:
-            goal += "\nSome of it is done already; the picture shows what."
+            goal += "\nSome of it was done or tried already; the picture shows what."
         self.log(f"live bar: the rest of the job in commands ({'left' if left else 'a second step' if made else 'a list of steps'})")
         return [{**calls[0], "run": ("computer_task", {"goal": goal[:1500]}), "whole": True}]
 
@@ -1429,6 +1431,8 @@ class BarSession(ScreenSession):
         self._calls[call["id"]] = (str(fc.get("id") or ""), str(fc.get("name") or ""))
         if fc.get("whole"):
             self._given.add(call["id"])
+        elif name in ("reflex", "hands", "ui_act"):
+            self._tried += 1
         return call
 
     def _answer(self, calls: list[dict[str, Any]], text: str, aloud: bool = False) -> None:
@@ -1461,7 +1465,7 @@ class BarSession(ScreenSession):
         self._left = time.monotonic()
         self._let_go()
         calls, self._calls = self._calls, {}
-        self._given = set()
+        self._given, self._tried = set(), 0
         if not self.open_mic:
             self.close()
             return
@@ -1534,7 +1538,11 @@ class BarSession(ScreenSession):
         result = rows[0]["response"]["result"] if len(rows) == 1 and rows[0]["name"] == "reflex" and not self._given & set(calls) else ""
         # A typed request has no words of its own step: it is one if this is the first step made for it
         single = self._single or (wish if len(calls) == 1 and len(self._steps_made) == 1 or ALL_DONE in result else "")
-        if result and single and not lasting and not self.lost and not notes and self._steps.empty() and finished(single, result):
+        # What the other hand did as a whole it has also looked at. The live model pressed the same things over again in six of 36 jobs
+        did = rows[0]["response"]["result"] if len(rows) == 1 else ""
+        whole = not _TO_TELL.search(wish) and (did.startswith(DID_THE_REST + "done:") or (
+            bool(did) and self._flows and rows[0]["name"] == "computer_task" and did.startswith("done:") and not deeds.loose_ends(wish, self._steps_made, "")))
+        if (whole or result and single and finished(single, result)) and not lasting and not self.lost and not notes and self._steps.empty():
             self._show(rows[0])
             self._send({"toolResponse": {"functionResponses": [{**rows[0], "scheduling": "SILENT"}]}})
             self._stream = None
