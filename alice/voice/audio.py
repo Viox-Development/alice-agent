@@ -335,7 +335,9 @@ class Microphone:
         sd = self._sd
         if self.device is None and sys.platform == "win32":
             # Windows' default is MME: the same mic is ~20x louder via WASAPI (measured on a Razer).
-            wasapi = wasapi_twin(sd)
+            wasapi = chosen_input(sd, wanted_input())
+            if wasapi is None:
+                wasapi = wasapi_twin(sd)
             if wasapi is not None:
                 try:
                     st = sd.RawInputStream(samplerate=self.RATE, channels=1, dtype="int16", blocksize=self.FRAME,
@@ -345,10 +347,11 @@ class Microphone:
                     return st
                 except Exception:  # noqa: BLE001 - fall back to the default if it can't be opened
                     pass
+        device = self.device if self.device is not None or sys.platform == "win32" else chosen_input(sd, wanted_input())
         st = sd.RawInputStream(samplerate=self.RATE, channels=1, dtype="int16", blocksize=self.FRAME,
-                               device=self.device, latency=self.LATENCY)
+                               device=device, latency=self.LATENCY)
         try:
-            self.name = str(sd.query_devices(self.device, "input")["name"])
+            self.name = str(sd.query_devices(device, "input")["name"])
         except Exception:  # noqa: BLE001
             self.name = str(self.device or "default")
         return st
@@ -459,6 +462,48 @@ class Microphone:
         g = self.gain
         out = array.array("h", (max(-32768, min(32767, int(s * g))) for s in a))
         return out.tobytes()
+
+
+def wanted_input() -> str:
+    """[voice] input_device as it is now, "" for the system's own choice. Read from the file: a change counts the next time it opens."""
+    import tomllib
+
+    from alice.config import alice_home
+
+    try:
+        voice = tomllib.loads((alice_home() / "config.toml").read_text(encoding="utf-8-sig")).get("voice")
+        return str((voice or {}).get("input_device") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _inputs(sd) -> list[tuple[int, str]]:
+    """The microphones, each once: Windows lists every one again for each of its sound systems, MME with the name cut off."""
+    apis, rows = sd.query_hostapis(), []
+    for i, d in enumerate(sd.query_devices()):
+        api = apis[d["hostapi"]]["name"]
+        if d.get("max_input_channels", 0) > 0 and (sys.platform != "win32" or "WASAPI" in api) and d["name"] not in [n for _i, n in rows]:
+            rows.append((i, str(d["name"])))
+    return rows
+
+
+def input_names() -> list[str]:
+    try:
+        import sounddevice as sd
+
+        return [name for _i, name in _inputs(sd)]
+    except Exception:  # noqa: BLE001 - no sound library, or it lists nothing
+        return []
+
+
+def chosen_input(sd, name: str) -> int | None:
+    """The microphone the user picked in Settings; None when there is none of that name now (then the system's own is used)."""
+    if not name:
+        return None
+    try:
+        return next((i for i, n in _inputs(sd) if n.strip().lower() == name.lower()), None)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def wasapi_twin(sd) -> int | None:

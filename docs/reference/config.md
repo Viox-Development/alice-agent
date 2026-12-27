@@ -408,6 +408,8 @@ Feature: [Voice](../FEATURES.md#voice)
 [voice]
 # true: the core (alice core run) also starts the voice assistant and reads notifications aloud.
 enabled = false
+# The microphone "Hey Alice" and the ALICE Live bar listen to, by its name. "": the one the system uses. Settings -> Voice.
+input_device = ""
 # live: after "Hey Alice", a live voice-to-voice conversation with Gemini Live (~0.5 s, can be interrupted, natural
 # voice). classic: speech to text -> model -> voice. If Live can't start (internet/quota), it falls back to classic for
 # 5 min.

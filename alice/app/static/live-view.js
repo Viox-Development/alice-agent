@@ -215,6 +215,8 @@ function drawAsk() {
 function drawTalk(may) {
   const text = may ? live.reply : "", you = live.replyErr ? "" : live.you, reply = $("#reply");
   $("#says").hidden = reply.hidden = !text;
+  $("#sayActs").hidden = !text || live.replyErr || live.busy;
+  $("#insert").hidden = live.mode !== "drive";
   $("#you").textContent = you;
   $("#you").title = you;
   return redo("reply", [text, live.replyErr], () => {

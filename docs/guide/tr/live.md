@@ -29,6 +29,15 @@ Yalnız açılacak ya da ayarlanacak şeyler de öyle: "Downloads klasörünü a
 "YouTube'da lofi ara", "Bluetooth ayarlarını aç", "sesi yüzde 30 yap". Hangi modeli kullanırsan kullan çalışır, normal
 sohbette de. Bir klasör adıyla ancak o addan tek bir tane varsa açılır.
 
+Üç şey daha modelsiz olur: "bu pencereyi sola yasla" (sağa ya da öbür ekrana), bulunduğun alana "şunu yaz: beşte oradayım" ve
+"Kaydet düğmesi nerede?"; onu ekranında daire içine alır.
+
+Bir metin seçip "seçtiğimi çevir" ya da "bunu kısalt" de: seçili metni okur, değişmesini istersen yenisini onun yerine yazar. Ctrl+Z
+eskisini geri getirir.
+
+Yalnız bir uygulamada istediğin şeyi o uygulama için saklar: "Outlook'ta hep 'Sevgiler, K.' diye imzala". O uygulama öne gelince
+hatırlar.
+
 "Şuna tıkla" ve "ikinci bağlantı", konuşmaya başladığın anda ekranında ne varsa onu anlatır. İki şey uyuyorsa hangisi
 diye sorar.
 
@@ -52,6 +61,9 @@ Bir şeye oldu demeden önce ekrana bakar, yapamadıysa yapamadığını söyler
 | **Rehber** | yalnız nereye tıklayacağını gösterir, kendisi tıklamaz |
 | **Önizleme** | önce adımları listeler; **Gerçekten yap** demeden bir şey olmaz |
 | **Arka plan** | fareni ve pencereni almadan bir programda çalışır; önce ayarlardan **Arka plan işlemleri** açılır |
+
+Rehber'de adımlar çubukta tek tek durur ("Adım 2 / 4"), yeri de ekranında daire içindedir. Birini yapınca sıradaki kendiliğinden
+gelir; **Sonraki** düğmesi ya da "yaptım" hemen geçer, **Durdur** bitirir.
 
 Aynı menüdeki **Her adımdan önce sor** açıkken Sür ve Arka plan her tıklama ve tuştan önce **İzin ver** demeni
 bekler.

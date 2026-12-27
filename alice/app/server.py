@@ -3032,6 +3032,7 @@ class AppState:
         ("voice", "follow_up"): (0, 3, 5),
         ("voice", "live_backend"): ("auto", "chatgpt", "gemini"),  # who hears "Hey Alice" (#1686)
         ("voice", "live_prepare"): (True, False),  # read the window while the user talks (#1360)
+        ("voice", "input_device"): "device",  # which microphone listens
         ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
@@ -6400,6 +6401,17 @@ def make_handler(state: AppState):
 
                         live.spoken(state)
                     return self._json(state.live_voice_action(p.rsplit("/", 1)[1], d))
+                if p == "/api/live/insert":  # the bar's answer, typed into the field the user is in
+                    from alice.app import live
+                    from alice.tools.base import ToolError
+
+                    if not self._this_computer():
+                        return self._json({"ok": False, "error": "local only"}, 403)
+                    try:
+                        live.insert(state, str(d.get("text") or ""))
+                        return self._json({"ok": True})
+                    except ToolError as e:
+                        return self._json({"ok": False, "error": str(e)}, 409)
                 if p == "/api/live/guide":  # Next and Stop of the step-by-step guide in the bar
                     from alice.app import live
 

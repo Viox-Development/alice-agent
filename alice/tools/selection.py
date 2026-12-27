@@ -52,12 +52,7 @@ def read(ctx: ToolContext) -> str:
 
 
 def replace(ctx: ToolContext, text: str | None) -> str:
-    from alice.modes.drive import driving
     from alice.modes.policy import guard as mode_guard
-    from alice.tools import typed
-    from alice.tools.computer import type_text
-    from alice.tools.desktop import focus_window
-    from alice.tools.hands import in_a_chat, type_out
 
     if not text:
         raise ToolError("replace needs text")
@@ -67,18 +62,51 @@ def replace(ctx: ToolContext, text: str | None) -> str:
         raise ToolError("read it first with action=selection: what is selected in this window now is not known")
     if _now(window) != was[1]:
         raise ToolError("something else is selected now, so nothing was written. Read it again with action=selection.")
-    if not window.foreground:  # the bar is in front of it
-        focus_window(window.title)
-        time.sleep(0.1)
-    field = typed.focus()
+    field = _go_there(window)
     if field is not None and (field.password or field.writable is False):
         raise ToolError("the selected text can't be written over there (it is a page or a read-only document). Give the user the new text, "
                         "or put it on the clipboard with set.")
+    _put(ctx, text)
+    ctx.state.pop(READ, None)
+    return "written in place of the selected text; Ctrl+Z brings the old one back"
+
+
+def insert(ctx: ToolContext, text: str) -> None:
+    """The user pressed Insert under an answer: it goes to the field they were in, never a password, never a window without one."""
+    from alice.i18n import _
+    from alice.modes.policy import guard as mode_guard
+
+    mode_guard(ctx, "clipboard", "insert")
+    field = _go_there(_window(ctx))
+    if field is None or not field.field or field.password or field.writable is False:
+        raise ToolError(_("Click into a text field first, then press Insert"))
+    _put(ctx, text)
+
+
+def _go_there(window: Any) -> Any:
+    """That window in front (the bar was), and the field in it that has the keyboard."""
+    from alice.tools import typed
+    from alice.tools.desktop import focus_window
+
+    if not window.foreground:
+        focus_window(window.title)
+        time.sleep(0.1)
+        from alice.reflex.instant import front_window
+
+        now = front_window()
+        if now is None or now.handle != window.handle:  # another window with the same title
+            raise ToolError("that window could not be brought to the front, so nothing was written")
+    return typed.focus()
+
+
+def _put(ctx: ToolContext, text: str) -> None:
+    from alice.modes.drive import driving
+    from alice.tools.computer import type_text
+    from alice.tools.hands import in_a_chat, type_out
+
     text = text.replace("\r\n", "\n")
     with driving(ctx):
         if "\n" in text and not in_a_chat():
             type_text(text)  # as one piece, so one Ctrl+Z takes it back
         else:
             type_out(text, len(text) if "\n" in text else 0)
-    ctx.state.pop(READ, None)
-    return "written in place of the selected text; Ctrl+Z brings the old one back"

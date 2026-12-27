@@ -29,6 +29,15 @@ So do things that only have to be opened or set: "open my Downloads folder", "op
 YouTube", "search YouTube for lofi", "open Bluetooth settings", "set the volume to 30". This works with every model, and in
 an ordinary chat too. A folder opens by its name only if there is just one like it.
 
+Three more need no model: "move this window to the left" (or to the right, or to the other screen), "type: I'll be there at
+five" into the field you are in, and "where is the Save button?", which she circles on your screen.
+
+Select a text and say "translate what I selected" or "make this shorter": she reads the selection and, if you want it changed,
+writes the new text in its place. Ctrl+Z brings the old one back.
+
+What you want only in one app she keeps for that app: "in Outlook always sign with 'Best, K.'". She gets it back when that app is in
+front.
+
 "Click that" and "the second link" mean what is on your screen when you begin to speak. If two things fit, she asks
 which one.
 
@@ -52,6 +61,9 @@ its sign stands on her picture.
 | **Guide** | only shows you where to click, never clicks herself |
 | **Preview mode** | lists the steps first; nothing happens until you press **Run live** |
 | **Background** | works in a program without taking your mouse or your window; turn it on first with **Background actions** in the settings |
+
+In Guide the steps stand in the bar, one at a time ("Step 2 of 4"), with the place circled on your screen. When you have done
+one, the next comes by itself; **Next** or "done" goes on at once, **Stop** ends it.
 
 With **Ask before each step** in the same menu, Drive and Background wait for your **Allow** before every click and key.
 

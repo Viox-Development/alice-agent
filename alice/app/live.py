@@ -159,6 +159,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "step": _step(chat),
         "beside": _beside(cfg),  # characters of an answer that stand beside ALICE's own pointer too; 0 = it says nothing
         "theme": _theme(),
+        "input": str((((getattr(cfg, "data", None) or {}).get("voice") or {}).get("input_device")) or ""),  # the chosen microphone
         "guide": _guide_step(chat),  # the step-by-step guide's step now, None without one
         "pending": _pending(chat),  # questions that wait: a bar opened after they were asked shows them too
     }
@@ -324,6 +325,17 @@ def guide_word(chat: Any, text: str) -> bool:
     from alice.reflex.target import norm
 
     return _guide(chat) is not None and " ".join(norm(text).strip(" .!,").split()) in _NEXT and guide_control(chat, "next")
+
+
+def insert(state: Any, text: str) -> None:
+    """The answer goes where the user was writing before they turned to the bar: their own press, in Drive only."""
+    from alice.tools import selection
+    from alice.tools.base import ToolError
+
+    chat = _live_chat(state, make=True)
+    if not text.strip():
+        raise ToolError("there is nothing to insert")
+    selection.insert(chat.ctx, text)
 
 
 def _pending(chat: Any) -> list[dict[str, Any]]:
