@@ -140,12 +140,48 @@ FLOW = {
     "type": "function", "name": "computer_task",
     "description": "A long job on the screen in one call, done by a hand that looks and acts by itself until it is finished: through several "
                    "windows or pages, a form over many screens, settings to look for, copying from one app to another. You get what came "
-                   "of it. Not for what you can do in one or two calls of reflex or hands, and not for games, music or drawing.",
+                   "of it. Not for one click, one field or a few keys, and not for games, music or drawing.",
     "parameters": {"type": "object", "properties": {
         "goal": {"type": "string", "description": "The whole job in the user's words, with every name, text and number they gave, and what is "
                                                   "to be seen on the screen when it is done"}},
         "required": ["goal"]},
 }
+# The seen prompt says "for more than one step it is hands"; with that alone the model never gave a long job away (measured).
+FLOW_PROMPT = """
+# Long jobs
+computer_task is a second pair of hands. It looks after every step and does the next one at once, where each look costs you an answer
+of two seconds. So a job of four inputs or more, or of more than one screen, goes to it as a whole, with your first call. Count before
+you act: a form with two fields and a button is five inputs (click, type, click, type, click), three cells of a table are six, four
+things to move are four. The same for a setting to look for, a way through pages, copying from one window to another. That you see
+every place already is no reason to do it yourself. Put the whole job into goal, in the user's words
+with every name and number, and add nothing. Don't begin it yourself and don't cut it into pieces. When the result comes, look at the
+picture: if something is missing, do that part yourself.
+Yours stay: one click, a field and Enter, a scroll, a slider, two or three buttons, what is in the way: reflex or hands. Games: hands.
+Music: play. Drawing: sketch.
+When a step of yours is not the last one, say in left all that is still to come: from there it goes on by itself."""
+DID_THE_REST = "The whole job was done from here in one go, this step with all that you said was left:\n"
+_PARTS = re.compile(r"[,;\n]|\b(?:ve|sonra|ard[ıi]ndan|and|then)\b", re.I)
+# What the live model is told of its own hands, with and without a second pair
+_ALL_BY_HAND = """So for more than one step it is hands, and
+you hand over a whole stretch: a form with all its fields, a way through menus, every file of a folder, a move and the one after
+it, in one call,"""
+_FEW_BY_HAND = """So for two or three inputs it is hands, all
+in one call, and for a longer job computer_task ("Long jobs" below). Where hands does go on for longer, in a game or when the user says so, you
+hand over a whole stretch in one call,"""
+_NOT_LONG = "\n- A job of four inputs or more (a form, several cells, several things to move or tick): computer_task, the whole of it, not this."
+
+
+def _with_flow(prompt: str, tools: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """The instructions and the tools when a long job has a hand of its own."""
+    out = []
+    for t in tools:
+        spec = t.get("function") or t
+        if spec.get("name") in ("reflex", "hands"):
+            t = {**t, "function": {**spec, "description": spec["description"] + _NOT_LONG}} if "function" in t else {**t, "description": spec["description"] + _NOT_LONG}
+        out.append(t)
+    return prompt.replace(_ALL_BY_HAND, _FEW_BY_HAND), [FLOW, *out]
+
+
 _SENTENCE = re.compile(r"[.!?…](?=\s|$)")  # the end of a sentence
 # Words of a lasting rule. The model alone can't make one: a page it reads or a video it hears might say it as well.
 _LASTING = re.compile(r"\b(bundan sonra|bundan b[oö]yle|art[ıi]k|her|ne zaman|s[uü]rekli|hep|dan sonra|d[ıiuü][gğ][ıiuü]mda|from now on|"
@@ -326,6 +362,7 @@ class BarSession(ScreenSession):
         self._steps_made: list[tuple[str, str, str]] = []  # what this turn's steps were about, and what came of them (deeds.loose_ends)
         self._entered = 0.0  # when the turn began
         self._left_over = ""  # what the model said was still to come after its last step
+        self._given: set[str] = set()  # calls of this turn that computer_task did together with the rest of the job
         self._looked_over = 0  # times this turn's "done" went back to be held against the whole request
         self._look_began = 0.0  # when it last did; 0 when it has answered
         self._quiet_claim = False  # the answer that is coming in is not shown before it is checked
@@ -342,15 +379,18 @@ class BarSession(ScreenSession):
         voice = self.cfg.data.get("voice", {})
         have = getattr(self.agent, "tools", None) or {}
         self.short = setting(self.cfg, "short_tools")
-        flows = [FLOW] if "computer_task" in have and flags.enabled("stream_commands", self.cfg) else []
-        tools = declarations([*seen_specs(have, SHORT_TOOLS if self.short else TOOLS), *flows, HAND_OVER, RULE, JOBS, *([live_mind.THINK] if self.can_ask else [])])
+        seen, specs = ONE_MODEL_PROMPT, seen_specs(have, SHORT_TOOLS if self.short else TOOLS)
+        flows = self._flows
+        if flows:
+            seen, specs = _with_flow(seen, specs)
+        tools = declarations([*specs, HAND_OVER, RULE, JOBS, *([live_mind.THINK] if self.can_ask else [])])
         for t in tools:  # their default goes on without the result; here the next step depends on it
             t["behavior"] = "NON_BLOCKING" if t["name"] in ("hand_over", "rule", "jobs", "think") else "BLOCKING"
         bar = (BAR_PROMPT + (OPEN_PROMPT if self.open_mic else "")).replace("{language}", speech_language_name(voice.get("language", "auto")))
         bar = bar.replace("{elsewhere}", ELSEWHERE_SHORT if self.short else ELSEWHERE)
         modes = MODES_PROMPT.replace("{background}", self._background() if self.short else BACKGROUND)
         # Not the chat model's instructions with these behind them: half of those are about tools that aren't here (live_mind.py)
-        system = live_mind.instructions(self.cfg, [ONE_MODEL_PROMPT, *([SHORT_PROMPT] if self.short else []), modes, bar], think=self.can_ask, before=self._recent())
+        system = live_mind.instructions(self.cfg, [seen, *([SHORT_PROMPT] if self.short else []), *([FLOW_PROMPT] if flows else []), modes, bar], think=self.can_ask, before=self._recent())
         hearing = ({"startOfSpeechSensitivity": "START_SENSITIVITY_HIGH", "prefixPaddingMs": 200,  # a quiet voice, "dur"
                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": self.silence_ms}
                    if self.open_mic else {"disabled": True})  # the key says when they are done: no guess from silence
@@ -362,6 +402,11 @@ class BarSession(ScreenSession):
             "tools": [{"functionDeclarations": tools}],
             "inputAudioTranscription": {}, "outputAudioTranscription": {},
             "realtimeInputConfig": {"automaticActivityDetection": hearing}})}
+
+    @property
+    def _flows(self) -> bool:
+        """Is there a hand of its own for long jobs?"""
+        return "computer_task" in (getattr(self.agent, "tools", None) or {}) and flags.enabled("stream_commands", self.cfg)
 
     def _background(self) -> str:
         """What Background mode is on this computer, for the short list."""
@@ -1326,8 +1371,10 @@ class BarSession(ScreenSession):
             swap = on_screen.reroute(name, calls[0].get("args") or {}, words) if self._can_click() and not step.plain else None
             if swap is not None:
                 calls = [{**calls[0], "run": ("reflex", swap)}]
+            elif not step.plain:
+                calls = self._whole(calls, words)
             out.calls = [self._as_call(c) for c in calls]
-            self._single = words if len(calls) == 1 else ""
+            self._single = words if len(calls) == 1 and not self._given else ""
             self._asked_for(words, new=True)
             out.call, out.pilot = out.calls[0], None if step.plain else self
             if step.plain:
@@ -1343,13 +1390,40 @@ class BarSession(ScreenSession):
                  + (f" {now - closed:.2f} s after the user finished" if closed is not None else ""))
         return out
 
+    def _whole(self, calls: list[dict[str, Any]], words: str) -> list[dict[str, Any]]:
+        """The first step of a long job, as the whole of it. Told to give such a job to computer_task the model still begins it
+        by itself more often than not, but it says in `left` what is to come. Two parts or more, or one after a step that was made
+        already, would cost an answer of two seconds each; the other hand looks and goes on at once. Once in a turn: when something
+        is missing after it, the model does that itself."""
+        if not self._flows or self._given or len(calls) != 1 or str(getattr(self.agent, "lasting", "") or ""):
+            return calls
+        name, args = str(calls[0].get("name") or ""), calls[0].get("args") or {}
+        left = " ".join(str(args.get("left") or "").split())
+        if name not in ("reflex", "hands") or args.get("repeat") or args.get("more"):  # a game, or work that goes on by itself
+            return calls
+        if any(tool == "computer_task" for tool, _given, _came in self._steps_made):
+            return calls
+        parts = [p for p in _PARTS.split(left) if re.search(r"\w", p)]
+        if not parts or len(parts) + len(self._steps_made) < 2:
+            return calls
+        first = str(args.get("goal") or "") if name == "reflex" else ""
+        goal = f"{words.strip() or first}\n" + (f"First: {first}. " if first and words.strip() else "") + f"Still to come: {left}"
+        if self._steps_made:
+            goal += "\nSome of it is done already; the picture shows what."
+        self.log(f"live bar: the rest of the job in one go ({len(parts)} parts)")
+        return [{**calls[0], "run": ("computer_task", {"goal": goal[:1500]}), "whole": True}]
+
     def _as_call(self, fc: dict[str, Any]) -> dict[str, Any]:
         name, args = fc.get("run") or (str(fc.get("name") or ""), fc.get("args") or {})
-        if name in STEPS:
+        if fc.get("whole"):
+            self._left_over = ""
+        elif name in STEPS:
             self._left_over = str((fc.get("args") or {}).get("left") or "")
         call = _call(name, seen_args(name, args))
         call["id"] = f"{call['id']}_{len(self._calls)}"
         self._calls[call["id"]] = (str(fc.get("id") or ""), str(fc.get("name") or ""))
+        if fc.get("whole"):
+            self._given.add(call["id"])
         return call
 
     def _answer(self, calls: list[dict[str, Any]], text: str, aloud: bool = False) -> None:
@@ -1368,6 +1442,7 @@ class BarSession(ScreenSession):
         self.in_turn = True
         self._acted, self._last, self._wanted, self._pushed, self._mended = False, "", "", 0, 0
         self._steps_made, self._left_over, self._looked_over, self._look_began = [], "", 0, 0.0
+        self._given &= set(self._calls)  # (the turn's first step comes before the turn)
         self._entered, self._going = time.monotonic(), None
         self._listen_in()
 
@@ -1381,6 +1456,7 @@ class BarSession(ScreenSession):
         self._left = time.monotonic()
         self._let_go()
         calls, self._calls = self._calls, {}
+        self._given = set()
         if not self.open_mic:
             self.close()
             return
@@ -1433,6 +1509,7 @@ class BarSession(ScreenSession):
             raise LiveError("the conversation went on without it")
         self._wanted = wish = _wish(messages, self._wanted if calls else "")
         self._asked_for(wish, new=not calls)
+        results.update({i: DID_THE_REST + results[i] for i in self._given & set(results)})
         if calls:
             self._acted, self._last = True, results[list(calls)[-1]]
             self._steps_made = _steps(messages)
@@ -1449,7 +1526,7 @@ class BarSession(ScreenSession):
                 self._show_more(going, stream)
             self._stream = stream
         lasting = str(getattr(self.agent, "lasting", "") or "")
-        result = rows[0]["response"]["result"] if len(rows) == 1 and rows[0]["name"] == "reflex" else ""
+        result = rows[0]["response"]["result"] if len(rows) == 1 and rows[0]["name"] == "reflex" and not self._given & set(calls) else ""
         # A typed request has no words of its own step: it is one if this is the first step made for it
         single = self._single or (wish if len(calls) == 1 and len(self._steps_made) == 1 or ALL_DONE in result else "")
         if result and single and not lasting and not self.lost and not notes and self._steps.empty() and finished(single, result):
@@ -1508,7 +1585,7 @@ class BarSession(ScreenSession):
             raise HandOver("the job needs the main model")
         msg: dict[str, Any] = {"role": "assistant", "content": step.text.strip()}
         if step.calls:
-            msg["tool_calls"] = [self._as_call(c) for c in step.calls]
+            msg["tool_calls"] = [self._as_call(c) for c in self._whole(step.calls, self._wanted)]
         return ChatResult(msg, "gemini", self.model, step.usage, time.monotonic() - t0)
 
 
