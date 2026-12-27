@@ -267,28 +267,37 @@ def scratch_dir() -> Path:
 
 
 def prune_scratch(days: int = SCRATCH_DAYS) -> int:
-    """Delete scratch files older than `days` (at startup). Returns how many were deleted."""
+    """Delete scratch files older than `days` (at startup). Returns how many were deleted.
+
+    One entry at a time: a list of them all, 119,000 files of old work copies, left the core 240 MB larger for as long as it
+    ran, as Python can't give such small pieces back (#1175). A link or a junction is not followed: what it leads to isn't
+    scratch."""
+    import os
     import time
 
-    root, gone = scratch_dir(), 0
     cutoff = time.time() - days * 86400
-    try:
-        files = [p for p in root.rglob("*") if p.is_file()]
-    except OSError:
-        return 0
-    for p in files:
+
+    def prune(folder: str) -> int:
+        gone = 0
         try:
-            if p.stat().st_mtime < cutoff:
-                p.unlink()
-                gone += 1
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    try:
+                        about = e.stat(follow_symlinks=False)
+                        if e.is_dir(follow_symlinks=False):
+                            if not getattr(about, "st_reparse_tag", 0):
+                                gone += prune(e.path)
+                                os.rmdir(e.path)  # only an empty one
+                        elif about.st_mtime < cutoff:
+                            os.unlink(e.path)
+                            gone += 1
+                    except OSError:
+                        pass  # in use, not empty or already gone
         except OSError:
-            pass  # in use or already gone
-    for d in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
-        try:
-            d.rmdir()  # only empty ones
-        except OSError:
-            pass  # not empty, or in use
-    return gone
+            pass  # it can't be read
+        return gone
+
+    return prune(str(scratch_dir()))
 
 
 def environment(cwd: Path, config: Any = None) -> str:

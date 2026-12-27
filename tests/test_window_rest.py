@@ -1,0 +1,173 @@
+"""A window that has been minimized for a while closes its browser and opens it again with the window (window.py
+WindowRest, #1175). Nothing that is only in the page may be lost by it: the page is asked first (window-rest.js)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from alice.app import window
+from tests.test_web_page import page, server  # noqa: F401 - the whole desktop page in node
+
+WAS = json.dumps({"sec": "tasks", "proj": "", "note": "", "local": {"alice.pane": "1"}, "session": {}})
+
+
+class Rest(window.WindowRest):
+    """Everything but the real window: `down` is whether it is minimized, `did` what was done to its browser."""
+
+    def __init__(self, says=WAS, after=600.0):
+        self.now, self.down, self.did, self.asked, self.says = 1000.0, False, [], 0, says
+        super().__init__(SimpleNamespace(evaluate_js=self._answer), lambda: "http://127.0.0.1:9/?t=x", after, clock=lambda: self.now)
+
+    def _answer(self, _script):
+        self.asked += 1
+        return self.says
+
+    def _minimized(self):
+        return self.down
+
+    def _sleep(self, was):
+        self.did.append("closed")
+        self._was, self.asleep = was, True
+
+    def _wake(self):
+        self.did.append("opened")
+        self.asleep = False
+
+    def after_s(self, seconds):
+        self.now += seconds
+        self.look()
+
+
+def test_only_a_window_that_stays_minimized_gives_its_browser_back():
+    r = Rest()
+    r.after_s(5000)
+    assert not r.asked  # it is open: nothing to ask
+    r.down = True
+    r.after_s(1)
+    r.after_s(500)
+    r.down = False
+    r.after_s(1)  # looked at in between: it counts from the start again
+    r.down = True
+    r.after_s(1)
+    r.after_s(500)
+    assert r.did == [] and not r.asked
+    r.after_s(101)
+    assert r.did == ["closed"] and r.asleep
+    r.after_s(9000)
+    assert r.did == ["closed"] and r.asked == 1
+    r.down = False
+    r.after_s(1)
+    assert r.did == ["closed", "opened"]
+    r.down = True
+    r.after_s(1)
+    assert r.did == ["closed", "opened"]  # and again only after the whole time
+
+
+@pytest.mark.parametrize("says", ["", None, 7])
+def test_a_page_with_something_in_it_stays_and_is_asked_again_a_minute_later(says):
+    r = Rest(says)
+    r.down = True
+    r.after_s(1)
+    r.after_s(601)
+    r.after_s(30)
+    assert r.asked == 1 and not r.did
+    r.says = WAS
+    r.after_s(31)
+    assert r.asked == 2 and r.did == ["closed"]
+
+
+def test_it_is_off_with_0_and_where_there_is_no_webview2(monkeypatch):
+    started = []
+    monkeypatch.setattr(window.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: started.append(kw["name"])))
+    monkeypatch.setattr(window.sys, "platform", "win32")
+    assert not Rest(after=0).start()
+    monkeypatch.setattr(window.sys, "platform", "darwin")
+    assert not Rest().start()
+    assert started == []
+    monkeypatch.setattr(window.sys, "platform", "win32")
+    assert Rest().start() and started == ["alice-window-rest"]
+
+
+def test_a_core_that_restarts_meanwhile_is_opened_at_its_new_address(monkeypatch):
+    loaded, kept = [], {}
+    win = SimpleNamespace(load_url=loaded.append, destroy=lambda: None)
+
+    class Held(window.WindowRest):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            kept["rest"] = self
+
+        def start(self):
+            return False
+
+    def start(**_kw):
+        kept["load"]("http://127.0.0.1:10/?t=a")
+        kept["rest"].asleep = True
+        kept["load"]("http://127.0.0.1:11/?t=b")
+
+    monkeypatch.setattr(window, "WindowRest", Held)
+    monkeypatch.setattr(window, "_watch", lambda watch, close, load: kept.update(load=load))
+    monkeypatch.setitem(__import__("sys").modules, "webview", SimpleNamespace(create_window=lambda *a, **k: win, start=start))
+    assert window.open_window("http://127.0.0.1:9/?t=x", watch=lambda: "") == "webview"
+    assert loaded == ["http://127.0.0.1:10/?t=a"] and kept["rest"].url() == "http://127.0.0.1:11/?t=b"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_what_the_browser_kept_is_there_before_the_page_starts():
+    r = Rest()
+    r._was = json.dumps({"sec": "tasks", "local": {"a": "</script>'\"1"}, "session": {"b": "2"}})
+    js = """
+const store = () => { const m = {}; return { m, getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = v; } }; };
+const run = (origin, session = store()) => { const w = { localStorage: store(), sessionStorage: session, location: { origin } };
+  w.window = w.top = w; require("vm").runInNewContext(process.argv[1], w); return [w.localStorage.m, w.sessionStorage.m, w.aliceWas ? w.aliceWas.sec : null]; };
+const s = store();
+console.log(JSON.stringify([run("http://127.0.0.1:9", s), run("http://127.0.0.1:9", s), run("https://elsewhere.example")]));"""
+    p = subprocess.run(["node", "-e", js, r._start_script()], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr[-800:]
+    first, reloaded, elsewhere = json.loads(p.stdout)
+    assert first == [{"a": "</script>'\"1"}, {"b": "2", "alice.rested": "1"}, "tasks"]
+    assert reloaded[0] == {} and reloaded[2] is None  # loaded again: the page has gone on since
+    assert elsewhere == [{}, {}, None]
+
+
+DOM = """
+const proto = Object.getPrototypeOf(p.doc.body);
+proto.getClientRects = function () { return [1]; };
+Object.defineProperty(proto, "defaultValue", { get() { return this.attrs.value || ""; } });
+for (const d of p.$$("[aria-modal=true]")) d.hidden = true;
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_page_says_no_while_something_would_be_lost(server):  # noqa: F811
+    out = page(server, DOM + """
+const S = p.get("S"), KASA = p.get("KASA"), LUM = p.get("LUM"), rest = () => p.win.aliceRest() !== "";
+const during = (set, back) => { set(); const r = rest(); back(); return r; };
+out.free = rest();
+out.where = JSON.parse(p.win.aliceRest()).sec;
+const input = p.$("#input");
+out.typed = during(() => { input.value = "half a sen"; }, () => { input.value = ""; });
+out.busy = during(() => { S.busy = true; }, () => { S.busy = false; });
+out.queued = during(() => { S.queue.push({ text: "x" }); }, () => { S.queue.length = 0; });
+out.picture = during(() => { S.attachments.push("x"); }, () => { S.attachments.length = 0; });
+out.reply = during(() => { LUM.drafts.t1 = { text: "x", files: [] }; }, () => { delete LUM.drafts.t1; });
+out.note = during(() => { KASA.tabs.push({ dirty: true, note: {} }); }, () => { KASA.tabs.pop(); });
+const card = p.doc.createElement("div"); p.doc.body.append(card);
+out.question = during(() => { S.perms.set("q", card); }, () => { card.classList.add("answered"); });
+out.settings = during(() => { p.$("#setLayer").hidden = false; }, () => { p.$("#setLayer").hidden = true; });
+out.free_again = rest();
+""", place="pc")
+    assert out.pop("free") and out.pop("free_again") and out.pop("where") == "chat"
+    assert not any(v for k, v in out.items() if k != "errors"), out
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_new_page_goes_back_to_where_the_last_one_was(server):  # noqa: F811
+    out = page(server, 'p.win.fire("load"); await p.settle(600); out.sec = p.$("#app").dataset.sec;',
+               place="pc", window={"aliceWas": json.loads(WAS)})
+    assert out["sec"] == "tasks"

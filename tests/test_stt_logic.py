@@ -20,7 +20,9 @@ from alice.voice.stt import (PROMPT, GroqWhisper, LocalWhisper, STTError, STTRou
                              make_stt)
 
 
-def wav_seconds(data: bytes) -> float:
+def wav_seconds(data) -> float:
+    if not isinstance(data, bytes):  # the microphone's sound: 16,000 numbers a second
+        return len(data) / 16000
     with wave.open(io.BytesIO(data)) as w:
         return w.getnframes() / w.getframerate()
 
@@ -47,7 +49,7 @@ class FakeWhisperModel:
         FakeWhisperModel.created.append((name, device, compute_type))
 
     def transcribe(self, f, **kw):
-        data = f.read()
+        data = f.read() if hasattr(f, "read") else f  # a file, or the microphone's numbers
         self.calls.append({"bytes": data, **kw})
         if FakeWhisperModel.raise_on_transcribe is not None:
             raise FakeWhisperModel.raise_on_transcribe

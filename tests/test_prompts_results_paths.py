@@ -160,14 +160,14 @@ def test_prune_scratch_skips_files_it_cannot_delete(monkeypatch):
         p.write_text("x", encoding="utf-8")
         stamp = time.time() - 30 * 86400
         os.utime(p, (stamp, stamp))
-    real = Path.unlink
+    real = os.unlink
 
-    def unlink(self, *a, **kw):
-        if self == kept:
+    def unlink(path, *a, **kw):
+        if Path(path) == kept:
             raise PermissionError("in use")
-        return real(self, *a, **kw)
+        return real(path, *a, **kw)
 
-    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(os, "unlink", unlink)
     assert prompts.prune_scratch() == 1
     assert kept.exists() and not old.exists() and not (root / "sub").exists()  # only the emptied folder goes
 
@@ -175,11 +175,46 @@ def test_prune_scratch_skips_files_it_cannot_delete(monkeypatch):
 def test_prune_scratch_survives_a_listing_error(monkeypatch):
     prompts.scratch_dir().mkdir(parents=True)
 
-    def boom(self, pattern):
+    def boom(path):
         raise PermissionError("denied")
 
-    monkeypatch.setattr(Path, "rglob", boom)
+    monkeypatch.setattr(os, "scandir", boom)
     assert prompts.prune_scratch() == 0
+
+
+def test_prune_scratch_keeps_no_list_of_the_files():
+    """119,000 files of old work copies lay there: the list of them left the core 240 MB larger until it was restarted (#1175)."""
+    import tracemalloc
+
+    root = prompts.scratch_dir()
+    for d in range(20):
+        (root / f"copy{d}").mkdir(parents=True)
+        for n in range(100):
+            (root / f"copy{d}" / f"a_file_with_quite_a_long_name_{n}.py").touch()
+    tracemalloc.start()
+    try:
+        assert prompts.prune_scratch() == 0
+        assert tracemalloc.get_traced_memory()[1] < 200_000  # the list of these 2000 took more than 1 MB
+    finally:
+        tracemalloc.stop()
+
+
+def test_prune_scratch_does_not_follow_a_link(tmp_path):
+    old = tmp_path / "mine" / "old.txt"
+    old.parent.mkdir()
+    old.write_text("x", encoding="utf-8")
+    stamp = time.time() - 30 * 86400
+    os.utime(old, (stamp, stamp))
+    link = prompts.scratch_dir() / "link"
+    link.parent.mkdir(parents=True)
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(old.parent), str(link))
+    else:
+        link.symlink_to(old.parent, target_is_directory=True)
+    prompts.prune_scratch()
+    assert old.exists()
 
 
 def test_windows_and_powershell_notes_reach_the_prompt(monkeypatch, tmp_path):

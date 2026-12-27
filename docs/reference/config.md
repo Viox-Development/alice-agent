@@ -636,7 +636,10 @@ browser_idle_close = 600
 mcp_idle_close = 600
 # The local "Hey Alice" Whisper model (RAM, or memory on the graphics card). It loads again as soon as speech starts,
 # so the first "Hey Alice" after a quiet spell can take about a second longer.
-wake_idle_unload = 900
+wake_idle_unload = 300
+# The browser inside the desktop window, once the window has been minimized this long. The window stays in the taskbar and
+# opens where it was, about a second later. It is kept while something is unsent, running or waiting for an answer in it.
+window_idle_close = 600
 # true: the desktop window draws on the graphics card (smoother animations, ~250 MB of graphics memory in WebView2).
 # false: drawn by the processor, no graphics memory. Applies when the window opens.
 window_gpu = false

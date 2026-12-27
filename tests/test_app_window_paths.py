@@ -72,6 +72,7 @@ class RunNow:
 
 @pytest.fixture
 def watcher(monkeypatch):
+    monkeypatch.setattr(window.WindowRest, "start", lambda self: False)  # its loop ends with the window, not by itself
     monkeypatch.setattr(window.threading, "Thread", RunNow)
     monkeypatch.setattr(window.time, "sleep", lambda s: None)
 

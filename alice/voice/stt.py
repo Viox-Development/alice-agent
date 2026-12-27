@@ -10,8 +10,10 @@ from __future__ import annotations
 import io
 import os
 import re
+import sys
 import threading
 import time
+import types
 from typing import Any, Callable, Protocol
 
 import httpx
@@ -20,6 +22,44 @@ from alice import hosts
 from alice.i18n import spoken
 from alice.config import Config
 from alice.voice.audio import Audio
+
+
+class _Later(types.ModuleType):
+    """A module that is imported when something in it is first asked for."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        import importlib
+
+        if sys.modules.get(self.__name__) is self:
+            del sys.modules[self.__name__]
+        return getattr(importlib.import_module(self.__name__), name)
+
+
+def whisper_model() -> Any:
+    """faster-whisper's WhisperModel, without PyAV: it imports FFmpeg's libraries (70 MB in memory) to open sound files, and
+    the microphone's sound needs no opening. A recording from the app still gets them, the first time one comes (#1175)."""
+    if "faster_whisper" not in sys.modules and "av" not in sys.modules:
+        later = sys.modules["av"] = _Later("av")
+        try:
+            import faster_whisper  # noqa: F401
+        finally:
+            if sys.modules.get("av") is later:
+                del sys.modules["av"]
+    from faster_whisper import WhisperModel
+
+    return WhisperModel
+
+
+def _samples(audio: Audio) -> Any:
+    """What the microphone gave, as faster-whisper takes it: 16,000 numbers a second."""
+    audio = audio.resample(16000)
+    try:
+        import numpy as np
+    except ImportError:
+        return io.BytesIO(audio.to_wav())
+    return np.frombuffer(audio.pcm, dtype="<i2").astype(np.float32) / 32768.0
 
 
 class STTError(Exception):
@@ -292,7 +332,7 @@ class LocalWhisper:
 
     def _model(self):
         try:
-            from faster_whisper import WhisperModel
+            WhisperModel = whisper_model()
         except ImportError as e:
             raise STTError("faster-whisper is not installed: pip install faster-whisper") from e
         gpu = False
@@ -320,17 +360,17 @@ class LocalWhisper:
         return self._models["cpu"]
 
     def transcribe(self, audio: Audio) -> str:
-        return self._run(audio.resample(16000).to_wav(), self.prompt)
+        return self._run(_samples(audio), self.prompt)
 
     def transcribe_file(self, data: bytes, filename: str) -> str:
         """A recording from the app's mic: the hint also carries the user's own names (#1548)."""
-        return self._run(data, file_prompt(self.prompt, self.hints()))
+        return self._run(io.BytesIO(data), file_prompt(self.prompt, self.hints()))
 
-    def _run(self, data: bytes, prompt: str) -> str:
-        # faster-whisper decodes wav/webm/ogg, all of them, through PyAV.
+    def _run(self, sound: Any, prompt: str) -> str:
+        # faster-whisper decodes a file (wav/webm/ogg, all of them) through PyAV.
         with self._lock:
             self.last_used = time.monotonic()
-            segments, _ = self._model().transcribe(io.BytesIO(data), language=self.language, vad_filter=True,
+            segments, _ = self._model().transcribe(sound, language=self.language, vad_filter=True,
                                                    beam_size=1, initial_prompt=prompt or None)
             return " ".join(s.text.strip() for s in segments).strip()
 
@@ -435,14 +475,14 @@ class WakeGate:
         if self._failed:
             return False
         try:
-            from faster_whisper import WhisperModel  # noqa: F401
+            whisper_model()
         except ImportError:
             self._failed = True
             return False
         return True
 
     def _load(self):
-        from faster_whisper import WhisperModel
+        WhisperModel = whisper_model()
 
         t0 = time.monotonic()
         try:
@@ -546,7 +586,7 @@ class WakeGate:
         """Local transcription of the start of the sentence; None if the local model is unavailable."""
         if not self.available():
             return None
-        head = Audio(audio.pcm[: int(self.HEAD_SECONDS * audio.rate) * 2], audio.rate).resample(16000)
+        head = Audio(audio.pcm[: int(self.HEAD_SECONDS * audio.rate) * 2], audio.rate)
         t0 = self.last_used = time.monotonic()
         try:
             with self._lock:
@@ -555,7 +595,7 @@ class WakeGate:
                 self.last_wait = time.monotonic() - t0
                 if self._model is None:
                     self._model = self._load()
-                segments, _ = self._model.transcribe(io.BytesIO(head.to_wav()), language=self.language,
+                segments, _ = self._model.transcribe(_samples(head), language=self.language,
                                                      beam_size=1, initial_prompt=None,
                                                      condition_on_previous_text=False)
                 segs = speech_segments(segments)
@@ -577,7 +617,7 @@ class WakeGate:
         means more certain). None if there is no model."""
         if not self.available():
             return None
-        wav = audio.resample(16000).to_wav()
+        sound = _samples(audio)
         self.last_used = time.monotonic()
         try:
             with self._lock:
@@ -585,7 +625,7 @@ class WakeGate:
                     self._model = self._load()
                 if self.flying():
                     prompt = f"{prompt} {spoken(FLIGHT_HINT)}".strip()
-                segments, _ = self._model.transcribe(io.BytesIO(wav), language=self.language, beam_size=1,
+                segments, _ = self._model.transcribe(sound, language=self.language, beam_size=1,
                                                      initial_prompt=prompt, condition_on_previous_text=False)
                 segs = speech_segments(segments, prompt)
         except Exception:  # noqa: BLE001

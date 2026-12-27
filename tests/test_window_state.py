@@ -185,6 +185,15 @@ def test_tracker_ignores_the_minimized_window():
     assert t.state["x"] == 50
 
 
+def test_a_maximized_window_back_from_the_taskbar_says_so():
+    """Windows sends "maximized" then and no "restored": the page stayed at its low memory level."""
+    told = []
+    t = window.WindowTracker({**DEFAULT, "maximized": True}, clock=Clock(), on_minimized=told.append)
+    t.minimized_()
+    t.maximized()
+    assert told == [True, False] and not t.minimized
+
+
 def test_restoring_a_maximized_window_from_the_taskbar_keeps_it_maximized():
     t = window.WindowTracker({**DEFAULT, "maximized": True}, clock=Clock())
     t.minimized_()
