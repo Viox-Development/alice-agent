@@ -387,7 +387,7 @@ function pickFind(i) {
 }
 
 /* ================================================================== dictation */
-const DICT = { rec: null, chunks: [] };
+const DICT = { rec: null, chunks: [], writing: 0 };  // writing: recordings that are being turned into text
 // what is said goes into the box the pressed microphone belongs to
 async function luDictate(mic, box, grown) {
   if (DICT.rec) { DICT.rec.stop(); return; }
@@ -408,8 +408,12 @@ async function luDictate(mic, box, grown) {
     const blob = new Blob(DICT.chunks, { type: rec.mimeType || "audio/webm" });
     if (!blob.size) return;
     toast(_("Transcribing…"));
-    const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
-    const r = await api("/api/transcribe", { audio: b64, mime: blob.type });
+    let r;
+    DICT.writing++;
+    try {
+      const b64 = await new Promise((res) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(",")[1] || ""); f.readAsDataURL(blob); });
+      r = await api("/api/transcribe", { audio: b64, mime: blob.type });
+    } finally { DICT.writing--; }
     if (!r || !r.ok || !r.text) { toast((r && r.error) || _("Couldn't make out the audio")); return; }
     box.value = (box.value ? box.value.replace(/\s*$/, " ") : "") + r.text;
     grown();

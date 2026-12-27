@@ -1412,6 +1412,9 @@ def _reflex_parser() -> TrArgumentParser:
 # --------------------------------------------------------------------- main
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:2] == ["-m", "alice"]:
+        # A shortcut from 0.9.0 opens Scripts/ALICE.exe, a Python of ours then, with these. pip has put the `alice` command there.
+        argv = argv[2:]
     if sys.stdout is None or sys.stderr is None:
         # No stdout under pythonw.exe (console-less shortcut); swallow output.
         import os

@@ -465,8 +465,13 @@ def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tu
     tools: list[Tool] = []
     taken: set[str] = set()
     idle = idle_seconds(config, "mcp_idle_close")
-    for name, spec in (config.data.get("mcp", {}).get("servers") or {}).items():
+    entries = config.data.get("mcp", {}).get("servers") or {}
+    for name, spec in entries.items():
         if not isinstance(spec, dict) or spec.get("enabled", True) is False or not (spec.get("command") or spec.get("url")):
+            continue
+        if other := _replaced_by(name, spec, entries):
+            emit(Note(_("MCP '{name}' wasn't started: its key was replaced by the one of {other}, which has nearly the same name. "
+                        "Remove {name} and add it again under another name.", name=name, other=other), "err"))
             continue
         try:
             srv, made = connect(name, spec, taken, idle)
@@ -486,8 +491,45 @@ SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
 
 
 def secret_env(name: str) -> str:
-    """The start of the names that this server's tokens have in .env, so that no two servers share one."""
+    """The start of the names that this server's tokens have in .env. Two servers can get the same one ("my-db" and "my_db"):
+    see same_key."""
     return f"MCP_{re.sub(r'[^A-Za-z0-9]', '_', name).upper()}_"
+
+
+def keys_of(spec: Any) -> set[str]:
+    """The .env names that a server's entry reads."""
+    tables = [spec.get(k) for k in ("env", "headers")] if isinstance(spec, dict) else []
+    return {k for t in tables if isinstance(t, dict) for v in t.values() for k in re.findall(r"\$\{(\w+)\}", str(v))}
+
+
+def same_key(name: str, spec: Any, servers: dict[str, Any]) -> str:
+    """The server whose entry reads a token that is kept in .env for `name`; "" for none. Only one token fits under a
+    name, so with two servers one of them would send the other's to its own address."""
+    own = {k for k in keys_of(spec) if k.startswith(secret_env(name))}
+    return next((n for n, s in servers.items() if n != name and own & keys_of(s)), "")
+
+
+def _place(spec: Any) -> tuple[Any, ...]:
+    return (spec.get("url"), spec.get("command"), spec.get("args")) if isinstance(spec, dict) else ()
+
+
+def _replaced_by(name: str, spec: dict[str, Any], servers: dict[str, Any]) -> str:
+    """The server added after this one whose token took the place of this one's (0.10.0 let that happen); "" for none."""
+    names = list(servers)
+    for n in names[names.index(name) + 1:]:
+        both = {k for k in keys_of(spec) & keys_of(servers[n]) if k.startswith(secret_env(name)) and k.startswith(secret_env(n))}
+        if both and _place(servers[n]) != _place(spec):
+            return n
+    return ""
+
+
+def own_keys(name: str, servers: dict[str, Any]) -> set[str]:
+    """The .env names that go when this server is removed: the tokens kept for it alone. One that a server added later reads
+    too is that one's by now. One that only an earlier server reads must not stay: it would go to that one's address."""
+    spec, names = servers[name], list(servers)
+    kept = {k for n in names for k in keys_of(servers[n]) if n != name
+            and (names.index(n) > names.index(name) or _place(servers[n]) == _place(spec))}
+    return {k for k in keys_of(spec) if k.startswith(secret_env(name))} - kept
 
 
 def tool_prefix(name: str) -> str:

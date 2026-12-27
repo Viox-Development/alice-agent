@@ -27,12 +27,36 @@ def _path():
     return alice_home() / "standing_rules.json"
 
 
+_good: dict[str, dict[str, Any]] = {}  # by path: what was read last, for as long as the file can't be
+
+
+class Unreadable(OSError):
+    """The file is there, but its rules can't be read. Taken for "no rules", a "never do this" would be gone without a
+    word, and the next save would write over all of them."""
+
+
 def _load() -> dict[str, Any]:
+    from alice.session import _read_text
+
+    path = _path()
     try:
-        data = json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        data = json.loads(_read_text(path))
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError) as e:
+        raise Unreadable(f"{path} can't be read ({e})") from e
+    if not isinstance(data, dict):
+        raise Unreadable(f"{path} holds no rules but something else")
+    _good[str(path)] = data
+    return data
+
+
+def _known() -> dict[str, Any] | None:
+    """The rules to act by: from the file, or as they were read last. None: they can't be read and never were."""
+    try:
+        return _load()
+    except Unreadable:
+        return _good.get(str(_path()))
 
 
 def _save(data: dict[str, Any]) -> None:
@@ -41,10 +65,16 @@ def _save(data: dict[str, Any]) -> None:
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json_atomic(path, data)
+    _good[str(path)] = data
 
 
 def rules() -> list[dict[str, Any]]:
-    rows = _load().get("rules")
+    """Raises Unreadable."""
+    return _rules(_load())
+
+
+def _rules(data: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = data.get("rules")
     return [r for r in rows if isinstance(r, dict) and r.get("kind") in KINDS and r.get("rule")] if isinstance(rows, list) else []
 
 
@@ -73,7 +103,12 @@ def remove(rid: str) -> bool:
 
 def for_prompt() -> str:
     """The section of the system prompt; "" without rules."""
-    rows = rules()
+    data = _known()
+    if data is None:
+        return ("# The user's standing rules\nThey are in standing_rules.json, which can't be read now, so you don't know what "
+                "the user told you never to do or always to ask about first. Tell them that before you act. Until the file can "
+                "be read again, ask before anything that changes, sends, buys or deletes something.")
+    rows = _rules(data)
     if not rows:
         return ""
     out = ["# The user's standing rules (they accepted each one; they hold in every chat until they take them back)"]
@@ -84,11 +119,25 @@ def for_prompt() -> str:
     return "\n".join(out)
 
 
+_unseen = False  # the bar began without its rules, because the file couldn't be read
+
+
 def live_rows() -> list[tuple[str, str]]:
-    rows = _load().get("live")
+    global _unseen
+    data = _known()
+    _unseen = data is None
+    return _live(data or {})
+
+
+def _live(data: dict[str, Any]) -> list[tuple[str, str]]:
+    rows = data.get("live")
     return [(str(r[0]), str(r[1])) for r in rows if isinstance(r, list) and len(r) == 2] if isinstance(rows, list) else []
 
 
 def save_live(rows: list[tuple[str, str]]) -> None:
     with _lock:
-        _save({**_load(), "live": [list(r) for r in rows]})
+        data = _load()
+        if _unseen and rows:  # what stands there was never shown to the bar, so it didn't mean to drop it
+            new = {when.lower() for when, _do in rows}
+            rows = [*(r for r in _live(data) if r[0].lower() not in new), *rows]
+        _save({**data, "live": [list(r) for r in rows]})
