@@ -554,6 +554,8 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
     from alice.reflex import instant
     from alice.safety.gate import CONFIRM, GateAction, GateVerdict, confirm, context_asker, stopped_text
 
+    if plan.kind == "show":  # it draws, in Guide's own colours, and touches nothing
+        return instant.run_instant(plan, goal=goal, mode=mode, actions={"show": lambda name, thing: instant._show(ctx, name, thing)})
     if mode not in ("drive", "background") or not plan.mutating:
         return instant.run_instant(plan, title=title, allow_irreversible=allowed, goal=goal, mode=mode)
     if mode == "background":
@@ -564,7 +566,7 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
             return sent
         if plan.kind not in ("media", "volume"):  # that goes to the player itself
             guard(ctx, "reflex", plan.kind)  # these keys go to the window the user works in
-    front = instant.front_window() if not title and plan.kind in ("scroll", "key", "window", "again") else None
+    front = instant.front_window() if not title and not plan.name and plan.kind in ("scroll", "key", "type", "window", "again") else None
     behind = front is not None and not front.foreground  # the bar is in front of the window that is meant
     declined = f"instant command ({plan.describe()}): declined: {{}} [0 model calls]"
     skipped = step_confirm.gate(ctx, "reflex", plan.label or plan.kind, target=title or getattr(front, "title", "") or "")
@@ -582,7 +584,7 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
     if front is not None and (behind or asked or plan.kind == "window"):
         title = front.title  # a press on the bar's button put the bar in front: back to the window that was meant
     began = time.monotonic()
-    with driving(ctx) if plan.kind in ("scroll", "key", "again") else nullcontext():
+    with driving(ctx) if plan.kind in ("scroll", "key", "type", "again") else nullcontext():
         res = instant.run_instant(plan, title=title or None, allow_irreversible=allowed, goal=goal, mode=mode)
     if getattr(res, "first_action_ms", None) is not None:
         request.acted(ctx, began + res.first_action_ms / 1000)

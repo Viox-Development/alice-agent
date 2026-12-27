@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from alice.reflex import places
+from alice.reflex import here, places
 from alice.reflex.target import norm
 
 _IS_MAC = sys.platform == "darwin"
@@ -60,6 +60,7 @@ class InstantPlan:
     browser: bool = False  # only with a browser in front
     place: str = ""  # open: a folder, site or page instead of an app (alice/reflex/places.py)
     grows: bool = False  # ends in words that may still go on ("search youtube for lofi" ... "hip hop")
+    name: str = ""  # window: the app whose window is meant ("chrome"); show: what kind of thing it is ("dugmesi")
     game: bool = False  # arrow keys for the game in front, one or several (alice/reflex/play.py)
 
     def describe(self) -> str:
@@ -111,7 +112,8 @@ def _verb_forms() -> dict[str, str]:
               "artir": "ir", "yukselt": "ir", "azalt": "ir", "kapat": "ir", "kapa": "r", "baslat": "ir", "calistir": "ir",
               "yap": "ar", "bas": "ar", "goster": "ir", "durdur": "ur", "duraklat": "ir", "yenile": "r", "tekrarla": "r",
               "yinele": "r", "ara": "r", "arat": "ir", "gir": "er", "getir": "ir", "ayarla": "r", "cek": "er", "indir": "ir",
-              "cikar": "ir", "yapistir": "ir", "kopyala": "r", "sec": "er", "kilitle": "r", "yakinlastir": "ir", "uzaklastir": "ir", "al": "ir", "ettir": "ir", "kucult": "ur", "buyut": "ur", "atla": "r", "degistir": "ir"}
+              "cikar": "ir", "yapistir": "ir", "kopyala": "r", "sec": "er", "kilitle": "r", "yakinlastir": "ir", "uzaklastir": "ir", "al": "ir", "ettir": "ir", "kucult": "ur", "buyut": "ur", "atla": "r", "degistir": "ir",
+              "yasla": "r", "tasi": "r", "koy": "ar"}
     out: dict[str, str] = {}
     for verb, end in aorist.items():
         plain = "kapat" if verb == "kapa" else verb
@@ -358,6 +360,12 @@ def _named(said: list[str], low: list[str]) -> InstantPlan | None:
 
 def match_instant_command(text: str) -> InstantPlan | None:
     """The instant plan for an unambiguous one-step command, or None (the request goes to the planner)."""
+    if len(text or "") > here.TYPED + 40:
+        return None
+    if (got := here.match(text, _words(text)[1])) is not None:
+        kind, arg, name = got
+        label = {"window": f"move the window: {arg.replace('_', ' ')}", "type": "type the dictated text", "show": f"show where '{arg}' is"}[kind]
+        return InstantPlan(kind, arg, label, mutating=kind != "show", grows=kind == "type", name=name)
     if len(text or "") > 80:
         return None
     from alice.reflex import play
@@ -593,6 +601,17 @@ def _target(plan: InstantPlan, front: Any = None) -> str:
     return places.find(plan.place, front or front_window())
 
 
+SIDES = ("left", "right", "other_screen")
+
+
+def _meant(plan: InstantPlan, front: Any = None) -> Any:
+    """The window to move: the one of the app that was named, or the one in front."""
+    if plan.name:
+        return here.window_called(plan.name, _windows())
+    front = front or front_window()
+    return front if front is not None and (front.title or "").strip() not in ("", "ALICE", "Program Manager") else None
+
+
 def resolvable(plan: InstantPlan, *, windows: list[str] | None = None,
                app_known: Callable[[str], bool] | None = None, front: Any = None) -> bool:
     """Can this plan run without guessing? "open X" / "switch to X" in a reflex goal often name something inside a
@@ -603,6 +622,14 @@ def resolvable(plan: InstantPlan, *, windows: list[str] | None = None,
         return bool(_target(plan, front))
     if plan.kind == "lock":
         return _IS_WIN
+    if plan.kind == "show":
+        return here.spot(plan.arg, plan.name, front or front_window()) is not None
+    if plan.kind == "type":
+        front = front or front_window()
+        # With the bar in front the field is asked once its window is there again (run_instant)
+        return _IS_WIN and front is not None and (not front.foreground or here.field_ready())
+    if plan.kind == "window" and plan.arg in SIDES:
+        return _IS_WIN and _meant(plan, front) is not None
     if plan.kind in ("focus", "open"):
         named = _as_called(plan, app_known, windows)
         return named is not plan or (_window_named(plan.arg, windows) if plan.kind == "focus"
@@ -712,8 +739,20 @@ def _default_actions() -> dict[str, Callable[..., Any]]:
 
         return bool(ctypes.windll.user32.LockWorkStation())  # type: ignore[attr-defined]
 
-    return {"volume": volume, "lock": lock, "scroll": _wheel, "key": key, "game_key": game_key, "open": open_app, "focus": focus, "active": active, "window": window,
+    def show(name: str, thing: str) -> str:
+        return _show(None, name, thing)
+
+    return {"move": here.move, "type": here.write, "show": show, "volume": volume, "lock": lock, "scroll": _wheel, "key": key, "game_key": game_key, "open": open_app, "focus": focus, "active": active, "window": window,
             "media": media}
+
+
+def _show(ctx: Any, name: str, thing: str) -> str:
+    from alice.tools.base import ToolError
+
+    rect = here.spot(name, thing, front_window())
+    if rect is None:
+        raise ToolError(f"'{name}' is not there any more")
+    return here.show(ctx, rect, name)
 
 
 def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: bool = False, title: str | None = None,
@@ -755,7 +794,10 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
             clocks.mark_verified_done()
             return finish(InstantResult("done", f"the active window is '{title_now}'" if title_now
                                         else "no active window could be read", plan))
-        if title and plan.kind in ("scroll", "key"):
+        if plan.kind == "show":
+            clocks.mark_first_action()
+            return finish(InstantResult("done", str(acts["show"](plan.arg, plan.name)), plan))
+        if title and plan.kind in ("scroll", "key", "type"):
             acts["focus"](title)  # keys and the wheel go to the foreground window: the one asked for
         if plan.mutating:
             _remember(plan)
@@ -796,6 +838,13 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
                 return finish(InstantResult("done", f"'{front}' is in front", plan, first_action_ms=first_ms))
             return finish(InstantResult("acted", f"asked to bring '{got or plan.arg}' to the front; the front window "
                                         f"is '{front}'", plan, first_action_ms=first_ms))
+        if plan.kind == "type":
+            return finish(InstantResult("acted", str(acts["type"](plan.arg)), plan, first_action_ms=first_ms))
+        if plan.kind == "window" and plan.arg in SIDES:
+            meant = _meant(plan)
+            if meant is None:
+                return finish(InstantResult("error", "the window to move is not there", plan))
+            return finish(InstantResult("done", f"'{(meant.title or '')[:80]}': {acts['move'](meant.handle, plan.arg)}", plan, first_action_ms=first_ms))
         if plan.kind == "window":
             if plan.arg == "desktop":
                 # Win+M, not Win+D: Win+D hides every window, the ALICE Live bar too
@@ -837,6 +886,8 @@ def closing_words(result: str) -> str:
         return _("Okay, I left it.")
     if "was not found among installed programs" in m.group(2):
         return ""  # a start command was sent for a name nobody knows: not "Done."
+    if m.group(2).startswith("circled '"):
+        return _("Here, I circled it.")
     if window := _ACTIVE.match(m.group(2)):
         return _("The window in front is “{title}”.", title=window.group(1))
     return _("Done.")

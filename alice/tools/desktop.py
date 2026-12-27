@@ -161,7 +161,7 @@ def _in_front(u: Any, hwnd: int, seconds: float) -> bool:
 
 
 def window_op(title: str, op: str) -> str:
-    ops = ("minimize", "maximize", "restore", "close")
+    ops = ("minimize", "maximize", "restore", "close", "left", "right", "other_screen")
     if op not in ops:
         raise ToolError(f"unknown window action: {op}. Valid: {', '.join(ops)}")
     if not title.strip():
@@ -177,6 +177,12 @@ def window_op(title: str, op: str) -> str:
     import pygetwindow as gw
 
     w = pick_window(gw.getAllWindows(), title, strict=op == "close")
+    if op in ("left", "right", "other_screen"):
+        if not IS_WIN:
+            raise ToolError(f"{op} works on Windows only")
+        from alice.reflex.here import move
+
+        return f"{w.title}: {move(int(w._hWnd), op)}"
     {"minimize": w.minimize, "maximize": w.maximize, "restore": w.restore, "close": w.close}[op]()
     return w.title
 
@@ -1187,16 +1193,17 @@ class Windows(Tool):
         "their own browser: reflex target=desktop."
     )
     parameters = obj({
-        "action": {"type": "string", "enum": ["list", "focus", "minimize", "maximize", "restore", "close", "open", "find",
+        "action": {"type": "string", "enum": ["list", "focus", "minimize", "maximize", "restore", "close", "left", "right", "other_screen", "open", "find",
                                               "navigate", "switch_tab"],
-                   "description": "list: open windows | focus/minimize/maximize/restore/close: the window matching title | "
+                   "description": "list: open windows | focus/minimize/maximize/restore/close: the window matching title | left/right: put it on that "
+                   "half of its screen (two calls lay two windows side by side) | other_screen: move it to the next monitor | "
                    "open: open target (app name, exe, file or URL; a URL opens in the default browser) | find: "
                    "find the exe path of the target program (Start menu, registry, Program Files, Steam) | navigate: "
                    "go to target in the user's browser; uses the tab if the site is already open in one, the front "
                    "tab if it is empty, otherwise a new tab | switch_tab: switch to the tab whose title contains "
                    "target."},
         "title": {"type": "string", "description": "Part of the window title, e.g. 'Discord' or 'Not Defteri' (Notepad). "
-                  "Required for focus/minimize/maximize/restore/close; for navigate/switch_tab, the browser window."},
+                  "Required for focus/minimize/maximize/restore/close/left/right/other_screen; for navigate/switch_tab, the browser window."},
         "target": {"type": "string", "description": "open: 'Discord', 'notepad', 'C:/path/file.pdf' or "
                    "'https://...' | find: program name | navigate: URL or search phrase, e.g. 'github.com' | "
                    "switch_tab: part of the tab title, e.g. 'Gmail'."},
