@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 from websockets.exceptions import ConnectionClosed, InvalidStatus
@@ -80,10 +81,12 @@ def _ask(ws, number, method, params=None, **more):
 
 def test_the_websocket_opens_only_with_the_key(browser):
     right = cdp_pipe.headers(browser.endpoint)
-    for sent in ({}, {cdp_pipe.KEY_HEADER: "guess"}, {cdp_pipe.KEY_HEADER: "ş"}, {**right, "Origin": "http://a.test"}):
+    for sent in ({}, {cdp_pipe.KEY_HEADER: "guess"}, {**right, "Origin": "http://a.test"}):
         with pytest.raises(InvalidStatus, match="403"):
             connect(browser.endpoint, additional_headers=sent)
     connect(browser.endpoint, additional_headers=right).close()
+    odd = SimpleNamespace(headers={cdp_pipe.KEY_HEADER: "\udcc5"})  # what the server makes of a byte that isn't text
+    assert browser._check(SimpleNamespace(respond=lambda status, text: status), odd) == 403
     assert right[cdp_pipe.KEY_HEADER] not in browser.endpoint + str(browser.http("/json/list")) + str(browser.proc.args)
     assert not any("debugging-port" in a for a in browser.proc.args)
 
@@ -141,6 +144,13 @@ def test_the_browser_ends_when_the_pipe_is_let_go(program):
     b = cdp_pipe.Browser(program, wait=30)
     b.close()
     assert b.proc.wait(10) == 0
+
+
+def test_a_program_that_cannot_start_says_why(tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("there a small program starts first, and becomes the browser")
+    with pytest.raises(FileNotFoundError):
+        cdp_pipe.Browser([str(tmp_path / "gone.exe"), "about:blank"])
 
 
 def test_a_browser_that_never_answers_is_ended(program, monkeypatch):
