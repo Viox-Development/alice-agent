@@ -997,7 +997,8 @@ function dmFvBtn(icon, label) {
   b.appendChild(atIc(icon));
   return b;
 }
-/* The in-app viewer: a picture, or an HTML page in a sandboxed frame (the server sends it with a sandbox CSP too). */
+/* The in-app viewer: a picture, or an HTML page in a sandboxed frame (the server sends it with a sandbox CSP too).
+   Android gives window.AliceNative to every frame, so in the app the page is shown without its scripts. */
 function dmFileViewer(f, url) {
   const v = el("div", "dmc-viewer dm-fview");
   v.setAttribute("role", "dialog");
@@ -1017,7 +1018,7 @@ function dmFileViewer(f, url) {
     img.addEventListener("click", shut);
   } else {
     const fr = el("iframe", "dm-fview-frame");
-    fr.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+    fr.setAttribute("sandbox", NATIVE ? "" : "allow-scripts allow-popups allow-popups-to-escape-sandbox");
     fr.setAttribute("referrerpolicy", "no-referrer");
     fr.title = f.name;
     v.appendChild(fr);
