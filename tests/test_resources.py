@@ -38,7 +38,7 @@ OTHER = Proc(40, 1, "explorer.exe", r"C:\Windows\explorer.exe")
 # ------------------------------------------------------------------------------------------------ settings
 def test_idle_seconds_defaults_and_bad_values():
     assert rs.idle_seconds(None, "browser_idle_close") == 600
-    assert rs.idle_seconds(make_config({"brain": ["a:m"]}), "wake_idle_unload") == 900
+    assert rs.idle_seconds(make_config({"brain": ["a:m"]}), "wake_idle_unload") == 300
     cfg = make_config({"brain": ["a:m"]})
     for value, want in [(30, 30), ("45", 45), (-5, 0), ("ten", 600), (True, 600), (None, 600), (0, 0)]:
         cfg.data["resources"] = {"mcp_idle_close": value}

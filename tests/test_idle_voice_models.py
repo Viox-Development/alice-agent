@@ -262,3 +262,30 @@ def test_dropping_a_whisper_model_hands_the_memory_back(monkeypatch):
     monkeypatch.setattr(resources, "release_memory", lambda: released.append(1))
     stt._free_cuda()
     assert released == [1]
+
+
+# ------------------------------------------------------------------------------------- without FFmpeg's libraries
+def test_the_wake_model_does_not_bring_in_the_sound_file_libraries():
+    """PyAV was 70 MB in memory for as long as ALICE ran, and only a recording from the app needs it (#1175)."""
+    pytest.importorskip("faster_whisper")
+    pytest.importorskip("av")
+    import subprocess
+
+    code = ("import sys\nfrom alice.voice.stt import whisper_model\nwhisper_model()\n"
+            "assert 'av._core' not in sys.modules and 'av' not in sys.modules\n"
+            "import io\nfrom faster_whisper.audio import decode_audio\nfrom alice.voice.audio import Audio\n"
+            "assert len(decode_audio(io.BytesIO(Audio.silence(0.5, 16000).to_wav()))) == 8000\n"
+            "assert 'av._core' in sys.modules\nimport av\nassert av.open\n")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_the_microphone_reaches_whisper_as_the_same_sound_as_a_file():
+    pytest.importorskip("numpy")
+    from alice.voice import stt
+    from alice.voice.audio import Audio
+
+    pcm = b"".join(int(v).to_bytes(2, "little", signed=True) for v in (0, 16384, -32768, 32767))
+    got = stt._samples(Audio(pcm, 16000))
+    assert str(got.dtype) == "float32" and list(got) == [0.0, 0.5, -1.0, 32767 / 32768]
+    assert len(stt._samples(Audio.silence(1.0, 48000))) == 16000
