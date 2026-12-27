@@ -150,7 +150,7 @@ def test_a_key_and_the_button_stay_down_for_a_while():
 
 
 @pytest.mark.parametrize("raw", [{"do": "wait", "seconds": 0.5, "hold": "right"}, {"do": "click", "points": [[5, 5]], "seconds": 4.6}])
-def test_the_hands_take_what_stays_down(raw):
+def test_the_hands_take_what_stays_down(desk, raw):  # noqa: F811 - the fixture
     from alice.tools.hands import read_plan
 
     step = read_plan([raw], Region(0, 0, 1000, 1000))[0]
