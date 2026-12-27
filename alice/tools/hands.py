@@ -882,13 +882,35 @@ def _played(keys: list[str]) -> None:
         play.played(window.title or "", keys)
 
 
-def type_out(text: str) -> None:
-    """Characters as they are, on any keyboard layout and without the clipboard; a new line is Enter."""
+_CHATS = r"(?:whatsapp|telegram|discord|slack|signal|messenger|microsoft teams|(?:ms-)?teams|instagram)"
+_CHAT_APP = re.compile(rf"^{_CHATS}\b")
+_CHAT_PAGE = re.compile(rf"(?:^|[|•·–—-] |\(\d+\) ){_CHATS}\b")
+
+
+def in_a_chat() -> bool:
+    """Is a messenger in front, its app or its page? Enter sends there, so a message of two lines went out as two."""
+    from alice.reflex import instant
+    from alice.reflex.target import norm
+
+    window = instant.front_window()
+    if window is None:
+        return False
+    title = norm(window.title or "").strip()
+    if instant._is_browser(window):
+        return _CHAT_PAGE.search(title) is not None
+    return _CHAT_APP.match(norm(getattr(window, "process", "") or "").strip()) is not None
+
+
+def type_out(text: str, soft: int = 0) -> None:
+    """Characters as they are, on any keyboard layout and without the clipboard; a new line is Enter. `soft`: in so many of the first
+    characters it is Shift+Enter, which begins a line and sends nothing."""
     from alice.tools.computer import press_keys, send_unicode, type_text
 
+    at = -1  # of the line break before this line
     for n, line in enumerate(text.replace("\r\n", "\n").split("\n")):
         if n:
-            press_keys("enter")
+            press_keys("shift+enter" if at < soft else "enter")
+        at += len(line) + 1
         if line and not (all(ord(c) < 0x10000 for c in line) and send_unicode(line, PACE)):
             type_text(line, interval=0.0)
 
@@ -1679,13 +1701,19 @@ class Hands(Tool):
         already = typed.stands(held, step.text)
         text = step.text[len(step.text.rstrip("\n")):] if already else step.text  # Enter is still pressed
         before = typed.before_caret(into, min(typed.BACK, len(text) + 20)) if into is not None and not already else None
+        text = text.replace("\r\n", "\n")
+        inner = len(text.rstrip("\n"))  # the line breaks at the very end are there to send it
+        chat = "\n" in text[:inner] and in_a_chat()
         for at in range(0, len(text), CHUNK):
             try:
                 if ctx.cancelled():
                     raise why.Failed("the user stopped ALICE", why.STOPPED)
                 with drive.driving(ctx):
                     request.acted(ctx)
-                    type_out(text[at:at + CHUNK])
+                    if chat:
+                        type_out(text[at:at + CHUNK], max(0, inner - at))
+                    else:
+                        type_out(text[at:at + CHUNK])
             except ToolError as e:
                 if at:
                     e.args = (f"{e} ({at} of {len(step.text)} characters were typed)",)
