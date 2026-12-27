@@ -54,6 +54,18 @@ What was held back comes in one message afterwards. To lock a mode, use **Focus*
 `alice core mode quiet`; `alice core mode auto` goes back. The hours and the programs are in the `[core]` section of
 [the settings](../reference/config.md#core).
 
+## Before a game
+
+`/free` gives back the memory ALICE holds and doesn't use right now, and says how much it was. Do it before a game or
+a local model; the same button is **Free up memory** on the Core page, or say "free up memory, I'm going to play". She
+closes her browser (logins stay, open tabs don't), idle MCP servers and the voice models. What is in use stays: a
+running job, a page she works in, someone speaking. "Hey Alice" goes on listening and loads its model again when
+someone speaks.
+
+The rest comes back by itself too. The open window keeps its memory; minimize it within ten minutes and it rests at
+once, unless the settings are open or something in it is unsent or running. Without `/free` most of this happens after
+some idle minutes, set in [`[resources]`](../reference/config.md#resources).
+
 ## When you come back
 
 After more than 90 minutes away, ALICE greets you if there is something to say: what is left on today's calendar, and

@@ -30,6 +30,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from alice import give_back
 from alice.app import cdp_pipe
 from alice.config import alice_home
 from alice.i18n import _
@@ -264,6 +265,7 @@ class BuiltinBrowser:
         self.last_used = time.monotonic()
         self._idle_stop = threading.Event()
         self._idle_thread: threading.Thread | None = None
+        give_back.track(self)
 
     # --------------------------------------------------------------------------------------------- lifecycle
     @property
@@ -292,8 +294,21 @@ class BuiltinBrowser:
             if not self.running() or now < self.last_used + self.idle_close:
                 return False
             self.stop()
-            logger.info("built-in browser closed after %.0f s without use", now - self.last_used)
+            logger.info("built-in browser closed after %.0f s without use", time.monotonic() - self.last_used)
             return True
+
+    gives = "browser"
+
+    def give_back(self) -> str:
+        if not self.running():
+            return ""
+        if self.idle_close <= 0:
+            return give_back.KEPT
+        used = self.last_used
+        if give_back.in_use(used):
+            return give_back.BUSY
+        # as if the idle time had passed since that use; one that comes in between keeps it open
+        return give_back.FREED if self.close_if_idle(used + self.idle_close) else give_back.BUSY
 
     def _idle_loop(self) -> None:
         while not self._idle_stop.wait(min(30.0, max(1.0, self.idle_close / 4))):

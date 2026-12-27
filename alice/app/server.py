@@ -196,6 +196,20 @@ class EventBus:
                 pass  # a slow subscriber misses this event; it gets the next state
 
 
+class RestingWindow:
+    """`/free` (alice/give_back.py): the page tells its window (window-rest.js), which closes its browser when it is minimized
+    and nothing is unsent or running in it."""
+
+    gives = "window"
+
+    def __init__(self, bus: EventBus):
+        self.bus = bus
+
+    def give_back(self) -> str:
+        self.bus.publish({"type": "rest"})
+        return ""  # what it does shows in the measurement
+
+
 class OpenQuestion:
     """A question on the screen while the work goes on."""
 
@@ -1583,6 +1597,9 @@ class AppState:
         from alice.prompts import prune_scratch
 
         threading.Thread(target=prune_scratch, daemon=True, name="alice-scratch").start()  # model's old throwaway files
+        from alice import give_back
+
+        self.resting = give_back.track(RestingWindow(self.bus))
         self.tools = all_tools(cfg, lambda s: self.bus.publish({"type": "info", "text": str(s), "level": level_of(s)}))
         self.teams: dict[str, Any] = {}
         self.desktop_lock = DesktopLock()

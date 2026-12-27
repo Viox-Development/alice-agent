@@ -21,9 +21,11 @@ import threading
 import time
 from typing import Any, Callable
 
+from alice import give_back
 from alice.hud import PORT, client
 
 IDLE_STOP = 600.0  # seconds with nothing drawn before a HUD started here closes again
+DRAWN = 60.0  # seconds a drawing may still be looked at
 START_WAIT = 4.0  # seconds to wait for a HUD started here to listen, so the first drawing isn't lost
 WATCH_EVERY = 30.0
 
@@ -64,6 +66,7 @@ class OnDemandHud:
         self._lock = threading.Lock()
         self._watcher: threading.Thread | None = None
         self._cfg: Any = None  # the last config given: Preview's steps draw without one at hand
+        give_back.track(self)
 
     def _data(self, cfg: Any) -> dict[str, Any]:
         if cfg is not None:
@@ -123,10 +126,17 @@ class OnDemandHud:
         self._watch()
         return ""
 
-    def stop_if_idle(self) -> bool:
-        """Close a HUD started here after IDLE_STOP seconds with nothing drawn; True if it was closed."""
+    gives = "hud"
+
+    def give_back(self) -> str:
+        if self.sv is None:
+            return ""
+        return give_back.FREED if self.stop_if_idle(DRAWN) else give_back.BUSY
+
+    def stop_if_idle(self, after: float = IDLE_STOP) -> bool:
+        """Close a HUD started here after so many seconds with nothing drawn; True if it was closed."""
         with self._lock:
-            if self.sv is None or self.clock() - self.last < IDLE_STOP or self.wanted():
+            if self.sv is None or self.clock() - self.last < after or self.wanted():
                 return False
             sv, self.sv = self.sv, None
             client.for_drawing(self.port, False)

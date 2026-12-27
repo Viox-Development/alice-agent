@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from alice import give_back
 from alice.config import alice_home
 
 VIEWPORT = (1366, 900)
@@ -248,6 +249,27 @@ def _idle_watch() -> None:
             if _running() and time.time() - _last_used > IDLE_SHUTDOWN:
                 _shutdown()
                 return
+
+
+class _Hidden:
+    """This browser, for `/free` (alice/give_back.py): no page stays open in it, so between two pages nothing needs it."""
+
+    gives = "browser"
+
+    def give_back(self) -> str:
+        if not _running():
+            return ""
+        if not _render_lock.acquire(blocking=False):
+            return give_back.BUSY
+        try:
+            with _lock:
+                _shutdown()
+        finally:
+            _render_lock.release()
+        return give_back.FREED
+
+
+_hidden = give_back.track(_Hidden())
 
 
 class _Tab:

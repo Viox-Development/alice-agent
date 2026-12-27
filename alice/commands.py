@@ -73,6 +73,7 @@ BUILTINS: dict[str, str] = {
     "recap": "A short summary of where this chat is",
     "stop": "Stop the running job",
     "doctor": "Check the setup: models, keys, optional packages",
+    "free": "Give back the memory ALICE isn't using, before a game or a local model",
     "config": "Open the settings (also /settings)",
     "permissions": "Permission rules and modes",
     "tasks": "Background tasks and the approval box",

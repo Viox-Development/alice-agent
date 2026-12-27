@@ -81,6 +81,53 @@ def test_a_page_with_something_in_it_stays_and_is_asked_again_a_minute_later(say
     assert r.asked == 2 and r.did == ["closed"]
 
 
+def test_asked_for_its_memory_it_rests_as_soon_as_it_is_minimized():
+    r = Rest()
+    r.soon()
+    r.after_s(30)
+    assert not r.asked  # still open
+    r.down = True
+    r.after_s(1)
+    assert r.did == ["closed"]
+    r.down = False
+    r.after_s(1)
+    r.down = True
+    r.after_s(1)
+    r.after_s(300)
+    assert r.did == ["closed", "opened"]  # once: after that it waits its usual time again
+
+
+def test_asked_for_its_memory_while_a_job_runs_in_it_it_is_asked_again_shortly():
+    r = Rest("")
+    r.down = True
+    r.soon()
+    r.after_s(1)
+    r.after_s(2)
+    assert r.asked == 1 and not r.did
+    r.says = WAS
+    r.after_s(4)
+    assert r.asked == 2 and r.did == ["closed"]
+
+
+def test_a_window_minimized_long_after_it_was_asked_waits_its_usual_time():
+    r = Rest()
+    r.soon()
+    r.after_s(601)
+    r.down = True
+    r.after_s(1)
+    r.after_s(500)
+    assert not r.asked and not r.did
+
+
+def test_the_page_passes_the_wish_on_to_its_window():
+    seen = []
+    p = window.WindowPage({})
+    p.rest()  # an app-mode browser window has nothing to ask
+    p._rest = SimpleNamespace(soon=lambda: seen.append(1))
+    p.rest()
+    assert seen == [1]
+
+
 def test_it_is_off_with_0_and_where_there_is_no_webview2(monkeypatch):
     started = []
     monkeypatch.setattr(window.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: started.append(kw["name"])))
@@ -191,6 +238,40 @@ out.after = rest();
 """.replace("FAILS", "true" if fails else "false"), place="pc")
     assert out["talking"] is False and out["writing"] is False and out["after"] is True
     assert out["text"] == ("" if fails else "hello")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_page_tells_its_window_and_a_browser_has_none_to_tell(server):  # noqa: F811
+    out = page(server, """
+const H = p.get("handlers");
+H.rest();
+out.told = 0;
+p.win.pywebview = { api: { rest: () => { out.told += 1; } } };
+H.rest();
+""", place="pc")
+    assert out["told"] == 1, out
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_button_in_the_settings_says_what_came_back(server):  # noqa: F811
+    out = page(server, """
+p.get('showSettings("system")');
+await p.settle(400);
+const find = () => p.doc.body.querySelectorAll("button").find((b) => p.text(b) === "Free up");
+press(find());
+await p.settle(50);
+out.off = find().disabled;
+out.busy = p.$$("[role=progressbar]").length;
+go({ ok: true, text: "12 MB of memory are free again." });
+await p.settle(200);
+out.said = p.$$(".sx-note").map((n) => p.text(n));
+out.on = !find().disabled;
+""", place="pc", before="""
+var go;
+answers["/api/system/action"] = (b) => { out.asked = b; return new Promise((r) => { go = r; }); };
+""")
+    assert out["asked"] == {"action": "free_memory"} and out["off"] and out["busy"] == 1
+    assert "12 MB of memory are free again." in out["said"] and out["on"], out
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")

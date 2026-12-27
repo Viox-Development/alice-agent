@@ -1013,6 +1013,16 @@ async function moreCommand(cmd, arg) {
       if (S.busy) stop(); else toast(_("Nothing is running"));
       return true;
     case "doctor": showSettings("health"); return true;
+    case "free": {
+      toast(_("Giving memory back…"));
+      const r = await api("/api/system/action", { action: "free_memory" });
+      if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return true; }
+      const card = el("div", "btw-card");
+      card.append(el("div", "btw-q", _("Free up memory")), ...r.text.split("\n").map((t) => el("div", "btw-a", t)));
+      add(card);
+      toBottom(true);
+      return true;
+    }
     case "config": case "settings": showSettings("general"); return true;
     case "permissions": showSettings("permissions"); return true;
     case "tasks": goSection("tasks"); return true;

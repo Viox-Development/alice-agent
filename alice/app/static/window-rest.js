@@ -24,6 +24,9 @@ function aliceRest() {
   });
 }
 
+// /free: the window needn't wait for its idle time (window.py WindowPage.rest). In a browser there is no window to ask.
+function aliceRestSoon() { const w = winApi(); if (w && w.rest) w.rest(); }
+
 // window.aliceWas: what aliceRest() said before the browser was closed (window.py puts it here before any script runs)
 ((was) => was && window.addEventListener("load", () => {
   let left = 60, pressed = false;

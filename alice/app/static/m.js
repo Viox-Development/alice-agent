@@ -975,6 +975,13 @@ async function phoneMore(cmd, arg) {
       openSheet((c) => c.append(el("h3", "", _("Recap")), el("p", "sub", r.text)));
       return true;
     }
+    case "free": {
+      toast(_("Giving memory back…"));
+      const r = await api("/api/system/action", { action: "free_memory" });
+      if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return false; }
+      openSheet((c) => c.append(el("h3", "", _("Free up memory")), ...r.text.split("\n").map((t) => el("p", "sub", t))));
+      return true;
+    }
     case "stop":
       if (!S.busy) { toast(_("Nothing is running")); return true; }
       await api("/api/stop", { sid: S.sid });

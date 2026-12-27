@@ -268,3 +268,15 @@ def test_main_prints_json_table_and_repeats(monkeypatch):
     assert json.loads(lines[-1]) == m and calls == [0]
     assert rs.main(["--every", "5"], lines.append, measure_fn, sleeps.append) == 0
     assert lines[-1] == "No ALICE process is running." and sleeps == [5] and calls == [0, 2, 2]
+
+
+def test_the_parents_are_read_once_for_all_processes():
+    """One "ppid" on Windows reads the table of all processes: asked for each, a measurement took over a minute."""
+    asked = []
+    ps = SimpleNamespace(_ppid_map=lambda: asked.append("table") or {7: 3},
+                         process_iter=lambda attrs: asked.append(attrs) or [
+                             SimpleNamespace(info={"pid": 7, "name": "a.exe", "cmdline": ["a"]}),
+                             SimpleNamespace(info={"pid": 8, "name": "b.exe", "cmdline": None})])
+    procs = rs.read_processes(ps)
+    assert asked == ["table", ["pid", "name", "cmdline"]]
+    assert procs[7].ppid == 3 and procs[8].ppid == 0  # 8 started after the table was read
