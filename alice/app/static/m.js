@@ -882,6 +882,11 @@ const PC_COMMANDS = ["compact", "rewind", "usage", "cwd", "tools", "mcp", "memor
 async function phoneCommand(text) {
   const [first, ...rest] = text.slice(1).split(/\s+/);
   const cmd = first.toLowerCase(), arg = rest.join(" ").trim();
+  const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run phoneCommand() alone)
+  // What a command needs of the backend; where that is missing, it says so instead of asking and being refused.
+  const op = { clear: "clear", plan: "mode", mode: "mode", think: "thinking", rewind: "rewind", export: "session/export",
+    rename: "session/rename", recap: "recap", help: "commands" }[PHONE_ALIASES[cmd] || cmd];
+  if (op && AB.can && !AB.can(op)) { toast(_("Not available in the cloud yet")); return true; }
   switch (cmd) {
     // /clear empties the phone's open chat in place; /new opens a fresh one (a running job goes on in its own chat).
     case "clear":
@@ -912,7 +917,7 @@ async function phoneCommand(text) {
       return true;
     }
     case "model": {
-      if (!arg) { modelSheet(); return true; }
+      if (!arg || AB.kind === "cloud") { modelSheet(); return true; }  // a cloud chat's model is picked from its list
       const ref = arg.includes(":") ? arg : "reset";
       const r = await api("/api/model", { role: "brain", ref, sid: S.sid });
       if (!r || r.ok === false) { toast((r && r.error) || _("could not change")); return false; }
@@ -1284,7 +1289,7 @@ function historySheet() {
       o.addEventListener("contextmenu", (e) => { e.preventDefault(); closeSheet(); sessionMenu(s); });
       c.appendChild(o);
     }
-    c.appendChild(el("p", "sub", _("Long-press: rename, pin, move or delete.")));
+    c.appendChild(el("p", "sub", AliceBackend.can("session/rename") ? _("Long-press: rename, pin, move or delete.") : _("Long-press: move or delete.")));
   });
 }
 /* Moving a chat between the computer and the account's cloud (#1055). The computer does it (/api/session/move,
@@ -1335,7 +1340,10 @@ async function cloudChatsSheet() {
   loadSessions();
 }
 async function sessionMenu(s) {
-  const v = await pickSheet(s.title || _("(empty)"), "", [["rename", _("Rename")], ["pin", s.pinned ? _("Unpin") : _("Pin")], ...moveOptions(s), ["del", _("Delete")]]);
+  const v = await pickSheet(s.title || _("(empty)"), "", [
+    ...(AliceBackend.can("session/rename") ? [["rename", _("Rename")]] : []),
+    ...(AliceBackend.can("session/pin") ? [["pin", s.pinned ? _("Unpin") : _("Pin")]] : []),
+    ...moveOptions(s), ["del", _("Delete")]]);
   if (v === "move") moveChat(s);
   if (v === "rename") renameSession(s);
   if (v === "pin") { await api("/api/session/pin", { id: s.id, pinned: !s.pinned }); loadSessions(); }

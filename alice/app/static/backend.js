@@ -501,6 +501,8 @@
   B.compat = compat;
   B.cmpVersion = cmpVersion;
   B.API = APP_API;
+  // Whether a control's operation can be answered here: the screens don't show what the cloud chat doesn't have.
+  B.can = (op) => B.kind !== "cloud" || CLOUD_OPS.GET.includes(op) || CLOUD_OPS.POST.includes(op);
   B.newId = () => uuid4();
   // The phone's open chat is kept per backend: a PC's chat id means nothing to the cloud, nor one account's to another.
   B.sidKey = B.kind === "cloud" || B.kind === "web" ? `alice.sid.${B.kind}-${B.account}` : "alice.sid";
