@@ -892,7 +892,7 @@ class ScreenSession(LiveSession):
 # ------------------------------------------------------------------ "Hey Alice"
 class OneModelSession(ScreenSession):
     prefers_audio = True  # it hears the sentence itself: no local transcript is waited for
-    REUSE = 2 * 3600.0  # s after the last conversation: no connection is opened ahead
+    REUSE = 2 * 3600.0  # s after the last conversation, or after ALICE has started: no connection is opened ahead
     COUNTED = 240.0  # s: the same for a model whose sessions Google counts on a free key; two idle hours took the day's
     EVERY = 5.0
 
