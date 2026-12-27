@@ -56,7 +56,7 @@ def connect(url: str) -> Any:
 
 def _start(args: list[str]) -> tuple[subprocess.Popen, int, int]:
     """(the browser, the end ALICE reads, the end ALICE writes)"""
-    from alice import procgroup
+    from alice import procgroup, runtime
 
     theirs_in, ours_out = os.pipe()
     ours_in, theirs_out = os.pipe()
@@ -73,7 +73,7 @@ def _start(args: list[str]) -> tuple[subprocess.Popen, int, int]:
             kw["startupinfo"] = subprocess.STARTUPINFO(lpAttributeList={"handle_list": ends})  # these and no others
             kw["creationflags"] = subprocess.CREATE_NO_WINDOW
         else:
-            args = [sys.executable, "-I", "-S", "-c", _POSIX_START, str(theirs_in), str(theirs_out), *args]
+            args = [str(runtime.console_python()), "-I", "-S", "-c", _POSIX_START, str(theirs_in), str(theirs_out), *args]
             kw["pass_fds"] = (theirs_in, theirs_out)
         return procgroup.popen(args, **kw), ours_in, ours_out
     except BaseException:
@@ -104,8 +104,8 @@ class _Client:
 
 class Browser:
     def __init__(self, args: list[str], wait: float = 15.0):
-        """Start a browser: args[0] is the program, the last one the page. OSError when it doesn't answer; it is
-        ended then."""
+        """Start a browser: args[0] is the program, the last one the page. ConnectionError when it doesn't answer;
+        it is ended then."""
         from websockets.sync.server import serve
 
         self.closed = False
@@ -223,8 +223,11 @@ class Browser:
         with self._write:
             if self.closed:
                 raise ConnectionError("the browser closed")
-            while raw:
-                raw = raw[os.write(self._out, raw):]
+            try:
+                while raw:
+                    raw = raw[os.write(self._out, raw):]
+            except OSError as e:  # Windows has another error for this than a broken pipe
+                raise ConnectionError("the browser closed") from e
 
     def command(self, method: str, params: dict[str, Any] | None = None, timeout: float = 5.0) -> dict[str, Any]:
         answer: Future = Future()

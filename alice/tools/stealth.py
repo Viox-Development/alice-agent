@@ -211,7 +211,7 @@ def _launch() -> None:
         _pipe = cdp_pipe.Browser(args)
         _proc = _pipe.proc
         info = _http("/json/version")
-    except OSError as e:
+    except ConnectionError as e:
         _shutdown()
         raise RenderError("the hidden browser did not open") from e
     # patchright: the real UA minus "HeadlessChrome" (a dead giveaway on every request header).

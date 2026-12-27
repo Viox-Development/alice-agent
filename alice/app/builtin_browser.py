@@ -349,7 +349,7 @@ class BuiltinBrowser:
                 *os.environ.get("ALICE_BROWSER_FLAGS", "").split(), "about:blank"]
         try:
             self.pipe = cdp_pipe.Browser(args)
-        except OSError as e:
+        except ConnectionError as e:
             raise BrowserError(_("the built-in browser did not open")) from e
         self.proc = self.pipe.proc
 

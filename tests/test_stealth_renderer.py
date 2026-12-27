@@ -458,7 +458,7 @@ def test_launch_without_sandbox_when_asked(launch, monkeypatch):
 
 
 def test_launch_gives_up_and_stops_the_browser_when_it_never_answers(launch):
-    launch.answers = deque([OSError("refused")])
+    launch.answers = deque([ConnectionError("did not answer")])
     with pytest.raises(stealth.RenderError, match="did not open"):
         stealth._launch()
     assert stealth._proc is None and stealth._pipe is None and launch.closed and not launch.threads
