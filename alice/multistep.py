@@ -81,6 +81,7 @@ class Step:
     status: str = "pending"  # pending | running | done | failed | skipped
     result: str = ""
     tries: int = 0
+    unsure: bool = False  # it was tried, and nobody could say that it worked
 
 
 @dataclass
@@ -309,10 +310,17 @@ class TaskRunner:
         ok, why = outcome(report, RESULT_KEY, RESULT_YES)
         if ok is False or self.stopped.is_set():
             return False, why
-        if not step.check:
+        if ok and not step.check:
             return True, why
-        verdict = self._ask(VERIFY.format(step=step.goal, check=step.check, report=why[:600]), verify=True, steps=6)
-        vok, vwhy = outcome(verdict, VERIFY_KEY, VERIFY_YES)
+        # No RESULT line (an empty or cut-off reply) is no "done": then the step is looked at too, whether the plan asked for it or not
+        look = VERIFY.format(step=step.goal, check=step.check or "the step is done", report=why[:600] or "(it said nothing)")
+        for _again in range(2):
+            vok, vwhy = outcome(self._ask(look, verify=True, steps=6), VERIFY_KEY, VERIFY_YES)
+            if vok is not None or self.stopped.is_set():
+                break
+        if vok is None:
+            step.unsure = True
+            return False, f"not confirmed: it was tried, but nobody could say that it worked. {vwhy}".rstrip()
         if vok is False:
             return False, f"could not verify: {vwhy}"
         return True, why
@@ -356,7 +364,7 @@ class TaskRunner:
                 if ok:
                     break
                 self.log(_("step {n} failed (try {tries}): {reason}", n=n, tries=step.tries, reason=reason[:200]))
-                if step.risky:  # do not retry an irreversible step on our own, so it is not sent twice
+                if step.risky or step.unsure:  # an irreversible step, or one that may have worked, is not done twice on our own
                     break
             step.result = reason[:500]
             step.status = "done" if ok else "failed"
@@ -378,10 +386,11 @@ class TaskRunner:
             status = "fail"
         lines = [f"{status}: {ok}/{len(steps)} steps done"]
         for i, s in enumerate(steps, 1):
-            mark = {"done": "✓", "failed": "✗", "skipped": "-", "running": "~"}.get(s.status, " ")
+            mark = "?" if s.unsure else {"done": "✓", "failed": "✗", "skipped": "-", "running": "~"}.get(s.status, " ")
             lines.append(f"{mark} {i}. {s.goal}" + (f" -> {s.result}" if s.result else ""))
         if status != "done":
-            lines.append("Tell the user at which step it stopped and why; don't say steps that weren't done were done.")
+            lines.append("Tell the user at which step it stopped and why; don't say steps that weren't done were done."
+                         + (" A step with ? may have worked: say that you could not check it." if any(s.unsure for s in steps) else ""))
         return "\n".join(lines)
 
     def status_text(self) -> str:
