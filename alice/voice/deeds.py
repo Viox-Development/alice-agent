@@ -92,6 +92,14 @@ def says_it_acts(text: str, asked: str = "") -> bool:
     return any(not _NO_DEED.match(m.group(0)) for rx in (_DID, _DOES) for m in rx.finditer(text))
 
 
+_OVER = re.compile(r"(^|[.,!] ?)((hepsi|i[şs]te|evet|tamam|bu da) )?oldu( bile| art[ıi]k)?\s*([.,!]|$)", re.I)
+
+
+def says_done(text: str) -> bool:
+    """"Oldu." alone. It can also mean "all right", so it only counts as a claim where the last step says that it failed."""
+    return bool(_OVER.search(" ".join((text or "").split())))
+
+
 # Any "no" at all. What it is about nobody has to know here: it only decides whether the model looks once more.
 _NO = re.compile(r"\b\w+m[ae](d[ıi]|m[ıi][şs])\w*\b|\b\w+m[ıiuü]yor\w*\b|\b(yok|de[ğg]il|c[ıi]k|hay[ıi]r|olmaz|maa?lesef|imk[âa]ns[ıi]z|\w+s[ıi]z)\b|"
                  r"\b\w+n['’]t\b|\b(cannot|not|no|nope|unable|fail\w*|unfortunately)\b", re.I)
