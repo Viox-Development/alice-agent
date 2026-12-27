@@ -342,6 +342,9 @@ kill_switch = true
 never_capture_apps = []
 # Apps ALICE sees only when the task names them as its target ("fill the form in KeePass"); blacked out otherwise.
 private_target_only = []
+# Password managers' own windows (1Password, Bitwarden, KeePass...) are private too, without being listed: blacked out unless
+# the task names them. false: ALICE sees them like any other app.
+hide_password_managers = true
 # true keeps raw recordings for debugging (the last sentences' audio in ~/.alice/voice/recent). Off: raw audio and
 # screenshots are never written to disk.
 debug_trace = false

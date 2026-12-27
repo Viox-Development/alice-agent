@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -91,10 +92,14 @@ def of(title: str, process: str) -> dict[str, list[str]]:
     rows = load()
     if not rows:
         return {}
-    words = f" {norm(app_name(title))} {norm(process).removesuffix('.exe')} ".replace("-", " ").replace("_", " ")
-    page = f" {norm(title)} ".replace("|", " ") if _browser(title, process) else ""  # a site is in the page's own title
-    return {app: notes for app, notes in rows.items() if f" {norm(app)} " in words or page and page.rstrip().split(" - ")[:-1]
-            and any(part.strip() == norm(app) or part.strip().endswith(" " + norm(app)) for part in page.split(" - ")[:-1])}
+    own = [_plain(app_name(title)), _plain(process.removesuffix(".exe"))]
+    # A site puts its name last, right before the browser's: "Inbox (3) - Gmail - Google Chrome". There it has to be all of that part
+    site = _plain(re.sub(r"^\(\d+\) ", "", (re.split(r" [-–—|•·] ", title)[:-1] or [""])[-1])) if _browser(title, process) else ""
+    return {app: notes for app, notes in rows.items() if (name := _plain(app)) and (name == site or any(f" {name} " in f" {n} " for n in own))}
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", norm(text)).split())
 
 
 def _browser(title: str, process: str) -> bool:
