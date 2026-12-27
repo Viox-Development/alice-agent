@@ -185,6 +185,7 @@ def test_the_vaults_skills_are_gone_while_the_memory_is_off(home, workdir, monke
     monkeypatch.setattr(kasa, "supported", lambda: True)
     monkeypatch.setattr(kasa, "skills_dir", lambda: vault)
     assert "beyin" in skills.load_skills(workdir)
+    home.mkdir(parents=True, exist_ok=True)
     (home / "config.toml").write_text("[memory]\nenabled = false\n", encoding="utf-8")
     assert "beyin" not in skills.load_skills(workdir)
 
