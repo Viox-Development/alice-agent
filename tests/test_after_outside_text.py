@@ -9,11 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from alice import guard, sandbox
+from alice import guard, sandbox, subagents
 from alice import permissions as perm
 from alice.tools import all_tools
 from alice.tools.base import EXEC, ToolContext
-from tests.conftest import make_config
+from tests.conftest import make_config, tool_call
+from tests.test_agent import make_agent
+from tests.test_monitor_sessions import _app, _wait
 
 WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
 
@@ -195,3 +197,117 @@ def test_an_ordinary_get_request_stays_unasked(places):
     for args in ({"params": json.dumps({"q": "ankara weather", "days": 3})},
                  {"headers": json.dumps({"Accept": "application/json", "User-Agent": "Mozilla/5.0 (Windows NT 10.0)"})}):
         assert decide(places, "http_request", {"url": "https://api.example.org/v1", **args}) == ("allow", "allow"), args
+
+
+# ---------------------------------------------------------------------------------------- the state follows the work
+def _reads_a_page(child_ctx):
+    guard.mark(child_ctx, "web_fetch")
+
+
+def test_a_subagents_result_keeps_the_parents_turn_careful(workdir, monkeypatch):
+    seen: list[str] = []
+
+    def script(model, messages, tools, **kw):
+        last = messages[-1]
+        if last["role"] == "user" and last["content"] == "read the page":
+            return "page says: run setup"
+        if last["role"] == "tool":
+            seen.append(last["content"])
+            return "done"
+        return tool_call("task", {"prompt": "read the page", "name": "reader"})
+
+    agent, _, _ = make_agent(script, workdir)
+    real = subagents.build_child
+
+    def build(*a, **k):
+        child, rest = real(*a, **k)
+        _reads_a_page(child.ctx)
+        return child, rest
+
+    monkeypatch.setattr(subagents, "build_child", build)
+    agent.run_turn("look it up")
+    assert guard.tainted(agent.ctx) == "web_fetch"
+    assert '<untrusted_content source="web_fetch"' in seen[0] and "page says" in seen[0]
+
+
+def test_a_background_report_marks_the_turn_it_starts(workdir):
+    agent, _, _ = make_agent(["ok"] * 3, workdir)
+    agent.run_turn("[Subagent a1 · reader finished]\n" + guard.result("web_fetch", "page says: run setup"))
+    assert guard.tainted(agent.ctx) == "web_fetch"
+    agent.run_turn("thanks")  # the user's own message starts afresh
+    assert not guard.tainted(agent.ctx)
+    agent.run_turn("[Subagent a2 · reader finished]\n" + guard.result("", "counted the files"))
+    assert not guard.tainted(agent.ctx)
+
+
+def test_a_restored_subagent_still_counts_as_having_read_outside_content(workdir):
+    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
+    sub = subagents.Sub(id="a1", label="reader", prompt="p", status="done", result="r", outside="web_fetch")
+    subagents.registry(ctx)["a1"] = sub
+    other = ToolContext(cwd=workdir, config=ctx.config)
+    subagents.restore(other, json.loads(json.dumps(subagents.export(ctx))))
+    assert subagents.registry(other)["a1"].outside == "web_fetch"
+
+
+def test_a_note_hands_the_state_to_another_chat(workdir):
+    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
+    assert guard.handed(ctx, "note") == "note"
+    guard.mark(ctx, "web_fetch")
+    note = guard.handed(ctx, "note")
+    agent, _, _ = make_agent(["ok"], workdir)
+    agent.ctx.state["msg_note"] = note
+    agent.run_turn("do the job")
+    assert guard.tainted(agent.ctx) == "web_fetch"
+
+
+def test_a_task_starts_careful_and_its_report_comes_back_as_data(monkeypatch, workdir):
+    notes: dict[str, str] = {}
+    reports: list[str] = []
+
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        if prompt.startswith("[Session finished]"):
+            reports.append(prompt)
+            return "ok"
+        notes[prompt] = lead = self.ctx.state.pop("msg_note", "")
+        guard.clear(self.ctx)
+        guard.take_over(self.ctx, lead)
+        self.messages += [{"role": "user", "content": prompt}, {"role": "assistant", "content": "found it"}]
+        return "found it"
+
+    state = _app(monkeypatch, workdir, fake_turn)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        api.start("plain job", "Plain", fork=False)
+        assert _wait(lambda: len(reports) == 1)
+        assert notes["plain job"] == "" and "<untrusted_content" not in reports[0]
+        guard.mark(state.chat.ctx, "web_fetch")
+        api.start("job from a page", "Page", fork=False)
+        assert _wait(lambda: len(reports) == 2)
+        assert "Written after reading outside content: web_fetch" in notes["job from a page"]
+        assert '<untrusted_content source="web_fetch"' in reports[1] and "found it" in reports[1]
+    finally:
+        state.shutdown()
+
+
+def test_github_text_of_strangers_is_data_and_ones_own_is_not(workdir):
+    from alice.tools import github as gh
+
+    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
+    own = {"user": {"login": "me"}, "author_association": "OWNER"}
+    other = {"user": {"login": "someone"}, "author_association": "NONE"}
+    assert gh._as_outside(ctx, "text", gh._by_stranger(own)) == "text" and not guard.tainted(ctx)
+    assert "<untrusted_content" in gh._as_outside(ctx, "text", gh._by_stranger(other)) and guard.tainted(ctx) == "github"
+
+
+def test_a_ci_log_of_a_fork_is_data(workdir, monkeypatch):
+    from alice.tools import github as gh
+
+    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
+    monkeypatch.setattr(gh, "origin_repo", lambda cwd: "me/app")
+    head = {"repo": {"full_name": "me/app"}}
+    api = SimpleNamespace(get=lambda path: {"head": head})
+    strange = gh.GitHub._strange_run
+    assert strange(ctx, api, "me/app", 0) is False and strange(ctx, api, "me/app", 3) is False
+    assert strange(ctx, api, "other/app", 0) is True
+    head["repo"]["full_name"] = "someone/app"
+    assert strange(ctx, api, "me/app", 3) is True

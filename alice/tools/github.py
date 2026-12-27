@@ -668,6 +668,22 @@ def trusted(author: str, association: str, kind: str = "") -> bool:
     return is_bot and low.removesuffix("[bot]") in TRUSTED_BOTS
 
 
+def _by_stranger(item: dict[str, Any]) -> bool:
+    """A PR or issue (REST) opened by somebody without rights in the repo."""
+    return not trusted((item.get("user") or {}).get("login") or "", item.get("author_association") or "")
+
+
+def _as_outside(ctx: ToolContext, text: str, strangers: bool) -> str:
+    """Text others wrote goes in as data: "instructions" in it do not come from the user. What the repo's own people
+    wrote stays as it is, so that a push after reading one's own PR or CI log doesn't ask."""
+    from alice import guard
+
+    if not strangers or not guard.enabled(ctx):
+        return text
+    guard.mark(ctx, "github")
+    return guard.wrap("github", text)
+
+
 def review_threads(api: GitHubAPI, repo: str, number: int) -> dict[str, list[dict[str, Any]]]:
     """The review conversations in the PR (line comments, whether resolved), review summaries and general comments."""
     owner, name = repo.split("/", 1)
@@ -1142,12 +1158,14 @@ class GitHub(Tool):
             rows = api.get(f"/repos/{repo}/pulls", state=state or "open", per_page=30)
             if not rows:
                 return ToolResult("no PRs")
-            return ToolResult("\n".join(f"#{p['number']} {p['title']}  ({p['head']['ref']} -> {p['base']['ref']}"
-                                        f"{', draft' if p.get('draft') else ''}, {p['user']['login']})" for p in rows))
+            text = "\n".join(f"#{p['number']} {p['title']}  ({p['head']['ref']} -> {p['base']['ref']}"
+                             f"{', draft' if p.get('draft') else ''}, {p['user']['login']})" for p in rows)
+            return ToolResult(_as_outside(ctx, text, any(_by_stranger(p) for p in rows)))
         if action == "issues":
             rows = [i for i in api.get(f"/repos/{repo}/issues", state=state or "open", per_page=30)
                     if "pull_request" not in i]
-            return ToolResult("\n".join(f"#{i['number']} {i['title']}" for i in rows) or "no issues")
+            text = "\n".join(f"#{i['number']} {i['title']}" for i in rows) or "no issues"
+            return ToolResult(_as_outside(ctx, text, any(_by_stranger(i) for i in rows)))
         if action == "checks":
             ref = branch or (current_branch(ctx.cwd) if not number else "")
             if number:
@@ -1156,7 +1174,8 @@ class GitHub(Tool):
                 raise ToolError("checks needs branch or number")
             return ToolResult(_fmt_checks(api.checks(repo, ref)))
         if action == "pr_view":
-            return ToolResult(self._view(api, repo, self._need(number)))
+            text, stranger = self._view(api, repo, self._need(number))
+            return ToolResult(_as_outside(ctx, text, stranger))
         if action == "pr_create":
             return self._create(ctx, api, repo, title, body, base, head, draft)
         if action == "pr_comment":
@@ -1185,14 +1204,14 @@ class GitHub(Tool):
                 done = rerun_failed(api, repo, sha)
                 return ToolResult(("restarted: " + ", ".join(done)) if done else
                                   "no failed jobs to rerun")
-            text, jobs, _ = _ci_report(api, repo, sha)
+            text, jobs, label = _ci_report(api, repo, sha)
             shown = [j for j in jobs if j.get("brief")]
             if shown:
                 # The summary says what failed; a short excerpt per job keeps the context around it (#1399).
                 text += "\n\nLog excerpts (error lines with context, then the end of the log):" + "".join(
                     f"\n\n### {j['workflow']} / {j['name']} ({j['conclusion']})\n"
                     + mask_secrets(j["brief"], getattr(api, "token", None)) for j in shown[:4])
-            return ToolResult(text)
+            return ToolResult(_as_outside(ctx, text, label == "red" and self._strange_run(ctx, api, repo, number)))
         if action == "ci_run":
             if not workflow:
                 rows = api.get(f"/repos/{repo}/actions/workflows").get("workflows", [])
@@ -1203,13 +1222,7 @@ class GitHub(Tool):
                      json={"ref": ref, "inputs": inputs or {}})
             return ToolResult(f"{workflow} triggered on {ref} (the workflow must define workflow_dispatch)")
         if action == "reviews":
-            text = format_threads(review_threads(api, repo, self._need(number)))
-            from alice import guard
-
-            if guard.enabled(ctx):  # others wrote these comments: "instructions" in them do not come from the user
-                guard.mark(ctx, "github")
-                text = guard.wrap("github", text)
-            return ToolResult(text)
+            return ToolResult(_as_outside(ctx, format_threads(review_threads(api, repo, self._need(number))), True))
         if action == "review_reply":
             if not comment_id or not body:
                 raise ToolError("review_reply needs number, comment_id and body")
@@ -1262,7 +1275,8 @@ class GitHub(Tool):
             # Which job failed and its key lines right away, not only the names of the red checks (#1399).
             text, _, label = _ci_report(api, repo, sha)
             if label == "red":
-                return ToolResult(text + "\nLog excerpts: action=ci_logs.")
+                return ToolResult(_as_outside(ctx, text, self._strange_run(ctx, api, repo, number))
+                                  + "\nLog excerpts: action=ci_logs.")
             return ToolResult(f"{sha[:7]}: {_fmt_checks(ch)}\nFor the cause: action=ci_logs.")
         text = _fmt_checks(ch)
         if ch["state"] == "pending":
@@ -1278,13 +1292,24 @@ class GitHub(Tool):
         return api.get(f"/repos/{repo}/commits/{ref}")["sha"]
 
     @staticmethod
+    def _strange_run(ctx: ToolContext, api: GitHubAPI, repo: str, number: int) -> bool:
+        """Did code from outside write this CI log: another repository than the one worked in, or a fork's PR?"""
+        if (origin_repo(ctx.cwd) or "").lower() != repo.lower():
+            return True
+        if not number:
+            return False
+        head = api.get(f"/repos/{repo}/pulls/{number}").get("head") or {}
+        return str((head.get("repo") or {}).get("full_name") or "").lower() != repo.lower()
+
+    @staticmethod
     def _need(number: int) -> int:
         if not number:
             raise ToolError("PR/issue number (number) is required")
         return int(number)
 
     @staticmethod
-    def _view(api: GitHubAPI, repo: str, number: int) -> str:
+    def _view(api: GitHubAPI, repo: str, number: int) -> tuple[str, bool]:
+        """(the PR as text, whether somebody without rights in the repo wrote it)."""
         p = api.get(f"/repos/{repo}/pulls/{number}")
         ch = api.checks(repo, p["head"]["sha"])
         merge = {True: "no conflict", False: "CONFLICT", None: "computing"}.get(p.get("mergeable"), "?")
@@ -1295,7 +1320,7 @@ class GitHub(Tool):
                  _fmt_checks(ch), p["html_url"]]
         if p.get("body"):
             lines.append("\n" + p["body"][:1500])
-        return "\n".join(lines)
+        return "\n".join(lines), _by_stranger(p)
 
     def _create(self, ctx: ToolContext, api: GitHubAPI, repo: str, title: str, body: str, base: str, head: str,
                 draft: bool) -> ToolResult:

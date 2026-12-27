@@ -1243,6 +1243,8 @@ class Agent:
                 self.ctx.state["workflow_budget"] = thinking.token_target(user_text)
                 self.ctx.state["workflow_budget_runs"] = []
         lead = str(self.ctx.state.pop("msg_note", "") or "")
+        if lead and not self.is_child:
+            guard.take_over(self.ctx, lead)
         if lead:  # read by the model only: the chat shows what was written (_display below)
             content_text = f"{lead}\n{content_text}"
         if self.permissions.mode == "plan" and not self.is_child:
@@ -1938,6 +1940,8 @@ class Agent:
         """Add pending user messages to the conversation. Called only after tool results (no message goes between
         tool_calls and their results). True if anything was added. The lock is held until they are in the history:
         a quick reply arriving meanwhile (note_reply) finds its message either in the inbox or in the history."""
+        from alice import guard
+
         delivered: list[str] = []
         with self._inbox_lock:
             items, self._inbox = self._inbox, []
@@ -1947,6 +1951,7 @@ class Agent:
                 self._mark_background(text)
                 reply = self._replies.pop(text, "")
                 head = self._steer_notes.pop(text, "") or STEER_HEAD
+                guard.take_over(self.ctx, head)
                 pastes = self.pastes.pop(text, None)
                 body = f"{_answered_note(reply) if reply else head}\n{tag_pastes(text, pastes) if pastes else text}"
                 content: Any = body
@@ -2924,12 +2929,12 @@ class Agent:
         return f" Other models you can give them: {', '.join(others)}." if others else ""
 
     def _mark_background(self, text: str) -> None:
-        """A workflow result that contains outside content arrives as a message, not as a tool result: the turn that
-        reads it counts as tainted all the same (see guard)."""
+        """A workflow's, subagent's or task's result that contains outside content arrives as a message, not as a tool
+        result: the turn that reads it counts as tainted all the same (see guard)."""
         from alice import guard
 
-        if thinking.from_background(text) and "<untrusted_content" in text:
-            guard.mark(self.ctx, "workflow")
+        if thinking.from_background(text) and (source := guard.carried(text)):
+            guard.mark(self.ctx, source)
 
     def _cache_ttl_choice(self) -> str:
         """Claude API cache TTL for this session: "5m" or "1h", latched on first use.
