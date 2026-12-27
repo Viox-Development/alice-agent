@@ -59,6 +59,7 @@ class Sub:
     telling: bool = False  # in the background: its result is not in the chat yet
     outside: str = ""  # where it read outside content, if it did: its result is data then (alice/guard.py)
     model: str = ""  # the first model of its chain when it started (subagents list/show, #1389); empty: not known
+    asked: threading.Event = field(default_factory=threading.Event)  # stop() was called during this turn
 
     def snapshot(self) -> dict[str, Any]:
         now = self.ended or time.time()
@@ -391,6 +392,7 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
         if sub.status == "running":
             raise ToolError(f"{sub.id} is still running; wait for it to finish or stop it")
         prev_status, sub.status = sub.status, "running"
+        sub.asked.clear()  # a stop of the turn before is not one of this turn
     if sub.child is None:  # app was reopened: the subagent is re-created with its conversation from the record
         parent = ctx.state.get("agent")
         try:
@@ -429,6 +431,8 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
     idle = ctx.state.get("procs_idle")  # a task that waited for it (or a chat kept open for it) hears it is over
     parent = ctx.state.get("agent")
     sub.telling = sub.background
+    # run_turn clears the stop flag as it begins: a stop before the thread got that far was lost, and the job ran on
+    sub.child.stop_check = sub.asked.is_set
 
     def run() -> None:
         try:
@@ -473,6 +477,7 @@ def wait(sub: Sub, cancelled: Callable[[], bool]) -> None:
 def stop(sub: Sub) -> bool:
     if sub.status != "running" or sub.child is None:
         return False
+    sub.asked.set()
     sub.child.stop()
     return True
 

@@ -34,7 +34,9 @@ def server(tmp_path):
 # --------------------------------------------------------------------------------------------------------- requests
 @pytest.mark.parametrize("body", [
     b'{"a":' + b"[" * 100_000, b'{"a":' + b"9" * 5000 + b"}", b'{"a":"\\ud800"}', b'{"a":"\xed\xa0\x80"}', b"[1]", b"nope",
-    b'{"a":[' + b"1," * (ap.MAX_VALUES + 1) + b"1]}", "{}".encode("utf-16")])
+    b'{"a":[' + b"1," * (ap.MAX_VALUES + 1) + b"1]}", "{}".encode("utf-16")],
+    # by name: pytest would write the bytes themselves into the id (tests/conftest.py)
+    ids=["deep", "long-number", "surrogate-escape", "surrogate-bytes", "list", "not-json", "many-values", "utf-16"])
 def test_a_body_that_isnt_plain_json_gets_a_400(server, body):
     with pytest.raises(ValueError) if body != b"[1]" else _nothing():
         ap.load_json(body)

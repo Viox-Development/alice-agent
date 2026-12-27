@@ -98,6 +98,9 @@ def tls(tmp_path):
 @pytest.fixture(autouse=True)
 def test_servers_are_not_this_computer(monkeypatch):
     monkeypatch.setattr(spare, "_is_local", lambda host: False)
+    # The product gives an early line 5 s and then does without it. These tests are about the line, not its speed, and a
+    # loaded Windows runner has taken longer than that for a handshake with this very computer.
+    monkeypatch.setattr(spare, "CONNECT", 30.0)
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         monkeypatch.delenv(name, raising=False)
 

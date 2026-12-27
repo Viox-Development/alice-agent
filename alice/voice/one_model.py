@@ -1315,14 +1315,15 @@ class OneModelSession(ScreenSession):
         self._trouble(why)
 
     # -------------------------------------------------------------- the hands
-    def _run_call(self, ws: Any, fc: dict[str, Any]) -> None:
+    def _run_call(self, ws: Any, fc: dict[str, Any]) -> bool | None:
+        """False: nothing was run and nothing is sent for it, so no answer of the model comes of it."""
         self._waiting -= 1
         if str(fc.get("id")) in self.gone:
             self.log(f"live {fc.get('name')} not run: the user said something else meanwhile")
-            return
+            return False
         if fc.get("id") and str(fc["id"]) in self._ran:
             self.log(f"live {fc.get('name')} not run: the same call came twice")
-            return
+            return False
         self._ran.add(str(fc.get("id")))
         fc = {**fc, "args": seen_args(str(fc.get("name") or ""), fc.get("args") or {})}
         self._idle = 0
@@ -1335,8 +1336,7 @@ class OneModelSession(ScreenSession):
             self._put_off -= 1
             why = why or ("" if self._is_read(fc) else Agent.LOOK_FIRST)
         if why:
-            ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                {"id": fc.get("id"), "name": fc.get("name"), "response": {"result": why}}]}}))
+            self._send_result(ws, fc.get("id"), fc.get("name"), why)
             return
         if not self._is_read(fc):
             self._taken_up()
