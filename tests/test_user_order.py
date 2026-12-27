@@ -133,6 +133,74 @@ def test_a_broken_file_is_no_rules():
     assert standing.rules() == [] and standing.live_rows() == []
 
 
+@pytest.fixture
+def two_rules(monkeypatch):
+    """Two rules and one of the bar's, and break_(): the file can't be read from then on, mend(): it can again."""
+    monkeypatch.setattr("alice.session.SHARING_TRIES", 1)
+    monkeypatch.setattr(standing, "_good", {}, raising=False)
+    standing.add("never", "delete my photos")
+    standing.add("ask_first", "mail someone")
+    standing.save_live([("I clap", "press Send")])
+    file, whole = standing._path(), standing._path().read_text(encoding="utf-8")
+
+    def break_(text="{ half"):
+        file.write_text(text, encoding="utf-8")
+
+    return SimpleNamespace(break_=break_, mend=lambda: break_(whole), file=file)
+
+
+def test_rules_that_cant_be_read_are_not_written_over(two_rules, tmp_path):
+    tool = StandingRule()
+    for text in ("{ half", "[]"):
+        two_rules.break_(text)
+        for do in (lambda: standing.add("go_ahead", "play music"), lambda: standing.remove("x"), lambda: standing.save_live([("a", "b")])):
+            with pytest.raises(OSError):
+                do()
+        for action in ("list", "add"):
+            with pytest.raises(ToolError, match="can't be read|something else"):
+                tool.run(ctx_with(tmp_path, "x", ui=Card(0)), action, kind="never", rule="y")
+        assert two_rules.file.read_text(encoding="utf-8") == text
+    two_rules.mend()
+    assert [r["rule"] for r in standing.rules()] == ["delete my photos", "mail someone"]
+
+
+def test_a_file_that_is_in_use_for_a_moment_is_read_again(two_rules, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr("alice.session.SHARING_TRIES", 5)
+    monkeypatch.setattr("alice.session.SHARING_PAUSE", 0)
+    monkeypatch.setattr("alice.session._WINDOWS", True)
+    real, left = Path.read_text, [2]
+
+    def busy(self, *a, **k):
+        if self.name == "standing_rules.json" and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "in use")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", busy)
+    assert len(standing.rules()) == 2 and left == [0]
+
+
+def test_she_keeps_to_the_rules_she_knows_and_says_so_when_she_knows_none(two_rules, monkeypatch):
+    two_rules.break_()
+    assert "- delete my photos" in standing.for_prompt() and standing.live_rows() == [("I clap", "press Send")]
+    monkeypatch.setattr(standing, "_good", {}, raising=False)  # opened anew
+    assert "can't be read" in standing.for_prompt() and "ask before anything" in standing.for_prompt()
+
+
+def test_the_bar_doesnt_drop_rules_it_was_never_shown(two_rules, monkeypatch):
+    two_rules.break_()
+    monkeypatch.setattr(standing, "_good", {}, raising=False)
+    bar = Rules()
+    assert bar.rows == []
+    two_rules.mend()
+    bar.add("I whistle", "stop")
+    assert Rules().rows == [("I clap", "press Send"), ("I whistle", "stop")]
+    Rules().forget()
+    assert Rules().rows == []
+
+
 def test_the_bars_rules_outlive_it_and_dur_only_rests_them():
     r = Rules()
     r.add("when I clap", "press Send")
