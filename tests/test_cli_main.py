@@ -130,7 +130,7 @@ def test_tool_output_empty_text(out):
     assert "⎿" in out()
 
 
-@pytest.mark.parametrize("answers,expected", [(["", ], "y"), (["evet"], "y"), (["zzz", "h"], "n"),
+@pytest.mark.parametrize("answers,expected", [(["", "y"], "y"), (["evet"], "y"), (["zzz", "h"], "n"),
                                                (["no"], "n"), (["hep"], "a"), (["A"], "a")])
 def test_ask_permission_parses_answers(monkeypatch, out, answers, expected):
     it = iter(answers)
