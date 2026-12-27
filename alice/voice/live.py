@@ -1365,7 +1365,8 @@ class LiveSession(CutIn):
                     if fc.get("name") == "think":
                         self._fill(state, out, fc)  # thinking always takes long: right away
                     self._result_at = None
-                    self._run_call(ws, fc)  # for other tools a filler only if not done in 1.5 s (_late_filler)
+                    if self._run_call(ws, fc) is False:  # for other tools a filler only if not done in 1.5 s (_late_filler)
+                        continue  # not a step: there is no answer to wait for
                     state["tool_done_at"] = time.monotonic()  # the model will see the result and continue: work is ongoing
                     # When the result left, not now: the model's whole answer to it can be here before the call returns,
                     # and was then taken for older than the step, so the conversation waited ANSWER_WAIT for another one.
