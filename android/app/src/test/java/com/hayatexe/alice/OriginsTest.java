@@ -49,4 +49,14 @@ public class OriginsTest {
         assertFalse(Origins.offlinePage("https://evil.example/file:///android_asset/offline.html"));
         assertFalse(Origins.offlinePage(null));
     }
+
+    @Test
+    public void aPageInsideThePageIsNotLoaded() {
+        String page = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+        assertTrue(Origins.innerPage(false, page));
+        assertFalse(Origins.innerPage(true, page));  // the page itself
+        assertFalse(Origins.innerPage(false, "*/*"));  // what the page fetches
+        assertFalse(Origins.innerPage(false, "image/avif,image/webp,*/*;q=0.8"));
+        assertFalse(Origins.innerPage(false, null));
+    }
 }
