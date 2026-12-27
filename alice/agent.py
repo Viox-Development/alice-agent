@@ -2810,9 +2810,21 @@ class Agent:
         dur = time.monotonic() - t0
         if went:  # she is on the other monitor now, and so are her pictures
             res.text = "\n".join([t for t in (res.text, *went) if t])
+        self._app_notes(tool, res)
         self._log_tool_call(tool.name, args, res, dur)
         self._note_seen(tool, args)
         return res
+
+    def _app_notes(self, tool: Tool, res: ToolResult) -> None:
+        """What the user wants in the app that is in front now (alice/app_notes.py), once in a conversation."""
+        from alice import app_notes
+
+        if tool.name in app_notes.STEPS and not res.is_error:
+            try:
+                if told := app_notes.line(self.ctx):
+                    res.text = f"{res.text}\n{told}"
+            except Exception:  # noqa: BLE001 - a note must not cost the step's result
+                log.debug("app notes failed", exc_info=True)
 
     def _note_seen(self, tool: Tool, args: dict[str, Any]) -> None:
         """A tool that opened, closed or moved something: the picture the model has is older than that (alice/tools/stale.py).

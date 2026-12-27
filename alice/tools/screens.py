@@ -517,7 +517,7 @@ def shown(window: Window) -> str:
     policy = privacy.current_policy()
     if policy.active:
         known = next((w for w in privacy.visible_windows() or [] if w.handle == window.handle), None)
-        if known is None or privacy.excluded_app(known, policy):
+        if known is None and policy.listed or known is not None and privacy.excluded_app(known, policy):
             return ""
     return " ".join(window.title.split())[:LENGTH].replace('"', "'")
 

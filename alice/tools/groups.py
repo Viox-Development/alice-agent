@@ -203,7 +203,7 @@ TOOL_HINTS: dict[str, str] = {
     "play": r"piyano|klavyede|\bnota\b|notalar|akor|melodi|ritim|tempo|enstrüman|davul|gitar|\bçal\b|piano|\bnotes?\b|chord|drum|guitar|rhythm|play .*(tune|song|melody)",
     "sketch": r"\bçiz|karala|resmini|resim yap|şema|diyagram|el yazısı|\bboya|draw|sketch|paint|diagram|handwrit",
     "look": r"yakından bak|yakınlaştır|küçük (yazı|simge|ikon)|closer look|zoom in",
-    "clipboard": r"pano|kopyala|yapıştır|clipboard",
+    "clipboard": r"pano|kopyala|yapıştır|clipboard|seçili|seçtiğim|işaretlediğim|selected|selection|highlighted",
     "app": r"whatsapp|instagram|insta\b|tiktok|telegram|dm at|mesaj at|discord'?a yaz",
     "youtube": r"youtube|video|klip|izle|şarkı(yı|sını)? (aç|çal)|\bçal\b",
     "media": r"müzik|şarkı|ne çal|çalıyor|çalan|dinliyorum|ses seviyesi|sesi (aç|kıs|kapat)|duraklat|devam ettir|sonraki|önceki|\bsesi?\b",

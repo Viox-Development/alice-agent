@@ -3077,6 +3077,7 @@ class AppState:
         ("computer_use", "stream_commands"): (True, False),
         ("computer_use", "background_mode"): (True, False),
         ("safety", "kill_switch"): (True, False),
+        ("safety", "hide_password_managers"): (True, False),
         ("safety", "never_capture_apps"): "names",
         ("safety", "private_target_only"): "names",
     }

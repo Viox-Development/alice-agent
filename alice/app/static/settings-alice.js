@@ -819,6 +819,8 @@ SX_DRAW.computer = async () => {
 
   const privacy = sxSection(page, _("Apps ALICE doesn't see"));
   privacy.append(
+    sxLine(_("Hide password managers"), _("1Password, Bitwarden, KeePass and the like are blacked out unless you name them in the task"),
+      sxOnOff(v, "safety", "hide_password_managers", _("Hide password managers"))),
     sxLine(_("Never"), _("Their windows are blacked out of every screenshot and screen tasks on them are refused. Part of the window title or program name, separated by commas"),
       sxNames(v, "safety", "never_capture_apps", _("Never"), "1Password, KeePass"), { stack: true }),
     sxLine(_("Only when the task names them"), _("Seen only when you ask for something in that app, blacked out otherwise"),

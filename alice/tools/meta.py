@@ -625,7 +625,7 @@ def _excluded(cfg: Any) -> bool:
     if not policy.active:
         return False
     win = next(iter(user_windows()), None) if _bar_in_front() else privacy.foreground_window()
-    return win is None or bool(privacy.excluded_app(win, policy))
+    return policy.listed if win is None else bool(privacy.excluded_app(win, policy))
 
 
 def _prepared(ctx: ToolContext, title: str | None) -> Any:
