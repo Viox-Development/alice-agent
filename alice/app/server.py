@@ -1724,6 +1724,9 @@ class AppState:
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
         if name in servers or any(t.startswith(mcp.tool_prefix(name)) for t in self.agent.tools):
             return {"ok": False, "error": _("there is already a server named {name}", name=name)}, 400
+        if other := mcp.same_key(name, spec, servers):
+            return {"ok": False, "error": _("{name} is too close to the name of your server {other}: both keys would be kept "
+                                            "under one name. Choose another name.", name=name, other=other)}, 400
 
         def forget() -> None:
             for k in secrets:
@@ -1755,7 +1758,8 @@ class AppState:
         from alice.resources import idle_seconds
 
         def go() -> tuple[Any, list[Any]]:
-            return mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools), idle_seconds(self.cfg, "mcp_idle_close"))
+            taken = {t for t in self.agent.tools if not t.startswith(mcp.tool_prefix(name))}  # its own are about to be replaced
+            return mcp.connect(name, {**spec, "timeout": 30}, taken, idle_seconds(self.cfg, "mcp_idle_close"))
 
         challenge = ""
         if not again:
@@ -1776,11 +1780,11 @@ class AppState:
         spec = ((self.cfg.data.get("mcp") or {}).get("servers") or {}).get(name)
         if not isinstance(spec, dict) or not spec.get("url") or spec.get("headers"):
             return {"ok": False, "error": _("no such server: {name}", name=name)}, 404
-        self._mcp_leave(name)
         try:
             srv, made = self._mcp_connect(name, spec, again=True)
-        except Exception as e:  # noqa: BLE001 - the answer says why
+        except Exception as e:  # noqa: BLE001 - the answer says why; the one that runs goes on with its old sign-in
             return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
+        self._mcp_leave(name)
         self._mcp_join(srv, made)
         return {"ok": True, "tools": [t.name for t in made]}, 200
 
@@ -1796,7 +1800,7 @@ class AppState:
         """Stop the server, take its tools out of every chat and its table out of config.toml."""
         from alice import mcp_login
         from alice.config import remove_config_section, set_env_value
-        from alice.mcp import secret_env
+        from alice.mcp import own_keys
 
         name = str(d.get("name", "")).strip()
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
@@ -1805,12 +1809,10 @@ class AppState:
         if not remove_config_section(f"mcp.servers.{name}"):
             # written by hand in another shape (an inline table, a [mcp.servers] block): the file is the user's
             return {"ok": False, "error": _("{name} is written by hand in config.toml; remove it there", name=name)}, 400
+        for k in sorted(own_keys(name, servers)):
+            set_env_value(k, "")
         spec = servers.pop(name, None) or {}
-        for v in (spec.get("env") or {}).values():
-            if str(v).startswith("${" + secret_env(name)):  # a token that was kept for this server alone
-                set_env_value(str(v)[2:-1], "")
         if spec.get("url"):
-            set_env_value(secret_env(name) + "KEY", "")
             mcp_login.forget(name)
         self._mcp_leave(name)
         return {"ok": True}, 200
