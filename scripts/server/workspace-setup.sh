@@ -11,7 +11,7 @@
 #   workspace_memory=3g  workspace_cpus=1  workspace_disk=3g  workspace_pids=512  workspace_idle=1800
 #   workspace_keep=259200 (a chat folder's life after its last use, until the chat is deleted; 1 hour to 30 days)
 #   workspace_pool_memory=9g  workspace_max_running=4  workspace_pool_disk=100g  workspace_dns=1.1.1.1,9.9.9.9
-#   workspace_app_slots=0 (ALICE in the browser: how many accounts can ever have one; 0 leaves it off, 1000 is plenty)
+#   workspace_app_slots=0 (ALICE in the browser: how many accounts can have one; 0 leaves it off, 1000 is plenty)
 #   workspace_app_memory=1g  workspace_app_disk=2g  workspace_app_max_running=20
 #   workspace_cpu_day=14400 (seconds of a core an account may use a day, 0: no limit)  workspace_cpu_slow=0.1 (after that)
 #   workspace_runtime= (runsc: the containers run in gVisor, which has to be installed first; docs/SERVER.md)

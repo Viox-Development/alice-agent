@@ -457,7 +457,7 @@ commits carry that account's name and its no-reply address; without one, the nam
 
 | `[server]` setting | Default | |
 |---|---|---|
-| `workspace_app_slots` | `0` | how many accounts can ever have one. Set it once: each gets 2048 user ids of its own from this range |
+| `workspace_app_slots` | `0` | how many accounts can have one. Set it once: each gets 2048 user ids of its own from this range. Those of a removed account, once its folder is gone, go to a new one when all have been used |
 | `workspace_app_memory`, `workspace_app_disk` | `1g`, `2g` | for one account |
 | `workspace_app_max_running` | `20` | at once, as `max_running` above; the smaller one counts |
 

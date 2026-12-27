@@ -819,20 +819,53 @@ check_app() {
   [[ $(stat -c '%u:%A' "$real") == 0:d????-??-? ]] || die 'unsafe app image'
 }
 
-app_slot() {  # the account's number, for good: a number is never given to a second account
-  local acc=$1 file=$state/app-slots n sl
+# The account's number, for as long as the account is there. The number of a removed account goes to another one only when
+# every number has been used once, and only when its folder is gone (cmd_app_remove writes that down in app-slots-free).
+app_slot() {
+  local acc=$1 file=$state/app-slots free=$state/app-slots-free n sl old
   mkdir -p "$state"
   exec {sl}>"$state/app-slots.lock"
   flock -x "$sl"
-  touch "$file"
+  touch "$file" "$free"
   n=$(awk -F: -v a="$acc" '$1 == a {print $2}' "$file")
-  if [[ -z $n ]]; then
+  if [[ -n $n ]]; then
+    if grep -qxF -- "$acc" "$free"; then app_slot_taken "$acc"; fi  # it came back
+  else
     n=$(($(awk -F: 'BEGIN {m = -1} $2 > m {m = $2} END {print m}' "$file") + 1))
-    ((n < app_slots)) || die 'no user ids left for another account'
-    echo "$acc:$n" >>"$file"
+    if ((n < app_slots)); then
+      echo "$acc:$n" >>"$file"
+    else
+      n=''
+      while IFS= read -r old; do
+        [[ ! -e $root/app.$old && ! -L $root/app.$old ]] || continue
+        n=$(awk -F: -v a="$old" '$1 == a {print $2}' "$file")
+        [[ -z $n ]] || break
+      done <"$free"
+      [[ -n $n ]] || die 'no user ids left for another account'
+      awk -F: -v a="$old" -v b="$acc" '$1 == a {print b ":" $2; next} {print}' "$file" >"$file.new"
+      mv -- "$file.new" "$file"
+      app_slot_taken "$old"
+    fi
   fi
   exec {sl}>&-
   echo "$n"
+}
+
+app_slot_taken() {  # under app_slot's lock
+  awk -v a="$1" '$0 != a' "$state/app-slots-free" >"$state/app-slots-free.new"
+  mv -- "$state/app-slots-free.new" "$state/app-slots-free"
+}
+
+app_slot_free() {  # the account's folder is gone, so its number can serve another one some day
+  local acc=$1 sl
+  [[ $acc != setup-check && ! -e $root/app.$acc && ! -L $root/app.$acc && -e $state/app-slots ]] || return 0
+  exec {sl}>"$state/app-slots.lock"
+  flock -x "$sl"
+  touch "$state/app-slots-free"
+  if grep -q -- "^$acc:" "$state/app-slots" && ! grep -qxF -- "$acc" "$state/app-slots-free"; then
+    echo "$acc" >>"$state/app-slots-free"
+  fi
+  exec {sl}>&-
 }
 
 app_prepare() {  # the account's home: made once, then never walked as root
@@ -1098,6 +1131,7 @@ cmd_app_remove() {
     id=$(awk -F: -v a="app.$acc" '$1 == a {print $2}' "$state/projects" 2>/dev/null) || true
     [[ -z $id ]] || xfs_quota -x -c "limit -p bhard=0 ihard=0 $id" "$root" >/dev/null
   fi
+  app_slot_free "$acc"
   echo "removed the app of $acc"
 }
 
