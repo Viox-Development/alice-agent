@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -30,6 +31,7 @@ class _Core:
         self.greeter = SimpleNamespace(voice=None)
         self.notifier = SimpleNamespace(send=lambda n: self.calls.append(f"notify:{n.title}"))
         self.modes = SimpleNamespace(current="normal")
+        self.stop_event = threading.Event()
 
     def prime(self):
         self.calls.append("prime")
@@ -40,6 +42,7 @@ class _Core:
 
     def stop(self):
         self.calls.append("stop")
+        self.stop_event.set()
 
 
 @pytest.fixture
@@ -235,3 +238,15 @@ def test_announce_update_reports_a_rollback(monkeypatch):
     assert len(sent) == 1 and sent[0].title == "ALICE update rolled back" and sent[0].severity == "warn"
     assert "3 starts crashed" in sent[0].body
 
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_run_marks_a_normal_end_only_when_the_core_was_asked_to_stop(monkeypatch, core_run, stopped):
+    ended = []
+    monkeypatch.setattr(service, "mark_ended", lambda: ended.append(1))
+    if not stopped:  # the tray's loop died of an error: the tray closes and `run` leaves the usual way
+        monkeypatch.setattr(_Core, "run_forever", lambda self: None)
+
+    assert core_cli.core_cmd(["run"]) == 0
+
+    assert bool(ended) is stopped
