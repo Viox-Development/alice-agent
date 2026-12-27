@@ -5204,8 +5204,11 @@ def make_handler(state: AppState):
                 headers[k] = f"{headers[k]}, {v}" if k == "Vary" and k in headers else v
             for k, v in headers.items():
                 self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:  # the client closed the tab or changed network: not an error to log
+                self.close_connection = True
 
         def _json(self, obj: Any, code: int = 200) -> None:
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -5381,7 +5384,7 @@ def make_handler(state: AppState):
             self._v1()
             try:
                 self._get()
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass  # the client closed the connection
             except BadRequest as e:
                 self._json({"ok": False, "error": str(e)}, e.code)
