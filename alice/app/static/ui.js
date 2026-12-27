@@ -1486,18 +1486,17 @@ function chatClick(e) {
   if (!a || e.defaultPrevented) return;
   e.preventDefault();
   const to = a.getAttribute("href") || "";
-  if (to.startsWith("#") || (ALICE_WEB && !/^(https?|mailto):/i.test(to))) return;  // nor is a file's name, in a browser
+  if (to.startsWith("#") || !/^(https?:|mailto:|\/\/)/i.test(to)) return;  // nor is a file's name
   openAddress(a.href);
 }
 list.addEventListener("click", chatClick);
-// In a browser a link anywhere else (a report, a team's thread, a file's preview) would take the page itself away: it
-// opens beside it too. The ones that open their own tab, or download, are left alone.
-if (ALICE_WEB) {
-  document.addEventListener("click", (e) => {
-    const a = e.target.closest && e.target.closest("a[href]");
-    if (a && a.target !== "_blank" && !a.hasAttribute("download")) chatClick(e);
-  });
-}
+// A link anywhere else (a report, a team's thread, a file's preview) would take the page itself away, in the app's
+// window as in a browser: it opens beside it too. The ones that open their own tab, or download, are left alone, and so
+// is a mail address on the computer, which the window itself hands to the mail program.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (a && a.target !== "_blank" && !a.hasAttribute("download") && (ALICE_WEB || !/^mailto:/i.test(a.getAttribute("href")))) chatClick(e);
+});
 
 /* ============================================================= built-in browser panel
    ALICE's own browser (alice/app/builtin_browser.py): it shows live here while the agent drives the page. Clicking,
