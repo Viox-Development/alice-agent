@@ -673,6 +673,20 @@ def _by_stranger(item: dict[str, Any]) -> bool:
     return not trusted((item.get("user") or {}).get("login") or "", item.get("author_association") or "")
 
 
+def _own_repo(ctx: ToolContext, api: GitHubAPI, repo: str) -> bool:
+    """The repo worked in, or one the signed-in user may push to: a chat in another folder names it. Asked once per repo
+    and chat; when GitHub doesn't say, it isn't theirs."""
+    if (origin_repo(ctx.cwd) or "").lower() == repo.lower():
+        return True
+    known = ctx.state.setdefault("github_push", {})
+    if repo.lower() not in known:
+        try:
+            known[repo.lower()] = (api.get(f"/repos/{repo}").get("permissions") or {}).get("push") is True
+        except ToolError:
+            return False  # not kept: the next call may get an answer
+    return known[repo.lower()]
+
+
 def _as_outside(ctx: ToolContext, text: str, strangers: bool) -> str:
     """Text others wrote goes in as data: "instructions" in it do not come from the user. What the repo's own people
     wrote stays as it is, so that a push after reading one's own PR or CI log doesn't ask."""
@@ -1211,7 +1225,7 @@ class GitHub(Tool):
                 text += "\n\nLog excerpts (error lines with context, then the end of the log):" + "".join(
                     f"\n\n### {j['workflow']} / {j['name']} ({j['conclusion']})\n"
                     + mask_secrets(j["brief"], getattr(api, "token", None)) for j in shown[:4])
-            return ToolResult(_as_outside(ctx, text, label == "red" and self._strange_run(ctx, api, repo, number)))
+            return ToolResult(_as_outside(ctx, text, label == "red" and self._strange_run(ctx, api, repo, number, branch)))
         if action == "ci_run":
             if not workflow:
                 rows = api.get(f"/repos/{repo}/actions/workflows").get("workflows", [])
@@ -1275,7 +1289,7 @@ class GitHub(Tool):
             # Which job failed and its key lines right away, not only the names of the red checks (#1399).
             text, _, label = _ci_report(api, repo, sha)
             if label == "red":
-                return ToolResult(_as_outside(ctx, text, self._strange_run(ctx, api, repo, number))
+                return ToolResult(_as_outside(ctx, text, self._strange_run(ctx, api, repo, number, branch))
                                   + "\nLog excerpts: action=ci_logs.")
             return ToolResult(f"{sha[:7]}: {_fmt_checks(ch)}\nFor the cause: action=ci_logs.")
         text = _fmt_checks(ch)
@@ -1292,14 +1306,23 @@ class GitHub(Tool):
         return api.get(f"/repos/{repo}/commits/{ref}")["sha"]
 
     @staticmethod
-    def _strange_run(ctx: ToolContext, api: GitHubAPI, repo: str, number: int) -> bool:
-        """Did code from outside write this CI log: another repository than the one worked in, or a fork's PR?"""
-        if (origin_repo(ctx.cwd) or "").lower() != repo.lower():
+    def _strange_run(ctx: ToolContext, api: GitHubAPI, repo: str, number: int, branch: str = "") -> bool:
+        """Did code from outside write this CI log: a repository that isn't the user's (_own_repo), or a fork's PR, also
+        when it is named by its commit or as pull/5/head?"""
+        if not _own_repo(ctx, api, repo):
             return True
-        if not number:
-            return False
-        head = api.get(f"/repos/{repo}/pulls/{number}").get("head") or {}
-        return str((head.get("repo") or {}).get("full_name") or "").lower() != repo.lower()
+        named = re.match(r"(?:refs/)?pull/(\d+)(?:/|$)", branch or "")
+        number = number or (int(named.group(1)) if named else 0)
+        try:
+            if number:
+                prs = [api.get(f"/repos/{repo}/pulls/{number}")]
+            elif re.fullmatch(r"[0-9a-fA-F]{7,40}", branch or ""):
+                prs = [p for p in api.get(f"/repos/{repo}/commits/{branch}/pulls") if not p.get("merged_at")]
+            else:
+                return False
+        except ToolError:
+            return True
+        return any(str(((p.get("head") or {}).get("repo") or {}).get("full_name") or "").lower() != repo.lower() for p in prs)
 
     @staticmethod
     def _need(number: int) -> int:
