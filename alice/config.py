@@ -1699,9 +1699,9 @@ def set_env_value(key: str, value: str, path: Path | None = None) -> Path:
     else:
         text = text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
     tmp = path.with_suffix(".env.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    if sys.platform != "win32":
-        os.chmod(tmp, 0o600)  # key file only readable by user
+    from alice.keyfile import write_private
+
+    write_private(tmp, text)
     tmp.replace(path)
     if value:
         os.environ[key] = value
@@ -1732,6 +1732,9 @@ def init_home(force: bool = False) -> list[Path]:
     if not env.exists():
         env.write_text(ENV_TEMPLATE, encoding="utf-8")
         make_private(env)  # the user pastes keys into it by hand; keep it readable only by them from the start
+        from alice.keyfile import hide
+
+        hide(env)
         written.append(env)
     else:
         added = _add_missing_env_keys(env)

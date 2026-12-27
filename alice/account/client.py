@@ -42,6 +42,7 @@ from alice.account import api, crypto, store, vault
 from alice.account import devicelog as dl
 from alice.account import envelope as ev
 from alice.config import alice_home
+from alice.keyfile import hide
 
 # The server every ALICE uses unless its owner names another one (Settings, under "Your own server"). Requests go to
 # <address>/v1/..., and what a device signs starts at /v1: the path before it is only where the server is found. The
@@ -285,6 +286,7 @@ class AccountClient:
         tmp = self._path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
+            hide(tmp)
             json.dump(data, f, indent=1)
         os.replace(tmp, self._path)
 

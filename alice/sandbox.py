@@ -183,13 +183,26 @@ def wrap(argv: list[str], cwd: Path, ctx: Any) -> tuple[list[str], dict[str, str
     if name == "sandbox-exec":
         return ["sandbox-exec", "-p", mac_profile(cwd, network(ctx), secret_paths()), *argv], {}
     bw = shutil.which("bwrap") or "bwrap"
-    out = [bw, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+    out = [bw, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    for p in runtime_dirs():
+        out += ["--tmpfs", str(p)]
+    out += ["--unsetenv", "DBUS_SESSION_BUS_ADDRESS",
            "--bind", str(cwd), str(cwd), "--chdir", str(cwd), "--die-with-parent", "--new-session"]
     for p in secret_paths():  # empty file/folder in place of secret files: they cannot be read
         out += ["--tmpfs", str(p)] if p.is_dir() else ["--ro-bind", "/dev/null", str(p)]
     if not network(ctx):
         out.append("--unshare-net")
     return out + argv, {}
+
+
+def runtime_dirs() -> list[Path]:
+    """Linux: the user's runtime folder has the sockets of the session bus, systemd, the SSH and GPG agents. Over the
+    bus a command could have systemd start a program outside the sandbox, so it gets an empty folder instead."""
+    named = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    found = [Path(f"/run/user/{os.getuid()}")] if hasattr(os, "getuid") else []
+    if named and os.path.isabs(named) and Path(named) not in found:
+        found.append(Path(named))
+    return [p for p in found if p.is_dir() and p != Path(p.anchor)]
 
 
 def mac_profile(cwd: Path, net: bool, secrets: list[Path] | None = None) -> str:
@@ -209,7 +222,13 @@ def mac_profile(cwd: Path, net: bool, secrets: list[Path] | None = None) -> str:
 # could read API keys, subscription sessions or local service keys and send them out.
 SECRET_NAMES = (".env", ".env.bak", "chatgpt-auth.json", "connect.json", "phone-token", "relay.json",
                 "browser-bridge-token", "browser-ext-id", "cliproxy/keys.txt", "cliproxy/config.yaml", "cliproxy/auths",
-                "cliproxy/auths-disabled")
+                "cliproxy/auths-disabled",
+                "app.json", "quick-url",  # the address of ALICE's local server, with its key
+                "account", "device", "chat.port")
+# Browser profiles. ALICE's own windows keep the addresses they opened, with the server's key, in their history.
+WINDOW_PROFILES = ("app-window", "quick-window", "live-window")
+WINDOW_HISTORY = ("*/History*", "*/Favicons*", "*/Sessions")
+SITE_PROFILES = ("builtin-browser", "browser-profile", "render-profile")  # sign-ins of websites
 # Secret-valued environment variables are not given to the sandboxed process (ALICE loads .env into its env).
 _SECRET_ENV_RX = re.compile(r"(?i)(?:_API_?KEY|_KEY|_TOKEN|_SECRET|_PASSWORD|_PASSWD|_PASS|_PAT|_CREDENTIALS?)$|"
                             r"^(?:CLIPROXY_|GH_TOKEN$|GITHUB_TOKEN$|ALICE_.*(?:TOKEN|KEY|SECRET))")
@@ -236,6 +255,15 @@ def secret_paths() -> list[Path]:
     user = user_home()
     found = [home / n for n in SECRET_NAMES] + [user / n for n in HOME_SECRET_NAMES]
     found += home.glob("*.broken-*")  # a sign-in file that was put aside (alice/keyfile.py) still holds keys
+    found += [p for p in home.glob(".env.*") if p.suffix != ".tmp" and p not in found]  # copies made by hand
+    if IS_WIN:
+        # Here the files themselves are labelled, and a browser has processes of its own with few rights: only what
+        # its main process alone opens.
+        found += [p for w in WINDOW_PROFILES for pattern in WINDOW_HISTORY for p in (home / w).glob(pattern)]
+    else:
+        found += [home / n for n in (*WINDOW_PROFILES, *SITE_PROFILES)]
+    if sys.platform == "darwin":
+        return found  # rules about paths: they also cover a file that is written while the command runs
     return [p for p in found if p.exists()]
 
 

@@ -68,11 +68,10 @@ def set_env(path: Path, key: str, value: str) -> None:
     else:
         lines.append(f"{key}={value}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    from alice.config import make_private
+    from alice.keyfile import write_private
 
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    make_private(tmp)  # holds the OAuth client secret
+    write_private(tmp, "\n".join(lines) + "\n")  # holds the OAuth client secret
     tmp.replace(path)
     os.environ[key] = value
 

@@ -24,6 +24,32 @@ PATIENCE = 1.0  # seconds a file that is in use, or half written, is tried again
 LOCK_WAIT = 5.0  # seconds to wait for another process that is changing it
 
 
+def hide(path: Path) -> None:
+    """Keep commands in the sandbox from reading a file or folder with a key in it. alice.sandbox lists them too
+    (SECRET_NAMES), but only looks when a command starts: one that already runs would find a file written later."""
+    try:
+        from alice.sandbox import hide_from_sandbox
+
+        hide_from_sandbox(path)
+    except Exception:  # noqa: BLE001 - without the label the key still works
+        pass
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a file that holds a key, in place: the user's alone, and hidden from the sandbox before the key is in it.
+    It is not emptied first, so that who reads it meanwhile (the window follows app.json) doesn't find it empty."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        if hasattr(os, "fchmod"):
+            try:
+                os.fchmod(f.fileno(), 0o600)  # an older file may be readable by others
+            except OSError:
+                pass  # best effort; some file systems don't support these permissions
+        hide(path)
+        f.write(text)
+        f.truncate()
+
+
 class KeyFile:
     def __init__(self, path: Callable[[], Path]):
         self._path = path  # asked each time: ALICE_HOME can change (tests, another profile)
@@ -87,6 +113,7 @@ class KeyFile:
             tmp = Path(name)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    hide(tmp)
                     f.write(text)
                 self._replace(tmp, p, text)
             finally:
@@ -108,11 +135,7 @@ class KeyFile:
                     break
                 time.sleep(0.05)
         # Better a write that could be interrupted than a renewed token that is lost for certain.
-        p.write_text(text, encoding="utf-8")
-        try:
-            os.chmod(p, 0o600)
-        except OSError:
-            pass  # best effort; some file systems don't support these permissions
+        write_private(p, text)
 
     @staticmethod
     def _put_aside(p: Path) -> None:
