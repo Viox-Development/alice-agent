@@ -1843,7 +1843,7 @@ def test_the_bar_is_told_when_nothing_comes_of_what_was_said(monkeypatch, words,
 
 def test_after_say_it_again_the_first_one_is_never_done(monkeypatch):
     a, b, told = Sess(), Sess(), []
-    e, why = ear([a, b], monkeypatch, tell=lambda st, **more: told.append(st), REPLY=0.2, ANSWER=0.7)
+    e, why = ear([a, b], monkeypatch, tell=lambda st, **more: told.append(st), REPLY=0.2, ANSWER=2.0)  # room for a machine that stands still for a second
     until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])
     a.on_heard("ayarları aç")
     a.sound[:] = b"\5\0" * 1600

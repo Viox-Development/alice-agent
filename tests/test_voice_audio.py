@@ -343,3 +343,38 @@ def test_mic_available(monkeypatch):
     assert not audio.mic_available()
     monkeypatch.setitem(sys.modules, "sounddevice", None)
     assert not audio.mic_available()
+
+
+def test_the_wait_for_the_microphone_is_slept_here(monkeypatch):
+    """After one stall PortAudio asks Windows without a pause for as long as it waits: that kept a processor core busy for hours."""
+    from types import SimpleNamespace
+
+    from alice.voice import audio
+
+    now, busy, slept = [100.0], [0.0], []
+    step = audio.Microphone.FRAME / audio.Microphone.RATE
+
+    class Stream:
+        """A frame every 30 ms by a clock of its own. What is waited for in `read` is busy waiting."""
+
+        n = 0
+
+        def read(self, frames):
+            self.n += 1
+            there = 100.0 + self.n * step * 1.0001
+            busy[0] += max(0.0, there - now[0])
+            now[0] = max(now[0], there)
+            return b"\1\0" * frames, False
+
+    monkeypatch.setattr(audio, "time", SimpleNamespace(perf_counter=lambda: now[0], sleep=lambda s: (slept.append(s), now.__setitem__(0, now[0] + s))))
+    mic = object.__new__(audio.Microphone)
+    mic._stream, mic._due = Stream(), 0.0
+    for _ in range(2000):
+        assert len(mic._frame()) == 2 * mic.FRAME
+    assert busy[0] < 0.05 * 2000 * step and max(slept) <= step
+    assert now[0] - (100.0 + 2000 * step * 1.0001) < 0.005  # and hardly later than it came
+    now[0] += 1.0  # this loop stood still for a second: what came meanwhile is read at once
+    slept.clear()
+    for _ in range(30):
+        mic._frame()
+    assert not slept

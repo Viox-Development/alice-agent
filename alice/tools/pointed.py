@@ -23,7 +23,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from alice.reflex.target import norm, parse, same_word, tokens
+from alice.reflex.target import also_called, norm, parse, same_word, tokens
 from alice.tools import hands, screens, stale, typed, why
 from alice.tools.base import ToolContext, ToolError, ToolResult
 from alice.tools.hands import HOVER, LITTLE, NOT_SEEN, SEE, Step, drives, picture, places, what_changed
@@ -159,7 +159,8 @@ def is_it(want: tuple[str, ...], chain: list[Under]) -> Under | None:
         have = tokens(row[0])
         if have and all(any(same_word(w, h) for h in have) for w in want):
             return row
-    return None
+    other = also_called(" ".join(want))
+    return next((row for row in chain if row[1] in CONTROLS and " ".join(tokens(row[0])) in other), None) if other else None
 
 
 def _same(a: str, b: str) -> bool:
@@ -274,6 +275,8 @@ def settle_on(goal: str, x: int, y: int, on: Any, screen: Edges | None = None, s
     one = None
     if screen is not None:
         one = beside(quoted, x, y, screen, CLICK_REACH, only=True) if quoted else fitter(goal, named, x, y, screen)
+        for name in also_called(quoted) if one is None else ():
+            one = one or beside(name, x, y, screen, CLICK_REACH, alone=True)
     if one is not None:
         mid = round((one.rect[0] + one.rect[2]) / 2), round((one.rect[1] + one.rect[3]) / 2)
         if on(*mid) and any(r[0] and (r[0] in one.name or one.name in r[0]) for r in under_awake(*mid)):  # it can really be seen there

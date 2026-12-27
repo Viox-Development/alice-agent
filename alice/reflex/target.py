@@ -246,6 +246,21 @@ def same_word(said: str, shown: str) -> bool:
             and difflib.SequenceMatcher(None, said, shown).ratio() >= 0.86)
 
 
+# What a button is called in one language and in the other. Only words that mean the same on every button.
+_CALLED = [{norm(w) for w in row.split(", ")} for row in (
+    "gönder, send", "kaydet, save", "iptal, iptal et, vazgeç, cancel", "sil, delete", "kapat, close", "sonraki, ileri, next",
+    "önceki, previous", "geri, back", "ara, search", "ayarlar, settings", "kopyala, copy", "yapıştır, paste", "paylaş, share",
+    "indir, download", "yükle, upload", "duraklat, pause", "oynat, play", "yenile, refresh, reload", "düzenle, edit", "ekle, add",
+    "beğen, like", "yanıtla, reply", "abone ol, subscribe", "giriş yap, oturum aç, sign in, log in, login", "devam, devam et, continue",
+    "yazdır, print", "geri al, undo", "yinele, redo", "sesi kapat, mute", "ana sayfa, home")]
+
+
+def also_called(name: str) -> list[str]:
+    """What the button with this name is called in the other language: "Gönder" is "Send" in an English app. [] = not known."""
+    said = " ".join(tokens(name))
+    return next((sorted(row - {said}) for row in _CALLED if said in row), [])
+
+
 def _label(item: Item) -> list[str]:
     return tokens(item.full or item.label)
 

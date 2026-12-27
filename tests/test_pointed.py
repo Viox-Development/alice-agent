@@ -540,3 +540,25 @@ def test_a_browser_that_says_the_page_at_first_is_asked_once_more(monkeypatch):
     monkeypatch.setattr(pointed, "_browser", lambda x, y: False)
     answers = [page, button]
     assert pointed.under_awake(70, 26) == page  # another app says at once what is there
+
+
+def test_the_button_of_an_english_app_is_known_by_its_turkish_name(screen, monkeypatch):
+    """The user says "Gönder" and the button says Send: the point a little beside it clicked the text field, the pane and an old message."""
+    send = ("Send", "Button", (-380, 440, -360, 460))
+    screen.things = [send, ("Prompt", "Edit", (-900, 430, -300, 470))]
+    screen.reflex(goal='"Gönder" ok simgesine tıkla', at=[900, 630])
+    assert screen.clicks() == [(-370, 450)]
+    asked = []
+    monkeypatch.setattr(named, "beside", lambda want, *a, **k: asked.append((want, k)) or (named.Thing("Send", send[2]) if want == "send" else None))
+    screen.things = [("Prompt", "Edit", (-900, 430, -400, 470)), send]
+    screen.reflex(goal='"Gönder" ok simgesine tıkla', at=[900, 560])
+    assert screen.clicks()[-1] == (-370, 450)
+    assert asked == [("Gönder", {"only": True}), ("send", {"alone": True})]  # only when there is one of that name, and only near the point
+
+
+def test_only_a_button_is_known_by_its_other_name():
+    from alice.reflex.target import also_called
+
+    assert also_called("Gönder") == ["send"] and "gonder" in also_called("Send") and also_called("Sign in") and also_called("Gönderilenler") == []
+    assert pointed.is_it(("gonder",), [("Send", "Text", (0, 0, 9, 9))]) is None
+    assert pointed.is_it(("gonder",), [("Send feedback", "Button", (0, 0, 9, 9))]) is None
