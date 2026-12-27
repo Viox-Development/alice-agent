@@ -228,8 +228,20 @@ def _in_shard(nodeids: list[str], k: int, n: int) -> set[str]:
     return {nid for i, nid in enumerate(sorted(nodeids)) if i % n == k - 1}
 
 
+# pytest writes a test's id into PYTEST_CURRENT_TEST, and Windows takes no variable over 32,767 characters: the test
+# errors there, and the error prints the whole environment, keys included.
+ID_LIMIT = 10_000
+
+
+def _too_long_ids(ids: list[str]) -> list[str]:
+    """The starts of the ids over the limit, to name the test without printing all of it."""
+    return [i[:120] for i in ids if len(i) > ID_LIMIT]
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
+    if long := _too_long_ids([it.nodeid for it in items]):
+        raise pytest.UsageError("give these parameters short ids=, their test ids are too long for Windows:\n" + "\n".join(long))
     shard = _shard()
     if shard is None:
         return
