@@ -95,6 +95,7 @@ HELP = """[bold]Commands[/]
   /recap                      a short summary of where this chat is
   /simplify [scope]           clean up the changed code (it edits the files; /review only reports)
   /doctor, /config            check the setup / where the settings file is
+  /free                       give back the memory ALICE isn't using, before a game or a local model
   /exit                       quit
 Other names: /cost and /stats (/usage), /undo (/rewind), /effort (/think), /cd (/cwd), /quit (/exit).
 Custom commands: ~/.alice/commands/*.md or .alice/commands/*.md in the project ($ARGUMENTS placeholder).
@@ -669,7 +670,7 @@ WINDOW_ONLY = {"/btw", "/permissions", "/tasks", "/theme"}  # /btw: the terminal
 
 def more_slash(cmd: str, args: list[str], agent: Agent, router: Router, ctx: ToolContext, cfg: Config) -> bool:
     """The commands taken from Claude Code's list (/copy, /export, /rename, /status, /context, /diff, /recap,
-    /doctor, /config, /stop). False: not one of them."""
+    /doctor, /config, /stop) and /free. False: not one of them."""
     from alice import session as sess
 
     sid = str(ctx.state.get(kasa.SESSION_KEY) or "")
@@ -710,6 +711,11 @@ def more_slash(cmd: str, args: list[str], agent: Agent, router: Router, ctx: Too
         console.print(text or _("[yellow]Nothing to sum up yet[/]"), markup=not text, highlight=False)
     elif cmd == "/doctor":
         doctor(cfg)
+    elif cmd == "/free":
+        from alice import give_back
+
+        console.print("[dim]" + _("Giving memory back…") + "[/]")
+        console.print(give_back.free_unused()["text"], markup=False, highlight=False)
     elif cmd == "/config":
         console.print(_("Settings file: {path}", path=escape(str(cfg.path or alice_home() / "config.toml")))
                       + "  [dim]" + _("(alice config list/get/set changes it from the shell)") + "[/]")

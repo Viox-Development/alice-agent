@@ -43,10 +43,23 @@ class SystemInfo(Tool):
                    "is the GPU'.\n"
                    "- For past values ('how hot was the GPU yesterday') use metrics; for which program is the load, "
                    "process_list.\n"
-                   "- Don't try to collect the same information with run_command (wmic, Get-CimInstance).")
-    parameters = obj({})
+                   "- Don't try to collect the same information with run_command (wmic, Get-CimInstance).\n"
+                   "- free_memory=true instead gives back the memory you (ALICE) hold and don't use: for 'free up "
+                   "memory, I'm going to play'.")
+    parameters = obj({
+        "free_memory": {"type": "boolean", "description": "Close what ALICE isn't using now and say how much came back."},
+    })
 
-    def run(self, ctx: ToolContext) -> ToolResult:
+    def parallel_for(self, ctx: ToolContext, args: dict[str, Any]) -> bool:
+        return not args.get("free_memory")  # it measures before and after
+
+    def run(self, ctx: ToolContext, free_memory: bool = False) -> ToolResult:
+        from alice.tools.computer import as_bool
+
+        if as_bool(free_memory, "free_memory"):
+            from alice import give_back
+
+            return ToolResult(give_back.free_unused()["text"])
         vm = psutil.virtual_memory()
         rows = [
             f"OS: {platform.platform()} ({platform.machine()})",

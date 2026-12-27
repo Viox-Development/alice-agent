@@ -72,6 +72,15 @@ SX_DRAW.system = async () => {
     load();
     return true;
   };
+  // Made once and put back at every redraw, so the button stays pressed while it works and its answer stays on the page.
+  const freed = el("div");
+  freed.setAttribute("role", "status");
+  const freeLine = sxLine(_("Free up memory"), _("Before a game or a local model: closes what ALICE isn't using right now. It comes back by itself when she needs it."),
+    sxBtn(_("Free up"), async () => {
+      freed.replaceChildren(sxMeter(0, true));
+      const r = await api("/api/system/action", { action: "free_memory" });
+      freed.replaceChildren(r && r.ok ? sxNote(r.text) : sxNote((r && r.error) || _("didn't work"), "bad"));
+    }));
   const draw = (d) => {
     body.replaceChildren();
     const c = d.core || {};
@@ -96,6 +105,7 @@ SX_DRAW.system = async () => {
         : _("What you are doing, so ALICE knows when to keep quiet. Automatic: it switches by itself while a game, flight or code is open; if you choose by hand, it stays. Quiet is the phone's Do not disturb."),
         sxOptions((d.modes || []).filter((m) => !ALICE_WEB || m !== "flight").map((m) => [m, SX_CORE_MODES[m] || m]), c.forced || "auto",
           (mode) => act("mode", { mode }, _("Focus: {mode}", { mode: SX_CORE_MODES[mode] || mode })), _("Focus"), { lazy: true }), { stack: (d.modes || []).length > 4 }));
+    if (!ALICE_WEB) now.append(freeLine, freed);
     const pk = sxSection(body, _("Packages"));
     // A missing one gets the same Install button as on Voice, not a pip command (#1158)
     for (const p of d.packages || []) {

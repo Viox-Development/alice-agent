@@ -33,7 +33,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from alice import __version__
+from alice import __version__, give_back
 from alice.config import LOADED_ENV_KEYS, Config, alice_home
 from alice.i18n import _
 from alice.notes import Note
@@ -123,6 +123,7 @@ class MCPServer:
         self._life = threading.Lock()  # a call waking the server vs. the idle check stopping it
         self._closed = threading.Event()  # close(): no more restarts or idle checks
         self._idle_thread: threading.Thread | None = None
+        give_back.track(self)
 
     # ------------------------------------------------------------ process
     def _argv(self) -> list[str]:
@@ -171,6 +172,18 @@ class MCPServer:
             self._stop()
             self.asleep = True
             return True
+
+    gives = "mcp"
+
+    def give_back(self) -> str:
+        if self.remote or self.asleep or self.proc is None or self.proc.poll() is not None:
+            return ""
+        if self.idle_close <= 0:
+            return give_back.KEPT
+        used = self.last_used
+        if give_back.in_use(used):
+            return give_back.BUSY
+        return give_back.FREED if self.close_if_idle(used + self.idle_close) else give_back.BUSY
 
     def wake(self) -> None:
         """Before a call: note the use, and start the process again if it was stopped for being idle."""

@@ -251,6 +251,10 @@ class SystemPanel:
             else:
                 service.uninstall_autostart()
             return {"ok": True}
+        if action == "free_memory":  # measure false: another process of ALICE asks, and measures all of them itself
+            from alice import give_back
+
+            return {"ok": True, **(give_back.free_unused() if d.get("measure", True) else give_back.release_here())}
         if action == "mode":
             mode = str(d.get("mode", ""))
             if mode not in MODES:

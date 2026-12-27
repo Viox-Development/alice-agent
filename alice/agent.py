@@ -31,7 +31,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
-from alice import todos, traces
+from alice import give_back, todos, traces
 from alice.telemetry import request
 from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, full_spec, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
@@ -580,6 +580,8 @@ class Agent:
         # That way a Stop that lands between the check and the start of the turn is not lost.
         self.stop_check: Any = None
         self.busy = False
+        self.busy_from = 0.0  # when the turn that runs now began (time.monotonic()): what it uses isn't closed under it
+        give_back.watch(self)
         self.end_turn = False  # a tool that delivered the turn's result sets it: no further model call is made
         self.halted = False  # the turn was cut short (step limit, token budget, refused calls, no model)
         # User messages that arrive while working (steer): they enter the conversation before the next model step.
@@ -1315,6 +1317,7 @@ class Agent:
         self._enable_groups_for(guess_text)
         final = ""
         steps = max_steps or self.step_limit()
+        self.busy_from = time.monotonic()
         self.busy = True
         self.lasting, self._idle = "", 0
         self._keep_on(user_text)
