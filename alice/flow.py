@@ -105,6 +105,11 @@ class Command:
     button: str = "left"
 
 
+def for_log(line: str) -> str:
+    """A step as the log may keep it: what was typed can be a message or a password, so only its length."""
+    return re.sub(r"^((?:\d+\. )?text) (.*)$", lambda m: f"{m[1]} ({len(m[2])} characters)", line, flags=re.I | re.S)
+
+
 def read(line: str) -> Command | None:
     """One line as the model wrote it. None: an empty one. Unreadable: no command, so nothing is guessed."""
     raw = line.rstrip("\r\n")
@@ -236,9 +241,14 @@ class Desk:
 
     def frame(self) -> Frame:
         from alice.telemetry import request
+        from alice.tools import stale
         from alice.tools.computer import _announce_frames
         from alice.tools.hands import the_screen
 
+        if (seen := stale.seen_by(self.ctx)) is not None:
+            # The live model that gave the job away saw the screen before it. A list scrolled since then looked as if it had slid by
+            # itself, and the click was moved with it, to the row beside the one chosen here.
+            seen.acted()
         region, monitor = the_screen()
         request.saw(self.ctx)
         raw = close_up.capture(region)
@@ -272,6 +282,8 @@ class Desk:
         if skipped is not None:
             raise step_confirm.StepSkipped(skipped)
         drive.hear_out(self.ctx, sending=True)
+        if (talk_over := self.ctx.state.get("talk_over")) is not None:  # as before any other input: "no, not that one" comes first
+            talk_over()
         if is_script_target(target):  # do not run a script read from the screen without confirmation
             raise ToolError("a script or installer isn't opened from a screen task; ask the user")
         return open_app(target)

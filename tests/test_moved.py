@@ -166,6 +166,18 @@ def test_the_button_of_the_row_that_was_meant_is_pressed(lst):
     assert first == (-80, row(2)[1]) and abs(second[1] - row(3)[1]) <= 2
 
 
+def test_a_row_chosen_after_the_job_scrolled_by_itself_is_the_one_that_is_pressed(lst, monkeypatch):
+    """A job given away to the commands has pictures of its own. The live model's older one moved the click to the row beside it."""
+    from alice import flow
+    from tests.test_flow import agent
+
+    monkeypatch.setattr("alice.tools.computer._announce_frames", lambda ctx, role="": None)
+    lst.pg.on_call = lambda name: lst.show(NAMES[1:7]) if name == "scroll" else None
+    y = row(2)[1]
+    agent(flow.Desk(lst.ctx), "scroll -5 500,500", f"click {y * 2},920", "stop ok")[0].run("x")
+    assert [c[1] for c in lst.clicks()] == [y]
+
+
 def test_a_thing_without_a_name_is_followed_too(lst):
     lst.show([NAMES[8], *NAMES[:6]])
     lst.things = []

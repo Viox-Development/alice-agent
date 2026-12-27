@@ -311,6 +311,33 @@ def test_the_real_hands_do_it_and_the_gate_stands_in_front(real):
     assert res.status == "needs_user" and "safety gate" in res.summary and not any(c[0] in ("click", "down") for c in real.pg.calls)
 
 
+def test_three_clicks_on_pay_are_asked_about_as_one_is(real):
+    real.names[(-500, 250)] = ("Pay now", "Button")
+    res = agent(flow.Desk(real.ctx), "triple 500,500", "stop ok")[0].run("x")
+    assert res.status == "needs_user" and not any(c[0] in ("click", "down") for c in real.pg.calls)
+
+
+def test_nothing_is_opened_after_the_user_has_corrected_her(real, monkeypatch):
+    from alice.modes import drive
+
+    opened = []
+    monkeypatch.setattr("alice.tools.desktop.open_app", lambda t: opened.append(t) or "opened")
+
+    def over():
+        raise drive.UserSpoke("mode_refusal: the user said something else")
+    real.ctx.state["talk_over"] = over
+    agent(flow.Desk(real.ctx), "open Discord", "stop ok")[0].run("x")
+    assert opened == []
+    real.ctx.state.pop("talk_over")
+    agent(flow.Desk(real.ctx), "open Discord", "stop ok")[0].run("x")
+    assert opened == ["Discord"]
+
+
+def test_the_log_keeps_how_much_was_typed_and_not_what():
+    assert flow.for_log("3. text gizli söz @1.20") == "3. text (15 characters)" and flow.for_log("text gizli") == "text (5 characters)"
+    assert flow.for_log("2. click 5,5 @0.10") == "2. click 5,5 @0.10" and flow.for_log("4. open Text Editor") == "4. open Text Editor"
+
+
 def test_guide_mode_sends_nothing(real):
     from alice.modes import policy
 

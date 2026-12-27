@@ -48,7 +48,8 @@ _ORDER = re.compile(
     r"(ar m[ıi]s[ıi]n|er misin|[ıi]r m[ıi]s[ıi]n|ur musun|[üu]r m[üu]s[üu]n|sana|sene|abilir misin|ebilir misin|[ıiuü]n|y[ıiuü]n)?\b", re.I)
 
 _FAILED = re.compile(r"^ERROR\b|NOT DONE|NOT CONFIRMED|NOT RUN|NOT TYPED|the goal was NOT done|nothing was (clicked|sent|done)|REFUSED|SKIPPED|mode_refusal|"
-                     r"approval needed|^not run\b|\(unverified\)|\(failed\)|did not finish|no new window appeared|safety gate|GOING ON")
+                     r"approval needed|^not run\b|\(unverified\)|\(failed\)|did not finish|no new window appeared|safety gate|GOING ON|"
+                     r"^(fail|error|max_steps|stopped|needs_user):")  # how computer_task begins when it did not get to the end
 
 NOTHING_DONE = ("[A note, not the user: you said \"{said}\", but you called no tool, so nothing happened on their computer. If they asked "
                 "for something to be done, do it now: answer with the tool call and no words. If they didn't, give your answer again.]")
