@@ -1106,7 +1106,8 @@ class BarSession(ScreenSession):
         if (self.in_turn and step.text.strip() and not (step.calls or self._calls or self._cut or step.heard) and going_on.now(getattr(self.agent, "ctx", None)) is not None
                 and time.monotonic() - self._stopped >= self.REFUSE):
             return deeds.STILL_DOING
-        if (step.calls or self._calls or self._cut or not deeds.says_it_acts(step.text, step.heard or self._wanted) or self._stops(step.heard)
+        claims = deeds.says_it_acts(step.text, step.heard or self._wanted) or self.in_turn and self._acted and deeds.failed(self._last) and deeds.says_done(step.text)
+        if (step.calls or self._calls or self._cut or not claims or self._stops(step.heard)
                 or time.monotonic() - self._stopped < self.REFUSE):
             return ""
         if self.open_mic and not self.in_turn and not step.heard and self._voice_at < self._left:
