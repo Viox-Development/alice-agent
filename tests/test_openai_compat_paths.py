@@ -203,3 +203,11 @@ def test_empty_stream_cut_by_max_tokens_is_too_large():
     with pytest.raises(ProviderError) as e:
         p.chat_stream("m", [], on_delta=lambda s: None)
     assert e.value.kind == "too_large"
+
+
+@pytest.mark.parametrize("end, finish", [(b"", "cut"), (b"data: [DONE]\n\n", ""),
+                                         (b'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\n\n', "stop")])
+def test_a_stream_that_just_ends_is_told_from_a_whole_one(end, finish):
+    body = b'data: {"choices": [{"delta": {"content": "click 412,63"}}]}\n\n' + end
+    res = provider(lambda req: httpx.Response(200, content=body)).chat_stream("m", [], on_delta=lambda s: None)
+    assert res.text == "click 412,63" and res.finish == finish
