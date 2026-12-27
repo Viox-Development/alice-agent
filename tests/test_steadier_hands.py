@@ -467,6 +467,105 @@ def test_a_text_that_is_there_needs_no_picture(keyed, monkeypatch):
     assert typed.LANDED in keyed.do({"do": "type", "text": "merhaba"})
 
 
+SENTENCE = "Yarın saat üçte geliyorum, haber veririm."
+
+
+@pytest.fixture
+def chat(keyed, monkeypatch):
+    """A chat box over the whole screen that Windows can read. A click puts the caret in the middle of what stands there."""
+    box = SimpleNamespace(text="", caret=0, keyed=keyed)
+
+    def put(t):
+        box.text, box.caret = box.text[:box.caret] + t + box.text[box.caret:], box.caret + len(t)
+        keyed.typed.append(t)
+
+    def on_call(name):
+        if name == "click":
+            box.caret = len(box.text) // 2
+
+    def press(ctx, k, s):
+        keyed.keys.append((k, s, 0.0))
+        if k == "ctrl+a":
+            box.text = ""  # what is typed next takes its place
+        box.caret = len(box.text)
+
+    before = lambda f, n: box.text[:box.caret][-n:]  # noqa: E731
+    keyed.pg.on_call = on_call
+    monkeypatch.setattr(hands, "type_out", put)
+    monkeypatch.setattr(hands, "_key", press)
+    monkeypatch.setattr(typed, "focus", lambda: field(name="Prompt", rect=(-5000, -5000, 5000, 5000), el=object()))
+    monkeypatch.setattr(typed, "before_caret", before)
+    monkeypatch.setattr(typed, "_pattern", lambda el, number, name: SimpleNamespace(CurrentValue=box.text, CurrentIsReadOnly=False) if number == typed._VALUE else None)
+    monkeypatch.setattr(pointed, "under", lambda x, y, up=4: [])
+    monkeypatch.setattr(pointed, "picture", lambda monitor: None)
+    monkeypatch.setattr(pointed, "what_changed", lambda *a: True)
+    monkeypatch.setattr(pointed, "HOVER", 0)
+    box.reflex = lambda **kw: pointed.run(keyed.ctx, "mesaj kutusuna yaz", **{"at": [500, 500], "text": SENTENCE, **kw}).text
+    return box
+
+
+def test_the_same_call_twice_does_not_put_the_sentence_into_the_middle_of_itself(chat):
+    first = chat.reflex()
+    assert typed.LANDED in first and typed.ALREADY not in first
+    again = chat.reflex(expect="focused chat input field")
+    assert chat.text == SENTENCE and typed.LANDED in again and typed.ALREADY in again and SENTENCE not in again
+    assert not why.of(ToolResult(again))  # it is there, so nothing has to be put right
+
+
+def test_so_it_is_with_hands_and_enter_is_still_pressed(chat):
+    steps = {"do": "click", "points": [[500, 500]]}, {"do": "type", "text": SENTENCE}
+    chat.keyed.do(*steps)
+    assert typed.ALREADY in chat.keyed.do(*steps) and chat.text == SENTENCE
+    chat.reflex(keys=["enter"])
+    assert chat.text == SENTENCE and [k[0] for k in chat.keyed.keys] == ["enter"]
+    chat.keyed.typed.clear()
+    chat.reflex(text=SENTENCE + "\n")
+    assert chat.keyed.typed == ["\n"]
+
+
+def test_the_same_text_twice_is_typed_where_it_is_meant(chat):
+    chat.reflex()
+    assert typed.TWICE in chat.reflex(press_first=["ctrl+end"]) and chat.text == SENTENCE * 2
+    chat.text = ""  # sent, or another field of the form
+    assert typed.ALREADY not in chat.reflex() and chat.text == SENTENCE
+    assert typed.TWICE in chat.reflex(at=None) and chat.text == SENTENCE * 2
+    chat.text = ""
+    chat.keyed.do({"do": "click", "points": [[500, 500]]}, {"do": "type", "text": "ha"}, {"do": "type", "text": "ha"})
+    assert chat.text == "haha"
+
+
+def test_a_text_that_is_not_the_same_is_put_right(chat):
+    chat.text = "yarın saat üçte geliyorum, haber veririm."  # a small letter
+    assert typed.ALREADY not in chat.reflex(press_first=["ctrl+a"]) and chat.text == SENTENCE
+    chat.text = SENTENCE[:20]
+    assert typed.MIDDLE in chat.reflex() and chat.text != SENTENCE  # half of it stood there: it is told what became of it
+    told = chat.reflex(press_first=["ctrl+a"])
+    assert chat.text == SENTENCE and not any(t in told for t in (typed.MIDDLE, typed.TWICE, typed.ALREADY))
+
+
+def test_what_stands_there_counts_as_it_is_written():
+    def holds(have, text):
+        return typed.stands([have], text)
+
+    assert holds("bir iki\n", "bir iki") and holds("bir\xa0iki\ufeff", "bir iki") and holds("a\rb", "a\nb") and holds("süt", "süt\n")
+    assert not holds("Bir iki", "bir iki") and not holds("biriki", "bir iki") and not holds("bir iki üç", "bir iki") and not holds("", "\n")
+    assert not holds("süt\n", "süt\n")  # a list: the next line may be the same
+    assert not typed.stood(field(el=object(), kind=typed.DOCUMENT, writable=False), "bir iki") and not typed.stood(None, "bir iki")
+
+
+def test_what_a_browser_completes_is_no_other_text(monkeypatch):
+    monkeypatch.setattr(typed, "_all_of", lambda f, n: iter(["youtube.com"]))
+    assert typed.beside(field(el=object()), "you", [""]) == ""
+    assert typed.beside(field(el=object()), "you", ["tube.com"]) == typed.MIDDLE
+
+
+def test_a_browser_that_tells_of_the_text_a_moment_later_is_waited_for(monkeypatch):
+    """The same text stood there before: at the first look it was taken for "can't be told"."""
+    reads = ["merhaba", "merhaba", "merhabamerhaba"]
+    monkeypatch.setattr(typed, "before_caret", lambda f, n: reads.pop(0))
+    assert typed.landed(field(el=object()), "merhaba", "merhaba", lambda s: None) == typed.IN
+
+
 # ------------------------------------------------------------------ 5. what kind of failure
 @pytest.mark.parametrize("error, kind", [
     (drive.UserTakeover("user_takeover: x"), why.USER), (drive.UserResumed("user_resumed: x"), why.USER),
