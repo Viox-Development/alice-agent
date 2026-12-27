@@ -1335,8 +1335,7 @@ class OneModelSession(ScreenSession):
             self._put_off -= 1
             why = why or ("" if self._is_read(fc) else Agent.LOOK_FIRST)
         if why:
-            ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                {"id": fc.get("id"), "name": fc.get("name"), "response": {"result": why}}]}}))
+            self._send_result(ws, fc.get("id"), fc.get("name"), why)
             return
         if not self._is_read(fc):
             self._taken_up()

@@ -2108,6 +2108,26 @@ def test_only_the_first_step_is_about_the_screen_of_the_first_word():
     assert [n for n, _ in ag.ran] == ["windows", "reflex"]
 
 
+def test_an_answer_that_is_here_before_the_step_returns_ends_the_wait(monkeypatch):
+    """The whole answer to a result can be read while the result is still being sent. It was taken for older than the
+    step, and the conversation stayed open for ANSWER_WAIT, waiting for one that had already come."""
+    monkeypatch.setattr(OneModelSession, "ANSWER_WAIT", 30.0)
+    n = []
+
+    def on(m, w):
+        if asks(m) and not n:
+            n.append(1)
+            w.say(calls("windows", action="open", app="youtube"))
+        elif "toolResponse" in m:
+            w.say(says("Tamam."))
+            time.sleep(0.2)  # send() is back only after the reader has the answer
+
+    s, _ = hey(on)
+    t0 = time.monotonic()
+    s.converse("YouTube'u aç", queue.Queue(), threading.Event())
+    assert time.monotonic() - t0 < 15
+
+
 def test_the_bar_clicks_what_was_meant_and_keeps_the_words():
     def on(m, w):
         if "activityEnd" in m.get("realtimeInput", {}):

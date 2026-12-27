@@ -1257,7 +1257,7 @@ class LiveSession(CutIn):
                             state["recv"] = 0
                             if sc.get("turnComplete"):
                                 state["cur"], state["pending"], state["ever"] = "", False, True
-                                state["turn_done_at"] = time.monotonic()
+                                state["turn_done_at"] = time.perf_counter()
                                 state["hud"], state["hud_detail"] = "listen", ""
                                 if not msg.get("toolCall") and calls.empty():
                                     self._hands_off()
@@ -1319,7 +1319,7 @@ class LiveSession(CutIn):
 
         def working() -> bool:
             """A step was made in this turn, and the model has the next word."""
-            return state.get("tool_done_at", -1e9) >= state.get("turn_done_at", -1e9)
+            return state.get("result_at", -1e9) >= state.get("turn_done_at", -1e9)
 
         threading.Thread(target=reader, daemon=True, name="alice-live-in").start()
         try:
@@ -1364,8 +1364,12 @@ class LiveSession(CutIn):
                     hud()
                     if fc.get("name") == "think":
                         self._fill(state, out, fc)  # thinking always takes long: right away
+                    self._result_at = None
                     self._run_call(ws, fc)  # for other tools a filler only if not done in 1.5 s (_late_filler)
                     state["tool_done_at"] = time.monotonic()  # the model will see the result and continue: work is ongoing
+                    # When the result left, not now: the model's whole answer to it can be here before the call returns,
+                    # and was then taken for older than the step, so the conversation waited ANSWER_WAIT for another one.
+                    state["result_at"] = self._result_at or time.perf_counter()
                     touch()
                     continue
                 if state["hud"] == "speak" and not out.playing:
@@ -1683,18 +1687,16 @@ class LiveSession(CutIn):
         args = fc.get("args") or {}
         if getattr(self, "_tasks", 0):  # mouse/keyboard are shared: a second screen task would break the first
             try:
-                ws.send(json.dumps({"toolResponse": {"functionResponses": [{"id": fc.get("id"), "name": name,
-                    "response": {"result": ("a screen task is already running; don't start the same job again, I'll write you "
-                                           "the result when it is done.")}}]}}))
+                self._send_result(ws, fc.get("id"), name, ("a screen task is already running; don't start the same job again, "
+                                                          "I'll write you the result when it is done."))
             except Exception:  # noqa: BLE001
                 pass
             return
         call = {"id": fc.get("id") or name, "type": "function",
                 "function": {"name": name, "arguments": json.dumps(args)}}
         try:
-            ws.send(json.dumps({"toolResponse": {"functionResponses": [{"id": fc.get("id"), "name": name, "response": {
-                "result": ("started, it runs in the background; I'll write you the result when it is done. Tell the user "
-                          "briefly that it started, and don't make up the result.")}}]}}))
+            self._send_result(ws, fc.get("id"), name, ("started, it runs in the background; I'll write you the result when it "
+                                                      "is done. Tell the user briefly that it started, and don't make up the result."))
         except Exception:  # noqa: BLE001
             return
         with self._bg_lock:
@@ -1763,8 +1765,7 @@ class LiveSession(CutIn):
                     return False
                 answered[0] = True
             try:
-                ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                    {"id": fc.get("id"), "name": "think", "response": {"result": text}}]}}))
+                self._send_result(ws, fc.get("id"), "think", text)
             except Exception:  # noqa: BLE001 - conversation already closed
                 pass
             return True
@@ -2119,8 +2120,7 @@ class LiveSession(CutIn):
         early = self._guard(fc)
         if early is not None:
             try:
-                ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                    {"id": fc.get("id"), "name": fc.get("name"), "response": {"result": early}}]}}))
+                self._send_result(ws, fc.get("id"), fc.get("name"), early)
             except Exception:  # noqa: BLE001 - connection may already be closed
                 pass
             return
@@ -2162,8 +2162,7 @@ class LiveSession(CutIn):
                 res = ToolResult(f"ERROR {type(e).__name__}: {e}", is_error=True)
             self.log(f"live task control {json.dumps(fc.get('args') or {}, ensure_ascii=False)}: {res.text[:120]}")
             try:
-                ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                    {"id": fc.get("id"), "name": "task_control", "response": {"result": res.text}}]}}))
+                self._send_result(ws, fc.get("id"), "task_control", res.text)
             except Exception:  # noqa: BLE001
                 pass
             return
@@ -2176,8 +2175,7 @@ class LiveSession(CutIn):
                     return
                 answered[0] = True
             try:
-                ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                    {"id": fc.get("id"), "name": fc.get("name"), "response": {"result": text}}]}}))
+                self._send_result(ws, fc.get("id"), fc.get("name"), text)
             except Exception:  # noqa: BLE001 - connection may already be closed
                 pass
 
@@ -2247,10 +2245,15 @@ class LiveSession(CutIn):
                     pass
         respond(text)
 
+    _result_at: float | None = None  # when the step that is running sent its result (perf_counter)
+
+    def _send_result(self, ws, cid: Any, name: Any, text: str) -> None:
+        self._result_at = time.perf_counter()  # before the send: the answer can be read before send() returns
+        ws.send(json.dumps({"toolResponse": {"functionResponses": [{"id": cid, "name": name, "response": {"result": text}}]}}))
+
     def _reply(self, ws, fc: dict[str, Any], text: str) -> None:
         try:
-            ws.send(json.dumps({"toolResponse": {"functionResponses": [
-                {"id": fc.get("id"), "name": fc.get("name"), "response": {"result": text}}]}}))
+            self._send_result(ws, fc.get("id"), fc.get("name"), text)
         except Exception:  # noqa: BLE001 - connection may already be closed
             pass
 
