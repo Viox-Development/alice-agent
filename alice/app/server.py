@@ -5191,6 +5191,10 @@ def make_handler(state: AppState):
             tok = self.headers.get("X-Alice-Token") or (query.get("t") or [""])[0]
             return _same(tok, state.token)
 
+        def _page_token(self) -> str:
+            """What a page this request opened sends from then on (the phone server: what opened it, phone.py)."""
+            return state.token
+
         def _send(self, code: int, body: bytes, ctype: str, extra: dict[str, str] | None = None,
                   cache: str = "no-store") -> None:
             self.send_response(code)
@@ -5322,7 +5326,7 @@ def make_handler(state: AppState):
             """An app page, gzipped when the client takes it: the pages carry the whole translation catalog
             (index.html is ~280 KB before it), and the phone loads /m over Wi-Fi each time the app opens. The page
             echoes nothing from the request, so compressing it next to the token leaks nothing."""
-            body = _page(name, state.token).encode("utf-8")
+            body = _page(name, self._page_token()).encode("utf-8")
             extra = {"Content-Security-Policy": csp, "Vary": "Accept-Encoding"}
             # On this computer the bytes cost nothing to move, while compressing a page takes ~6 ms: only the
             # phone and other LAN clients get it gzipped.
@@ -5438,7 +5442,7 @@ def make_handler(state: AppState):
             if u.path == "/m.webmanifest":  # "Add to Home Screen": launch URL carries the token
                 if not self._token_ok(q):
                     return self._deny()
-                body = json.dumps({"name": "ALICE", "short_name": "ALICE", "start_url": f"/m?t={state.token}",
+                body = json.dumps({"name": "ALICE", "short_name": "ALICE", "start_url": f"/m?t={self._page_token()}",
                                    "display": "standalone", "background_color": "#000000", "theme_color": "#000000",
                                    "icons": [{"src": "/static/alice.png", "sizes": "512x512", "type": "image/png"}]})
                 return self._send(200, body.encode("utf-8"), "application/manifest+json")
@@ -5750,7 +5754,10 @@ def make_handler(state: AppState):
             if u.path == "/api/models/order":
                 return self._json(state.router.orders())
             if u.path == "/api/setup":
-                return self._json(state.setup.view())
+                view = state.setup.view()
+                if self.phone:  # the pairing address holds the key itself, and is only shown on the PC
+                    view["phone"] = {**view["phone"], "url": "", "qr": ""}
+                return self._json(view)
             if u.path == "/api/features":
                 return self._json(state.features.view())
             if u.path.startswith("/api/cloud/"):  # the account's cloud chats on the desktop (#1050 step 11)

@@ -15,6 +15,15 @@ uygulaması yok; aynı sayfa telefonun tarayıcısında da açılır ama daha az
 Bunun için telefon ve bilgisayar aynı Wi-Fi'da olmalı. Kod ALICE'inin anahtarını taşır, başkasına gösterme. **Yeni
 anahtar** eskisini geçersiz yapar.
 
+Uygulama bir Wi-Fi ağında önce kendi bilgisayarınla konuştuğundan emin olur. Ondan önce hiçbir şey göndermez, anahtarın
+kendisini hiç göndermez. ALICE 0.10.0 ve öncesi bu kontrole cevap veremez: ona ulaşmanın başka yolu yoksa uygulama bu
+bilgisayarın senin olup olmadığını sorar. Evet dersen anahtar oraya gider: bunu yalnız evdeyken yap ya da bilgisayardaki
+ALICE'i güncelle.
+
+Wi-Fi'daki bağlantı şifreli değildir. Aynı ağda dinleyen biri yazılanları okuyabilir, duyduğuyla orada on dakika senin
+yerine iş yaptırabilir. Telefonun tarayıcısında bu süre sen yeni anahtar yapana kadar sürer, tarayıcı hangi bilgisayarın
+cevap verdiğine de bakamaz. Güvenmediğin bir ağda hesabı ya da kendi aktarma sunucunu kullan (aşağıda).
+
 ## Uygulamada neler var
 
 | | |
@@ -25,7 +34,8 @@ anahtar** eskisini geçersiz yapar.
 | **Bilgisayar** | ekranı, açık pencereler, sıcaklıklar, müzik; kilitle, uyut, kapat; [ALICE Live](live.md) |
 | **Diğer** | bütün ayarlar, notlar, sağlık, uygulamanın kendisi |
 
-ALICE onay isteyince uygulamayı açmadan bildirimdeki **İzin ver** ya da **Reddet** ile cevap verebilirsin.
+ALICE onay isteyince uygulamayı açmadan bildirimdeki **İzin ver** ya da **Reddet** ile cevap verebilirsin. Android 12'den
+beri **İzin ver** için telefonun kilidi açık olmalı.
 
 Bilgisayara ulaşılamazken yazdığın telefonda bekler, sonra kendiliğinden gider. Açtığın sohbetler okunur kalır.
 

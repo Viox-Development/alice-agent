@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -29,11 +28,10 @@ final class Api {
 
     private static String call(Context c, String method, String path, String json) throws IOException {
         if (Prefs.viaAccount(c)) return viaAccount(c, method, path, json);
-        HttpURLConnection h = (HttpURLConnection) new URL(Prefs.base(c) + path).openConnection();
+        HttpURLConnection h = Prefs.open(c, Prefs.base(c), path);
         h.setConnectTimeout(5000);
         h.setReadTimeout(15000);
         h.setRequestMethod(method);
-        h.setRequestProperty("X-Alice-Token", Prefs.token(c));
         if (json != null) {
             h.setDoOutput(true);
             h.setRequestProperty("Content-Type", "application/json");

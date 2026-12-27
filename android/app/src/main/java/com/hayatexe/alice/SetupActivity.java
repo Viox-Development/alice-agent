@@ -133,8 +133,11 @@ public class SetupActivity extends Activity {
         tryConnect(text);
     }
 
-    /** Try the address: if /api/state answers, save it and open the app. */
-    private void tryConnect(String raw) {
+    private void tryConnect(String raw) { tryConnect(raw, false); }
+
+    /** Try the address: if /api/state answers, save it and open the app. mine: the user said that the older ALICE there,
+     *  which can't show that it has the key (Lan), is theirs. */
+    private void tryConnect(String raw, boolean mine) {
         String before = Prefs.lanUrl(this);
         if (!Prefs.saveFromUrl(this, raw)) {
             status.setText(getString(R.string.setup_bad_url));
@@ -145,19 +148,28 @@ public class SetupActivity extends Activity {
         new Thread(() -> {
             String err = null;
             String host = "";
+            boolean old = false;
             try {
+                if (mine) Lan.trust(this);
                 JSONObject st = new JSONObject(Api.get(this, "/api/state"));
                 if (st.optString("error").length() > 0) err = st.optString("error");
                 host = st.optString("user");
+            } catch (Lan.NotProved e) {
+                old = e.why == LanProof.Answer.OLD;
+                err = e.why == LanProof.Answer.OTHER ? getString(R.string.lan_other_text, Prefs.hostOf(raw))
+                        : getString(R.string.setup_unreachable, Prefs.hostOf(raw));
             } catch (Exception e) {
                 err = getString(R.string.setup_unreachable, e.getClass().getSimpleName());
             }
             final String fErr = err, fHost = host;
+            final boolean ask = old;
             runOnUiThread(() -> {
                 if (connect != null) connect.setEnabled(true);
                 if (fErr != null) {
-                    status.setText(fErr);
+                    status.setText(ask ? "" : fErr);
                     if (!before.isEmpty()) Prefs.saveFromUrl(this, before); else Prefs.clear(this);
+                    if (ask && !isFinishing()) Views.ask(this, getString(R.string.lan_old_title),
+                            getString(R.string.lan_old_text, Prefs.hostOf(raw)), R.string.setup_connect, () -> tryConnect(raw, true), null);
                     return;
                 }
                 // Another PC replaced the paired one: its chats kept on the phone go (#1284).

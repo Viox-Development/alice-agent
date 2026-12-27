@@ -44,6 +44,7 @@ import androidx.webkit.WebViewFeature;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Locale;
@@ -144,15 +145,73 @@ public class MainActivity extends Activity {
                 ui.post(() -> showOffline(getString(R.string.cloud_needs_ui)));
                 return;
             }
-            String url = (bundled ? PhoneUi.ENTRY : Prefs.appUrl(this)) + (tab != null ? "#" + tab : "");
+            String page;
+            try {
+                page = bundled ? PhoneUi.ENTRY : Prefs.appUrl(this);
+            } catch (Lan.NotProved e) {
+                ui.post(() -> { showOffline(lanText(e.why)); askLan(e.why); });
+                return;
+            }
+            String url = page + (tab != null ? "#" + tab : "");
             ui.post(() -> {
                 if (web == null) return;
                 pageFailed = false;
                 web.getSettings().setAllowFileAccess(false);
-                if (bundled && !setBackend()) { web.loadUrl(Prefs.appUrl(this) + (tab != null ? "#" + tab : "")); return; }
+                if (bundled && !setBackend()) { showOffline(getString(R.string.webview_old), true); return; }
                 web.loadUrl(url);
             });
+            if (bundled) checkLan();
         }, "alice-pick").start();
+    }
+
+    /** The bundled UI opens with what it kept, also when the PC's address gets nothing from the phone: say why. */
+    private void checkLan() {
+        if (Prefs.cloud(this) || !Prefs.base(this).startsWith("http://")) return;
+        LanProof.Answer a = Lan.ask(this);
+        if (!Lan.allowed(this, a)) ui.post(() -> askLan(a));
+    }
+
+    private String lanText(LanProof.Answer a) {
+        String host = Prefs.hostOf(Prefs.lanUrl(this));
+        return a == LanProof.Answer.NONE ? getString(R.string.unreachable)
+                : getString(a == LanProof.Answer.OLD ? R.string.lan_old_text : R.string.lan_other_text, host);
+    }
+
+    private String lanAsked = "";  // said once per network while the app is in front, not at every try
+
+    /** Something at the PC's address didn't show that it is the paired PC. An older ALICE can't: then the user says whether
+     *  it is theirs, for this network only. Anything else is only told. */
+    private void askLan(LanProof.Answer a) {
+        String now = a + " " + Lan.where(this);
+        if (a == LanProof.Answer.NONE || now.equals(lanAsked) || isFinishing() || isDestroyed()) return;
+        lanAsked = now;
+        if (a == LanProof.Answer.OLD) {
+            Views.ask(this, getString(R.string.lan_old_title), lanText(a), R.string.setup_connect, () -> {
+                Lan.trust(this);
+                open(null);
+            }, null);
+        } else {
+            Views.ask(this, getString(R.string.lan_other_title), lanText(a), R.string.setup_change,
+                    () -> startActivity(new Intent(this, SetupActivity.class).putExtra("change", true)), null);
+        }
+    }
+
+    /** Every request of the page to the PC's home address passes here first: null when the PC there is the paired one (on
+     *  the network the phone is in now), else the refusal the page gets instead. The question itself carries nothing. */
+    private WebResourceResponse lanGate(WebResourceRequest r) {
+        String url = r.getUrl().toString(), lan = Prefs.lan(this);
+        if (!lan.startsWith("http://") || !Origins.same(lan, url) || LanProof.PATH.equals(r.getUrl().getPath())) return null;
+        LanProof.Answer a = Lan.ask(this);
+        if (Lan.allowed(this, a)) return null;
+        ui.post(() -> {
+            if (r.isForMainFrame()) showOffline(lanText(a));
+            askLan(a);
+        });
+        return refused();
+    }
+
+    private static WebResourceResponse refused() {
+        return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
     }
 
     /** Hand the bundled UI its backend before any of its scripts run, for the app's own origin only. */
@@ -176,7 +235,9 @@ public class MainActivity extends Activity {
     /** The main frame's address, kept up to date from the WebView's callbacks; the bridge reads it off the UI thread. */
     private volatile String pageUrl;
 
-    /** The bridge only acts for ALICE's own pages and the bundled offline page, whatever page got loaded (#1275). */
+    /** The bridge only acts for ALICE's own pages and the bundled offline page, whatever page got loaded (#1275). It can't
+     *  see which frame calls: a page inside the page never loads (Origins.innerPage), and the ones ALICE's screens write
+     *  themselves run no scripts (prism.js, dm.js). */
     private boolean bridgeAllowed() {
         String u = pageUrl;
         return ours(u) || Origins.offlinePage(u);
@@ -207,7 +268,10 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 // Away from home over the ALICE account: the page's requests go to the PC through the tunnel.
+                if (Origins.innerPage(r.isForMainFrame(), r.getRequestHeaders().get("Accept"))) return refused();
                 if (PhoneUi.ours(r.getUrl().toString())) return assets.shouldInterceptRequest(r.getUrl());
+                WebResourceResponse no = lanGate(r);
+                if (no != null) return no;
                 // The cloud chat: signed with this phone's keys and sent to the account server (CloudWeb).
                 if (CloudWeb.ours(r.getUrl())) return cloudWeb.intercept(r);
                 return tunnelWeb.intercept(r, () -> ui.post(() -> showOffline(getString(R.string.account_unreachable))));
@@ -348,6 +412,8 @@ public class MainActivity extends Activity {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.cancel(EventService.ID_ALERT_GROUP);
         if (web != null) web.evaluateJavascript("document.dispatchEvent(new Event('visibilitychange'))", null);
+        lanAsked = "";
+        if (web != null) new Thread(this::checkLan, "alice-lan").start();
     }
 
     @Override

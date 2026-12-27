@@ -246,7 +246,7 @@ async function phoneLayers({ browser, base, token, bundle, out, errors }) {
     const page = await ctx.newPage();
     const at = `phone layers ${w}x${h}`;
     page.on("pageerror", (e) => errors.push(`${at}: ${e.message}`));
-    if (bundle) await ctx.addInitScript(([b, t]) => { window.ALICE_BACKEND = { kind: "pc", lan: b, active: b, token: t, app_version: "99.0.0" }; }, [base, token]);
+    if (bundle) await ctx.addInitScript(([b, t]) => { window.ALICE_BACKEND = { kind: "pc", lan: b, active: b, token: t, trusted: true, app_version: "99.0.0" }; }, [base, token]);
     await page.goto(bundle || `${base}/m?t=${token}`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => typeof show === "function" && document.readyState === "complete", null, { timeout: 30000 });
     await page.waitForTimeout(1500);

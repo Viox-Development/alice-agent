@@ -8,8 +8,9 @@ work across restarts. Changed via `alice phone --new-token`.
 
 The token is only carried in the URL on the first visit (QR / bookmark): the server converts it to an HttpOnly,
 SameSite=Strict cookie and redirects to the tokenless URL; the page then communicates via cookie and
-X-Alice-Token / "Authorization: Bearer" header (see phone_handler). The connection is plain HTTP on the LAN:
-someone on the same network can sniff traffic. No built-in TLS (`cryptography` needed for self-signed certs is not
+X-Alice-Token / "Authorization: Bearer" header (see phone_handler). At the LAN address the cookie and the page hold a
+pass for that address (lan_pass) instead of the token, and the app asks for a proof (lan_proof) before it sends anything.
+The connection is plain HTTP on the LAN: someone on the same network can sniff traffic. No built-in TLS (`cryptography` needed for self-signed certs is not
 an ALICE dependency and Android WebView does not accept self-signed certificates without extra code); for access
 outside the home or from untrusted networks, use the HTTPS relay server (relay.py, `alice relay`).
 
@@ -21,11 +22,16 @@ audio recorder.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import ipaddress
 import os
+import re
 import secrets
 import socket
 import time
 from pathlib import Path
+from typing import Any
 
 from alice.config import Config, alice_home
 from alice.i18n import _
@@ -107,11 +113,57 @@ COOKIE_MAX_AGE = 400 * 24 * 3600  # longest duration allowed by browsers: allows
 ENTRY_PAGES = ("/m", "/")  # QR/bookmark URLs: ?t= is accepted once here and converted to a cookie
 
 
+# At home the app reaches this computer by an address that only means something on this network. So it asks first:
+# GET /api/v1/lan/proof?n=<64 hex digits it just made up>, without any key. The answer {"until", "proof"} shows that this
+# computer has the phone's key, at the address the phone dialled. From then on the app sends a pass, never the key: made
+# from the key on both sides, for this address, until that time. docs/dev/phone-app.md describes it; the same is in
+# android/.../LanProof.java and static/backend.js, and the tests of all three share one example.
+LAN_PROOF = "/api/lan/proof"
+LAN_PASS_TTL = 10 * 60  # seconds; the app asks again every minute
+_NONCE = re.compile(r"[0-9a-f]{64}")
+_PASS = re.compile(r"lan1\.([0-9]{1,12})\.([0-9a-f]{64})")
+
+
+def _lan_mac(key: str, purpose: str, address: str, *rest: str) -> str:
+    """Bound to its purpose: an answer to the question can't be used as a pass, nor as any other signature of the key."""
+    return hmac.new(key.encode("utf-8"), "\n".join(("alice-lan/1", purpose, address, *rest)).encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def lan_proof(key: str, address: str, nonce: str, until: int) -> str:
+    return _lan_mac(key, "proof", address, nonce, str(until))
+
+
+def lan_pass(key: str, address: str, until: int) -> str:
+    """What opens ALICE at this address ("192.168.1.24:8765") until then, in the key's place."""
+    return f"lan1.{until}.{_lan_mac(key, 'pass', address, str(until))}"
+
+
+def lan_pass_ok(key: str, address: str, given: str, now: float) -> bool:
+    m = _PASS.fullmatch(given)
+    return bool(m and address and hmac.compare_digest(_lan_mac(key, "pass", address, m[1]), m[2]) and int(m[1]) >= now)
+
+
+def lan_address(own: Any, peer: Any) -> str:
+    """The address of this computer that a connection came in at, "" when it didn't come over the local network. The relay
+    and the account hand their requests over on 127.0.0.1, and a forwarded port brings a public sender to a private
+    address: a question passed on from elsewhere must not get an answer, and a pass is worth nothing there."""
+    try:
+        me, other = ipaddress.ip_address(own[0]), ipaddress.ip_address(peer[0])
+    except ValueError:
+        return ""
+    if me.is_loopback or other.is_loopback or (other.is_global and not me.is_global):
+        return ""
+    return f"{own[0]}:{own[1]}"
+
+
 def phone_handler(base: type, state) -> type:
     """Request handler for the phone server: prevents token leakage in URLs.
 
     - If an entry page (/m?t=..., /?t=...) arrives with the valid token, an HttpOnly + SameSite=Strict cookie is set
       and redirected (303) to the tokenless URL: token is not left in browser history, screenshots, or bookmarks.
+    - On the local network the cookie is a pass for this address (lan_pass), also for a browser that still has the token
+      itself: the token crosses the network once, with the QR code. A pass works wherever the token does.
     - Subsequent GETs are verified via cookie, API calls via X-Alice-Token or "Authorization: Bearer" header.
       POST requires header only: cookie alone is insufficient for state-changing requests (defense-in-depth against
       CSRF; SameSite already mitigates).
@@ -138,23 +190,48 @@ def phone_handler(base: type, state) -> type:
             m = jar.get(COOKIE)
             return m.value if m is not None else ""
 
+        def _lan(self) -> str:
+            return lan_address(self.connection.getsockname(), self.client_address)
+
+        def _opens(self, given: str) -> bool:
+            if not given:
+                return False
+            return _same(given, state.token) or lan_pass_ok(state.token, self._lan(), given, time.time())
+
         def _token_ok(self, query: dict[str, list[str]]) -> bool:
             auth = self.headers.get("Authorization") or ""
-            if auth[:7].lower() == "bearer " and _same(auth[7:].strip(), state.token):
-                return True
-            if self.command in ("GET", "HEAD") and _same(self._cookie_token(), state.token):
-                return True
-            return super()._token_ok(query)
+            given = [auth[7:].strip() if auth[:7].lower() == "bearer " else "",
+                     self.headers.get("X-Alice-Token") or (query.get("t") or [""])[0],
+                     self._cookie_token() if self.command in ("GET", "HEAD") else ""]
+            self._opened = next((g for g in given if self._opens(g)), "")
+            return bool(self._opened)
+
+        def _page_token(self) -> str:
+            return self._opened  # a page opened with a pass gets that pass, never the key
 
         def _get(self) -> None:
             u = urlparse(self.path)
-            if u.path in ENTRY_PAGES and "t" in u.query and self._host_ok() and self._origin_ok():
+            if u.path == LAN_PROOF and self._host_ok() and self._origin_ok():
+                return self._prove((parse_qs(u.query).get("n") or [""])[0])
+            if u.path in ENTRY_PAGES and self._host_ok() and self._origin_ok():
                 q = parse_qs(u.query, keep_blank_values=True)
-                if _same((q.get("t") or [""])[0], state.token):
-                    return self._pair_redirect(u.path, q)
+                given = (q.get("t") or [""])[0]
+                if self._opens(given):
+                    return self._pair_redirect(u.path, q, given)
+                if "t" not in q and _same(self._cookie_token(), state.token) and self._lan():
+                    return self._pair_redirect(u.path, q, state.token)
             return super()._get()
 
-        def _pair_redirect(self, path: str, q: dict[str, list[str]]) -> None:
+        def _prove(self, nonce: str) -> None:
+            address = self._lan()
+            if not address or not _NONCE.fullmatch(nonce):
+                return self._deny()
+            until = int(time.time()) + LAN_PASS_TTL
+            return self._json({"until": until, "proof": lan_proof(state.token, address, nonce, until)})
+
+        def _pair_redirect(self, path: str, q: dict[str, list[str]], given: str) -> None:
+            if _same(given, state.token) and self._lan():
+                given = lan_pass(state.token, self._lan(), int(time.time()) + COOKIE_MAX_AGE)
             rest = urlencode([(k, v) for k, vs in q.items() if k != "t" for v in vs])
             host = (self.headers.get("Host") or "").split(":")[0]
             from alice.app import relay
@@ -163,7 +240,7 @@ def phone_handler(base: type, state) -> type:
             secure = "; Secure" if host and host == relay.host() else ""
             self.send_response(303)
             self.send_header("Location", path + ("?" + rest if rest else ""))
-            self.send_header("Set-Cookie", f"{COOKIE}={state.token}; Path=/; Max-Age={COOKIE_MAX_AGE}; HttpOnly; "
+            self.send_header("Set-Cookie", f"{COOKIE}={given}; Path=/; Max-Age={COOKIE_MAX_AGE}; HttpOnly; "
                                            f"SameSite=Strict{secure}")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
