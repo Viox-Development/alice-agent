@@ -447,3 +447,48 @@ def test_the_first_thing_moved_is_held_until_a_browser_has_noticed(desk):
     ups.clear()
     desk.do(drag, drag)
     assert ups[-1] - ups[-2] < hands.FIRST_GRIP
+
+
+# ------------------------------------------------------------- a message of several lines
+
+
+def _keys_of(monkeypatch, text, soft=0):
+    sent: list[str] = []
+    monkeypatch.setattr(computer, "press_keys", sent.append)
+    monkeypatch.setattr(computer, "send_unicode", lambda line, pace: sent.append(line) or True)
+    TYPE_OUT(text, soft)
+    return sent
+
+
+TYPE_OUT = hands.type_out
+
+
+def test_a_line_break_inside_a_message_does_not_send_it(monkeypatch):
+    assert _keys_of(monkeypatch, "a\nb\n") == ["a", "enter", "b", "enter"]  # an editor: every one is Enter
+    assert _keys_of(monkeypatch, "a\n\nb\n", soft=4) == ["a", "shift+enter", "shift+enter", "b", "enter"]
+    assert _keys_of(monkeypatch, "a\r\nb", soft=3) == ["a", "shift+enter", "b"]
+
+
+@pytest.mark.parametrize("title, process, chat", [
+    ("WhatsApp", "WhatsApp.Root.exe", True), ("Ayşe", "Telegram.exe", True), ("#genel | Takım", "Discord.exe", True),
+    ("Chat | Ayşe | Microsoft Teams", "ms-teams.exe", True), ("(3) WhatsApp - Google Chrome", "chrome.exe", True),
+    ("genel - Slack - Google Chrome", "chrome.exe", True), ("Notlar.txt - Not Defteri", "notepad.exe", False),
+    ("discord notları.txt - Not Defteri", "notepad.exe", False), ("Belge1 - Google Docs - Google Chrome", "chrome.exe", False),
+])
+def test_which_window_is_a_chat(monkeypatch, title, process, chat):
+    from alice.reflex import instant
+    from alice.safety.privacy import WindowInfo
+
+    monkeypatch.setattr(instant, "front_window", lambda *a: WindowInfo(title, process, None, True))
+    assert hands.in_a_chat() is chat
+
+
+@pytest.mark.parametrize("chat, text, soft", [
+    (True, "a\nb\n", [3]), (True, "a\n", [None]), (False, "a\nb\n", [None]), (True, "x" * hands.CHUNK + "\nb\n", [hands.CHUNK + 2, 2]),
+])
+def test_a_message_goes_out_once_at_its_end(desk, monkeypatch, chat, text, soft):
+    got: list = []
+    monkeypatch.setattr(hands, "in_a_chat", lambda: chat)
+    monkeypatch.setattr(hands, "type_out", lambda t, soft=None: got.append((t, soft)))
+    desk.do({"do": "type", "text": text})
+    assert "".join(t for t, _ in got) == text and [s for _, s in got] == soft
