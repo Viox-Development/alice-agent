@@ -666,10 +666,12 @@ class Agent:
         Subagents, project agents and voice keep the small core: they have their own tools and a tighter budget."""
         if self.is_child or self.role == "voice":
             return frozenset()
-        from alice.tools.groups import LIVE_PRELOAD, PLACE_TOOLS, is_project, preload_set
+        from alice.tools.groups import GUIDE_PRELOAD, LIVE_PRELOAD, PLACE_TOOLS, is_project, preload_set
 
         if self.profile == "live":
-            return LIVE_PRELOAD
+            from alice.modes.policy import current_mode
+
+            return LIVE_PRELOAD | GUIDE_PRELOAD if current_mode(self.ctx) == "guide" else LIVE_PRELOAD
 
         cwd = str(self.ctx.cwd)
         cached = self.__dict__.get("_preload_project")

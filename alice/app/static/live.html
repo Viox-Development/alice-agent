@@ -70,6 +70,15 @@
       <span class="lv-two"><b data-i18n>You have control</b><small id="takenPaused" data-i18n>ALICE waits. When you let go of the mouse and keyboard, she goes on from here.</small><small id="takenStopped" data-i18n>ALICE stopped when you moved the mouse. Tell her to go on when you're ready.</small></span>
     </div>
 
+    <!-- a guide the user does themselves: the step now; it goes on by itself when they have done it -->
+    <div id="guide" class="lv-ask" data-tint="aqua" role="status" hidden>
+      <span class="lv-two"><small id="guideLead"></small><b id="guideText"></b></span>
+      <div class="lv-acts">
+        <button id="guideStop" class="at-btn is-sm" data-i18n>Stop</button>
+        <button id="guideNext" class="at-btn is-sm is-p" data-i18n>Next</button>
+      </div>
+    </div>
+
     <!-- the safety gate's question (#1379): Confirm goes ahead, Cancel or the end of the countdown doesn't -->
     <div id="ask" class="lv-ask" data-tint="orange" role="alertdialog" aria-labelledby="askLead askText" hidden>
       <span class="lv-two"><small id="askLead"></small><b id="askText"></b></span>

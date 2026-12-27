@@ -2093,6 +2093,10 @@ class AppState:
             if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
                 return {"ok": False, "error": _("stop the current job first")}
             if chat is not None:
+                if chat.live:
+                    from alice.app import live as live_bar
+
+                    live_bar.guide_control(chat, "stop")
                 agent = chat.agent
                 agent.reset()
                 agent.stats = {k: 0 for k in agent.stats}
@@ -2222,6 +2226,10 @@ class AppState:
             # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
             chat.stopped_turn = chat.turn_no
             chat.agent.stop()
+            if chat.live:
+                from alice.app import live as live_bar
+
+                live_bar.guide_control(chat, "stop")
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
@@ -4078,6 +4086,9 @@ class AppState:
         (alice/app/live_voice.py).
         timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
         alice/telemetry/request.py)."""
+        from alice.app import live as live_bar
+        from alice.modes.policy import current_mode
+
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
@@ -4112,7 +4123,10 @@ class AppState:
             floor.stop_all(floor.BAR)
             self.stop(chat.sid)
             return True, None
+        if chat.live and not background and not images and live_bar.guide_word(chat, text):
+            return True, None
         if chat.live and not chat.busy and not background and not images and stop_words(text):
+            live_bar.guide_control(chat, "stop")
             # Nothing runs here: it is for ALICE's voice or for work begun elsewhere (#1640)
             floor.stop_all(floor.BAR)
             chat.ui.publish({"type": "live_said", "text": _("Stopped")})
@@ -4192,6 +4206,8 @@ class AppState:
             from alice.app.live_voice import plain_first
 
             chat.agent.first = plain_first(chat, said)
+        if chat.live and not background and current_mode(chat.ctx) == "guide":
+            note = f"{note}\n{live_bar.GUIDE_NOTE}" if note else live_bar.GUIDE_NOTE
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files)
         return True, None
@@ -6384,6 +6400,10 @@ def make_handler(state: AppState):
 
                         live.spoken(state)
                     return self._json(state.live_voice_action(p.rsplit("/", 1)[1], d))
+                if p == "/api/live/guide":  # Next and Stop of the step-by-step guide in the bar
+                    from alice.app import live
+
+                    return self._json({"ok": live.guide_control(state.live, str(d.get("action") or ""))})
                 if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
                     from alice.app import live
 

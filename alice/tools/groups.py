@@ -43,6 +43,7 @@ PRELOAD_CODE = frozenset({"todo_write", "react"})
 # or by calling it, as the loadable groups do in the main chat.
 LIVE_CORE = frozenset({"load_tools", "ask_user", "web_search"})
 LIVE_PRELOAD = frozenset({"windows", "browser", "reflex"})
+GUIDE_PRELOAD = frozenset({"guide", "draw"})  # the bar in Guide mode: what it is there for
 
 
 # What a chat needs because of where it stands (prompts.PLACES): the coordinator sees every task, a task keeps its own state.
@@ -194,7 +195,8 @@ TOOL_HINTS: dict[str, str] = {
     "reflex": r"reflex|tıkla|ekrana bak|ekranda|butona|düğmeye|menüden",
     "ui_elements": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
     "ui_act": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
-    "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl yapılır|rehber|guide|show me|where (do|is)|point",
+    "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl (yapılır|yaparım|yapabilirim|açılır|açarım|kapatırım|bulurum|ayarlarım)|adım adım|"
+             r"rehber|guide|show me|walk me through|step by step|how (do|can) i|where (do|is)|point",
     "draw": r"çiz|işaretle|daire içine|ok (çiz|koy)|altını çiz|ekrana (yaz|not)|göster(ir misin)?|nerede\b|draw|circle|"
             r"point (to|at|out)|highlight|annotat|mark (it|the)",
     "pc_sound": r"yazıya dök|altyazı|ne (diyor|söylüyor|anlatıyor)|video(yu|da|nun)?\b|dinle|podcast|transcri|what (is|are) .* saying|subtitle",

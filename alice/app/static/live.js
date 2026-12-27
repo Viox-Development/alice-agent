@@ -16,6 +16,7 @@ const live = {
   // alone: this answer is whole, nothing is added to it
   you: "", lead: "", piece: "", alone: false,
   steps: [], reply: "", replyErr: false, replyStays: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
+  guide: null,  // the step the user is on in a guide they do themselves: {n, total, text, wrong}
   // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
   autoStop: 0, early: 0,
   // ask before each step (#1560): every click, key or typing waits for the user's Allow
@@ -274,6 +275,11 @@ function applyState(s, since) {
   if (typeof s.opens === "boolean") live.opens = s.opens;
   if (typeof s.one_key === "boolean") live.oneKey = s.one_key;
   if (typeof s.beside === "number") live.beside = s.beside;
+  if ("guide" in s) {
+    if (s.guide && (!live.guide || s.guide.n !== live.guide.n)) live.cardHidden = false;
+    live.guide = s.guide;
+    if (s.guide_end === "finished") note(_("That was the last step"));
+  }
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -1243,6 +1249,7 @@ document.addEventListener("drop", (e) => {  // never the browser's own: it would
 });
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
 $("#askNo").addEventListener("click", () => live.ask && answer(live.ask.id, "n"));
+for (const [id, action] of [["guideNext", "next"], ["guideStop", "stop"]]) $("#" + id).addEventListener("click", () => { api("/api/live/guide", { action }); giveBack(); });
 $("#planYes").addEventListener("click", () => answerPlan(true));
 $("#planNo").addEventListener("click", () => answerPlan(false));
 q.addEventListener("input", () => { live.note = ""; drawBar(); });
