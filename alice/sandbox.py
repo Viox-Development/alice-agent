@@ -192,6 +192,22 @@ def wrap(argv: list[str], cwd: Path, ctx: Any) -> tuple[list[str], dict[str, str
     return out + argv, {}
 
 
+def prepared(argv: list[str], cwd: Path, ctx: Any, env: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """(argv, environment) for a command that a tool other than run_command starts: in the sandbox when run_command's
+    would be in it, else as they came. ToolError when it can't be set up."""
+    from alice.tools.base import ToolError
+    from alice.tools.shell import _sandbox_lock
+
+    if not applies(ctx, {"cwd": str(cwd)}):
+        return argv, env
+    try:
+        with _sandbox_lock:
+            argv, extra = wrap(argv, cwd, ctx)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        raise ToolError(f"the sandbox could not be set up, the command was not run: {e}") from e
+    return argv, {**scrub_env(env, ctx), **extra}
+
+
 def mac_profile(cwd: Path, net: bool, secrets: list[Path] | None = None) -> str:
     q = json.dumps(str(cwd))
     rules = ["(version 1)", "(allow default)", "(deny file-write*)",
