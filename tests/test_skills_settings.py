@@ -179,6 +179,16 @@ def test_a_copy_of_a_project_claude_skill_goes_where_it_wins(home, workdir):
     assert skills.load_skills(workdir)["lint"].body() == "New."
 
 
+def test_the_vaults_skills_are_gone_while_the_memory_is_off(home, workdir, monkeypatch, tmp_path):
+    vault = tmp_path / "vault"
+    write_skill(vault, "beyin", body="Vault.")
+    monkeypatch.setattr(kasa, "supported", lambda: True)
+    monkeypatch.setattr(kasa, "skills_dir", lambda: vault)
+    assert "beyin" in skills.load_skills(workdir)
+    (home / "config.toml").write_text("[memory]\nenabled = false\n", encoding="utf-8")
+    assert "beyin" not in skills.load_skills(workdir)
+
+
 def test_a_copy_of_a_vault_skill_stays_in_your_folder(home, workdir, monkeypatch, tmp_path):
     vault = tmp_path / "vault"
     write_skill(vault, "beyin", body="Vault.")
