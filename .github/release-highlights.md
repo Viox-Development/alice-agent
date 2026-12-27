@@ -19,26 +19,25 @@ Comments like this one are never shown in the notes.
 
 ## ⚠️ Before you update
 
-* **You run your own account server:** update it and all your PCs to 0.9.0 at the same time. The update makes a backup first and goes back by itself if the new version isn't well ([how](https://github.com/Viox-Development/alice-agent/blob/main/docs/SERVER.md#update)).
-* **Names have changed:** the app is now called ALICE Lumière. Everything is now ALICE, Channels are Scenes, Tasks are Focus and Create is Prism. Your chats, tasks and settings stay as they are.
-* **On Windows ALICE now has a mouse of her own.** To let her use yours for everything again, turn off "A mouse and keyboard of her own" in Settings → ALICE → Computer control.
+* **You run your own account server:** update it and all your PCs to 0.10.0 at the same time. The update makes a backup first and goes back by itself if the new version isn't well ([how](https://github.com/Viox-Development/alice-agent/blob/main/docs/SERVER.md#update)).
+* **ALICE's window rests (Windows):** after 10 minutes in the taskbar it gives its memory back and takes about a second to come up again. With something unsent, running or waiting for an answer in it, it stays. `window_idle_close = 0` under `[resources]` in `config.toml` turns this off.
 
 ## ✨ Highlights
 
-* **A new interface:** every page, icon and drawing on the desktop and the phone is ALICE's own now. Layout and colours stay. Focus sorts your tasks by what they need: waiting for you, working, ready to look at. Prism, where you ask for a document, a web page or a chart, has a new page (#1764).
-* **ALICE Live does what she says:** she clicks the point she sees, looks whether something changed, and holds "done" against everything you asked for. Plain commands like "scroll down" or "next tab" run at once, without asking a model. "Go on until I say stop" goes on until you say stop (#1620, #1724, #1757, #1761).
-* **A mouse and a keyboard of her own (Windows):** she works in one window while you go on in another. For a few steps, such as dragging a file or most games, she borrows yours for a moment (#1771).
-* **Say "dur" or just start talking:** she hears you while she speaks and goes quiet when you begin. "Dur" ends the answer and the step she is doing (#1639, #1645, #1678).
-* **She draws and writes on your screen:** whole pictures in Paint or on a whiteboard, and circles, arrows and notes beside her pointer when she shows you something (#1664, #1673, #1750).
-* **One live model for everything (off until you turn it on):** a single Gemini Live model hears you, watches the screen and clicks. "Hey Alice" and the Live bar can also be one ALICE (#1591, #1647).
-* **Attach nearly any file:** PDF, Word, Excel, PowerPoint, archives, sound and more, up to 20 with one message, in chats, cloud chats and the Live bar (#1727, #1729, #1733).
-* **Write down what the computer plays:** "write this video down" or "what is he saying?" works on Windows and Linux (#1688).
-* **The cloud is easier to reach:** a Cloud row in the sidebar opens the browser to sign in, you choose what the cloud may use, and the phone joins by scanning a code. ALICE's own server takes new accounts by invitation for now (#1772, #1776).
-* **ALICE in a browser, for people who run a server:** the same app at an address of yours, with nothing to install. Each account runs in its own container. It is off until the server's owner turns it on (#1778, #1780).
-* **Models:** one written order for each job that you can change in Settings → Models, instead of scores and daily measurements. New models appear in the lists by themselves (#1658, #1698, #1757).
-* **Smaller things you will notice:** Ctrl + and Ctrl - make the whole interface bigger or smaller again, menus open inside the window, and the guides are rewritten in English and Turkish (#1611, #1625, #1757).
+* **ALICE Live hits what she aims at:** she sees every step at full size, finds small icons that have no name, and notices when she is done instead of pressing again. When the voice you use can't see the screen, a Claude or ChatGPT account you have connected looks for her (#1913, #1915, #1917).
+* **A new, small Live bar:** one dark line with one button. Everything else is behind ALICE's picture. Drag it from anywhere with the right mouse button (#1920, #1921).
+* **She remembers a long talk:** what you said earlier stays with her when Google drops the beginning of a conversation. Her pointer stays on the screen, and moving your own mouse no longer stops her while she works with hers (#1919).
+* **Long jobs on the screen as a stream of commands (off until you turn it on):** forms, tables and menus are done line by line as the model writes. In our trials with a real mouse, 17 of 22 jobs were finished with it and 12 of 21 without. Turn on **Flowing screen work** in Settings → ALICE → Computer control. It uses the model account you have connected (#1922, #1923).
+* **Much less memory:** the part that always runs went from 526 to 250 MB on our test PC, and it no longer keeps a processor core busy after a game (#1922, #1924).
+* **Working beside you in more places:** ALICE has a mouse and keyboard of her own on Linux with X11, works in windows behind yours on macOS, and her own hand works in Firefox on Windows too. On Wayland there is only one mouse, so it isn't possible there (#1849, #1857, #1860, #1861).
+* **Move a chat between the PC and the cloud:** the conversation moves, the files stay. Cloud chats can have ALICE's memory, a model of their own, and the Gmail, Calendar and Drive you switch on (#1791, #1833, #1856).
+* **Deep research:** `/deep-research` sends up to 40 agents to search, check the claims against each other and answer with sources. It takes some minutes and a lot of tokens (#1910).
+* **She asks when it matters:** before every click that can't be undone, and less often before harmless ones. She keeps the limits you set (#1910).
+* **Connections:** MCP servers can be added by address and signed in to in the browser. The Google setup makes sign-ins that last, and Gmail, Calendar, Drive, Docs and Sheets go through Google's own servers for agents (#1910).
+* **On the phone:** passkeys work in the app itself, answers from your PC arrive live, and a notification comes although the app was just closed (#1843, #1844, #1847, #1851).
+* **Smaller things you will notice:** her own reports are shown and no longer read aloud, the bar's microphone stays open between sentences, an empty Gemini key is skipped for the next one, `/verify` tries a change out, `/writing-style` learns how you write, and War Thunder's flight data arrives on Linux (#1841, #1910, #1914, #1916, #1918).
 
 ## Good to know
 
+* **Free Gemini keys:** Google may use what you say and what is on your screen to improve its products, and people may look at it. Don't use ALICE Live with one while passwords, bank pages or private messages are open.
 * The Windows and macOS files aren't signed, so your system warns you before the first start. On a Mac, [these steps](https://github.com/Viox-Development/alice-agent/blob/main/docs/guide/install.md#macos) open the app.
-* With two monitors, ALICE Live sees the one with the window in front (#1744).
