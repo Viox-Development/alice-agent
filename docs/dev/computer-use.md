@@ -44,6 +44,7 @@ Each step is a line in `~/.alice/reflex-trace.jsonl`.
 | | |
 |---|---|
 | `instant.py` | commands whose words say everything: "scroll down", "aşağı kaydırır mısın", "next tab", "open Notepad". Anything with a second job goes to the loop. "Biraz daha" repeats for 15 seconds. |
+| `places.py` | what "open" may name besides an app: a folder, a site, a page of Windows' settings, a search on a site. The target comes from a fixed list, a plain host name or a quoted search. In a turn that has read something from outside, no address opens this way. |
 | `play.py` | directions in a game played with the arrow keys |
 | `target.py` | one click on something you name: by name, kind, place ("the second") or the pointer. If two fit, it answers `needs_choice`. |
 | `chain.py` | several such steps in one sentence, if all of them are on the screen now |

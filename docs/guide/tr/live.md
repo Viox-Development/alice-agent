@@ -25,6 +25,10 @@ sonraki isteğin için açık kalır. Aramada ya da videoda başkasına söylene
 "Aşağı kaydır", "sonraki sekme", "sesi aç", "sekmeyi kapat" gibi kısa komutlar modele sorulmadan hemen olur. "Biraz
 daha" deyince sonuncuyu tekrarlar.
 
+Yalnız açılacak ya da ayarlanacak şeyler de öyle: "Downloads klasörünü aç", "masaüstündeki İş klasörünü aç", "YouTube'u aç",
+"YouTube'da lofi ara", "Bluetooth ayarlarını aç", "sesi yüzde 30 yap". Hangi modeli kullanırsan kullan çalışır, normal
+sohbette de. Bir klasör adıyla ancak o addan tek bir tane varsa açılır.
+
 "Şuna tıkla" ve "ikinci bağlantı", konuşmaya başladığın anda ekranında ne varsa onu anlatır. İki şey uyuyorsa hangisi
 diye sorar.
 

@@ -25,6 +25,10 @@ after a minute without a word. What is plainly said to somebody else, in a call 
 Short commands such as "scroll down", "next tab", "volume up" or "close the tab" happen at once, without asking a
 model. Say "a bit more" to repeat one.
 
+So do things that only have to be opened or set: "open my Downloads folder", "open the Work folder on my desktop", "open
+YouTube", "search YouTube for lofi", "open Bluetooth settings", "set the volume to 30". This works with every model, and in
+an ordinary chat too. A folder opens by its name only if there is just one like it.
+
 "Click that" and "the second link" mean what is on your screen when you begin to speak. If two things fit, she asks
 which one.
 
