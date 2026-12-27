@@ -83,7 +83,7 @@ class ChatResult:
     model: str
     usage: dict[str, Any] = field(default_factory=dict)
     latency: float = 0.0
-    finish: str = ""  # "length": the response hit the output limit and was cut short
+    finish: str = ""  # "length": the response hit the output limit and was cut short; "cut": the stream just ended
     reasoned: bool = False  # the answer carried reasoning (reasoning_content, reasoning, <think>): the model thinks
     raced: str = ""  # a second model was asked beside a slow first one (race.py), and which of them this is from
     # What the provider itself said served the request ("" = it did not say). `model` falls back to the requested name;
@@ -569,7 +569,7 @@ class OpenAICompatProvider:
         if not text and not calls and finish == "length":
             raise ProviderError("too_large", "the answer hit max_tokens, no content")
         return ChatResult(normalize_message(msg), self.name, served_model, usage, time.monotonic() - t0,
-                          finish=str(finish or ""), reasoned=reasoned, reported_model=reported,
+                          finish=str(finish or ("" if done else "cut")), reasoned=reasoned, reported_model=reported,
                           reported_provider=upstream)
 
     def list_models(self) -> list[dict[str, Any]]:
