@@ -261,3 +261,17 @@ def test_the_coverage_report_reaches_the_code_quality_page_without_a_second_test
     # by package, the report names files by their path in the repo; `--cov=alice` drops the leading alice/
     assert "--cov --cov-config=.github/coverage.ini " in jobs["test"]
     assert "source_pkgs = alice\n" in (ROOT / ".github" / "coverage.ini").read_text(encoding="utf-8")
+
+
+def test_actions_that_are_not_githubs_own_are_pinned_to_a_commit():
+    """A tag can be moved to other code. Dependabot updates a commit pin and its version comment together."""
+    files = [*(ROOT / ".github" / "workflows").glob("*.yml"), *(ROOT / ".github" / "actions").glob("*/action.yml")]
+    assert files
+    loose = []
+    for f in files:
+        for use, comment in re.findall(r"^ *(?:- )?uses: *([^\s#]+)([^\n]*)", f.read_text(encoding="utf-8"), re.M):
+            if use.startswith(("./", "actions/", "github/")):
+                continue
+            if not re.fullmatch(r"[^@]+@[0-9a-f]{40}", use) or not re.match(r" # v\d+\.\d+\.\d+$", comment):
+                loose.append(f"{f.name}: {use}")
+    assert loose == []

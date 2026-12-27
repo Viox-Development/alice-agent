@@ -4128,7 +4128,7 @@ class AppState:
             # ALICE Live (#1562): a request that starts with a custom command's phrase runs that command
             from alice.commands import match_phrase
 
-            hit = match_phrase(text, chat.ctx.cwd)
+            hit = match_phrase(text)
             if hit is not None:
                 prompt = hit[0].expand(hit[1])
         if text.startswith("/"):
