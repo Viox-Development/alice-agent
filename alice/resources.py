@@ -46,7 +46,8 @@ BROWSERS = {"chrome", "msedge", "chromium", "chromium-browser", "google-chrome",
             "google chrome", "microsoft edge", "chromium helper", "google chrome helper", "microsoft edge helper"}
 _GPU_INSTANCE = re.compile(r"pid_(\d+)_", re.IGNORECASE)
 # [resources] in config.toml: seconds of no use before a part is closed or unloaded (0 = keep it).
-IDLE_DEFAULTS = {"browser_idle_close": 600.0, "mcp_idle_close": 600.0, "wake_idle_unload": 300.0}
+IDLE_DEFAULTS = {"browser_idle_close": 600.0, "mcp_idle_close": 600.0, "wake_idle_unload": 300.0,
+                 "window_idle_close": 600.0}
 
 
 def idle_seconds(config: Any, key: str) -> float:

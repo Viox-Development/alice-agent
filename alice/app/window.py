@@ -199,11 +199,12 @@ def microphone_answer(asked: str, page: str) -> bool:
     return own.startswith("http://127.0.0.1:") and _origin(asked) == own
 
 
-def allow_microphone(win: Any, page: Callable[[], str]) -> bool:
+def allow_microphone(win: Any, page: Callable[[], str], answers: list[Any] | None = None) -> bool:
     """Windows: WebView2 asked "http://127.0.0.1:… wants to use your microphone" each time a window was opened, as its
     profile is a new one every time. The user already said yes by pressing the microphone in ALICE's own window, so ALICE
     answers for them: yes to `page()` (the address the window shows), no to every other address. Windows' own microphone
-    setting still counts. Nothing is saved in the browser. On a Mac: _allow_microphone_mac."""
+    setting still counts. Nothing is saved in the browser. On a Mac: _allow_microphone_mac. `answers` gets what a later
+    browser of the same window needs to have called with it (WindowRest)."""
     if sys.platform == "darwin":
         return _allow_microphone_mac(win, page)
     if sys.platform != "win32":
@@ -224,6 +225,12 @@ def allow_microphone(win: Any, page: Callable[[], str]) -> bool:
     def ready(sender: Any, args: Any) -> None:
         if args.IsSuccess:
             sender.CoreWebView2.PermissionRequested += asked
+
+    if answers is not None:
+        def again(wv: Any) -> None:
+            wv.CoreWebView2InitializationCompleted += ready
+
+        answers.append(again)
 
     def hook() -> None:  # the window exists, its page isn't loaded yet
         wv = getattr(getattr(getattr(win, "native", None), "browser", None), "webview", None)
@@ -304,6 +311,173 @@ class WindowPage:
         run(f"zoomIs({want if done else 0}, {'true' if factor else 'false'})")
 
 
+class WindowRest:
+    """Closes the browser of a window that has been minimized for a while, and opens it again with the window (#1175).
+
+    A minimized WebView2 at its low memory level still kept six processes. Suspending it gave nothing more back. The page
+    is asked first (window-rest.js): with something unsent, running or waiting for an answer in it, it stays. Windows
+    with Edge WebView2 only; anywhere else, and with [resources] window_idle_close = 0, this does nothing."""
+
+    ASK_AGAIN = 60.0
+
+    def __init__(self, win: Any, url: Callable[[], str], after: float, on_browser: Callable[[Any], None] | None = None,
+                 clock: Callable[[], float] = time.monotonic):
+        self.win, self.url, self.after, self.clock = win, url, after, clock
+        self.on_browser = on_browser  # called with each new WebView2 before its page loads
+        self.asleep = False
+        self._was = ""
+        self._since: float | None = None
+        self._poke = threading.Event()
+        self._over = False
+
+    def start(self) -> bool:
+        if sys.platform != "win32" or self.after <= 0:
+            return False
+        threading.Thread(target=self._loop, daemon=True, name="alice-window-rest").start()
+        return True
+
+    def poke(self) -> None:
+        """The window came back: look at once."""
+        self._poke.set()
+
+    def stop(self) -> None:
+        """The window has closed."""
+        self._over = True
+        self._poke.set()
+
+    def _loop(self) -> None:
+        while True:
+            self._poke.wait(1.0)
+            self._poke.clear()
+            if self._over:
+                return
+            try:
+                self.look()
+            except Exception:  # noqa: BLE001 - saving memory is a nicety, never a reason for the window to fail
+                if self._over:
+                    return
+                log.warning("the window's browser could not rest", exc_info=True)
+                self._since = self.clock() + self.ASK_AGAIN
+
+    def look(self) -> None:
+        down = self._minimized()
+        if self.asleep:
+            if not down:
+                self._since = None
+                self._wake()
+            return
+        if not down:
+            self._since = None
+            return
+        now = self.clock()
+        if self._since is None:
+            self._since = now
+        if now - self._since < self.after:
+            return
+        was = self.win.evaluate_js("typeof aliceRest === 'function' ? aliceRest() : ''")
+        if not was or not isinstance(was, str):
+            self._since = now - self.after + self.ASK_AGAIN
+            return
+        self._sleep(was)
+
+    def _minimized(self) -> bool:
+        import ctypes
+
+        form = getattr(self.win, "native", None)
+        if form is None:
+            return False
+        return bool(ctypes.windll.user32.IsIconic(ctypes.c_void_p(form.Handle.ToInt64())))  # type: ignore[attr-defined]
+
+    def _on_window(self, fn: Callable[[], None]) -> None:
+        """On the window's own thread, and what goes wrong there is raised here."""
+        from System import Action  # type: ignore
+
+        went: list[BaseException] = []
+
+        def run() -> None:
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 - raised below: in the window's thread it would end the app
+                went.append(e)
+
+        self.win.native.Invoke(Action(run))
+        if went:
+            raise went[0]
+
+    def _sleep(self, was: str) -> None:
+        def close() -> None:
+            form = self.win.native
+            if not self._minimized() or "WebView2" not in type(form.browser.webview).__name__:
+                return  # it came back while the page was answering
+            old = form.browser.webview
+            self._was, self.asleep = was, True
+            form.browser.clear_user_data()  # closes the browser and deletes its throwaway profile
+            form.Controls.Remove(old)
+            old.Dispose()  # a second time does nothing
+
+        self._on_window(close)
+
+    def _wake(self) -> None:
+        def open_again() -> None:
+            from webview.platforms import winforms  # type: ignore
+
+            form = self.win.native
+            self.win.real_url = self.url()
+            browser = _browser_with(self._start_script())(form, self.win, winforms.cache_dir)
+            if self.on_browser is not None:
+                self.on_browser(browser.webview)
+            form.browser, form.webview = browser, browser.webview
+            if form.ContainsFocus or type(form).ActiveForm == form:  # they opened it, and may type at once
+                browser.webview.Focus()
+            self.asleep, self._was = False, ""
+
+        try:
+            self._on_window(open_again)
+        except Exception:  # noqa: BLE001 - an empty window helps nobody: it closes, and ALICE opens a new one when asked
+            log.warning("the window's browser did not come back", exc_info=True)
+            self.asleep = False
+            self.win.destroy()
+
+    def _start_script(self) -> str:
+        """Run before the page's own scripts, on ALICE's address only: what the last page kept in its browser."""
+        return ("(() => { if (window !== window.top || location.origin !== " + json.dumps(_origin(self.url())) + ") return;"
+                " const was = " + self._was + ";"
+                " if (sessionStorage.getItem('alice.rested')) return;"  # loaded again in the same browser: it has its own by now
+                " try { for (const k in was.local) localStorage.setItem(k, was.local[k]);"
+                " for (const k in was.session) sessionStorage.setItem(k, was.session[k]);"
+                " sessionStorage.setItem('alice.rested', '1'); } catch (e) { /* storage is off */ }"
+                " window.aliceWas = was; })();")
+
+
+def _browser_with(script: str) -> Any:
+    """pywebview's browser that runs `script` before anything on its page."""
+    from System import Action  # type: ignore
+    from System.Threading.Tasks import Task  # type: ignore
+    from webview.platforms.edgechromium import EdgeChrome  # type: ignore
+
+    class Browser(EdgeChrome):
+        def on_webview_ready(self, sender: Any, args: Any) -> None:
+            if not args.IsSuccess:
+                return super().on_webview_ready(sender, args)
+            ready = super().on_webview_ready  # loads the page: only once the script is in place
+            sender.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(script).ContinueWith(
+                Action[Task](lambda _t: ready(sender, args)), self.syncContextTaskScheduler)
+
+    return Browser
+
+
+def window_idle_close() -> float:
+    """[resources] window_idle_close, in seconds."""
+    from alice.resources import idle_seconds
+
+    try:
+        from alice.config import load_config
+
+        return idle_seconds(load_config(), "window_idle_close")
+    except Exception:  # noqa: BLE001 - a broken config: the default
+        return idle_seconds(None, "window_idle_close")
+
+
 class WindowTracker:
     """Follows a pywebview window's resized/moved/maximized/minimized/restored events.
 
@@ -347,6 +521,9 @@ class WindowTracker:
                 self.state.update(old)
         self._undo = []
         self.state["maximized"] = True
+        if self.minimized:  # back from the taskbar at its maximized size: no "restored" comes then
+            self.minimized = False
+            self._tell(False)
 
     def minimized_(self) -> None:
         self.minimized = True
@@ -455,21 +632,33 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 place.update(x=saved["x"], y=saved["y"])
             if saved["maximized"] and not quiet:
                 place["maximized"] = True
-            tracker = WindowTracker(saved, on_minimized=lambda down: webview2_memory(win, down))
+
+            def minimized(down: bool) -> None:
+                if not down:
+                    rest.poke()
+                if not rest.asleep:
+                    webview2_memory(win, down)
+
+            tracker = WindowTracker(saved, on_minimized=minimized)
             page = WindowPage(tracker.state)
             win = webview.create_window(title, url, width=saved["width"], height=saved["height"], min_size=WINDOW_MIN,
                                         background_color="#16161a", minimized=quiet, js_api=page, **place)
             page._window = win
             tracker.attach(win)
             shown = {"url": url}  # follows the core to its new address
-            allow_microphone(win, lambda: shown["url"])
+            answers: list[Any] = []
+            allow_microphone(win, lambda: shown["url"], answers)
+            rest = WindowRest(win, lambda: shown["url"], window_idle_close(),
+                              on_browser=lambda wv: [answer(wv) for answer in answers])
 
             def load(new: str) -> None:
                 shown["url"] = new
-                win.load_url(new)
+                if not rest.asleep:  # else it opens there when the window comes back
+                    win.load_url(new)
 
             if watch is not None:
                 _watch(watch, win.destroy, load)
+            rest.start()
             kwargs = {"icon": str(icon)} if icon.exists() else {}
             try:
                 try:
@@ -477,6 +666,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 except TypeError:
                     webview.start()
             finally:
+                rest.stop()
                 save_window_state(tracker.state)
             return "webview"
         except ImportError:
