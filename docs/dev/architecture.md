@@ -55,7 +55,8 @@ The server listens on `127.0.0.1` with a token that changes at each start. The p
 ([Phone app](phone-app.md)). Any program of the user can read a command line, so the token never stands on one: a
 browser window gets an address with a one-time code (`alice/app/once.py`), the Live bar's process reads its address from
 a pipe, and the files that hold it are hidden from sandboxed commands (`write_private` in `alice/keyfile.py`,
-`SECRET_NAMES` in `alice/sandbox.py`). What a model writes is cleaned with DOMPurify before it is shown.
+`SECRET_NAMES` in `alice/sandbox.py`). ALICE's own browsers have no debugging port: the core holds their pipe, and what
+uses them connects to it with a key (`alice/app/cdp_pipe.py`). What a model writes is cleaned with DOMPurify before it is shown.
 
 ## A turn
 
