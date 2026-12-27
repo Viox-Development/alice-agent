@@ -72,18 +72,17 @@ class Memory(Tool):
     """The memory vault's command line (beyin, alice/kasa.py): notes, tasks, search and receipts."""
 
     name = "memory"
-    description = ("Your long-term memory across chats: runs a command of the beyin vault (`beyin.py`, Markdown notes) "
-                   "and returns its output. The rules are in 'Your memory' in the system prompt; full recipes in the "
-                   "`beyin` skill.\n"
-                   "- Use it to look up what you know about the user, their people and projects before you ask, and "
-                   "to save lasting facts, preferences and corrections they give you. Short notes they dictate go to "
-                   "notes; reminders at a set time to schedule.\n"
-                   "- Search: [\"context\", \"query words\"]. Read: [\"note-read\", \"path.md\"] (returns the "
-                   "note and its sha256). Change: [\"note-edit\"] / [\"note-create\"] / [\"task-create\"] with the JSON "
-                   "in input; read a note before editing it.\n"
-                   "- When you changed the vault, end the work with [\"receipt\", \"--harness\", \"claude\", "
-                   "\"--session\", \"<Receipt session>\", ...]. Also: recap, triage, audit, lint, doctor, "
-                   "[\"history\", \"path.md\"].\n"
+    description = ("Your long-term memory across chats: runs a command of the beyin vault (`beyin.py`, Markdown notes). "
+                   "The rules are in 'Your memory' in the system prompt; full recipes in the `beyin` skill.\n"
+                   "- Look up what you know about the user, their people and projects before you ask; save lasting "
+                   "facts, preferences and corrections. Dictated short notes go to notes, timed reminders to "
+                   "schedule.\n"
+                   "- [\"context\", \"words\"] searches, [\"note-read\", \"path.md\"] gives a note and its sha256. "
+                   "[\"note-edit\"] with input {\"source\", \"expected_sha256\", \"edits\": [{\"old\", \"new\"}]}, "
+                   "[\"note-create\"] with {\"source\", \"text\"}, [\"task-create\"].\n"
+                   "- After changing the vault: [\"receipt\", \"--harness\", \"claude\", \"--session\", "
+                   "\"<Receipt session>\", \"--summary\", \"...\", \"--ref\", \"path.md\"]. Also: recap, triage, "
+                   "audit, lint, doctor, history.\n"
                    "- Paths are relative to the vault. Changing beyin's settings or forgetting records asks the user.")
     parameters = obj({
         "args": {"type": "array", "items": {"type": "string"},
@@ -138,14 +137,16 @@ class Memory(Tool):
         import shlex
 
         from alice import kasa
+        from alice.tools import memory_args
 
         if isinstance(args, str):
             args = shlex.split(args)
         argv = [str(a) for a in args if str(a) != ""]
         if argv and argv[0] in ("beyin.py", "beyin"):
             argv = argv[1:]
+        argv, stdin = memory_args.repair(argv, input or "")
         try:
-            code, out = kasa.cli(argv, stdin=input or "", session_id=kasa.session_of(ctx.state))
+            code, out = kasa.cli(argv, stdin=stdin, session_id=kasa.session_of(ctx.state))
         except (ValueError, RuntimeError) as e:
             raise ToolError(str(e)) from None
         if argv and argv[0] in ("note-create", "note-edit", "task-create", "task-update", "receipt", "feedback",

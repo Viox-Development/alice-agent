@@ -287,7 +287,7 @@ assumptions in mind; this reader has none of them.
 Not for a one-line change you can check yourself, and not for a design question (council, advisor).
 
 ### What is reviewed
-- target=local (default): the changes in the working folder since it branched off the main branch, uncommitted ones and \
+- target=local (default): the changes in the working folder (`repo`: another folder) since it branched off the main branch, uncommitted ones and \
 new files included. `base` compares with another branch.
 - target=pr, or simply `number`: a GitHub PR, of `repo` or of the working folder's origin.
 - With no changes there is nothing to review and the call says so. A very large diff is shortened for the reviewer, who \

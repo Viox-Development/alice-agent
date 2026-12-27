@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from alice.i18n import _
+from alice.tools import elsewhere
 from alice.tools.base import READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -15,14 +17,14 @@ class CodeReview(Tool):
         "conversation and has only read tools reads the diff and the related code, and finds real bugs with a "
         "concrete failure scenario; a second agent verifies each finding in the code, and refuted ones are dropped. "
         "Use it when you finish code you wrote, before opening a PR, or when the user says 'review this'.\n"
-        "target=local: changes in the working folder (since it branched off the main branch, uncommitted ones "
-        "included). target=pr: a GitHub PR (number). post=true: write the findings to the PR as a review with line "
+        "target=local: changes in a folder's repo since it branched off the main branch, uncommitted ones "
+        "included. target=pr: a GitHub PR (number). post=true: write the findings to the PR as a review with line "
         "comments.\n"
         "Show the findings to the user before fixing them yourself; don't apply a finding you are not sure is real.")
     parameters = obj({
         "target": {"type": "string", "enum": ["local", "pr"], "description": "What to review. If number is given, pr."},
         "number": {"type": "integer", "description": "target=pr: PR number."},
-        "repo": {"type": "string", "description": "target=pr: 'owner/repo'. Empty: the working folder's origin."},
+        "repo": {"type": "string", "description": "pr: 'owner/repo'; local: the folder. Empty: the working folder's."},
         "base": {"type": "string", "description": "target=local: branch to compare against (e.g. origin/main). Empty: "
                                                   "the repo's main branch."},
         "focus": {"type": "string", "enum": ["bugs", "security", "performance", "tests", "docs", "all", "deep"],
@@ -53,7 +55,7 @@ class CodeReview(Tool):
         if ctx.router is None:
             raise ToolError("no model router: the review can't run in this context")
         target = target or ("pr" if number else "local")
-        sha = ""
+        sha, folder = "", ctx.cwd
         if target == "pr":
             if not number:
                 raise ToolError("target=pr needs number")
@@ -63,15 +65,32 @@ class CodeReview(Tool):
         else:
             if post:
                 raise ToolError("post only with target=pr")
-            title, diff = review.local_diff(ctx.cwd, base)
+            folder, title, diff = self._local_diff(ctx, repo, base)
         ctx.emit(_("independent review started: {title}", title=title))
-        findings = review.review(ctx.config, ctx.router, ctx.cwd, title, diff, focus, verify)
+        findings = review.review(ctx.config, ctx.router, folder, title, diff, focus, verify)
         text = review.report(findings)
         if post:
             url = review.post(_api(ctx), repo, int(number), sha, findings, diff)
             text += f"\n\nPosted to the PR as a review: {url}"
         ctx.emit(_("independent review finished"))
         return ToolResult(text)
+
+    @staticmethod
+    def _local_diff(ctx: ToolContext, repo: str, base: str) -> tuple[Path, str, str]:
+        """(folder, title, diff) of the folder `repo` names, else of the working folder."""
+        from alice import review
+
+        folder = ctx.resolve(repo) if repo else ctx.cwd
+        if not folder.is_dir():
+            folder = ctx.cwd  # "owner/name" says which project is meant, not where it is
+        try:
+            return folder, *review.local_diff(folder, base)
+        except ToolError as e:
+            if "is not a git repository" not in str(e):
+                raise
+            worked = ", ".join(str(p.parent) for p in elsewhere.found(ctx, ".git"))
+            raise ToolError(f"{folder} is not a git repository. Give the project's folder in repo"
+                            + (f", e.g. {worked}" if worked else "") + ".") from None
 
 
 TOOLS: list[Tool] = [CodeReview()]

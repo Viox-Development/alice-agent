@@ -248,6 +248,33 @@ def test_code_review_local_by_default(tmp_path, monkeypatch):
                     "independent review finished"]
 
 
+def test_code_review_reviews_the_folder_named_in_repo(tmp_path, monkeypatch):
+    """The working folder is often not the project's (the memory vault): a path in repo was ignored."""
+    project = tmp_path / "project"
+    project.mkdir()
+    fake = FakeReview(monkeypatch)
+    CodeReview().run(_review_ctx(tmp_path)[0], repo=str(project))
+    assert fake.args("local_diff")[0] == project
+    CodeReview().run(_review_ctx(tmp_path)[0], repo="owner/name")  # not a folder here: the working folder as before
+    assert [args for name, args in fake.calls if name == "local_diff"][-1][0] == tmp_path
+
+
+def test_code_review_outside_a_repository_says_which_folder_to_give(tmp_path, monkeypatch):
+    project, vault = tmp_path / "project", tmp_path / "vault"
+    (project / ".git").mkdir(parents=True)
+    vault.mkdir()
+
+    def local_diff(cwd, base=""):
+        raise ToolError(f"{cwd} is not a git repository. To open one from GitHub use github action=clone.")
+
+    monkeypatch.setattr(review, "local_diff", local_diff)
+    ctx, _said = _review_ctx(vault)
+    ctx.state["work_dirs"] = [str(project)]
+    with pytest.raises(ToolError) as e:
+        CodeReview().run(ctx)
+    assert "Give the project's folder in repo" in str(e.value) and str(project) in str(e.value)
+
+
 def test_code_review_passes_focus_and_verify_on(tmp_path, monkeypatch):
     fake = FakeReview(monkeypatch)
     ctx, _ = _review_ctx(tmp_path)
