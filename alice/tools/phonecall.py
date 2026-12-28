@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -23,6 +25,9 @@ class PhoneCall(Tool):
                                                     "medicine')."},
     }, ["message"])
     risk = READ  # calling the user themselves sends nothing outside
+
+    def changes(self, args: dict[str, Any]) -> bool:
+        return True
 
     def run(self, ctx: ToolContext, message: str, reason: str = "") -> ToolResult:
         from alice.app import call

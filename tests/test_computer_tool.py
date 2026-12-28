@@ -350,7 +350,7 @@ def test_run_screenshot_returns_image(ctx, monkeypatch):
 @pytest.mark.parametrize("seconds,expected", [(2, 2.0), (-3, 0.0), (999, 30.0)])
 def test_run_wait_is_clamped(ctx, sleeps, seconds, expected):
     r = computer.Computer().run(ctx, action="wait", seconds=seconds)
-    assert sleeps == [expected]
+    assert sleeps == ([expected] if expected else [])
     assert "waited" in r.text and not r.images
 
 

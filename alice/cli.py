@@ -1226,6 +1226,9 @@ def app_cmd(argv: list[str]) -> int:
         more = len(ann["changes"]) - 8
         state.ui.info(_("ALICE was updated ({old} → {new}). What changed:\n{lines}", old=ann["from"][:7], new=ann["to"][:7], lines=lines)
                       + (_("\n… and {n} more changes", n=more) if more > 0 else ""))
+    from alice.safety.killswitch import listen
+
+    listen(cfg)  # no core here to hear Esc twice
     server = AppServer(state, a.port).start()
     if cfg.data.get("voice", {}).get("enabled"):
         # "Hey Alice" is listened for in core; if core is stopped when app opens, start it too.

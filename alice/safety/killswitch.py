@@ -187,6 +187,7 @@ class KillSwitch:
         self._own_esc = 0  # Escapes ALICE is pressing right now
         self._own_until = 0.0  # and until when the last one can still be seen by the poller
         self._abort = threading.Event()
+        self.by_esc = False
         self._listener: Any = None
         self._active = False
         self.problem = ""  # why the global listener is not running; live/drive mode refuses to start when set
@@ -260,6 +261,7 @@ class KillSwitch:
         """Abort right now in this thread: set the flag, release the held inputs, run the abort callbacks."""
         with self._lock:
             self._abort.set()
+            self.by_esc = reason == "double Esc"  # the user's own stop, not the mouse taken over or a corner
             callbacks = list(self._callbacks)
             self._last_esc = None
         if reason:
@@ -318,7 +320,7 @@ class KillSwitch:
 
 
 def abortable_sleep(seconds: float, sleep: Callable[[float], None], clock: Callable[[], float] | None = None,
-                    slice: float = 0.02) -> bool:
+                    slice: float = 0.02, stopped: Callable[[], bool] = lambda: False) -> bool:
     """Sleep up to `seconds`, waking as soon as the kill switch aborts (#1378). True = cut short by an abort.
 
     `sleep` and `clock` are passed in so every caller keeps its own module's `time`. The real sleep goes in short
@@ -334,7 +336,7 @@ def abortable_sleep(seconds: float, sleep: Callable[[float], None], clock: Calla
         sleep(seconds)
         return global_kill_switch.aborted
     end = clock() + seconds
-    while not global_kill_switch.aborted:
+    while not global_kill_switch.aborted and not stopped():
         left = end - clock()
         if left <= 0:
             return False
@@ -348,14 +350,24 @@ def live_blocked_reason(cfg: Any) -> str:
     Live mode acts on the screen through voice, so the double-Esc kill switch is its emergency stop: it refuses to
     start when the switch is turned off in the config or when the core failed to register its listener (problem).
     A session where the core never tried to start the listener (a bare voice session, tests) is not blocked."""
-    safety = ((getattr(cfg, "data", None) or {}).get("safety") or {}) if hasattr(cfg, "data") else {}
-    flag = safety.get("kill_switch", True) if isinstance(safety, dict) else True
-    off = flag is False or (isinstance(flag, str) and flag.strip().lower() in ("false", "0", "no", "off", "hayır", "hayir"))
-    if off:
+    if not wanted(cfg):
         return "live/drive mode cannot start: the kill switch is disabled ([safety] kill_switch = false)"
     if global_kill_switch.problem:
         return f"live/drive mode cannot start: {global_kill_switch.problem}"
     return ""
+
+
+def wanted(cfg: Any) -> bool:
+    """[safety] kill_switch: does the double Esc stop her?"""
+    safety = ((getattr(cfg, "data", None) or {}).get("safety") or {}) if hasattr(cfg, "data") else {}
+    flag = safety.get("kill_switch", True) if isinstance(safety, dict) else True
+    return not (flag is False or (isinstance(flag, str) and flag.strip().lower() in ("false", "0", "no", "off", "hayır", "hayir")))
+
+
+def listen(cfg: Any) -> None:
+    """For a process that acts on the screen without the core (the app or the voice alone): Esc twice stops it too."""
+    if wanted(cfg) and not global_kill_switch.start_global_listener():
+        print(f"[safety] {global_kill_switch.problem}", flush=True)
 
 
 # The one kill switch of the process (executors, loops, the core and the Stop button all use this one).

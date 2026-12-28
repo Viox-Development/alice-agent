@@ -68,6 +68,11 @@ class ScopedResourceLock:
     def owner_of(self, key: str) -> Any:
         return self._owners.get(key)
 
+    def owners(self) -> list[Any]:
+        """Who holds something now."""
+        with self._cond:
+            return list({id(o): o for o in self._owners.values()}.values())
+
     def held(self, owner: Any) -> set[str]:
         with self._cond:
             return {k for k, o in self._owners.items() if o is owner}

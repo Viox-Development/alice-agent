@@ -1617,6 +1617,9 @@ class AppState:
         self.tools = all_tools(cfg, lambda s: self.bus.publish({"type": "info", "text": str(s), "level": level_of(s)}))
         self.teams: dict[str, Any] = {}
         self.desktop_lock = DesktopLock()
+        from alice.safety.killswitch import global_kill_switch
+
+        global_kill_switch.register_callback(self._esc_twice)
         self._mcp_servers: list[Any] = []
         self._key_checks: dict[str, dict[str, str]] = {}  # key name -> the last try of the key saved under it (#1147)
         self._chats_lock = threading.RLock()
@@ -2255,6 +2258,19 @@ class AppState:
         if busy:
             threading.Thread(target=self._unstick, args=(chat, chat.turn_no), daemon=True, name="alice-unstick").start()
         return busy or waited
+
+    def _esc_twice(self) -> None:
+        """The user pressed Esc twice: a chat that works on the screen in this turn stops as with its Stop button. Before,
+        only its click stopped, and the model went on by other means. A chat that writes code somewhere goes on: two
+        Escapes in a game are not about it."""
+        from alice.safety.killswitch import global_kill_switch
+
+        if not global_kill_switch.by_esc:
+            return
+        on_screen = self.desktop_lock.owners()
+        for chat in self._open_chats():
+            if chat.busy and any(chat.ctx is o for o in on_screen):
+                threading.Thread(target=self.stop, args=(chat.sid,), daemon=True, name="alice-esc").start()
 
     def stop_wait(self, sid: str) -> bool:
         """Stop a chat's wait for its usage limit: the planned resume is cancelled (its card says Cancelled and

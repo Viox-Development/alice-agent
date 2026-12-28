@@ -132,6 +132,11 @@ class Tool:
 
         cls.run = guarded
 
+    def changes(self, args: dict[str, Any]) -> bool:
+        """Does this call change something although its risk is READ (ALICE's own notes, the phone ringing)? Plan mode and
+        a task that may only read refuse it."""
+        return False
+
     name: str = ""
     description: str = ""
     # The full description (alice/tools/details): when to use the tool, when not, every rule and examples. `description` is its

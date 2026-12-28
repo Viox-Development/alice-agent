@@ -818,7 +818,7 @@ SX_DRAW.computer = async () => {
 
   const stop = sxSection(page, _("Emergency stop"));
   stop.append(
-    sxLine(_("Esc twice stops everything"), _("Pressing Esc twice within a second stops whatever ALICE is doing and lets go of every key and button. Off: Drive mode won't start"),
+    sxLine(_("Esc twice stops everything"), _("Pressing Esc twice within a second stops what ALICE does on the screen, with the chat that does it, and lets go of every key and button. Off: Drive mode won't start"),
       sxOnOff(v, "safety", "kill_switch", _("Esc twice stops everything"))));
 
   const privacy = sxSection(page, _("Apps ALICE doesn't see"));

@@ -722,7 +722,9 @@ class Computer(Tool):
             if action == "wait":
                 seconds = as_number(1.0 if seconds is None else seconds, "seconds")
                 seconds = max(0.0, min(seconds, 30.0))
-                time.sleep(seconds)
+                from alice.safety.killswitch import abortable_sleep
+
+                abortable_sleep(seconds, time.sleep, stopped=ctx.cancelled)  # Stop and Esc twice end it
                 msg = f"waited {seconds:g} s"
             elif action == "cursor_position":
                 pg = _pyautogui()

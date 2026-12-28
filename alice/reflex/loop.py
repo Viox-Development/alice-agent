@@ -146,6 +146,10 @@ def login_text(text: str, *goals: str) -> bool:
     return bool(LOGIN_RX.search(text or "")) and not any(LOGIN_RX.search(g or "") for g in goals)
 
 
+class Refused(Exception):
+    """The user doesn't want the next input: the loop ends there."""
+
+
 class ReflexLoop:
     def __init__(
         self,
@@ -164,6 +168,8 @@ class ReflexLoop:
         self.max_cands = max_candidates
         self.emit = emit
         self.settle = settle
+        # (action, label, role) before each input: raises ToolError when the user doesn't want it
+        self.before: Callable[[str, str, str], None] = lambda action, label, role: None
         self.visual = True  # once a visual request is refused (no permission, image not accepted) it stays off for this run
         self._no_look = ""  # why the screen couldn't be looked at (the last one said)
 
@@ -342,8 +348,11 @@ class ReflexLoop:
                     return ReflexResult("needs_help", step - 1, "clicking the same place again and again",
                                         log, ob.title, ob.location)
                 try:
+                    self.before("click", "", "")
                     self.obs.click_at(fx, fy)
                     log.append(f"{step}. clicked on screen ({fx:.2f}, {fy:.2f}) there? {seen:.2f}")
+                except Refused as e:
+                    return ReflexResult("stopped", step - 1, str(e), log, ob.title, ob.location)
                 except Exception as e:  # noqa: BLE001
                     log.append(f"{step}. click on screen -> ERROR {e}")
                     if abortable_sleep(self.settle, time.sleep, time.monotonic):
@@ -372,6 +381,8 @@ class ReflexLoop:
 
             try:
                 entry = self._act(nxt.value, by_key, goal, inputs or {}, typed, options)
+            except Refused as e:
+                return ReflexResult("stopped", step - 1, str(e), log, ob.title, ob.location)
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {nxt.value} -> ERROR {e}")  # model-facing (the report): English, was "HATA"
                 pending = None
@@ -404,12 +415,15 @@ class ReflexLoop:
         elif key == "back":
             self.obs.back()
         elif key == "press_enter":
+            self.before("key", "", "")
             self.obs.press_enter()
         elif key.startswith("click_"):
+            self.before("click", by_key[key].label, getattr(by_key[key], "role", ""))
             self.obs.click(by_key[key].id)
         elif key.startswith("type_"):
             el = by_key[key]
             text = self._text_for(el, goal, inputs)
+            self.before("type", el.label, getattr(el, "role", ""))
             self.obs.type(el.id, text, submit=False)
             typed.add(el.id)
             return f"{options[key]} <- '{text}'"

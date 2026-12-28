@@ -106,8 +106,29 @@ def _flow(ctx: ToolContext, app: App, flow: str, args: dict[str, Any], max_steps
         observer = DesktopObserver(ctx, app.window_title)
     else:
         observer = BrowserObserver(ctx, app.url or None)
+    # The flow itself was asked about as something that goes to somebody: its own Send is part of that yes.
+    said_yes = ("send", "publish") if flow in app.sends else ()
+
+    def before(action: str, label: str, role: str) -> None:
+        from alice.modes import step_confirm
+        from alice.reflex.loop import Refused
+        from alice.safety import asked
+        from alice.safety.gate import SafetyGate
+
+        skipped = step_confirm.gate(ctx, "app", action, target=label)
+        if skipped is not None:
+            raise Refused(skipped)
+        verdict = SafetyGate().check(action, label=label, role=role, keys="enter" if action == "key" else "")
+        if verdict.category in said_yes:
+            return
+        try:
+            asked.must_pass(ctx, verdict)
+        except ToolError as e:
+            raise Refused(str(e)) from None
+
     loop = ReflexLoop(observer, ctx.decider, make_text_writer(ctx.router),
                       min_confidence=float(ctx.config.decider.get("min_confidence", 0.55)), emit=ctx.emit)
+    loop.before = before
     return loop.run(goal, max_steps=max_steps).report()
 
 

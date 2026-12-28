@@ -587,6 +587,9 @@ def _run(cfg, argv) -> int:
     from alice.cli import RichUI
 
     v = cfg.data.get("voice", {})
+    from alice.safety.killswitch import listen
+
+    listen(cfg)  # no core here to hear Esc twice
     agent, speaker, ctx = build_voice_agent(cfg, RichUI())
     va = VoiceAssistant(agent, speaker, make_stt(cfg), ptt_key=a.ptt or v.get("ptt_key", ""),
                         wake_model=v.get("wake_model", ""), wake_phrase=not a.no_wake and v.get("wake_phrase", True),

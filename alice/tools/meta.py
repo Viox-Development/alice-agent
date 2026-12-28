@@ -129,6 +129,17 @@ class Memory(Tool):
                     return DANGER
         return READ
 
+    # What only looks. Everything else writes a note, a task or a record.
+    READS = frozenset({"note-read", "context", "doctor", "recap", "journey", "triage", "audit", "lint", "history", "session-writes",
+                       "receipt-forget-preview", "scheduled-check", "jev-review", "jev-audit", "--help", "-h", "--version"})
+
+    def changes(self, args: dict[str, Any]) -> bool:
+        argv = args.get("args") or []
+        words = argv.split() if isinstance(argv, str) else [str(a) for a in argv if str(a) != ""]
+        if words and words[0] in ("beyin.py", "beyin"):
+            words = words[1:]
+        return bool(words) and words[0] not in self.READS
+
     def summary(self, args: dict[str, Any]) -> str:
         argv = args.get("args") or []
         return " ".join(str(a) for a in argv[:3]) if isinstance(argv, list) else str(argv)
