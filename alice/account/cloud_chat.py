@@ -439,6 +439,7 @@ class Chats:
         self.subs: dict[queue.Queue, str] = {}
         self.active: tuple[str, str, CloudChat] | None = None  # (sid, client_message_id, chat) of the running turn
         self.stopped: set[str] = set()  # client_message_ids whose turn was stopped
+        self._skip = 0  # a job's result that couldn't be written waits for the next start
         self._look = False  # the settings changed while no message was waiting
         self._size = (0.0, 0)  # (when, bytes) of the account's folder
         self.db = sqlite3.connect(home / "cloud-chats.sqlite3", check_same_thread=False)
@@ -450,6 +451,8 @@ class Chats:
                 CREATE TABLE IF NOT EXISTS turns (mid TEXT PRIMARY KEY, sid TEXT NOT NULL, text TEXT NOT NULL,
                                                   state TEXT NOT NULL, created REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS turns_sid ON turns(sid);
+                CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, sid TEXT NOT NULL, text TEXT NOT NULL,
+                                                    quiet INTEGER NOT NULL);
                 UPDATE turns SET state = 'interrupted' WHERE state = 'running';
             """)
             if "images" not in {r[1] for r in self.db.execute("PRAGMA table_info(turns)")}:
@@ -818,6 +821,36 @@ class Chats:
         self.wake.set()
         return 200, {**ok, "duplicate": False}
 
+    # Scheduled jobs ----------------------------------------------------------------------------------------------
+    def report(self, sid: str, text: str, quiet: bool = False) -> None:
+        """What a scheduled job of this chat came to (alice/core/service.py). The worker writes it into the chat, between
+        turns; until then it is in the ledger. A chat that was deleted gets nothing."""
+        if not SID_RX.fullmatch(sid):
+            return
+        with self.lock, self.db:
+            if self._known(sid):
+                self.db.execute("INSERT INTO reports (sid, text, quiet) VALUES (?, ?, ?)", (sid, text, int(quiet)))
+        self.wake.set()
+
+    def _write_report(self, n: int, sid: str, text: str, quiet: int) -> None:
+        try:
+            chat = self._chat(sid)
+            # Shown, never sent to a model (_display_only): the job may have read web pages, and this chat didn't.
+            chat.agent.messages.append({"role": "assistant", "content": text, "_notice": True, "_display_only": True})
+            chat.save()
+        except Exception:  # noqa: BLE001 - the chats go on; it stays in the ledger
+            _log()
+            self._skip = n
+            return
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM reports WHERE id = ?", (n,))
+            self.db.execute("UPDATE chats SET updated = ? WHERE id = ?", (time.time(), sid))
+        if not quiet:  # the events of a reply: an open chat shows it, and the phone app notifies when it isn't in front
+            self.publish(sid, "stream_start")
+            self.publish(sid, "delta", text=text)
+            self.publish(sid, "stream_end", text=text, source="")
+            self.publish(sid, "turn_done", client_message_id="", outcome="done")
+
     def stop(self, sid: str) -> None:
         """Stop the chat's running turn and drop its waiting messages; no sid: everything of the account."""
         with self.lock, self.db:
@@ -848,6 +881,7 @@ class Chats:
             given = [r[0] for r in self.db.execute("SELECT files FROM turns WHERE sid = ?", (sid,))]
             with self.db:
                 self.db.execute("DELETE FROM turns WHERE sid = ?", (sid,))
+                self.db.execute("DELETE FROM reports WHERE sid = ?", (sid,))
                 self.db.execute("DELETE FROM chats WHERE id = ?", (sid,))
         for files in given:  # what a message that never ran left waiting
             _drop(_files(files))
@@ -904,14 +938,19 @@ class Chats:
                     return
                 row = self.db.execute("SELECT rowid, mid, sid, text, images, files FROM turns WHERE state = 'queued' "
                                       "ORDER BY rowid LIMIT 1").fetchone()
-                if row is None:
+                report = None if row is not None else self.db.execute(
+                    "SELECT id, sid, text, quiet FROM reports WHERE id > ? ORDER BY id LIMIT 1", (self._skip,)).fetchone()
+                if row is None and report is None:
                     self.wake.clear()
                     look, self._look = self._look, False
                     if not look:
                         continue
-                else:
+                elif row is not None:
                     with self.db:
                         self.db.execute("UPDATE turns SET state = 'running' WHERE rowid = ?", (row[0],))
+            if report is not None:
+                self._write_report(*report)
+                continue
             if row is None:
                 self.refresh_settings()
                 continue

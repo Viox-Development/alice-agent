@@ -206,6 +206,7 @@ class ScheduledTask:
     cwd: str = ""                   # project: working folder (empty: the template's)
     host: str = ""                  # host that runs it, "pc:<id>" or "cloud" (#1050); empty: the one holding it
     account: str = ""               # account it belongs to; empty: the one holding it
+    chat: str = ""                  # the chat it was made in: a cloud core puts the result there
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     def __post_init__(self) -> None:
@@ -321,6 +322,7 @@ class TaskStore:
             return None
         old = self.tasks[i]
         task.id, task.enabled, task.host, task.account = old.id, old.enabled, old.host, old.account
+        task.chat = old.chat
         task.created, task.last_run, task.last_result, task.pending = time.time(), None, "", False
         self.tasks[i] = task
         self.save()
