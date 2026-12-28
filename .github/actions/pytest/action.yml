@@ -23,7 +23,7 @@ runs:
         python-version: ${{ inputs.python-version }}
     # pip resolved and installed every package on every run (about 26 s on Windows, #1468) although its download
     # cache was warm. uv installs the same packages from its cache in a few seconds.
-    - uses: astral-sh/setup-uv@v7
+    - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       with:
         enable-cache: true
         cache-dependency-glob: pyproject.toml

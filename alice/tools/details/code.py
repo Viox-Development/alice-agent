@@ -412,7 +412,12 @@ means that the program runs as administrator, so tell the user instead of trying
 means that it has already ended or has another name: look it up with process_list.""",
 
     "system_info": """Returns the computer's current state in one go: operating system, CPU (model, cores, use), RAM, \
-GPU (use, memory, temperature), every disk and how full it is, battery and network. It takes no parameters.
+GPU (use, memory, temperature), every disk and how full it is, battery and network.
+
+free_memory=true does something else: it gives back the memory that you, ALICE, hold and don't use right now, and says how \
+much came back. For 'free up memory, I'm going to play' or before a local model starts. It closes only idle parts of ALICE \
+(her browser, MCP servers, voice models), never what is in use and never the user's programs; all of it comes back by itself. \
+Tell the user the result in a sentence or two. To find other programs that take memory: process_list.
 
 When to use: for questions about right now, like 'why is the computer slow', 'how full is the disk', 'how hot is the \
 GPU', 'how much battery is left', 'which Windows is this'. Also before something that needs a lot of room or memory, \

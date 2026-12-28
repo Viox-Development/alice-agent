@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import shutil
@@ -113,8 +114,35 @@ def test_window_sits_bottom_centre_and_never_off_screen():
 
 
 def test_window_runs_python_with_the_module():
-    cmd = live.window_command("http://127.0.0.1:1/live?t=x", python="py")
-    assert cmd == ["py", "-m", "alice.app.live", "http://127.0.0.1:1/live?t=x"]
+    assert live.window_command(python="py") == ["py", "-m", "alice.app.live"]
+
+
+def test_the_bars_process_gets_its_address_through_a_pipe_and_not_on_its_command_line(monkeypatch, tmp_path):
+    """Any program of the user can read another one's command line, and the address has the server's key in it."""
+    import subprocess
+
+    url, got, made = "http://127.0.0.1:1/live?t=made-up-key&talk=1", tmp_path / "got", []
+    monkeypatch.setattr(live, "has_webview", lambda: True)
+    monkeypatch.setitem(live._bar, "window", None)
+    monkeypatch.setitem(live._bar, "seen", 0.0)
+    code = ("import sys, pathlib; from alice.app import live; "
+            "live.window_main = lambda url: pathlib.Path(sys.argv[1]).write_text(url) and 0; sys.exit(live.main([]))")
+    real = subprocess.Popen
+
+    def popen(cmd, **kw):
+        assert not any("made-up-key" in part for part in cmd)
+        made.append(real([sys.executable, "-c", code, str(got)], **kw))
+        return made[-1]
+
+    monkeypatch.setattr(live.subprocess, "Popen", popen)
+    live.launch(url)
+    assert made[0].wait(60) == 0 and got.read_text() == url
+
+
+def test_a_core_from_before_an_update_still_opens_the_bar(monkeypatch):
+    asked = []
+    monkeypatch.setattr(live, "window_main", lambda url: asked.append(url) or 0)
+    assert live.main(["http://127.0.0.1:1/live?t=x"]) == 0 and asked == ["http://127.0.0.1:1/live?t=x"]
 
 
 def test_window_main_refuses_anything_but_the_local_server():
@@ -319,7 +347,7 @@ def test_one_bar_and_a_closed_one_opens_again_at_once(monkeypatch):
 
     class Proc:
         def __init__(self, *a, **k):
-            self.code = None
+            self.code, self.stdin = None, io.BytesIO()
             made.append(self)
 
         def poll(self):

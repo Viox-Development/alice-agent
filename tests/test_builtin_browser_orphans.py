@@ -1,5 +1,5 @@
 """Built-in browser: a headless browser left from an earlier run is found on every platform, whatever the browser's
-process is called, so the panel can reuse it instead of failing on the locked profile. psutil is faked."""
+process is called, so the panel can end it instead of failing on the locked profile. psutil is faked."""
 
 from __future__ import annotations
 
@@ -61,11 +61,39 @@ def test_only_headless_processes_with_this_profile_and_a_port_are_taken(monkeypa
     assert bbm._headless_browsers(profile) == [(9421, 421)]
 
 
-def test_a_leftover_linux_browser_is_reused_instead_of_launching_a_new_one(monkeypatch, tmp_path):
-    profile = tmp_path / "builtin-browser"
-    _fake_psutil(monkeypatch, [_ours(str(profile.resolve()), "chrome", "/opt/google/chrome/chrome", 9431)])
-    b = bbm.BuiltinBrowser(profile=profile)
-    asked = []
-    monkeypatch.setattr(b, "_http", lambda path, method="GET": asked.append((b.port, path)) or {})
-    assert b._adopt_orphan() is True
-    assert b.port == 9431 and b.attached_pid == 431 and asked == [(9431, "/json/version")]
+def test_a_browser_with_a_pipe_is_found_too(monkeypatch, tmp_path):
+    want = str((tmp_path / "builtin-browser").resolve())
+    row = {"name": "chrome", "cmdline": ["chrome", "--headless=new", f"--user-data-dir={want}", "--remote-debugging-pipe"]}
+    _fake_psutil(monkeypatch, [{**row, "pid": 7}, {**row, "pid": 8, "cmdline": [*row["cmdline"], "--type=renderer"]}])
+    assert bbm._headless_browsers(tmp_path / "builtin-browser") == [(0, 7)]
+
+
+def test_a_leftover_is_asked_to_close_and_then_ended(monkeypatch, tmp_path):
+    """One from before the pipe has a port anyone can use: it isn't taken over."""
+    did = []
+    monkeypatch.setattr(bbm, "_headless_browsers", lambda profile: [(9431, 431), (0, 7)])
+    monkeypatch.setattr(bbm, "_in_use", lambda pid: False)
+    monkeypatch.setattr(bbm, "_ask_to_close", lambda port, pid: did.append(("ask", port, pid)))
+    monkeypatch.setattr(bbm, "_kill_tree", lambda pid: did.append(("end", pid)))
+    bbm.end_leftovers(tmp_path)
+    assert did == [("ask", 9431, 431), ("end", 431), ("end", 7)]
+
+
+@pytest.mark.parametrize("parent,used", [(None, False), (["/sbin/init"], False), (["python", "-m", "alice.app"], True),
+                                         ([r"C:\Program Files\ALICE\ALICE.exe"], True)])
+def test_the_browser_of_another_running_alice_is_left_alone(monkeypatch, tmp_path, parent, used):
+    if parent and "\\" in parent[0] and sys.platform != "win32":
+        pytest.skip("a Windows path")
+    up = parent and types.SimpleNamespace(pid=1, cmdline=lambda: parent)
+    monkeypatch.setitem(sys.modules, "psutil",
+                        types.SimpleNamespace(Process=lambda pid: types.SimpleNamespace(parent=lambda: up)))
+    assert bbm._in_use(5) is used
+    monkeypatch.setattr(bbm, "_headless_browsers", lambda profile: [(0, 5)])
+    killed = []
+    monkeypatch.setattr(bbm, "_kill_tree", killed.append)
+    if used:
+        with pytest.raises(bbm.BrowserError, match="another ALICE window"):
+            bbm.end_leftovers(tmp_path)
+    else:
+        bbm.end_leftovers(tmp_path)
+    assert killed == ([] if used else [5])

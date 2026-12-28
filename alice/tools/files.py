@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from alice.tools import elsewhere
 from alice.tools.shell import NO_WINDOW
 from alice.tools.base import WRITE, Tool, ToolContext, ToolError, ToolResult, make_diff, obj
 
@@ -531,7 +532,7 @@ class ReadFile(Tool):
             symbol: str | None = None, column: int = 1) -> ToolResult:
         p = ctx.resolve(path)
         if not p.exists():
-            raise ToolError(f"file not found: {p}")
+            raise ToolError(f"file not found: {p}{elsewhere.hint(ctx, path)}")
         if p.is_dir():
             raise ToolError(f"{p} is a folder; use list_dir")
         return _fence_attached(ctx, p, self._read(ctx, p, offset, limit, pages, symbol, column))
@@ -970,7 +971,7 @@ class Grep(Tool):
             max_results: int = 200, offset: int = 0) -> ToolResult:
         base = ctx.resolve(path)
         if not base.exists():
-            raise ToolError(f"path not found: {base}")
+            raise ToolError(f"path not found: {base}{elsewhere.hint(ctx, path)}")
         context = max(0, min(int(context or 0), 20))
         max_results = max(1, int(max_results or 200))
         offset = max(0, int(offset or 0))

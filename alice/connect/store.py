@@ -42,6 +42,12 @@ def save(name: str, **fields: Any) -> None:
         _file.write(data)
 
 
+def put(name: str, **fields: Any) -> None:
+    """Keep these fields and none of the earlier ones."""
+    with _file.changing():
+        _file.write({**_file.read(), name: fields})
+
+
 def forget(name: str) -> bool:
     with _file.changing():
         data = _file.read()

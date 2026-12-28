@@ -114,6 +114,28 @@ def test_note_read_and_create_through_the_cli(vault):
     assert (vault / "knowledge" / "alice-test.md").is_file()
 
 
+def test_the_memory_tool_takes_the_spellings_the_model_uses(vault):
+    """"path" and "old_string" for a note, a receipt without an event id: all of them used to be refused by beyin."""
+    from alice.tools import ToolContext
+    from alice.tools.meta import Memory
+
+    ctx = ToolContext(cwd=vault, config=None)
+
+    def call(args, text=""):
+        result = Memory().run(ctx, args, text)
+        assert not result.is_error, result.text
+        return result.text
+
+    call(["note-create"], json.dumps({"path": "knowledge/yazim.md", "body": "eski satir"}))
+    sha = json.loads(call(["note-read", "knowledge/yazim.md"]))["sha256"]
+    call(["note-edit", "knowledge/yazim.md"], json.dumps({"sha256": sha, "old_string": "eski", "new_string": "yeni"}))
+    assert "yeni satir" in (vault / "knowledge" / "yazim.md").read_text(encoding="utf-8")
+    call(["receipt", "--harness", "claude", "--session", "s1", "--summary-file", "-", "--source",
+          "knowledge/yazim.md"], "Yazim denemesi.\nAcik is yok.")
+    call(["receipt", "--harness", "claude", "--session", "s1", "--file", "-"],
+         json.dumps({"summary": "Ikinci kayit.", "sources": ["knowledge/yazim.md"]}))
+
+
 def test_denied_commands_are_refused(vault):
     with pytest.raises(ValueError):
         kasa.cli(["bridge", "--help"])
@@ -427,7 +449,7 @@ def test_memory_page_reads_links_searches_and_saves(vault):
 
 def test_kasa_is_off_in_the_rest_of_the_suite(monkeypatch):
     monkeypatch.setenv("ALICE_KASA", "0")
-    assert not kasa.enabled()
+    assert not kasa.enabled({})
 
 
 def test_memory_enabled_false_in_config_toml_turns_the_memory_off(monkeypatch):
@@ -454,6 +476,37 @@ def test_an_agent_whose_config_turns_the_memory_off_gets_no_vault(monkeypatch):
     agent = SimpleNamespace(config=Config({"memory": {"enabled": False}}), is_child=False)
     assert kasa.attach(agent, "chat") is False
     assert not getattr(agent, "kasa", False)
+
+
+def test_memory_off_also_stops_the_sync_with_the_account_and_on_starts_it_again(monkeypatch):
+    from alice.config import alice_home
+    from alice.sync import pc
+
+    monkeypatch.delenv("ALICE_KASA", raising=False)
+    kasa.vault_dir().mkdir(parents=True, exist_ok=True)
+    file = alice_home() / "config.toml"
+    file.write_text("[memory]\nenabled = false\n", encoding="utf-8")
+    assert pc.memory_sync() is None
+    file.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    assert pc.memory_sync() is not None
+
+
+def test_memory_off_takes_the_tool_away(monkeypatch):
+    from types import SimpleNamespace
+
+    from alice.config import Config
+    from alice.tools import all_tools
+    from alice.tools.base import ToolError
+
+    ran: list = []
+    monkeypatch.setattr(kasa, "cli", lambda argv, **kw: (ran.append(argv), (0, "written"))[1])
+    off, on = Config({"memory": {"enabled": False}}), Config({})
+    tool = next(t for t in all_tools(on) if t.name == "memory")
+    assert "memory" not in {t.name for t in all_tools(off)}
+    with pytest.raises(ToolError, match="turned the memory off"):  # a chat that has the tool already
+        tool.run(SimpleNamespace(config=off, state={}), ["note-create"], "{}")
+    assert ran == []
+    assert tool.run(SimpleNamespace(config=on, state={}), ["note-create"], "{}").text == "written"
 
 
 @pytest.mark.skipif(shutil.which("git") is None or sys.platform != "win32", reason="windows only path check")
@@ -535,12 +588,16 @@ def test_night_care_knows_limits_and_undoes_its_own_writes(vault, monkeypatch):
         (vault / "notes" / "baskasi.md").write_text("from a chat", encoding="utf-8")
         assert not memory.run(ctx, ["note-create"], json.dumps({"source": "notes/bakim-yeni.md", "text": "# Yeni\n"})).is_error
         assert not edit(memory, "notes/bakim-a.md", "duzeltildi", "iyi").is_error  # the same one again counts once
+        said = json.loads(memory.run(ctx, ["note-read", "notes/bakim-a.md"]).text)
+        assert not memory.run(ctx, ["note-edit", "notes/bakim-a.md"],
+                              json.dumps({"sha256": said["sha256"], "old_string": "iyi", "new_string": "tamam"})).is_error
         with pytest.raises(ToolError, match="most"):
             edit(memory, "notes/bakim-b.md", "[[olmayan-not]]", "x")
         for args in (["receipt-forget", "--apply"], ["sync"], ["ingest"], ["companion-compact"], []):
             with pytest.raises(ToolError):
                 memory.run(ctx, args, "{}")
-        for bad in ("", "[]", '{"source": "../x.md"}', '{"source": 5}'):
+        assert not memory.run(ctx, ["note-edit", "--help"]).is_error  # asking how is no write
+        for bad in ("", "[]", '{"source": "../x.md"}', '{"source": 5}', '{"path": "../x.md"}'):
             with pytest.raises(ToolError):
                 memory.run(ctx, ["note-edit"], bad)
         with pytest.raises(ToolError):

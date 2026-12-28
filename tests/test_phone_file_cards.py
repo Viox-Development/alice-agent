@@ -196,3 +196,11 @@ def test_the_phone_page_opens_and_saves_files_without_a_silent_path():
     if java.exists():
         src = java.read_text(encoding="utf-8")
         assert "public String saveFile(" in src and "public String openFile(" in src
+
+
+def test_a_page_shown_inside_the_app_runs_no_scripts():
+    # Android gives window.AliceNative to every frame, and the app can't see which one calls.
+    js = (STATIC / "dm.js").read_text(encoding="utf-8")
+    assert 'fr.setAttribute("sandbox", NATIVE ? "" : "allow-scripts ' in js
+    prism = (STATIC / "prism.js").read_text(encoding="utf-8")
+    assert prism.count('el("iframe")') == 1 and 'f.setAttribute("sandbox", "");' in prism

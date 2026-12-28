@@ -26,6 +26,7 @@ from typing import Protocol
 
 from alice.account import crypto
 from alice.config import alice_home
+from alice.keyfile import hide
 
 KEYRING_SERVICE = "alice-device"
 _lock = threading.Lock()
@@ -57,6 +58,7 @@ def _write_private(path: Path, data: bytes) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
+        hide(tmp)
         f.write(data)
     os.replace(tmp, path)
 

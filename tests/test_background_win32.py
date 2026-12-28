@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 from typing import Any
 
 from alice.modes.background import FOCUS_STOLEN, OK, REQUIRES_DRIVE, TARGET_GONE, UNSUPPORTED
-from alice.modes.background import win32
+from alice.modes.background import base, win32
 from tests.fixtures.fixture_app import RESULT_LABEL, SEARCH_BUTTON, SEARCH_FIELD, FixtureApp
 
 USER_WINDOW, APP_WINDOW, FIELD_WINDOW, OTHER_WINDOW = 100, 200, 201, 300
@@ -140,8 +140,11 @@ def test_a_classic_button_gets_a_posted_press_and_one_that_does_not_answer_is_no
     assert (r.status, r.done) == (UNSUPPORTED, False) and "other windows cover all of it" in r.detail
 
 
-def test_a_window_that_comes_to_the_front_a_moment_later_is_seen_too():
+def test_a_window_that_comes_to_the_front_a_moment_later_is_seen_too(monkeypatch):
     app, api, ex = _setup()
+    # A busy machine fires the 20 ms timer later than the 0.1 s the executor watches. The watch ends at the change,
+    # so a long one costs nothing here.
+    monkeypatch.setattr(base, "WATCH", 5.0)
 
     class Late(Button):
         def invoke(self) -> None:

@@ -380,7 +380,7 @@ def _privacy_check(cfg: Any) -> ReadinessCheck:
 
     label = _("App privacy exclusions")
     pol = privacy.policy_from(cfg)
-    if not pol.active:
+    if not pol.listed:
         return ReadinessCheck("privacy", label, SKIP, _("no excluded apps"),
                               _("list apps ALICE must never see in [safety] never_capture_apps"))
     names = ", ".join(pol.never + pol.private)

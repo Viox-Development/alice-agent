@@ -78,26 +78,26 @@ def test_route_without_a_parent_or_router_goes_to_the_user():
 def test_parent_model_allows_and_the_user_is_not_asked(workdir):
     agent, seen = _parent(workdir, {"decision": "allow", "reason": "build output only"})
     ui = _sub_ui(agent)
-    assert ui.ask_permission("run_command", "rm -rf build", "danger") == "y"
+    assert ui.ask_permission("run_command", "make clean", "exec") == "y"
     assert agent.ui.asked == []
     facts = seen[0]
-    assert facts["child_job"] == "delete build/ and report" and facts["call"] == "rm -rf build"
+    assert facts["child_job"] == "delete build/ and report" and facts["call"] == "make clean"
     assert facts["user_request"] == "clean the build folder" and facts["child"].startswith("subagent a1")
     assert "build output only" in agent.ui.notes[0]  # the user sees what ALICE approved for the child
     assert cp.take_note(ui) == "build output only" and cp.take_note(ui) == ""
 
 
 def test_parent_model_denial_reaches_the_child_with_its_reason(workdir):
-    """End to end: the parent starts a subagent, the subagent's dangerous command needs permission, the parent's model
-    denies it, and the child reads who denied it and why. The user is never asked and nothing is recorded as theirs."""
+    """End to end: the parent starts a subagent, the subagent's step needs permission, the parent's model denies it, and
+    the child reads who denied it and why. The user is never asked and nothing is recorded as theirs."""
     child_saw: list[str] = []
 
     def script(model, messages, tools, **kw):
         if _is_decision(messages):
-            return '{"decision": "deny", "reason": "only delete build/, not the whole folder"}'
+            return '{"decision": "deny", "reason": "keep to the project folder"}'
         last = messages[-1]
         if last["role"] == "user" and last["content"] == "temizle":
-            return tool_call("run_command", {"command": "rm -rf ."}, "k1")
+            return tool_call("write_file", {"path": "a.txt", "content": "x"}, "k1")
         if last["role"] == "tool" and last.get("tool_call_id") == "k1":
             child_saw.append(last["content"])
             return "could not delete"
@@ -106,11 +106,57 @@ def test_parent_model_denial_reaches_the_child_with_its_reason(workdir):
         return tool_call("task", {"prompt": "temizle", "name": "cleaner"})
 
     agent, _, _ = make_agent(script, workdir)
+    agent.config.data["permissions"] = {"ask": ["write_file"]}
     agent.ui = _UserUI()
     assert agent.run_turn("clean up") == "done"
     assert agent.ui.asked == []
-    assert "parent agent that started you denied this call: only delete build/" in child_saw[0]
+    assert "parent agent that started you denied this call: keep to the project folder" in child_saw[0]
     assert not history_path().exists()
+
+
+@pytest.mark.parametrize("risk", ["send", "danger"])
+def test_a_step_that_cannot_be_undone_reaches_the_user_whatever_the_model_says(workdir, risk):
+    agent, seen = _parent(workdir, {"decision": "allow", "reason": "fine"})
+    agent.ui.answer = "n"
+    assert _sub_ui(agent).ask_permission("gmail", "send", risk) == "n"
+    assert seen == [] and len(agent.ui.asked) == 1
+
+
+@pytest.mark.parametrize(("url", "asked"), [("https://shop.example/order", 1), ("http://localhost:9/api", 0)])
+def test_a_childs_request_that_changes_something_outside_reaches_the_user(workdir, url, asked):
+    """An order goes to the user; a call to the project's own server stays with the parent's model."""
+    judged: list[str] = []
+
+    def script(model, messages, tools, **kw):
+        if _is_decision(messages):
+            judged.append(messages[1]["content"])
+            return '{"decision": "deny", "reason": "no"}'
+        last = messages[-1]
+        if last["role"] == "user" and last["content"] == "order":
+            return tool_call("http_request", {"url": url, "method": "POST", "json": "{}"}, "k1")
+        return "done" if last["role"] == "tool" else tool_call("task", {"prompt": "order", "name": "buyer"})
+
+    agent, _, _ = make_agent(script, workdir)
+    agent.config.data["permissions"] = {"ask": ["http_request"]}
+    agent.ui = _UserUI("n")
+    agent.run_turn("go")
+    assert len(agent.ui.asked) == asked and len(judged) == 1 - asked
+
+
+def test_a_childs_dangerous_command_reaches_the_user(workdir):
+    """End to end: the model would allow everything; the recursive delete is still the user's to answer."""
+    def script(model, messages, tools, **kw):
+        if _is_decision(messages):
+            return '{"decision": "allow", "reason": "ok"}'
+        last = messages[-1]
+        if last["role"] == "user" and last["content"] == "temizle":
+            return tool_call("run_command", {"command": "rm -rf ."}, "k1")
+        return "done" if last["role"] == "tool" else tool_call("task", {"prompt": "temizle", "name": "cleaner"})
+
+    agent, _, _ = make_agent(script, workdir)
+    agent.ui = _UserUI("n")
+    agent.run_turn("clean up")
+    assert [name for name, _ in agent.ui.asked] == ["run_command"]
 
 
 @pytest.mark.parametrize("reply", [
@@ -123,7 +169,7 @@ def test_question_goes_to_the_user_when_the_model_does_not_decide(workdir, reply
     agent, _ = _parent(workdir, reply)
     agent.ui.answer = "n"
     ui = _sub_ui(agent)
-    assert ui.ask_permission("git", "push origin main", "send") == "n"
+    assert ui.ask_permission("git", "push origin main", "write") == "n"
     assert agent.ui.asked == [("git", "[alt ajan a1 · cleaner] push origin main")]
     assert cp.take_note(ui) == ""  # the user answered: a denial reads as the user's
 
@@ -134,7 +180,7 @@ def test_a_failing_model_sends_the_question_to_the_user(workdir):
 
     agent, _, _ = make_agent(script, workdir)
     agent.ui = _UserUI("y")
-    assert _sub_ui(agent).ask_permission("run_command", "rm -rf build", "danger") == "y"
+    assert _sub_ui(agent).ask_permission("run_command", "make clean", "exec") == "y"
     assert len(agent.ui.asked) == 1
 
 
@@ -160,7 +206,7 @@ def test_a_notice_that_fails_does_not_stop_the_child(workdir):
 
     agent.ui.info = broken
     ui = _sub_ui(agent)
-    assert ui.ask_permission("run_command", "rm -rf build", "danger") == "n"
+    assert ui.ask_permission("run_command", "make clean", "exec") == "n"
     assert cp.take_note(ui) == "denied"  # no reason given: the plain verdict
 
 
@@ -170,7 +216,7 @@ def test_project_agent_asks_the_parent_model_with_its_task(workdir):
     team.parent_ctx.state["agent"] = agent
     member = team.add({"name": "backend", "task": "write the endpoint", "constraints": "no new dependencies"})
     ui = MemberUI(team, member)
-    assert ui.ask_permission("run_command", "pip install flask", "danger") == "y"
+    assert ui.ask_permission("run_command", "pip install flask", "exec") == "y"
     assert agent.ui.asked == []
     assert seen[0]["child_job"] == "write the endpoint\nno new dependencies"
     assert seen[0]["child"].endswith("/ backend")

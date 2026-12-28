@@ -54,10 +54,10 @@ def account_pcs(client: Any) -> dict[str, Any]:
 def memory_sync() -> mem.MemorySync | None:
     """The PC's memory sync, or None when the memory (beyin vault) is off here."""
     from alice import hosts, kasa
-    from alice.config import alice_home
+    from alice.config import alice_home, load_config
 
     host = hosts.this_host()
-    if not hosts.is_pc(host) or not kasa.enabled() or not kasa.vault_dir().is_dir():
+    if not hosts.is_pc(host) or not kasa.enabled(load_config()) or not kasa.vault_dir().is_dir():
         return None  # an account core on the server: the account API process syncs its memory (alice.sync.server)
     return mem.MemorySync(kasa.vault_dir(), alice_home() / "sync", host)
 

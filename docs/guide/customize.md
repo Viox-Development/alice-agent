@@ -36,7 +36,7 @@ Look at the latest changes in this project and list the risky spots. Focus: $ARG
 ```
 
 `/changes speed` sends the text with "speed" in place of `$ARGUMENTS`. With `phrases` you can say it in
-[ALICE Live](live.md) too.
+[ALICE Live](live.md) too; that works for the commands in this folder, not for a project's.
 
 ## Skills
 

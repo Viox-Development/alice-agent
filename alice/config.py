@@ -13,7 +13,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,8 +55,8 @@ default_model = ""
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
 # Permission questions of agents ALICE starts (task subagents, project agents, workflow agents):
-# "parent" = ALICE decides first: in yolo they pass, in auto ALICE's model answers (it hands a step that can't be undone
-# or goes outward to you), in ask they come to you. "user" = every question comes to you.
+# "parent" = ALICE decides first: in yolo they pass, in auto ALICE's model answers, in ask they come to you. In auto a
+# step that sends, pays, deletes or can't be undone always comes to you. "user" = every question comes to you.
 child_permissions = "parent"
 max_steps = 80
 # ALICE's foundation tools sent with full definitions in the main chat from the first message, on top of the core
@@ -302,6 +302,9 @@ kill_switch = true
 never_capture_apps = []
 # Apps ALICE sees only when the task names them as its target ("fill the form in KeePass"); blacked out otherwise.
 private_target_only = []
+# Password managers' own windows (1Password, Bitwarden, KeePass...) are private too, without being listed: blacked out unless
+# the task names them. false: ALICE sees them like any other app.
+hide_password_managers = true
 # true keeps raw recordings for debugging (the last sentences' audio in ~/.alice/voice/recent). Off: raw audio and
 # screenshots are never written to disk.
 debug_trace = false
@@ -347,6 +350,8 @@ resume_after = 2.5
 [voice]
 # true: the core (alice core run) also starts the voice assistant and reads notifications aloud.
 enabled = false
+# The microphone "Hey Alice" and the ALICE Live bar listen to, by its name. "": the one the system uses. Settings -> Voice.
+input_device = ""
 # live: after "Hey Alice", a live voice-to-voice conversation with Gemini Live (~0.5 s, can be interrupted, natural
 # voice). classic: speech to text -> model -> voice. If Live can't start (internet/quota), it falls back to classic for
 # 5 min.
@@ -1087,15 +1092,56 @@ def _deep_merge(base: dict, over: dict) -> dict:
 LOADED_ENV_KEYS: set[str] = set()
 
 
-def load_env_file(path: Path) -> None:
-    """Simple KEY=VALUE parser. Does not overwrite already defined environment variables."""
+# The .env of the folder ALICE works in belongs to that project, so only credentials come from it: names that end like
+# one (also the numbered ones, GEMINI_API_KEY_2) and the ones the user's config.toml calls a key (api_key_env...).
+# Where requests go, paths and how programs behave are set by the system or in ~/.alice/.env.
+_CREDENTIAL_NAME = re.compile(
+    r"[A-Z0-9_]*_(?:API_KEY|TOKEN|KEY|PAT|SECRET|PASSWORD|CLIENT_ID|ACCOUNT_ID)(?:_\d+)?", re.IGNORECASE)
+_NEVER_FROM_PROJECT = ("ALICE_", "PYTHON", "NODE_", "NPM_", "PIP_", "UV_", "GIT_", "LD_", "DYLD_", "SSH_")
+_told_left_out: set[str] = set()
+
+
+def _is_credential(name: str, named: set[str]) -> bool:
+    if re.sub(r"_\d+$", "", name) in named:
+        return True
+    return bool(_CREDENTIAL_NAME.fullmatch(name)) and not name.upper().startswith(_NEVER_FROM_PROJECT)
+
+
+def _named_keys(data: dict[str, Any]) -> set[str]:
+    """The variable names a config.toml gives as its keys: every "..._env" setting."""
+    out: set[str] = set()
+    for key, value in data.items():
+        if isinstance(value, dict):
+            out |= _named_keys(value)
+        elif key.endswith("_env") and isinstance(value, str):
+            out.add(value)
+    return out
+
+
+def _load_project_env(path: Path, cfg_path: Path) -> None:
+    try:
+        named = _named_keys(tomllib.loads(cfg_path.read_text(encoding="utf-8-sig")))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        named = set()  # load_config reports a config.toml that can't be read
+    left_out = load_env_file(path, lambda name: _is_credential(name, named))
+    new = sorted(set(left_out) - _told_left_out)
+    if new:
+        _told_left_out.update(new)
+        print(_("{path}: only keys are read from this file. Left out: {names}", path=path, names=", ".join(new)),
+              file=sys.stderr)
+
+
+def load_env_file(path: Path, wanted: Callable[[str], bool] | None = None) -> list[str]:
+    """Simple KEY=VALUE parser. Does not overwrite already defined environment variables. With `wanted`, only the
+    names it accepts are set; returns the others that would have been."""
+    left_out: list[str] = []
     if not path.is_file():
-        return
+        return left_out
     # utf-8-sig: BOM added by Notepad was attaching to the first key name ("﻿GEMINI_API_KEY"), destroying it.
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:  # process in sandbox (a test importing ALICE) cannot read hidden .env
-        return
+        return left_out
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -1104,8 +1150,12 @@ def load_env_file(path: Path) -> None:
         key = key.strip().removeprefix("export ").strip()
         value = value.strip().strip('"').strip("'")
         if key and value and key not in os.environ:
+            if wanted is not None and not wanted(key):
+                left_out.append(key)
+                continue
             os.environ[key] = value
             LOADED_ENV_KEYS.add(key)
+    return left_out
 
 
 KNOWN_VISION = (
@@ -1483,7 +1533,9 @@ def default_config_dict() -> dict[str, Any]:
 
 def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
     home = alice_home()
-    load_env_file((cwd or Path.cwd()) / ".env")
+    project_env = (cwd or Path.cwd()) / ".env"
+    if project_env.resolve() != (home / ".env").resolve():
+        _load_project_env(project_env, path or (home / "config.toml"))
     load_env_file(home / ".env")
     data = default_config_dict()
     cfg_path = path or (home / "config.toml")
@@ -1699,9 +1751,9 @@ def set_env_value(key: str, value: str, path: Path | None = None) -> Path:
     else:
         text = text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
     tmp = path.with_suffix(".env.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    if sys.platform != "win32":
-        os.chmod(tmp, 0o600)  # key file only readable by user
+    from alice.keyfile import write_private
+
+    write_private(tmp, text)
     tmp.replace(path)
     if value:
         os.environ[key] = value
@@ -1732,6 +1784,9 @@ def init_home(force: bool = False) -> list[Path]:
     if not env.exists():
         env.write_text(ENV_TEMPLATE, encoding="utf-8")
         make_private(env)  # the user pastes keys into it by hand; keep it readable only by them from the start
+        from alice.keyfile import hide
+
+        hide(env)
         written.append(env)
     else:
         added = _add_missing_env_keys(env)

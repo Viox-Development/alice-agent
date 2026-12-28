@@ -7,9 +7,10 @@ import os
 import re
 import subprocess
 import time
+from typing import Any
 
-from alice.tools.base import EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj, truncate
-from alice.tools.shell import IS_WIN, NO_WINDOW, kill_tree
+from alice.tools.base import DANGER, EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj, truncate
+from alice.tools.shell import IS_WIN, NO_WINDOW, is_dangerous, kill_tree
 from alice import runtime
 
 
@@ -198,6 +199,9 @@ class TestRun(Tool):
     })
     risk = EXEC
 
+    def risk_for(self, args: dict[str, Any]) -> str:
+        return DANGER if is_dangerous(f"{args.get('command') or ''} {args.get('path') or ''}") else EXEC  # as run_command would rate it
+
     def run(self, ctx: ToolContext, command: str = "pytest", path: str | None = None,
             filter_noise: bool = True, timeout: int = 120) -> ToolResult:
         full_command = command
@@ -219,6 +223,9 @@ class TestRun(Tool):
             else:
                 argv = ["/bin/bash", "-c", full_command]
 
+        from alice import sandbox
+
+        argv, env = sandbox.prepared(argv, wd, ctx, env)
         start_time = time.monotonic()
         try:
             pop = subprocess.Popen(argv, cwd=wd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

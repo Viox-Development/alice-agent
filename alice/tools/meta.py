@@ -72,18 +72,17 @@ class Memory(Tool):
     """The memory vault's command line (beyin, alice/kasa.py): notes, tasks, search and receipts."""
 
     name = "memory"
-    description = ("Your long-term memory across chats: runs a command of the beyin vault (`beyin.py`, Markdown notes) "
-                   "and returns its output. The rules are in 'Your memory' in the system prompt; full recipes in the "
-                   "`beyin` skill.\n"
-                   "- Use it to look up what you know about the user, their people and projects before you ask, and "
-                   "to save lasting facts, preferences and corrections they give you. Short notes they dictate go to "
-                   "notes; reminders at a set time to schedule.\n"
-                   "- Search: [\"context\", \"query words\"]. Read: [\"note-read\", \"path.md\"] (returns the "
-                   "note and its sha256). Change: [\"note-edit\"] / [\"note-create\"] / [\"task-create\"] with the JSON "
-                   "in input; read a note before editing it.\n"
-                   "- When you changed the vault, end the work with [\"receipt\", \"--harness\", \"claude\", "
-                   "\"--session\", \"<Receipt session>\", ...]. Also: recap, triage, audit, lint, doctor, "
-                   "[\"history\", \"path.md\"].\n"
+    description = ("Your long-term memory across chats: runs a command of the beyin vault (`beyin.py`, Markdown notes). "
+                   "The rules are in 'Your memory' in the system prompt; full recipes in the `beyin` skill.\n"
+                   "- Look up what you know about the user, their people and projects before you ask; save lasting "
+                   "facts, preferences and corrections. Dictated short notes go to notes, timed reminders to "
+                   "schedule.\n"
+                   "- [\"context\", \"words\"] searches, [\"note-read\", \"path.md\"] gives a note and its sha256. "
+                   "[\"note-edit\"] with input {\"source\", \"expected_sha256\", \"edits\": [{\"old\", \"new\"}]}, "
+                   "[\"note-create\"] with {\"source\", \"text\"}, [\"task-create\"].\n"
+                   "- After changing the vault: [\"receipt\", \"--harness\", \"claude\", \"--session\", "
+                   "\"<Receipt session>\", \"--summary\", \"...\", \"--ref\", \"path.md\"]. Also: recap, triage, "
+                   "audit, lint, doctor, history.\n"
                    "- Paths are relative to the vault. Changing beyin's settings or forgetting records asks the user.")
     parameters = obj({
         "args": {"type": "array", "items": {"type": "string"},
@@ -138,14 +137,18 @@ class Memory(Tool):
         import shlex
 
         from alice import kasa
+        from alice.tools import memory_args
 
+        if kasa.switched_off(ctx.config):
+            raise ToolError("the user turned the memory off ([memory] enabled = false): nothing is read from it or kept in it")
         if isinstance(args, str):
             args = shlex.split(args)
         argv = [str(a) for a in args if str(a) != ""]
         if argv and argv[0] in ("beyin.py", "beyin"):
             argv = argv[1:]
+        argv, stdin = memory_args.repair(argv, input or "")
         try:
-            code, out = kasa.cli(argv, stdin=input or "", session_id=kasa.session_of(ctx.state))
+            code, out = kasa.cli(argv, stdin=stdin, session_id=kasa.session_of(ctx.state))
         except (ValueError, RuntimeError) as e:
             raise ToolError(str(e)) from None
         if argv and argv[0] in ("note-create", "note-edit", "task-create", "task-update", "receipt", "feedback",
@@ -223,7 +226,7 @@ class Task(Tool):
     def run(self, ctx: ToolContext, prompt: str, max_steps: int | None = None, agent: str = "", name: str = "",
             background: bool = False, id: str = "", model: str = "", permission_mode: str = "", thinking: str = "",
             cwd: str = "", worktree: bool = False) -> ToolResult:  # noqa: A002 - the name the model sees
-        from alice import subagents
+        from alice import guard, subagents
 
         parent = ctx.state.get("agent")
         if parent is None:
@@ -245,9 +248,11 @@ class Task(Tool):
                               "chat as a message when it finishes; don't guess what it will find until then. The user "
                               "sees the progress in the Agents tab of the side panel.")
         subagents.wait(sub, ctx.cancelled)
+        if sub.outside:
+            guard.mark(ctx, sub.outside)
         head = (f"[subagent {sub.id} · {sub.label}, {sub.steps} steps{'' if sub.status == 'done' else ', ' + sub.status}]"
                 + setup)
-        return ToolResult(f"{head}\n{sub.result}\n\n(A follow-up question to the same subagent: task id={sub.id})",
+        return ToolResult(f"{head}\n{guard.result(sub.outside, sub.result)}\n\n(A follow-up question to the same subagent: task id={sub.id})",
                           is_error=sub.status == "failed")
 
 
@@ -324,7 +329,7 @@ class SubagentsTool(Tool):
         return f"{args.get('action')} {args.get('id') or ''}".strip()
 
     def run(self, ctx: ToolContext, action: str, id: str = "", prompt: str = "") -> ToolResult:  # noqa: A002
-        from alice import subagents
+        from alice import guard, subagents
 
         subs = subagents.registry(ctx)
         sid = str(id or "").strip()
@@ -348,7 +353,9 @@ class SubagentsTool(Tool):
             if sub is None:
                 raise ToolError(f"no such subagent: {sid}. The ones in this chat: {', '.join(subs) or '(none)'}")
             if action == "show":
-                return ToolResult(subagents.details(sub))
+                if sub.outside:
+                    guard.mark(ctx, sub.outside)
+                return ToolResult(guard.result(sub.outside, subagents.details(sub)))
             return ToolResult(f"{sub.id} is stopping" if subagents.stop(sub) else f"{sub.id} is not running")
         if action != "list":
             raise ToolError(f"unknown action: {action}")
@@ -356,7 +363,10 @@ class SubagentsTool(Tool):
                 + f" · model {s.model or 'the chat model'} · folder {s.workdir or 'the chat folder'}"
                 + (f" · last: {s.last}" if s.status == "running" and s.last else "")
                 + (f"\n   result: {s.result[:200]}" if s.result else "") for s in subs.values()]
-        return ToolResult("\n".join(rows) or "no subagents in this chat")
+        source = next((s.outside for s in subs.values() if s.outside and s.result), "")
+        if source:
+            guard.mark(ctx, source)
+        return ToolResult(guard.result(source, "\n".join(rows)) or "no subagents in this chat")
 
 
 class Reflex(Tool):
@@ -423,7 +433,9 @@ class Reflex(Tool):
         from alice.modes.policy import guard
         from alice.tools.computer import as_bool
         from alice.reflex.agent import for_context, multi_part_goal
+        from alice.guard import tainted as guard_tainted
         from alice.reflex.instant import match_instant_command, resolvable
+        from alice.reflex.places import web
         from alice.reflex.observers import BrowserObserver, DesktopObserver, foreground_title, look_elsewhere
         from alice.reflex.target import parse
         from alice.tools import pointed
@@ -449,6 +461,8 @@ class Reflex(Tool):
         # [computer_use] instant_commands = false (#1383): every goal goes through the decision loop, as before #1357.
         plan = (match_instant_command(goal) if target == "desktop" and not (inputs or text or keys or press_first or at)
                 and enabled("instant_commands", getattr(ctx, "config", None)) else None)
+        if plan is not None and plan.place and web(plan.place) and guard_tainted(ctx):
+            plan = None  # an address or a search can carry off what was read: not without a look after a page or a message was read
         if plan is not None and resolvable(plan):
             state = getattr(ctx, "state", None)
             mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
@@ -540,6 +554,8 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
     from alice.reflex import instant
     from alice.safety.gate import CONFIRM, GateAction, GateVerdict, confirm, context_asker, stopped_text
 
+    if plan.kind == "show":  # it draws, in Guide's own colours, and touches nothing
+        return instant.run_instant(plan, goal=goal, mode=mode, actions={"show": lambda name, thing: instant._show(ctx, name, thing)})
     if mode not in ("drive", "background") or not plan.mutating:
         return instant.run_instant(plan, title=title, allow_irreversible=allowed, goal=goal, mode=mode)
     if mode == "background":
@@ -548,9 +564,9 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
         times = instant.VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1
         if plan.kind == "key" and (sent := quiet.media_keys(ctx, "reflex", quiet.only_media(plan.arg) * times)) is not None:
             return sent
-        if plan.kind != "media":  # that goes to the player itself
+        if plan.kind not in ("media", "volume"):  # that goes to the player itself
             guard(ctx, "reflex", plan.kind)  # these keys go to the window the user works in
-    front = instant.front_window() if not title and plan.kind in ("scroll", "key", "window", "again") else None
+    front = instant.front_window() if not title and not plan.name and plan.kind in ("scroll", "key", "type", "window", "again") else None
     behind = front is not None and not front.foreground  # the bar is in front of the window that is meant
     declined = f"instant command ({plan.describe()}): declined: {{}} [0 model calls]"
     skipped = step_confirm.gate(ctx, "reflex", plan.label or plan.kind, target=title or getattr(front, "title", "") or "")
@@ -568,7 +584,7 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
     if front is not None and (behind or asked or plan.kind == "window"):
         title = front.title  # a press on the bar's button put the bar in front: back to the window that was meant
     began = time.monotonic()
-    with driving(ctx) if plan.kind in ("scroll", "key", "again") else nullcontext():
+    with driving(ctx) if plan.kind in ("scroll", "key", "type", "again") else nullcontext():
         res = instant.run_instant(plan, title=title or None, allow_irreversible=allowed, goal=goal, mode=mode)
     if getattr(res, "first_action_ms", None) is not None:
         request.acted(ctx, began + res.first_action_ms / 1000)
@@ -609,7 +625,7 @@ def _excluded(cfg: Any) -> bool:
     if not policy.active:
         return False
     win = next(iter(user_windows()), None) if _bar_in_front() else privacy.foreground_window()
-    return win is None or bool(privacy.excluded_app(win, policy))
+    return policy.listed if win is None else bool(privacy.excluded_app(win, policy))
 
 
 def _prepared(ctx: ToolContext, title: str | None) -> Any:

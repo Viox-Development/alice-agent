@@ -67,6 +67,15 @@ def test_shards_run_every_test_exactly_once():
         assert max(map(len, parts)) - min(map(len, parts)) <= 1
 
 
+def test_an_id_too_long_for_windows_is_refused_at_collection():
+    import pytest
+
+    short, long = "tests/test_x.py::test_y[a]", f"tests/test_x.py::test_y[{'[' * 40_000}]"
+    assert conftest._too_long_ids([short]) == [] and conftest._too_long_ids([short, long]) == [long[:120]]
+    with pytest.raises(pytest.UsageError, match="ids="):
+        conftest.pytest_collection_modifyitems(None, [type("Item", (), {"nodeid": long})()])
+
+
 def test_shard_setting_is_k_of_n_or_a_usage_error():
     import pytest
 
@@ -261,3 +270,17 @@ def test_the_coverage_report_reaches_the_code_quality_page_without_a_second_test
     # by package, the report names files by their path in the repo; `--cov=alice` drops the leading alice/
     assert "--cov --cov-config=.github/coverage.ini " in jobs["test"]
     assert "source_pkgs = alice\n" in (ROOT / ".github" / "coverage.ini").read_text(encoding="utf-8")
+
+
+def test_actions_that_are_not_githubs_own_are_pinned_to_a_commit():
+    """A tag can be moved to other code. Dependabot updates a commit pin and its version comment together."""
+    files = [*(ROOT / ".github" / "workflows").glob("*.yml"), *(ROOT / ".github" / "actions").glob("*/action.yml")]
+    assert files
+    loose = []
+    for f in files:
+        for use, comment in re.findall(r"^ *(?:- )?uses: *([^\s#]+)([^\n]*)", f.read_text(encoding="utf-8"), re.M):
+            if use.startswith(("./", "actions/", "github/")):
+                continue
+            if not re.fullmatch(r"[^@]+@[0-9a-f]{40}", use) or not re.match(r" # v\d+\.\d+\.\d+$", comment):
+                loose.append(f"{f.name}: {use}")
+    assert loose == []

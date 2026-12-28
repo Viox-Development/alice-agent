@@ -33,6 +33,7 @@ from typing import Any, Callable
 
 from alice import kasa
 from alice.config import alice_home
+from alice.tools import memory_args
 from alice.tools.base import ToolContext, ToolError, ToolResult
 from alice.tools.meta import Memory
 
@@ -158,6 +159,9 @@ class CareMemory(Memory):
             raise ToolError(f"`{cmd}` is not part of the night care: only {', '.join(sorted(READS | WRITES))}")
         if any(a.split("=", 1)[0] == "--file" for a in argv[1:]) and argv[1:] not in (["--file", "-"], ["--file=-"]):
             raise ToolError("the JSON goes in input")
+        if argv[1:] == ["--help"]:
+            return super().run(ctx, argv, input)
+        argv, input = memory_args.repair(argv, input)  # before the note it names is looked up
         rel = self._note(cmd, input)
         if rel not in self.writes and len(self.writes) >= self.limit:
             raise ToolError(f"this night has changed {self.limit} notes, which is the most: leave the rest")

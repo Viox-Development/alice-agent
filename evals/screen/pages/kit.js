@@ -1,8 +1,14 @@
 // What every practice page has: it tells the runner what reached it, how it stands and where its things are.
 'use strict';
 const S = {}, scenes = {};
-let queue = Promise.resolve();
-const tell = o => { o.t = Date.now() / 1000; queue = queue.then(() => fetch('/ev', {method: 'POST', body: JSON.stringify(o)})).catch(() => {}); };
+let queue = Promise.resolve(), count = 0;
+// Now and then a request is refused on a busy machine. With it the runner missed where the cards lay after a move, and took the wrong one.
+const post = async body => {
+  for (let n = 0; n < 20; n++) {
+    try { await fetch('/ev', {method: 'POST', body}); return; } catch { await new Promise(r => setTimeout(r, 50)); }
+  }
+};
+const tell = o => { o.t = Date.now() / 1000; o.n = ++count; const body = JSON.stringify(o); queue = queue.then(() => post(body)); };
 const set = more => { Object.assign(S, more); tell({ev: 'state', state: structuredClone(S)}); };
 
 // make('button', {id: 'save', text: 'Kaydet', onclick: ...}, child, ...): `id` is what the runner calls it.
@@ -18,9 +24,12 @@ const put = (...els) => document.body.append(...els);
 const heading = text => put(make('h1', {text}));
 
 // What the user of the story does by themselves, sent by the runner.
-let user = _what => {};
+let user = _what => {}, missed = 0;
 const asks = setInterval(async () => {
-  try { const c = await (await fetch('/cmd')).json(); if (c) user(c); } catch { clearInterval(asks); document.body.replaceChildren(); window.close(); } // the runner is gone
+  try { const c = await (await fetch('/cmd')).json(); missed = 0; if (c) user(c); } catch {
+    if (++missed < 8) return; // once is no sign: the page closed itself in the middle of a job
+    clearInterval(asks); document.body.replaceChildren(); window.close(); // the runner is gone
+  }
 }, 250);
 
 addEventListener('mousemove', e => tell({ev: 'origin', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}), {once: true});

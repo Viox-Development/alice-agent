@@ -291,7 +291,11 @@ class StandingRule(Tool):
     def run(self, ctx: ToolContext, action: str, kind: str = "", rule: str = "", id: str = "") -> ToolResult:
         from alice import standing
 
-        rows = standing.rules()
+        try:
+            rows = standing.rules()
+        except standing.Unreadable as e:
+            raise ToolError(f"{e}. Nothing was changed. Tell the user: their rules count again once the file is mended, or "
+                            "deleted to start anew.") from None
         if action == "list":
             return ToolResult("\n".join(f"{r['id']}  {r['kind']}: {r['rule']}" for r in rows) or "no standing rules yet")
         rule = " ".join(str(rule or "").split())
@@ -321,7 +325,7 @@ class StandingRule(Tool):
                 standing.remove(row["id"])
                 return ToolResult("The rule is dropped. It no longer holds, also in this chat.")
             standing.add(kind, rule)
-        except ValueError as e:
+        except (ValueError, OSError) as e:
             raise ToolError(str(e)) from None
         return ToolResult("Kept. It holds from now on, in this chat too.")
 

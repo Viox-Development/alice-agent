@@ -1022,7 +1022,14 @@ def restart(argv: list[str] | None = None, delay: float = 0.3, env: dict[str, st
 
 
 def _before_exit() -> None:
-    """leave.at_once does not run atexit: an orphaned Playwright driver must not dump an EPIPE trace into core.log."""
+    """leave.at_once does not run atexit: an orphaned Playwright driver must not dump an EPIPE trace into core.log.
+    A core that leaves for an update also says here that it ended on purpose."""
+    try:
+        from alice.core.service import mark_ended
+
+        mark_ended()
+    except Exception:  # noqa: BLE001 - nothing should block the exit
+        pass
     try:
         from alice.tools.browser import kill_playwright_drivers
 

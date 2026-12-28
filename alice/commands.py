@@ -14,7 +14,8 @@ Typing `/review performans` sends the file body to ALICE as a normal message, wi
 
 A command can also be said in ALICE Live (#1562): `phrases:` in its header lists what to say for it, separated by
 commas or `|`. A request to the bar that starts with one of them (case, punctuation and extra spaces don't matter)
-runs the command, and the words after the phrase are its $ARGUMENTS:
+runs the command, and the words after the phrase are its $ARGUMENTS. Only the commands in ~/.alice/commands/ can be said:
+a project's folder doesn't decide what the user's words mean.
 
       ---
       description: Start my morning
@@ -72,6 +73,7 @@ BUILTINS: dict[str, str] = {
     "recap": "A short summary of where this chat is",
     "stop": "Stop the running job",
     "doctor": "Check the setup: models, keys, optional packages",
+    "free": "Give back the memory ALICE isn't using, before a game or a local model",
     "config": "Open the settings (also /settings)",
     "permissions": "Permission rules and modes",
     "tasks": "Background tasks and the approval box",
@@ -304,10 +306,12 @@ def _parse(path: Path) -> CustomCommand:
     return CustomCommand(path.stem.lower(), desc, body, path, [p for p in phrases if norm_phrase(p)][:10])
 
 
-def load_custom(cwd: Path) -> dict[str, CustomCommand]:
+def load_custom(cwd: Path | None) -> dict[str, CustomCommand]:
+    """By name. Without a cwd only the user's own."""
     out: dict[str, CustomCommand] = {}
+    own = alice_home() / "commands"
     # Later entries overwrite earlier ones: project commands take priority over personal commands.
-    for d in (alice_home() / "commands", cwd / ".claude" / "commands", cwd / ".alice" / "commands"):
+    for d in (own, *((cwd / ".claude" / "commands", cwd / ".alice" / "commands") if cwd is not None else ())):
         if not d.is_dir():
             continue
         for f in sorted(d.glob("*.md")):
@@ -315,6 +319,8 @@ def load_custom(cwd: Path) -> dict[str, CustomCommand]:
                 cmd = _parse(f)
             except OSError:
                 continue
+            if d != own:
+                cmd.phrases = []
             if cmd.name not in BUILTINS or cmd.name in OVERRIDABLE:
                 out[cmd.name] = cmd
     return out
@@ -345,14 +351,14 @@ def norm_phrase(text: str) -> str:
     return " ".join(w.strip("'") for w in words if w.strip("'"))
 
 
-def match_phrase(text: str, cwd: Path) -> tuple[CustomCommand, str] | None:
+def match_phrase(text: str) -> tuple[CustomCommand, str] | None:
     """A request said to ALICE Live that starts with one of a custom command's phrases: (the command, the words after
     the phrase). The longest matching phrase wins; a phrase only matches whole words."""
     said = norm_phrase(text)
     if not said:
         return None
     best: tuple[int, CustomCommand, str] | None = None
-    for cmd in load_custom(cwd).values():
+    for cmd in load_custom(None).values():
         for p in cmd.phrases:
             n = norm_phrase(p)
             if n and (said == n or said.startswith(n + " ")) and (best is None or len(n) > best[0]):

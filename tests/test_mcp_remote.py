@@ -241,6 +241,27 @@ def test_a_token_that_ran_out_is_renewed_for_the_same_server(fake):
     assert fake.forms[-1]["resource"] == fake.url and fake.forms[-1]["client_id"] == "client-1"
 
 
+def test_the_sign_in_there_is_stays_until_the_new_one_is_whole(fake, monkeypatch):
+    fake.token = "x"
+    mcp_login.sign_in("n", fake.url, open_browser=browser(fake), timeout=10)
+    store.save("mcp:n", refresh_dead="old", access_token="t-old")
+    before = store.get("mcp:n")
+    real = oauth._token_request
+
+    def refused(*a, **k):
+        assert store.get("mcp:n") == before
+        raise OSError("no network")
+
+    monkeypatch.setattr(oauth, "_token_request", refused)
+    with pytest.raises(oauth.OAuthError, match="no network"):
+        mcp_login.sign_in("n", fake.url, open_browser=browser(fake), timeout=10)
+    assert store.get("mcp:n") == before and store.names() == ["mcp:n"]
+    monkeypatch.setattr(oauth, "_token_request", real)
+    mcp_login.sign_in("n", fake.url, open_browser=browser(fake), timeout=10)
+    assert mcp_login.token("n", fake.url) == "t-authorization_code" and "refresh_dead" not in store.get("mcp:n")
+    assert store.names() == ["mcp:n"]
+
+
 @pytest.mark.parametrize("iss", ["https://evil.example", ""])
 def test_an_answer_from_another_service_is_not_used(fake, iss):
     fake.token = "x"

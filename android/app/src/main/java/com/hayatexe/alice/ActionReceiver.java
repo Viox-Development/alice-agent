@@ -35,6 +35,7 @@ public class ActionReceiver extends BroadcastReceiver {
             String msg;
             try {
                 JSONObject body = new JSONObject().put("id", id).put("answer", answer);
+                Prefs.picked(c);
                 JSONObject r = new JSONObject(Api.post(c, "/api/permission", body.toString()));
                 msg = r.optBoolean("ok", true) ? c.getString("y".equals(answer) ? R.string.action_allowed : R.string.action_denied)
                         : r.optString("error", c.getString(R.string.action_failed));
@@ -55,6 +56,7 @@ public class ActionReceiver extends BroadcastReceiver {
             String msg;
             try {
                 JSONObject body = new JSONObject().put("id", callId);
+                Prefs.picked(c);
                 JSONObject r = new JSONObject(Api.post(c, "/api/call/decline", body.toString()));
                 msg = r.optBoolean("ok", true) ? c.getString(R.string.call_declined) : r.optString("error", c.getString(R.string.action_failed));
                 NotificationManager nm = c.getSystemService(NotificationManager.class);

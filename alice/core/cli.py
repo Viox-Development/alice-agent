@@ -144,6 +144,8 @@ def core_cmd(argv: list[str]) -> int:
             if phone is not None:
                 phone.stop()
             global_kill_switch.stop_global_listener()
+            if core.stop_event.is_set():  # asked to stop: a core whose loop died of an error was not
+                service.mark_ended()
             service.release_lock()
         return 0
     if sub == "install":

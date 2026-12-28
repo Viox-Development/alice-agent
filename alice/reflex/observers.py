@@ -142,7 +142,7 @@ def _top_windows() -> list[Any]:
     """The system's windows, front to back, without the ones that are only there in name: Windows keeps suspended Store
     apps "visible" (cloaked), and overlays that let clicks through (a graphics card's, ALICE's HUD) cover the whole
     screen without hiding anything."""
-    from alice.safety.privacy import WindowInfo, visible_windows
+    from alice.safety.privacy import WindowInfo, program, visible_windows
 
     if sys.platform != "win32":
         return visible_windows(fresh=True) or []
@@ -152,6 +152,7 @@ def _top_windows() -> list[Any]:
     u32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi  # type: ignore[attr-defined]
     fg = u32.GetForegroundWindow()
     out: list[Any] = []
+    names: dict[int, str] = {}
 
     def each(h: int, _lparam: int) -> bool:
         if not u32.IsWindowVisible(h) or u32.IsIconic(h):
@@ -166,7 +167,8 @@ def _top_windows() -> list[Any]:
             return True
         buf = ctypes.create_unicode_buffer(256)
         u32.GetWindowTextW(h, buf, 256)
-        out.append(WindowInfo(buf.value, "", (r.left, r.top, r.right, r.bottom), h == fg, int(h), bool(style & 0x8)))  # WS_EX_TOPMOST
+        # With its program: a password manager, a chat or Spotify can't be told by the title alone
+        out.append(WindowInfo(buf.value, program(h, names), (r.left, r.top, r.right, r.bottom), h == fg, int(h), bool(style & 0x8)))  # WS_EX_TOPMOST
         return True
 
     u32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)

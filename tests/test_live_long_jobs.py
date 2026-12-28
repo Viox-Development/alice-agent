@@ -10,7 +10,7 @@ import pytest
 
 from alice import feature_flags
 from alice.tools.base import ToolResult
-from alice.voice import one_model, one_model_bar
+from alice.voice import deeds, one_model, one_model_bar
 from alice.voice.one_model_bar import BarSession
 from tests.test_one_model import app, calls, connect_bar, heard, here, idle, reflexes, says, talk  # noqa: F401
 from tests.test_short_tools import config, live_agent
@@ -93,8 +93,51 @@ def test_what_stays_with_the_model():
     assert "run" not in s._whole(step(left=left), FORM)[0], "once: what is missing after it the model does itself"
 
 
+def test_work_that_still_goes_on_is_not_given_away(monkeypatch):
+    """A long text was still being typed. The empty call that waits for it became the whole job, and it was done twice."""
+    s, _tools, _text = bar()
+    s._tried = 1
+    one = {"do": "key", "keys": "x"}
+    assert "run" not in s._whole([{"id": "c1", "name": "hands", "args": {}}], FORM)[0]
+    assert "run" not in s._whole([{"id": "c1", "name": "hands", "args": {"steps": [one], "instead": True}}], FORM)[0]
+    assert "run" in s._whole(step(), FORM)[0]
+    monkeypatch.setattr(one_model_bar.going_on, "now", lambda ctx: object())
+    assert "run" not in s._whole(step(), FORM)[0]
+
+
+def test_what_worked_is_named_so_that_it_is_not_done_again():
+    s, _tools, _text = bar()
+    s._steps_made = [("reflex", '{"goal": "Gönder düğmesine tıkla"}', "clicked")]
+    goal = s._whole(step(), FORM)[0]["run"][1]["goal"]
+    assert "don't do them again" in goal and "Gönder düğmesine tıkla" in goal
+
+
+def test_the_end_of_a_long_request_goes_with_the_job():
+    asked = "Bu metni belgeye yaz: " + "kelime " * 300 + "ve sakın gönderme"
+    messages = [{"role": "user", "content": asked}]
+    assert "gönderme" not in one_model_bar._wish(messages)  # a reminder may be short
+    whole = one_model_bar._wish(messages, each=4000, all_of_it=6000)
+    s, _tools, _text = bar()
+    assert whole.endswith("ve sakın gönderme") and "ve sakın gönderme" in s._whole(step(left="kaydet"), whole)[0]["run"][1]["goal"]
+
+
+def test_a_job_that_failed_is_not_given_away_a_second_time():
+    s, _tools, _text = bar()
+    s._as_call({"id": "c1", "name": "computer_task", "args": {"goal": FORM}})
+    assert "run" not in s._whole(step(left="kaydet"), FORM)[0]
+    s.leave()
+    assert "run" in s._whole(step(left="kaydet"), FORM)[0], "another request"
+
+
+@pytest.mark.parametrize("status", ["fail", "error", "max_steps", "stopped", "needs_user"])
+def test_what_did_not_get_to_its_end_is_no_step_that_worked(status):
+    came = f"{status}: düğme yok\nsteps:\n1. click 5,5"
+    assert deeds.failed(came) and deeds.failed(one_model_bar.NOT_THE_REST + came)
+    assert not deeds.failed("done: the error: line is gone") and not deeds.failed(one_model_bar.DID_THE_REST + "done: form dolu")
+
+
 @pytest.mark.parametrize("asked, came, again", [
-    (FORM, "done: form dolu", False), (FORM + ", sonra ne yazdığını söyle", "done: form dolu", True), (FORM, "failed: düğme yok", True)])
+    (FORM, "done: form dolu", False), (FORM + ", sonra ne yazdığını söyle", "done: form dolu", True), (FORM, "fail: düğme yok", True)])
 def test_a_form_is_done_in_one_go(app, monkeypatch, asked, came, again):
     """When the other hand says it is done, the model isn't asked again: it pressed everything once more. Words that were asked for it still says."""
     st, _ = app
@@ -116,7 +159,7 @@ def test_a_form_is_done_in_one_go(app, monkeypatch, asked, came, again):
     idle(chat)
     assert clicks == [] and len(jobs) == 1 and FORM in jobs[0] and "haber kutusu" in jobs[0]
     row = sent[0][0]
-    assert (row["id"], row["name"]) == ("c1", "reflex") and row["response"]["result"] == one_model_bar.DID_THE_REST + came
+    assert (row["id"], row["name"]) == ("c1", "reflex") and row["response"]["result"] == (one_model_bar.DID_THE_REST if came.startswith("done") else one_model_bar.NOT_THE_REST) + came
     answers = [m["content"] for m in chat.agent.messages if m["role"] == "assistant" and m.get("content")]
     assert len(answers) == 1 and (answers == ["Doldurdum."]) is again
 

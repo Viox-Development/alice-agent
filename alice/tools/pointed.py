@@ -868,7 +868,8 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             return res
         did += [s.describe() for s in rest]
         if text and not pressed and typed.LANDED in res.text:  # read in the field: there is nothing to wait for and to compare
-            return ToolResult("\n".join(["done: " + ", then ".join(did), f"RESULT: {typed.LANDED} {hands.expected(expect)}".rstrip()]))
+            told = next(line for line in res.text.splitlines() if typed.LANDED in line)
+            return ToolResult("\n".join(["done: " + ", then ".join(did), f"RESULT: {told} {hands.expected(expect)}".rstrip()]))
         notes += [line for line in res.text.splitlines()[1:] if line.strip()]
     quick = spot is None and hands.plays(rest)
     changed = what_changed(monitor, earlier, before, hands.REACT_KEYS if quick else REACT,

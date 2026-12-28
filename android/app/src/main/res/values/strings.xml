@@ -253,4 +253,9 @@
     <string name="mail_add">Add my mail address</string>
     <string name="later">Later</string>
     <string name="err_tries">Too many wrong codes. Start again.</string>
+    <string name="status_not_proved">Not connected: open ALICE to check which computer this is</string>
+    <string name="lan_old_title">Is this your computer?</string>
+    <string name="lan_old_text" formatted="true">The computer at %1$s didn\'t show that it is yours. ALICE 0.10.0 and older can\'t do that, and somebody else\'s computer can\'t either. Only go on if you are at home, on your computer\'s own network: it then gets the key to your ALICE. Once ALICE on the computer is updated, this isn\'t asked any more.</string>
+    <string name="lan_other_title">Not your computer</string>
+    <string name="lan_other_text" formatted="true">Something else answers at %1$s, or your ALICE has a new key. The phone gave it neither the key nor a message. If you are at home, scan the square on your computer again.</string>
 </resources>

@@ -7,6 +7,7 @@
    - "pc": the UI is bundled in the Android app (https://appassets.androidplatform.net) and talks to the PC's core over
      its versioned API (/api/v1): at home straight to the computer, away through the relay. The app hands over the
      addresses and the key as window.ALICE_BACKEND, set before any page script and only for the app's own origin.
+     The key itself only goes to an https address; at the home address makeLan's pass goes in its place.
    - "cloud" (#1214 step 2, #1126): the UI bundled in the app talks to the ALICE account server's cloud chat, so it
      works with every PC off. The page asks its own origin (base = <app origin>/cloud) and the app sends each request on
      to <server>/v1/app/api/v1/<op>, signed with this phone's device keys (CloudWeb.java); the keys never reach the page.
@@ -224,8 +225,52 @@
     };
   }
 
+  /* What opens ALICE at an address (alice/app/phone.py, LanProof.java). An https address (the relay) gets the key: its
+     certificate says who it is. An http one is on whatever network the phone is in now, so the computer there first has
+     to show that it has the key: it answers a number made up here with a signature for the address that was asked. Then
+     a pass goes to it, made from the key for this address and a few minutes. "" when it didn't show it: nothing may be
+     sent. trusted: the user said that this older ALICE, which can't show it, is theirs on this network; the app checks
+     the network on every request (MainActivity.lanGate).
+       ask(address) -> {until, proof} or null */
+  const LAN_FRESH = 60000;
+  function makeLan(o) {
+    const now = o.now || (() => Date.now()), text = new TextEncoder();
+    const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    const key = () => crypto.subtle.importKey("raw", text.encode(o.key), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+    const plain = (base) => !/^https:/i.test(base);
+    let known = null, asking = null;
+    async function prove(base) {
+      const u = new URL(base), address = u.hostname + ":" + (u.port || "80");
+      const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const a = await o.ask(base + "/api/v1/lan/proof?n=" + nonce);
+      if (!a || !Number.isSafeInteger(a.until) || !/^[0-9a-f]{64}$/.test(String(a.proof))) return "";
+      const k = await key(), said = Uint8Array.from(a.proof.match(/../g), (x) => parseInt(x, 16));
+      const line = (...parts) => text.encode(["alice-lan/1", ...parts].join("\n"));
+      if (!await crypto.subtle.verify("HMAC", k, said, line("proof", address, nonce, a.until))) return "";
+      return `lan1.${a.until}.${hex(new Uint8Array(await crypto.subtle.sign("HMAC", k, line("pass", address, a.until))))}`;
+    }
+    return {
+      async pass(base) {
+        if (!plain(base)) return o.key;
+        if (known && known.base === base && now() - known.at < LAN_FRESH) return known.pass;
+        if (!asking || asking.base !== base) {
+          const mine = asking = { base, at: now() };
+          mine.answer = prove(base).catch(() => "").then((p) => {
+            const pass = p || (o.trusted ? o.key : "");
+            if (asking === mine) { asking = null; known = pass ? { base, pass, at: mine.at } : null; }
+            return pass;
+          });
+        }
+        return asking.answer;
+      },
+      // the last one, for an address that is written down at once
+      last: (base) => (!plain(base) ? o.key : known && known.base === base ? known.pass : ""),
+      drop() { known = asking = null; },
+    };
+  }
+
   if (typeof window === "undefined") {  // node: the tests load the pure parts
-    if (typeof module !== "undefined") module.exports = { compat, cmpVersion, parseVersion, APP_API, CACHED, CLOUD_OPS, DOWN, sendResult, uuid4, makeOutbox };
+    if (typeof module !== "undefined") module.exports = { compat, cmpVersion, parseVersion, APP_API, CACHED, CLOUD_OPS, DOWN, sendResult, uuid4, makeOutbox, makeLan };
     return;
   }
 
@@ -357,18 +402,51 @@
     let lastPick = 0;
     const listeners = [];
     const v1 = (path) => (path.startsWith("/api/") ? "/api/v1/" + path.slice(5) : path);
-    const abs = (base, path, key) => {
+    const abs = (base, path, pass) => {
       let u = base + v1(path);
-      if (key) u += (u.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(token);
+      if (pass) u += (u.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(pass);
       return u;
     };
-    async function probe(base) {
+    // a short question with a JSON answer; null: none came
+    async function ask(url, init) {
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 2500);
       try {
-        const r = await fetch(base + "/api/v1/hello", { headers: { "X-Alice-Token": token }, signal: ctl.signal });
+        const r = await fetch(url, Object.assign({ signal: ctl.signal, credentials: "omit" }, init));
         return r.ok ? await r.json() : null;
       } catch (e) { return null; } finally { clearTimeout(t); }
+    }
+    const lan = makeLan({ key: token, trusted: cfg.trusted === true, ask: (url) => ask(url, { redirect: "error", cache: "no-store" }) });
+    window.addEventListener("online", () => lan.drop());  // perhaps another network
+    async function probe(base) {
+      const pass = await lan.pass(base);
+      return pass ? ask(base + "/api/v1/hello", { headers: { "X-Alice-Token": pass } }) : null;
+    }
+    async function request(path, o) {
+      const base = cur, pass = await lan.pass(base);
+      if (!pass) throw new TypeError("The computer at this address didn't show that it is the paired one.");
+      const h = new Headers(o.headers || {});
+      h.set("X-Alice-Token", pass);
+      const r = await fetch(abs(base, path, ""), Object.assign({}, o, { headers: h, credentials: "omit" }));
+      if (r.status === 403) lan.drop();  // it doesn't take this pass (any more): ask again next time
+      return r;
+    }
+    /* An event stream whose address holds a fresh pass. The browser's own reconnecting would send the old one to whatever
+       is at the address by then, so a cut stream is closed, and the page opens the next one (m.js connect). */
+    function stream(path) {
+      const s = { readyState: 0, onopen: null, onmessage: null, onerror: null, close() { s.readyState = 2; if (es) es.close(); } };
+      const say = (e) => { const f = s["on" + e.type]; if (f) f.call(s, e); };
+      const base = cur;
+      let es = null;
+      lan.pass(base).then((pass) => {
+        if (s.readyState === 2) return;
+        if (!pass) { s.close(); say(new Event("error")); return; }
+        es = new EventSource(abs(base, path, pass));
+        es.onopen = (e) => { s.readyState = 1; say(e); };
+        es.onmessage = say;
+        es.onerror = (e) => { if (s.readyState !== 2) { s.close(); say(e); } };
+      });
+      return s;
     }
     // home address or relay: the first that answers (at most every 5 s)
     async function repick() {
@@ -384,24 +462,20 @@
     }
     const be = {
       kind: "pc", bundled: true, token,
-      url: (path, opts) => abs(cur, path, !!(opts && opts.key)),
+      url: (path, opts) => abs(cur, path, opts && opts.key ? lan.last(cur) : ""),
       host: () => { try { return new URL(cur).host; } catch (e) { return cur; } },
       async fetch(path, init) {
         const o = Object.assign({}, init || {});
         const method = String(o.method || "GET").toUpperCase();
-        const h = new Headers(o.headers || {});
-        h.set("X-Alice-Token", token);
-        o.headers = h;
-        o.credentials = "omit";
         const keep = method === "GET" && CACHED.test(path);
         let r;
         try {
-          r = await fetch(abs(cur, path, false), o);
+          r = await request(path, o);
         } catch (e) {
           // The other address answers now (home Wi-Fi left, or back): send it there. The first address didn't answer
           // the hello either, so the request most likely never reached the PC; a send isn't doubled by this.
           if (await repick()) {
-            try { r = await fetch(abs(cur, path, false), o); } catch (e2) { r = null; }
+            try { r = await request(path, o); } catch (e2) { r = null; }
           }
           if (!r) {
             const copy = keep ? await offlineCopy(who, path) : null;
@@ -416,7 +490,7 @@
         if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
         return r;
       },
-      events: () => new EventSource(abs(cur, "/api/events", true)),
+      events: () => stream("/api/events"),
       async hello() {
         let h = await probe(cur);
         if (!h && await repick()) h = await probe(cur);
@@ -501,6 +575,8 @@
   B.compat = compat;
   B.cmpVersion = cmpVersion;
   B.API = APP_API;
+  // Whether a control's operation can be answered here: the screens don't show what the cloud chat doesn't have.
+  B.can = (op) => B.kind !== "cloud" || CLOUD_OPS.GET.includes(op) || CLOUD_OPS.POST.includes(op);
   B.newId = () => uuid4();
   // The phone's open chat is kept per backend: a PC's chat id means nothing to the cloud, nor one account's to another.
   B.sidKey = B.kind === "cloud" || B.kind === "web" ? `alice.sid.${B.kind}-${B.account}` : "alice.sid";

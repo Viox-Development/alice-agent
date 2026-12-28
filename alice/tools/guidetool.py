@@ -146,6 +146,7 @@ def _start(ctx: ToolContext, raw: list[dict[str, Any]], window: str | None, page
     observer = BrowserObserver(gctx, None) if page else DesktopObserver(gctx, window, steps[0].instruction)
     draw, clear = hud_drawer(ctx)
     session = GuideSession(observer, steps, draw=draw, clear=clear)
+    _tell_the_bar(ctx, session)
     session.start()
     thread = threading.Thread(target=session.run, name="alice-guide", daemon=True)
     ctx.state[RUN_KEY] = GuideRun(session, thread, steps)
@@ -153,6 +154,15 @@ def _start(ctx: ToolContext, raw: list[dict[str, Any]], window: str | None, page
     return ToolResult(f"guide started with {len(steps)} steps; step 1 is on the screen: {steps[0].instruction}. "
                       "It moves to the next step by itself when the user has done one; nothing is clicked or typed. "
                       "Use action=status to see where the user is.")
+
+
+def _tell_the_bar(ctx: ToolContext, session: Any) -> None:
+    """A guide of ALICE Live's own chat stands in its bar, with Next and Stop."""
+    from alice.session import LIVE_SID
+
+    publish = ctx.state.get("publish")
+    if callable(publish) and ctx.state.get("session_id") == LIVE_SID:
+        session.on_change = lambda: publish({"type": "live", "guide": session.snapshot(), "guide_end": session.state if session.done else ""})
 
 
 def _on(ctx: ToolContext) -> bool:

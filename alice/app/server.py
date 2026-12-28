@@ -32,11 +32,12 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
-from alice import __version__, hosts, moves, places, todos, traces
+from alice import __version__, guard, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
+from alice.app import once
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.app.pc_keys import PcKeys
 from alice.app.web_notes import WebNotes
@@ -193,6 +194,20 @@ class EventBus:
                 q.put_nowait(event)
             except queue.Full:
                 pass  # a slow subscriber misses this event; it gets the next state
+
+
+class RestingWindow:
+    """`/free` (alice/give_back.py): the page tells its window (window-rest.js), which closes its browser when it is minimized
+    and nothing is unsent or running in it."""
+
+    gives = "window"
+
+    def __init__(self, bus: EventBus):
+        self.bus = bus
+
+    def give_back(self) -> str:
+        self.bus.publish({"type": "rest"})
+        return ""  # what it does shows in the measurement
 
 
 class OpenQuestion:
@@ -1008,7 +1023,7 @@ class Chat:
         self.agent.checkpoints = {}
         # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
-        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title"):
+        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside"):
             self.ctx.state.pop(k, None)
         self.held, self.told, self.trouble = None, "", ""
         self.set_sid(sid)
@@ -1328,7 +1343,7 @@ class SessionsAPI:
             pass  # the title is set again on the next save
         parent.ctx.state.setdefault("linked_sessions", []).append(sid)
         words, self.words = self.words, ""
-        ok, err = app.send(prompt, sid=sid, note=words)
+        ok, err = app.send(prompt, sid=sid, note=guard.handed(parent.ctx, words))
         if not ok:
             return "", err or "could not start the session"
         app.bus.publish({"type": "sessions"})
@@ -1427,7 +1442,7 @@ class SessionsAPI:
         words, self.words = self.words, ""
         if not self._may_steer(sid):
             return "no such session was started from this chat"
-        note = f"{FOCUS_NOTE}\n{words}" if words else FOCUS_NOTE
+        note = guard.handed(self.chat.ctx, f"{FOCUS_NOTE}\n{words}" if words else FOCUS_NOTE)
         live = self.app.find_chat(sid)
         before = self.state_of(sid)
         switched = ""
@@ -1582,6 +1597,9 @@ class AppState:
         from alice.prompts import prune_scratch
 
         threading.Thread(target=prune_scratch, daemon=True, name="alice-scratch").start()  # model's old throwaway files
+        from alice import give_back
+
+        self.resting = give_back.track(RestingWindow(self.bus))
         self.tools = all_tools(cfg, lambda s: self.bus.publish({"type": "info", "text": str(s), "level": level_of(s)}))
         self.teams: dict[str, Any] = {}
         self.desktop_lock = DesktopLock()
@@ -1724,6 +1742,9 @@ class AppState:
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
         if name in servers or any(t.startswith(mcp.tool_prefix(name)) for t in self.agent.tools):
             return {"ok": False, "error": _("there is already a server named {name}", name=name)}, 400
+        if other := mcp.same_key(name, spec, servers):
+            return {"ok": False, "error": _("{name} is too close to the name of your server {other}: both keys would be kept "
+                                            "under one name. Choose another name.", name=name, other=other)}, 400
 
         def forget() -> None:
             for k in secrets:
@@ -1755,7 +1776,8 @@ class AppState:
         from alice.resources import idle_seconds
 
         def go() -> tuple[Any, list[Any]]:
-            return mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools), idle_seconds(self.cfg, "mcp_idle_close"))
+            taken = {t for t in self.agent.tools if not t.startswith(mcp.tool_prefix(name))}  # its own are about to be replaced
+            return mcp.connect(name, {**spec, "timeout": 30}, taken, idle_seconds(self.cfg, "mcp_idle_close"))
 
         challenge = ""
         if not again:
@@ -1776,11 +1798,11 @@ class AppState:
         spec = ((self.cfg.data.get("mcp") or {}).get("servers") or {}).get(name)
         if not isinstance(spec, dict) or not spec.get("url") or spec.get("headers"):
             return {"ok": False, "error": _("no such server: {name}", name=name)}, 404
-        self._mcp_leave(name)
         try:
             srv, made = self._mcp_connect(name, spec, again=True)
-        except Exception as e:  # noqa: BLE001 - the answer says why
+        except Exception as e:  # noqa: BLE001 - the answer says why; the one that runs goes on with its old sign-in
             return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
+        self._mcp_leave(name)
         self._mcp_join(srv, made)
         return {"ok": True, "tools": [t.name for t in made]}, 200
 
@@ -1796,7 +1818,7 @@ class AppState:
         """Stop the server, take its tools out of every chat and its table out of config.toml."""
         from alice import mcp_login
         from alice.config import remove_config_section, set_env_value
-        from alice.mcp import secret_env
+        from alice.mcp import own_keys
 
         name = str(d.get("name", "")).strip()
         servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
@@ -1805,12 +1827,10 @@ class AppState:
         if not remove_config_section(f"mcp.servers.{name}"):
             # written by hand in another shape (an inline table, a [mcp.servers] block): the file is the user's
             return {"ok": False, "error": _("{name} is written by hand in config.toml; remove it there", name=name)}, 400
+        for k in sorted(own_keys(name, servers)):
+            set_env_value(k, "")
         spec = servers.pop(name, None) or {}
-        for v in (spec.get("env") or {}).values():
-            if str(v).startswith("${" + secret_env(name)):  # a token that was kept for this server alone
-                set_env_value(str(v)[2:-1], "")
         if spec.get("url"):
-            set_env_value(secret_env(name) + "KEY", "")
             mcp_login.forget(name)
         self._mcp_leave(name)
         return {"ok": True}, 200
@@ -2073,6 +2093,10 @@ class AppState:
             if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
                 return {"ok": False, "error": _("stop the current job first")}
             if chat is not None:
+                if chat.live:
+                    from alice.app import live as live_bar
+
+                    live_bar.guide_control(chat, "stop")
                 agent = chat.agent
                 agent.reset()
                 agent.stats = {k: 0 for k in agent.stats}
@@ -2202,6 +2226,10 @@ class AppState:
             # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
             chat.stopped_turn = chat.turn_no
             chat.agent.stop()
+            if chat.live:
+                from alice.app import live as live_bar
+
+                live_bar.guide_control(chat, "stop")
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
@@ -3004,6 +3032,7 @@ class AppState:
         ("voice", "follow_up"): (0, 3, 5),
         ("voice", "live_backend"): ("auto", "chatgpt", "gemini"),  # who hears "Hey Alice" (#1686)
         ("voice", "live_prepare"): (True, False),  # read the window while the user talks (#1360)
+        ("voice", "input_device"): "device",  # which microphone listens
         ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
@@ -3057,6 +3086,7 @@ class AppState:
         ("computer_use", "stream_commands"): (True, False),
         ("computer_use", "background_mode"): (True, False),
         ("safety", "kill_switch"): (True, False),
+        ("safety", "hide_password_managers"): (True, False),
         ("safety", "never_capture_apps"): "names",
         ("safety", "private_target_only"): "names",
     }
@@ -4057,6 +4087,9 @@ class AppState:
         (alice/app/live_voice.py).
         timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
         alice/telemetry/request.py)."""
+        from alice.app import live as live_bar
+        from alice.modes.policy import current_mode
+
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
@@ -4091,7 +4124,10 @@ class AppState:
             floor.stop_all(floor.BAR)
             self.stop(chat.sid)
             return True, None
+        if chat.live and not background and not images and live_bar.guide_word(chat, text):
+            return True, None
         if chat.live and not chat.busy and not background and not images and stop_words(text):
+            live_bar.guide_control(chat, "stop")
             # Nothing runs here: it is for ALICE's voice or for work begun elsewhere (#1640)
             floor.stop_all(floor.BAR)
             chat.ui.publish({"type": "live_said", "text": _("Stopped")})
@@ -4126,7 +4162,7 @@ class AppState:
             # ALICE Live (#1562): a request that starts with a custom command's phrase runs that command
             from alice.commands import match_phrase
 
-            hit = match_phrase(text, chat.ctx.cwd)
+            hit = match_phrase(text)
             if hit is not None:
                 prompt = hit[0].expand(hit[1])
         if text.startswith("/"):
@@ -4167,6 +4203,12 @@ class AppState:
             self.live_voice.begin(chat, "", "")
             if chat.agent.pilot is not None:
                 clock.via = "one-model"
+        elif not (chat.live or background or files or images or client) and prompt == text:
+            from alice.app.live_voice import plain_first
+
+            chat.agent.first = plain_first(chat, said)
+        if chat.live and not background and current_mode(chat.ctx) == "guide":
+            note = f"{note}\n{live_bar.GUIDE_NOTE}" if note else live_bar.GUIDE_NOTE
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files)
         return True, None
@@ -4597,7 +4639,7 @@ class AppState:
                 continue  # it would be told at every start
             if parent and all((sess.sessions_dir() / f"{x}.json").exists() for x in (sid, parent)):  # not deleted
                 text = (f"[Session finished] '{m.get('title') or sid}' ({sid}) {OUTCOME_TEXT['waiting']}:\n"
-                        f"{(held or '(no answer)')[:3000]}")
+                        + (guard.wrap("task", held[:3000]) if held else "(no answer)"))  # what it read isn't known any more
                 threading.Thread(target=self.deliver, args=(parent, text), daemon=True, name="alice-report").start()
 
     def deliver(self, sid: str, text: str, tries: int = 30) -> str:
@@ -4628,6 +4670,9 @@ class AppState:
         the end of the last one's turn reports. Every result a helper brought used to end in a report of its own. An
         error, a limit or a question goes through at once. What comes in after the report is told only if the task has
         something new to say (LATE_NOTE)."""
+        # Kept over turns: an answer held back, or a later one, can still rest on what an earlier turn read.
+        if source := guard.tainted(chat.ctx):
+            chat.ctx.state["report_outside"] = source
         since, chat.report_from = chat.report_from, None
         late, chat.late = chat.late, False
         parent = chat.ctx.state.get("report_to")
@@ -4693,7 +4738,8 @@ class AppState:
 
     def _tell_parent(self, chat: Chat, final: str, how: str = "") -> None:
         title = chat.ctx.state.get("report_title") or chat.sid
-        text = f"[Session finished] '{title}' ({chat.sid}){how}:\n{(final or '(no answer)')[:3000]}"
+        text = f"[Session finished] '{title}' ({chat.sid}){how}:\n"
+        text += guard.result(str(chat.ctx.state.get("report_outside") or ""), (final or "(no answer)")[:3000])
         parent = str(chat.ctx.state.get("report_to"))
         with self._report_lock:
             self._reports_coming[parent] = self._reports_coming.get(parent, 0) + 1
@@ -5135,6 +5181,8 @@ def log_error() -> None:
 
 # ----------------------------------------------------------------------- HTTP
 def make_handler(state: AppState):
+    codes = once.Codes()  # for the windows that this server's pages open in
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "ALICE"
         timeout = REQUEST_TIMEOUT
@@ -5158,6 +5206,11 @@ def make_handler(state: AppState):
             if self._app_origin():
                 return True
             return (urlparse(origin).hostname or "") in state.allowed_hosts
+
+        def _this_computer(self) -> bool:
+            """Was this asked on this computer itself? The relay and the account tunnel reach the phone server from
+            this computer's own address, so nothing that came to that server counts."""
+            return not self.phone and str(self.client_address[0]) in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
         api_v1 = False  # this request came as /api/v1/...
 
@@ -5191,6 +5244,10 @@ def make_handler(state: AppState):
             tok = self.headers.get("X-Alice-Token") or (query.get("t") or [""])[0]
             return _same(tok, state.token)
 
+        def _page_token(self) -> str:
+            """What a page this request opened sends from then on (the phone server: what opened it, phone.py)."""
+            return state.token
+
         def _send(self, code: int, body: bytes, ctype: str, extra: dict[str, str] | None = None,
                   cache: str = "no-store") -> None:
             self.send_response(code)
@@ -5204,8 +5261,11 @@ def make_handler(state: AppState):
                 headers[k] = f"{headers[k]}, {v}" if k == "Vary" and k in headers else v
             for k, v in headers.items():
                 self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:  # the client closed the tab or changed network: not an error to log
+                self.close_connection = True
 
         def _json(self, obj: Any, code: int = 200) -> None:
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -5322,7 +5382,7 @@ def make_handler(state: AppState):
             """An app page, gzipped when the client takes it: the pages carry the whole translation catalog
             (index.html is ~280 KB before it), and the phone loads /m over Wi-Fi each time the app opens. The page
             echoes nothing from the request, so compressing it next to the token leaks nothing."""
-            body = _page(name, state.token).encode("utf-8")
+            body = _page(name, self._page_token()).encode("utf-8")
             extra = {"Content-Security-Policy": csp, "Vary": "Accept-Encoding"}
             # On this computer the bytes cost nothing to move, while compressing a page takes ~6 ms: only the
             # phone and other LAN clients get it gzipped.
@@ -5381,12 +5441,24 @@ def make_handler(state: AppState):
             self._v1()
             try:
                 self._get()
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass  # the client closed the connection
             except BadRequest as e:
                 self._json({"ok": False, "error": str(e)}, e.code)
             except Exception:  # noqa: BLE001 - connection should not drop without a response
                 self._fail()
+
+        def _own_window(self) -> bool:
+            """Does the request come from this computer, and not over the phone's server?"""
+            return not self.phone and str(self.client_address[0]) in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+        def _open_once(self, path: str, query: str) -> None:
+            """A browser window that ALICE started, with a one-time code in its address (alice/app/once.py)."""
+            q = parse_qsl(query, keep_blank_values=True)
+            if not self._own_window() or not codes.take(dict(q).get("c", "")):
+                return self._deny()
+            there = urlencode([("t", state.token)] + [(k, v) for k, v in q if k not in ("c", "t")])
+            return self._send(303, b"", "text/plain", {"Location": f"{path}?{there}"})
 
         def _account_linked(self, q: dict[str, list[str]]) -> None:
             """The browser comes back from the account server's sign-in page (alice/account/link.py). It has no app
@@ -5415,6 +5487,8 @@ def make_handler(state: AppState):
                 return self._deny()
             if not u.path.startswith(("/preview/", "/static/")) and not self._origin_ok():
                 return self._deny()  # preview requests resources from sandboxed iframe (Origin: null)
+            if u.path in once.PAGES and "c" in q:
+                return self._open_once(u.path, u.query)
             if u.path == "/":
                 if not self._token_ok(q):
                     return self._deny()
@@ -5438,7 +5512,7 @@ def make_handler(state: AppState):
             if u.path == "/m.webmanifest":  # "Add to Home Screen": launch URL carries the token
                 if not self._token_ok(q):
                     return self._deny()
-                body = json.dumps({"name": "ALICE", "short_name": "ALICE", "start_url": f"/m?t={state.token}",
+                body = json.dumps({"name": "ALICE", "short_name": "ALICE", "start_url": f"/m?t={self._page_token()}",
                                    "display": "standalone", "background_color": "#000000", "theme_color": "#000000",
                                    "icons": [{"src": "/static/alice.png", "sizes": "512x512", "type": "image/png"}]})
                 return self._send(200, body.encode("utf-8"), "application/manifest+json")
@@ -5750,7 +5824,10 @@ def make_handler(state: AppState):
             if u.path == "/api/models/order":
                 return self._json(state.router.orders())
             if u.path == "/api/setup":
-                return self._json(state.setup.view())
+                view = state.setup.view()
+                if self.phone:  # the pairing address holds the key itself, and is only shown on the PC
+                    view["phone"] = {**view["phone"], "url": "", "qr": ""}
+                return self._json(view)
             if u.path == "/api/features":
                 return self._json(state.features.view())
             if u.path.startswith("/api/cloud/"):  # the account's cloud chats on the desktop (#1050 step 11)
@@ -5934,6 +6011,10 @@ def make_handler(state: AppState):
             try:
                 if p.endswith("/action") and (no := places.refusal(p.split("/")[-2], str(d.get("action", "")))):
                     return self._json(no, 403)
+                if p == "/api/once":  # an address for a browser's command line, without the key
+                    if not self._own_window():
+                        return self._json({"ok": False, "error": "local only"}, 403)
+                    return self._json({"ok": True, "code": codes.new()})
                 if p == "/api/here":
                     r = state.here(d)
                     return self._json(r, 200 if r["ok"] else 400)
@@ -6313,11 +6394,28 @@ def make_handler(state: AppState):
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
                 if p.startswith("/api/live/voice/"):  # the bar's microphone, straight to the live voice model
+                    if not self._this_computer():
+                        return self._json({"ok": False, "error": "local only"}, 403)
                     if p == "/api/live/voice/end":  # after a long sentence the early connection may be gone
                         from alice.app import live
 
                         live.spoken(state)
                     return self._json(state.live_voice_action(p.rsplit("/", 1)[1], d))
+                if p == "/api/live/insert":  # the bar's answer, typed into the field the user is in
+                    from alice.app import live
+                    from alice.tools.base import ToolError
+
+                    if not self._this_computer():
+                        return self._json({"ok": False, "error": "local only"}, 403)
+                    try:
+                        live.insert(state, str(d.get("text") or ""))
+                        return self._json({"ok": True})
+                    except ToolError as e:
+                        return self._json({"ok": False, "error": str(e)}, 409)
+                if p == "/api/live/guide":  # Next and Stop of the step-by-step guide in the bar
+                    from alice.app import live
+
+                    return self._json({"ok": live.guide_control(state.live, str(d.get("action") or ""))})
                 if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
                     from alice.app import live
 
@@ -6359,7 +6457,7 @@ def make_handler(state: AppState):
                 if p == "/api/live/attach":  # ALICE Live: the window in front (#1558), its selection or an area (#1588)
                     from alice.app import live_attach
 
-                    if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                    if not self._this_computer():
                         return self._json({"ok": False, "error": "local only"}, 403)  # this computer's own screen
                     try:
                         if d.get("part") == "area":
@@ -6388,8 +6486,8 @@ def make_handler(state: AppState):
                 if p == "/api/live/open":  # the sidebar's Live button: the bar's window on this computer
                     from alice.app import live
 
-                    if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
-                        return self._json({"ok": False, "error": "local only"}, 403)  # never a window from the LAN
+                    if not self._this_computer():
+                        return self._json({"ok": False, "error": "local only"}, 403)  # never a window from elsewhere
                     port = self.server.server_address[1]
                     live.launch(f"http://127.0.0.1:{port}/live?t={state.token}")
                     from alice.hud.companion import ALICE

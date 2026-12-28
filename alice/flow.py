@@ -11,6 +11,9 @@ takeover, the modes, "ask before each step" and the apps that are kept from ALIC
 - A click is made only while the place still looks as it did in the picture it was chosen on. A line that was written for a
   menu which has since closed presses nothing.
 - The first line that fails takes the rest of the reply with it, and the next picture says which lines were done.
+- A line whose end never came is not done: "click 412,63" may have been "click 412,630".
+- Text and keys go to the window that was in front in the picture. When another one took its place by itself, nothing is typed.
+- The same message is not sent twice in a row without a second look, and a job that repeats itself on a still screen ends.
 - When the model starts its answer over after some lines were done already (its connection broke), nothing of the second
   answer is done: the same click twice is worse than one more look.
 
@@ -37,6 +40,9 @@ WIDE = 1600  # px of the picture
 LOOK_AGAIN = 0.4  # s before the next picture after a reply without a command
 IDLE = 25  # replies in a row without a command
 REFUSED = 2  # clicks in a row that a moving screen may hold back; the next one goes (the gate still looks at it)
+OPENS = 1.5  # s: for so long a new window in front may still be what ALICE's own click or key opened
+SAID = 100  # characters of a text that tell it from another
+STILL, OVER = 3, 6  # the same reply so often on a screen that doesn't change: it is told, and then the job ends
 TALKS = 3  # replies in a row that aren't commands
 
 SYSTEM = """You operate the user's computer, shown in each picture, with the mouse and the keyboard.
@@ -103,6 +109,11 @@ class Command:
     text: str = ""
     amount: int = 0
     button: str = "left"
+
+
+def for_log(line: str) -> str:
+    """A step as the log may keep it: what was typed can be a message or a password, so only its length."""
+    return re.sub(r"^((?:\d+\. )?text) (.*)$", lambda m: f"{m[1]} ({len(m[2])} characters)", line, flags=re.I | re.S)
 
 
 def read(line: str) -> Command | None:
@@ -172,6 +183,8 @@ class Lines:
         self._on_line, self._stop = on_line, stop
         self._buffer = ""
         self.given = 0  # lines handed on
+        self.cut = False  # the answer ended in the middle: its limit was reached, or the connection closed
+        self.dropped = ""  # the line that was not whole then
         self.dead = False  # the answer was begun again after some of it was done: the rest counts for nothing
 
     def on_delta(self, text: str) -> None:
@@ -196,6 +209,12 @@ class Lines:
         if not self.given and not self._buffer:
             self._buffer = whole or ""
         rest, self._buffer = self._buffer, ""
+        if self.cut:
+            rest, _newline, tail = rest.rpartition("\n")
+            if re.match(r"\s*(stop|fail)\b", tail, re.I):  # does nothing on the screen, and half a sentence says it too
+                rest += "\n" + tail
+            else:
+                self.dropped = tail.strip()
         for line in rest.split("\n"):
             self._give(line)
 
@@ -214,6 +233,7 @@ class Frame:
     raw: Any  # its pixels as captured, to compare a place with before a click
     b64: str
     part: Region | None = None  # a close-up: the points of the reply are in it
+    front: int = 0  # the window with the keyboard then; 0 when it can't be told
 
 
 @dataclass
@@ -236,19 +256,31 @@ class Desk:
 
     def frame(self) -> Frame:
         from alice.telemetry import request
+        from alice.tools import stale
         from alice.tools.computer import _announce_frames
         from alice.tools.hands import the_screen
 
+        if (seen := stale.seen_by(self.ctx)) is not None:
+            # The live model that gave the job away saw the screen before it. A list scrolled since then looked as if it had slid by
+            # itself, and the click was moved with it, to the row beside the one chosen here.
+            seen.acted()
         region, monitor = the_screen()
+        front = self.front()
         request.saw(self.ctx)
         raw = close_up.capture(region)
         _announce_frames(self.ctx, str(self.ctx.config.agent.get("computer_role", "vision")))
-        return Frame(region, monitor, raw, _small(raw))
+        return Frame(region, monitor, raw, _small(raw), front=front)
+
+    def front(self) -> int:
+        """The window with the keyboard; 0 when it can't be told, or when it is ALICE's own."""
+        from alice.tools import stale
+
+        return stale.front_window()
 
     def part(self, frame: Frame, point: tuple[float, float]) -> Frame:
         part = frame.region.part(*point)
         raw = close_up.capture(part)
-        return Frame(frame.region, frame.monitor, raw, close_up.jpeg(raw), part)
+        return Frame(frame.region, frame.monitor, raw, close_up.jpeg(raw), part, frame.front)
 
     def unchanged(self, frame: Frame, x: int, y: int) -> bool:
         region = frame.part or frame.region
@@ -272,6 +304,8 @@ class Desk:
         if skipped is not None:
             raise step_confirm.StepSkipped(skipped)
         drive.hear_out(self.ctx, sending=True)
+        if (talk_over := self.ctx.state.get("talk_over")) is not None:  # as before any other input: "no, not that one" comes first
+            talk_over()
         if is_script_target(target):  # do not run a script read from the screen without confirmation
             raise ToolError("a script or installer isn't opened from a screen task; ask the user")
         return open_app(target)
@@ -298,7 +332,13 @@ def _small(raw: Any) -> str:
 class Hand:
     """Does the lines of one reply, one after another, on a thread of its own while the model writes the rest."""
 
-    def __init__(self, desk: Any, frame: Frame, held: list[str], emit: Callable[[str], None], refused: int, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, desk: Any, frame: Frame, held: list[str], emit: Callable[[str], None], refused: int, clock: Callable[[], float] = time.monotonic,
+                 sent: str = ""):
+        self.sent = sent  # the text the reply before this one typed and sent
+        self.again = False  # it was written once more, and held back
+        self._front = frame.front  # the window what is typed is meant for
+        self._acted = -1e9  # when a click or a key of this reply may have opened a window
+        self._start: int | None = None  # the window that was in front when the Windows key was pressed
         self.desk, self.frame, self.held, self.emit, self.clock = desk, frame, held, emit, clock
         self.refused = refused  # clicks in a row that found their place changed
         self.reply = Reply()
@@ -423,6 +463,23 @@ class Hand:
             raise why.Failed("the screen changed there after the picture this was chosen on; nothing was pressed", why.CHANGED)
         self.refused = 0
 
+    def _keyboard(self) -> None:
+        """Before text or a key: is the window it was written for still in front?"""
+        from alice.tools import why
+
+        if self._start is not None:  # what is typed next is for the Start menu, which takes a moment to come
+            until, before = time.monotonic() + OPENS, self._start
+            self._start = None
+            while before and self.desk.front() in (0, before) and time.monotonic() < until and not self.over.is_set():
+                time.sleep(0.03)
+            self._acted = self.clock()
+        now = self.desk.front()
+        if not now or not self._front or now == self._front:
+            return
+        if self.clock() - self._acted > OPENS:
+            raise why.Failed("another window came to the front by itself after the picture; nothing was typed", why.CHANGED)
+        self._front = now
+
     def _do(self, c: Command) -> None:
         if self._way is not None and c.do not in ("move", "release", "wait"):
             self._way = None
@@ -452,6 +509,7 @@ class Hand:
             else:
                 self._send(c.line, {"do": c.text, "points": [there], "button": c.button} if c.button != "left" else
                            {"do": c.text, "points": [there]})
+                self._acted = self.clock()
             return
         self._flush()
         if c.do == "release":
@@ -473,9 +531,17 @@ class Hand:
         elif c.do == "text":
             if self.held:
                 raise Unreadable("release what is held before typing")
+            if self.sent and c.text.strip()[:SAID] == self.sent:
+                self.again = True
+                raise ToolError("exactly this was typed and sent just before. Look whether it is there; write it again only if the task "
+                                "wants it a second time")
+            self._keyboard()
             self._send(c.line, {"do": "type", "text": c.text})
         elif c.do == "key":
+            self._keyboard()
+            before = self.desk.front() if c.text.lower() in ("win", "windows", "super", "meta") else None
             self._send(c.line, {"do": "key", "keys": c.text})
+            self._acted, self._start = self.clock(), before
         elif c.do == "wait" and self._way is not None:
             self._down += c.amount / 1000
         elif c.do == "wait":
@@ -514,7 +580,10 @@ class FlowAgent:
         messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM}]
         until, held, note, last = self.clock() + max_seconds, [], "", ""
         looks = errors = idle = talks = refused = replies = 0
+        last_did: list[str] = []
         close: Frame | None = None
+        before: Frame | None = None  # the picture of the reply before this one
+        same, sent, held_back = 0, "", ""
         while replies < max_steps:
             if self.stop() or global_kill_switch.aborted:
                 return self._result("stopped", "the user stopped it")
@@ -534,7 +603,7 @@ class FlowAgent:
             messages.append({"role": "user", "content": [{"type": "text", "text": text}, {
                 "type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame.b64}"}}]})
             _forget_pictures(messages)
-            hand = Hand(self.desk, frame, held, self._emit, refused, self.clock).start()
+            hand = Hand(self.desk, frame, held, self._emit, refused, self.clock, sent if sent != held_back else "").start()
             lines = Lines(hand.give, lambda h=hand: h.over.is_set() or self.stop() or global_kill_switch.aborted)
             try:
                 whole = self.ask(messages, lines)
@@ -550,7 +619,15 @@ class FlowAgent:
             else:
                 errors = 0
             reply, refused = hand.finish(), hand.refused
-            said = "\n".join([*(d.rsplit(" @", 1)[0] for d in reply.done)]) or "(next picture)"
+            did = [d.rsplit(" @", 1)[0] for d in reply.done]
+            if hand.again:
+                held_back = sent  # once: the same again after another look is meant
+            elif did:
+                held_back, sent = "", _sent(did)
+            if any(not d.lower().startswith(("wait", "move")) for d in did):
+                same = same + 1 if did == last_did and before is not None and _alike(before, frame) else 1
+                before, last_did = frame, did
+            said = "\n".join(did) or "(next picture)"
             messages.append({"role": "assistant", "content": said if lines.dead or not whole.strip() else whole.strip()[:4000]})
             self.steps += reply.done
             if hand.error is not None:
@@ -560,10 +637,14 @@ class FlowAgent:
                 return self._result(*reply.end)
             note = "\n".join([
                 *(["Not done:", *(f"- {m}" for m in reply.missed)] if reply.missed else []),
+                *([f"Your answer was cut off, so its last line was not done: {lines.dropped[:80]}"] if lines.dropped else []),
+                *(["You have done exactly this several times and the screen does not change. Try another way."] if same >= STILL else []),
                 *(["Your answer broke off and was begun again, so the rest of it was not done. Look what is there."] if lines.dead else []),
                 *(["Write commands only, one per line; an empty reply shows the next picture."] if reply.unread and not reply.commands else [])])
             last = ("Confirmed commands (start times):\n" + "\n".join(f"- {d}" for d in reply.done)) if reply.done else ""
             talks = talks + 1 if reply.unread and not reply.commands else 0
+            if same >= OVER:
+                return self._result("fail", "the same step keeps repeating and the screen does not change")
             if talks >= TALKS:
                 return self._result("error", "the model doesn't write commands; choose another one for the vision role")
             if reply.inspect is not None and reply.inspect.point is not None:
@@ -594,6 +675,27 @@ class FlowAgent:
         return TaskResult(status, summary or status, [s.rsplit(" @", 1)[0] for s in self.steps])
 
 
+def _sent(did: list[str]) -> str:
+    """The text these commands typed and sent with Enter last."""
+    for text, key in zip(reversed(did[:-1]), reversed(did[1:])):
+        if key.lower() in ("enter", "return", "press enter", "key enter") and text.lower().startswith("text "):
+            return text[5:].strip()[:SAID]
+    return ""
+
+
+def _alike(a: Frame, b: Frame) -> bool:
+    """Do two pictures show the same, but for the clock in the taskbar? One digit that has changed is something."""
+    if a.raw is None or b.raw is None:
+        return a.b64 == b.b64
+    from PIL import ImageChops
+
+    if a.raw.size != b.raw.size:
+        return False
+    part = (0, 0, a.raw.width, round(a.raw.height * 0.94))
+    changed = ImageChops.difference(*(f.raw.crop(part).convert("L") for f in (a, b))).histogram()
+    return sum(changed[25:]) <= 8
+
+
 def _forget_pictures(messages: list[dict[str, Any]]) -> None:
     """Only the newest pictures stay; the text beside an older one is kept."""
     with_picture = [m for m in messages if isinstance(m.get("content"), list)]
@@ -603,7 +705,8 @@ def _forget_pictures(messages: list[dict[str, Any]]) -> None:
 
 def router_ask(router: Any, role: str = "vision") -> Callable[[list[dict[str, Any]], Lines], str]:
     def ask(messages: list[dict[str, Any]], lines: Lines) -> str:
-        return router.chat(role, messages, temperature=0, max_tokens=1500, stream=lines,
-                           gemini_extra={"reasoning_effort": "low"}).text
+        res = router.chat(role, messages, temperature=0, max_tokens=1500, stream=lines, gemini_extra={"reasoning_effort": "low"})
+        lines.cut = getattr(res, "finish", "") in ("length", "cut")
+        return res.text
 
     return ask

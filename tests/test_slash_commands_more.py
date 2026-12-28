@@ -34,7 +34,7 @@ STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 
 NEW = ["simplify", "copy", "export", "rename", "resume", "status", "context", "diff", "recap", "stop", "doctor",
-       "config", "permissions", "tasks", "theme", "update"]
+       "config", "permissions", "tasks", "theme", "update", "free"]
 
 
 # ------------------------------------------------------------------------------------------------ the catalog
@@ -301,6 +301,7 @@ global.api = async (path, body) => {
   calls.push(["api", path, body ? JSON.stringify(body) : undefined]);
   if (path.startsWith("/api/history")) return HISTORY;
   if (path.startsWith("/api/recap")) return { text: RECAP };
+  if (path === "/api/system/action") return { ok: true, text: "12 MB\nclosed" };
   return { ok: true };
 };
 """
@@ -351,6 +352,8 @@ global.add = (card) => calls.push(["add", card.cls, card.kids.map((k) => k.text)
     ("theme", [["setPref", "theme", "system"], ["toast", "Theme: System"]]),
     ("theme light", [["setPref", "theme", "light"], ["toast", "Theme: Light"]]),
     ("update", [["checkUpdate"]]),
+    ("free", [["toast", "Giving memory back…"], ["api", "/api/system/action", '{"action":"free_memory"}'],
+              ["add", "btw-card", "Free up memory | 12 MB | closed"], ["toBottom", "boolean"]]),
 ])
 def test_desktop_more_commands(tmp_path, cmd, expected):
     ui = _src("ui.js")
@@ -415,6 +418,8 @@ async function phoneCommand(text) { calls.push(["phoneCommand", text]); return t
                  "Context: 50% · 500 / 1000", "Folder: /w", "Version: 0.7.0"]]),
     ("recap", [["api", "/api/recap?sid=p1", None], ["sheet", "Recap", "RECAPTEXT"]]),
     ("stop", [["toast", "Nothing is running"]]),
+    ("free", [["toast", "Giving memory back…"], ["api", "/api/system/action", '{"action":"free_memory"}'],
+              ["sheet", "Free up memory", "12 MB", "closed"]]),
     ("diff", [["toast", "/diff works in ALICE on the computer"]]),
     ("theme", [["toast", "/theme works in ALICE on the computer"]]),
 ])
