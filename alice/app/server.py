@@ -1451,7 +1451,8 @@ class SessionsAPI:
         live = self.app.find_chat(sid)
         from alice.modes.policy import current_mode, stricter
 
-        other = live or self.app.chat_for(sid)
+        # Opened to be looked at only when this chat may not act itself
+        other = live or (self.app.chat_for(sid) if current_mode(self.chat.ctx) in ("guide", "dry_run") else None)
         if other is not None and stricter(self.chat.ctx, other.ctx):
             if live is None:
                 self.app._drop_if_idle(other)
