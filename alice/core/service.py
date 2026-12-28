@@ -879,9 +879,10 @@ class Core:
                 self.notifier.send(Notification(title, result[:500], sev, "reminder" if asked else "task", kind="task",
                                                 asked=asked))
                 # a warning reaches the phone by itself (alice/app/remote.py)
-                if asked and sev == "info" and getattr(self, "tell_phone", None) is not None:
+                tell = getattr(self, "tell_phone", None)
+                if asked and sev == "info" and tell is not None:
                     try:
-                        self.tell_phone(title, result)
+                        tell(title, result)
                     except Exception as e:  # noqa: BLE001 - the computer has shown it; the phone reads it later
                         self.store.add_event("error", _("{name} failed", name=title), repr(e)[:300], "warn", "core")
             else:

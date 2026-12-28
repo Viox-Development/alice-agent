@@ -706,7 +706,7 @@ class Team:
             m.limit_hit, m.provider_failed = False, ""
             if self.stopped or m.stop_requested:  # the project or this agent was stopped just as it was starting
                 raise _Stopped()
-            self._as_careful(m.agent.ctx)
+            self._as_careful(getattr(m.agent, "ctx", None))
             m.agent.stop_check = lambda m=m: self.stopped or m.stop_requested  # also stops between turns
             text = m.agent.run_turn(prompt, max_steps=m.max_steps) or ""
             if self.stopped or m.stop_requested or m.agent.cancel.is_set():
@@ -1502,10 +1502,10 @@ Rules:
                 self._changed()
                 prompt = EVENTS_HEAD + "\n" + "\n\n".join(
                     (x.text if x.sender == SYSTEM else x.line()) for x in msgs) + "\n\n" + STATUS_HEAD + "\n" + self.status_text()
-                self._as_careful(self.lead_agent.ctx)
+                self._as_careful(getattr(self.lead_agent, "ctx", None))
                 text = self.lead_agent.run_turn(prompt, max_steps=int(self.parent_ctx.config.agent.get(
                     "team_lead_steps", 40))) or ""
-                self.outside = self.outside or guard.tainted(self.lead_agent.ctx)
+                self.outside = self.outside or guard.tainted(getattr(self.lead_agent, "ctx", None))
                 self._lead_turns += 1
                 self.lead_last = text.strip() or self.lead_last
                 self.lead_state = "done" if self.finished else "idle"

@@ -29,7 +29,7 @@ def test_hooks_summary_names_the_action_and_index():
     assert t.summary({"action": "remove", "index": 2}) == "hook remove #2"
     assert t.summary({"action": "test", "index": 0}) == "hook test #0"
     assert t.summary({}) == "hook list"
-    assert t.risk_for({"action": "remove"}) == "write" and t.risk_for({"action": "test"}) == "exec"
+    assert t.risk_for({"action": "remove"}) == "danger" and t.risk_for({"action": "test"}) == "exec"
     assert t.risk_for({"action": "weird"}) == "read"
 
 

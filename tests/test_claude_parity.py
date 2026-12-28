@@ -354,7 +354,7 @@ def test_suggest_rule_is_narrow(workdir):
     assert suggest_rule(TOOLS["run_command"], {"command": "git status -s"}) == "run_command(git status*)"
     assert suggest_rule(TOOLS["run_command"], {"command": "pytest -q -x"}) == "run_command(pytest*)"
     assert suggest_rule(TOOLS["write_file"], {"path": "src/app/x.py"}, workdir) == "write_file(src/app/*)"
-    assert suggest_rule(TOOLS["write_file"], {"path": "x.py"}, workdir) == "write_file(*)"
+    assert suggest_rule(TOOLS["write_file"], {"path": "x.py"}, workdir) == "write_file(./*)"
 
 
 def test_project_allow_persists_across_sessions(workdir):

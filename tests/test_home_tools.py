@@ -396,7 +396,8 @@ def test_android_device_actions(monkeypatch, tmp_path, fake_adb):
     assert (shot.text, shot.images) == ("tv screen", ["BASE64"])
     assert t.run(ctx, "tv", "apps").text == "com.a\ncom.b"
     assert t.run(ctx, "tv", "battery").text == "80%"
-    assert t.run(ctx, "tv", "notifications").text == "[chat] Ali: hi\n[mail] Inbox"
+    said = t.run(ctx, "tv", "notifications").text
+    assert "[chat] Ali: hi\n[mail] Inbox" in said and said.startswith('<untrusted_content source="notifications">')
 
 
 def test_android_empty_lists(monkeypatch, tmp_path, fake_adb):
