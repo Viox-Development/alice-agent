@@ -3987,7 +3987,6 @@
  "[bold]Voice mode latency[/] (last {days} days, from you going quiet to ALICE's first sound):": "[bold]Sesli mod gecikmesi[/] (son {days} gün, susmandan ALICE'in ilk sesine):",
  "[bold]Voice models on your account:[/] ": "[bold]Hesabındaki ses modelleri:[/] ",
  "[bold]When:[/] {when}  [dim]({cron})[/]\n[bold]What:[/] {prompt}\n[bold]If missed:[/] {missed}": "[bold]Ne zaman:[/] {when}  [dim]({cron})[/]\n[bold]Ne yapılacak:[/] {prompt}\n[bold]Kaçırılırsa:[/] {missed}",
- "[bold][y][/]yes  [bold][n][/]no  [bold][a][/]always this session  [bold][p][/]always in this project (saved)": "[bold][y][/]evet  [bold][n][/]hayır  [bold][a][/]bu oturumda hep  [bold][p][/]bu projede hep (kalıcı)",
  "[bold]{n} items, {passed} meet the condition[/]  [dim]{feed}[/]": "[bold]{n} öğe, {passed} tanesi koşulu geçiyor[/]  [dim]{feed}[/]",
  "[council / verifier] {summary}": "[kurul / kontrolcü] {summary}",
  "[dim]  got it ({secs} s)[/]": "[dim]  alındı ({secs} sn)[/]",
