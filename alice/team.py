@@ -1201,7 +1201,7 @@ class Team:
 
     def _make_agent(self, m: Member):
         from alice.agent import Agent
-        from alice.permissions import Permissions
+        from alice.subagents import ChildPermissions
         from alice.prompts import build_system_prompt
         from alice.team_tools import DesignCheck, SiteStudy, TeamSend, TeamWait
 
@@ -1215,8 +1215,8 @@ class Team:
                                                                             TeamWait(self, m.name)]
         if self.is_design() and m.isolation != "readonly":
             tools += [DesignCheck(self, m.name), SiteStudy(self, m.name)]
-        perms = Permissions("plan" if m.isolation == "readonly" else parent.permissions.mode)
-        perms.always_allow = set(parent.permissions.always_allow)
+        # At most what the chat may do now: when the user makes it stricter, the agents already at work follow
+        perms = ChildPermissions(parent.permissions, "plan" if m.isolation == "readonly" else "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, m), parent.decider,
                       system_prompt=build_system_prompt(m.cwd, personality=False) + "\n\n" + self.brief(m),
                       is_child=True)
@@ -1433,7 +1433,7 @@ Rules:
 
     def _make_lead(self):
         from alice.agent import Agent
-        from alice.permissions import Permissions
+        from alice.subagents import ChildPermissions
         from alice.prompts import build_system_prompt
         from alice.team_tools import (
             LeadAskUser,
@@ -1453,8 +1453,7 @@ Rules:
         tools = [t for n, t in parent.tools.items() if n in MEMBER_TOOLS] + [
             LeadPlan(self), LeadAssign(self), TeamSend(self, LEAD), LeadReview(self), LeadDiff(self), LeadAskUser(self),
             LeadFinish(self), LeadStatus(self)]
-        perms = Permissions(parent.permissions.mode)
-        perms.always_allow = set(parent.permissions.always_allow)
+        perms = ChildPermissions(parent.permissions, "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, Member(name=LEAD, task="")),
                       parent.decider,
                       system_prompt=build_system_prompt(self.cwd, personality=False) + "\n\n" + self.lead_brief(),

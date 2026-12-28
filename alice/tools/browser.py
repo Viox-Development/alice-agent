@@ -22,7 +22,7 @@ from typing import Any
 from alice import give_back
 from alice.config import alice_home
 from alice.i18n import _
-from alice.tools.base import COMPUTER, NETWORK, READ, Tool, ToolContext, ToolError, ToolResult, obj, truncate
+from alice.tools.base import COMPUTER, NETWORK, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.telemetry.clocks import tracing
 
 SNAPSHOT_JS = r"""
@@ -900,8 +900,10 @@ class Browser(Tool):
         a = args.get("action")
         if a in ("snapshot", "text", "screenshot", "tabs", "highlight", "downloads"):
             return READ
-        if a in ("goto", "download"):
+        if a == "goto":
             return NETWORK
+        if a == "download":
+            return WRITE  # a file on the disk: not in plan mode
         return COMPUTER
 
     def run(self, ctx: ToolContext, action: str, **kw: Any) -> ToolResult:
