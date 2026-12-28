@@ -29,6 +29,7 @@ class Notification:
     kind: str = "alert"     # alert | task | mode | info | flight
     emotion: str = ""       # if empty, voice chooses the tone itself from severity and topic
     spoken: bool = True     # False: shown only, never read aloud (a finished reply is already on screen, #1018)
+    asked: bool = False     # the user asked to be told this at this time (a reminder): no mode holds it back
     read_only: bool = False  # a report on ALICE herself or on the week: shown wherever news is shown, never read aloud
 
 
@@ -128,7 +129,7 @@ class Notifier:
     def send(self, n: Notification) -> bool:
         """Send notification. False if muted by mode policy."""
         pol = self.policy()
-        ok = pol.allows(n.severity, n.topic)
+        ok = n.asked or pol.allows(n.severity, n.topic)
         if ok:  # voice first: flight announcements should not wait if the log database is busy
             for ch in self.channels:
                 try:

@@ -54,6 +54,7 @@ public class EventService extends Service {
     private final Map<String, String> cloudReply = new HashMap<>();
     private final Set<String> cloudFailed = new HashSet<>();
     private final Set<String> seenQuestions = new HashSet<>();
+    private final Set<String> seenReminders = java.util.Collections.synchronizedSet(new HashSet<>());  // shown from the stream: not again from the poll
 
     static void start(Context c) {
         if (!Prefs.configured(c) || !Prefs.notifications(c)) return;
@@ -258,7 +259,11 @@ public class EventService extends Service {
             } else if ("reply_done".equals(type)) {
                 // ALICE finished a reply or a background task (#1018). The computer decides whether the phone should
                 // hear about it (you are away from it, or you last used ALICE here); with the app in front you see it.
-                if (ev.optBoolean("phone") && !MainActivity.visible) {
+                if (ev.optBoolean("job")) {  // a reminder that is due: no page shows it, so also with the app in front
+                    if (seenReminders.add(ev.optString("title") + "\n" + ev.optString("text"))) {
+                        notifyAlert(this, ev.optString("title"), ev.optString("text"), "reply-" + ev.optString("sid"), "bell", null);
+                    }
+                } else if (ev.optBoolean("phone") && !MainActivity.visible) {
                     notifyAlert(this, ev.optString("title"), ev.optString("text"), "reply-" + ev.optString("sid"), null, null);
                 }
             } else if ("ask_choice".equals(type)) {
@@ -300,8 +305,11 @@ public class EventService extends Service {
                         if (ts <= last) continue;
                         newest = Math.max(newest, ts);
                         String sev = e.optString("severity");
-                        // Old events aren't notified on the first run; after that, only warnings and critical ones.
-                        if (!first && ("warn".equals(sev) || "critical".equals(sev))) {
+                        // Old events aren't notified on the first run; after that, only warnings, critical ones and
+                        // reminders the stream didn't bring (no connection when they were due).
+                        boolean reminder = "info".equals(sev) && e.optBoolean("phone")
+                                && !seenReminders.remove(e.optString("title") + "\n" + e.optString("body"));
+                        if (!first && (reminder || "warn".equals(sev) || "critical".equals(sev))) {
                             notifyAlert(this, e.optString("title"), e.optString("body"), "ev-" + ts, "bell", null);
                         }
                     }

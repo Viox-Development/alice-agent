@@ -532,6 +532,9 @@ For "remind me at X" or "do Y at X": it runs once and then deletes itself. Give 
 - 'call me in 5 minutes' -> the minute and hour five minutes from now, with today's day and month, once=true
 Look at the now tool first, because you need the current date and time. A time that has just passed is refused: correct it, or ask the user.
 
+### Reminders (remind=true)
+When the point is to tell the user something at that time, one time or again and again ('medicine every morning at 7'), pass remind=true. It is then shown during the quiet hours and in a game too, and on the phone. If no model answers at that time, the prompt itself is shown, so write it as the words to say: "Take your medicine", not "remind the user of ...".
+
 ### Recurring jobs (once=false, the default)
 For 'every hour', 'every morning', 'on weekdays':
 - "*/15 * * * *" every 15 minutes, "30 22 * * 0" Sundays at 22:30, "0 9 * * 1-5" weekdays at 9.

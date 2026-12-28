@@ -3982,6 +3982,14 @@ class AppState:
                              "history": display_history(view["messages"], tools)}
         return out
 
+    def tell_phone(self, title: str, text: str) -> None:
+        """A reminder that is due, to the phone app at once: also when you are at the computer. The app reads it from
+        /api/remote/status too and shows it once, so the text is cut the same way there."""
+        from uuid import uuid4
+
+        self.bus.publish({"type": "reply_done", "sid": f"job-{uuid4().hex[:8]}", "title": title,
+                          "text": text[:240], "task": True, "phone": True, "job": True})
+
     def create_project(self, d: dict[str, Any]) -> str:
         from alice.team import THINKING, Team
         from alice.tools.base import ToolError

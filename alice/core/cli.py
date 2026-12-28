@@ -234,6 +234,7 @@ def _start_app(cfg, core):
     core.busy_hook = lambda: host.busy  # do not restart for updates while a chat is in progress
     core.chat_delivery = lambda sid, text: deliver(host.state, sid, text)
     core.project_starter = lambda d: host.state.create_project(d) if host.state is not None else None
+    core.tell_phone = lambda title, text: host.state.tell_phone(title, text) if host.state is not None else None
     return host
 
 

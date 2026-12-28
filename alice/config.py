@@ -201,7 +201,7 @@ task_model_fallback = true
 interval = 15
 # How many days data is kept.
 retention_days = 30
-# Quiet mode during these hours: only warnings and above, no speech. Empty = off.
+# Quiet mode during these hours: only warnings and above and due reminders, no speech. Empty = off.
 quiet_hours = "00:30-08:00"
 desktop_notifications = true
 # Permission mode of unattended ALICE in scheduled tasks and research rules.

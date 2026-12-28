@@ -35,6 +35,10 @@ The same box takes work with a time:
 The result comes as a notification. A task that was missed because the computer was off runs once at the next start.
 Nobody is there to approve things, so a dangerous step is refused; `[core] task_permission_mode` changes that.
 
+A reminder ("remind me at 7 tomorrow to take my medicine") is shown when it is due, also at night and during a game, on
+the computer and in the phone app. If no model answers then, you still get its words. Other one-time work is tried again
+three times, and stays in the list if it can't be done.
+
 ```bash
 alice tasks                # the list, with the last results
 alice tasks run <id>       # now
@@ -47,10 +51,10 @@ The core notices what you are doing and keeps quiet when it should.
 | Mode | When | What it does |
 |---|---|---|
 | **flight** | DCS or War Thunder is open | only flight and critical messages; leaves the graphics card alone |
+| **quiet** | 00:30 to 08:00 | only warnings and what you asked to be reminded of, no speech |
 | **dev** | an editor or Unity is open | |
-| **quiet** | 00:30 to 08:00 | only warnings, no speech |
 
-What was held back comes in one message afterwards. To lock a mode, use **Focus** on the Core page or
+What was held back comes afterwards. To lock a mode, use **Focus** on the Core page or
 `alice core mode quiet`; `alice core mode auto` goes back. The hours and the programs are in the `[core]` section of
 [the settings](../reference/config.md#core).
 

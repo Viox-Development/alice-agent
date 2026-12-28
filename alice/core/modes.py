@@ -6,7 +6,7 @@ whether voice is enabled, and whether ALICE can use the local graphics card:
   flight : DCS / War Thunder running. Only flight-related or critical things are spoken,
            local GPU is not used (heavy tasks go to the cloud).
   dev    : Unity / editor running. Normal notifications, development-focused.
-  quiet  : night hours. Only warning and above, no voice speech.
+  quiet  : night hours. Only warning and above, no voice speech. An editor left open doesn't end the night.
   normal : everything else.
 
 Program lists and policies can be changed via config ([core.modes]).
@@ -34,7 +34,7 @@ DEFAULT_POLICIES: dict[str, dict[str, Any]] = {
     "quiet": {"min_severity": "warn", "topics": ["chat"], "voice": False, "local_gpu": True},
 }
 
-PRIORITY = ("flight", "dev", "quiet", "normal")
+PRIORITY = ("flight", "quiet", "dev", "normal")
 
 
 def program_name(name: str) -> str:

@@ -108,6 +108,11 @@ def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], s
             text = agent.run_turn(
                 prompt + "\n\n(This task runs in the background while the user is away. Don't ask questions; when "
                          f"done, summarise the result in 1-3 short sentences in {pick('English', 'Turkish')}.)")
+            if agent.halt_reason in ("error", "limit"):  # the text is the agent's own notice, not a result
+                from alice.core.schedule import JobFailed
+
+                reason = next((p for p in (text or "").split("\n\n")[1:2]), "") or text
+                raise JobFailed(reason or _("(no result)"), started=any(m.get("role") == "tool" for m in agent.messages))
         finally:
             cleanup(ctx)
             decider.close()
@@ -145,6 +150,7 @@ class Core:
         self.muted_summary_modes = {str(m) for m in c.get("muted_summary_modes", ["flight"]) or []}
         self.muted_summary_min = float(c.get("muted_summary_min_minutes", 5) or 0) * 60
         self._muting_since: float | None = None
+        self._quiet_since: float | None = None
         self.notifier = notifier or Notifier(self.store, lambda: self.modes.policy,
                                              desktop=bool(c.get("desktop_notifications", True)))
         if monitors is None:
@@ -233,6 +239,8 @@ class Core:
         self.project_starter: Callable[[dict[str, Any]], str] | None = None  # scheduled project (provided by the app)
         # (chat id, text, quiet): puts a job's result into the chat it was made in (a cloud core, alice/cloud.py)
         self.job_report: Callable[[str, str, bool], None] | None = None
+        # (title, text): a reminder for the phone app, at once (provided by the app)
+        self.tell_phone: Callable[[str, str], None] | None = None
         # Welcome back after a long absence (alice/presence.py); greeter.voice is attached when voice starts.
         from alice.presence import Greeter
 
@@ -369,9 +377,24 @@ class Core:
             except Exception:  # noqa: BLE001
                 pass
             try:
+                self._held_results(mode, now)
                 self._muted_summary(mode, now)
             except Exception as e:  # noqa: BLE001 - a locked database must not stop the tick
                 self._step_error(_("muted notifications summary"), e)
+
+    def _held_results(self, mode: str, now: float) -> None:
+        """What scheduled jobs and tasks brought during the quiet hours is shown when they end."""
+        if mode == "quiet":
+            self._quiet_since = self._quiet_since or now
+            return
+        if mode == "flight" or self._quiet_since is None:
+            return  # a game in the middle of the night: still held back
+        start, self._quiet_since = self._quiet_since, None
+        if "quiet" in self.muted_summary_modes:
+            return  # they come in its summary
+        for e in reversed(self.store.events(since=start, kind="task", limit=20, delivered=False)):
+            if e.ts <= now:
+                self.notifier.send(Notification(e.title, e.body, e.severity, "task", kind="task"))
 
     MUTED_SUMMARY_LINES = 3
 
@@ -391,7 +414,8 @@ class Core:
             return
         rank = {"warn": 1, "critical": 2}
         muted.sort(key=lambda e: (rank.get(e.severity, 0), e.ts), reverse=True)
-        titles = list(dict.fromkeys(e.title for e in muted))
+        titles = list(dict.fromkeys(e.body.strip()[:120] if e.title == "ALICE" and e.body.strip() else e.title
+                                    for e in muted))  # a rule's own message has only her name on top
         lines = titles[:self.MUTED_SUMMARY_LINES]
         if len(muted) > len(lines):
             lines.append(_("and {n} more", n=len(muted) - len(lines)))
@@ -800,6 +824,11 @@ class Core:
             threading.Thread(target=self._run_task, args=(task, late), daemon=True).start()
 
     def _run_task(self, task: ScheduledTask, late: bool) -> None:
+        from alice.core.schedule import JobFailed
+
+        failed: JobFailed | None = None
+        # What is due once is due at that time; a recurring job says itself that it is a reminder.
+        asked = task.notify and not task.project and (task.once or task.remind)
         try:
             try:
                 if task.project:
@@ -809,9 +838,29 @@ class Core:
                 else:
                     result = self.run_agent(task.prompt)  # type: ignore[misc]
                 sev = "warn" if is_project_failure(result) else "info"
+                if sev == "warn":
+                    failed = JobFailed(result, started=True)
             except Exception as e:
+                failed = e if isinstance(e, JobFailed) else JobFailed(str(e), started=True)
                 result, sev = _("task failed: {error}", error=e), "warn"
             title = (_("Task (catch-up): {name}") if late else _("Task: {name}")).format(name=task.description or task.prompt[:40])
+            if failed is not None and asked and task.remind:
+                # The words of a reminder are known without a model, and later is too late for them.
+                result, sev, failed = task.prompt, "info", None
+            again = False
+            with self._lock:
+                fresh = self.tasks.get(task.id) or task
+                if failed is not None and fresh.once:
+                    again = self.tasks.failed(fresh, result, again=not failed.started)
+            if again:
+                text = _("{error}\nTrying again at {when}.", error=result[:1500], when=f"{fresh.next_run():%H:%M}")
+                if asked and fresh.tries == 1:  # it may be a reminder: say that it is due, once
+                    self.notifier.send(Notification(title, text[:500], sev, "reminder", kind="task", asked=True))
+                else:
+                    self.store.add_event("task", title, text, sev, "task")
+                return
+            if failed is not None and fresh.once:
+                result += "\n" + _("It is still in the list of scheduled tasks; you can run it from there.")
             # Before the task is marked or removed: a once task's result is nowhere else afterwards.
             report = getattr(self, "job_report", None)  # None when __init__ was skipped (tests)
             if task.chat and report is not None:
@@ -822,12 +871,19 @@ class Core:
             with self._lock:
                 fresh = self.tasks.get(task.id) or task
                 self.tasks.mark_run(fresh, result, fresh.last_run)
-                if fresh.once:
+                if fresh.once and failed is None:
                     # A one-time task left in the list fired again on the same day every year
                     # ("call me in 1 minute" would call again the next year too), and removing it was left to the user.
                     self.tasks.remove(fresh.id)
             if task.notify:
-                self.notifier.send(Notification(title, result[:500], sev, "task", kind="task"))
+                self.notifier.send(Notification(title, result[:500], sev, "reminder" if asked else "task", kind="task",
+                                                asked=asked))
+                # a warning reaches the phone by itself (alice/app/remote.py)
+                if asked and sev == "info" and getattr(self, "tell_phone", None) is not None:
+                    try:
+                        self.tell_phone(title, result)
+                    except Exception as e:  # noqa: BLE001 - the computer has shown it; the phone reads it later
+                        self.store.add_event("error", _("{name} failed", name=title), repr(e)[:300], "warn", "core")
             else:
                 self.store.add_event("task", title, result[:2000], sev, "task")
         finally:
@@ -853,6 +909,7 @@ class Core:
     # ---------------------------------------------------------------- loop
     def run_forever(self) -> None:
         self.store.add_event("core", _("Core started"), severity="info", topic="core")
+        self.tasks.pick_up()
         _take_stop_request()  # an unused stop request sent to the previous core must not shut down the new one
         clip = None
         if (self.cfg.data.get("core") or {}).get("clipboard_history", True) and self.does("clipboard"):
