@@ -426,7 +426,7 @@ site = "/var/lib/alice-site/live"   # your own site: its lumiere/index.html is w
 | Its first computer or phone | takes both steps too and is let in at once; the app then makes the recovery code |
 | An account with a computer or phone | is closed to browsers until its owner opens it in ALICE: Settings, Cloud and phone, ALICE in a browser |
 | A session | half an hour unused and eight hours in all; on a computer the person says is their own, 7 and 30 days. It is listed with the account's devices and can be ended there |
-| A full server | the ALICE whose person has been gone longest makes room. Nobody with an open tab, and no ALICE at work, is stopped for somebody else; when there is none to stop, whoever comes is told that the server is full |
+| A full server | the ALICE whose person has been gone longest makes room. Nobody with an open tab, and no ALICE at work, is stopped for somebody else; when there is none to stop, whoever comes is told that the server is full. Accounts that signed up by themselves and may only chat (`alice server tools <id> on` allows more) share their places: when none is free, one of them whose person did nothing for half an hour gives way, and so does the one that had its place longest, after half an hour to an allowed account and after four hours to another one like it. Its person is told why, keeps their chats, and gets the next free place. An allowed account never loses its place to one that isn't. With `new_account_tools = true` in `[server]` every account is an allowed one |
 | Notifications | for a browser on somebody's own computer or phone, once they switch them on (`alice/account/push.py`). This server encrypts each one for that browser and sends it to the browser's push service, so it needs to reach `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`. On an iPhone the page has to be on the Home Screen. An ALICE that isn't running sends none until she is started, by her person or for a task of hers; what she says before this server listens waits a minute for it |
 | Signing in to Google, Spotify and other services | each person uses an app of their own there, with `https://<public_host>/lumiere/connect/return` as its redirect address. For Google that is a client of the type "Web application". The code goes to that person's ALICE alone (`alice/account/connect_return.py`). OpenRouter needs no app: signing in there gives the person's ALICE a model key of theirs |
 | Another way to sign in, or one less | in a browser that signed in in the last ten minutes, on the account page, which brings it back to that session alone. One passkey or password stays, and one mail address |
@@ -457,7 +457,7 @@ commits carry that account's name and its no-reply address; without one, the nam
 
 | `[server]` setting | Default | |
 |---|---|---|
-| `workspace_app_slots` | `0` | how many accounts can ever have one. Set it once: each gets 2048 user ids of its own from this range |
+| `workspace_app_slots` | `0` | how many accounts can have one. Set it once: each gets 2048 user ids of its own from this range. Those of a removed account, once its folder is gone, go to a new one when all have been used |
 | `workspace_app_memory`, `workspace_app_disk` | `1g`, `2g` | for one account |
 | `workspace_app_max_running` | `20` | at once, as `max_running` above; the smaller one counts |
 
@@ -594,6 +594,10 @@ Google secret are in neither: put them back by hand, or make new ones.
 * Every SQLite database (each account's `core.db`, `cloud-chats.sqlite3`, `standing-tasks.db`, the server's
   `accounts.sqlite3`, ...) is copied with SQLite's online backup, a consistent snapshot while the cores write; their
   `-wal`/`-shm`/`-journal` files are not in the archive.
+* The copies are made and checked by the user `alice`, through `setpriv` with the one capability that `alice-api` has. Where
+  that can't be done no backup is made (exit 2), and it says so.
+* A night without a good backup leaves `alice-backup.service` failed, and a line that whoever signs in to the server reads
+  (`/etc/motd.d/alice-backup`) until one succeeds. A deploy that can't make one afterwards ends with an error.
 * Each new backup is checked before it counts: decrypted, unpacked into a work folder, and every database must pass
   `PRAGMA integrity_check`. A file that can't be unpacked is thrown away and the older backups stay. A damaged database is
   reported (exit 3, and the unit fails), but the backup is kept. `sudo alice-backup verify [FILE]` runs the same check on

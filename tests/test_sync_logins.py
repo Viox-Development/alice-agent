@@ -386,6 +386,20 @@ def test_nested_routing_fields_never_travel(tmp_path):
     assert not w.pc1.run(w.ios(), scope="acc").changed()
 
 
+def test_routing_fields_inside_a_list_never_travel():
+    """They are looked for in lists as in objects, and this device's own come back only where the list is still the same length."""
+    mine = {"type": "x", "accounts": [{"id": 1, "base_url": "http://10.0.0.5"}, "plain", [{"proxy_url": "http://10.0.0.6"}], {"id": 2}]}
+    sent = json.loads(lg.portable(json.dumps(mine).encode()))
+    assert sent == {"type": "x", "accounts": [{"id": 1}, "plain", [{}], {"id": 2}]}
+    assert json.loads(lg.with_local_routing(json.dumps(sent).encode(), json.dumps(mine).encode())) == mine
+    for other in ({"accounts": [{"id": 3}]}, {"accounts": "none"}, {"type": "y"}):
+        assert json.loads(lg.with_local_routing(json.dumps(other).encode(), json.dumps(mine).encode())) == other
+    data = json.dumps({"accounts": [{"id": 1}, [2, 3]]}, indent=1).encode()
+    assert lg.portable(data) == data
+    deep = '{"a":' + "[" * 5000 + "]" * 5000 + "}"
+    assert lg.parse_record(lg.PROV + CLAUDE, "cloud", {"v": 1, "name": CLAUDE, "data": deep, "at": 1.0}) is None
+
+
 def test_portable_keeps_bytes_without_routing_fields():
     data = auth(attributes={"label": "work"})
     assert lg.portable(data) == data

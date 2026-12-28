@@ -201,15 +201,35 @@ def test_gvisor_when_asked_for_and_never_without_it(helper):
 
 
 @linux_only
-def test_every_account_keeps_its_own_ids_for_good(helper):
+def test_every_account_keeps_its_own_ids(helper):
     for acc in ("a", "b"):
         assert helper("app-start", acc).returncode == 0
     assert helper("app-remove", "a").stdout == "removed the app of a\n"
     assert not (helper.tmp / "ws" / "app.a").exists()
     assert helper("app-start", "c").returncode == 0  # not a's old ids: a file of a's left anywhere stays closed to c
     assert [ln.split("--uidmap ")[1].split()[0] for ln in helper.runs()] == ["0:65537:2048", "0:67585:2048", "0:69633:2048"]
+    assert helper("app-start", "a").returncode == 0  # it came back, and to its own
     r = helper("app-start", "d")
-    assert r.returncode == 2 and "no user ids left" in r.stderr and len(helper.runs()) == 3
+    assert r.returncode == 2 and "no user ids left" in r.stderr and len(helper.runs()) == 4
+
+
+@linux_only
+def test_the_ids_of_a_removed_account_serve_another_one_when_all_have_been_used(helper):
+    def ids(acc):
+        r = helper("app-start", acc)
+        return helper.runs()[-1].split("--uidmap ")[1].split()[0] if r.returncode == 0 else r.stderr
+
+    first = [ids(acc) for acc in ("a", "b", "c")]
+    for acc in ("a", "a", "b"):  # a second time does no harm
+        assert helper("app-remove", acc).returncode == 0
+    (helper.tmp / "ws" / "app.a").mkdir()  # something of a's is there again: its ids stay its own
+    assert ids("d") == first[1]
+    assert "no user ids left" in ids("e")
+    (helper.tmp / "ws" / "app.a").rmdir()
+    assert ids("e") == first[0]
+    assert (helper.tmp / "ws" / ".state" / "app-slots").read_text().split() == ["e:0", "d:1", "c:2"]
+    assert "no user ids left" in ids("a")
+    assert helper("app-remove", "nobody").returncode == 0 and "no user ids left" in ids("f")
 
 
 @linux_only

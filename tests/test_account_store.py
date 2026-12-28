@@ -170,6 +170,68 @@ def test_wrong_passwords_never_lock_the_owner_out(store, clock):
     sign_in(store, clock, keys, address="6.6.6.6")
 
 
+def at_once(store, clock, monkeypatch, tries):
+    """The answers to sign-ins that all arrive before the first password is checked: "wrong", "wait" or "in"."""
+    import threading
+
+    totp, real, go, lock = code(clock), pw.verify_password, threading.Event(), threading.Lock()
+    monkeypatch.setattr(st, "_HASHING", threading.BoundedSemaphore(len(tries)))
+    got = []
+
+    def slow(*args):
+        assert go.wait(10)
+        return real(*args)
+
+    def one(name, address, password):
+        try:
+            store.sign_in(name, password, totp, crypto.DeviceKeys.generate().public, "Laptop", "desktop", address)
+            answer = "in"
+        except st.LimitError:
+            answer = "wait"
+        except st.SignInError:
+            answer = "wrong"
+        with lock:
+            got.append(answer)
+
+    monkeypatch.setattr(pw, "verify_password", slow)
+    threads = [threading.Thread(target=one, args=t, daemon=True) for t in tries]
+    for t in threads:
+        t.start()
+    for t in threads:  # those that have to wait are told so while the others are still being checked
+        t.join(0.3)
+    go.set()
+    for t in threads:
+        t.join(10)
+    monkeypatch.setattr(pw, "verify_password", real)
+    assert len(got) == len(tries) and not store._checking
+    return got
+
+
+def test_wrong_passwords_sent_all_at_once_count_like_those_sent_one_by_one(store, clock, monkeypatch):
+    _, keys, _ = sign_up(store, clock)
+    bad = "wrong password here"
+    got = at_once(store, clock, monkeypatch, [("hayat", "6.6.6.6", bad)] * (st.NAME_LIMIT + 3))
+    assert got.count("wrong") == st.NAME_LIMIT and got.count("wait") == 3
+    got = at_once(store, clock, monkeypatch, [(f"guess{n}", "9.9.9.9", bad) for n in range(st.ADDRESS_LIMIT + 3)])
+    assert got.count("wrong") == st.ADDRESS_LIMIT and got.count("wait") == 3
+    sign_in(store, clock, keys, address="1.2.3.4")  # nobody else waits because of them
+
+
+def test_a_try_counts_only_while_its_password_is_checked(store, clock, monkeypatch):
+    _, keys, _ = sign_up(store, clock)
+    with monkeypatch.context() as m:
+        m.setattr(st, "HASH_WAIT", 0.0)
+        with st._hashing(), st._hashing():
+            for _ in range(st.NAME_LIMIT + 1):  # turned away by the busy server, not by a limit
+                with pytest.raises(st.LimitError, match="busy"):
+                    sign_in(store, clock, keys)
+    assert not store._checking
+    for _ in range(st.NAME_LIMIT - 1):
+        with pytest.raises(st.SignInError):
+            sign_in(store, clock, keys, password="wrong password here")
+    sign_in(store, clock, keys)
+
+
 def test_after_a_hundred_wrong_passwords_an_unknown_device_gets_a_few_tries_a_day(store, clock):
     account, keys, _ = sign_up(store, clock)
     for n in range(st.PASSWORD_STOP):

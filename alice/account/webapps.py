@@ -6,7 +6,10 @@ The same program as a plain process of this user (Process) is for development an
 people you don't know it is no place.
 
 When the server is full, the one whose person has been gone longest makes room. An ALICE with an open tab, or with work
-going on, is never stopped for another: whoever comes then is told that the server is full (Full).
+going on, isn't stopped for another; whoever comes then is told that the server is full (Full). Accounts that the
+server's owner hasn't allowed more than chatting (`allowed`) share their places on top of that: one of theirs whose
+person did nothing for QUIET gives way, and so does the one that had its place longest, after QUIET to an allowed account
+and after TURN to another of them. An allowed one never loses its place to one that isn't, not even while it is idle.
 
 A stopped ALICE is started again for what she has planned (plans.py), when there is room to spare.
 """
@@ -44,6 +47,8 @@ SCAN = 10.0  # how often they are looked at
 AWAY = 60.0  # one whose last tab was just closed keeps its place this long: that may be a reload
 LONGEST = 12 * 3600.0  # work without a tab goes on this long (a question nobody answers would keep it for ever)
 COMMANDS = 3600.0  # ... and a command that merely still runs, like a server she started
+QUIET = 1800.0  # a person who did nothing this long only has the tab open; one who gave way waits this long for a new turn
+TURN = 4 * 3600.0  # how long an account that isn't allowed keeps its place while others like it wait
 NOBODY = 120.0  # one started for a plan is stopped this soon after it
 SOON = 600.0  # what is due within this time is waited for
 ASK = 300.0  # how often one with an open tab says when she is needed again (for the day the machine restarts)
@@ -64,6 +69,10 @@ Launch = Callable[[str, Path, Path, str, str], tuple[list[str], dict[str, str]]]
 
 class Full(Exception):
     """No place for one more ALICE now."""
+
+
+class GaveWay(Full):
+    """... for an account whose place went to another one a moment ago."""
 
 
 class Busy(Exception):
@@ -361,11 +370,13 @@ class App:
     path: Path = Path()
     token: str = field(default="", repr=False)
     ready: threading.Event = field(default_factory=threading.Event)  # she answers, or didn't start
-    failed: type[Exception] | None = None  # Full or Down
+    failed: type[Exception] | None = None  # Full, GaveWay or Down
     placed: bool = False  # it counts as one of `most`
     current: bool = True  # False: it runs an older version than a new start would
     uses: int = 0
     last: float = 0.0  # when somebody was last there
+    did: float = 0.0  # when they last did something: an open tab alone asks for things too
+    since: float = 0.0  # when it got its place
     works: bool = False  # she was busy at the last look: a turn, a task, a chat in the background
     alone: bool = False  # started for a plan, and nobody has come since
     asked: float = 0.0
@@ -385,17 +396,20 @@ class WebApps:
     def __init__(self, root: Path, most: int = 8, idle: float = 900.0, runner: Runner | None = None,
                  clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] | None = None,
                  planned: plans.Plans | None = None, given: Callable[[str], dict[str, Any]] | None = None,
-                 known: Callable[[str], bool] | None = None):
-        """given: the name and the rights of an account (web_host.Given). known: is there still such an account?"""
+                 known: Callable[[str], bool] | None = None, allowed: Callable[[str], bool] | None = None):
+        """given: the name and the rights of an account (web_host.Given). known: is there still such an account?
+        allowed: may it do more than chat here, by the word of the server's owner (hosts.is_limited)?"""
         self.root, self.most, self.idle, self.clock = root, most, idle, clock
         self.runner: Runner = runner or Contained()
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self.planned, self.known = planned, known or (lambda _account: True)
         self.given = given or (lambda _account: {"name": "", "limited": True})
+        self.allowed = allowed or (lambda _account: True)
         self.marked: Callable[[str], dict[str, Any]] | None = None  # what goes to KEYS
         self._apps: dict[str, App] = {}
         self._failed: dict[str, float] = {}
         self._ending: dict[str, threading.Event] = {}  # being stopped now
+        self._left: dict[str, tuple[float, float, bool]] = {}  # {account: (had its place since, until, to give way)}
         self._space: dict[str, tuple[float, tuple[int, int]]] = {}
         self._lock = threading.Lock()
         self._room = threading.Lock()  # one at a time looks for a place
@@ -411,18 +425,22 @@ class WebApps:
         with self._lock:
             app = self._get(account, lang)
             app.last, app.alone = self.clock(), False
+            app.did = app.last
         if app.ready.wait(KNOWN) and app.failed:
             raise app.failed()
 
     @contextmanager
-    def use(self, account: str, lang: str = "") -> Iterator[App]:
-        """The account's ALICE once she answers, kept while this lasts. Raises Full, Busy or Down."""
+    def use(self, account: str, lang: str = "", did: bool = False) -> Iterator[App]:
+        """The account's ALICE once she answers, kept while this lasts. did: its person does something, it isn't the page
+        by itself. Raises Full, Busy or Down."""
         with self._lock:
             app = self._get(account, lang)
             if app.uses >= MOST_AT_ONCE:
                 raise Busy()
             app.uses += 1
             app.alone = False
+            if did:
+                app.did = self.clock()
         try:
             if not app.ready.wait(web_app.WAIT + START):
                 raise Down("it didn't start")
@@ -435,10 +453,10 @@ class WebApps:
                 app.last = self.clock()
 
     @contextmanager
-    def talk(self, account: str, lang: str = "") -> Iterator[tuple[App, socket.socket]]:
+    def talk(self, account: str, lang: str = "", did: bool = False) -> Iterator[tuple[App, socket.socket]]:
         """use() with a connection to her. Started again, once, when she ended without a word (a crash, a full memory)."""
         for again in (True, False):
-            with self.use(account, lang) as app:
+            with self.use(account, lang, did) as app:
                 try:
                     sock = connect(app.path)
                 except (ConnectionRefusedError, FileNotFoundError):  # nobody has the socket any more
@@ -508,7 +526,9 @@ class WebApps:
         """Now, whatever she is doing: the account is going away, or it is emptied. Everything she keeps goes too. False
         when that isn't done yet; clear_up() tries again for an account that is gone."""
         with self._lock:
-            app = self._apps.pop(account, None)
+            app = self._apps.get(account)
+            if app is not None:
+                self._forget(app)
             over = self._begin_end(account)
         try:
             if app is not None:
@@ -551,7 +571,7 @@ class WebApps:
             except (OSError, ValueError):
                 continue  # it didn't come up; the next start begins anew
             app = App(account, bool(row.get("limited", True)), path, token, placed=True, current=bool(row.get("current", True)),
-                      last=self.clock())
+                      last=self.clock(), did=self.clock(), since=self.clock())
             app.ready.set()
             with self._lock:
                 self._apps.setdefault(account, app)
@@ -569,13 +589,22 @@ class WebApps:
             raise Down("the account has no folder")
         if self.clock() - self._failed.get(account, -AGAIN) < AGAIN:
             raise Down("it didn't start a moment ago")
-        app = self._apps[account] = App(account, last=self.clock())
+        app = self._apps[account] = App(account, last=self.clock(), did=self.clock())
         threading.Thread(target=self._bring_up, args=(app, lang), daemon=True, name="web-app-start").start()
         return app
 
-    def _forget(self, app: App) -> None:
+    def _forget(self, app: App, gave_way: bool = False) -> None:
         if self._apps.get(app.account) is app:
             del self._apps[app.account]
+            if app.placed and app.up:  # a turn goes on after a short break, so that a restart makes no new one
+                now = self.clock()
+                self._left = {a: v for a, v in self._left.items() if now - v[1] < QUIET} | {app.account: (app.since, now, gave_way)}
+
+    def _was_here(self, account: str) -> tuple[float, bool]:
+        """(since when its turn goes, did it give way a moment ago)"""
+        since, until, gave_way = self._left.get(account, (0.0, -QUIET, False))
+        now = self.clock()
+        return (since, gave_way) if now - until < QUIET else (now, False)
 
     def _begin_end(self, account: str) -> threading.Event:
         return self._ending.setdefault(account, threading.Event())
@@ -594,38 +623,61 @@ class WebApps:
             home(app.account, self.root).mkdir(mode=0o700, exist_ok=True)
             with self._room:
                 while sum(a.placed for a in list(self._apps.values())) >= self.most:
-                    if not self._make_room():
+                    if not self._make_room(app):
                         raise Full()
-                app.placed = True
+                app.placed, app.since = True, self._was_here(app.account)[0]
             while True:
                 try:
                     app.path, app.token = self.runner.start(app.account, given)
                     break
                 except Full:
-                    if not self._make_room():
+                    if not self._make_room(app):
                         raise
             self.log(f"[web] {app.account}: started")
             self._say(functools.partial(self._tell, app))  # before her person's first request
         except Exception as e:  # noqa: BLE001 - whoever waits for it is told
-            app.failed = Full if isinstance(e, Full) else Down
+            app.failed = (GaveWay if self._was_here(app.account)[1] else Full) if isinstance(e, Full) else Down
             with self._lock:
                 self._forget(app)
                 if app.failed is Down:
                     self._failed[app.account] = self.clock()
-            self.log(f"[web] {app.account}: " + ("no place is free" if app.failed is Full else
+            self.log(f"[web] {app.account}: " + ("no place is free" if issubclass(app.failed, Full) else
                                                  f"didn't start: {e if isinstance(e, Down) else type(e).__name__}"))
         finally:
             app.ready.set()
 
-    def _make_room(self) -> bool:
-        """Stop the one whose person has been gone longest, of those without a tab and without work."""
+    def _make_room(self, comer: App) -> bool:
+        """Stop the one whose person has been gone longest, of those without a tab and without work; else one of the
+        accounts that share their places."""
+        allowed = self.allowed(comer.account)
         with self._lock:
-            free = sorted((a for a in self._apps.values() if self._idle(a, AWAY)), key=lambda a: a.last)
-        for app in free:
+            apps = [a for a in self._apps.values() if a.up]
+        guests = [a for a in apps if not self.allowed(a.account)]
+        for app in sorted((a for a in (apps if allowed else guests) if self._idle(a, AWAY)), key=lambda a: a.last):
             if not self._works(app) and self._stop(app, AWAY):
                 self.log(f"[web] {app.account}: stopped for another account")
                 return True
+        if comer.alone or self._was_here(comer.account)[1]:  # else two open tabs would push each other out for ever
+            return False
+        now = self.clock()
+        quiet = {a.account for a in guests if now - a.did >= QUIET}
+        over = {a.account for a in guests if now - a.since >= (QUIET if allowed else TURN)}
+        asked = [(self._works(a), a.account not in quiet, a.since, a) for a in guests if a.account in quiet | over]
+        for works, *_order, app in sorted(asked, key=lambda x: x[:3]):  # one at work goes last, and one whose person is active late
+            if (app.account in over or not works) and self._give_way(app, app.account not in over):
+                return True
         return False
+
+    def _give_way(self, app: App, quiet: bool) -> bool:
+        """Stop her although somebody is there. quiet: not when they have done something meanwhile."""
+        with self._lock:
+            if self._apps.get(app.account) is not app or (quiet and self.clock() - app.did < QUIET):
+                return False
+            self._forget(app, True)
+            over = self._begin_end(app.account)
+        self._put_down(app, over)
+        self.log(f"[web] {app.account}: stopped, its place goes to another account")
+        return True
 
     def _idle(self, app: App, since: float) -> bool:
         return app.up and not app.uses and not app.works and self.clock() - app.last >= since

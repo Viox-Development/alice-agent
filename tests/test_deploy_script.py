@@ -572,6 +572,62 @@ def test_the_site_is_built_out_of_sight_of_the_server():
     assert SH.index("site-setup.sh\" ${SITE") < SH.index('step "caddy (HTTPS)"')
 
 
+# ------------------------------------------------------------------------------------------- folders that a service owns
+ALICE_BACKUP = (SERVER / "alice-backup").read_text(encoding="utf-8")
+
+
+def test_root_writes_nothing_into_a_services_own_folder():
+    """What is made in there is made by its user; root's settings replace a name there instead of writing to it."""
+    for text, home in ((SH, "$HOME_DIR/"), (SETUP, "/var/lib/alice-ws/")):
+        text = re.sub(r"\\\n\s*", " ", re.sub(r"^\s*#.*$", "", text, flags=re.M))
+        for line in text.splitlines():
+            if home in line and not re.search(r"\b(as_alice|runuser -u alice(-ws)?) ", line):
+                assert not re.search(r"\b(install|chown|chmod|mkdir|touch|tee|cp)\b[^;]*" + re.escape(home), line), line
+                assert not re.search(r">\s*\"?" + re.escape(home), line), line
+    mail = (SERVER / "alice-mail").read_text(encoding="utf-8")
+    writes = re.findall(r"^.*\bcp\b.* \"\$CFG(?:\.new)?\"(?: *[;&|].*)?$", SH + mail, re.M)
+    assert len(writes) == 2 and all("--remove-destination" in w and "mv -T" in w for w in writes)
+
+
+@needs_bash
+def test_the_workspace_users_settings_are_written_by_that_user_twice_alike(tmp_path):
+    part = SETUP[SETUP.index("runuser -u alice-ws -- bash"):SETUP.index("\nAS_WS\n") + 7].replace("/var/lib/alice-ws", tmp_path.as_posix())
+    old = tmp_path / ".config" / "systemd" / "user" / "alice-ws.slice"  # from an older version
+    old.parent.mkdir(parents=True)
+    old.write_text("x", encoding="utf-8")
+    run = f"cd '{tmp_path.as_posix()}'; runuser() {{ [[ $1 == -u && $2 == alice-ws ]] && shift 3 && \"$@\"; }}\n"
+    for _ in range(2):
+        subprocess.run(["bash", "-euo", "pipefail", "-c", run + part], check=True)
+        assert not old.exists() and "CPUWeight=100" in old.with_name("workspaces.slice").read_text(encoding="utf-8")
+        assert (tmp_path / ".config" / "containers" / "containers.conf").read_text(encoding="utf-8").startswith("[containers]\n")
+
+
+@needs_bash
+@pytest.mark.parametrize(("setpriv", "good"), [
+    ("echo 400", True), ("echo", False), ("echo 3fffffffff", False), ("return 127", False)])
+def test_a_backup_starts_only_when_its_helper_runs_as_it_must(setpriv, good):
+    """Without setpriv, or where the capability can't be given, there is no backup and it says so (exit 2)."""
+    part = ALICE_BACKUP[ALICE_BACKUP.index("as_alice() {"):ALICE_BACKUP.index("as_person() {")]
+    start = f'TEST=0; die() {{ echo "$*" >&2; exit 2; }}; setpriv() {{ {setpriv}; }}\n'
+    done = subprocess.run(["bash", "-euo", "pipefail", "-c", start + part + "\nneed_alice; echo on"], capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == ((0, "on\n") if good else (2, "")), done.stderr
+    assert good or "NO BACKUP WAS MADE" in done.stderr
+
+
+def test_every_way_to_the_databases_asks_for_the_helper_first():
+    for name in ("cmd_backup", "cmd_verify", "cmd_unpack"):
+        body = ALICE_BACKUP.split(f"\n{name}() {{\n")[1].split("\n}\n")[0]
+        work = min(body.find(x) % 10**6 for x in ("check_archive", "SQLITE_COPY", "work_folder"))
+        assert 0 < body.index("need_alice") < work, name
+
+
+def test_a_night_without_a_backup_is_told_to_whoever_signs_in():
+    unit = SH.split('"$UNITS"/alice-backup.service <<\'EOF\'\n')[1].split("\nEOF\n")[0]
+    assert 'if [ "$$SERVICE_RESULT" = success ]; then rm -f /etc/motd.d/alice-backup; else echo ' in unit
+    after = SH[SH.rindex("\n/usr/local/sbin/alice-backup"):]
+    assert after.index("problems+=(") < after.index("${#problems[@]} -gt 0")
+
+
 # ------------------------------------------------------------------------------------------- podman and new user ids
 @needs_bash
 @pytest.mark.parametrize(("known", "after", "asked", "ends"), [

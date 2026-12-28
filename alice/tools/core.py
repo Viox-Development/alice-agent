@@ -234,7 +234,8 @@ class Schedule(Tool):
             try:
                 task = ScheduledTask(cron=cron, prompt=prompt or "", description=description, catch_up=catch_up,
                                      notify=notify, once=bool(once), created=time.time(), project=project or "",
-                                     cwd=str(ctx.resolve(cwd)) if cwd else "")
+                                     cwd=str(ctx.resolve(cwd)) if cwd else "",
+                                     chat=str(ctx.state.get("session_id") or ""))
             except ValueError as e:
                 raise ToolError(str(e)) from e
             if passed := task.passed():

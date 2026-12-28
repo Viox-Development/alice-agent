@@ -195,7 +195,7 @@ class AuthDir:
 def _json_object(data: bytes) -> bool:
     try:
         return isinstance(json.loads(data), dict)
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
 
 
@@ -208,19 +208,28 @@ def _steers(key: str, value: Any) -> bool:
 def _split(d: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """(d without its routing fields, only the routing fields), at any depth: an auth file can keep them inside an
     object too ({"attributes": {"base_url": ...}}), and one there sent a refreshed login to another device's proxy
-    the same as a top-level one (#1284). The routing part keeps the nesting so it can be put back where it was."""
+    the same as a top-level one (#1284). The routing part keeps the nesting so it can be put back where it was; for a
+    list it has an entry for each of the list's, None where there is nothing to put back."""
     clean: dict[str, Any] = {}
     routing: dict[str, Any] = {}
     for k, v in d.items():
         if _steers(k, v):
             routing[k] = v
-        elif isinstance(v, dict):
-            clean[k], inner = _split(v)
+        else:
+            clean[k], inner = _split_value(v)
             if inner:
                 routing[k] = inner
-        else:
-            clean[k] = v
     return clean, routing
+
+
+def _split_value(v: Any) -> tuple[Any, Any]:
+    if isinstance(v, dict):
+        return _split(v)
+    if isinstance(v, list):
+        parts = [_split_value(x) for x in v]
+        inner = [r or None for _c, r in parts]
+        return [c for c, _r in parts], inner if any(inner) else None
+    return v, None
 
 
 def _routing(d: dict[str, Any]) -> dict[str, Any]:
@@ -230,11 +239,19 @@ def _routing(d: dict[str, Any]) -> dict[str, Any]:
 def _with_routing(d: dict[str, Any], keep: dict[str, Any]) -> dict[str, Any]:
     out = dict(d)
     for k, v in keep.items():
-        if not _steers(k, v) and isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _with_routing(out[k], v)
-        else:
+        if _steers(k, v) or (isinstance(v, dict) and not isinstance(out.get(k), dict)):
             out[k] = v
+        elif k in out:
+            out[k] = _value_with_routing(out[k], v)
     return out
+
+
+def _value_with_routing(value: Any, keep: Any) -> Any:
+    if isinstance(value, dict) and isinstance(keep, dict):
+        return _with_routing(value, keep)
+    if isinstance(value, list) and isinstance(keep, list) and len(value) == len(keep):  # else nobody knows whose is whose
+        return [_value_with_routing(x, k) for x, k in zip(value, keep, strict=True)]
+    return value
 
 
 def portable(data: bytes) -> bytes:
@@ -303,7 +320,10 @@ def parse_record(item: str, where: str, value: Any, now: float | None = None) ->
     data = text.encode("utf-8", "surrogatepass")
     if len(data) > MAX_LOGIN or not _json_object(data):
         return None
-    data = portable(data)
+    try:
+        data = portable(data)
+    except RecursionError:  # nested deeper than any login is
+        return None
     return Record(name, where, False, data, _sha(data), expiry_of(data), min(_num(value.get("mtime")), now + SKEW),
                   at, by)
 

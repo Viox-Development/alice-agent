@@ -92,6 +92,8 @@ class _Refuse(Exception):
 SIGNED_OUT = _("You were signed out. Load the page to sign in again.")
 FOREIGN = _("This has to come from ALICE's own page. Load it again.")
 FULL = _("Every place on this server is taken right now. Try again in a few minutes.")
+GAVE_WAY = _("Your place went to somebody else who was waiting, because every place on this server is taken. Your chats are kept. "
+             "Try again in a few minutes.")
 DOWN = _("Your ALICE didn't start. Try again in a minute.")
 WRONG = _("Something went wrong on the server.")
 BUSY = _("Too much at once. Try again in a moment.")
@@ -169,12 +171,17 @@ def _whole(h: Any) -> bool:
     return h.headers.get("Sec-Fetch-Dest", "text/html" in (h.headers.get("Accept") or "") and "document") == "document"
 
 
+def _full(e: webapps.Full) -> _Refuse:
+    return _Refuse(503, "full", GAVE_WAY if isinstance(e, webapps.GaveWay) else FULL)
+
+
 class Web:
     def __init__(self, api: AccountAPI, conf: Settings, root: Path, apps: webapps.WebApps | None = None):
         self.api, self.conf, self.root = api, conf, root
         self.apps = apps or webapps.WebApps(root, conf.running, conf.idle)
         self.apps.planned, self.apps.given, self.apps.known = Plans(api.store), self.given, api.store.exists
         self.apps.marked = self.marked
+        self.apps.allowed = lambda account: not hosts.is_limited(account, root)
         self.browsers = Browsers(api.store)
         self._streams, self._pace = _Streams(), _Pace()
         self.push = Push(self.browsers, self.apps, conf.origin)
@@ -331,8 +338,8 @@ class Web:
         phone = "phone" in asked or (is_phone(h.headers.get("User-Agent") or "") and "desktop" not in asked)
         try:
             self.apps.wake(browser.account, browser.lang)
-        except webapps.Full:
-            raise _Refuse(503, "full", FULL) from None
+        except webapps.Full as e:
+            raise _full(e) from None
         except webapps.Down:
             raise _Refuse(503, "down", DOWN) from None
         lang = self.apps.language(browser.account)  # after wake(): one that slept can say it now
@@ -594,8 +601,8 @@ class Web:
             self.apps.restart(browser.account, browser.lang, sure)
         except webapps.Working as e:
             raise _Refuse(409, "working", WORKING[e.why]) from None
-        except webapps.Full:
-            raise _Refuse(503, "full", FULL) from None
+        except webapps.Full as e:
+            raise _full(e) from None
         except webapps.Down:
             raise _Refuse(503, "down", DOWN) from None
         self._json(h, 200, {"ok": True})
@@ -664,10 +671,10 @@ class Web:
 
     def _hers(self, browser: Browser, data: dict[str, Any]) -> dict[str, Any]:
         try:
-            with self.apps.use(browser.account, browser.lang) as app:
+            with self.apps.use(browser.account, browser.lang, True) as app:
                 return connect_return.ask(app, data)
-        except webapps.Full:
-            raise _Refuse(503, "full", FULL) from None
+        except webapps.Full as e:
+            raise _full(e) from None
         except webapps.Busy:
             raise _Refuse(429, "busy", BUSY) from None
         except (webapps.Down, ValueError, OSError):
@@ -745,10 +752,11 @@ class Web:
         server's that says so (_framed): the address over it is the one people sign in at."""
         size = self._size(h, MAX_BODY) if h.command == "POST" else 0
         given = rules.picked(h.headers, rules.ASKED)
+        did = h.command != "GET" and target.partition("?")[0] not in BY_ITSELF
         if h.command == "POST":
             given["Content-Length"] = str(size)
         try:
-            with self.apps.talk(browser.account, browser.lang) as (app, her), self._streams.hold(browser.id, her):
+            with self.apps.talk(browser.account, browser.lang, did) as (app, her), self._streams.hold(browser.id, her):
                 her.settimeout(60)
                 if not self._live(browser):
                     raise _Refuse(401, "signed_out", SIGNED_OUT)  # it ended while she started
@@ -773,8 +781,8 @@ class Web:
                     h.close_connection = True
                     return self._framed(h, browser, alone)
                 self._answer(h, her, browser, status, answered, headers, first)
-        except webapps.Full:
-            raise _Refuse(503, "full", FULL) from None
+        except webapps.Full as e:
+            raise _full(e) from None
         except webapps.Busy:
             raise _Refuse(429, "busy", BUSY) from None
         except (webapps.Down, ValueError, OSError) as e:
