@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from alice import hosts, places
-from alice.tools.base import DANGER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
+from alice.tools.base import DANGER, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.tools.shell import hidden_startupinfo
 
 API = "https://api.github.com"
@@ -1047,6 +1047,7 @@ class Git(Tool):
 GH_READ = {"repos", "prs", "pr_view", "issues", "checks", "ci_wait", "ci_logs", "reviews", "watching"}
 WAIT_POLL = 15.0  # s: interval at which ci_wait checks CI
 GH_DANGER = {"pr_merge", "pr_close"}
+GH_SEND = {"pr_comment", "issue_create", "review_reply"}
 
 
 class GitHub(Tool):
@@ -1112,7 +1113,8 @@ class GitHub(Tool):
             return READ
         if a in GH_DANGER or (a == "watch" and args.get("auto_merge")):
             return DANGER  # will merge later without asking: the user must approve
-        return WRITE
+        # words that other people read, under the user's name
+        return SEND if a in GH_SEND else WRITE
 
     def summary(self, args: dict[str, Any]) -> str:
         bits = [args.get("action", ""), args.get("repo") or ""]

@@ -7,7 +7,7 @@ from typing import Any
 
 from alice.i18n import _
 from alice.tools import elsewhere
-from alice.tools.base import READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import READ, SEND, Tool, ToolContext, ToolError, ToolResult, obj
 
 
 class CodeReview(Tool):
@@ -41,7 +41,7 @@ class CodeReview(Tool):
     parallel_safe = False
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        return WRITE if args.get("post") else READ
+        return SEND if args.get("post") else READ
 
     def summary(self, args: dict[str, Any]) -> str:
         what = f"PR #{args['number']}" if args.get("number") else _("local changes")

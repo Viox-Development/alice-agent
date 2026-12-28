@@ -36,12 +36,18 @@ NAME = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 MAX_ERRORS = 3
 TEST_TIMEOUT = 90.0
 NET_MODULES = {"httpx", "requests", "urllib", "urllib3", "socket", "http", "aiohttp", "websockets", "ftplib", "smtplib"}
-EXEC_CALLS = {"subprocess", "os.system", "os.popen", "os.startfile", "os.spawnl", "os.execv"}
-BANNED_MODULES = {"ctypes", "winreg", "importlib", "marshal", "pickle"}
-BANNED_CALLS = {"eval", "exec", "compile", "__import__"}
+EXEC_MODULES = {"subprocess", "multiprocessing", "webbrowser", "pty", "pexpect"}
+EXEC_CALLS = re.compile(r"os\.(system|popen|startfile|fork|forkpty|(spawn|exec|posix_spawn)\w*)|"
+                        r"asyncio\.(subprocess\.)?create_subprocess_\w+")
+BANNED_MODULES = {"ctypes", "winreg", "importlib", "marshal", "pickle", "runpy", "builtins", "cffi", "code", "codeop", "imp",
+                  "_winapi", "nt", "posix"}
+BANNED_CALLS = {"eval", "exec", "compile", "__import__", "globals", "locals", "vars", "breakpoint"}
+OPENS = {"open", "io.open", "codecs.open"}
 WRITE_ATTRS = {"write_text", "write_bytes", "unlink", "rmdir", "rename", "replace", "mkdir", "touch"}
 WRITE_CALLS = {"os.remove", "os.unlink", "os.rmdir", "os.rename", "os.replace", "os.makedirs", "os.mkdir",
-               "shutil.rmtree", "shutil.move", "shutil.copy", "shutil.copyfile", "shutil.copytree"}
+               "os.open", "os.truncate", "os.symlink", "os.link", "os.removedirs", "os.renames",
+              "shutil.rmtree", "shutil.move", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
+              "shutil.unpack_archive", "shutil.make_archive"}
 
 _lock = threading.Lock()
 _PENDING: dict[str, dict[str, Any]] = {}  # tools that passed the test and await approval (for the process lifetime)
@@ -137,26 +143,45 @@ def check_code(code: str, name: str, manifest: dict[str, Any]) -> list[str]:
     problems: list[str] = []
     imports: set[str] = set()
     writes = execs = False
+    known: dict[str, str] = {}  # what a name in the code stands for: "import os as o", "from os import system as run"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            known |= {a.asname: a.name for a in node.names if a.asname}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            known |= {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
+            if any(a.name == "*" for a in node.names):
+                problems.append(f"from {node.module} import * hides what is used: name it")
+
+    def full(node: ast.AST) -> str:
+        head, _dot, rest = _dotted(node).partition(".")
+        return known.get(head, head) + (f".{rest}" if rest else "")
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imports |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             imports.add(node.module.split(".")[0])
         elif isinstance(node, ast.Call):
-            fn = _dotted(node.func)
-            if fn in BANNED_CALLS:
-                problems.append(f"{fn}() can't be used")
-            if fn.split(".")[0] == "subprocess" or fn in EXEC_CALLS:
-                execs = True
-            if fn in WRITE_CALLS or (isinstance(node.func, ast.Attribute) and node.func.attr in WRITE_ATTRS):
+            fn = full(node.func)
+            attr = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+            if fn in WRITE_CALLS or attr in WRITE_ATTRS:
                 writes = True
-            if fn == "open" and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and \
-                    any(c in str(node.args[1].value) for c in "wax+"):
-                writes = True
-            for kw in node.keywords:
-                if fn == "open" and kw.arg == "mode" and isinstance(kw.value, ast.Constant) and \
-                        any(c in str(kw.value.value) for c in "wax+"):
+            by_name = fn in OPENS and (not attr or bool(_dotted(node.func.value)))  # type: ignore[attr-defined]
+            if by_name or attr == "open":
+                # open(path, mode), but Path(...).open(mode): a mode that isn't written out counts as writing
+                at = 1 if by_name else 0
+                modes = [a for a in node.args[at:at + 1]] + [kw.value for kw in node.keywords if kw.arg == "mode"]
+                if any(not isinstance(m, ast.Constant) or any(c in str(m.value) for c in "wax+") for m in modes):
                     writes = True
+            if fn in ("getattr", "setattr") and node.args and full(node.args[0]).split(".")[0] in (
+                    {"os", "shutil", "sys", "io", "asyncio", *EXEC_MODULES}):
+                problems.append(f"{fn}() on a module hides what is used: call it by its name")
+        elif isinstance(node, (ast.Name, ast.Attribute)):
+            what = full(node)  # also without a call: `run = os.system`
+            if what in BANNED_CALLS or what.split(".")[0] in ("__builtins__", "__loader__"):
+                problems.append(f"{what}{'()' if what in BANNED_CALLS else ''} can't be used")
+            if what.split(".")[0] in EXEC_MODULES or EXEC_CALLS.fullmatch(what):
+                execs = True
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             s = node.value
             host = _host(s)
@@ -174,7 +199,7 @@ def check_code(code: str, name: str, manifest: dict[str, Any]) -> list[str]:
         problems.append(f"the {mod} module can't be used")
     if imports & NET_MODULES and not manifest["network"]:
         problems.append("the code goes to the internet but network is empty in the manifest")
-    if (execs or "subprocess" in imports) and not manifest["apps"]:
+    if (execs or imports & EXEC_MODULES) and not manifest["apps"]:
         problems.append("the code runs programs but apps is empty in the manifest")
     if writes and not manifest["folders"]:
         problems.append("the code writes/deletes files but folders is empty in the manifest")
@@ -328,9 +353,30 @@ def instrument(loaded: list[Any]) -> list[Any]:
         if info.get("disabled"):
             continue
         for t in pl.tools:
-            _wrap(pl.name, t, bool((info.get("manifest") or {}).get("asks_each_time")))
+            m = normalize_manifest(info.get("manifest"))
+            _by_manifest(t, m)
+            _wrap(pl.name, t, m["asks_each_time"])
         out.append(pl)
     return out
+
+
+def _by_manifest(tool: Any, m: dict[str, Any]) -> None:
+    """What the tool may reach says what it is, not what ALICE wrote into its `risk`."""
+    from alice.tools.base import DANGER, EXEC, NETWORK, READ, SEND
+
+    if m["apps"] or m["folders"]:
+        least = EXEC
+    elif m["network"]:
+        least = NETWORK
+    else:
+        return
+    if m["network"]:
+        tool.untrusted = True  # what a site answers is not ALICE's own text
+    if tool.risk == READ or (tool.risk == NETWORK and least == EXEC):
+        tool.risk = least
+    declared = tool.risk_for
+    strong = (EXEC, SEND, DANGER, "write", "computer")
+    tool.risk_for = lambda args: r if (r := declared(args)) in strong or (r == NETWORK and least == NETWORK) else least
 
 
 def _wrap(plugin: str, tool: Any, ask: bool) -> None:

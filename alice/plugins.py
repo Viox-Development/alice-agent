@@ -192,12 +192,27 @@ def load_plugins(cfg: "Config | None" = None, emit: Callable[[str], None] = lamb
     from alice import selftools
 
     active = selftools.instrument(active)  # ALICE's own plugins: usage/error counting; closed after 3 errors
+    for p in active:
+        for t in p.tools:
+            _undeclared(t)
     _ACTIVE, _ERRORS = active, errors
     for e in errors:
         emit(Note(_("plugin error: {error}", error=e), "err"))
     if active:
         emit(_("plugins: {names}", names=", ".join(p.name for p in active)))
     return list(active)
+
+
+def _undeclared(tool: "Tool") -> None:
+    """A plugin's tool that doesn't say what it does. The base class's "read" let it write files and go to the internet in
+    plan mode, and its answer counted as ALICE's own words; now it counts as a program that runs."""
+    from alice.tools.base import EXEC, Tool
+
+    own = [c.__dict__ for c in type(tool).__mro__ if c not in (Tool, object)] + [vars(tool)]
+    if not any("risk" in d or "risk_for" in d for d in own):
+        tool.risk = EXEC
+        if not any("untrusted" in d for d in own):
+            tool.untrusted = True
 
 
 def active() -> list[Plugin]:

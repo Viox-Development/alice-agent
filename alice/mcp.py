@@ -37,7 +37,7 @@ from alice import __version__, give_back
 from alice.config import LOADED_ENV_KEYS, Config, alice_home
 from alice.i18n import _
 from alice.notes import Note
-from alice.tools.base import DANGER, EXEC, READ, WRITE, Tool, ToolContext, ToolError, ToolResult
+from alice.tools.base import DANGER, EXEC, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.
 log = logging.getLogger(__name__)
@@ -45,7 +45,15 @@ log = logging.getLogger(__name__)
 PROTOCOL_VERSION = "2025-06-18"
 MAX_PAGES = 100  # tools/list pages: a server that always sends a nextCursor must not hold start-up forever
 # Irreversible actions (merging PRs, deleting files/branches/repos, closing): ask for approval even in auto mode.
-_DANGER_WORDS = ("merge", "delete", "remove", "drop", "destroy", "close", "archive", "transfer", "force")
+_DANGER_WORDS = ("merge", "delete", "remove", "drop", "destroy", "close", "archive", "transfer", "force", "wipe", "erase",
+                 "purge", "truncate", "reset", "revoke", "uninstall", "unpublish", "overwrite")
+# A tool that sends, publishes or pays: [agent] confirm_outward asks first, as with ALICE's own mail and message tools.
+_SEND_VERBS = frozenset({"send", "post", "reply", "comment", "publish", "share", "invite", "email", "pay", "buy", "purchase",
+                         "checkout", "forward", "tweet", "broadcast"})
+_MAKE_VERBS = frozenset({"create", "add", "submit", "make", "place", "write", "new", "confirm"})
+_SENT_THINGS = frozenset({"comment", "comments", "reply", "message", "messages", "mail", "email", "invite", "invitation",
+                          "payment", "payout", "refund", "charge", "order", "purchase", "transaction", "post", "tweet",
+                          "booking", "reservation"})
 # Word breaks in tool names: separators (delete_file, branch-delete, page.delete) and case changes (repoDelete,
 # APIDelete). Only "_" counted before, so kebab-case and camelCase delete tools ran without asking in auto mode.
 _WORD_BREAK = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -65,6 +73,15 @@ def _is_danger(name: str) -> bool:
     view = any(w in _VIEWS for w in words)
     return any(w.startswith(_DANGER_WORDS) and not _NOT_DANGER.match(w) and not (view and w in ("close", "closes"))
                for w in words)
+
+
+def _is_send(name: str) -> bool:
+    """send_email, chat.postMessage, create_payment; not list_orders, get_comment or search_email."""
+    words = [w.lower() for w in _WORD_BREAK.split(name) if w]
+    first = next((i for i, w in enumerate(words) if w in _SEND_VERBS or w in _MAKE_VERBS), None)
+    if first is None or any(w in ("get", "list", "search", "read", "find", "fetch", "count", "draft", "drafts") for w in words):
+        return False
+    return words[first] in _SEND_VERBS or any(w in _SENT_THINGS for w in words[first + 1:])
 
 
 class MCPError(Exception):
@@ -337,6 +354,8 @@ class MCPTool(Tool):
             self.risk = READ
         elif _is_danger(spec["name"]):
             self.risk = DANGER
+        elif _is_send(spec["name"]):
+            self.risk = SEND
         elif ann.get("readOnlyHint"):
             # The server sets the "read-only" tag itself. An untrusted server could use it to mark a write tool
             # and run it without approval in plan/ask mode. So it counts as a write: auto mode runs it without

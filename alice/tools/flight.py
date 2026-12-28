@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from alice.tools.base import READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import COMPUTER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 ACTIONS = ["status", "cockpit", "brief", "alert_home", "alert_alt", "alert_fuel", "alerts_clear", "last_debrief", "checklist_list", "checklist_start", "checklist_next", "checklist_prev",
            "checklist_stop", "kneeboard_build", "kneeboard_note", "kneeboard_clear", "kneeboard_show"]
@@ -53,6 +53,8 @@ class Flight(Tool):
 
     def risk_for(self, args: dict[str, Any]) -> str:
         a = args.get("action", "")
+        if a == "cockpit":
+            return COMPUTER  # it moves the gear, the flaps, drops flares
         return WRITE if a in ("kneeboard_build", "kneeboard_note", "kneeboard_clear") else READ
 
     def run(self, ctx: ToolContext, action: str, name: str = "", text: str = "", mission: str = "",
@@ -188,7 +190,7 @@ class DcsWingman(Tool):
         "direction": {"type": "string", "enum": ["right", "left", "front", "behind", "any"],
                       "description": "For attack: the target's direction relative to the player's nose."},
     })
-    risk = READ
+    risk = COMPUTER  # the wingmen do it
 
     def run(self, ctx: ToolContext, command: str = "", verb: str = "", index: Any = None, target: str = "",
             direction: str = "") -> ToolResult:

@@ -42,6 +42,14 @@ HARNESS = "claude"
 # clients' bridges, and commands that pull in other programs' data.
 DENIED = frozenset({"init", "skill-sync", "skill-import", "hook-reconcile", "ingest-server", "bridge", "devices",
                     "workspace", "selftest", "recover-views", "chat-trace", "mutation-queue"})
+# What the agent may run: a command that is in neither set is refused too. beyin's entry script has more of them than its
+# own parser shows (update, rollback, recover, web, kapi, bagla, yakala, launcher), and a new version can bring others.
+COMMANDS = frozenset({
+    "sync", "doctor", "parts", "scheduled-check", "recap", "journey", "triage", "audit", "preferences",
+    "companion-compact", "state-compact", "ingest", "note-create", "note-read", "note-edit", "homepage-create",
+    "task-create", "feedback", "goal", "checkpoint", "context", "jev-review", "jev-memory", "jev", "jev-audit",
+    "jev-answer", "receipt-forget-preview", "receipt-forget", "receipt", "task-update", "history", "session-writes",
+    "session-undo", "project-scope", "observation", "learn", "lint", "moc", "--help", "-h", "--version"})
 HOOK_TIMEOUT = 60.0
 CLI_TIMEOUT = 180.0
 OUTPUT_LIMIT = 60_000
@@ -389,7 +397,7 @@ def cli(args: list[str], stdin: str = "", session_id: str = "") -> tuple[int, st
     """Run the vault's beyin.py with these arguments; (exit code, output)."""
     if not args:
         raise ValueError("no command")
-    if args[0] in DENIED:
+    if args[0] not in COMMANDS:
         raise ValueError(f"`{args[0]}` is not available to ALICE")
     if not ensure():
         raise RuntimeError("the memory vault is not available (beyin needs Python 3.11+)")

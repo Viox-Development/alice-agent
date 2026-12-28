@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from alice.tools.base import EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import DANGER, EXEC, NETWORK, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 
 def _reachable(url: str) -> bool:
@@ -20,6 +20,17 @@ def _reachable(url: str) -> bool:
     except urllib.error.HTTPError as e:
         return e.code < 500
     except (OSError, ValueError):
+        return False
+
+
+def _local(url: str) -> bool:
+    """The user's own server on this computer, what the tool is for."""
+    from urllib.parse import urlsplit
+
+    try:
+        u = urlsplit(url if "://" in url else "http://" + url)
+        return u.scheme in ("http", "https") and (u.hostname or "") in ("localhost", "127.0.0.1", "::1")
+    except ValueError:
         return False
 
 
@@ -56,7 +67,11 @@ class Preview(Tool):
     risk = READ
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        return EXEC if args.get("command") else READ
+        from alice.tools.shell import is_dangerous
+
+        if args.get("command"):
+            return DANGER if is_dangerous(str(args["command"])) else EXEC
+        return READ if not args.get("url") or _local(str(args["url"])) else NETWORK
 
     def summary(self, args: dict[str, Any]) -> str:
         return f"{args.get('action')} {args.get('url') or ''}".strip()
