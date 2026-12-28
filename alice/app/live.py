@@ -159,6 +159,8 @@ def live_state(state: Any) -> dict[str, Any]:
         "step": _step(chat),
         "beside": _beside(cfg),  # characters of an answer that stand beside ALICE's own pointer too; 0 = it says nothing
         "theme": _theme(),
+        "input": str((((getattr(cfg, "data", None) or {}).get("voice") or {}).get("input_device")) or ""),  # the chosen microphone
+        "guide": _guide_step(chat),  # the step-by-step guide's step now, None without one
         "pending": _pending(chat),  # questions that wait: a bar opened after they were asked shows them too
     }
 
@@ -286,6 +288,54 @@ def _beside(cfg: Any) -> int:
         return SUM if Companion.on(cfg) else 0
     except Exception:  # noqa: BLE001 - no pointer here: the bar is the only place
         return 0
+
+
+GUIDE_NOTE = """[The bar is in Guide mode: never act, the user does it themselves and tools that click or type are refused. For something that
+takes steps: guide action=steps with all of them, each with the control's name as written on the screen (ui_elements or look
+first when you don't see it), then one short sentence; it moves on by itself when they have done a step. For one place: guide circle.]"""
+_NEXT = frozenset("next|next step|next one|skip|skip it|done|i did it|did it|sonraki|sonraki adim|siradaki|siradaki adim|gec|atla|bunu atla|bu adimi gec|"
+                  "bu adimi atla|yaptim|bunu yaptim|tamam yaptim|oldu|tamam oldu".split("|"))
+
+
+def _guide(chat: Any) -> Any:
+    """The step-by-step guide that runs in Live's own chat, None without one."""
+    from alice.tools.guidetool import RUN_KEY
+
+    state = getattr(getattr(chat, "ctx", None), "state", None)
+    run = state.get(RUN_KEY) if isinstance(state, dict) else None
+    return run.session if run is not None and not run.session.done else None
+
+
+def _guide_step(chat: Any) -> dict[str, Any] | None:
+    session = _guide(chat)
+    return session.snapshot() if session is not None else None
+
+
+def guide_control(chat: Any, action: str) -> bool:
+    """Next and Stop in the bar. False: no guide runs."""
+    session = _guide(chat)
+    if session is None or action not in ("next", "stop"):
+        return False
+    session.next() if action == "next" else session.stop("stopped by the user")
+    return True
+
+
+def guide_word(chat: Any, text: str) -> bool:
+    """"Sonraki", "yaptım" while a guide runs: the next step, without a model."""
+    from alice.reflex.target import norm
+
+    return _guide(chat) is not None and " ".join(norm(text).strip(" .!,").split()) in _NEXT and guide_control(chat, "next")
+
+
+def insert(state: Any, text: str) -> None:
+    """The answer goes where the user was writing before they turned to the bar: their own press, in Drive only."""
+    from alice.tools import selection
+    from alice.tools.base import ToolError
+
+    chat = _live_chat(state, make=True)
+    if not text.strip():
+        raise ToolError("there is nothing to insert")
+    selection.insert(chat.ctx, text)
 
 
 def _pending(chat: Any) -> list[dict[str, Any]]:
@@ -612,7 +662,10 @@ def set_live_mode(state: Any, mode: str) -> dict[str, Any]:
     allowed = live_state(state)["allowed"]
     if not allowed[mode]:
         raise LiveModeError("drive_off" if mode == "drive" else "background_off")
-    set_mode(_live_chat(state, make=True).ctx, mode)
+    chat = _live_chat(state, make=True)
+    if mode != "guide":
+        guide_control(chat, "stop")  # she does it now, or shows a plan: the steps for the user are over
+    set_mode(chat.ctx, mode)
     sess.set_meta(sess.LIVE_SID, live_mode=mode)
     snap = live_state(state)
     state.bus.publish({"type": "live", **snap})

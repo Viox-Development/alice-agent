@@ -574,3 +574,35 @@ def test_main_json_output_reports_a_failed_turn(monkeypatch, workdir, capsys, ou
     assert len(lines) == 1
     result = json.loads(lines[0])
     assert result["is_error"] is True and result["result"] == "" and result["models"] == []
+
+
+def test_an_enter_pressed_too_early_is_no_yes(monkeypatch):
+    from alice import cli
+
+    asked = []
+    monkeypatch.setattr(cli, "_drop_typed", lambda: asked.append("dropped"))
+    answers = iter(["", "n", ""])
+    monkeypatch.setattr(cli.console, "input", lambda *_a, **_k: asked.append("asked") or next(answers))
+    ui = cli.RichUI.__new__(cli.RichUI)
+    monkeypatch.setattr(ui, "_spin_stop", lambda: None, raising=False)
+    monkeypatch.setattr(ui, "_live_stop", lambda: None, raising=False)
+    assert ui.ask_permission("run_command", "rm -rf x", "danger") == "n"  # Enter alone is asked again
+    assert asked == ["dropped", "asked", "asked"]
+    assert ui.ask_permission("write_file", "a.txt", "write") == "y"
+
+
+def test_what_waits_in_the_console_is_dropped_and_a_pipe_is_not(monkeypatch):
+    import sys
+    from types import SimpleNamespace as NS
+
+    from alice import cli
+
+    waiting = list("\r\r")
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "msvcrt", NS(kbhit=lambda: bool(waiting), getwch=lambda: waiting.pop()))
+    monkeypatch.setattr(sys, "stdin", NS(isatty=lambda: False))
+    cli._drop_typed()
+    assert len(waiting) == 2
+    monkeypatch.setattr(sys, "stdin", NS(isatty=lambda: True))
+    cli._drop_typed()
+    assert waiting == []

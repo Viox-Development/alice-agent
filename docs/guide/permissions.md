@@ -98,6 +98,9 @@ private_target_only = ["Signal"]                # only when you name it
 
 A name matches part of the window's title or the program's name.
 
+Password managers (1Password, Bitwarden, KeePass, Proton Pass and others) are hidden without being listed, unless you name one in
+the task. `hide_password_managers = false` under `[safety]` ends that.
+
 ## What she did for you
 
 Everything she sent to someone else is in a log on your computer, with its text: Settings → System → **Activity**, or

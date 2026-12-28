@@ -79,10 +79,15 @@ class Desk:
         self.fail: dict[int, BaseException | ToolResult] = {}
         self.same = True
         self.frames = 0
+        self.window = 7  # in front
+        self.still = False
+
+    def front(self):
+        return self.window
 
     def frame(self):
         self.frames += 1
-        return Frame(Region(0, 0, 1000, 1000), 1, None, f"pic{self.frames}")
+        return Frame(Region(0, 0, 1000, 1000), 1, None, "pic" if self.still else f"pic{self.frames}", front=self.window)
 
     def part(self, frame, point):
         return Frame(frame.region, 1, None, "close", frame.region.part(*point, 200))
@@ -290,6 +295,99 @@ def test_the_loop_ends_by_itself():
 
     d = Desk()
     assert agent(d, "enter", hear=spoke)[0].run("x").status == "stopped" and d.did == []
+
+
+def test_half_a_line_is_not_done():
+    d = Desk()
+
+    def cut(lines):
+        lines.on_delta("click 1,1\nclick 412,63")
+        lines.cut = True
+        return "click 1,1\nclick 412,63"
+
+    a, seen = agent(d, cut, "stop ok")
+    assert a.run("x").status == "done" and [s["points"] for s in d.did] == [[[1.0, 1.0]]]
+    assert "cut off" in seen[1][-1]["content"][0]["text"] and "click 412,63" in seen[1][-1]["content"][0]["text"]
+    got: list[str] = []
+    s = Lines(got.append, lambda: False)
+    s.cut = True
+    s.finish("enter\nstop Bit")  # it came whole, and ends in the middle of its last sentence
+    assert got == ["enter", "stop Bit"]
+
+
+@pytest.mark.parametrize("finish, cut", [("length", True), ("cut", True), ("stop", False), ("", False)])
+def test_the_provider_says_whether_the_answer_was_whole(finish, cut):
+    from types import SimpleNamespace as NS
+
+    lines = Lines(lambda line: None, lambda: False)
+    flow.router_ask(NS(chat=lambda *a, **k: NS(text="enter", finish=finish)))([], lines)
+    assert lines.cut is cut
+
+
+def test_nothing_is_typed_into_a_window_that_came_to_the_front_by_itself():
+    d = Desk()
+    frame = d.frame()
+    d.window = 9
+    reply, h = hand(d, "text gizli", "enter", frame=frame)
+    assert d.did == [] and "another window" in reply.missed[0] and h.error is None
+    now = [0.0]
+    h = Hand(d, frame, [], lambda s: None, 0, lambda: now[0])
+    h._do(read("click 1,1"))  # ALICE's own click may open one
+    h._do(read("text a"))
+    d.window, now[0] = 11, 60.0
+    with pytest.raises(why.Failed):
+        h._do(read("enter"))
+    d.window = 0  # it can't be told
+    h._do(read("enter"))
+    assert [x["do"] for x in d.did] == ["click", "type", "key"]
+
+
+def test_what_follows_the_windows_key_waits_for_the_start_menu():
+    d, at = Desk(), []
+    real_step = d.step
+
+    def step(frame, raw):
+        if raw.get("keys") == "win":
+            threading.Timer(0.2, lambda: setattr(d, "window", 8)).start()
+        at.append((raw["do"], d.window))
+        return real_step(frame, raw)
+
+    d.step = step
+    reply, _h = hand(d, "win", "text notepad")
+    assert at == [("key", 7), ("type", 8)] and not reply.missed
+
+
+def test_the_same_message_is_not_sent_twice_without_a_second_look():
+    d = Desk()
+    send = "click 5,5\ntext geliyorum\nenter\n"
+    a, seen = agent(d, send, send, "stop ok")
+    assert a.run("x").status == "done" and [x["do"] for x in d.did] == ["click", "type", "key", "click"]
+    assert "typed and sent just before" in seen[2][-1]["content"][0]["text"]
+    d = Desk()  # written once more after that look: it is meant
+    a, _seen = agent(d, send, send, send, "stop ok")
+    assert a.run("x").status == "done" and [x["do"] for x in d.did].count("type") == 2
+
+
+def test_a_job_that_repeats_itself_on_a_still_screen_ends():
+    d = Desk()
+    d.still = True
+    a, seen = agent(d, *["click 1,1"] * 20)
+    res = a.run("x")
+    assert res.status == "fail" and len(d.did) == flow.OVER and "Try another way" in seen[flow.STILL][-1]["content"][0]["text"]
+    d = Desk()  # something changes with every press: a stepper, a game
+    assert agent(d, *["click 1,1"] * 20)[0].run("x", max_steps=9).status == "max_steps" and len(d.did) == 9
+    d = Desk()
+    d.still = True  # it waits for something
+    assert agent(d, *["wait 1000"] * 20)[0].run("x", max_steps=9).status == "max_steps"
+
+
+def test_one_digit_is_a_change_and_the_clock_is_not():
+    a = Image.new("RGB", (1000, 1000), "white")
+    digit, clock = a.copy(), a.copy()
+    digit.paste("black", (500, 500, 504, 510))
+    clock.paste("black", (900, 960, 960, 990))
+    f = [Frame(Region(0, 0, 1000, 1000), 1, raw, "") for raw in (a, digit, clock)]
+    assert flow._alike(f[0], f[2]) and not flow._alike(f[0], f[1])
 
 
 # ------------------------------------------------------------------ with the real hands

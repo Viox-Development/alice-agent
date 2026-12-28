@@ -2093,6 +2093,10 @@ class AppState:
             if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
                 return {"ok": False, "error": _("stop the current job first")}
             if chat is not None:
+                if chat.live:
+                    from alice.app import live as live_bar
+
+                    live_bar.guide_control(chat, "stop")
                 agent = chat.agent
                 agent.reset()
                 agent.stats = {k: 0 for k in agent.stats}
@@ -2222,6 +2226,10 @@ class AppState:
             # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
             chat.stopped_turn = chat.turn_no
             chat.agent.stop()
+            if chat.live:
+                from alice.app import live as live_bar
+
+                live_bar.guide_control(chat, "stop")
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
@@ -3024,6 +3032,7 @@ class AppState:
         ("voice", "follow_up"): (0, 3, 5),
         ("voice", "live_backend"): ("auto", "chatgpt", "gemini"),  # who hears "Hey Alice" (#1686)
         ("voice", "live_prepare"): (True, False),  # read the window while the user talks (#1360)
+        ("voice", "input_device"): "device",  # which microphone listens
         ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
@@ -3077,6 +3086,7 @@ class AppState:
         ("computer_use", "stream_commands"): (True, False),
         ("computer_use", "background_mode"): (True, False),
         ("safety", "kill_switch"): (True, False),
+        ("safety", "hide_password_managers"): (True, False),
         ("safety", "never_capture_apps"): "names",
         ("safety", "private_target_only"): "names",
     }
@@ -4077,6 +4087,9 @@ class AppState:
         (alice/app/live_voice.py).
         timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
         alice/telemetry/request.py)."""
+        from alice.app import live as live_bar
+        from alice.modes.policy import current_mode
+
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
@@ -4111,7 +4124,10 @@ class AppState:
             floor.stop_all(floor.BAR)
             self.stop(chat.sid)
             return True, None
+        if chat.live and not background and not images and live_bar.guide_word(chat, text):
+            return True, None
         if chat.live and not chat.busy and not background and not images and stop_words(text):
+            live_bar.guide_control(chat, "stop")
             # Nothing runs here: it is for ALICE's voice or for work begun elsewhere (#1640)
             floor.stop_all(floor.BAR)
             chat.ui.publish({"type": "live_said", "text": _("Stopped")})
@@ -4187,6 +4203,12 @@ class AppState:
             self.live_voice.begin(chat, "", "")
             if chat.agent.pilot is not None:
                 clock.via = "one-model"
+        elif not (chat.live or background or files or images or client) and prompt == text:
+            from alice.app.live_voice import plain_first
+
+            chat.agent.first = plain_first(chat, said)
+        if chat.live and not background and current_mode(chat.ctx) == "guide":
+            note = f"{note}\n{live_bar.GUIDE_NOTE}" if note else live_bar.GUIDE_NOTE
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files)
         return True, None
@@ -6379,6 +6401,21 @@ def make_handler(state: AppState):
 
                         live.spoken(state)
                     return self._json(state.live_voice_action(p.rsplit("/", 1)[1], d))
+                if p == "/api/live/insert":  # the bar's answer, typed into the field the user is in
+                    from alice.app import live
+                    from alice.tools.base import ToolError
+
+                    if not self._this_computer():
+                        return self._json({"ok": False, "error": "local only"}, 403)
+                    try:
+                        live.insert(state, str(d.get("text") or ""))
+                        return self._json({"ok": True})
+                    except ToolError as e:
+                        return self._json({"ok": False, "error": str(e)}, 409)
+                if p == "/api/live/guide":  # Next and Stop of the step-by-step guide in the bar
+                    from alice.app import live
+
+                    return self._json({"ok": live.guide_control(state.live, str(d.get("action") or ""))})
                 if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
                     from alice.app import live
 

@@ -16,6 +16,7 @@ const live = {
   // alone: this answer is whole, nothing is added to it
   you: "", lead: "", piece: "", alone: false,
   steps: [], reply: "", replyErr: false, replyStays: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
+  guide: null,  // the step the user is on in a guide they do themselves: {n, total, text, wrong}
   // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
   autoStop: 0, early: 0,
   // ask before each step (#1560): every click, key or typing waits for the user's Allow
@@ -33,6 +34,7 @@ const live = {
   // the microphone stays open and the one live model listens until it is pressed again (#1590)
   ear: false,
   one: false,  // [live] one_model is on: the sound goes to it and to nobody else
+  input: "",  // the microphone chosen in Settings, "" = the system's own
   opens: false,  // without it: a press opens the microphone for ChatGPT's live voice until the next one, the same way
   oneKey: false,  // there is a Gemini key, so it can be turned on in the menu
   // what the open microphone hears (Ear in alice/voice/one_model_bar.py): {state, said}; and what is wrong with the
@@ -274,6 +276,12 @@ function applyState(s, since) {
   if (typeof s.opens === "boolean") live.opens = s.opens;
   if (typeof s.one_key === "boolean") live.oneKey = s.one_key;
   if (typeof s.beside === "number") live.beside = s.beside;
+  if (typeof s.input === "string") live.input = s.input;
+  if ("guide" in s) {
+    if (s.guide && (!live.guide || s.guide.n !== live.guide.n)) live.cardHidden = false;
+    live.guide = s.guide;
+    if (s.guide_end === "finished") note(_("That was the last step"));
+  }
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -756,6 +764,27 @@ const micName = (stream) => {
   return t ? t.label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "").slice(0, 80) : "";
 };
 
+// The microphone chosen in Settings. Unplugged, or not known by that name here: the system's own
+async function micOf(how) {
+  if (!live.input) return navigator.mediaDevices.getUserMedia({ audio: how });
+  const same = (a, b) => a.toLowerCase().startsWith(b.toLowerCase()), clean = (l) => l.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
+  const find = async () => (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === "audioinput"
+    && !["default", "communications"].includes(d.deviceId) && d.label && same(clean(d.label), live.input));
+  let d = null;
+  try { d = await find(); } catch { /* the system's own */ }
+  if (d) {
+    try { return await navigator.mediaDevices.getUserMedia({ audio: { ...(how === true ? {} : how), deviceId: { exact: d.deviceId } } }); }
+    catch (e) { if (e.name === "NotAllowedError") throw e; }
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: how });
+  if (d) return stream;
+  // names are only told once a microphone was allowed: now it can be found
+  try { d = await find(); } catch { return stream; }
+  if (!d) return stream;
+  stream.getTracks().forEach((t) => t.stop());
+  return navigator.mediaDevices.getUserMedia({ audio: { ...(how === true ? {} : how), deviceId: { exact: d.deviceId } } });
+}
+
 /* ------------------------------------------------------------------ one live model (#1590)
    With it on there is one way for the sound, the way Google's own example has it: the microphone as the browser gives it,
    16 kHz PCM16 from the audio thread, straight on to the service, which alone decides what is speech. No speech-to-text,
@@ -764,7 +793,7 @@ const ONE_RATE = 16000;
 // {name, rate, end(), close()}; onPiece(pcm, loudest) for every piece, at `rate`. plain: without the browser's cleaning, and
 // taken at the device's own rate, as some WebViews give silence at another one. raw: the wave as it is, also without the gain
 async function capture(rate, plain, onPiece, onEnd, raw) {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: plain || raw ? { echoCancellation: false, noiseSuppression: false, autoGainControl: !raw } : true });
+  const stream = await micOf(plain || raw ? { echoCancellation: false, noiseSuppression: false, autoGainControl: !raw } : true);
   let ctx = null;
   for (const t of stream.getTracks()) t.addEventListener("ended", () => onEnd && onEnd());  // unplugged, or taken back by the system
   const close = () => {
@@ -1068,7 +1097,7 @@ async function startRec(open) {
     // echoCancellation "all" (what other apps play too) is not asked for: with a video or a game playing it can take the
     // user's own voice away as well. plainMic: the browser's cleaning gave nothing but zeros, so the sound is taken as it is.
     const clean = !plainMic;
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: true } });
+    stream = await micOf({ echoCancellation: clean, noiseSuppression: clean, autoGainControl: true });
     // the ring around ALICE follows the voice's level: it moves only while someone speaks
     ctx = new AudioContext();
     if (ctx.state === "suspended") ctx.resume();  // opened with the talk key: no click in the page yet
@@ -1243,6 +1272,25 @@ document.addEventListener("drop", (e) => {  // never the browser's own: it would
 });
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
 $("#askNo").addEventListener("click", () => live.ask && answer(live.ask.id, "n"));
+for (const [id, action] of [["guideNext", "next"], ["guideStop", "stop"]]) $("#" + id).addEventListener("click", () => { api("/api/live/guide", { action }); giveBack(); });
+// What she wrote for the user, without the words around it when it stands in a block of its own
+function answerText() {
+  const box = $("#reply"), blocks = box.querySelectorAll ? box.querySelectorAll("pre") : [];
+  const from = blocks.length === 1 ? blocks[0] : box;
+  return (from.innerText || from.textContent || "").trim();
+}
+$("#copy").addEventListener("click", async () => {
+  const text = answerText();
+  try { await navigator.clipboard.writeText(text); }
+  catch { note(_("It couldn't be copied")); return; }
+  note(_("Copied"));
+});
+$("#insert").addEventListener("click", async () => {
+  const text = answerText();
+  giveBack();
+  const r = await api("/api/live/insert", { text });
+  note(r && r.ok ? _("Written") : (r && r.error) || _("Something went wrong"));
+});
 $("#planYes").addEventListener("click", () => answerPlan(true));
 $("#planNo").addEventListener("click", () => answerPlan(false));
 q.addEventListener("input", () => { live.note = ""; drawBar(); });

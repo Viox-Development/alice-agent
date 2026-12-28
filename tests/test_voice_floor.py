@@ -241,7 +241,7 @@ def test_a_stop_clears_the_sentences_waiting_on_the_phone(setup):  # noqa: F811
 def test_the_page_takes_the_floor_from_the_first_moment(tmp_path):
     js = (STATIC / "live.js").read_text(encoding="utf-8")
     start = js[js.index("async function startRec"):]
-    assert start.index("hold(true)") < start.index("getUserMedia")
+    assert start.index("hold(true)") < start.index("micOf(")
     f = tmp_path / "h.js"
     f.write_text("const calls = [], api = (p, b) => calls.push(b);\n" + js[js.index("let holding = 0;"):js.index("async function startRec")]
                  + "hold(true); hold(false, true); hold(false); console.log(JSON.stringify(calls));", encoding="utf-8")

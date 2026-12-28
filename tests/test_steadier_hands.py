@@ -611,12 +611,18 @@ def test_the_ring_round_the_field_that_had_the_keyboard_is_no_other_thing(look):
     assert look.check().landing(640, 300) == "" and look.check().landing(550, 300) == ""
 
 
-def test_a_click_on_a_toolbar_button_leaves_the_keyboard_in_the_field_and_another_button_takes_it():
+def test_a_click_on_a_toolbar_button_leaves_the_keyboard_in_the_field_and_another_button_takes_it(monkeypatch):
+    now = [0.0]  # a clock of its own: on a busy computer a sleep of 0.02 s took longer than the whole 0.15 s
+    monkeypatch.setattr(typed, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def pause(seconds):
+        now[0] += seconds
+
     doc, bold = field(rect=(0, 100, 900, 600)), typed.Focus(kind=50000, rect=(10, 10, 40, 40))
-    f, wrong = typed.ready((20, 20), lambda: doc, lambda at: bold, time.sleep)
+    f, wrong = typed.ready((20, 20), lambda: doc, lambda at: bold, pause)
     assert f is doc and not wrong
     looks = [doc, doc, bold]
-    got = typed.ready((20, 20), lambda: looks.pop(0) if len(looks) > 1 else looks[0], lambda at: bold, time.sleep)
+    got = typed.ready((20, 20), lambda: looks.pop(0) if len(looks) > 1 else looks[0], lambda at: bold, pause)
     assert "button" in got[1]
 
 

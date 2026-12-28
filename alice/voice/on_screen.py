@@ -21,7 +21,7 @@ WRONG_TOOLS = {"youtube", "browser", "web_search", "web_fetch", "windows", "thin
                "spotify", "media"}
 # ...but not when they do what was said: these actions act on something already open.
 RIGHT_ACTIONS = {"seek", "play_pause", "next", "prev", "previous", "pause", "resume", "stop", "volume", "mute", "close",
-                 "minimize", "maximize", "focus", "switch_tab", "list", "move", "snap", "click"}
+                 "minimize", "maximize", "left", "right", "other_screen", "focus", "switch_tab", "list", "move", "snap", "click"}
 
 TOOL = {
     "type": "function",
@@ -52,18 +52,37 @@ def reflex_args(goal: str, text: str = "") -> dict[str, Any]:
 
 def plain_args(words: str, ctx: Any, cfg: Any) -> dict[str, Any] | None:
     """The `reflex` arguments when the words alone say the whole step and it can be done here and now: "aşağı kaydır",
-    "sonraki sekme", "Spotify'ı aç" (alice/reflex/instant.py). Only in Drive: Guide shows, Preview plans, and Background
-    leaves the window in front alone, so there the chat model decides as before."""
+    "sonraki sekme", "Spotify'ı aç" (alice/reflex/instant.py). Only in Drive: Preview plans, and Background leaves the window
+    in front alone, so there the chat model decides as before. Guide shows: "kaydet nerede?" is answered there too."""
     from alice.feature_flags import enabled
     from alice.modes.policy import current_mode
     from alice.reflex import instant
 
-    if current_mode(ctx) != "drive" or not enabled("instant_commands", cfg):
+    mode = current_mode(ctx)
+    if mode not in ("drive", "guide") or not enabled("instant_commands", cfg):
         return None
     plan = instant.match_instant_command(words)
-    if plan is None or not instant.resolvable(plan):
+    if plan is None or mode == "guide" and plan.kind != "show" or not instant.resolvable(plan):
         return None
     return reflex_args(" ".join(words.split()))
+
+
+def ready_step(agent: Any, words: str) -> dict[str, Any] | None:
+    """For "Hey Alice" without a live model: the first step of the turn where nobody has to think about it, the time or one plain
+    command. Before, each of them waited for a chat model, and with none to be reached nothing opened."""
+    import time
+
+    from alice.voice import clock
+    from alice.voice.live_command import _call
+
+    try:
+        if told := clock.answer(words):
+            return {"role": "assistant", "content": told}
+        ctx = agent.ctx
+        args = plain_args(words, ctx, getattr(ctx, "config", None)) if "reflex" in agent.tools else None
+    except Exception:  # noqa: BLE001 - the model decides, as before
+        return None
+    return {"role": "assistant", "content": "", "tool_calls": [_call("reflex", args)], "_close": True, "_at": time.monotonic()} if args else None
 
 
 def reroute(name: str, args: dict[str, Any], heard: str) -> dict[str, Any] | None:

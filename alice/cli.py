@@ -224,10 +224,11 @@ class RichUI:
         self._live_stop()
         color = "red" if risk == "danger" else ("magenta" if risk == "send" else "yellow")
         console.print(f"[{termui.GOLD}]{termui.LIGHT}[/] [{color}]" + _("Permission needed") + f"[/] [bold]{name}[/] ({risk})\n  {escape(summary)}")
+        _drop_typed()
         while True:
             ans = console.input("  " + _("[bold][y][/]yes  [bold][n][/]no  [bold][a][/]always this session  "
                                               "[bold][p][/]always in this project (saved)") + " > ").strip().lower()
-            if ans in ("y", "e", "evet", "yes", ""):
+            if ans in ("y", "e", "evet", "yes") or not ans and risk not in ("danger", "send"):
                 return "y"
             if ans in ("n", "h", "hayır", "no"):
                 return "n"
@@ -254,6 +255,24 @@ class RichUI:
         self._spin_stop()
         color = {"err": termui.RED, "warn": termui.GOLD}.get(level_of(msg, level), "dim")
         console.print(f"[{color}]{termui.LIGHT} {escape(msg)}[/]")
+
+
+def _drop_typed() -> None:
+    """Forget what was typed before a question was there to be answered: an Enter pressed too early is no yes."""
+    try:
+        if not sys.stdin.isatty():
+            return  # answers from a pipe
+        if sys.platform == "win32":
+            import msvcrt
+
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+        else:
+            import termios
+
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (OSError, ValueError, ImportError, AttributeError):
+        pass  # no console: nothing waits there
 
 
 class JsonUI:

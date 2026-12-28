@@ -192,7 +192,7 @@ class SystemPanel:
         return bool(self.restart_core())
 
     def view(self) -> dict[str, Any]:
-        from alice.voice.audio import mic_available
+        from alice.voice.audio import input_names, mic_available
 
         st = service.read_state()
         v = self.cfg.data.get("voice", {})
@@ -207,7 +207,7 @@ class SystemPanel:
             "core": {"running": bool(st.get("running")), "pid": st.get("pid"), "mode": st.get("mode"),
                      "forced": st.get("forced"), "voice": st.get("voice"), "busy": self._busy,
                      "autostart": service.autostart_path().exists()},
-            "voice": {"enabled": bool(v.get("enabled")), "mic": mic_available(), "stt": stt,
+            "voice": {"enabled": bool(v.get("enabled")), "mic": mic_available(), "inputs": input_names(), "stt": stt,
                       "wake_phrase": bool(v.get("wake_phrase", True)), "ptt_key": str(v.get("ptt_key", "") or "")},
             "packages": [{"name": m, "why": _(why), "ok": importlib.util.find_spec(m) is not None} for m, why in OPTIONAL],
             "installed": dict(self.installed),

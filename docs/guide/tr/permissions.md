@@ -95,6 +95,9 @@ private_target_only = ["Signal"]                # yalnız adını söylersen
 
 Ad, pencere başlığının ya da programın adının bir parçasıyla eşleşir.
 
+Şifre yöneticileri (1Password, Bitwarden, KeePass, Proton Pass ve diğerleri) listeye yazmadan da gizlidir; görevde adını
+söylersen görür. `[safety]` altında `hide_password_managers = false` bunu kapatır.
+
 ## Senin adına ne yaptı
 
 Başkasına gönderdiği her şey yazısıyla birlikte bilgisayarındaki bir günlükte: Ayarlar → Sistem → **Etkinlik** ya da

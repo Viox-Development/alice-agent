@@ -155,7 +155,8 @@ def test_the_sandbox_hides_other_programs_key_files_too(tmp_path, monkeypatch):
     (tmp_path / ".git-credentials").write_text("https://u:t@github.com", encoding="utf-8")
     hidden = set(sandbox.secret_paths())
     assert {tmp_path / ".ssh", tmp_path / ".config" / "gh", tmp_path / ".git-credentials"} <= hidden
-    assert tmp_path / ".aws" not in hidden  # only what exists
+    # Only what exists; macOS has rules about paths, which also cover a file written while the command runs
+    assert (tmp_path / ".aws" in hidden) is (sandbox.sys.platform == "darwin")
 
 
 class Fake:

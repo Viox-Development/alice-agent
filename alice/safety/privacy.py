@@ -21,6 +21,7 @@ Raw frames and audio are not kept on disk unless `[safety] debug_trace = true` (
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -38,10 +39,27 @@ Rect = tuple[int, int, int, int]  # left, top, right, bottom in screen pixels
 class CapturePolicy:
     never: tuple[str, ...] = ()
     private: tuple[str, ...] = ()
+    vaults: bool = False  # password managers are private too, without being listed
 
     @property
     def active(self) -> bool:
+        return bool(self.never or self.private or self.vaults)
+
+    @property
+    def listed(self) -> bool:
+        """Did the user name apps? Where a system doesn't tell which windows are open, only then is a step refused for it."""
         return bool(self.never or self.private)
+
+
+# Password managers' own programs. Known by the program alone: a page about one, or a vault's web page, has its name in the title as well.
+VAULTS = frozenset("1password bitwarden keepass keepassxc dashlane lastpass nordpass protonpass enpass roboform keeperpasswordmanager "
+                   "passwords buttercup passwarden".split())
+
+
+def vault(process: str) -> str:
+    """The name of the password manager this program is, "" for any other."""
+    name = re.sub(r"[^a-z0-9]", "", (process or "").lower().removesuffix(".exe"))
+    return name if name in VAULTS else ""
 
 
 @dataclass(frozen=True)
@@ -70,7 +88,8 @@ def _safety(cfg: Any) -> dict[str, Any]:
 
 def policy_from(cfg: Any) -> CapturePolicy:
     sec = _safety(cfg)
-    return CapturePolicy(_names(sec.get("never_capture_apps")), _names(sec.get("private_target_only")))
+    return CapturePolicy(_names(sec.get("never_capture_apps")), _names(sec.get("private_target_only")),
+                         _truthy(sec.get("hide_password_managers", True)))
 
 
 def _truthy(value: Any) -> bool:
@@ -119,18 +138,33 @@ def excluded_app(win: WindowInfo, pol: CapturePolicy, target: str = "") -> str:
     app = matching_app(pol.never, win.title, win.process)
     if app:
         return app
-    app = matching_app(pol.private, win.title, win.process)
+    app = matching_app(pol.private, win.title, win.process) or (vault(win.process) if pol.vaults else "")
     if app and not _named_by(target, app):
         return app
     return ""
 
 
 # ------------------------------------------------------------------ window lists
-def _windows_win32() -> list[WindowInfo] | None:
+def program(handle: int, names: dict[int, str]) -> str:
+    """Windows: the program a window belongs to, "Discord.exe"; "" when Windows doesn't tell. `names`: the ones already asked for."""
     import ctypes
     import ctypes.wintypes as wintypes
 
     import psutil
+
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid))  # type: ignore[attr-defined]
+    if pid.value not in names:
+        try:
+            names[pid.value] = psutil.Process(pid.value).name()
+        except psutil.Error:
+            names[pid.value] = ""
+    return names[pid.value]
+
+
+def _windows_win32() -> list[WindowInfo] | None:
+    import ctypes
+    import ctypes.wintypes as wintypes
 
     u32 = ctypes.windll.user32  # type: ignore[attr-defined]
     fg = u32.GetForegroundWindow()
@@ -145,14 +179,7 @@ def _windows_win32() -> list[WindowInfo] | None:
             return True
         buf = ctypes.create_unicode_buffer(256)
         u32.GetWindowTextW(h, buf, 256)
-        pid = wintypes.DWORD()
-        u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-        if pid.value not in names:
-            try:
-                names[pid.value] = psutil.Process(pid.value).name()
-            except psutil.Error:
-                names[pid.value] = ""
-        out.append(WindowInfo(buf.value, names[pid.value], (r.left, r.top, r.right, r.bottom),
+        out.append(WindowInfo(buf.value, program(h, names), (r.left, r.top, r.right, r.bottom),
                               h == fg or u32.GetAncestor(fg, 3) == h, int(h)))
         return True
 
@@ -292,6 +319,8 @@ def guard_shot(shot: Any, target: str = "", pol: CapturePolicy | None = None,
         return shot
     wins = visible_windows() if windows is False else windows
     fg = foreground_window() if wins is None else None
+    if not any(excluded_app(w, pol, target) for w in (wins if isinstance(wins, list) else [fg] if fg is not None else [])):
+        return shot
     left, top = int(shot.pos.left), int(shot.pos.top)
     w, h = int(shot.size.width), int(shot.size.height)
     areas = masked_areas(pol, (left, top, left + w, top + h), wins if isinstance(wins, list) else None, fg, target)
@@ -335,13 +364,15 @@ def check_target(cfg: Any, title: str = "", goal: str = "", foreground: WindowIn
                     "looks at it. Ask the user to do this step themselves.")
     fg = foreground_window() if foreground is False else foreground
     if not title.strip():
+        if fg is None and not pol.listed:
+            return ""
         if fg is None:
             return ("cannot tell which window is in front, and [safety] never_capture_apps / private_target_only are "
                     "set: give the target window's title")
         app = excluded_app(fg, pol, target)
         if app:
             return (f"the window in front ('{fg.title or fg.process}') is '{app}', excluded by [safety] "
-                    "never_capture_apps / private_target_only: ALICE does not look at it. Bring the target window to "
+                    "never_capture_apps / private_target_only / hide_password_managers: ALICE does not look at it. Bring the target window to "
                     "the front and give its title, or ask the user to do this step themselves.")
     return ""
 

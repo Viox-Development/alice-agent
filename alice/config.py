@@ -302,6 +302,9 @@ kill_switch = true
 never_capture_apps = []
 # Apps ALICE sees only when the task names them as its target ("fill the form in KeePass"); blacked out otherwise.
 private_target_only = []
+# Password managers' own windows (1Password, Bitwarden, KeePass...) are private too, without being listed: blacked out unless
+# the task names them. false: ALICE sees them like any other app.
+hide_password_managers = true
 # true keeps raw recordings for debugging (the last sentences' audio in ~/.alice/voice/recent). Off: raw audio and
 # screenshots are never written to disk.
 debug_trace = false
@@ -347,6 +350,8 @@ resume_after = 2.5
 [voice]
 # true: the core (alice core run) also starts the voice assistant and reads notifications aloud.
 enabled = false
+# The microphone "Hey Alice" and the ALICE Live bar listen to, by its name. "": the one the system uses. Settings -> Voice.
+input_device = ""
 # live: after "Hey Alice", a live voice-to-voice conversation with Gemini Live (~0.5 s, can be interrupted, natural
 # voice). classic: speech to text -> model -> voice. If Live can't start (internet/quota), it falls back to classic for
 # 5 min.
