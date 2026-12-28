@@ -305,7 +305,11 @@ class CouncilTool(Tool):
                     rules=rules)
         snap = c.run()
         ctx.emit(_("the council reached its decision"))
-        return ToolResult(report(snap))
+        from alice import guard
+
+        if c.outside:
+            guard.mark(ctx, c.outside)
+        return ToolResult(guard.result(c.outside, report(snap)))
 
 
 TOOLS = [RunPlan(), TaskControl(), TeamTool(), CouncilTool()]

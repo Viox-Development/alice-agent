@@ -343,7 +343,7 @@ def render_features(features: list[dict]) -> str:
             if f.get("settings"):
                 rows.append(("Settings", ", ".join(f["settings"])))
             if f.get("extra"):
-                rows.append(("Install", f'`pip install "alice-harness[{f["extra"]}]"` (or pick it in the setup wizard)'))
+                rows.append(("Install", f'pick it in the setup wizard, or `pip install -e ".[{f["extra"]}]"` in the folder ALICE is installed in'))
             if f.get("platforms"):
                 names = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
                 rows.append(("Platforms", ", ".join(names[p] for p in f["platforms"] if p in names) + " only"))

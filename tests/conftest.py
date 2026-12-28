@@ -239,6 +239,16 @@ def _too_long_ids(ids: list[str]) -> list[str]:
 
 
 @pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session):
+    """Not only while a test runs: a thread it left behind showed a real notification on the developer's desktop between
+    two tests, when that test's patches were gone. (The test files have imported the real functions by now.) True: shown,
+    so that no other way is tried."""
+    from alice import winident
+
+    winident.toast = lambda title, body="", on_click=None: True
+    winident.register = lambda icon=None: False
+
+
 def pytest_collection_modifyitems(config, items):
     if long := _too_long_ids([it.nodeid for it in items]):
         raise pytest.UsageError("give these parameters short ids=, their test ids are too long for Windows:\n" + "\n".join(long))

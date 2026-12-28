@@ -15,7 +15,7 @@
 #   config    config.toml sections it reads ("providers" covers every [providers.*] table)
 #   commands  `alice <command>` subcommands that belong to it
 #   settings  Settings window pages, written "Group → Page" as the window shows them
-#   extra     the pip extra it needs (pip install "alice-harness[<extra>]"), if any
+#   extra     the pip extra it needs (pip install -e ".[<extra>]"), if any
 #   platforms only when it does not work on all three of Windows, macOS and Linux
 #   docs      pages that describe it (a page may carry a #heading); empty = no page yet, listed as a gap
 

@@ -1211,8 +1211,13 @@ class Agent:
     def _run_turn(self, user_text: str, max_steps: int | None, images: list[str] | None, recall: str) -> str:
         from alice.mentions import expand_mentions
 
-        content_text = user_text if self.cloud else expand_mentions(user_text, self.ctx.cwd)
         pastes = self.pastes.pop(user_text, None)
+        content_text = user_text
+        if self._users_own(user_text):  # "@path" opens a file: not when a page, a mail or a model wrote it
+            typed = user_text
+            for p in pastes or ():
+                typed = typed.replace(p, " ")
+            content_text += expand_mentions(typed, self.ctx.cwd)[len(typed):]
         if pastes:
             content_text = tag_pastes(content_text, pastes)
         if recall:
@@ -2948,12 +2953,19 @@ class Agent:
             return ""
         return f" Other models you can give them: {', '.join(others)}." if others else ""
 
+    def _users_own(self, text: str) -> bool:
+        """Did the user write this message? Not a subagent's brief, a result, a feed, or what another chat sent."""
+        from alice import guard
+
+        return not (self.cloud or self.is_child or self.ctx.state.get("msg_note") or thinking.from_background(text)
+                    or guard.carried(text))
+
     def _mark_background(self, text: str) -> None:
         """A workflow's, subagent's or task's result that contains outside content arrives as a message, not as a tool
         result: the turn that reads it counts as tainted all the same (see guard)."""
         from alice import guard
 
-        if thinking.from_background(text) and (source := guard.carried(text)):
+        if source := guard.carried(text):  # also in what a feed, a task or a rule starts a turn with (alice/core)
             guard.mark(self.ctx, source)
 
     def _cache_ttl_choice(self) -> str:

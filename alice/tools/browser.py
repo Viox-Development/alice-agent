@@ -341,7 +341,9 @@ class BrowserSession:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as e:
-            raise ToolError("playwright is not installed: pip install 'alice-harness[browser]' && playwright install chromium") from e
+            from alice.deps import install_line
+
+            raise ToolError(f"playwright is not installed: {install_line('browser')} && playwright install chromium") from e
         self._pw = sync_playwright().start()
         _register_exit_cleanup()
         self.driver_pid = _driver_pid(self._pw)
@@ -767,6 +769,67 @@ def unseen(ctx: ToolContext, action: str) -> str:
             "(do: scroll, at the place) or reflex.")
 
 
+# What pressing this element would do, in the words on it. "" for a link to another page: reading a page about "deleting
+# files" is not deleting them.
+BUTTON_JS = """el => {
+  const b = el.closest('button,[role=button],[role=menuitem],[role=switch],input,summary,a') || el;
+  if (b.tagName === 'A' && b.getAttribute('role') !== 'button' && /^(https?:|\\/|\\?|[\\w.-]+\\/)/i.test(b.getAttribute('href') || '')) return ['', ''];
+  if (b.tagName === 'INPUT' && !['submit', 'button', 'image'].includes(b.type)) return ['', ''];
+  const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || b.alt || '').trim();
+  return [t.length > 80 ? '' : t, 'button'];
+}"""
+FIELD_JS = """el => [(el.getAttribute('aria-label') || el.placeholder || el.name || '').slice(0, 80),
+  (el.type || '').toLowerCase() === 'password' ? 'password' : 'edit']"""
+# Enter in a field presses its form's button.
+SUBMIT_JS = """el => {
+  const own = el.closest('button,[role=button],input[type=submit]');
+  const b = own || (el.tagName !== 'TEXTAREA' && el.form && el.form.querySelector('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]'));
+  if (!b) return ['', ''];
+  const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || '').trim();
+  return [t.length > 80 ? '' : t, 'button'];
+}"""
+
+
+def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> None:
+    """A button that sends, pays or deletes and a password field: the user's yes first, as before a click with the mouse
+    (alice/tools/hands.py). Where the page doesn't say what it is, nothing is asked."""
+    from alice.safety import asked
+    from alice.safety.gate import SafetyGate
+
+    try:
+        name, role = loc.evaluate(script, timeout=2000)
+    except Exception:  # noqa: BLE001 - gone, or nothing has the focus: the action itself says so
+        return
+    if name or role == "password":
+        asked.must_pass(ctx, SafetyGate().check(action, label=str(name), role=str(role)))
+
+
+def _may_open(ctx: ToolContext, url: str) -> None:
+    """Web addresses, and files of the folder the chat works in (a page it has written). Any other file of the computer
+    is for read_file, which knows the key files; the browser would show them to whoever asked for it."""
+    from urllib.request import url2pathname
+
+    from alice.app.builtin_browser import _scheme
+    from alice.permissions import _inside, _reads_secret, _work_roots
+    from alice.tools.github import SECRET_FILES
+
+    scheme = _scheme(url)
+    if scheme in ("", "http", "https") or url.strip().lower() == "about:blank" or "." in scheme or scheme == "localhost":
+        return
+    if scheme == "file":
+        from pathlib import Path
+        from urllib.parse import urlsplit
+
+        u = urlsplit(url.strip())
+        if not u.netloc or u.netloc.lower() == "localhost":
+            path = Path(url2pathname(u.path)).resolve()
+            if (any(_inside(path, r) for r in _work_roots(ctx)) and not _reads_secret({"path": str(path)}, ctx)
+                    and not SECRET_FILES.search(path.as_posix())):
+                return
+        raise ToolError("the browser opens only files in the folder this chat works in; use read_file for another one")
+    raise ToolError(f"the browser does not open {scheme}: addresses")
+
+
 class Browser(Tool):
     name = "browser"
     untrusted = True
@@ -953,6 +1016,7 @@ class Browser(Tool):
         if action == "goto":
             if not url:
                 raise ToolError("goto needs url")
+            _may_open(ctx, url)
             if "://" not in url:
                 url = "https://" + url
             if b.attached:  # the user's own browser: use the open site tab, do not open a new one every time
@@ -988,6 +1052,7 @@ class Browser(Tool):
 
             loc = b.locator(element_id)
             loc.scroll_into_view_if_needed(timeout=5000)
+            _ask_first(ctx, "click", loc, BUTTON_JS)
             # If the HUD is on, show where it will click first, as long as the Drive speed says (#1597).
             shown = time.monotonic() if mark_on_hud(b, loc, _("clicking")) else None
             before = _dom_signature(b)
@@ -1018,6 +1083,9 @@ class Browser(Tool):
             from alice.reflex.verify import verify_text
 
             loc = b.locator(element_id)
+            _ask_first(ctx, "type", loc, FIELD_JS)
+            if submit:
+                _ask_first(ctx, "click", loc, SUBMIT_JS)
             mark_on_hud(b, loc, _("typing"))
             typed = "" if text is None else str(text)
             loc.fill(typed, timeout=8000)
@@ -1049,6 +1117,8 @@ class Browser(Tool):
             from alice.reflex.verify import verify_change
 
             keys = str(keys or "Enter")
+            if keys.strip().lower() in ("enter", "return", "numpadenter", "space", " "):
+                _ask_first(ctx, "click", page.locator(":focus").first, SUBMIT_JS if "nter" in keys.lower() else BUTTON_JS)
             before = _dom_signature(b)
             page.keyboard.press(keys)
             page.wait_for_timeout(500)

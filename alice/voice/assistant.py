@@ -1380,8 +1380,10 @@ class VoiceAssistant:
                 mic = cm.__enter__()
             except ImportError as e:
                 voice_log(f"the microphone cannot be used: {e}")
+                from alice.deps import install_line
+
                 self._trouble(_("the microphone can't be used ({name} is not installed): ", name=getattr(e, 'name', None) or e)
-                          + "pip install 'alice-harness[voice]'")
+                              + install_line("voice"))
                 return None
             except Exception as e:  # noqa: BLE001 - PortAudioError, OSError: device missing/busy
                 if not warned:

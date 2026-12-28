@@ -30,8 +30,10 @@ def out(monkeypatch):
 
 # ------------------------------------------------------------------ RichUI / JsonUI
 def test_ask_permission_project_answer(monkeypatch, out):
-    monkeypatch.setattr(cli.console, "input", lambda prompt="": "proje")
-    assert cli.RichUI().ask_permission("write_file", "a.txt", "send") == "p"
+    answers = iter(["proje", "proje", "n"])
+    monkeypatch.setattr(cli.console, "input", lambda prompt="": next(answers))
+    assert cli.RichUI().ask_permission("write_file", "a.txt", "write") == "p"
+    assert cli.RichUI().ask_permission("mail", "x", "send") == "n"  # nothing that sends is allowed for good: asked again
 
 
 def test_json_ui_stream_events_and_notes():

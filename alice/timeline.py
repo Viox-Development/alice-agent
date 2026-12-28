@@ -8,7 +8,7 @@ How it works:
     turned into text with Windows' built-in OCR. Images are not stored, only the text, program name and window title.
   * Text and title are encrypted, in ~/.alice/timeline.db. On Windows with DPAPI (only your Windows account can
     decrypt them); on Linux/macOS with a random key kept in the OS keyring (Secret Service / KWallet, macOS
-    Keychain) and Fernet (AES), which needs the "timeline" extra: pip install 'alice-harness[timeline]'.
+    Keychain) and Fernet (AES), which needs the "timeline" extra (alice/deps.py, install_line).
   * Nothing is recorded in games (flight mode, War Thunder/DCS in front), in password managers, in private/incognito
     browser windows, or in windows whose title contains "şifre/password/banka". The list is extended with
     [timeline] exclude.
@@ -63,7 +63,9 @@ def _fernet():
         from cryptography.fernet import Fernet
         from keyring.errors import KeyringError
     except ImportError:
-        raise RuntimeError("packages for timeline encryption are missing: pip install 'alice-harness[timeline]' "
+        from alice.deps import install_line
+
+        raise RuntimeError(f"packages for timeline encryption are missing: {install_line('timeline')} "
                            "(keyring, cryptography)") from None
     try:
         key = keyring.get_password(KEYRING_SERVICE, KEYRING_USER)
@@ -242,9 +244,11 @@ def _words(extra: Any) -> list[str]:
 
 # ------------------------------------------------------------------- capture
 def excluded(app: str, title: str, extra: list[str] | str | None = None) -> bool:
-    a, t = (app or "").lower(), (title or "").casefold()
-    extra_l = _words(extra)
-    return a in EXCLUDE_APPS or any(x in t for x in EXCLUDE_TITLES) or any(x in a or x in t for x in extra_l)
+    from alice.safety.privacy import fold
+
+    a, t = fold(app or ""), fold(title or "")
+    extra_l = [fold(x) for x in _words(extra)]
+    return a in EXCLUDE_APPS or any(fold(x) in t for x in EXCLUDE_TITLES) or any(x in a or x in t for x in extra_l)
 
 
 def different(prev: Any, cur: Any) -> bool:

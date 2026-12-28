@@ -248,8 +248,9 @@ def _windows_checks(cfg: Any, voice: bool) -> list[ReadinessCheck]:
     if _module_available("pywinauto"):
         out.append(ReadinessCheck("uia", _("UI Automation"), OK, _("pywinauto is installed")))
     else:
-        out.append(ReadinessCheck("uia", _("UI Automation"), MISSING, _("pywinauto is not installed"),
-                                  'pip install "alice-harness[computer]"'))
+        from alice.deps import install_line
+
+        out.append(ReadinessCheck("uia", _("UI Automation"), MISSING, _("pywinauto is not installed"), install_line("computer")))
     admin = _win_is_admin()
     title, elevated = _win_foreground_elevated()
     if elevated and not admin:

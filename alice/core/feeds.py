@@ -540,9 +540,11 @@ class FeedMonitor:
     def _wake_agent(self, feed: Feed, notes: list[Note]) -> None:
         if not feed.agent or self.run_agent is None or not notes:
             return
-        özet = "\n".join(f"- {n.line()}" for n in notes)
+        from alice import guard
+
+        news = guard.wrap(feed.connector or feed.name, "\n".join(f"- {n.line()}" for n in notes))  # others wrote it
         try:
-            self.run_agent(f"{feed.agent}\n\nYeni gelenler:\n{özet}")
+            self.run_agent(f"{feed.agent}\n\nNew items:\n{news}")
         except Exception as e:  # noqa: BLE001 - if the agent fails, the feed must not die
             self.emit(f"feed {feed.name}: could not run the agent: {e}")
 

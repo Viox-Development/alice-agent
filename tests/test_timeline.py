@@ -226,7 +226,7 @@ def test_missing_packages_explain_what_to_install(monkeypatch):
     monkeypatch.setattr(timeline.sys, "platform", "linux")
     monkeypatch.setattr(timeline, "_FERNET", [])
     monkeypatch.setitem(sys.modules, "keyring", None)
-    with pytest.raises(RuntimeError, match=r"alice-harness\[timeline\]"):
+    with pytest.raises(RuntimeError, match=r"\[timeline\]"):
         timeline.protect(b"x")
 
 

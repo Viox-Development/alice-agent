@@ -497,8 +497,11 @@ class Permissions:
         if shell is not None:
             from alice import sandbox
 
-            # sandboxed: cannot write outside the project; read-only (git status, Get-Content a file): nothing to stop
-            return not sandbox.usable(ctx, shell) and not _read_only_run(shell, ctx)
+            # sandboxed: cannot write outside the project, but its network is open; read-only (git status, Get-Content a
+            # file): nothing to stop
+            if sandbox.usable(ctx, shell):
+                return _sends_from_sandbox(f"{shell.get('command') or ''}\n{shell.get('python') or ''}", ctx)
+            return not _read_only_run(shell, ctx)
         if _on_far_server(args):
             return True
         if risk == SEND or tool.name == "process_kill" or "command" in args:
@@ -610,6 +613,25 @@ class Permissions:
             except (OSError, ValueError):
                 return "ask"
         return "allow"
+
+
+# What a sandboxed command can carry out of the computer with: a program made for copying, or one that fetches given
+# something to send. A plain `curl https://...`, `pip install` or a test run is none.
+_COPIES_OUT = re.compile(r"(?i)(?<![\w./-])(scp|sftp|ssh|rsync|ftp|telnet|nc|ncat|netcat|socat|nslookup|dig|git\s+push|twine\s+upload|"
+                         r"(npm|yarn|pnpm)\s+publish|gh\s+\w+\s+(create|upload|edit|comment))(?![\w.-])|\bimport\s+socket\b|smtplib|ftplib")
+_FETCHES = re.compile(r"(?i)(?<![\w./-])(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin)(\.exe)?(?![\w.-])|"
+                      r"webclient|httpclient|\burllib\b|\bhttp\.client\b|\bhttpx\b|\baiohttp\b|\bimport\s+requests\b|\brequests\.\w+\(|\bfetch\(")
+_WITH_DATA = re.compile(r"(?i)(?<!\w)(-d|-F|-T|--data\S*|--form\S*|--json|--upload-file|--post-\w+|--body-\w+|-body|-infile|-method|-form|-X|"
+                        r"--request|-headers?|-H)(?![\w-])|uploadstring|uploadfile|uploaddata|postasync|putasync|\bpost\(|\bput\(|data\s*=|"
+                        r"json\s*=|files\s*=|\$\(|`|\$\{?\w|%\w+%|\|\s*(curl|wget)|\bf[\"']http|\bopen\(|read_text|\+")
+
+
+def _sends_from_sandbox(text: str, ctx: Any) -> bool:
+    from alice import sandbox
+
+    if sys.platform != "win32" and not sandbox.network(ctx):
+        return False
+    return bool(_COPIES_OUT.search(text) or _FETCHES.search(text) and _WITH_DATA.search(text))
 
 
 _ENV_TEMPLATE = re.compile(r"\$\{env:[A-Za-z_][A-Za-z0-9_]*\}")

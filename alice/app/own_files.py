@@ -100,15 +100,17 @@ def save(path: Path, text: Any, sha256: Any) -> dict[str, Any]:
 
 def pack(folder: Path) -> Any:
     """The folder as a .zip in a file that is gone when it is closed."""
+    from alice.tools.github import SECRET_FILES
+
     out = tempfile.TemporaryFile()
     try:
         size = count = 0
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
             for where, folders, files in os.walk(folder):
-                folders[:] = [f for f in sorted(folders) if f not in SKIP and not os.path.islink(os.path.join(where, f))]
+                folders[:] = [f for f in sorted(folders) if f not in SKIP and f != ".alice" and not os.path.islink(os.path.join(where, f))]
                 for name in sorted(files):
                     p = os.path.join(where, name)
-                    if os.path.islink(p) or not os.path.isfile(p):
+                    if os.path.islink(p) or not os.path.isfile(p) or SECRET_FILES.search(name):  # keys stay on this computer
                         continue
                     size, count = size + os.path.getsize(p), count + 1
                     if size > GET_MAX or count > ZIP_FILES:

@@ -67,6 +67,9 @@ The model chooses by the name and the descriptions alone, so they matter more th
 - Stay under 1000 characters. Gemini Live cuts the rest off.
 - An error says what was wrong and what to do: `"element not found; refresh with browser action=snapshot"`.
 
+Give every tool a `risk`. One without it is treated as a program that runs (`EXEC`), and what it returns as outside content:
+ALICE then asks more often than your tool needs.
+
 A missing parameter or a wrong enum value goes back to the model before your code runs.
 [Tool style](TOOL-STYLE.md) has the rules for the built-in tools.
 

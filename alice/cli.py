@@ -225,16 +225,22 @@ class RichUI:
         color = "red" if risk == "danger" else ("magenta" if risk == "send" else "yellow")
         console.print(f"[{termui.GOLD}]{termui.LIGHT}[/] [{color}]" + _("Permission needed") + f"[/] [bold]{name}[/] ({risk})\n  {escape(summary)}")
         _drop_typed()
+        lasting = risk not in ("danger", "send")  # nothing that sends or deletes is allowed for good
+        keys = [("y", _("yes")), ("n", _("no")), ("a", _("always this session"))]
+        keys += [("p", _("always in this project (saved)"))] if lasting else []
         while True:
-            ans = console.input("  " + _("[bold][y][/]yes  [bold][n][/]no  [bold][a][/]always this session  "
-                                              "[bold][p][/]always in this project (saved)") + " > ").strip().lower()
+            try:  # \\[y]: rich takes [y] for a style and shows nothing
+                ans = console.input("  " + "  ".join(f"[bold]\\[{k}][/] {escape(what)}" for k, what in keys) + " > ").strip().lower()
+            except EOFError:  # `alice -p` in a script: nobody is there to say yes
+                console.print(f"[{color}]" + _("Nobody is here to answer: not allowed.") + "[/]")
+                return "n"
             if ans in ("y", "e", "evet", "yes") or not ans and risk not in ("danger", "send"):
                 return "y"
             if ans in ("n", "h", "hayır", "no"):
                 return "n"
             if ans in ("a", "always", "hep"):
                 return "a"
-            if ans in ("p", "project", "permanent", "proje", "kalıcı"):
+            if lasting and ans in ("p", "project", "permanent", "proje", "kalıcı"):
                 return "p"
 
     def ask_choice(self, question: str, options: list[str], multi: bool = False) -> str:
@@ -472,8 +478,10 @@ def _uncommitted(cwd: Path) -> int | None:
     """How many files git calls changed; None when it can't say soon (a huge repository must not hold up the chat)."""
     import subprocess
 
-    try:
-        r = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain"], cwd=cwd, capture_output=True,
+    from alice.gitsafe import harden
+
+    try:  # hardened: this runs in any folder ALICE is started in, and its .git/config may name a program (core.fsmonitor)
+        r = subprocess.run(["git", "--no-optional-locks", *harden(["status", "--porcelain"], cwd)], cwd=cwd, capture_output=True,
                            stdin=subprocess.DEVNULL, timeout=1.5)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1340,7 +1348,9 @@ def install_hint(module: str) -> str:
     root = module.split(".", 1)[0]
     extra = OPTIONAL_EXTRAS.get(root)
     if extra:
-        return _('pip install "alice-harness[{extra}]"  (in the repo folder: pip install -e ".[{extra}]")', extra=extra)
+        from alice.deps import install_line
+
+        return install_line(extra)
     return f"pip install {root}"
 
 

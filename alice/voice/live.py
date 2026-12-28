@@ -398,6 +398,7 @@ class LiveUI:
         self.tools: list[str] = []
         self.asked_at: float | None = None  # when approval was requested: answer is taken only from what follows
         self.since_ask = ""
+        self.asked_for = ""  # the step it was about: a yes is for that one, not for the next that needs a yes
 
     def __getattr__(self, name: str):  # pass stream_* and similar events to the inner UI, or swallow them
         fn = getattr(self.inner, name, None) if self.inner is not None else None
@@ -415,14 +416,18 @@ class LiveUI:
         if self.asked_at is not None:
             self.since_ask += text
 
+    ANSWER_WITHIN = 120.0  # s: a "tamam" long after the question is about something else
+
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
         """Confirmation is taken from what is said AFTER the question. Before, when the user's first request contained
         "yap" (do), "tamam" (OK) or "devam" (go on), permission was granted without ever asking ("şunu yap" (do this) =
         confirmation)."""
-        if self.asked_at is not None and self.since_ask.strip():
+        step = f"{name}\n{summary}"
+        if (self.asked_at is not None and self.since_ask.strip() and self.asked_for == step
+                and time.monotonic() - self.asked_at < self.ANSWER_WITHIN):
             answer, self.asked_at, self.since_ask = self.since_ask, None, ""
             return "y" if is_yes(answer) else "n"
-        self.asked_at, self.since_ask = time.monotonic(), ""
+        self.asked_at, self.since_ask, self.asked_for = time.monotonic(), "", step
         return "n"  # the model asks the user; if they say "evet" (yes), it repeats the same call
 
 
@@ -1081,7 +1086,7 @@ class LiveSession(CutIn):
         ui = self._ui()
         ask = getattr(self, "_ask", None)
         if ask is not None and time.monotonic() - ask[0] < 60:  # the confirmation asked in the previous session still applies
-            ui.asked_at, ui.since_ask = ask
+            ui.asked_at, ui.since_ask, ui.asked_for = ask
         self._ask = None
         old_ui, self.agent.ui = self.agent.ui, ui
         self._ws, self._out = ws, out
@@ -1403,7 +1408,7 @@ class LiveSession(CutIn):
             done.set()
             self._ws = self._out = self._late_filler = None
             if ui.asked_at is not None:
-                self._ask = (ui.asked_at, ui.since_ask)
+                self._ask = (ui.asked_at, ui.since_ask, ui.asked_for)
             self.last_active = state["active"]
             self._check_claim(ws, state, send=False)
             self._flush_log(state, ui)

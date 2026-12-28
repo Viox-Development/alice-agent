@@ -307,11 +307,24 @@ def pictured(ctx: ToolContext) -> tuple[Region, int]:
 
 
 # ------------------------------------------------------------------ what a point or the keyboard would touch
+def _elsewhere(what: str, *args: Any) -> tuple[str, str]:
+    """The same from macOS's or Linux's accessibility. Without it (no permission, no AT-SPI) nothing is known, and the
+    gate asks for nothing, as over a canvas."""
+    try:
+        if sys.platform == "darwin":
+            from alice.tools import macax as reader
+        else:
+            from alice.tools import atspi as reader  # type: ignore[no-redef]
+        return getattr(reader, what)(*args)
+    except Exception:  # noqa: BLE001 - nothing readable there
+        return "", ""
+
+
 def under(x: int, y: int) -> tuple[str, str]:
     """(name, role) of what is at the point, for the safety gate. ("", "") where the app or the system doesn't say:
     a canvas, a game, a timeline."""
     if sys.platform != "win32":
-        return "", ""
+        return _elsewhere("at_point", x, y)
     try:
         from alice import uia
 
@@ -332,10 +345,10 @@ def under(x: int, y: int) -> tuple[str, str]:
 def typing_into(hand: Any = None) -> tuple[str, str]:
     """(name, role) of the field that has the keyboard; the role is "password" for one that hides its text. hand: ALICE's own,
     whose keyboard may be in another window than the user's."""
-    if sys.platform != "win32":
-        return "", ""
     if hand is not None and hand.types_elsewhere():
         return hand.field()
+    if sys.platform != "win32":
+        return _elsewhere("keyboard_field")
     try:
         from alice import uia
 
@@ -394,11 +407,23 @@ def _gate(ctx: ToolContext, step: Step) -> None:
 
 
 def _off_limits(ctx: ToolContext, step: Step, hand: Any = None) -> None:
-    """An app the user keeps from her ([safety] never_capture_apps, private_target_only) is black in the picture, and is
-    not touched either. The administrator's windows take no input from her: said, not sent into nothing."""
-    from alice.safety import privacy, readiness
+    """What the user keeps from her, and the administrator's windows, which take no input from her: said, not sent into
+    nothing."""
+    from alice.safety import readiness
 
-    pol = privacy.policy_from(ctx.config)
+    kept_away(ctx, step, hand)
+    if sys.platform == "win32" and hand is None and not readiness._win_is_admin():  # her own hand is told by the window itself
+        title, elevated = readiness._win_foreground_elevated()
+        if elevated:
+            raise ToolError(f"'{title}' runs as administrator, and Windows lets no input of ALICE's reach it. Tell the user.")
+
+
+def kept_away(ctx: ToolContext, step: Step, hand: Any = None) -> None:
+    """An app the user keeps from her ([safety] never_capture_apps, private_target_only) is black in the picture, and is
+    not touched either."""
+    from alice.safety import privacy
+
+    pol = privacy.policy_from(ctx.config) if getattr(ctx, "config", None) is not None else privacy.current_policy()
     if pol.active:
         front = privacy.foreground_window()
         windows = privacy.visible_windows() if step.points else None
@@ -417,10 +442,6 @@ def _off_limits(ctx: ToolContext, step: Step, hand: Any = None) -> None:
             if app:
                 raise ToolError(f"'{app}' is there, an app the user keeps from ALICE: nothing was sent. Ask the user to do "
                                 "this step themselves.")
-    if sys.platform == "win32" and hand is None and not readiness._win_is_admin():  # her own hand is told by the window itself
-        title, elevated = readiness._win_foreground_elevated()
-        if elevated:
-            raise ToolError(f"'{title}' runs as administrator, and Windows lets no input of ALICE's reach it. Tell the user.")
 
 
 def _not_her_own(step: Step, hand: Any = None) -> None:

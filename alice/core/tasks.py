@@ -728,7 +728,10 @@ class TaskRunner:
 
     def _run(self, task: Task, fire: Fire) -> None:
         mem, recent = self._context(task)
-        items = ("\nNew items:\n" + "\n\n".join(f"* {i}" for i in fire.items[:15]) + "\n") if fire.items else ""
+        from alice import guard
+
+        # Titles and texts of issues, mails, files: whoever wrote them is not the user
+        items = ("\nNew items:\n" + guard.wrap("task trigger", "\n\n".join(f"* {i}" for i in fire.items[:15])) + "\n") if fire.items else ""
         prompt = PROMPT.format(now=datetime.now().strftime("%A %d.%m.%Y %H:%M"), name=task.name,
                                responsibility=task.responsibility, reason=fire.reason, items=items, memory=mem,
                                recent=recent, permission=PERMISSION_TEXT[task.permission])

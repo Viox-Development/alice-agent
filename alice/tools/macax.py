@@ -21,7 +21,8 @@ from typing import Any
 ROLES = {
     "AXButton": "Button", "AXMenuButton": "Button", "AXCheckBox": "CheckBox", "AXRadioButton": "RadioButton",
     "AXMenuItem": "MenuItem", "AXMenuBarItem": "MenuItem", "AXPopUpButton": "ComboBox", "AXComboBox": "ComboBox",
-    "AXTextField": "Edit", "AXTextArea": "Edit", "AXSearchField": "Edit", "AXLink": "Hyperlink", "AXRow": "ListItem",
+    "AXTextField": "Edit", "AXSecureTextField": "Edit", "AXTextArea": "Edit", "AXSearchField": "Edit", "AXLink": "Hyperlink",
+    "AXRow": "ListItem",
     "AXCell": "DataItem", "AXTab": "TabItem", "AXDisclosureTriangle": "TreeItem", "AXSlider": "Slider",
     "AXIncrementor": "Spinner", "AXWebArea": "Document",
 }
@@ -56,6 +57,11 @@ SCRIPT = '''on run argv
     repeat with e in (entire contents of w)
       try
         set r to role of e as text
+        if r is "AXTextField" then
+          try
+            if (subrole of e as text) is "AXSecureTextField" then set r to "AXSecureTextField"
+          end try
+        end if
         set nm to ""
         try
           set nm to name of e as text
@@ -102,12 +108,14 @@ def parse(text: str, limit: int = 150) -> tuple[str, list[dict[str, Any]]]:
             continue
         if w <= 1 or h <= 1:
             continue
-        name, value = parts[1].strip(), parts[2].strip() if role in EDITABLE else ""
+        secret = parts[0].strip() == "AXSecureTextField"
+        name, value = parts[1].strip(), parts[2].strip() if role in EDITABLE and not secret else ""
         if not name and not value and role not in EDITABLE and role != "Document":
             continue
         rect = (x, y, x + w, y + h)
         items.append({"id": len(items) + 1, "role": role, "name": name[:80], "value": value[:80], "auto_id": "",
-                      "enabled": True, "center": (x + w // 2, y + h // 2), "rect": rect})
+                      "enabled": True, "center": (x + w // 2, y + h // 2), "rect": rect,
+                      **({"password": True} if secret else {})})
         if len(items) >= limit:
             break
     return title, items
@@ -133,6 +141,44 @@ def collect(title: str | None = None, limit: int = 150, budget: float = 5.0,
         raise RuntimeError(err or "could not read the window's elements")
     win, items = parse(r.stdout, limit)
     return win, items, {i["id"]: MacElement(i["rect"]) for i in items}
+
+
+_system: Any = None
+
+
+def _mac() -> Any:
+    global _system
+    if _system is None:
+        from alice.modes.own.mac import MacOS
+
+        _system = MacOS()
+    return _system
+
+
+def _said(mac: Any, thing: Any) -> tuple[str, str]:
+    if thing is None:
+        return "", ""
+    if thing.subrole == "AXSecureTextField":
+        return thing.title[:120], "password"
+    return thing.title.strip()[:120], ROLES.get(thing.role, "")
+
+
+def at_point(x: int, y: int, mac: Any = None) -> tuple[str, str]:
+    """(name, role) of what is at the point, for the safety gate."""
+    mac = mac or _mac()
+    window = mac.window_at(x, y)
+    thing = mac.thing_at(window.pid if window is not None else 0, x, y)
+    for _step in range(3):  # an icon or a text inside a button has the button above it
+        if thing is None or thing.title.strip() or thing.subrole == "AXSecureTextField":
+            break
+        thing = mac.parent(thing)
+    return _said(mac, thing)
+
+
+def keyboard_field(mac: Any = None) -> tuple[str, str]:
+    """(name, role) of the field that has the keyboard."""
+    mac = mac or _mac()
+    return _said(mac, mac.caret(mac.active_pid()))
 
 
 class MacElement:

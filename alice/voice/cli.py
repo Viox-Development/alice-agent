@@ -30,6 +30,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from alice.config import load_config, set_config_value
+from alice.deps import install_line
 from alice.i18n import _
 
 console = Console(highlight=False)
@@ -291,7 +292,7 @@ def _status(cfg, argv) -> int:
     console.print(_("[bold]Optional packages:[/]"))
     for mod, why, extra in OPTIONAL:
         ok = importlib.util.find_spec(mod) is not None
-        hint = f"pip install 'alice-harness[{extra}]'" if extra != "elle" else ""
+        hint = install_line(extra) if extra != "elle" else ""
         console.print(f"  {'[green]✓[/]' if ok else '[red]✗[/]'} {mod:<15} {_(why)} [dim]{'' if ok else escape(hint)}[/]")
     return 0
 
@@ -439,7 +440,7 @@ def _say(cfg, argv) -> int:
         return 0
     player = Player()
     if not player.available:
-        console.print(_("[red]can't play audio[/] ({command})", command=escape('pip install "alice-harness[voice]"')))
+        console.print(_("[red]can't play audio[/] ({command})", command=escape(install_line("voice"))))
         return 1
     player.play(audio)
     return 0
@@ -455,7 +456,7 @@ def _test(cfg, argv) -> int:
         mic = Microphone()
     except ModuleNotFoundError as e:
         console.print(_("[red]{package} is not installed.[/] Install: {command}", package=escape(e.name or "sounddevice"),
-                        command=escape('pip install "alice-harness[voice]"')))
+                        command=escape(install_line("voice"))))
         return 1
     except Exception as e:
         console.print(_("[red]could not open the microphone:[/] {error}", error=escape(str(e))))
@@ -514,7 +515,7 @@ def _enroll(cfg, argv) -> int:
         return 0
     if not sid.available():
         console.print(_("[red]sherpa-onnx is not installed.[/] Install: {command} (or: pip install sherpa-onnx)",
-                        command=escape('pip install "alice-harness[voice]"')))
+                        command=escape(install_line("voice"))))
         return 1
     try:
         sid.download_model(emit=lambda s: console.print(f"[dim]{escape(s)}[/]"))
@@ -581,7 +582,7 @@ def _run(cfg, argv) -> int:
     ap.add_argument("--no-wake", action="store_true", help=_("'Hey Alice' off, push-to-talk only"))
     a = ap.parse_args(argv)
     if not mic_available():
-        console.print(_("[red]no microphone[/] ") + escape("(pip install 'alice-harness[voice]')"))
+        console.print(_("[red]no microphone[/] ") + escape(f"({install_line('voice')})"))
         return 1
     from alice.cli import RichUI
 

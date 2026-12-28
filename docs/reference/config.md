@@ -603,7 +603,7 @@ Feature: [Timeline memory](../FEATURES.md#timeline-memory)
 
 ```toml
 # Time machine memory: the text you see on screen is written to a local, encrypted (Windows: DPAPI, Linux/macOS: the
-# operating system's keyring + Fernet, pip install "alice-harness[timeline]") and searchable timeline ("find the link
+# operating system's keyring + Fernet, the "timeline" package) and searchable timeline ("find the link
 # shared on Discord last week"). No images are kept, only text. Nothing is recorded in games, password managers and
 # private browser windows. To delete: alice timeline wipe.
 [timeline]

@@ -156,7 +156,7 @@ def test_mic_test_without_sounddevice_explains_the_install(monkeypatch, out):
 
     monkeypatch.setattr(audio, "Microphone", missing)
     assert vcli._test(_cfg(), []) == 1
-    assert "sounddevice is not installed" in out() and 'pip install "alice-harness[voice]"' in out()
+    assert "sounddevice is not installed" in out() and '[voice]"' in out()
 
 
 # --------------------------------------------------------------- record one

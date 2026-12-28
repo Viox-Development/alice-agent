@@ -144,7 +144,12 @@ const handlers = {
   permission: (ev) => {
     const box = el("div", "perm", _("Permission needed: {name} — {summary}", { name: ev.name, summary: ev.summary }));
     box.id = "perm-" + ev.id;
-    for (const [ans, label] of [["y", _("Yes")], ["n", _("No")], ["a", _("Always allow")], ["p", _("Always in this project")]]) {
+    // As on the main window: the safety gate takes only Now and Cancel, and a step that sends or deletes is never allowed
+    // for good (the server refuses it too).
+    const lasting = ev.risk !== "danger" && ev.risk !== "send";
+    const answers = ev.pill ? [["y", _("Now")], ["n", _("Cancel")]]
+      : [["y", _("Yes")], ["n", _("No")], ["a", _("Always allow in this session")], ...(lasting ? [["p", _("Always in this project")]] : [])];
+    for (const [ans, label] of answers) {
       const b = el("button", null, label);
       b.onclick = () => api("/api/permission", { id: ev.id, answer: ans });
       box.appendChild(b);

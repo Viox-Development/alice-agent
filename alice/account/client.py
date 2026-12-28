@@ -211,6 +211,7 @@ class AccountClient:
         self._server: crypto.PublicKeys | None = None
         self._tokens: dict[str, Any] = {}
         self._registry: dict[str, ev.Sender] = {}
+        self._registry_at = 0.0
         self._pin: tuple[int, str] | None = None  # (seq, head) of the device log this device last checked
         # {vault: (generation, SHA-256 of its key)} as this device opened them. None: a session from before the vault
         # keys were signed, whose keys are taken as they are once.
@@ -1079,9 +1080,13 @@ class AccountClient:
             raise AccountClientError(str(e)) from None
 
     # ---------------------------------------------------------------------------------------------------- gateway
+    REGISTRY_FRESH = 300.0  # s
+
     def _senders(self, refresh: bool = False) -> dict[str, ev.Sender]:
-        """The devices this one may talk to: the approved devices of the signed device log, never the server's list."""
-        if refresh or not self._registry:
+        """The devices this one may talk to: the approved devices of the signed device log, never the server's list. Read
+        again every few minutes: a device the user removed was trusted here until ALICE was started again."""
+        if refresh or not self._registry or time.monotonic() - self._registry_at > self.REGISTRY_FRESH:
+            self._registry_at = time.monotonic()
             self._registry = {i: ev.Sender(k, kind, "approved") for i, (k, kind) in self.log_state().approved.items()}
         return self._registry
 
@@ -1099,6 +1104,8 @@ class AccountClient:
         """Envelopes waiting for this device, opened and checked: (the good ones, how many were refused). A refused
         envelope is dropped, never acted on; a sender this device hasn't heard of yet gets one registry refresh."""
         envelopes = self._request("POST", "/v1/gateway/poll", {"wait": wait})["envelopes"]
+        if envelopes:
+            self._senders()
         good: list[ev.Opened] = []
         refused = 0
         for env in envelopes:
