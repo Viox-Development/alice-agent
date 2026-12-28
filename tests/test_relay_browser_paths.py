@@ -42,18 +42,18 @@ def test_forward_reports_the_failure_in_english_even_when_closing_fails(monkeypa
     assert json.loads(base64.b64decode(data["b"])) == {"ok": False, "error": "computer: refused"}
 
 
-def test_a_dead_leftover_browser_is_killed_and_nothing_is_adopted(monkeypatch, tmp_path):
+def test_leftover_browsers_are_ended_even_when_their_port_does_not_answer(monkeypatch, tmp_path):
     killed = []
     monkeypatch.setattr(bbm, "_headless_browsers", lambda profile: [(9440, 440), (9441, 441)])
     monkeypatch.setattr(bbm, "_kill_tree", killed.append)
-    b = bbm.BuiltinBrowser(profile=tmp_path / "builtin-browser")
+    monkeypatch.setattr(bbm, "_in_use", lambda pid: False)
 
-    def http(path, method="GET"):
-        raise ConnectionRefusedError(b.port)
+    def refused(*a, **kw):
+        raise ConnectionRefusedError("refused")
 
-    monkeypatch.setattr(b, "_http", http)
-    assert b._adopt_orphan() is False
-    assert killed == [440, 441] and b.attached_pid == 0
+    monkeypatch.setattr(bbm.urllib.request, "urlopen", refused)
+    bbm.end_leftovers(tmp_path / "builtin-browser")
+    assert killed == [440, 441]
 
 
 def test_renders_is_false_when_the_page_connection_breaks_unexpectedly(monkeypatch, tmp_path):

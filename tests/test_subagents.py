@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from alice import subagents
+from alice.agent import Agent
 from alice.tools.base import ToolContext, ToolError
 from tests.conftest import make_config, tool_call
 from tests.test_agent import make_agent
@@ -92,6 +93,24 @@ def test_stopping_a_background_subagent(workdir):
     sub.thread.join(5)
     assert sub.status == "stopped" and got == []  # a stopped job does not report back to the chat as "bitti"
     assert not subagents.stop(sub)
+
+
+def test_a_stop_before_the_job_has_begun_is_not_lost(workdir, monkeypatch):
+    agent, _, _ = make_agent(["x"], workdir)
+    got: list[str] = []
+    agent.ctx.state["deliver"] = got.append
+    go, run_turn = threading.Event(), Agent.run_turn
+
+    def held(self, *a, **kw):
+        go.wait(5)  # its thread is there, and has not reached the line that clears the stop flag
+        return run_turn(self, *a, **kw)
+
+    monkeypatch.setattr(Agent, "run_turn", held)
+    sub = subagents.start(agent, agent.ctx, "uzun iş", background=True)
+    assert subagents.stop(sub)
+    go.set()
+    sub.thread.join(5)
+    assert sub.status == "stopped" and got == []
 
 
 def test_subagent_has_its_own_context(workdir):

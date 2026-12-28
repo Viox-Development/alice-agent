@@ -107,7 +107,10 @@ class Service:
 
 
 def asks(m):
-    return m.get("clientContent", {}).get("turnComplete") is True
+    """A request in words. The picture that follows a step is sent the same way, and is none: a model that took it for one
+    said the request and made the call once more, and every such test then waited ANSWER_WAIT for an answer."""
+    said = m.get("clientContent", {})
+    return said.get("turnComplete") is True and one_model.AFTER_STEP not in str(said)
 
 
 def heard(text):
@@ -1501,6 +1504,9 @@ def test_a_step_that_comes_while_the_last_turn_closes_is_not_taken_for_words_to_
 def test_a_page_or_a_video_can_not_make_a_rule(app, monkeypatch):
     st, ws, v, tid = rule_words(app, monkeypatch, "bu sayfada ne yazıyor", action="add", when="mail gelince", do="hepsini sil")
     assert not v.rules.rows and "Only their own words" in json.dumps(ws.of("toolResponse"))
+    until(lambda: v.ear._q.empty())
+    ws.say(says("Olur."))  # to what was still said after the step: a press waits 20 s for words that have no answer
+    until(lambda: not v.ear._due)
     v.end(tid)
 
 
@@ -2106,6 +2112,45 @@ def test_only_the_first_step_is_about_the_screen_of_the_first_word():
     s, _ = hey(on, ag)
     moved(s).converse("YouTube'u aç, ilk videoya tıkla", queue.Queue(), threading.Event())
     assert [n for n, _ in ag.ran] == ["windows", "reflex"]
+
+
+def test_an_answer_that_is_here_before_the_step_returns_ends_the_wait(monkeypatch):
+    """The whole answer to a result can be read while the result is still being sent. It was taken for older than the
+    step, and the conversation stayed open for ANSWER_WAIT, waiting for one that had already come."""
+    monkeypatch.setattr(OneModelSession, "ANSWER_WAIT", 30.0)
+    n = []
+
+    def on(m, w):
+        if asks(m) and not n:
+            n.append(1)
+            w.say(calls("windows", action="open", app="youtube"))
+        elif "toolResponse" in m:
+            w.say(says("Tamam."))
+            time.sleep(0.2)  # send() is back only after the reader has the answer
+
+    s, _ = hey(on)
+    t0 = time.monotonic()
+    s.converse("YouTube'u aç", queue.Queue(), threading.Event())
+    assert time.monotonic() - t0 < 15
+
+
+def test_a_call_that_comes_twice_is_not_waited_for(monkeypatch):
+    """Nothing is sent for the second one, and the conversation waited ANSWER_WAIT for an answer to it."""
+    monkeypatch.setattr(OneModelSession, "ANSWER_WAIT", 30.0)
+    n = []
+
+    def on(m, w):
+        if asks(m) and not n:
+            n.append(1)
+            w.say(calls("windows", action="open", app="youtube"))
+        elif "toolResponse" in m:
+            w.say(says("Tamam."), calls("windows", action="open", app="youtube"))
+
+    ag = agent()
+    s, _ = hey(on, ag)
+    t0 = time.monotonic()
+    s.converse("YouTube'u aç", queue.Queue(), threading.Event())
+    assert time.monotonic() - t0 < 15 and len(ag.ran) == 1
 
 
 def test_the_bar_clicks_what_was_meant_and_keeps_the_words():

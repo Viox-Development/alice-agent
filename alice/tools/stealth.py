@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from alice import give_back
 from alice.config import alice_home
 
 VIEWPORT = (1366, 900)
@@ -45,7 +46,7 @@ _lock = threading.Lock()
 # list, and a stealth browser opening many tabs at once is itself a bot signal.
 _render_lock = threading.Lock()
 _proc: subprocess.Popen | None = None
-_port = 0
+_pipe: Any = None  # alice.app.cdp_pipe.Browser: the way into it
 _ua = ""
 _last_used = 0.0
 IDLE_SHUTDOWN = 300.0  # seconds: the renderer closes itself after this long without a page
@@ -188,16 +189,17 @@ CHALLENGE = re.compile(r"Just a moment|Checking your browser|cf-browser-verifica
 
 # ----------------------------------------------------------------------------------------------- browser
 def _launch() -> None:
-    global _proc, _port, _ua
-    from alice.app.builtin_browser import _free_port, find_chromium
+    global _proc, _pipe, _ua
+    from alice.app import cdp_pipe
+    from alice.app.builtin_browser import end_leftovers, find_chromium
 
     exe = find_chromium()
     if not exe:
         raise RenderError("no Chromium-based browser found (Edge/Chrome/Chromium)")
     profile = alice_home() / "render-profile"
     profile.mkdir(parents=True, exist_ok=True)
-    _port = _free_port()
-    args = [exe, f"--remote-debugging-port={_port}", f"--user-data-dir={profile}", "--headless=new",
+    end_leftovers(profile)
+    args = [exe, f"--user-data-dir={profile}", "--headless=new",
             f"--window-size={VIEWPORT[0]},{VIEWPORT[1]}", "--no-first-run", "--no-default-browser-check",
             # patchright: hide the automation switch at the engine level; never pass --enable-automation.
             "--disable-blink-features=AutomationControlled",
@@ -205,33 +207,22 @@ def _launch() -> None:
             "--password-store=basic", "--use-mock-keychain", "about:blank"]
     if os.environ.get("ALICE_RENDER_NO_SANDBOX"):
         args[1:1] = ["--no-sandbox", "--disable-gpu"]
-    from alice import procgroup
-
-    _proc = procgroup.popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    deadline = time.monotonic() + 15
-    info: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        try:
-            info = _http("/json/version")
-            break
-        except OSError:
-            time.sleep(0.2)
-    else:
+    try:
+        _pipe = cdp_pipe.Browser(args)
+        _proc = _pipe.proc
+        info = _http("/json/version")
+    except ConnectionError as e:
         _shutdown()
-        raise RenderError("the hidden browser did not open")
+        raise RenderError("the hidden browser did not open") from e
     # patchright: the real UA minus "HeadlessChrome" (a dead giveaway on every request header).
     _ua = (info.get("User-Agent") or "").replace("HeadlessChrome", "Chrome")
     threading.Thread(target=_idle_watch, daemon=True, name="alice-render-idle").start()
 
 
-def _http(path: str, method: str = "GET") -> Any:
-    import urllib.request
-
-    req = urllib.request.Request(f"http://127.0.0.1:{_port}{path}", method=method)
-    with urllib.request.urlopen(req, timeout=5) as r:  # noqa: S310 - our own local port
-        body = r.read()
-    return json.loads(body) if body.strip().startswith((b"{", b"[")) else {}
+def _http(path: str) -> Any:
+    if _pipe is None:
+        raise ConnectionError("the hidden browser is off")
+    return _pipe.http(path)
 
 
 def _running() -> bool:
@@ -239,14 +230,16 @@ def _running() -> bool:
 
 
 def _shutdown() -> None:
-    global _proc
+    global _proc, _pipe
     if _proc is not None and _proc.poll() is None:
         _proc.terminate()
         try:
             _proc.wait(5)
         except subprocess.TimeoutExpired:
             _proc.kill()
-    _proc = None
+    if _pipe is not None:
+        _pipe.close()
+    _proc = _pipe = None
 
 
 def _idle_watch() -> None:
@@ -258,15 +251,36 @@ def _idle_watch() -> None:
                 return
 
 
+class _Hidden:
+    """This browser, for `/free` (alice/give_back.py): no page stays open in it, so between two pages nothing needs it."""
+
+    gives = "browser"
+
+    def give_back(self) -> str:
+        if not _running():
+            return ""
+        if not _render_lock.acquire(blocking=False):
+            return give_back.BUSY
+        try:
+            with _lock:
+                _shutdown()
+        finally:
+            _render_lock.release()
+        return give_back.FREED
+
+
+_hidden = give_back.track(_Hidden())
+
+
 class _Tab:
     """A fresh target with only the domains a normal page load needs; Runtime is never enabled."""
 
     def __init__(self) -> None:
-        from websockets.sync.client import connect
+        from alice.app import cdp_pipe
 
-        target = _http("/json/new?about:blank", "PUT")
+        target = _http("/json/new?about:blank")
         self.id = target["id"]
-        self.ws = connect(target["webSocketDebuggerUrl"], max_size=64 * 2**20, open_timeout=5)
+        self.ws = cdp_pipe.connect(target["webSocketDebuggerUrl"])
         self._n = 0
         self.events: list[dict[str, Any]] = []
         self.inflight: set[str] = set()

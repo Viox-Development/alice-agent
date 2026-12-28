@@ -24,7 +24,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -156,7 +155,9 @@ public class EventService extends Service {
                 .setContentIntent(openApp(c, tab, id));
         if (permId != null) {
             b.setCategory(Notification.CATEGORY_MESSAGE);
-            b.addAction(new Notification.Action.Builder(null, c.getString(send ? R.string.perm_send : R.string.perm_allow), ActionReceiver.pending(c, permId, "y", id)).build());
+            Notification.Action.Builder yes = new Notification.Action.Builder(null, c.getString(send ? R.string.perm_send : R.string.perm_allow), ActionReceiver.pending(c, permId, "y", id));
+            if (Build.VERSION.SDK_INT >= 31) yes.setAuthenticationRequired(true);  // a yes only from who can unlock the phone
+            b.addAction(yes.build());
             b.addAction(new Notification.Action.Builder(null, c.getString(R.string.perm_deny), ActionReceiver.pending(c, permId, "n", id)).build());
         }
         nm.notify(id, b.build());
@@ -189,8 +190,7 @@ public class EventService extends Service {
                     if (t.status != 200) throw new IOException("HTTP " + t.status);
                     in = t.body;
                 } else {
-                    h = (HttpURLConnection) new URL(Prefs.base(this) + "/api/events").openConnection();
-                    h.setRequestProperty("X-Alice-Token", Prefs.token(this));  // the key goes in a header, not in the address (the server log)
+                    h = Prefs.open(this, Prefs.base(this), "/api/events");
                     h.setConnectTimeout(6000);
                     h.setReadTimeout(60000);  // when idle the server sends a keep-alive line every 15 s
                     h.setRequestProperty("Accept", "text/event-stream");
@@ -206,6 +206,8 @@ public class EventService extends Service {
                         if (line.startsWith("data:")) handle(line.substring(5).trim());
                     }
                 }
+            } catch (Lan.NotProved e) {
+                if (running) setStatus(getString(e.why == LanProof.Answer.NONE ? R.string.status_unreachable : R.string.status_not_proved));
             } catch (Exception e) {
                 if (running) setStatus(getString(R.string.status_unreachable));
             } finally {

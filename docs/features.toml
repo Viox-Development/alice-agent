@@ -222,9 +222,9 @@ id = "health"
 name = "Health and resources"
 area = "Always on"
 summary = "The daily health report of ALICE's own parts, usage per model, and giving back memory it is not using."
-code = ["alice/health_report.py", "alice/resources.py"]
-settings = ["System → Health", "System → Usage"]
-docs = ["docs/guide/troubleshooting.md", "docs/guide/core.md#at-night"]
+code = ["alice/health_report.py", "alice/resources.py", "alice/give_back.py"]
+settings = ["System → Health", "System → Usage", "System → Core"]
+docs = ["docs/guide/troubleshooting.md", "docs/guide/core.md#at-night", "docs/guide/core.md#before-a-game"]
 
 [[feature]]
 id = "memory"

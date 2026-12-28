@@ -780,8 +780,8 @@ def test_clone_without_set_cwd_moves_ctx(monkeypatch, tmp_path):
 def test_prs_and_issues():
     api = api_with({
         ("GET", "/repos/o/r/pulls"): [{"number": 3, "title": "Fix", "draft": True, "head": {"ref": "f"},
-                                       "base": {"ref": "main"}, "user": {"login": "ali"}}],
-        ("GET", "/repos/o/r/issues"): [{"number": 4, "title": "Bug"},
+                                       "base": {"ref": "main"}, "user": {"login": "ali"}, "author_association": "OWNER"}],
+        ("GET", "/repos/o/r/issues"): [{"number": 4, "title": "Bug", "author_association": "MEMBER"},
                                         {"number": 3, "title": "Fix", "pull_request": {}}]})
     assert run_gh(api, action="prs", repo="o/r").text == "#3 Fix  (f -> main, draft, ali)"
     assert run_gh(api, action="issues", repo="o/r").text == "#4 Bug"
@@ -814,7 +814,7 @@ def test_checks_by_number_branch_and_neither(monkeypatch):
 def test_pr_view_shows_state_conflict_and_body():
     routes = pr_routes()
     routes[("GET", "/repos/o/r/pulls/5")].update(mergeable=False, draft=True, body="Long description", additions=3,
-                                                  deletions=1, changed_files=2, commits=1)
+                                                  deletions=1, changed_files=2, commits=1, author_association="OWNER")
     out = run_gh(api_with(routes), action="pr_view", repo="o/r", number=5).text
     assert "#5 t  [open, draft]" in out and "CONFLICT" in out and "+3 -1, 2 files" in out
     assert "CI: green" in out and out.endswith("Long description")
@@ -878,7 +878,8 @@ def actions_routes(conclusion="failure"):
     }
 
 
-def test_ci_logs_lists_failed_jobs_even_when_the_log_is_unavailable():
+def test_ci_logs_lists_failed_jobs_even_when_the_log_is_unavailable(monkeypatch):
+    monkeypatch.setattr("alice.tools.github.origin_repo", lambda cwd: "o/r")
     routes = {**actions_routes(), ("GET", "/repos/o/r/commits/abc/check-runs"): {"check_runs": [
         {"id": 11, "name": "test", "status": "completed", "conclusion": "failure"},
         {"id": 12, "name": "lint", "status": "completed", "conclusion": "success"}]}}

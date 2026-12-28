@@ -150,18 +150,22 @@ def test_set_volume_macos(env):
     assert media.set_volume(40) == "didn't work"
 
 
-def test_set_volume_windows_without_pycaw_uses_keys(env, monkeypatch):
+@pytest.mark.parametrize("given, want", [(40, 40), (130, 100), (-1, 0)])
+def test_set_volume_windows_sets_the_exact_level(env, monkeypatch, given, want):
     env.platform("win32")
-    import builtins
+    levels = []
+    monkeypatch.setattr(media, "_set_level", levels.append)
+    assert media.set_volume(given) == f"volume {want}%"
+    assert levels == [want] and env.presses == []
 
-    real_import = builtins.__import__
 
-    def no_pycaw(name, *a, **kw):
-        if name.startswith(("pycaw", "comtypes")):
-            raise ImportError(name)
-        return real_import(name, *a, **kw)
+def test_set_volume_windows_without_a_sound_output_uses_keys(env, monkeypatch):
+    env.platform("win32")
 
-    monkeypatch.setattr(builtins, "__import__", no_pycaw)
+    def none(_percent):
+        raise OSError("no audio endpoint")
+
+    monkeypatch.setattr(media, "_set_level", none)
     assert media.set_volume(37) == "volume about 37%"
     assert env.presses == [(0xAE, 50), (0xAF, round(37 / 2))]
 

@@ -18,6 +18,7 @@ computer:
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import weakref
@@ -107,6 +108,29 @@ def _state(screen: Any) -> dict[str, tuple[str, str]]:
     return out
 
 
+def _moves_by_itself(item: Any) -> bool:
+    return str(getattr(item, "role", "")) in ("ToolTip", "ProgressBar")
+
+
+def _changed(step: GuideStep, screen: Any, start: Any) -> bool:
+    """Something the user did, for a step that doesn't say what it leads to. A clock, a counter or a tooltip changes by itself, and
+    a click into another field than the step's own is not the step."""
+    def told(s: Any) -> dict[str, tuple[str, ...]]:
+        return {re.sub(r"\d+", "#", _key(it)) if not getattr(it, "ref", "") else _key(it):
+                tuple(re.sub(r"\d+", "#", str(getattr(it, a, ""))) for a in ("label", "value"))
+                for it in _items(s) if not _moves_by_itself(it)}
+
+    target = find(start, step.target)
+    if target is not None:  # its own number may be what was changed
+        now = next((it for it in _items(screen) if _key(it) == _key(target)), None)
+        if now is None or getattr(now, "value", "") != getattr(target, "value", ""):
+            return True
+    if told(screen) != told(start):
+        return True
+    focus, before = getattr(screen, "focused", ""), getattr(start, "focused", "")
+    return focus != before and (target is None or _key(target) in str(focus) or str(getattr(target, "label", "")) in str(focus))
+
+
 def _key(item: Any) -> str:
     return str(getattr(item, "ref", "") or "") or f"{getattr(item, 'role', '')}:{getattr(item, 'label', '')}"
 
@@ -122,7 +146,7 @@ def is_done(step: GuideStep, screen: Any, start: Any) -> bool:
     if "shows" in until:
         want = str(until["shows"]).lower()
         return any(want in f"{getattr(it, 'label', '')} {getattr(it, 'value', '')}".lower() for it in _items(screen))
-    return _state(screen) != _state(start) or getattr(screen, "focused", "") != getattr(start, "focused", "")
+    return _changed(step, screen, start)
 
 
 def wrong_control(step: GuideStep, screen: Any, last: Any) -> str:
@@ -178,6 +202,7 @@ class GuideSession:
         self.index = 0
         self.state = "new"  # new | showing | finished | stopped
         self.events: list[GuideEvent] = []
+        self.on_change: Callable[[], None] | None = None  # told after every event (the bar shows the step)
         self._start: Any = None  # the screen when the current step was shown
         self._last: Any = None  # the screen at the previous look
         self._drawn_at = 0.0
@@ -198,6 +223,20 @@ class GuideSession:
 
     def _event(self, kind: str, text: str = "") -> None:
         self.events.append(GuideEvent(kind, self.index, self.clock(), text))
+        if self.on_change is not None:
+            try:
+                self.on_change()
+            except Exception:  # noqa: BLE001 - who listens must not end the guide
+                pass
+
+    def snapshot(self) -> dict[str, Any] | None:
+        """The step the user is on, for the bar; None when no step waits."""
+        step = self.step
+        if self.state != "showing" or step is None:
+            return None
+        last = self.events[-1] if self.events else None
+        return {"n": self.index + 1, "total": len(self.steps), "text": step.instruction,
+                "wrong": last.text if last is not None and last.kind == "wrong" else ""}
 
     def _show(self, screen: Any, again: bool = False) -> None:
         step = self.steps[self.index]

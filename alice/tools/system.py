@@ -4,6 +4,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 from typing import Any
 
 import psutil
@@ -13,6 +14,65 @@ from alice.tools.base import DANGER, EXEC, Tool, ToolContext, ToolError, ToolRes
 
 PROTECTED = {"system", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe",
              "explorer.exe", "init", "systemd", "launchd", "kernel_task", "dwm.exe"}
+
+
+_cpu_before: dict[int, tuple[float, float]] = {}  # pid -> (CPU seconds, when): %CPU is what was used since
+
+
+def _win_snapshot() -> dict[int, tuple[int, float]]:
+    """pid -> (working set in bytes, CPU seconds) of every process, from one system snapshot.
+
+    psutil takes a snapshot of its own for each process it may not open (most of Windows' own, when ALICE is not
+    elevated): process_list took 40 to 60 s on a PC with 450 processes."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Info(ctypes.Structure):  # SYSTEM_PROCESS_INFORMATION, as far as it is read
+        _fields_ = [("next", wintypes.ULONG), ("threads", wintypes.ULONG), ("reserved", ctypes.c_longlong * 2),
+                    ("cycles", ctypes.c_ulonglong), ("created", ctypes.c_longlong), ("user", ctypes.c_longlong),
+                    ("kernel", ctypes.c_longlong), ("name_len", wintypes.USHORT), ("name_max", wintypes.USHORT),
+                    ("name", ctypes.c_void_p), ("priority", wintypes.LONG), ("pid", ctypes.c_void_p),
+                    ("parent", ctypes.c_void_p), ("handles", wintypes.ULONG), ("session", wintypes.ULONG),
+                    ("key", ctypes.c_void_p), ("peak_virtual", ctypes.c_size_t), ("virtual", ctypes.c_size_t),
+                    ("faults", wintypes.ULONG), ("peak_ws", ctypes.c_size_t), ("ws", ctypes.c_size_t)]
+
+    query = ctypes.WinDLL("ntdll").NtQuerySystemInformation
+    query.argtypes = [ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+    size = wintypes.ULONG(1 << 20)
+    for _attempt in range(5):  # the list may grow between asking its size and reading it
+        buf = ctypes.create_string_buffer(size.value + (1 << 16))
+        if query(5, buf, len(buf), ctypes.byref(size)) == 0:  # SystemProcessInformation
+            break
+    else:
+        raise OSError("the process list could not be read")
+    out: dict[int, tuple[int, float]] = {}
+    offset = 0
+    while True:
+        info = Info.from_buffer(buf, offset)
+        out[info.pid or 0] = (info.ws, (info.user + info.kernel) / 1e7)
+        if not info.next:
+            return out
+        offset += info.next
+
+
+def _processes() -> list[dict[str, Any]]:
+    """Every process: pid, name, rss (bytes) and cpu (percent of one core since the last listing)."""
+    if sys.platform != "win32":
+        return [{"pid": p.info["pid"], "name": p.info["name"],
+                 "rss": p.info["memory_info"].rss if p.info["memory_info"] else 0, "cpu": p.info["cpu_percent"] or 0}
+                for p in psutil.process_iter(["pid", "name", "memory_info", "cpu_percent"])]
+    stats, now = _win_snapshot(), time.monotonic()
+    before = dict(_cpu_before)
+    _cpu_before.clear()
+    out = []
+    for p in psutil.process_iter(["pid", "name"]):  # names come fast
+        pid = p.info["pid"]
+        rss, busy = stats.get(pid, (0, 0.0))
+        _cpu_before[pid] = (busy, now)
+        used, at = before.get(pid, (busy, now))
+        cpu = max(0.0, 100 * (busy - used) / (now - at)) if now > at else 0.0
+        out.append({"pid": pid, "name": p.info["name"], "rss": rss, "cpu": cpu})
+    return out
 
 
 def _gpu() -> str:
@@ -43,10 +103,23 @@ class SystemInfo(Tool):
                    "is the GPU'.\n"
                    "- For past values ('how hot was the GPU yesterday') use metrics; for which program is the load, "
                    "process_list.\n"
-                   "- Don't try to collect the same information with run_command (wmic, Get-CimInstance).")
-    parameters = obj({})
+                   "- Don't try to collect the same information with run_command (wmic, Get-CimInstance).\n"
+                   "- free_memory=true instead gives back the memory you (ALICE) hold and don't use: for 'free up "
+                   "memory, I'm going to play'.")
+    parameters = obj({
+        "free_memory": {"type": "boolean", "description": "Close what ALICE isn't using now and say how much came back."},
+    })
 
-    def run(self, ctx: ToolContext) -> ToolResult:
+    def parallel_for(self, ctx: ToolContext, args: dict[str, Any]) -> bool:
+        return not args.get("free_memory")  # it measures before and after
+
+    def run(self, ctx: ToolContext, free_memory: bool = False) -> ToolResult:
+        from alice.tools.computer import as_bool
+
+        if as_bool(free_memory, "free_memory"):
+            from alice import give_back
+
+            return ToolResult(give_back.free_unused()["text"])
         vm = psutil.virtual_memory()
         rows = [
             f"OS: {platform.platform()} ({platform.machine()})",
@@ -85,16 +158,9 @@ class ProcessList(Tool):
     })
 
     def run(self, ctx: ToolContext, name: str | None = None, sort: str = "memory", limit: int = 40) -> ToolResult:
-        procs: list[dict[str, Any]] = []
-        for p in psutil.process_iter(["pid", "name", "memory_info", "cpu_percent"]):
-            info = p.info
-            if name and name.lower() not in (info["name"] or "").lower():
-                continue
-            procs.append(info)
-        key = (lambda i: i["cpu_percent"] or 0) if sort == "cpu" else (lambda i: i["memory_info"].rss if i["memory_info"] else 0)
-        procs.sort(key=key, reverse=True)
-        rows = [f"{i['pid']:>7}  {(i['memory_info'].rss if i['memory_info'] else 0) / 2**20:>8.0f} MB  "
-                f"%{i['cpu_percent'] or 0:>5.1f}  {i['name']}" for i in procs[:limit]]
+        procs = [i for i in _processes() if not name or name.lower() in (i["name"] or "").lower()]
+        procs.sort(key=lambda i: i["cpu" if sort == "cpu" else "rss"], reverse=True)
+        rows = [f"{i['pid']:>7}  {i['rss'] / 2**20:>8.0f} MB  %{i['cpu']:>5.1f}  {i['name']}" for i in procs[:limit]]
         return ToolResult("    PID       RAM     CPU  NAME\n" + "\n".join(rows) if rows else "no process found")
 
 

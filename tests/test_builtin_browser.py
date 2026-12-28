@@ -143,17 +143,6 @@ def test_lock_is_reentrant_safe():
     assert not b.running()
 
 
-def test_devtools_port_does_not_allow_any_origin(monkeypatch, tmp_path):
-    """No --remote-allow-origins=*: a page in the browser can't reach the DevTools port and drive the browser."""
-    seen = []
-    monkeypatch.setattr(bbm.subprocess, "Popen", lambda args, **kw: seen.append(args) or object())
-    b = bbm.BuiltinBrowser(tmp_path / "profil")
-    monkeypatch.setattr(b, "_http", lambda path, method="GET": {})
-    b._launch("chrome.exe")
-    assert seen and f"--remote-debugging-port={b.port}" in seen[0]
-    assert not any(a.startswith("--remote-allow-origins") for a in seen[0])
-
-
 def test_fallback_log_texts_are_plain_english():
     """An exception or a failed load with no text of its own gets an English placeholder: the logs go to the model."""
     page = object.__new__(bbm.CDPPage)

@@ -30,6 +30,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import give_back
 from alice.i18n import spoken
 from alice.config import alice_home
 
@@ -233,6 +234,8 @@ class SpeakerGate:
         self._profile: dict[str, Any] | None = None
         self._learned_at = 0.0
         self.last_note = ""  # if no decision was made, the reason (short audio, error): written to voice.log
+        self._awaited = 0.0  # when a sentence began that hasn't been checked yet; 0 once it has
+        give_back.track(self)
         if path is not None:
             self.refresh()
 
@@ -316,7 +319,7 @@ class SpeakerGate:
         self.refresh()
         if not self.active or self.make_embedder is None:
             return None
-        self.last_used = time.monotonic()
+        self.last_used = self._awaited = time.monotonic()
         if self.embedder is not None or self._warming:
             return None
         self._warming = True
@@ -346,8 +349,19 @@ class SpeakerGate:
         from alice import resources
 
         resources.release_memory()
-        self.log(f"voice recognition model unloaded after {self.idle_unload:g} s without speech")
+        self.log(f"voice recognition model unloaded after {time.monotonic() - self.last_used:.0f} s without speech")
         return True
+
+    gives = "voiceprint"
+
+    def give_back(self) -> str:
+        if self.embedder is None or self.make_embedder is None:
+            return give_back.BUSY if self._warming else ""
+        if self.idle_unload <= 0:
+            return give_back.KEPT
+        if self._awaited and time.monotonic() - self._awaited < 10:
+            return give_back.BUSY  # somebody is talking right now
+        return give_back.FREED if self.unload_if_idle(self.last_used + self.idle_unload) else give_back.BUSY
 
     def usable(self) -> bool:
         """A profile exists and the model can be opened: the voice can really be compared."""
@@ -356,6 +370,7 @@ class SpeakerGate:
 
     def check(self, pcm: bytes, rate: int = 16000) -> bool:
         """True: the user's voice (or there is no profile / the audio is too short to decide)."""
+        self._awaited = 0.0
         self.refresh()
         self.last_note = ""
         if not self.active:

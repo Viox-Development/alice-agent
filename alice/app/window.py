@@ -20,6 +20,7 @@ import webbrowser
 from pathlib import Path, PurePath
 from typing import Any, Callable
 
+from alice.app import once
 from alice.config import alice_home
 from alice.i18n import _
 
@@ -293,6 +294,12 @@ class WindowPage:
     def __init__(self, state: dict[str, Any]):
         self._state = state  # the window's, saved when it closes: the zoom is remembered with its size
         self._window: Any = None
+        self._rest: WindowRest | None = None
+
+    def rest(self) -> None:
+        """`/free`: give the browser's memory back as soon as the window is minimized, not after the idle time."""
+        if self._rest is not None:
+            self._rest.soon()
 
     def zoom(self, factor: Any = 0) -> None:
         """Zoom the page to `factor`, or, with 0, to the choice from the last launch, and tell it (ui.js zoomIs): the
@@ -319,6 +326,7 @@ class WindowRest:
     with Edge WebView2 only; anywhere else, and with [resources] window_idle_close = 0, this does nothing."""
 
     ASK_AGAIN = 60.0
+    ASK_SOON = 5.0
 
     def __init__(self, win: Any, url: Callable[[], str], after: float, on_browser: Callable[[Any], None] | None = None,
                  clock: Callable[[], float] = time.monotonic):
@@ -327,6 +335,7 @@ class WindowRest:
         self.asleep = False
         self._was = ""
         self._since: float | None = None
+        self._soon = 0.0  # until then a minimized window doesn't wait for `after` (soon)
         self._poke = threading.Event()
         self._over = False
 
@@ -338,6 +347,11 @@ class WindowRest:
 
     def poke(self) -> None:
         """The window came back: look at once."""
+        self._poke.set()
+
+    def soon(self) -> None:
+        """The memory is wanted now: minimized, or minimized within the idle time from now, it rests at once."""
+        self._soon = self.clock() + self.after
         self._poke.set()
 
     def stop(self) -> None:
@@ -363,7 +377,7 @@ class WindowRest:
         down = self._minimized()
         if self.asleep:
             if not down:
-                self._since = None
+                self._since, self._soon = None, 0.0
                 self._wake()
             return
         if not down:
@@ -372,11 +386,13 @@ class WindowRest:
         now = self.clock()
         if self._since is None:
             self._since = now
-        if now - self._since < self.after:
+        soon = now < self._soon
+        after = 0.0 if soon else self.after
+        if now - self._since < after:
             return
         was = self.win.evaluate_js("typeof aliceRest === 'function' ? aliceRest() : ''")
         if not was or not isinstance(was, str):
-            self._since = now - self.after + self.ASK_AGAIN
+            self._since = now - after + (self.ASK_SOON if soon else self.ASK_AGAIN)
             return
         self._sleep(was)
 
@@ -600,6 +616,13 @@ def gaming() -> bool:
         return False
 
 
+def hide_history() -> None:
+    """The browser of ALICE's own windows writes the addresses it opened, with the key in them, to its history."""
+    from alice.sandbox import hide_secrets
+
+    hide_secrets()
+
+
 def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 watch: Callable[[], str | None] | None = None, quiet: bool | None = None) -> str:
     """Opens the window and waits until it closes. Returns which method was used.
@@ -650,6 +673,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
             allow_microphone(win, lambda: shown["url"], answers)
             rest = WindowRest(win, lambda: shown["url"], window_idle_close(),
                               on_browser=lambda wv: [answer(wv) for answer in answers])
+            page._rest = rest
 
             def load(new: str) -> None:
                 shown["url"] = new
@@ -676,6 +700,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
         for exe in _browser_candidates():
             profile = alice_home() / "app-window"
             profile.mkdir(parents=True, exist_ok=True)
+            hide_history()
             # The address of an app-mode window cannot be changed externally: when the core restarts, the window
             # is closed and reopened with the new address.
             box: dict[str, Any] = {"url": url, "next": None, "proc": None}
@@ -692,7 +717,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
             extra = ["--password-store=basic"] if sys.platform.startswith("linux") else []
             quiet_io = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if sys.platform.startswith("linux") else {}
             while True:
-                box["proc"] = subprocess.Popen([exe, f"--app={box['url']}", "--window-size=1320,880",
+                box["proc"] = subprocess.Popen([exe, f"--app={once.address(box['url'])}", "--window-size=1320,880",
                                                 f"--user-data-dir={profile}", "--no-first-run",
                                                 "--no-default-browser-check", *extra,
                                                 *(() if window_gpu() else NO_GPU)]
@@ -701,7 +726,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 if not box["next"]:
                     return "app"
                 box["url"], box["next"] = box["next"], None
-    webbrowser.open(url)
+    webbrowser.open(once.address(url))
     try:
         while True:
             time.sleep(3600)

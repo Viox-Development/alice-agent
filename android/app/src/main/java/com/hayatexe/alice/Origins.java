@@ -33,6 +33,12 @@ final class Origins {
         return rest.isEmpty() || rest.charAt(0) == '?' || rest.charAt(0) == '#';
     }
 
+    /** A request for a page inside a page. ALICE's screens have none that comes from an address, and Android puts the
+     *  AliceNative bridge into every frame, so such a page isn't loaded at all. */
+    static boolean innerPage(boolean mainFrame, String accept) {
+        return !mainFrame && accept != null && accept.trim().toLowerCase(Locale.ROOT).startsWith("text/html");
+    }
+
     private static URI parse(String s) {
         if (s == null || s.isEmpty()) return null;
         try {

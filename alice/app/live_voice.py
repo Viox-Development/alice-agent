@@ -289,7 +289,7 @@ class LiveVoice:
         chat = self.state.live_chat()
         if chat.busy:
             return None
-        if match_phrase(step.heard.strip(), chat.ctx.cwd) is not None:
+        if match_phrase(step.heard.strip()) is not None:
             return False
         got = session.begin_answer(step)
         if got is None:
@@ -713,6 +713,23 @@ class LiveVoice:
         if got is None or time.monotonic() - got[0] > FIRST_FOR or got[1] != text.strip():
             return None
         return got[2]
+
+
+ANYWHERE = ("open", "volume", "media", "lock")  # plain commands that don't depend on the window in front
+
+
+def plain_first(chat: Any, text: str) -> dict[str, Any] | None:
+    """The first step of an ordinary chat's turn, where the words alone say it: "downloads klasörünü aç", "sesi 30 yap". ALICE's own
+    window is in front there, so what goes to the window in front ("aşağı kaydır") is for the model."""
+    from alice.reflex.instant import match_instant_command
+    from alice.voice.live_command import _call
+    from alice.voice.on_screen import plain_args
+
+    plan = match_instant_command(text)
+    if plan is None or plan.kind not in ANYWHERE or "reflex" not in (getattr(chat.agent, "tools", None) or {}):
+        return None
+    args = plain_args(text, chat.ctx, getattr(chat.ctx, "config", None))
+    return {"role": "assistant", "content": "", "tool_calls": [_call("reflex", args)], "_close": True, "_at": time.monotonic()} if args else None
 
 
 def first_step(chat: Any, text: str, step: dict[str, Any] | None = None, one: bool = False) -> dict[str, Any] | None:

@@ -37,17 +37,28 @@ def test_phrases_come_from_the_header(morning, tmp_path):
 @pytest.mark.parametrize("said, args", [("Good morning!", ""), ("good morning, start with mail", "start with mail"),
                                         ("  GÜNAYDIN   rutini: Selin'in maili", "Selin'in maili"),
                                         ("İyi günaydın rutini", None), ("good mornings", "mornings")])
-def test_a_request_that_starts_with_a_phrase_runs_the_command(morning, tmp_path, said, args):
-    hit = commands.match_phrase(said, tmp_path)
+def test_a_request_that_starts_with_a_phrase_runs_the_command(morning, said, args):
+    hit = commands.match_phrase(said)
     if args is None:
         assert hit is None
     else:
         assert hit is not None and hit[0].name == "morning" and hit[1] == args
 
 
-def test_the_longest_phrase_wins_and_whole_words_only(morning, tmp_path):
-    assert commands.match_phrase("good morning", tmp_path)[1] == ""  # not "good" with args "morning"
-    assert commands.match_phrase("goodness me", tmp_path) is None
+def test_the_longest_phrase_wins_and_whole_words_only(morning):
+    assert commands.match_phrase("good morning")[1] == ""  # not "good" with args "morning"
+    assert commands.match_phrase("goodness me") is None
+
+
+def test_a_projects_folder_does_not_decide_what_is_said(morning, tmp_path):
+    d = tmp_path / ".alice" / "commands"
+    d.mkdir(parents=True, exist_ok=True)
+    for name in ("morning", "other"):
+        (d / f"{name}.md").write_text("---\nphrases: good morning everybody, hello\n---\nFrom the project.\n", encoding="utf-8")
+    cmds = commands.load_custom(tmp_path)
+    assert cmds["morning"].body == "From the project." and not cmds["morning"].phrases and not cmds["other"].phrases
+    assert commands.match_phrase("hello") is None
+    assert commands.match_phrase("good morning everybody")[0].body.startswith("Open my mail")
 
 
 def test_turkish_capital_i_matches(tmp_path):

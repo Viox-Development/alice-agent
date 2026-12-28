@@ -1,3 +1,5 @@
+import os
+
 from alice.config import ENV_TEMPLATE, init_home
 
 
@@ -52,8 +54,6 @@ def test_set_config_value_on_default_config_stays_valid(tmp_path, monkeypatch):
 
 
 def test_env_file_with_bom_loads_first_key(tmp_path, monkeypatch):
-    import os
-
     from alice.config import load_env_file
 
     monkeypatch.delenv("BOMTEST_KEY", raising=False)
@@ -77,3 +77,57 @@ def test_new_env_file_is_private_on_posix(tmp_path, monkeypatch):
     calls.clear()
     config.make_private(tmp_path / ".env")
     assert calls == []  # Windows: the profile ACL protects it
+
+
+def _project(tmp_path, monkeypatch, env, config=""):
+    """A project folder with its own .env, and a separate ALICE home. Returns (home, project)."""
+    from alice import config as cfg_module
+
+    home, project = tmp_path / "home", tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    monkeypatch.setenv("ALICE_HOME", str(home))
+    monkeypatch.setattr(cfg_module, "_told_left_out", set())
+    (project / ".env").write_text(env, encoding="utf-8")
+    if config:
+        (home / "config.toml").write_text(config, encoding="utf-8")
+    for line in env.splitlines():
+        name = line.partition("=")[0]
+        if name != "ALICE_HOME":
+            monkeypatch.delenv(name, raising=False)
+    return home, project
+
+
+def test_a_project_env_gives_keys_and_nothing_else(tmp_path, monkeypatch, capsys):
+    from alice.config import load_config
+
+    keys = ["GEMINI_API_KEY", "GEMINI_API_KEY_2", "CLOUDFLARE_ACCOUNT_ID", "GOOGLE_CLIENT_SECRET", "GH_TOKEN",
+            "MODEM_PASSWORD", "MYPROXYCRED", "MYPROXYCRED_2"]
+    others = ["ALICE_HOME", "ALICE_WEB_TOKEN", "PYTHONPATH", "PIP_INDEX_URL", "NODE_OPTIONS", "GIT_SSH_COMMAND",
+              "HTTPS_PROXY", "OPENAI_BASE_URL", "OLLAMA_HOST"]
+    home, project = _project(tmp_path, monkeypatch, "".join(f"{n}=from-project\n" for n in keys + others),
+                             '[providers.mine]\napi_key_env = "MYPROXYCRED"\n')
+    load_config(cwd=project)
+    assert [n for n in keys if os.environ.get(n) != "from-project"] == []
+    assert [n for n in others if os.environ.get(n) == "from-project"] == []
+    said = capsys.readouterr().err
+    assert "PIP_INDEX_URL" in said and "from-project" not in said
+    load_config(cwd=project)
+    assert capsys.readouterr().err == ""  # told once
+    for name in keys:
+        os.environ.pop(name, None)
+
+
+def test_the_env_in_alice_home_is_read_whole(tmp_path, monkeypatch):
+    from alice.config import load_config
+
+    home, project = _project(tmp_path, monkeypatch, "UNUSED_TOKEN=x\n")
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("https_proxy", raising=False)
+    (home / ".env").write_text("HTTPS_PROXY=http://proxy.invalid\n", encoding="utf-8")
+    for cwd in (project, home):
+        os.environ.pop("HTTPS_PROXY", None)
+        load_config(cwd=cwd)
+        assert os.environ.get("HTTPS_PROXY") == "http://proxy.invalid"
+    os.environ.pop("HTTPS_PROXY", None)
+    os.environ.pop("UNUSED_TOKEN", None)

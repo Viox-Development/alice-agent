@@ -114,10 +114,16 @@ def sign_in(name: str, url: str, challenge: str = "", timeout: float = oauth.SIG
     code, redirect, verifier = oauth.ask_browser(
         page, 0, timeout, open_browser, emit or (lambda _s: None), issuer=str(meta["issuer"]),
         issuer_sent=meta.get("authorization_response_iss_parameter_supported") is True)
-    store.forget(row_name(name))
-    oauth.exchange(auth, row_name(name), client[0], client[1], code, redirect, verifier)
-    store.save(row_name(name), url=url, client_id=client[0], client_secret=client[1], token_url=auth.token_url,
-               resource=auth.resource)
+    # Beside the sign-in there may be already: that one works on until the new one is whole.
+    fresh = row_name(name) + ":new"
+    try:
+        oauth.exchange(auth, fresh, client[0], client[1], code, redirect, verifier)
+        row = store.get(fresh)
+    finally:
+        store.forget(fresh)
+    with store.renewing(row_name(name)):  # a renewal of the old one would write its tokens over these
+        store.put(row_name(name), **{**row, "url": url, "client_id": client[0], "client_secret": client[1],
+                                     "token_url": auth.token_url, "resource": auth.resource})
 
 
 def _kept(name: str, url: str) -> dict[str, Any]:

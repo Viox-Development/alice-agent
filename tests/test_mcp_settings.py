@@ -215,3 +215,87 @@ def test_a_server_written_by_hand_in_another_shape_is_left_to_the_file(app):
     assert path.read_text(encoding="utf-8") == '[mcp]\nservers = { hand = { command = "x" } }\n'
     view = client.get("/api/mcp").json()["servers"]
     assert view == [{"name": "hand", "command": "x", "args": [], "enabled": True, "running": False, "tools": 0}]
+
+
+# ------------------------------------------------------------------------------------- two names, one key in .env
+def entry(name, key="k", url=""):
+    return mcp.remote_spec(name, url or f"https://{name.replace('_', '-u-')}.example/mcp", key, {})
+
+
+def test_a_name_whose_key_would_replace_another_servers_is_refused(app):
+    from alice.config import read_env
+
+    _state, client = app
+    form = {"command": sys.executable, "args": [str(FIXTURE)]}
+    assert client.post("/api/mcp/add", json={**form, "name": "my-gh", "env": "API_TOKEN=sk-one"}).status_code == 200
+    r = client.post("/api/mcp/add", json={**form, "name": "my_gh", "env": "API_TOKEN=sk-two"})
+    assert r.status_code == 400 and "my-gh" in r.json()["error"]
+    assert read_env()["MCP_MY_GH_API_TOKEN"] == "sk-one"
+    # without a key of its own it takes nothing from the other, not when it goes either
+    assert client.post("/api/mcp/add", json={**form, "name": "my_gh"}).status_code == 200
+    assert client.post("/api/mcp/remove", json={"name": "my_gh"}).status_code == 200
+    assert read_env()["MCP_MY_GH_API_TOKEN"] == "sk-one"
+
+
+def test_the_names_are_compared_with_what_they_become():
+    assert mcp.same_key("my", mcp.server_spec("my", "x", "", "GH_TOKEN=a", {}),
+                        {"my-gh": mcp.server_spec("my-gh", "x", "", "TOKEN=b", {})}) == "my-gh"
+    assert mcp.same_key("a", entry("a"), {"b": entry("b"), "bad": 3, "own": {"url": "https://c.example"}}) == ""
+
+
+def test_two_that_share_a_key_already_only_the_last_added_gets_it(monkeypatch):
+    from types import SimpleNamespace
+
+    started: list[str] = []
+    said: list[str] = []
+    monkeypatch.setattr(mcp, "connect", lambda name, *a: (started.append(name), (SimpleNamespace(name=name), []))[1])
+    servers = {"my-db": entry("my-db"), "other": entry("other"), "my_db": entry("my_db")}
+    mcp.load_mcp(SimpleNamespace(data={"mcp": {"servers": servers}}), lambda s: said.append(str(s)))
+    assert started == ["other", "my_db"] and "my-db" in said[0] and "my_db" in said[0]
+    started.clear()
+    twice = {"my-db": entry("my-db", url="https://a.example/mcp"), "my_db": entry("my_db", url="https://a.example/mcp")}
+    mcp.load_mcp(SimpleNamespace(data={"mcp": {"servers": twice}}))
+    assert started == ["my-db", "my_db"]  # the same server: its key goes nowhere else
+    assert mcp.own_keys("my_db", twice) == mcp.own_keys("my-db", twice) == set() and mcp.own_keys("my-db", {"x": 3, **servers}) == set()
+
+
+@pytest.mark.parametrize("gone,left", [("my-db", "k-last"), ("my_db", "")])
+def test_removing_one_of_them_leaves_the_key_only_to_its_owner(app, gone, left):
+    from alice.config import read_env, set_env_value
+
+    state, client = app
+    for name in ("my-db", "my_db"):
+        mcp.save_server(name, entry(name))
+    state.cfg.data["mcp"] = {"servers": {n: entry(n) for n in ("my-db", "my_db")}}
+    set_env_value("MCP_MY_DB_KEY", "k-last")
+    assert client.post("/api/mcp/remove", json={"name": gone}).status_code == 200
+    assert (read_env().get("MCP_MY_DB_KEY") or "") == left
+
+
+# --------------------------------------------------------------------------------------------- signing in again
+def test_a_sign_in_that_isnt_finished_leaves_the_running_server_alone(app, monkeypatch):
+    from alice import mcp_login
+
+    state, client = app
+    assert add_fake(client).status_code == 200
+    old = state._mcp_servers[0]
+    spec = state.cfg.data["mcp"]["servers"]["fake"]
+    spec["url"] = "https://fake.example/mcp"
+
+    def closed(*a, **k):
+        assert "mcp__fake__echo" in state.agent.tools  # also while the page is open
+        raise ValueError("the page was closed")
+
+    monkeypatch.setattr(mcp_login, "sign_in", closed)
+    r = client.post("/api/mcp/signin", json={"name": "fake"})
+    assert r.status_code == 400 and "the page was closed" in r.json()["error"]
+    assert state._mcp_servers == [old] and state.agent.tools["mcp__fake__echo"].run(state.ctx, text="hi").text == "echo: hi"
+
+    monkeypatch.setattr(mcp_login, "sign_in", lambda *a, **k: None)
+    real = mcp.connect
+    monkeypatch.setattr(mcp, "connect", lambda name, spec, *a: real(name, {k: v for k, v in spec.items() if k != "url"}, *a))
+    r = client.post("/api/mcp/signin", json={"name": "fake"})
+    assert r.status_code == 200 and sorted(r.json()["tools"]) == ["mcp__fake__echo", "mcp__fake__fail"]  # the same names
+    new, = state._mcp_servers
+    assert new is not old and old.proc is None or old.proc.poll() is not None
+    assert state.agent.tools["mcp__fake__echo"].server is new

@@ -882,13 +882,35 @@ def _played(keys: list[str]) -> None:
         play.played(window.title or "", keys)
 
 
-def type_out(text: str) -> None:
-    """Characters as they are, on any keyboard layout and without the clipboard; a new line is Enter."""
+_CHATS = r"(?:whatsapp|telegram|discord|slack|signal|messenger|microsoft teams|(?:ms-)?teams|instagram)"
+_CHAT_APP = re.compile(rf"^{_CHATS}\b")
+_CHAT_PAGE = re.compile(rf"(?:^|[|•·–—-] |\(\d+\) ){_CHATS}\b")
+
+
+def in_a_chat() -> bool:
+    """Is a messenger in front, its app or its page? Enter sends there, so a message of two lines went out as two."""
+    from alice.reflex import instant
+    from alice.reflex.target import norm
+
+    window = instant.front_window()
+    if window is None:
+        return False
+    title = norm(window.title or "").strip()
+    if instant._is_browser(window):
+        return _CHAT_PAGE.search(title) is not None
+    return _CHAT_APP.match(norm(getattr(window, "process", "") or "").strip()) is not None
+
+
+def type_out(text: str, soft: int = 0) -> None:
+    """Characters as they are, on any keyboard layout and without the clipboard; a new line is Enter. `soft`: in so many of the first
+    characters it is Shift+Enter, which begins a line and sends nothing."""
     from alice.tools.computer import press_keys, send_unicode, type_text
 
+    at = -1  # of the line break before this line
     for n, line in enumerate(text.replace("\r\n", "\n").split("\n")):
         if n:
-            press_keys("enter")
+            press_keys("shift+enter" if at < soft else "enter")
+        at += len(line) + 1
         if line and not (all(ord(c) < 0x10000 for c in line) and send_unicode(line, PACE)):
             type_text(line, interval=0.0)
 
@@ -1065,6 +1087,7 @@ class Call:
     judge: bool = True
     hand: Any = None  # ALICE's own mouse and keyboard, where she has them (alice/modes/own/)
     clicked: tuple[int, int] | None = None  # where the last click went, for the text after it
+    just_clicked: bool = False  # ...and nothing was typed since
     drawing: bool = False  # the last step drew a line
     before: Any = None  # the screen before the step in front of a `wait`
     typed: str = ""  # what is known of the last text (alice/tools/typed.py)
@@ -1144,11 +1167,13 @@ class Call:
         if self.check is not None:
             self.check.did(step.points if step.do in (*CLICKS, "drag") or step.hold else [])
         if step.do in (*CLICKS, "drag"):
-            self.clicked = step.points[-1]
+            self.clicked, self.just_clicked = step.points[-1], True
             self.drawing = step.do == "drag" and len(step.points) > 2
             self.dropped = time.monotonic() if step.do == "drag" and not self.drawing else 0.0
         elif step.do == "key":  # tab, enter, ctrl+f: the keyboard may be somewhere else now
-            self.clicked = None
+            self.clicked, self.just_clicked = None, False
+        elif step.do == "type":
+            self.just_clicked = False
 
 
 class Hands(Tool):
@@ -1303,6 +1328,7 @@ class Hands(Tool):
         started = time.monotonic()
         call = self._call(ctx, pg, plan, screen, monitor, planned, before, looked)
         call.clicked, call.judge, call.again, call.look, call.strict = clicked, judge, again, look, strict
+        call.just_clicked = clicked is not None
         notes: list[str] = []
         try:
             for n, step in enumerate(plan, 1):
@@ -1669,26 +1695,44 @@ class Hands(Tool):
             raise why.Failed(f"NOT TYPED: {wrong}. Nothing was sent. Click the field first, in the newest picture.", why.WRONG_FIELD)
         if into is not None and into.password:
             ctx.state[why.SECRET] = True
-        before = typed.before_caret(into, min(typed.BACK, len(step.text) + 20)) if into is not None else None
-        for at in range(0, len(step.text), CHUNK):
+        # A live model made the same call twice, and the sentence went into the middle of itself (2026-12-27). Not in a round of many,
+        # and not after a key: there it is meant
+        held = typed.stood(into, step.text) if call.just_clicked and not call.again else []
+        already = typed.stands(held, step.text)
+        text = step.text[len(step.text.rstrip("\n")):] if already else step.text  # Enter is still pressed
+        before = typed.before_caret(into, min(typed.BACK, len(text) + 20)) if into is not None and not already else None
+        text = text.replace("\r\n", "\n")
+        inner = len(text.rstrip("\n"))  # the line breaks at the very end are there to send it
+        chat = "\n" in text[:inner] and in_a_chat()
+        for at in range(0, len(text), CHUNK):
             try:
                 if ctx.cancelled():
                     raise why.Failed("the user stopped ALICE", why.STOPPED)
                 with drive.driving(ctx):
                     request.acted(ctx)
-                    type_out(step.text[at:at + CHUNK])
+                    if chat:
+                        type_out(text[at:at + CHUNK], max(0, inner - at))
+                    else:
+                        type_out(text[at:at + CHUNK])
             except ToolError as e:
                 if at:
                     e.args = (f"{e} ({at} of {len(step.text)} characters were typed)",)
                 raise
         if into is None:
             return ""
+        if already:
+            call.typed = typed.IN
+            return typed.ALREADY if call.judge else f"{typed.LANDED} {typed.ALREADY}"
         call.typed = typed.landed(into, step.text, before, pause)
         if call.typed == typed.NOT_IN:
             raise why.Failed("NOT TYPED: the text was sent, but it is not in the field. If the newest picture shows it there, go on "
                              "without typing it again; if not, click the field and type it once more.", why.NOT_TYPED)
-        return ("the field shows something else than what you typed: it may have completed or changed it. Look before you go on."
-                if call.typed == typed.OTHER else typed.LANDED if call.typed == typed.IN and not call.judge else "")
+        if call.typed == typed.OTHER:
+            return "the field shows something else than what you typed: it may have completed or changed it. Look before you go on."
+        if call.typed != typed.IN:
+            return ""
+        more = "" if call.again else typed.beside(into, step.text, held)
+        return more if call.judge else f"{typed.LANDED} {more}".rstrip()
 
 
 TOOLS = [Hands()]

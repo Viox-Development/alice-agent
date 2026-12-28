@@ -15,7 +15,6 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -108,21 +107,20 @@ final class PhoneUi {
             return false;
         }
         if (!bundled(c)) { Log.w(TAG, "PC page: the APK has no bundled UI"); return false; }
-        int v1 = probe(Prefs.base(c), Prefs.token(c));
+        int v1 = probe(c, Prefs.base(c));
         if (v1 >= 0) Prefs.setCoreV1(c, v1 == 1);
         boolean yes = v1 == 1 || (v1 < 0 && Prefs.coreV1(c));
         Log.i(TAG, (yes ? "bundled UI" : "PC page: its ALICE has no /api/v1") + " (hello " + v1 + ")");
         return yes;
     }
 
-    /** 1: the core speaks /api/v1; 0: it answered without it (an older ALICE); -1: no answer, or the key was
-     *  refused (401/403: the PC's page then says so, and the last known answer stays). */
-    static int probe(String base, String token) {
+    /** 1: the core speaks /api/v1; 0: it answered without it (an older ALICE); -1: no answer, not the paired PC, or the
+     *  key was refused (401/403: the PC's page then says so, and the last known answer stays). */
+    static int probe(Context c, String base) {
         if (base == null || base.isEmpty()) return -1;
         HttpURLConnection h = null;
         try {
-            h = (HttpURLConnection) new URL(base + "/api/v1/hello").openConnection();
-            h.setRequestProperty("X-Alice-Token", token);
+            h = Prefs.open(c, base, "/api/v1/hello");
             h.setConnectTimeout(2500);
             h.setReadTimeout(4000);
             int code = h.getResponseCode();
@@ -178,6 +176,7 @@ final class PhoneUi {
             o.put("relay", Prefs.relay(c));
             o.put("active", Prefs.base(c));
             o.put("token", Prefs.token(c));
+            o.put("trusted", Lan.trusts(c));
             o.put("app_version", MainActivity.BuildConfigVersion.name(c));
             o.put("app_code", Updater.versionCode(c));
         } catch (Exception ignored) { }

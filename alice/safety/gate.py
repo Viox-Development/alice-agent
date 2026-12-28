@@ -45,8 +45,8 @@ SAFE_VERBS = frozenset({
 })
 TYPE_VERBS = frozenset({"type", "type_text", "set_text", "fill", "type_keys"})
 KEY_VERBS = frozenset({"key", "press_key", "press_keys", "hold_key", "hold_keys", "hotkey"})
-CLICK_VERBS = frozenset({"click", "double_click", "right_click", "middle_click", "drag", "submit", "press", "tap",
-                         "select", "check"})
+CLICK_VERBS = frozenset({"click", "double_click", "triple_click", "right_click", "middle_click", "drag", "submit", "press",
+                         "tap", "select", "check"})
 SHELL_VERBS = frozenset({"run", "run_command", "shell", "exec"})
 
 _KEY_ALIAS = {"control": "ctrl", "cmd": "command", "meta": "command", "super": "win", "windows": "win",

@@ -30,6 +30,7 @@ from typing import Any, Callable, Protocol
 
 import httpx
 
+from alice import give_back
 from alice.config import Config, alice_home
 from alice.i18n import _, edge_voice, speech_language, speech_language_name, spoken
 from alice.voice.audio import Audio
@@ -459,6 +460,8 @@ class Chatterbox:
         self.start_timeout = start_timeout
         self._proc = None
         self._lock = threading.Lock()
+        self._spoke = float("-inf")  # when it last made a sentence
+        give_back.track(self)
 
     @property
     def base(self) -> str:
@@ -481,6 +484,28 @@ class Chatterbox:
                 self.client.post(self.base + "/release", timeout=10)
         except (httpx.HTTPError, ValueError):
             pass  # server not reachable: nothing to release
+
+    gives = "voice"
+
+    def give_back(self) -> str:
+        """The voice server stays, its models (some GB, on the graphics card or in RAM) go."""
+        if self._proc is None and not self._warm:
+            return ""  # it was never asked for: no need to look for a server
+        if give_back.in_use(self._spoke):
+            return give_back.BUSY  # she is in the middle of an answer
+        try:
+            r = self.client.get(self.base + "/health", timeout=1)
+            info = r.json() if r.status_code == 200 else {}
+            if not isinstance(info, dict) or not info.get("loaded"):
+                return ""
+            if self.client.post(self.base + "/release", timeout=10).status_code != 200:
+                return give_back.BUSY
+        except httpx.TimeoutException:
+            return give_back.BUSY  # it is making a sentence, and lets them go after it
+        except (httpx.HTTPError, ValueError):
+            return ""
+        self._warm = False  # the next sentence loads them again and may take as long as the first
+        return give_back.FREED
 
     def ensure_server(self) -> None:
         with self._lock:
@@ -511,6 +536,7 @@ class Chatterbox:
             raise TTSError(f"the local voice server does not answer, details: {log}")
 
     def synth(self, text: str, emotion: str = "calm") -> Audio:
+        self._spoke = time.monotonic()
         self.ensure_server()
         exaggeration, cfg_weight = CHATTERBOX.get(emotion, CHATTERBOX["calm"])
         ref = self.library.clip(emotion)

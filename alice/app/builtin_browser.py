@@ -4,12 +4,14 @@ Like the agent browser in ChatGPT/Claude: the browser runs invisibly (headless) 
 (~/.alice/builtin-browser; sites you have logged in to once stay logged in). Both sides connect to the same browser:
 
 * The agent drives the page through the browser tool (Playwright, connect_over_cdp).
-* The app connects directly over the DevTools protocol and shows the screen live; the user can take over control
-  at any moment by clicking on the image and typing. The image keeps streaming while the agent works too (it is not
+* The app connects over the DevTools protocol, without Playwright, and shows the screen live; the user can take over
+  control at any moment by clicking on the image and typing. The image keeps streaming while the agent works too (it is not
   tied to Playwright's single thread).
 
 The page's console errors and failed network requests are also collected, so ALICE can verify a UI change by
 "run it, open it, look at the errors" (the preview tool).
+
+The browser has no debugging port, which any program could use: both sides go through alice/app/cdp_pipe.py.
 """
 
 from __future__ import annotations
@@ -19,7 +21,6 @@ import itertools
 import json
 import logging
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -29,6 +30,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from alice import give_back
+from alice.app import cdp_pipe
 from alice.config import alice_home
 from alice.i18n import _
 
@@ -42,12 +45,6 @@ KEYS = {"Enter": 13, "Backspace": 8, "Tab": 9, "Escape": 27, "Delete": 46, "Arro
 
 class BrowserError(RuntimeError):
     pass
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
 
 
 def find_chromium() -> str | None:
@@ -76,9 +73,7 @@ class CDPPage:
     """DevTools connection to one tab: sends commands, collects console and network events."""
 
     def __init__(self, ws_url: str, enable: bool = True):
-        from websockets.sync.client import connect
-
-        self.ws = connect(ws_url, max_size=64 * 2**20, open_timeout=5)
+        self.ws = cdp_pipe.connect(ws_url)
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
         self._waiting: dict[int, tuple[threading.Event, dict[str, Any]]] = {}
@@ -165,9 +160,9 @@ class CDPPage:
 
 # ------------------------------------------------------------------------------- leftover browser processes
 def _headless_browsers(profile: Path) -> list[tuple[int, int]]:
-    """(debug port, pid) of headless Chromium processes started with this profile and still running. When the app is
-    restarted while the panel browser is open, the old process keeps the profile lock; a new one cannot start with the
-    same --user-data-dir and the panel reported "tarayıcı açılamadı". Reading them back lets us reuse or kill it.
+    """(debug port or 0, pid) of headless Chromium processes started with this profile and still running: one keeps the
+    profile's lock, and a new one can't start with the same --user-data-dir. Only a version of ALICE from before the
+    pipe gave its browser a port, and that one can outlive it.
     Processes are matched by their arguments, not their name: the profile folder is ALICE's own, and the browser's name
     differs per platform and build (msedge.exe, chrome, "Google Chrome", chromium-browser, or ALICE_CHROMIUM's)."""
     try:
@@ -183,23 +178,57 @@ def _headless_browsers(profile: Path) -> list[tuple[int, int]]:
                 continue
             if not any(a.lower().endswith("--user-data-dir=" + want) for a in args):
                 continue
+            if any(a.startswith("--type=") for a in args):
+                continue  # a renderer or another child: it ends with its browser
             port = 0
             for a in args:
                 if a.startswith("--remote-debugging-port="):
                     port = int(a.split("=", 1)[1].strip('"') or 0)
-            if port:
+            if port or "--remote-debugging-pipe" in args:
                 out.append((port, p.info["pid"]))
         except Exception:  # noqa: BLE001 - a process may vanish while we look at it
             continue
     return out
 
 
-def _pid_alive(pid: int) -> bool:
+def _in_use(pid: int) -> bool:
+    """Was this browser started by another ALICE process that is still running (the app on its own beside the core)?"""
     try:
         import psutil
-        return psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
-    except Exception:  # noqa: BLE001
+
+        parent = psutil.Process(pid).parent()  # None too when its number went to a newer process
+        if parent is None or parent.pid == os.getpid():
+            return False
+        return any(Path(a).stem.lower().startswith("alice") for a in parent.cmdline())
+    except Exception:  # noqa: BLE001 - gone, or not ours to read
         return False
+
+
+def _ask_to_close(port: int, pid: int) -> None:
+    """Let a browser with a debugging port end properly: ended by force, it loses the sign-ins of the last seconds."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=3) as r:  # noqa: S310 - local
+            url = json.loads(r.read())["webSocketDebuggerUrl"]
+        ws = cdp_pipe.connect(url)
+        try:
+            ws.send(json.dumps({"id": 1, "method": "Browser.close"}))
+            import psutil
+
+            psutil.Process(pid).wait(5)
+        finally:
+            ws.close()
+    except Exception:  # noqa: BLE001 - it doesn't answer: ended by force
+        pass
+
+
+def end_leftovers(profile: Path) -> None:
+    """End what an earlier run left behind on this profile, so that a new browser can start with it."""
+    for port, pid in _headless_browsers(profile):
+        if _in_use(pid):
+            raise BrowserError(_("another ALICE window is using the built-in browser; close it there first"))
+        if port:
+            _ask_to_close(port, pid)
+        _kill_tree(pid)
 
 
 def _kill_tree(pid: int) -> None:
@@ -222,7 +251,7 @@ class BuiltinBrowser:
     def __init__(self, profile: Path | None = None):
         self.profile = profile or alice_home() / "builtin-browser"
         self.proc: subprocess.Popen | None = None
-        self.port = 0
+        self.pipe: cdp_pipe.Browser | None = None
         self._pages: dict[str, CDPPage] = {}
         self.target = ""  # tab the user picked in the panel; empty: the most recently active one
         self._lock = threading.Lock()
@@ -236,21 +265,19 @@ class BuiltinBrowser:
         self.last_used = time.monotonic()
         self._idle_stop = threading.Event()
         self._idle_thread: threading.Thread | None = None
+        give_back.track(self)
 
     # --------------------------------------------------------------------------------------------- lifecycle
     @property
     def endpoint(self) -> str:
         self.start()
-        return f"http://127.0.0.1:{self.port}"
-
-    attached_pid = 0  # pid of a headless browser inherited from an earlier run (we did not start it)
+        pipe = self.pipe
+        if pipe is None:  # closed again at this very moment
+            raise BrowserError(_("the built-in browser is off"))
+        return pipe.endpoint
 
     def running(self) -> bool:
-        if self.proc is not None and self.proc.poll() is None:
-            return True
-        if self.attached_pid:
-            return _pid_alive(self.attached_pid)
-        return False
+        return self.proc is not None and self.proc.poll() is None
 
     no_sandbox = False  # if the renderer can't start in the sandbox (restricted environment), retry once without it
 
@@ -267,8 +294,21 @@ class BuiltinBrowser:
             if not self.running() or now < self.last_used + self.idle_close:
                 return False
             self.stop()
-            logger.info("built-in browser closed after %.0f s without use", now - self.last_used)
+            logger.info("built-in browser closed after %.0f s without use", time.monotonic() - self.last_used)
             return True
+
+    gives = "browser"
+
+    def give_back(self) -> str:
+        if not self.running():
+            return ""
+        if self.idle_close <= 0:
+            return give_back.KEPT
+        used = self.last_used
+        if give_back.in_use(used):
+            return give_back.BUSY
+        # as if the idle time had passed since that use; one that comes in between keeps it open
+        return give_back.FREED if self.close_if_idle(used + self.idle_close) else give_back.BUSY
 
     def _idle_loop(self) -> None:
         while not self._idle_stop.wait(min(30.0, max(1.0, self.idle_close / 4))):
@@ -289,56 +329,29 @@ class BuiltinBrowser:
             if not exe:
                 raise BrowserError(_("No Chromium-based browser found (Edge, Chrome). Give the path with ALICE_CHROMIUM."))
             self.profile.mkdir(parents=True, exist_ok=True)
-            if not self._adopt_orphan():
+            end_leftovers(self.profile)
+            self._launch(exe)
+            if not self._renders() and not self.no_sandbox:
+                # The browser started but the page-rendering process isn't responding (in some restricted
+                # environments the renderer sandbox can't start): restart once without the sandbox.
+                self._kill()
+                self.no_sandbox = True
                 self._launch(exe)
-                if not self._renders() and not self.no_sandbox:
-                    # The browser started but the page-rendering process isn't responding (in some restricted
-                    # environments the renderer sandbox can't start): restart once without the sandbox.
-                    self._kill()
-                    self.no_sandbox = True
-                    self._launch(exe)
-                if not self._renders():
-                    self._kill()
-                    raise BrowserError(_("the built-in browser opened but can't draw the page"))
-
-    def _adopt_orphan(self) -> bool:
-        """A headless browser left over from an earlier run (the app restarted while it was open) still holds this
-        profile lock, so a fresh process cannot start and the panel said "tarayıcı açılamadı". Such a browser is
-        reused when it answers, and killed when it is a dead shell."""
-        for port, pid in _headless_browsers(self.profile):
-            self.port = port
-            try:
-                self._http("/json/version")
-            except OSError:
-                _kill_tree(pid)
-                continue
-            self.attached_pid = pid
-            return True
-        return False
+            if not self._renders():
+                self._kill()
+                raise BrowserError(_("the built-in browser opened but can't draw the page"))
 
     def _launch(self, exe: str) -> None:
-        self.port = _free_port()
-        # --remote-allow-origins is not passed: ALICE's CDP clients (websockets, Playwright) don't send an Origin and
-        # connections without an Origin are accepted; "*" would have let any page opened in the browser connect to
-        # this port and drive the browser.
-        args = [exe, f"--remote-debugging-port={self.port}", f"--user-data-dir={self.profile}", "--headless=new",
+        args = [exe, f"--user-data-dir={self.profile}", "--headless=new",
                 f"--window-size={VIEWPORT[0]},{VIEWPORT[1]}", "--no-first-run", "--no-default-browser-check",
                 "--disable-features=Translate,MediaRouter",
                 *(["--no-sandbox", "--disable-gpu"] if self.no_sandbox else []),
                 *os.environ.get("ALICE_BROWSER_FLAGS", "").split(), "about:blank"]
-        from alice import procgroup
-
-        self.proc = procgroup.popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            try:
-                self._http("/json/version")
-                return
-            except OSError:
-                time.sleep(0.2)
-        self._kill()
-        raise BrowserError(_("the built-in browser did not open"))
+        try:
+            self.pipe = cdp_pipe.Browser(args)
+        except ConnectionError as e:
+            raise BrowserError(_("the built-in browser did not open")) from e
+        self.proc = self.pipe.proc
 
     def _renders(self) -> bool:
         """Is the page really working: can a small expression be evaluated on a blank page within 5 s."""
@@ -364,10 +377,12 @@ class BuiltinBrowser:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
                 pass  # already killed; the OS reaps it
-        self.proc = None
-        if self.attached_pid:
-            _kill_tree(self.attached_pid)
-            self.attached_pid = 0
+        self._let_go()
+
+    def _let_go(self) -> None:
+        self.proc, pipe, self.pipe = None, self.pipe, None
+        if pipe is not None:
+            pipe.close()
 
     def stop(self) -> None:
         with self._pages_lock:
@@ -381,18 +396,15 @@ class BuiltinBrowser:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        self.proc = None
-        if self.attached_pid:
-            _kill_tree(self.attached_pid)
-            self.attached_pid = 0
+        self._let_go()
         self._vp = None  # a new process starts with the plain window size
 
     # ---------------------------------------------------------------------------------------------------- tabs
-    def _http(self, path: str, method: str = "GET") -> Any:
-        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method)
-        with urllib.request.urlopen(req, timeout=3) as r:  # noqa: S310 - only our own local port
-            body = r.read()
-        return json.loads(body) if body.strip().startswith((b"{", b"[")) else {}
+    def _http(self, path: str) -> Any:
+        pipe = self.pipe
+        if pipe is None:
+            raise ConnectionError(_("the built-in browser is off"))
+        return pipe.http(path)
 
     def tabs(self) -> list[dict[str, Any]]:
         if not self.running():
@@ -404,7 +416,7 @@ class BuiltinBrowser:
     def current(self) -> dict[str, Any]:
         tabs = self.tabs()
         if not tabs:
-            self._http("/json/new?about:blank", "PUT")
+            self._http("/json/new?about:blank")
             tabs = self.tabs()
         for t in tabs:
             if t["id"] == self.target:
@@ -434,7 +446,7 @@ class BuiltinBrowser:
     def new_tab(self, url: str = "about:blank") -> None:
         from urllib.parse import quote
 
-        t = self._http(f"/json/new?{quote(_normalize(url), safe=':/?&=#%')}", "PUT")
+        t = self._http(f"/json/new?{quote(_normalize(url), safe=':/?&=#%')}")
         self.target = t.get("id", "")
 
     def close_tab(self, tab_id: str) -> None:

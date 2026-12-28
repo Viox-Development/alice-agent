@@ -3,6 +3,8 @@ no real process is terminated and no real command is run."""
 
 from __future__ import annotations
 
+import os
+import sys
 from types import SimpleNamespace
 
 import psutil
@@ -159,6 +161,9 @@ PROCS = [FakeProc(1, "python.exe", 100, 5.0), FakeProc(2, "chrome.exe", 900, 1.0
 
 def _patch_procs(monkeypatch, procs, waited=None):
     waited = waited if waited is not None else []
+    monkeypatch.setattr(system, "_processes", lambda: [
+        {"pid": p.pid, "name": p.info["name"], "cpu": p.info["cpu_percent"] or 0,
+         "rss": p.info["memory_info"].rss if p.info["memory_info"] else 0} for p in procs])
     monkeypatch.setattr(system, "psutil", _fake_psutil(
         process_iter=lambda attrs=None: iter(procs),
         Process=lambda pid: next(p for p in procs if p.pid == pid),
@@ -166,6 +171,32 @@ def _patch_procs(monkeypatch, procs, waited=None):
                                                     ([p for p in targets if not p.stubborn],
                                                      [p for p in targets if p.stubborn]))[1]))
     return waited
+
+
+def test_windows_lists_every_process_from_one_snapshot(monkeypatch):
+    """psutil took a snapshot per protected process: 40 to 60 s for one listing."""
+    now = [100.0]
+    stats = {1: (100 * MB, 5.0), 2: (200 * MB, 1.0)}
+    monkeypatch.setattr(system, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(system, "_win_snapshot", lambda: dict(stats))
+    monkeypatch.setattr(system, "_cpu_before", {})
+    monkeypatch.setattr(system, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def process_iter(attrs):
+        assert attrs == ["pid", "name"]  # anything more is asked process by process
+        return iter([SimpleNamespace(info={"pid": i, "name": f"p{i}"}) for i in (1, 2, 3)])
+
+    monkeypatch.setattr(system, "psutil", _fake_psutil(process_iter=process_iter))
+    assert [(p["rss"], p["cpu"]) for p in system._processes()] == [(100 * MB, 0.0), (200 * MB, 0.0), (0, 0.0)]
+    now[0], stats[1] = 110.0, (100 * MB, 10.0)
+    assert [p["cpu"] for p in system._processes()] == [50.0, 0.0, 0.0]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NtQuerySystemInformation")
+def test_the_windows_snapshot_agrees_with_psutil_about_this_process():
+    rss, busy = system._win_snapshot()[os.getpid()]
+    mine = psutil.Process()
+    assert 0.5 < rss / mine.memory_info().rss < 2 and abs(busy - sum(mine.cpu_times()[:2])) < 2
 
 
 def _pids(text):

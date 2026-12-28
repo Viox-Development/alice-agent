@@ -83,7 +83,7 @@ class ChatResult:
     model: str
     usage: dict[str, Any] = field(default_factory=dict)
     latency: float = 0.0
-    finish: str = ""  # "length": the response hit the output limit and was cut short
+    finish: str = ""  # "length": the response hit the output limit and was cut short; "cut": the stream just ended
     reasoned: bool = False  # the answer carried reasoning (reasoning_content, reasoning, <think>): the model thinks
     raced: str = ""  # a second model was asked beside a slow first one (race.py), and which of them this is from
     # What the provider itself said served the request ("" = it did not say). `model` falls back to the requested name;
@@ -294,6 +294,9 @@ class OpenAICompatProvider:
     # and the next one is tried. The limit grows with the prompt (first_data_limit): a flat 30 s cut healthy Claude
     # calls through cliproxy at ~85k tokens, which need 30-60 s before the first token.
     FIRST_DATA = 30.0
+    # A line stays open this long after a request. httpx closes it after 5 s, and between two model calls of a job there is
+    # often more: each then began with a new TCP and TLS handshake (about 190 ms, measured).
+    IDLE_LINE = 120.0
 
     def __init__(self, cfg: ProviderConfig, timeout: float = 180.0, client: httpx.Client | None = None):
         self.cfg = cfg
@@ -301,7 +304,9 @@ class OpenAICompatProvider:
         # A provider that rejects usage reporting in streams (stream_options.include_usage) with a 400 once
         # is not asked again.
         self._stream_usage = True
-        self._client = client or httpx.Client(timeout=httpx.Timeout(timeout, connect=8.0))
+        self._client = client or httpx.Client(timeout=httpx.Timeout(timeout, connect=8.0),
+                                              limits=httpx.Limits(max_connections=100, max_keepalive_connections=20,
+                                                                  keepalive_expiry=self.IDLE_LINE))
         self._spare = Spare()
 
     def warm_up(self, model: str = "") -> bool:
@@ -569,7 +574,7 @@ class OpenAICompatProvider:
         if not text and not calls and finish == "length":
             raise ProviderError("too_large", "the answer hit max_tokens, no content")
         return ChatResult(normalize_message(msg), self.name, served_model, usage, time.monotonic() - t0,
-                          finish=str(finish or ""), reasoned=reasoned, reported_model=reported,
+                          finish=str(finish or ("" if done else "cut")), reasoned=reasoned, reported_model=reported,
                           reported_provider=upstream)
 
     def list_models(self) -> list[dict[str, Any]]:

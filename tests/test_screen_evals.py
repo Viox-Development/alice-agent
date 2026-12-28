@@ -3,6 +3,7 @@
 import json
 import random
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -366,3 +367,71 @@ def test_every_job_is_done_with_both_lists_of_tools_and_the_two_are_compared(tmp
     had.clear()
     assert runner.main(["--only", "one-of-many", "--out", str(tmp_path / "plain")]) == 0 and had == [("one-of-many", 0, False)]
     assert "against 13" not in capsys.readouterr().out.split("plain")[-1]
+
+
+# ------------------------------------------------------------------ a page and its runner
+def kit(tmp_path, after):
+    """The pages' own script without a browser. `fails`: these requests are refused; `sent`: what arrived."""
+    script = tmp_path / "kit.js"
+    script.write_text("""
+const sent = [], fails = {cmd: 0, ev: 0}; let closed = false;
+globalThis.fetch = async (to, o) => {
+  const kind = to.slice(1);
+  if (fails[kind] > 0) { fails[kind]--; throw new TypeError('Failed to fetch'); }
+  if (kind === 'ev') sent.push(JSON.parse(o.body));
+  return {json: async () => null};
+};
+globalThis.addEventListener = () => {};
+globalThis.window = {close: () => { closed = true; }};
+let left = 10;
+const card = {dataset: {id: 'card'}, getAttribute: () => null, getBoundingClientRect: () => ({x: left, y: 0, width: 4, height: 4})};
+globalThis.document = {body: {replaceChildren: () => {}}, querySelectorAll: () => [card], elementFromPoint: () => card};
+card.contains = () => true;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const D = {};
+""" + (ROOT / "evals/screen/pages/kit.js").read_text(encoding="utf-8").replace("'use strict';", "") + """
+scenes.x = () => {};
+(async () => { run('x'); await wait(200);
+""" + after + """
+process.exit(0); })();
+""", encoding="utf-8")
+    out = subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+
+@needs_node
+def test_where_a_card_lies_is_told_again_when_the_first_telling_got_lost(tmp_path):
+    """It lay in another place for the runner than on the screen, and the next card was taken instead (every-card-to-its-column)."""
+    sent = kit(tmp_path, "fails.ev = 1; left = 500; await wait(400); console.log(JSON.stringify(sent));")
+    assert [e["rects"]["card"][0] for e in sent if e["ev"] == "rects"] == [10, 500]
+    assert len({e["n"] for e in sent}) == len(sent)
+
+
+@needs_node
+def test_a_page_stays_open_when_one_request_is_refused_and_closes_when_the_runner_is_gone(tmp_path):
+    """The form was gone before ALICE could click in it (from-one-window-to-another)."""
+    once, gone = kit(tmp_path, "fails.cmd = 2; await wait(900); const once = closed; fails.cmd = 99; await wait(2600); console.log(JSON.stringify([once, closed]));")
+    assert not once and gone
+
+
+def test_what_a_page_tells_twice_counts_once(monkeypatch):
+    import urllib.request
+
+    from evals.screen import desk
+
+    monkeypatch.setattr(desk, "browser", lambda: Path("browser"))
+    monkeypatch.setattr(desk.Page, "profile", "x")
+    monkeypatch.setattr(desk.subprocess, "Popen", lambda *a, **k: SimpleNamespace(pid=1, kill=lambda: None, wait=lambda s: None, poll=lambda: None))
+    screen = Screen()
+    page = desk.Page(screen, 0, "board", {})
+    try:
+        for n in (1, 1, 2):
+            body = json.dumps({"ev": "hit", "id": "a", "t": 1, "n": n}).encode()
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{page.site.server_port}/ev", body), timeout=5).close()
+        assert len(screen.events) == 2 and page.site.request_queue_size >= 32
+    finally:
+        page.close()

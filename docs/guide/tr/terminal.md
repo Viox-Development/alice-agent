@@ -49,6 +49,7 @@ Terminalde de uygulamada da çalışırlar.
 | `/copy`, `/export`, `/rename` | cevabı kopyala, sohbeti kaydet, adlandır |
 | `/cwd` | klasörü değiştir |
 | `/doctor`, `/config`, `/update` | kurulumu dene, ayar dosyasını bul, güncelle |
+| `/free` | [oyundan önce](core.md#oyundan-önce) bellek boşalt |
 | `/exit` | çık; `exit` ve `quit` de aynı işi görür |
 
 `/btw`, `/permissions`, `/tasks` ve `/theme` yalnız uygulamada var. [Kendi komutunu](customize.md#komutlar) da

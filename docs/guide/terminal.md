@@ -49,6 +49,7 @@ These work in the terminal and in the app.
 | `/copy`, `/export`, `/rename` | copy the answer, save the chat, name it |
 | `/cwd` | change the folder |
 | `/doctor`, `/config`, `/update` | check the setup, find the settings file, update |
+| `/free` | give back memory [before a game](core.md#before-a-game) |
 | `/exit` | quit; `exit` and `quit` do the same |
 
 `/btw`, `/permissions`, `/tasks` and `/theme` are only in the app. You can [add your own](customize.md#commands).

@@ -77,16 +77,19 @@ def _memory_table(config: Any) -> Any:
     return getattr(config, "memory", None)
 
 
-def enabled(config: Any = None) -> bool:
+def switched_off(config: Any) -> bool:
+    """Did the person turn the memory off ([memory] enabled = false)?"""
+    mem = _memory_table(config)
+    return isinstance(mem, dict) and not mem.get("enabled", True)
+
+
+def enabled(config: Any) -> bool:
+    """config: what holds the [memory] table. Without it the person's own switch would go unseen, so it has no default."""
     if os.environ.get("ALICE_KASA") == "0":  # the test suite: only tests/test_kasa.py installs a vault
         return False
-    mem = _memory_table(config)
-    on = True
-    if isinstance(mem, dict):
-        on = bool(mem.get("enabled", True))
     from alice import places
 
-    return on and supported() and not places.is_limited()  # the vault's own engine is a program
+    return not switched_off(config) and supported() and not places.is_limited()  # the vault's own engine is a program
 
 
 def upstream_version() -> str:

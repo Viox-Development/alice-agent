@@ -354,6 +354,10 @@ SX_DRAW.voice = async () => {
       })),
     ALICE_WEB ? webMicLine(sys.stt) : sxLine(_("Microphone"), (sys.mic ? _("found") : _("not found")) + _(" · speech to text: ") + ((sys.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
       sxDot(sys.mic ? "ok" : "bad")),
+    ...(ALICE_WEB || !(sys.inputs || []).length ? [] : [sxLine(_("Which microphone"), _("\"Hey Alice\" and the ALICE Live bar listen to it from the next time they open it"),
+      sxSelect([["", _("The computer's own choice")], ...[...new Set([...sys.inputs, ...(vals["voice.input_device"] ? [vals["voice.input_device"]] : [])])]
+        .map((n) => [n, sys.inputs.includes(n) ? n : _("{name} (not connected)", { name: n })])],
+      vals["voice.input_device"] || "", (x) => sxSet("voice", "input_device", x, _("Which microphone")), _("Which microphone")))]),
     ALICE_WEB ? webMicTest() : sxMicTest());
   // config.toml [voice]: the voice module reads these when the core starts (#1158)
   const how = sxSection(page, _("Keys and volume"), _("The voice reads these when the core starts: restart it on the Core page after a change."));
@@ -819,6 +823,8 @@ SX_DRAW.computer = async () => {
 
   const privacy = sxSection(page, _("Apps ALICE doesn't see"));
   privacy.append(
+    sxLine(_("Hide password managers"), _("1Password, Bitwarden, KeePass and the like are blacked out unless you name them in the task"),
+      sxOnOff(v, "safety", "hide_password_managers", _("Hide password managers"))),
     sxLine(_("Never"), _("Their windows are blacked out of every screenshot and screen tasks on them are refused. Part of the window title or program name, separated by commas"),
       sxNames(v, "safety", "never_capture_apps", _("Never"), "1Password, KeePass"), { stack: true }),
     sxLine(_("Only when the task names them"), _("Seen only when you ask for something in that app, blacked out otherwise"),

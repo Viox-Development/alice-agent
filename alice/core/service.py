@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import traceback
 import threading
@@ -1051,17 +1052,81 @@ def _open_core_log():
 
 
 _crash_file = None
+# faulthandler writes every Windows exception as it is raised, handled or not. UI Automation and comtypes raise COM
+# errors (RPC facility, 0x8001....) and handle them all day, and it has no way to leave them out: the next start does.
+# A block ends at the next header wherever it is, since two threads can write into the same line.
+_HANDLED_COM = re.compile(rb"^Windows fatal exception: code 0x8001[0-9a-f]{4}\r?\n.*?"
+                          rb"(?=Windows fatal exception|Fatal Python error|^--- |\Z)", re.M | re.S)
+
+
+def _tidy_crash_log(path: Path, keep_raw: bool) -> None:
+    """Take the handled COM errors out of the crash log. keep_raw: the last run did not end normally, so the file as
+    it was goes to core-crash.log.1 too, in case one of them was the last thing it did."""
+    try:
+        raw = path.read_bytes()
+        kept = _HANDLED_COM.sub(b"", raw)
+        if kept == raw:
+            return
+        if keep_raw:
+            path.with_name(path.name + ".1").write_bytes(raw)
+        new = path.with_name(path.name + ".new")
+        new.write_bytes(kept)
+        new.replace(path)
+    except OSError:
+        pass  # not there yet, or still held open: the next start tidies it
+
+
+def run_path() -> Path:
+    """"<pid> <start time>" while a core runs, "ended" once it has ended on purpose."""
+    return alice_home() / "core-run"
+
+
+def _last_run() -> str:
+    """How the run before this one ended, for the log; "" when nothing is known."""
+    try:
+        words = run_path().read_text(encoding="utf-8").split()
+        if words == ["ended"]:
+            return "the last run ended normally"
+        pid, started = int(words[0]), float(words[1])
+    except (OSError, ValueError, IndexError):
+        return ""
+    if pid == os.getpid():
+        return ""
+    said = f"the last run (pid {pid}) did NOT end normally: it crashed or was killed"
+    if psutil.boot_time() > started:
+        said += ", or the PC shut down (it has started again since)"
+    return said
+
+
+def mark_ended() -> None:
+    """This core is ending on purpose (stopped, or restarting). Does nothing in any other process."""
+    try:
+        if run_path().read_text(encoding="utf-8").split()[0] == str(os.getpid()):
+            run_path().write_text("ended", encoding="utf-8")
+    except (OSError, IndexError):
+        pass  # no mark to change
 
 
 def enable_crash_log() -> None:
     """Native crashes (audio driver, CUDA, COM) were killing the process without leaving a Python trace:
-    have faulthandler write the stacks of all threads to ~/.alice/core-crash.log. Each start is marked with a line."""
+    have faulthandler write the stacks of all threads to ~/.alice/core-crash.log. Each start is marked with a line
+    that also says how the run before it ended; core.log gets the same line."""
     global _crash_file
     import faulthandler
 
+    last = _last_run()
     try:
-        f = open(alice_home() / "core-crash.log", "a", encoding="utf-8")
-        f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} core started (pid {os.getpid()})\n")
+        run_path().write_text(f"{os.getpid()} {time.time()}", encoding="utf-8")
+    except OSError:
+        pass  # the next start then says nothing about this run
+    started = f"{time.strftime('%Y-%m-%d %H:%M:%S')} core started (pid {os.getpid()})"
+    if last:
+        started += f"; {last}"
+    try:
+        path = alice_home() / "core-crash.log"
+        _tidy_crash_log(path, keep_raw="NOT" in last)
+        f = open(path, "a", encoding="utf-8")
+        f.write(f"\n--- {started}\n")
         f.flush()
         faulthandler.enable(f, all_threads=True)
         old, _crash_file = _crash_file, f  # must stay open: faulthandler holds the file handle
@@ -1072,8 +1137,7 @@ def enable_crash_log() -> None:
     except (OSError, ValueError, RuntimeError):
         pass  # crash logging is optional
     try:
-        print(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} core started (pid {os.getpid()})", file=sys.stderr,
-              flush=True)
+        print(f"=== {started}", file=sys.stderr, flush=True)
     except Exception:  # noqa: BLE001 - no stderr, so it doesn't matter
         pass
 

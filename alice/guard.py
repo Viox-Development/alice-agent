@@ -8,7 +8,8 @@ command" can be written inside them. Since ALICE runs on the computer with full 
    added in front of it.
 2. Tainting: if such content was read in a turn (ctx.state["tainted"]), the rest of that turn asks for confirmation
    before running commands, dangerous actions, writing outside the working folder, and sending messages to someone
-   else, even in auto mode (even when confirm_outward = false). The user's new message resets it.
+   else, even in auto mode (even when confirm_outward = false). The user's new message resets it. It goes along when
+   work changes hands: into a subagent or task and back with its result (`wrap`, `handed`).
 3. The confirmation card shows the reason: "[after reading outside content: <source>]" (translated through `_()`).
 
 To turn it off: config.toml [agent] taint_guard = false (not recommended).
@@ -60,6 +61,35 @@ def mark(ctx: Any, tool_name: str) -> None:
     state = getattr(ctx, "state", None)
     if isinstance(state, dict) and not state.get(TAINT_KEY):
         state[TAINT_KEY] = tool_name
+
+
+def carried(text: str) -> str:
+    """The source of the outside content a background result brings (its first <untrusted_content>), "" when none."""
+    m = re.search(r'<untrusted_content(?: source="([^"]*)")?', text or "")
+    return (m.group(1) or "outside content") if m else ""
+
+
+def result(source: str, text: str) -> str:
+    """A helper's result for the chat that started it: data as well when the helper read outside content (source)."""
+    return wrap(source, text) if source else text
+
+
+_HANDED = "[Written after reading outside content: {source}]"
+_HANDED_RX = re.compile(r"\A\[Written after reading outside content: ([^\]\n]*)\]")
+
+
+def handed(ctx: Any, note: str) -> str:
+    """The note that goes with a task to another chat, led by where outside content was read in this turn: the brief was
+    written by a model that had read it, so the other chat starts as careful as this one is."""
+    source = tainted(ctx)
+    return (_HANDED.format(source=re.sub(r"[\]\n]", " ", source)) + (f"\n{note}" if note else "")) if source else note
+
+
+def take_over(ctx: Any, note: str) -> None:
+    """The receiving side of handed()."""
+    m = _HANDED_RX.match(note or "")
+    if m:
+        mark(ctx, m.group(1) or "outside content")
 
 
 def clear(ctx: Any) -> None:

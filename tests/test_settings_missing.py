@@ -38,7 +38,9 @@ def test_every_setting_the_server_takes_is_on_a_page(section, key):
         return
     kind = AppState.ASSISTANT_SETTINGS[(section, key)]
     call = drawn_on(section, key)
-    if isinstance(kind, str):
+    if kind == setting_kinds.DEVICE:  # a list of what is plugged in now, not a control of its own
+        assert f'sxSet("{section}", "{key}"' in PAGES
+    elif isinstance(kind, str):
         assert call == CONTROL[kind], (section, key, call)
     else:
         assert call in ("sxOnOff", "sxOwn") or f'sxSet("{section}", "{key}"' in PAGES, (section, key)

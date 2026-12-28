@@ -43,6 +43,7 @@ PRELOAD_CODE = frozenset({"todo_write", "react"})
 # or by calling it, as the loadable groups do in the main chat.
 LIVE_CORE = frozenset({"load_tools", "ask_user", "web_search"})
 LIVE_PRELOAD = frozenset({"windows", "browser", "reflex"})
+GUIDE_PRELOAD = frozenset({"guide", "draw"})  # the bar in Guide mode: what it is there for
 
 
 # What a chat needs because of where it stands (prompts.PLACES): the coordinator sees every task, a task keeps its own state.
@@ -109,9 +110,10 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                r"git\b|git ?hub|\brepo|depo|commit|push|pull|pull request|\bpr\b|merge|birleştir|branch|\bdal\b|"
                r"issue|klonla|clone|\bci\b|review|incele|gözden geçir|kod kontrol|yorum(lar)?a? (bak|cevap)"),
     "system": ({"system_info", "process_list", "process_kill", "metrics"},
-               "CPU/RAM/GPU/disk status, running processes, past measurements",
+               "CPU/RAM/GPU/disk status, giving back memory ALICE isn't using, running processes, past measurements",
                r"cpu|ram|gpu|işlemci|ekran kartı|sıcaklık|derece|bellek|disk|pil|batarya|performans|işlem|süreç|"
-               r"process|görev yöneticisi|kasıyor|yavaş|fps|metrik"),
+               r"process|görev yöneticisi|kasıyor|yavaş|fps|metrik|"
+               r"free (up )?(some |the |your )?memory|hafıza(yı|da)? (boşalt|aç|yer)"),
     "diagnostics": ({"app_state", "service_diagnose", "test_run"},
                     "the app/agent's current state (mode, loaded tool groups, background processes), health/logs of the "
                     "ALICE core service and background processes, running tests and showing only the summary and errors",
@@ -193,7 +195,8 @@ TOOL_HINTS: dict[str, str] = {
     "reflex": r"reflex|tıkla|ekrana bak|ekranda|butona|düğmeye|menüden",
     "ui_elements": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
     "ui_act": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
-    "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl yapılır|rehber|guide|show me|where (do|is)|point",
+    "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl (yapılır|yaparım|yapabilirim|açılır|açarım|kapatırım|bulurum|ayarlarım)|adım adım|"
+             r"rehber|guide|show me|walk me through|step by step|how (do|can) i|where (do|is)|point",
     "draw": r"çiz|işaretle|daire içine|ok (çiz|koy)|altını çiz|ekrana (yaz|not)|göster(ir misin)?|nerede\b|draw|circle|"
             r"point (to|at|out)|highlight|annotat|mark (it|the)",
     "pc_sound": r"yazıya dök|altyazı|ne (diyor|söylüyor|anlatıyor)|video(yu|da|nun)?\b|dinle|podcast|transcri|what (is|are) .* saying|subtitle",
@@ -202,7 +205,7 @@ TOOL_HINTS: dict[str, str] = {
     "play": r"piyano|klavyede|\bnota\b|notalar|akor|melodi|ritim|tempo|enstrüman|davul|gitar|\bçal\b|piano|\bnotes?\b|chord|drum|guitar|rhythm|play .*(tune|song|melody)",
     "sketch": r"\bçiz|karala|resmini|resim yap|şema|diyagram|el yazısı|\bboya|draw|sketch|paint|diagram|handwrit",
     "look": r"yakından bak|yakınlaştır|küçük (yazı|simge|ikon)|closer look|zoom in",
-    "clipboard": r"pano|kopyala|yapıştır|clipboard",
+    "clipboard": r"pano|kopyala|yapıştır|clipboard|seçili|seçtiğim|işaretlediğim|selected|selection|highlighted",
     "app": r"whatsapp|instagram|insta\b|tiktok|telegram|dm at|mesaj at|discord'?a yaz",
     "youtube": r"youtube|video|klip|izle|şarkı(yı|sını)? (aç|çal)|\bçal\b",
     "media": r"müzik|şarkı|ne çal|çalıyor|çalan|dinliyorum|ses seviyesi|sesi (aç|kıs|kapat)|duraklat|devam ettir|sonraki|önceki|\bsesi?\b",

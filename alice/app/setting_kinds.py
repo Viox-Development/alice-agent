@@ -14,9 +14,10 @@ HOTKEY = "hotkey"  # a pynput key: "<ctrl>+<alt>+a", "<scroll_lock>"
 KEY_OR_OFF = "key or off"  # one key held down (push-to-talk): "<scroll_lock>", or "" to turn it off
 TEXT = "text"  # one short line (a city)
 SUBSET = "subset"  # some of CHOICES[(section, key)], in the list's own order
+DEVICE = "device"  # the name of a microphone, "" for the system's own
 NOTE = "note"  # a few lines of free text (ALICE Live's instructions for computer control), up to NOTE_MAX
 NAMES = "names"  # a list of short names (apps ALICE never sees): a list, or one text with the names split by commas
-KINDS = (HOURS, HOTKEY, KEY_OR_OFF, TEXT, SUBSET, NAMES, NOTE)
+KINDS = (HOURS, HOTKEY, KEY_OR_OFF, TEXT, SUBSET, NAMES, NOTE, DEVICE)
 NAMES_MAX = 50
 
 # What a SUBSET may hold. The order is the one the window shows; a saved list keeps the order it was given.
@@ -76,6 +77,8 @@ def check(kind: str, value: Any, choices: tuple[str, ...] = ()) -> Any:
         if len(text) > TEXT_MAX or any(ord(c) < 32 for c in text):
             return None
         return text
+    if kind == DEVICE:
+        return text if len(text) <= 200 and not any(ord(c) < 32 for c in text) else None
     if kind == NOTE:
         if len(text) > NOTE_MAX or any(ord(c) < 32 and c not in "\n\t" for c in text):
             return None
@@ -92,6 +95,8 @@ def refusal(kind: str, choices: tuple[str, ...] = ()) -> str:
         return _("one key like <scroll_lock>, or empty to turn it off")
     if kind == TEXT:
         return _("one line of up to {n} characters", n=TEXT_MAX)
+    if kind == DEVICE:
+        return _("the name of a microphone, or empty for the computer's own choice")
     if kind == NOTE:
         return _("text of up to {n} characters", n=NOTE_MAX)
     if kind == NAMES:

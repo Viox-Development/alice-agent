@@ -34,7 +34,7 @@ def test_policy_and_matching():
     pol = privacy.policy_from({"safety": {"never_capture_apps": ["1Password", " ", "1password"],
                                           "private_target_only": "KeePass"}})
     assert pol.never == ("1password",) and pol.private == ("keepass",) and pol.active
-    assert not privacy.policy_from({}).active and not privacy.policy_from(None).active
+    assert not privacy.policy_from({}).listed and not privacy.policy_from(None).listed
     assert privacy.matching_app(pol.never, "Vault - 1Password", "") == "1password"
     assert privacy.matching_app(pol.never, "", "1PASSWORD.EXE") == "1password"
     assert privacy.matching_app(pol.never, "Notepad", "notepad.exe") == ""
@@ -124,7 +124,7 @@ def test_load_config_sets_the_process_policy(tmp_path, monkeypatch):
     assert privacy.current_policy().never == ("signal",) and privacy.retain_raw_media()
     (home / "config.toml").write_text("", encoding="utf-8")
     cfg = load_config()
-    assert not privacy.current_policy().active and not privacy.retain_raw_media(cfg)
+    assert not privacy.current_policy().listed and not privacy.retain_raw_media(cfg)
 
 
 def test_check_target():
