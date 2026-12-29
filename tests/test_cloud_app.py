@@ -25,6 +25,7 @@ from alice import cloud, hosts
 from alice.account import api, cloud_app, cloud_chat, crypto, device, passwords, serve
 from alice.config import Config, alice_home
 from alice.providers.openai_compat import ChatResult, ProviderError
+from alice.providers.router import ChatRouter
 
 
 @pytest.fixture(autouse=True)
@@ -1204,7 +1205,7 @@ def test_a_turn_that_breaks_does_not_end_the_worker(monkeypatch, tmp_path, broke
     try:
         if broken != "_turn":  # a model that is set up, so the turn gets as far as the notes
             monkeypatch.setattr(chats.router, "providers_cfg", {"x": SimpleNamespace(enabled=True)})
-            monkeypatch.setattr(chats.router, "chain", lambda role: ["x:y"])
+            monkeypatch.setattr(ChatRouter, "chain", lambda self, role: ["x:y"])
         sid = "20261219-220000-ab12"
         with chats.lock, chats.db:
             chats.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, 1, 1)", (sid,))
@@ -1218,5 +1219,29 @@ def test_a_turn_that_breaks_does_not_end_the_worker(monkeypatch, tmp_path, broke
             assert (seen[-1]["client_message_id"], seen[-1]["outcome"]) == (mid, "error")
             state = chats.db.execute("SELECT state FROM turns WHERE mid = ?", (mid,)).fetchone()[0]
             assert state == "error"
+    finally:
+        chats.close()
+
+
+def test_a_chat_deleted_while_its_turn_opened_it_is_not_kept_open(monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+    chats = cloud_chat.Chats("acc", tmp_path, Config({"providers": {}, "roles": {"brain": ["auto"]}}))
+    try:
+        sid = "20261219-220000-ab12"
+        with chats.lock, chats.db:
+            chats.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, 1, 1)", (sid,))
+        with chats.lock, chats.db:  # the worker has taken the message
+            chats.db.execute("INSERT INTO turns (mid, sid, text, state, created, images, files) "
+                             "VALUES ('m-one', ?, 'hello', 'running', 1, '[]', '[]')", (sid,))
+        opened = chats._chat
+
+        def delete_then_open(chat_id):
+            chats.delete(chat_id)
+            return opened(chat_id)
+
+        monkeypatch.setattr(chats, "_chat", delete_then_open)
+        assert chats._turn("m-one", sid, "hello") == "stopped"  # the worker had taken it before the delete
+        assert sid not in chats.live
+        assert not (alice_home() / "sessions" / f"{sid}.json").exists()
     finally:
         chats.close()

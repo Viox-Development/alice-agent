@@ -1151,7 +1151,12 @@ class Chats:
             self.publish(sid, "error", code="internal", text="This chat couldn't be opened on the server.")
             return "error"
         with self.lock:
-            self.active = (sid, mid, chat)
+            gone = not self._known(sid)
+            if not gone:
+                self.active = (sid, mid, chat)
+        if gone:  # deleted while it was being opened
+            self.delete(sid)
+            return "stopped"
         agent = chat.agent
         agent.stop_check = lambda: mid in self.stopped
         if mid in self.stopped:
