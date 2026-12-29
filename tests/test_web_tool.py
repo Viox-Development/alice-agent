@@ -266,7 +266,7 @@ def test_web_search_falls_back_to_bing_when_ddg_blocks(ctx, ddg, monkeypatch):
 def test_web_search_domain_filters(ctx, ddg, monkeypatch):
     monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
     monkeypatch.setattr(web.httpx, "get", lambda url, **kw: _resp(url, "<html></html>"))
-    assert "no results" == web.WebSearch().run(ctx, query="q", allowed_domains=["eal.example"]).text  # not partial
+    assert web.WebSearch().run(ctx, query="q", allowed_domains=["eal.example"]).text.startswith("no results")  # not partial
     out = web.WebSearch().run(ctx, query="q", allowed_domains=["real.example"]).text
     assert ddg["data"] == {"q": "q site:real.example"}
     assert "real.example" in out and "direct.example" not in out
@@ -460,3 +460,29 @@ def test_http_request_env_secret_in_url_not_echoed(ctx, monkeypatch):
     r = web.HttpRequest().run(ctx, url="https://api.x/v1?key=${env:ALICE_TEST_KEY}")
     assert seen["url"].endswith("key=cokgizli")
     assert "cokgizli" not in r.text and "${env:ALICE_TEST_KEY}" in r.text
+
+
+def test_a_robot_check_is_not_no_results_and_is_not_cached(ctx, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
+    calls = []
+
+    def post(url, **kw):
+        calls.append("ddg")
+        return _resp(url, '<div class="anomaly-modal">are you a robot?</div>', status=202, method="POST")
+
+    monkeypatch.setattr(web.httpx, "post", post)
+    monkeypatch.setattr(web.httpx, "get", lambda url, **kw: _resp(url, "<html></html>"))
+    for _i in range(2):
+        out = web.WebSearch().run(ctx, query="robot check example").text
+        assert out.startswith("no results") and "duckduckgo: blocked" in out
+    assert calls == ["ddg", "ddg"]
+
+
+def test_a_domain_filter_that_removed_everything_is_named(ctx, monkeypatch):
+    monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
+    found = [{"title": "t", "url": "https://other.example/a", "snippet": ""}]
+    monkeypatch.setattr(web, "ddg_search", lambda q, n: found)
+    monkeypatch.setattr(web, "bing_search", lambda q, n: found)
+    out = web.WebSearch().run(ctx, query="filtered example", allowed_domains=["wanted.example"]).text
+    assert "removed by allowed_domains" in out
