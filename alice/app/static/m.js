@@ -2430,8 +2430,10 @@ async function startCall() {
   const canLive = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   if (!canLive && (!NATIVE || !NATIVE.listen)) return toast(_("A voice call needs microphone permission"));
   newCall("", { state: "ringing", outbound: false });
-  liveAudio(CALL);  // the audio player is unlocked by a tap (the browser blocks audio started later)
+  const c = CALL;
+  liveAudio(c);  // the audio player is unlocked by a tap (the browser blocks audio started later)
   const r = await api("/api/call/start", {});
+  if (CALL !== c) { if (r && r.ok) api("/api/call/hangup", { id: r.id }); return; }  // hung up while it was being set up
   if (!r || !r.ok) { endCall(); return toast((r && r.error) || _("Could not call")); }
   CALL.id = r.id;
   CALL.state = "active";
@@ -2457,10 +2459,12 @@ function incomingCall(ev) {
 }
 async function answerCall() {
   const c = CALL;
-  if (!c) return;
+  if (!c || c.answering) return;  // a second tap would open a second microphone
+  c.answering = true;
   try { if (NATIVE && NATIVE.ring) NATIVE.ring(false); else if (ALICE_WEB) webRing(false); } catch (e) { /* yok */ }
   liveAudio(c);
   const r = await api("/api/call/answer", { id: c.id });
+  if (CALL !== c) return;  // hung up meanwhile: no microphone for a call that is over
   if (!r || r.ok === false) { endCall(); return toast((r && r.error) || _("Could not open the call")); }
   c.state = "active";
   c.t0 = Date.now();
