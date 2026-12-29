@@ -334,7 +334,10 @@ public class MainActivity extends Activity {
             public void onPermissionRequest(PermissionRequest r) {
                 // If the page asks for the microphone (the browser route), it depends on the app's permission.
                 ui.post(() -> {
-                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    String from = String.valueOf(r.getOrigin());
+                    if (!Origins.same(PhoneUi.ORIGIN, from) && !Origins.same(Prefs.base(MainActivity.this), from)) {
+                        r.deny();
+                    } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                     } else {
                         r.deny();

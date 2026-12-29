@@ -43,3 +43,9 @@ def test_a_call_opens_from_alices_own_notification_once():
     assert "!once.equals(Prefs.callOnce(c))" in take and "Prefs.setCallOnce(c, null);" in take
     ring = method("Calls.java", "static void notifyIncoming(")
     assert "UUID.randomUUID()" in ring and ring.count(", once), flags)") == 2
+
+
+def test_the_microphone_is_for_alices_own_origins():
+    ask = read("MainActivity.java").split("public void onPermissionRequest(PermissionRequest r) {")[1].split("r.grant(")[0]
+    assert "r.getOrigin()" in ask and "Origins.same(PhoneUi.ORIGIN, from)" in ask
+    assert "Origins.same(Prefs.base(MainActivity.this), from)" in ask and "r.deny();" in ask
