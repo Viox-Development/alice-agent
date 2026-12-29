@@ -792,7 +792,7 @@ const FILE_KIND = [
   [/\.(png|jpe?g|gif|webp|svg|bmp)$/i, _("image"), "#22c55e"], [/\.pdf$/i, "PDF", "#ef4444"],
   [/\.(md|markdown|txt|log)$/i, _("text"), "#a3a3a3"], [/\.(csv|tsv|xlsx?)$/i, _("table"), "#10b981"],
   [/\.(html?|css)$/i, "web", "#f97316"], [/\.(py|js|ts|json|toml|ya?ml|sh|ps1|sql|xml|ini|cfg)$/i, _("code"), "#60a5fa"],
-  [/\.(zip|7z|rar|tar|gz)$/i, _("archive"), "#eab308"], [/\.(exe|msi|apk)$/i, "program", "#a78bfa"],
+  [/\.(zip|7z|rar|tar|gz)$/i, _("archive"), "#eab308"], [/\.(exe|msi|apk)$/i, _("program"), "#a78bfa"],
   [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, _("media"), "#ec4899"]];
 const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|md|markdown|txt|log|csv|tsv|json|py|js|ts|html?|css|toml|ya?ml|xml|sh|ps1|sql|ini|cfg|docx|xlsx|pptx)$/i;
 // "Open" has one meaning everywhere: ALICE's own viewer when it can show the file (the viewer then offers the
@@ -1587,6 +1587,7 @@ async function leaveDeleted(id) {
   if (d) {
     delete DRAFTS[id];
     d.text = [...d.queue.map((q) => q.text), d.text].filter((t) => t && t.trim()).join("\n\n");  // queued: not sent by itself
+    d.pasted = (d.pasted || []).concat(d.queue.flatMap((q) => q.pasted || []));
     d.images = d.queue.flatMap((q) => q.images || []).concat(d.images);
     d.files = d.queue.flatMap((q) => q.chips || []).concat(d.files);
     d.queue = [];
@@ -1685,7 +1686,10 @@ async function resendFrom(mi, text) {
   applyStatus(r);
   refreshChanges();
   if (r.restored && r.restored.length) toast(_("{n} files restored", { n: r.restored.length }));
-  await submit(text);
+  if ((await submit(text)) === false && !elsewhere()) {  // rewound but not sent: the new words are not lost
+    input.value = [text, input.value].filter((t) => t && t.trim()).join("\n\n");
+    autosize();
+  }
   return true;
 }
 
@@ -1693,9 +1697,9 @@ async function resendFrom(mi, text) {
 // Session statistics, token use and context breakdown: a short summary in the bar, a detail panel on hover.
 function fmtDurShort(s) {
   s = Math.round(s || 0);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return _("{s}s", { s });
   const m = Math.floor(s / 60), r = s % 60;
-  return m < 60 ? `${m}m${String(r).padStart(2, "0")}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
+  return m < 60 ? _("{m}m{s}s", { m, s: String(r).padStart(2, "0") }) : _("{h}h{m}m", { h: Math.floor(m / 60), m: String(m % 60).padStart(2, "0") });
 }
 function popRows(pop, title, total, rows, extra) {
   pop.replaceChildren();
@@ -1720,7 +1724,7 @@ function renderStats(s, st) {
     stats.querySelector("span").textContent = _("{turns} turns {steps} steps", { turns: s.turns, steps: s.steps }) + (s.tps ? ` · ${s.tps} tok/s` : "");
     popRows(stats.querySelector(".st-pop"), _("Session stats"), _("{turns} turns {steps} steps", { turns: s.turns, steps: s.steps }), [
       [_("Model time"), fmtDurShort(s.llm_s)], [_("Tool time"), fmtDurShort(s.tool_s)],
-      [_("Avg. time to first token (TTFT)"), s.ttft ? `${s.ttft.toFixed(1)}s` : "—"],
+      [_("Avg. time to first token (TTFT)"), s.ttft ? _("{s}s", { s: s.ttft.toFixed(1) }) : "—"],
       [_("Tokens per second (TPS)"), s.tps ? `${s.tps} tok/s` : "—"]]);
   }
   const total = (s.input || 0) + (s.output || 0);
