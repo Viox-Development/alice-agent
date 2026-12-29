@@ -6,8 +6,8 @@ ALICE already has most of what it needs: the words arrive as partial transcripts
 
 `StreamPipeline` overlaps those stages and keeps every *acting* stage where it was:
 
-- **speech start**: the first transcript fragment starts one screen capture in the background (only when live voice is
-  on and the user turned ``voice.live_prepare`` on, which is their consent to a local capture while they talk);
+- **speech start**: the first transcript fragment starts one screen capture in the background (only when the pipeline
+  is given one; the live sessions read the window for the reflex call themselves, when ``voice.live_prepare`` is on);
 - **partial transcripts**: each fragment re-runs the cheap, model-free preparation on the words so far: the
   instant-command matcher (#1357) and a word-overlap pre-ranking of the captured items. An optional ``highlight``
   callback may *show* the best candidate (a dry-run visual); nothing is clicked, typed or sent;
@@ -422,7 +422,9 @@ def for_session(session: Any, hud: Callable[[str], Any] | None) -> StreamPipelin
         return str(task_state.get("execution_mode") or "drive") if isinstance(task_state, dict) else "drive"
 
     on = bool(getattr(session, "prepare", False))
-    capture = getattr(session, "prepare_capture", None) or (passive_capture(ctx) if on and ctx is not None else None)
+    # No capture of its own: nothing took what it read. A live session reads the window for the reflex call instead
+    # (`_prepare_screen`), with the observer that call then uses.
+    capture = getattr(session, "prepare_capture", None)
     silence = getattr(session, "silence_ms", None)
     return StreamPipeline(enabled=on, consent=on, capture=capture, hud=hud if on else None, mode=mode,
                           endpoint_silence=min(float(silence) / 1000, 0.6) if silence else ENDPOINT_SILENCE,

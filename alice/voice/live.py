@@ -128,8 +128,8 @@ or all of them, computer action=screenshot monitor=<number> (0 = all side by sid
 monitor too.
 For folder and file questions use list_dir (pass names like "İndirilenler", "Masaüstü" directly; for "son indirdiğim"
 (the last thing I downloaded) sort=newest), not a folder search with PowerShell.
-If there is a tool made for a job (e.g. blender for 3D/Blender), use it instead of run_command or write_file; when the
-job is done, open the result on the user's screen (such as blender action=open), because the user wants to see it.
+When a job made something to look at (a picture, a document, a 3D model), open it on the user's screen, because the user
+wants to see it.
 If a tool says approval is needed ("approval needed"), ask the user briefly; if they say yes ("evet"), repeat the same
 call.
 If the user asks for several connected jobs in one request (e.g. "son faturayı indir ve Ahmet'e gönder", "hava
@@ -177,6 +177,43 @@ habit, how they want you to behave), keep it yourself with the memory tool as th
 writes it for you), then say in a few words that you will remember.
 Don't make up what you don't know.
 Now: {now}.{history}"""
+
+def recall(agent: Any, text: str) -> str:
+    """The memory vault's context for a spoken sentence, as a typed message gets it: beyin's opening notes the first
+    time, then what it finds for the sentence. "" without a vault."""
+    context = getattr(agent, "_kasa_context", None)
+    if not getattr(agent, "kasa", False) or not callable(context):
+        return ""
+    try:
+        found = context(text)
+    except Exception:  # noqa: BLE001 - memory must never stop the conversation
+        return ""
+    return f"[hafızadan]\n{found}" if found else ""
+
+
+def only_declared(system: str, hidden: set[str]) -> str:
+    """The chat's own how-to without the sentences that send the model to a tool this session doesn't declare. Only
+    ALICE's own lines are touched: what the user wrote stays as it is, whatever it names."""
+    from alice.guard import PROMPT_RULE
+    from alice.prompts import COMPUTER, COMPUTER_SHORT, SYSTEM_PROMPT, VOICE_BASE
+
+    own = {line for text in (SYSTEM_PROMPT, COMPUTER, COMPUTER_SHORT, VOICE_BASE.format(untrusted_rule=PROMPT_RULE, memory=""))
+           for line in text.split("\n")}
+    words = "|".join(re.escape(n) for n in sorted(hidden) if "_" in n)  # a one-word name is also an ordinary word
+    quoted = "|".join(re.escape(n) for n in sorted(hidden))
+    names = re.compile(rf"Loadable tools|`(?:{quoted})[` ]" + (rf"|\b(?:{words})\b" if words else ""))
+    out = []
+    for line in system.split("\n"):
+        if (line in own or line.startswith("- Shell for ")) and names.search(line):
+            mark = re.match(r"\s*(?:-|\d+\.)\s+", line)
+            head = mark.group(0) if mark else ""
+            kept = [s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"`(])", line[len(head):]) if not names.search(s)]
+            if not kept:
+                continue
+            line = head + " ".join(kept)
+        out.append(line)
+    return "\n".join(out)
+
 
 _WHEN_THINK = re.compile(r"# When to think\n.*?(?=# How you talk\n)", re.S)  # left out when [voice] live_think is off
 
@@ -822,13 +859,18 @@ class LiveSession(CutIn):
         from alice import plugins
 
         enabled |= LIVE_GROUPS | plugins.live_groups()
+        declared = declarations(self._specs()) + ([THINK_DECL] if self.think else [])
+        tools = getattr(self.agent, "tools", None)
+        if isinstance(tools, dict):
+            hidden = {*tools, "load_tools", "run_command", "write_file"} - {d["name"] for d in declared}
+            system = only_declared(system, hidden)
         setup: dict[str, Any] = {
             "model": f"models/{model}",
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
                 "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.current_voice()}},
                 "languageCode": speech_tag(self.cfg.data.get("voice", {}).get("language", "auto"))}},
             "systemInstruction": {"parts": [{"text": system}]},
-            "tools": [{"functionDeclarations": declarations(self._specs()) + ([THINK_DECL] if self.think else [])}],
+            "tools": [{"functionDeclarations": declared}],
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
             # Low start sensitivity and 0.4 s of prefix padding: in 72 of 125 sessions the model took
@@ -1215,7 +1257,9 @@ class LiveSession(CutIn):
                             state["heard"].append(t)
                             state["cur"] += t
                             self._heard_stop(state)
-                            pipe.partial(t)  # prepares only (capture, matching); never acts
+                            pipe.partial(t)  # prepares only (matching); never acts
+                            if self.prepare:  # they agreed to the reading while they speak: the reflex call uses it
+                                self._prepare_screen(state["cur"])
                             if ends_with_hush(state["cur"]) or not_for_me(state["cur"]):
                                 # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): quiet at once. The
                                 # session closes when nothing follows: "Dur" may become "Durum nedir", and "Teşekkürler"
@@ -1348,8 +1392,8 @@ class LiveSession(CutIn):
                 ws.send(json.dumps({"realtimeInput": {"audio": {
                     "data": base64.b64encode(b"\x00\x00" * 9600).decode(), "mimeType": "audio/pcm;rate=16000"}}}))
             if first_text:
-                recall = self._recall(first_text)
-                parts: list[dict[str, Any]] = [{"text": first_text + ("\n\n" + recall if recall else "")}]
+                found = self._recall(first_text)
+                parts: list[dict[str, Any]] = [{"text": first_text + ("\n\n" + found if found else "")}]
                 if frame:
                     parts.insert(0, {"inlineData": {"mimeType": "image/jpeg", "data": frame}})
                 ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": parts}],
@@ -1999,7 +2043,7 @@ class LiveSession(CutIn):
         return isinstance(tools, dict) and "reflex" in tools
 
     def _prepare_screen(self, heard: str) -> None:
-        """The user finished asking for something on the screen: read it now, while the model is still deciding, on the
+        """The user is asking for something on the screen: read it now, while the model is still deciding, on the
         thread the tools run on. Once per request, and nothing is done with it but the reading."""
         turn = getattr(self, "_turn", None)
         if turn is None or turn.get("prepared") or not self._can_click() or not on_screen.on_screen_request(heard):
@@ -2297,17 +2341,8 @@ class LiveSession(CutIn):
                 pass
 
     def _recall(self, text: str) -> str:
-        """The memory vault's context for the first sentence, as a typed message gets it: beyin's opening notes the
-        first time, then what it finds for the sentence. It used to ask the retired memory engine (agent.memory),
-        which no longer exists, so a Live session got nothing from memory."""
-        context = getattr(self.mind, "_kasa_context", None)
-        if not getattr(self.mind, "kasa", False) or not callable(context):
-            return ""
-        try:
-            found = context(text)
-        except Exception:  # noqa: BLE001 - memory must never stop the conversation
-            return ""
-        return f"[hafızadan]\n{found}" if found else ""
+        """The memory vault's context for the first sentence."""
+        return recall(self.mind, text)
 
     def _kasa_turn_end(self, ws, state: dict[str, Any], text: str, tooled: bool) -> None:
         """beyin's hooks at the end of a Live turn. Only the first typed sentence used to get the vault's context, and
