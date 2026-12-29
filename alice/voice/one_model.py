@@ -1033,7 +1033,7 @@ class OneModelSession(ScreenSession):
             agent._enable_groups_for(tool_names=(name,))
             return agent._execute_calls([call])[0]
 
-        res = self.shared.run(chat, step, self.TOOL_TIMEOUT + 1)
+        res = self.shared.run(chat, step, self.LONG_TOOLS.get(name, self.TOOL_TIMEOUT) + 1)
         if res is None:
             self.log(f"live tool stuck, the chat goes on without it: {name}")
         self._did.append((call, res.text if res is not None else "it did not finish"))

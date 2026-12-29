@@ -52,11 +52,14 @@ def read(ctx: ToolContext) -> str:
 
 
 def replace(ctx: ToolContext, text: str | None) -> str:
+    from alice.modes.policy import BackgroundRefusalError, current_mode
     from alice.modes.policy import guard as mode_guard
 
     if not text:
         raise ToolError("replace needs text")
     mode_guard(ctx, "clipboard", "replace")
+    if current_mode(ctx) == "background":  # it brings the window to the front and types
+        raise BackgroundRefusalError("clipboard", "replace")
     window, was = _window(ctx), ctx.state.get(READ)
     if not isinstance(was, tuple) or was[0] != window.handle or time.monotonic() - was[2] > FRESH:
         raise ToolError("read it first with action=selection: what is selected in this window now is not known")

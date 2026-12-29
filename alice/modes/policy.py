@@ -32,6 +32,8 @@ from alice.tools.base import ToolError
 MODES = ("drive", "guide", "dry_run", "background")
 DEFAULT_MODE = "drive"
 STATE_KEY = "execution_mode"
+TURN_KEY = "execution_mode_now"  # for one turn only: "Run live" under a Preview's plan
+PARENT_KEY = "mode_of"  # a helper: the state of the chat that started it
 
 # Verbs that only look at the screen / page or draw ALICE's own guidance on the HUD.
 GUIDE_ALLOWED_VERBS = frozenset({
@@ -40,6 +42,7 @@ GUIDE_ALLOWED_VERBS = frozenset({
 })
 # Tools whose effects stay inside ALICE (its notes, its session list): they change nothing on the user's computer.
 GUIDE_ALLOWED_TOOLS = frozenset({"notes", "session"})
+WRITES_FILES = frozenset({"generate_image"})  # rated for the network they use, and they leave a file on the computer
 # Risks that change the user's computer, files, accounts or the outside world.
 MUTATING_RISKS = frozenset({"write", "exec", "computer", "danger", "send"})
 
@@ -88,7 +91,9 @@ def off_here() -> str:
 
 def current_mode(ctx: Any) -> str:
     state = getattr(ctx, "state", None)
-    mode = state.get(STATE_KEY) if isinstance(state, dict) else None
+    if isinstance(state, dict) and isinstance(state.get(PARENT_KEY), dict):
+        state = state[PARENT_KEY]  # a helper works as its chat does now, also when the user changes the mode while it works
+    mode = (state.get(TURN_KEY) or state.get(STATE_KEY)) if isinstance(state, dict) else None
     mode = str(mode or DEFAULT_MODE).strip().lower().replace("-", "_")
     return mode if mode in MODES else DEFAULT_MODE
 
@@ -98,6 +103,7 @@ def set_mode(ctx: Any, mode: str) -> str:
     if mode not in MODES:
         raise ValueError(f"unknown execution mode: {mode} (one of {', '.join(MODES)})")
     ctx.state[STATE_KEY] = mode
+    ctx.state.pop(TURN_KEY, None)
     return mode
 
 
@@ -132,7 +138,7 @@ class ModePolicy:
     def allows_tool(self, tool_name: str, risk: str) -> bool:
         if not self.guide:
             return True
-        return tool_name in GUIDE_ALLOWED_TOOLS or str(risk or "").lower() not in MUTATING_RISKS
+        return tool_name in GUIDE_ALLOWED_TOOLS or (str(risk or "").lower() not in MUTATING_RISKS and tool_name not in WRITES_FILES)
 
     def check_verb(self, tool: str, verb: str) -> None:
         if self.mode == "background":

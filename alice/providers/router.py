@@ -1332,7 +1332,7 @@ class Router:
         est = estimate_tokens(messages, tools)
 
         def second(silent: str) -> Callable[[Any], ChatResult] | None:
-            ref = self.second_model(role, silent, est, bool(tools))
+            ref = self.second_model(role, silent, est, bool(tools), _has_images(messages))
             if not ref:
                 return None
             self._log(f"{role} {silent}: nothing for {after:g} s, asking {ref} beside it")
@@ -1356,7 +1356,7 @@ class Router:
             return 0.0
         return secs if 0 < secs < 60 else 0.0
 
-    def second_model(self, role: str, silent: str, est: int, tools: bool) -> str:
+    def second_model(self, role: str, silent: str, est: int, tools: bool, images: bool = False) -> str:
         """The model to ask beside `silent`: the next of the chain that can take the request now, another provider's
         first, and only one that costs nothing extra unless [routing] hedge_paid is on. "" = none."""
         from alice.providers.race import may_hedge
@@ -1366,7 +1366,8 @@ class Router:
         later = chain[chain.index(silent) + 1:] if silent in chain else chain
         fits = [r for r in later if r != silent and self.available(r)[0]
                 and (paid or may_hedge(r, self.providers_cfg.get(r.partition(":")[0])))
-                and est <= min(self.context_limit(r), self.size_limit.get(r, 10**9)) and not (tools and self.tools_off(r))]
+                and est <= min(self.context_limit(r), self.size_limit.get(r, 10**9)) and not (tools and self.tools_off(r))
+                and not (images and not self.supports_vision(r))]
         other = [r for r in fits if r.partition(":")[0] != silent.partition(":")[0]]
         return (other or fits or [""])[0]
 
@@ -1434,7 +1435,7 @@ class Router:
                     errors.append(f"{ref}: asked beside this one already")
                     traces.skip(trace, ref, errors[-1].partition(": ")[2])
                     continue
-                vision = pc.supports_vision(model) and ref not in self.no_vision
+                vision = self.supports_vision(ref)
                 if not vision and _has_images(messages):
                     # Say why pictures were left out: a whole day of "I can't see it" went unexplained (#1211).
                     why = ("rejected an image earlier this session" if ref in self.no_vision
@@ -1548,7 +1549,6 @@ class Router:
                             raise
                         if think and e.kind == "bad_request":
                             # Provider rejected the thinking parameter: don't send it again, retry without it.
-                            self.no_thinking.add(ref)
                             refused = (list(think), str(e).removeprefix(f"[{e.kind}] "))
                             self._log(f"{ref} rejected the thinking setting ({e}); retrying without it")
                             kw["extra"] = {k: v for k, v in extra.items() if k not in think} or None
@@ -1563,6 +1563,8 @@ class Router:
                         else:
                             raise
                         res = run(True) if trace is not None else run()
+                        if refused:  # not before: a 400 about the tools or a picture isn't about the thinking setting
+                            self.no_thinking.add(ref)
                         if refused and self._real_clients:
                             # The same request without the fields went through: it was the setting, not the input.
                             # Remember that past a restart, so a model behind a strict server is not asked again.

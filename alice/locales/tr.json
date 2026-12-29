@@ -4133,6 +4133,7 @@
  "a GitHub trigger needs repo as 'owner/repo'": "GitHub tetiği için repo 'sahip/depo' biçiminde olmalı",
  "a bit unsteady": "biraz dalgalıydı",
  "a chat ID is required": "sohbet kimliği gerekli",
+ "a cloud chat keeps no permanent permission; allowed just this once": "bulut sohbeti kalıcı izin tutmaz; yalnız bu sefer izin verildi",
  "a description and instructions (prompt) are needed": "açıklama ve talimat (prompt) gerekli",
  "a description and instructions are needed": "açıklama ve talimatlar gerekli",
  "a feed named '{name}' already exists; pick another name or delete it first": "'{name}' adında bir akış zaten var; başka ad seç ya da önce sil",

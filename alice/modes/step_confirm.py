@@ -41,9 +41,11 @@ def allowed(asked: bool = True) -> Iterator[None]:
 
 
 def active(ctx: Any) -> bool:
-    from alice.modes.policy import current_mode
+    from alice.modes.policy import PARENT_KEY, current_mode
 
     state = getattr(ctx, "state", None)
+    if isinstance(state, dict) and isinstance(state.get(PARENT_KEY), dict):
+        state = state[PARENT_KEY]
     return bool(isinstance(state, dict) and state.get(STATE_KEY)) and current_mode(ctx) in ("drive", "background")
 
 

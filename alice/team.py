@@ -1075,10 +1075,15 @@ class Team:
         """Merge the worktree agent's branch into the main working folder (first commits any remaining changes)."""
         top = self._repo_top()
         wt = m.cwd
-        ident = ["-c", "user.name=ALICE", "-c", "user.email=alice@localhost"]
+        from alice import undercover
+        from alice.tools.github import origin_repo
+
+        repo = origin_repo(top)
+        hidden = undercover.active(self.parent_ctx.config, repo)
+        ident = undercover.ident(self.parent_ctx.config, repo, top)
         if _git(wt, "status", "--porcelain").stdout.strip():
             _git(wt, "add", "-A")
-            r = _git(wt, *ident, "commit", "-q", "-m", f"alice-team {m.name}: {m.task[:60]}")
+            r = _git(wt, *ident, "commit", "-q", "-m", m.task[:60] if hidden else f"alice-team {m.name}: {m.task[:60]}")
             if r.returncode != 0:
                 raise ToolError(f"could not commit on {m.name}'s branch: {(r.stderr or r.stdout).strip()[:300]}")
         if _git(top, "merge-base", "--is-ancestor", m.branch, "HEAD").returncode == 0:

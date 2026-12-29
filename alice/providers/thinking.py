@@ -156,6 +156,7 @@ def _c(modes: str, efforts: str, style: str, **kw: Any) -> ReasoningCaps:
 
 
 _GPT = ("gpt-", "codex", "o3", "o4")
+ALWAYS_THINK = ("opus-5-5", "opus-5-6", "sonnet-5-5", "sonnet-5-6", "fable-", "mythos-")
 OPEN_THINKERS = ("glm", "qwen3", "deepseek", "nemotron", "kimi", "magistral")
 # Fallback capabilities, first match wins. Only first-party APIs whose capabilities cannot be queried are
 # authoritative here (ChatGPT/Codex, the Claude API, CLIProxy's Claude/GPT/Gemini/Kimi, Gemini, and hosted families
@@ -168,7 +169,11 @@ RULES: tuple[_Rule, ...] = (
     _Rule(("cliproxy",), _c("off on", "low medium high xhigh max", "effort_none"), prefixes=_GPT, contains=("gpt-6",)),
     _Rule(("cliproxy",), _c("off on", "low medium high xhigh", "effort_none"), prefixes=_GPT),
     # Claude API: thinking adaptive or disabled (forced "enabled" needs a token budget, deprecated on adaptive
-    # models) and a separate output_config.effort, which also counts with thinking off. Haiku has no xhigh.
+    # models) and a separate output_config.effort, which also counts with thinking off. Haiku has no xhigh. The newer ones
+    # always think and answer "disabled" with a 400 (platform.claude.com, thinking configuration, 2026-12): for them the
+    # nearest to "off" is the lowest effort.
+    _Rule(("anthropic",), _c("auto", "low medium high xhigh max", "anthropic", default_mode="auto"), contains=ALWAYS_THINK),
+    _Rule(("cliproxy",), _c("auto", "low medium high xhigh max", "effort_none"), prefixes=("claude-",), contains=ALWAYS_THINK),
     _Rule(("anthropic",), _c("off auto", "low medium high max", "anthropic", default_mode="auto",
                              effort_when_off=True), contains=("haiku",)),
     _Rule(("anthropic",), _c("off auto", "low medium high xhigh max", "anthropic", default_mode="auto",
@@ -283,6 +288,7 @@ def request_fields(caps: ReasoningCaps, mode: str, effort: str) -> dict[str, Any
         out: dict[str, Any] = {}
         if mode == "off":
             out["thinking"] = {"type": "disabled"}
+            effort = "high" if effort in ("xhigh", "max") else effort  # Opus 5 and Haiku 5.5 take "off" up to high only
         if effort:
             out["reasoning_effort"] = effort
         return out

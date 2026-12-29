@@ -11,6 +11,7 @@ from typing import Any
 
 from alice.apps import App, find, registry
 from alice.i18n import _
+from alice.modes import policy
 from alice.tools.base import COMPUTER, READ, SEND, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -235,6 +236,13 @@ class AppTool(Tool):
             note = f"\n({app.note})" if app.note else ""
             return ToolResult(_flow(ctx, app, flow, args or {}, max_steps) + note)
         # open
+        if policy.current_mode(ctx) == "background":
+            from alice.modes.background import quiet
+
+            if app.kind == "protocol":
+                raise policy.BackgroundRefusalError("app", "open")
+            what = app.url if app.kind == "web" else app.exe or app.label
+            return ToolResult(quiet.windows(ctx, "open", None, what) or f"opened: {what}")
         if app.kind == "web":
             out = _open_web(ctx, app.url)
         elif app.kind == "protocol":

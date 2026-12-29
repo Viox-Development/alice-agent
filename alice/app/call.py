@@ -510,7 +510,14 @@ class CallManager:
 
                 threading.Thread(target=later, daemon=True).start()
 
-        rt.on_heard, rt.on_said = heard, said
+        def announce(text: str) -> None:  # a call has no island and no speaker: it is shown on the call, and said in it
+            tell = getattr(rt, "tell", None)
+            if callable(tell):
+                tell(text)
+            else:
+                said(text)
+
+        rt.on_heard, rt.on_said, rt.announce = heard, said, announce
         return rt
 
     def _has_floor(self, c: Call) -> None:

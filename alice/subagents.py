@@ -57,6 +57,7 @@ class Sub:
     options: dict[str, Any] = field(default_factory=dict)  # the picked options, to rebuild it the same way
     workdir: str = ""  # its own working folder (cwd or worktree); empty: the parent's
     telling: bool = False  # in the background: its result is not in the chat yet
+    by_user: bool = False  # stopped from the Agents tab: the chat that waits for it is told
     outside: str = ""  # where it read outside content, if it did: its result is data then (alice/guard.py)
     model: str = ""  # the first model of its chain when it started (subagents list/show, #1389); empty: not known
     asked: threading.Event = field(default_factory=threading.Event)  # stop() was called during this turn
@@ -145,6 +146,7 @@ def child_context(parent_ctx: ToolContext) -> ToolContext:
     # Own records: foreground commands (killed on Stop, 'Durdur') and browser busy state are kept separate.
     for k in ("subagents", "subagent_ids", "fg_procs", "fg_jobs", "browser_busy"):
         state.pop(k, None)
+    state["mode_of"] = parent_ctx.state.get("mode_of") or parent_ctx.state  # alice/modes/policy.py: it follows the chat's mode
     state["tool_groups"] = set(state.get("tool_groups") or ())  # what it opens isn't added to the chat's own list
     return ToolContext(cwd=parent_ctx.cwd, config=parent_ctx.config, router=parent_ctx.router,
                        decider=parent_ctx.decider, state=state, emit=lambda s: None)
@@ -463,7 +465,10 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
         if not sub.background:
             return
         try:
-            if sub.status != "stopped" and callable(deliver):
+            if sub.status == "stopped" and sub.by_user and callable(deliver):
+                deliver(f"[Subagent {sub.id} · {sub.label} was stopped by the user]\nIt won't finish. Don't start it again unless they ask; "
+                        "go on without it, or say what is left.")
+            elif sub.status != "stopped" and callable(deliver):
                 deliver((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
                         f"{guard.result(sub.outside, sub.result[:6000])}\n\n(To continue it: task id={sub.id} prompt=...)"))
         finally:
@@ -483,9 +488,10 @@ def wait(sub: Sub, cancelled: Callable[[], bool]) -> None:
         sub.thread.join(0.25)
 
 
-def stop(sub: Sub) -> bool:
+def stop(sub: Sub, by_user: bool = False) -> bool:
     if sub.status != "running" or sub.child is None:
         return False
+    sub.by_user = by_user
     sub.asked.set()
     sub.child.stop()
     return True

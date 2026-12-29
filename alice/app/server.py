@@ -2628,7 +2628,7 @@ class AppState:
                 sub = subagents.registry(ctx).get(str(d.get("id", "")))
                 if sub is None:
                     return {"ok": False, "error": _("no such subagent")}, 404
-                return {"ok": subagents.stop(sub)}, 200
+                return {"ok": subagents.stop(sub, by_user=True)}, 200
             if path == "/api/subagents/send":
                 text = str(d.get("text", "")).strip()
                 if not text:
@@ -2832,6 +2832,7 @@ class AppState:
             if path == "/api/workflows/stop":
                 if entry is None:
                     return {"ok": False, "error": pick("no such workflow run", "böyle bir iş akışı çalışması yok")}, 404
+                entry.by_user = entry.run is not None and entry.run.status == "running"
                 if workflow.stop(entry):
                     return {"ok": True}, 200
                 return {"ok": False, "error": pick("it is not running any more", "artık çalışmıyor")}, 200
@@ -4140,6 +4141,7 @@ class AppState:
         timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
         alice/telemetry/request.py)."""
         from alice.app import live as live_bar
+        from alice.modes import dry_run as preview
         from alice.modes.policy import current_mode
 
         if closed := self.read_only(sid or self.chat.sid):
@@ -4155,6 +4157,8 @@ class AppState:
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
+        if not background and not chat.busy and preview.active(chat.ctx) and live_bar.drive_allowed(self):
+            preview.go_ahead(chat.ctx, text)
         if pasted:
             chat.agent.pastes[text] = pasted
         if text.split(" ", 1)[0].lower() == "/btw":

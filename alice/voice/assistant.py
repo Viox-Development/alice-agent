@@ -783,6 +783,9 @@ class VoiceAssistant:
                     self._pre_text = (full, armed and strip_wake(head) is None)
                     self._jobs.put(audio)
                     return self._decide("uyandi" if strip_wake(head) is not None else "takip", woke=True)
+        if not direct and not self.wake_phrase and not (self._awaiting_answer or self._busy.is_set() or self._armed(started)):
+            # "Hey Alice" is off, or another ear listens for it: what is said in the room is for nobody here, and no service gets it
+            return self._decide("uyandirma_yok")
         try:
             text = self.stt.transcribe(audio)
         except STTError as e:

@@ -49,7 +49,7 @@ class CodeReview(Tool):
 
     def run(self, ctx: ToolContext, target: str = "", number: int = 0, repo: str = "", base: str = "",
             focus: str = "bugs", post: bool = False, verify: bool = True) -> ToolResult:
-        from alice import review
+        from alice import review, undercover
         from alice.tools.github import GitHub, _api
 
         if ctx.router is None:
@@ -72,7 +72,9 @@ class CodeReview(Tool):
         except review.NoAnswer as e:
             raise ToolError(f"NOT reviewed: no model answered ({e}). This says nothing about the change; try again later.") from None
         text = review.report(findings)
-        if post:
+        if post and undercover.active(ctx.config, repo, _api(ctx)):
+            text += "\n\nNOT posted to the PR: undercover mode is on, and a review from the user's account would read as their own request."
+        elif post:
             url = review.post(_api(ctx), repo, int(number), sha, findings, diff)
             text += f"\n\nPosted to the PR as a review: {url}"
         ctx.emit(_("independent review finished"))

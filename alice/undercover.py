@@ -117,6 +117,21 @@ def clean(cfg: Any, text: str, what: str = "metin") -> str:
     return out
 
 
+def ident(cfg: Any, repo: str | None, cwd: Path) -> list[str]:
+    """git options for a commit ALICE makes by itself (a project's): its own name, or the user's while undercover."""
+    if active(cfg, repo):
+        import subprocess
+
+        from alice.tools.github import NO_WINDOW
+
+        known = subprocess.run(["git", "config", "user.email"], cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               creationflags=NO_WINDOW)
+        if known.stdout.strip():
+            return []
+        return ["-c", "user.name=developer", "-c", "user.email=developer@localhost"]
+    return ["-c", "user.name=ALICE", "-c", "user.email=alice@localhost"]
+
+
 RULES = (
     ("Undercover mode is on: write commits, PRs, issues and comments as if the repository owner wrote them. Don't "
     "mention ALICE, AI, a model or automation; add no signature. If someone asks directly whether a bot wrote it, don't "

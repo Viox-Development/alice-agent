@@ -252,6 +252,7 @@ class RealtimeSession(CutIn):
         self.on_said: Callable[[str], None] | None = None
         self.hud_on = True  # a phone call must not play the computer's HUD
         self.announce: Callable[[str], None] | None = None
+        self._news: queue.Queue[str] = queue.Queue()  # what came of a job after the talk had moved on (see tell)
         self.on_correction: Callable[[str], None] | None = None
         self._out_factory = out_factory
         self._connect = connect
@@ -636,6 +637,9 @@ class RealtimeSession(CutIn):
                     # between the end of "Alice ..." and the first sound, Dec 1 measurement).
                     pending_audio += b"\0\0" * (24000 * self.silence_ms // 1000)
             while not stop.is_set() and not state["done"] and not self.hushed:
+                if not (state["responding"] or self.playing or state["speaking"] or self._news.empty()):
+                    say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
+                             f"their language.)\n{self._news.get_nowait()}")
                 if state["leaving"] is not None and time.monotonic() > state["leaving"][1]:
                     leave(state["leaving"][0])
                     break
@@ -1016,6 +1020,10 @@ class RealtimeSession(CutIn):
             views.voice_state(state, detail)
         except Exception:  # noqa: BLE001 - don't break the conversation if there is no HUD
             pass
+
+    def tell(self, text: str) -> None:
+        """Say this in the talk that is open (or in the next one), once nobody is speaking."""
+        self._news.put(str(text)[:1500])
 
     def _handle_calls(self, calls: list[dict[str, Any]], send: Callable[[dict[str, Any]], None]) -> None:
         """Run the tools, write the results back to the model, and regenerate the reply."""

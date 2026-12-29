@@ -458,7 +458,7 @@ class AnthropicProvider:
         ttl = str((extra or {}).get("_cache_ttl") or "5m")
         mode = str((extra or {}).get("_cache_mode") or "write")
         mark_cache(kw, ttl=ttl if ttl in ("5m", "1h") else "5m", mode=mode if mode in CACHE_MODES else "write")
-        if model.startswith(("claude-3", "claude-haiku-4")):
+        if model.startswith(("claude-3", "claude-haiku-4", "claude-opus-4-5", "claude-sonnet-4-5")):
             pass
         elif isinstance(th := (extra or {}).get("thinking"), dict) and th.get("type") == "disabled":
             # Thinking switched off by the user; output_config.effort below still sets how thorough the answer is.

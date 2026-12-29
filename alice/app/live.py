@@ -650,6 +650,10 @@ class LiveModeError(ValueError):
         super().__init__(reason)
 
 
+def drive_allowed(state: Any) -> bool:
+    return bool(live_state(state)["allowed"].get("drive"))
+
+
 def set_live_mode(state: Any, mode: str) -> dict[str, Any]:
     """Switch Live's own chat to `mode` (kept for the next start). Drive needs [drive] allow_drive_mode, Background the
     background_mode switch (Settings > Computer control): a mode that is off is refused, never switched to silently."""
