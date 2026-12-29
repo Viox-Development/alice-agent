@@ -1209,7 +1209,8 @@ async function sendMessage(textArg) {
   const pasted = textArg === undefined ? pastedIn(text) : {};
   hidePopup();
   if (typeof isCloud === "function" && isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
-    if (await cloudSubmit(text, images, files) && textArg === undefined) {
+    if (!(await cloudSubmit(text, images, files))) return false;
+    if (textArg === undefined) {
       remember(text);
       sentOut(key, typed, images, sentFiles);
     }
@@ -1236,7 +1237,7 @@ async function sendMessage(textArg) {
     // right then, the server says _("working") or starts a new turn; otherwise it is queued as before.
     const r = await api("/api/send", { text, images, ...pasted });
     if (!r || !r.ok) {
-      if (chatKey() !== key) return toast((r && r.error) || _("Could not send"));  // it stays in that chat's draft
+      if (chatKey() !== key) { toast((r && r.error) || _("Could not send")); return false; }  // it stays in that chat's draft
       S.queue.push({ text, images, ...pasted }); drawQueue();
     }
   } else {
@@ -1248,7 +1249,7 @@ async function sendMessage(textArg) {
         await refreshStatus();
         if (!S.busy) flushQueue();
       }
-      else { toast(r.error || _("Could not send")); return; }
+      else { toast(r.error || _("Could not send")); return false; }
     }
   }
   if (textArg === undefined) sentOut(key, typed, images, sentFiles);
@@ -1299,6 +1300,7 @@ function queueBack() {
   S.queue = [];
   drawQueue();
   if (!q.length) return;
+  S.pasted = (S.pasted || []).concat(q.flatMap((x) => x.pasted || []));  // sent again, it is still pasted text
   input.value = [...q.map((x) => x.text), input.value].filter((t) => t && t.trim()).join("\n\n");
   S.attachments = [...q.flatMap((x) => x.images || []), ...S.attachments];
   S.textFiles = [...q.flatMap((x) => x.chips || []), ...S.textFiles];

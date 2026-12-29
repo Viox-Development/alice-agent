@@ -254,6 +254,7 @@ function reportForm(box, text, close) {
   cancel.type = send.type = "button";
   cancel.addEventListener("click", close);
   const picked = () => why.querySelector("input:checked");
+  let sending = false;
   const draw = () => {
     const rows = [[_("Reason"), picked() ? picked().parentElement.textContent : "—"]];
     if (note.value.trim()) rows.push([_("Note"), note.value.trim()]);
@@ -263,11 +264,11 @@ function reportForm(box, text, close) {
       p.append(el("b", "", name + ": "), el("span", "", value));
       return p;
     }));
-    send.disabled = !picked();
+    send.disabled = sending || !picked();
   };
   for (const n of [why, note, withText]) n.addEventListener(n === note ? "input" : "change", draw);
   send.addEventListener("click", async () => {
-    send.disabled = true;
+    send.disabled = sending = true;
     status.textContent = _("Sending…");
     const r = await api("/api/report", { reason: picked().value, note: note.value.trim(), answer: withText.checked ? answer : "" });
     if (r && r.ok && r.sent) { close(); toast(_("Report sent. Thank you.")); return; }
@@ -278,7 +279,7 @@ function reportForm(box, text, close) {
       return;
     }
     status.textContent = r && r.error ? r.error : _("The report wasn't sent.");
-    send.disabled = false;
+    send.disabled = sending = false;
   });
   const acts = el("div", "rp-acts");
   acts.append(cancel, send);

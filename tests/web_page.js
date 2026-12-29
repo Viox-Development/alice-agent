@@ -164,6 +164,7 @@ function simple(s) {
     if (attr) tests.push((n) => { const v = n.attrs[attr]; return v !== undefined && (!op || (op === "=" ? v === val : op === "^=" ? v.startsWith(val) : op === "$=" ? v.endsWith(val) : v.includes(val))); });
     else if (pseudo === "not") tests.push((n, root) => !matches(n, arg, root));
     else if (pseudo === "scope") tests.push((n, root) => n === root);
+    else if (pseudo === "checked") tests.push((n) => n.checked);
     else if (pseudo === "focus") tests.push((n) => n.ownerDocument.activeElement === n);
     else if (pseudo) tests.push(() => false);
     else if (mark === "#") tests.push((n) => n.attrs.id === name);
