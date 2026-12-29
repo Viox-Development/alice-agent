@@ -148,7 +148,11 @@ def _extract(ctx: ToolContext, url: str, text: str, prompt: str) -> str | None:
              "answer, say so."},
             {"role": "user", "content": f"Request: {prompt}\n\nURL: {url}\n\nPage content:\n{focus}"}]
     try:
-        return ctx.router.chat("fast", msgs, temperature=0, max_tokens=1500).text.strip() or None
+        answer = ctx.router.chat("fast", msgs, temperature=0, max_tokens=1500).text.strip()
+        if answer and focus != text:
+            answer += (f"\n\n[the page is long ({len(text)} characters): answered from only the parts that match the request. "
+                       "For all of it, call without prompt and go on with start.]")
+        return answer or None
     except Exception:  # noqa: BLE001 - if there is no model or it crashes, fall back to the selected text
         return None
 
@@ -313,9 +317,12 @@ class WebFetch(Tool):
                 cache_put(key, hit)  # only successful downloads; failed pages may be retried
         status, final_url, body, refs, card = hit
         head = f"HTTP {status} {final_url}\n\n"
-        if prompt and status < 400:
-            answer = _extract(ctx, final_url, body + refs, prompt)
+        start = max(0, int(start or 0))
+        if prompt and status < 400 and (not start or start < len(body)):
+            answer = _extract(ctx, final_url, body[start:] + refs, prompt)
             if answer:
+                if start:
+                    answer += f"\n\n[answered from character {start} of {len(body)} on]"
                 if card and not start:
                     _page_card(card[0], final_url, body, answer)  # the small model's answer is already a summary
                 return ToolResult(head + answer)
