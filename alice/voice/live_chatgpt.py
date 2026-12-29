@@ -193,6 +193,7 @@ class RealtimeSession(CutIn):
 
     TOOL_TIMEOUT = 300.0
     PREFETCH_WAIT = 10.0
+    JUDGE_LONGEST = 8.0  # s news waits for the words of a sentence still to be judged
     STOP_LONGEST = 3.0  # s after "dur" with the user still speaking: the words come in one piece, when they have finished
 
     def __init__(self, cfg, agent, log: Callable[[str], None] = lambda s: None,
@@ -573,7 +574,8 @@ class RealtimeSession(CutIn):
                  "gating": check_addressed, "answered_items": set(), "barge_wait": False, "was_playing": False,
                  "open": True,  # the last request has no answer and no step yet
                  "speaking": False, "leaving": None,  # the user speaks now; "dur" was heard: (words, until when more may follow)
-                 "asked": False}  # an answer was asked for that has not begun yet
+                 "asked": False,  # an answer was asked for that has not begun yet
+                 "judging": 0.0}  # until when a finished sentence may still be judged (its words are not here yet)
         self.declined = False
         # think routes on what the user said, not on the live model's retelling (see _think).
         self._user_words = lambda: str(state["heard"]).strip()
@@ -655,6 +657,7 @@ class RealtimeSession(CutIn):
             while not stop.is_set() and not state["done"] and not self.hushed:
                 # Only between answers: a second response.create is refused, and the user's sentence or the news went unsaid
                 busy = (state["responding"] or state["asked"] or state["open"] or state["speaking"] or self.playing
+                        or time.monotonic() < state["judging"]
                         or (tool_thread is not None and tool_thread.is_alive()))
                 if not (busy or self._news.empty()):
                     state["asked"] = True
@@ -783,6 +786,7 @@ class RealtimeSession(CutIn):
                                 pass
                     state["said"] = ""
                 elif kind == "conversation.item.input_audio_transcription.completed":
+                    state["judging"] = 0.0
                     text = str(ev.get("transcript") or "").strip()
                     item = str(ev.get("item_id") or "")
                     turn = self._turn
@@ -874,6 +878,8 @@ class RealtimeSession(CutIn):
                     touch()
                 elif kind == "input_audio_buffer.speech_stopped":
                     state["speaking"] = False
+                    if state["gating"] or state["gate"] == "pending":
+                        state["judging"] = time.monotonic() + self.JUDGE_LONGEST
                     self.prepared = pipe.endpoint()  # "thinking" now, before the model's first word
                     if self._turn["ended"] is None:
                         self._turn["ended"] = time.monotonic() - self.silence_ms / 1000  # the server waits that long
@@ -919,7 +925,7 @@ class RealtimeSession(CutIn):
                         info = {"message": str(info)}
                     if info.get("code") == "response_cancel_not_active":
                         continue  # there was no answer to silence (tap/interruption): harmless
-                    state["asked"] = False  # what was refused brings no answer: waiting for one, news would never be told
+                    state["asked"] = state["open"] = False  # what was refused brings no answer: waiting for one, news would never be told
                     self.log(f"realtime error: {json.dumps(ev.get('error') or ev, ensure_ascii=False)[:300]}")
                     err = str(info.get("code") or info.get("type") or "")
                     msg = str(info.get("message") or "")
