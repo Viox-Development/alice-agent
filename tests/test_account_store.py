@@ -501,3 +501,18 @@ def test_a_browser_stops_a_request_to_start_over(store, clock):
     store.begin_start_over(account, laptop.device_id)
     with pytest.raises(st.AccountError):
         store.stop_resets(account, "web:1")  # begun: too late
+
+
+def test_starting_over_leaves_no_history_and_no_reports_to_read(store, clock):
+    account, _, _ = sign_up(store, clock)
+    laptop = crypto.DeviceKeys.generate()
+    sign_in(store, clock, laptop)
+    store.add_report(account, "wrong", "a note", "an answer")
+    store.ask_reset(account, laptop.device_id)
+    clock.now += st.RESET_WAIT + 60
+    with store._tx() as db:
+        db.execute("UPDATE devices SET last_seen = 0")
+    store.begin_start_over(account, laptop.device_id)
+    store.start_over(account, laptop.device_id)
+    assert {s.device for s in store.sign_ins(account)} == {laptop.device_id}
+    assert store.reports() == []

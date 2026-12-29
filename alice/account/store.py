@@ -839,6 +839,7 @@ class AccountStore:
 
     def start_over(self, account: str, device: str) -> None:
         """Empty the account for the device that asked (after begin_start_over): its vaults, device log, recovery key
+        sign-in history, reports
         and every other device go; how its owner signs in stays."""
         now = self._clock()
         with self._tx() as db:
@@ -848,6 +849,9 @@ class AccountStore:
             for table in ("resets", "vaults", "vault_keys", "vault_items", "vault_next", "recovery", "device_log",
                           "approvals"):
                 db.execute(f"DELETE FROM {table} WHERE account = ?", (account,))  # noqa: S608
+            db.execute("DELETE FROM reports WHERE account = ?", (account,))
+            # The device's own rows stay: fresh() reads them.
+            db.execute("DELETE FROM signins WHERE account = ? AND device IS NOT ?", (account, device))
             db.execute("DELETE FROM devices WHERE account = ? AND id != ?", (account, device))
             db.execute("UPDATE devices SET state = 'approved', approved_by = 'start-over' WHERE id = ?", (device,))
             self._log(db, now, account, device, "started-over", True, "")
