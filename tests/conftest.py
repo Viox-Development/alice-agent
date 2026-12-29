@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import weakref
@@ -15,6 +16,10 @@ import pytest
 # chats, workflow runs and a model measurement of tests ended up in the real ~/.alice. Now they find this one.
 os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-tests-")
 os.environ["ALICE_KASA"] = "0"  # no memory vault install per test (tests/test_kasa.py turns it on)
+
+# Nor is the Startup folder (or ~/.config/autostart) of this computer a test's: service.autostart_path() leads here.
+os.environ["APPDATA"] = tempfile.mkdtemp(prefix="alice-tests-appdata-")
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="alice-tests-config-")
 
 # socketserver's serve_forever checks for shutdown() every 0.5 s, so every test that stopped a server (the app server,
 # the site preview, login callbacks) waited up to half a second in its teardown: about 250 tests, two minutes of the
@@ -275,6 +280,26 @@ def pytest_collection_finish(session):
     clip.copy = lambda text: board.__setitem__(0, str(text))  # type: ignore[attr-defined]
     sys.modules["pyperclip"] = clip
     sys.modules["winrt.windows.media.control"] = None  # type: ignore[assignment]
+    # Nor playerctl or AppleScript. tests/test_nowplaying.py and tests/test_media.py imported the real ones before this.
+    from alice.extras import nowplaying
+
+    nowplaying._playerctl = lambda *args: None
+    nowplaying._osascript = lambda script: None
+    media._run = lambda cmd: False  # the shutdown timer
+    # Nor is this computer locked, put to sleep, restarted or darkened: every command of alice.home.pc fails, and so do
+    # the Windows calls that lock, sleep, turn the screen off or set its brightness.
+    from alice.home import pc
+
+    pc.run = lambda cmd, timeout=15, encoding=None: subprocess.CompletedProcess(cmd, 1, "", "a test")
+    if sys.platform == "win32":
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        post = user32.PostMessageW
+        user32.LockWorkStation = lambda: 0
+        user32.PostMessageW = lambda *a: 1 if a[1:3] == (0x0112, 0xF170) else post(*a)  # SC_MONITORPOWER
+        ctypes.windll.powrprof.SetSuspendState = lambda *a: 0
+        ctypes.windll.dxva2.SetVCPFeature = lambda *a: 0
 
 
 def pytest_collection_modifyitems(config, items):
