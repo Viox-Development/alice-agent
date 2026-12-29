@@ -1201,7 +1201,10 @@ class Browser(Tool):
             page.wait_for_timeout(400)
             return snap(f"scrolled: {amount}")
         if action == "back":
-            page.go_back(wait_until="domcontentloaded", timeout=30000)
+            before = page.url
+            # no response and the same address: the tab had nothing to go back to
+            if page.go_back(wait_until="domcontentloaded", timeout=30000) is None and page.url == before:
+                return snap("the page did not change: there is no earlier page in this tab's history")
             return snap("geri")
         if action == "text":
             title, body = b.title_of(page), b.evaluate(TEXT_JS)
