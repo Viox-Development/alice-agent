@@ -1036,8 +1036,10 @@ class Chat:
         self.agent.checkpoints = {}
         # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
-        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside"):
+        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside",
+                  "linked_sessions"):
             self.ctx.state.pop(k, None)
+        self._titled = False
         self.held, self.told, self.trouble = None, "", ""
         self.set_sid(sid)
         getattr(self.app, "deleted_sids", set()).discard(sid)
@@ -2086,10 +2088,21 @@ class AppState:
                                sess.load_archive(loaded[0]), work.feed_for(loaded[0]))
 
     # ------------------------------------------------------------------ chat switching
+    @staticmethod
+    def _at_work(chat: Chat) -> bool:
+        """Its turn, its helpers, or a background command whose end it still has to hear about."""
+        return chat.busy or chat.working or shell.pending(chat.ctx)
+
     def _make_room(self) -> str | None:
-        """Move foreground chat to background if running. Returns error string if no room."""
-        if not self.chat.busy and not self.chat.working:
-            return None
+        """Move foreground chat to background if it is at work or a request holds it. None: the front chat is free to
+        be reused. Returns error string if no room."""
+        if not self._at_work(self.chat):
+            if not self.chat.holds:
+                return None
+            # A request is in the middle of working with it: it must not turn into another chat under its hands.
+            self.background[self.chat.sid] = self.chat
+            self.chat.passing = True  # the last of those requests closes it
+            return ""
         if len(self.running()) >= self.MAX_BACKGROUND:
             return _("the limit of {n} background chats is reached; you can't switch to a new one until one finishes",
                      n=self.MAX_BACKGROUND)
@@ -2133,6 +2146,7 @@ class AppState:
 
             for s in list(subagents.registry(live.ctx).values()):
                 subagents.stop(s)
+            self._retire(live)
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
@@ -2141,6 +2155,20 @@ class AppState:
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
         return {"ok": True}
+
+    def _retire(self, chat: Chat) -> None:
+        """Close a deleted chat that is not running a turn: nothing of it (a command, a report it waits for) goes on."""
+        with self._chats_lock:
+            if chat.busy or (chat is self.chat and not self._at_work(chat)):
+                return  # an idle front chat stays: the window goes on in a new one with it
+            chat.abandoned = True
+            chat.held = None
+            self.background.pop(chat.sid, None)
+            if chat is self.live:
+                self.live = None
+            if chat is self.chat:
+                self.chat = Chat(self, chat.ctx.cwd, self.new_mode())
+        chat.close()
 
     def clear_session(self, sid: str = "") -> dict[str, Any]:
         """/clear: empty this chat in place. Its messages, the model's context, the summarized archive, rewind
@@ -2211,7 +2239,7 @@ class AppState:
                 return True
             if sid in self.background:  # return to chat running in background: from live instance, not disk
                 target = self.background.pop(sid)
-                busy = self.chat.busy or self.chat.working
+                busy = self._at_work(self.chat) or bool(self.chat.holds)
                 if busy and self._make_room():
                     self.background[sid] = target
                     return False
@@ -2428,6 +2456,10 @@ class AppState:
         if chat.held is not None:  # stopped by hand: no report comes, now or at the next start
             chat.held, chat.outcome = None, "stopped"
             self._note_outcome(chat)
+        chat.agent.take_inbox()  # dropped, as after any Stop: the page must not show them as queued for ever
+        for rid in chat.agent.taken_ids:
+            chat.ui.publish({"type": "receipt", "mid": rid, "state": "dropped"})
+        chat.agent.taken_ids = []
         with self._chats_lock:
             chat.abandoned = True
             chat.ui.publish = lambda event: None
@@ -2441,6 +2473,7 @@ class AppState:
             if chat is self.chat:
                 self.chat = Chat(self, chat.ctx.cwd, chat.agent.permissions.mode, sid=chat.sid, messages=msgs)
                 self._relink_task(self.chat)
+        self._deliver_later(chat, reopened=True)  # what waited for the turn goes to the reopened chat
         self._parent_waits_no_more(chat)
         self.bus.publish({"type": "info", "level": "warn", "text": _("a tool could not be stopped; the chat was saved and reopened where it left off"),
                           "sid": chat.sid})
@@ -5129,13 +5162,13 @@ class AppState:
         if isinstance(clock, request.RequestClock):
             request.write(clock.finish(chat.outcome or "done"))
 
-    def _deliver_later(self, chat: Chat) -> None:
+    def _deliver_later(self, chat: Chat, reopened: bool = False) -> None:
         """The turn is over: the results and notes that waited for it go in, each as a turn of its own (#1219). Also
         after a Stop: the user stopped this turn, not the task whose result was waiting. Results that came in together are
         read in one turn (#1390, #1710)."""
         with chat.later_lock:
             later, chat.later = chat.later, []
-            chat.delivering = bool(later) and not chat.abandoned
+            chat.delivering = bool(later) and (reopened or not chat.abandoned)
         if not chat.delivering:
             return
         results = [t for t in later if sess.injected_kind(t) == sess.TASK_RESULT]
