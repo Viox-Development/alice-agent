@@ -57,6 +57,15 @@ def test_a_message_field_stays_one_whoever_it_is_to(name, sends):
     assert sends_on_enter(name, "edit") is sends
 
 
+def test_a_send_is_recorded_as_soon_as_the_input_is_in():
+    from alice.tools import browser
+
+    asked.take_sends()
+    asked.note_send(SafetyGate().check("click", label="Send"), "Deniz - Chat")
+    browser._sent()
+    assert [r["summary"] for r in actionlog.recent()] == ["browser · send: 'Send' (Deniz - Chat)"]
+
+
 def test_a_long_button_label_is_cut_not_dropped():
     from alice.tools import browser
 
