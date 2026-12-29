@@ -501,11 +501,11 @@ function kasaNotesTab(main) {
     el("p", "kasa-empty", _("What you told ALICE with \"take a note: ...\" is here. You can also ask by voice \"what did I note yesterday\".")));
   const field = sxField(_("Type a new note or search your notes"), "");
   const list = el("div");
-  let timer = 0;
+  let timer = 0, asked = 0;
   const load = async () => {
-    const q = field.value.trim();
+    const q = field.value.trim(), run = ++asked;
     const d = await api("/api/notes?q=" + encodeURIComponent(q));
-    if (!d) return;
+    if (!d || run !== asked) return;  // a slower, older answer must not be drawn over a newer one
     list.replaceChildren(sxText("h2", "sx-sec-t", q ? _("Matching ({n})", { n: d.notes.length }) : _("Notes ({n})", { n: d.total })));
     if (!d.notes.length) list.appendChild(sxEmpty(q ? _("No matching notes; add one with \"Take a note\".") : _("No notes yet.")));
     for (const n of d.notes) {
