@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
 
     private void load(Intent i) {
         String callId = i != null ? i.getStringExtra("call_id") : null;
-        if (callId != null) {
+        if (callId != null && Calls.takeOnce(this, i.getStringExtra("call_once"))) {  // from ALICE's notification
             Calls.cancel(this);
             overLockScreen(true);
             try {

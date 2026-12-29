@@ -34,3 +34,12 @@ def test_the_app_stops_showing_over_the_lock_screen():
     keep = main.split("public void keepScreen(boolean on) {")[1].split("public void setBadge")[0]
     assert "overLockScreen(false);" in keep.split("else {")[1]
     assert main.count("setShowWhenLocked(") == 1
+
+
+def test_a_call_opens_from_alices_own_notification_once():
+    load = method("MainActivity.java", "private void load(Intent i) {")
+    assert load.index('Calls.takeOnce(this, i.getStringExtra("call_once"))') < load.index("overLockScreen(true)")
+    take = method("Calls.java", "static boolean takeOnce(Context c, String once) {")
+    assert "!once.equals(Prefs.callOnce(c))" in take and "Prefs.setCallOnce(c, null);" in take
+    ring = method("Calls.java", "static void notifyIncoming(")
+    assert "UUID.randomUUID()" in ring and ring.count(", once), flags)") == 2

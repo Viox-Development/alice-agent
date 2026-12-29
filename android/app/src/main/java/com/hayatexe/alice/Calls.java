@@ -14,6 +14,8 @@ import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 
+import java.util.UUID;
+
 /**
  * ALICE calling: a ringer while the app is open, an incoming-call notification while it's closed (full screen,
  * Answer / Decline). The call itself runs in the phone interface (m.js, the CALL section).
@@ -72,11 +74,12 @@ final class Calls {
         nm.createNotificationChannel(ch);
     }
 
-    static Intent open(Context c, String id, String action) {
+    static Intent open(Context c, String id, String action, String once) {
         Intent i = new Intent(c, MainActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         i.putExtra("call_id", id);
         i.putExtra("call_action", action);
+        i.putExtra("call_once", once);
         return i;
     }
 
@@ -85,8 +88,10 @@ final class Calls {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-        PendingIntent show = PendingIntent.getActivity(c, 41, open(c, id, "show"), flags);
-        PendingIntent answer = PendingIntent.getActivity(c, 42, open(c, id, "answer"), flags);
+        String once = UUID.randomUUID().toString();  // this notification's own, good for one opening (takeOnce)
+        Prefs.setCallOnce(c, once);
+        PendingIntent show = PendingIntent.getActivity(c, 41, open(c, id, "show", once), flags);
+        PendingIntent answer = PendingIntent.getActivity(c, 42, open(c, id, "answer", once), flags);
         Intent dec = new Intent(c, ActionReceiver.class).putExtra("call_id", id).putExtra("notif", ID_CALL);
         PendingIntent decline = PendingIntent.getBroadcast(c, 43, dec, flags);
         Notification.Builder b = new Notification.Builder(c, CH_CALL)
@@ -104,6 +109,13 @@ final class Calls {
         Notification n = b.build();
         n.flags |= Notification.FLAG_INSISTENT;  // keep ringing until it is answered
         nm.notify(ID_CALL, n);
+    }
+
+    /** True when once is what the last incoming-call notification carries; it doesn't pass a second time. */
+    static boolean takeOnce(Context c, String once) {
+        if (once == null || !once.equals(Prefs.callOnce(c))) return false;
+        Prefs.setCallOnce(c, null);
+        return true;
     }
 
     static void cancel(Context c) {

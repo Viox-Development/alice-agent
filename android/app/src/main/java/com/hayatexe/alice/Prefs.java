@@ -101,6 +101,10 @@ final class Prefs {
     static Set<String> seenQuestions(Context c) { return new HashSet<>(sp(c).getStringSet("seen_questions", new HashSet<>())); }
     static void setSeenQuestions(Context c, Set<String> keys) { sp(c).edit().putStringSet("seen_questions", new HashSet<>(keys)).apply(); }
 
+    /** What the incoming-call notification carries (Calls.takeOnce); kept, as the app may start anew for it. */
+    static String callOnce(Context c) { return sp(c).getString("call_once", null); }
+    static void setCallOnce(Context c, String once) { sp(c).edit().putString("call_once", once).apply(); }
+
     /** The address "alice phone" shows (http://ip:port/m?t=key[&r=relay]) or alice://connect?url=..., or null when raw is
      *  neither. */
     private static Uri pairing(String raw) {
