@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import sys
 import time
 import zipfile
 
@@ -215,3 +216,21 @@ def test_dcs_cmd_status_without_saved_games(monkeypatch, capsys):
     monkeypatch.setattr(dcs, "saved_games_dirs", lambda: [])
     assert dcs.dcs_cmd(["status"]) == 0
     assert "DCS Saved Games folder not found" in capsys.readouterr().out
+
+
+def test_a_restarted_alice_does_not_take_an_old_confirmation_for_its_own_command():
+    """DCS keeps sending the last "ack" while ALICE restarts: numbering from 1 again, the first new command matched it."""
+    import importlib.util
+
+    def started():
+        spec = importlib.util.spec_from_file_location("dcs_fresh", dcs.__file__)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["dcs_fresh"] = mod
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            del sys.modules["dcs_fresh"]
+        return mod
+
+    first, second = (started().send_command("cmd", "gear", port=9) for _ in range(2))
+    assert first != second

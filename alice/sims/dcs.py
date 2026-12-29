@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -483,7 +484,9 @@ def latest_mission(dirs: list[Path] | None = None) -> Path | None:
 
 COMMANDS = {"gear": "teker", "hook": "kanca", "flaps": "flap", "airbrake": "hava freni", "flare": "flare",
             "chaff": "chaff"}
-_seq = [0]
+# Numbered from a random start: DCS keeps sending the last "ack" while ALICE restarts, and from 1 again it was taken
+# for the answer to the first new command.
+_seq = [secrets.randbelow(10**9)]
 
 
 def command_port(port: int = PORT) -> int:
