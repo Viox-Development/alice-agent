@@ -154,3 +154,27 @@ def test_a_restart_begins_no_new_turn(place):
     place.act(A), place.act(B)
     place.open(C)
     assert place.apps.running() == [B, C]
+
+
+def test_one_that_could_not_be_stopped_keeps_its_place_until_it_is(place):
+    place.add(A, B, C, allowed=True)
+    place.open(A)
+    place.open(B)
+    place.close(A)
+    stop = place.runner.stop
+
+    def fail(account):
+        if account == A:
+            raise webapps.Down("the helper didn't answer")
+        stop(account)
+
+    place.runner.stop = fail
+    place.later(webapps.AWAY + 1)
+    with pytest.raises(webapps.Full):
+        place.act(C)
+    assert place.runner.on == {A, B}
+    place.runner.stop = stop
+    place.apps.look()
+    assert place.runner.on == {B}
+    place.act(C)
+    assert place.runner.on == {B, C}
