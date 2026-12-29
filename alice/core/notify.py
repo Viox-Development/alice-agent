@@ -121,7 +121,8 @@ class Notifier:
             return
         key = f"{n.title}|{n.body}"
         now = time.monotonic()
-        if now - self._toasted.get(key, -1e9) < self.TOAST_REPEAT:
+        # A reminder that is due again is shown again: the user asked for each time.
+        if not n.asked and now - self._toasted.get(key, -1e9) < self.TOAST_REPEAT:
             return
         self._toasted[key] = now
         desktop_notify(n)

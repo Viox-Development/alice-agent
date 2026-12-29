@@ -137,6 +137,7 @@ def shutdown_in(minutes: float) -> str:
     else:
         after = max(1, round(minutes))  # shutdown -h takes whole minutes
         if sys.platform == "darwin":  # shutdown needs an administrator there: ALICE's own timer asks the Finder for it
+            _run(["pkill", "-f", MAC_TIMER])  # a new time replaces the old one, which would else fire too
             subprocess.Popen(["sh", "-c", f": {MAC_TIMER}; sleep {int(after) * 60} && osascript -e 'tell application \"System Events\" to shut down'"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             ok = True
