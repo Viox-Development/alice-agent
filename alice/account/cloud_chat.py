@@ -456,6 +456,7 @@ class Chats:
                 CREATE TABLE IF NOT EXISTS turns (mid TEXT PRIMARY KEY, sid TEXT NOT NULL, text TEXT NOT NULL,
                                                   state TEXT NOT NULL, created REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS turns_sid ON turns(sid);
+                CREATE TABLE IF NOT EXISTS deleted_sends (created REAL NOT NULL);  -- they still count for the hour
                 CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, sid TEXT NOT NULL, text TEXT NOT NULL,
                                                     quiet INTEGER NOT NULL);
                 UPDATE turns SET state = 'interrupted' WHERE state = 'running';
@@ -831,7 +832,8 @@ class Chats:
                 return moved
             if full:
                 return 507, {"ok": False, "error": full, "code": "full"}
-            if self.db.execute("SELECT count(*) FROM turns WHERE created > ?",
+            if self.db.execute("SELECT (SELECT count(*) FROM turns WHERE created > ?1) + "
+                               "(SELECT count(*) FROM deleted_sends WHERE created > ?1)",
                                (time.time() - 3600,)).fetchone()[0] >= SENDS_PER_HOUR:
                 return 429, {"ok": False, "error": "Too many messages in an hour; try again a little later.",
                              "code": "too_many"}
@@ -913,6 +915,10 @@ class Chats:
             chat = self.live.pop(sid, None)
             given = [r[0] for r in self.db.execute("SELECT files FROM turns WHERE sid = ?", (sid,))]
             with self.db:
+                hour = time.time() - 3600
+                self.db.execute("DELETE FROM deleted_sends WHERE created <= ?", (hour,))
+                self.db.execute("INSERT INTO deleted_sends SELECT created FROM turns WHERE sid = ? AND created > ?",
+                                (sid, hour))
                 self.db.execute("DELETE FROM turns WHERE sid = ?", (sid,))
                 self.db.execute("DELETE FROM reports WHERE sid = ?", (sid,))
                 self.db.execute("DELETE FROM chats WHERE id = ?", (sid,))
