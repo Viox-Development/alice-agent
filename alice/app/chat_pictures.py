@@ -14,6 +14,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from alice import hosts
 from alice import session as sess
 from alice.app import attachments
 
@@ -37,8 +38,10 @@ def _type(data: bytes) -> str:
 
 def keep(sid: str, urls: list[str]) -> list[str]:
     """Write a message's pasted pictures into the chat's own folder; the files' paths. One that can't be kept is left out:
-    the message goes all the same."""
+    the message goes all the same. On a server nothing is kept: many people share its disk."""
     kept: list[str] = []
+    if hosts.place() == hosts.WEB or hosts.is_cloud(hosts.this_host()):
+        return kept
     home = sess.pictures_path(sid)
     for url in urls:
         try:
