@@ -301,3 +301,29 @@ function reportAnswer(text) {
   document.body.appendChild(dialog);
   dialog.showModal();
 }
+
+/* ------------------------------------------------------------------ the pictures of a message of an opened chat
+   The history says which message has some left (app/chat_pictures.py); each is fetched with the key, as data. lost()
+   puts the "1 picture" line back when one can't be had. */
+function luPictures(sid, pictures, lost) {
+  const box = el("div", "thumbs");
+  for (let n = 0; n < pictures.n; n++) {
+    const img = el("img");
+    img.alt = _("Picture you sent");
+    if (typeof showImage === "function") {  // the computer opens it large
+      const open = () => { if (img.src) showImage(img.src); };
+      img.tabIndex = 0;
+      img.setAttribute("role", "button");
+      img.addEventListener("click", open);
+      img.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    }
+    box.appendChild(img);
+    api(`/api/picture?sid=${encodeURIComponent(sid || "")}&at=${pictures.at}&n=${n}`).then((r) => {
+      if (r && r.ok && r.url) { img.src = r.url; return; }
+      img.remove();
+      lost();
+    });
+  }
+  return box;
+}
+const luPictureCount = (n) => el("small", "lu-mine-pics", n === 1 ? _("1 picture") : _("{n} pictures", { n }));

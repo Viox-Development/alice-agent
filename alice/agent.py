@@ -1280,6 +1280,7 @@ class Agent:
             content_text = PLAN_NOTE + content_text
         guess_text = strip_plan_note(content_text)
         attached = str(self.ctx.state.pop("msg_attached", "") or "")
+        picture_files = list(self.ctx.state.pop("msg_picture_files", None) or [])
         if attached:
             # What the user's files hold (alice/app/attachments.py), after everything above looked at the user's own
             # words only. It is outside content: this turn asks before it acts on it (alice/guard.py).
@@ -1333,6 +1334,8 @@ class Agent:
             msg["_kind"] = kind
         if images:
             msg["_user_images"] = len(images)
+        if picture_files:
+            msg["_pictures"] = picture_files
         msg["_sent_at"] = int(time.time())
         mids, self.next_turn_ids = [m for m in self.next_turn_ids if m], []
         if mids:  # messages that missed a running turn and start this one: delivered now (#1397)

@@ -152,3 +152,4 @@ button.lu-tile:hover { background: color-mix(in srgb, var(--k) calc(var(--at-ink
 .rp-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .dm-turn > .rp-flag { align-self: flex-start; margin-top: 2px; color: var(--at-text-3); }
 .dm-turn:has(.cursor) > .rp-flag, .dm-turn:has(.dm-a:empty) > .rp-flag, .dm-turn:not(:has(.dm-a)) > .rp-flag { display: none; }
+.dm-turn .lu-mine-pics { display: block; margin-top: 2px; font-size: var(--at-fs-tiny); opacity: .7; }

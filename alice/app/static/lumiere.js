@@ -40,7 +40,12 @@ function addUser(text, mi, images, past) {
   const { root, bubble, words } = luMine(text, !at ? "" : at.toLocaleString(ALICE_LOCALE, Object.assign({ hour: "2-digit", minute: "2-digit" },
     today ? {} : { day: "numeric", month: "short" })));
   if (past && past.n_images) {
-    words.after(el("small", "lu-mine-pics", past.n_images === 1 ? _("1 picture") : _("{n} pictures", { n: past.n_images })));
+    let gone = 0, line = null;
+    // pictures that can't be shown keep their count in words
+    const count = (n) => { if (n <= 0) return; if (line) line.remove(); line = luPictureCount(n); words.after(line); };
+    const shown = past.pictures ? past.pictures.n : 0;
+    count(past.n_images - shown);
+    if (shown) words.before(luPictures(S.status.session, past.pictures, () => count(past.n_images - shown + ++gone)));
     words.hidden = !text;
   }
   root.dataset.mi = mi === undefined || mi === null ? "" : String(mi);  // ALICE's reactions find their bubble by it
