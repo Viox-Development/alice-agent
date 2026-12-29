@@ -3120,7 +3120,7 @@
  "The language and a model, step by step, as on your first visit.": "Dil ve model, ilk gelişindeki gibi adım adım.",
  "The language of the interface and ALICE's messages": "Arayüzün ve ALICE'in mesajlarının dili",
  "The last update ({old}) didn't start, and going back to the previous version didn't work completely. Install ALICE again over this one; your chats and settings stay. Reason: {reason}": "Son güncelleme ({old}) açılmadı ve önceki sürüme dönüş tam olmadı. ALICE'i bunun üzerine yeniden kur; sohbetlerin ve ayarların kalır. Neden: {reason}",
- "The last update ({old}) didn't start, so it went back to the previous version ({new}). Reason: {reason}. It will update by itself when a fix arrives.": "Son güncelleme ({old}) açılamadığı için önceki sürüme ({new}) dönüldü. Sebep: {reason}. Düzeltme gelince otomatik güncellenecek.",
+ "The last update ({old}) didn't start, so it went back to the previous version ({new}). Reason: {reason}. It will update by itself as soon as it can.": "Son güncelleme ({old}) açılamadığı için önceki sürüme ({new}) dönüldü. Sebep: {reason}. İlk uygun zamanda kendiliğinden güncellenecek.",
  "The last update failed. Tap to see why.": "Son güncelleme başarısız oldu. Nedenini görmek için dokun.",
  "The latest version on GitHub": "GitHub'daki son sürüm",
  "The limit isn't known yet.": "Limit henüz bilinmiyor.",

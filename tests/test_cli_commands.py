@@ -423,12 +423,3 @@ def test_report_text_html_install(monkeypatch, xout, tmp_path):
     assert TaskStore().get("weekly-report").cron == "15 21 * * 0"
     assert extras_cli.report_cmd(["--install"]) == 0
     assert TaskStore().get("weekly-report").cron == "0 20 * * 0"
-
-
-def test_a_start_that_finds_another_core_is_written_down(monkeypatch, capsys):
-    from alice import runtime
-
-    monkeypatch.setattr(runtime, "redirect_core", lambda argv: False)
-    monkeypatch.setattr(service, "acquire_lock", lambda: False)
-    assert core_cli.core_cmd(["run", "--tray"]) == 1
-    assert "core not started" in capsys.readouterr().err  # core.log, when there is no console

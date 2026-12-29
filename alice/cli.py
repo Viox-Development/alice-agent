@@ -1257,7 +1257,7 @@ def app_cmd(argv: list[str]) -> int:
                         reason=rb.get("reason")))
     elif rb:
         state.ui.info(_("The last update ({old}) didn't start, so it went back to the previous version ({new}). "
-                        "Reason: {reason}. It will update by itself when a fix arrives.", old=str(rb.get("from"))[:7],
+                        "Reason: {reason}. It will update by itself as soon as it can.", old=str(rb.get("from"))[:7],
                         new=str(rb.get("to"))[:7], reason=rb.get("reason")))
     ann = updater.consume_announcement("app")
     if ann and ann.get("changes"):
