@@ -113,10 +113,13 @@ def test_event_stream_flows_and_cancel_stops_it(tunnel):
     deadline = time.time() + 5
     while time.time() < deadline and "9" not in client._reqs:
         time.sleep(0.02)
-    time.sleep(0.3)
+    head, body, _ = collect(ws, "9", timeout=10, until_end=False)  # its first line: from here on somebody listens
+    assert head["s"] == 200 and body
     state.bus.publish({"type": "info", "text": "uzaktan merhaba"})
-    head, body, _ = collect(ws, "9", timeout=5, until_end=False)
-    assert head["s"] == 200 and b"uzaktan merhaba" in body
+    deadline = time.time() + 10
+    while time.time() < deadline and b"uzaktan merhaba" not in body:
+        body += collect(ws, "9", timeout=0.3, until_end=False)[1]
+    assert b"uzaktan merhaba" in body
     ws.inbox.put(json.dumps({"t": "cancel", "rid": "9"}))
     deadline = time.time() + 5
     while time.time() < deadline and "9" in client._reqs:

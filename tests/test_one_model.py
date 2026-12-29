@@ -3,6 +3,8 @@ when it fails, and the switch back. The service is scripted; nothing connects, c
 
 from __future__ import annotations
 
+import traceback
+import sys
 import base64
 import importlib.util
 import io
@@ -48,12 +50,16 @@ def picture(shade=0, spot=None):
     return base64.b64encode(out.getvalue()).decode()
 
 
-def until(what, timeout=5.0):
+def until(what, timeout=15.0):
+    """15 s: a busy Mac of GitHub once needed more than 5. What still doesn't come says where every thread stands."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if what():
             return True
         time.sleep(0.01)
+    names = {t.ident: t.name for t in threading.enumerate()}
+    for ident, frame in sys._current_frames().items():
+        print(f"--- {names.get(ident, ident)}", *traceback.format_stack(frame)[-4:], sep="\n")
     raise AssertionError("it did not happen")
 
 
