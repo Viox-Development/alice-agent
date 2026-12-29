@@ -1187,22 +1187,28 @@ class Team:
     def finish(self, summary: str) -> None:
         self.mark(LEAD, "finish", _("project finished"))
         self.summary = summary.strip()
+        no_pr = ""  # why the result that was to be a pull request is not one
         if self.pr and self.pr_branch and not self.pr_url:
             from alice import team_pr
 
             note = team_pr.open_pr(self)
             self.mark(LEAD, "pr", note)
             self.summary += "\n\n" + note
+            no_pr = "" if self.pr_url else note
         self.lead_state = "done"
         with self._save_lock:  # "bitti" (finished) shows only once saved (list and reopen stay consistent)
             self.finished = True
             self.save()
         with self.cond:
-            self.log.append(Message(LEAD, USER, _("Project finished.") + "\n" + self.summary))
+            head = _("Project finished, but the pull request was not opened.") if no_pr else _("Project finished.")
+            self.log.append(Message(LEAD, USER, head + "\n" + self.summary))
             self.cond.notify_all()
-        self._emit(_("project '{title}' finished: {summary}", title=self.title,
-                      summary=self.summary.splitlines()[0][:200] if self.summary else ""),
-                   kind="done")
+        if no_pr:
+            told = _("project '{title}' finished without a pull request: {reason}", title=self.title, reason=no_pr[:200])
+        else:
+            told = _("project '{title}' finished: {summary}", title=self.title,
+                     summary=self.summary.splitlines()[0][:200] if self.summary else "")
+        self._emit(told, kind="done")
         self._changed(save=True)
 
     # --------------------------------------------------------------- agents
