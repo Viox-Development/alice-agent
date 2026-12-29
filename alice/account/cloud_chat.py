@@ -331,6 +331,7 @@ class CloudChat:
         # told from a kept one.
         self.cleaned = folder_cleaned(hub.account, sid, extra.get("workspace_used"))
         self.opened = True
+        self.deleted = False  # its turn may still be running: nothing of it is written again (save)
         folder, confined = chat_folder(hub.account, hub.home, sid)
         self.confined = confined
         self.limited = hub.limited()
@@ -381,10 +382,13 @@ class CloudChat:
 
     def save(self) -> None:
         self.name_files()
-        sess.save(self.sid, self.agent.messages, self.ctx.cwd,
-                  {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
-                   "permission_mode": self.agent.permissions.mode,
-                   "workspace_used": self.ctx.state.get("workspace_used")}, account=self.account)
+        with sess._save_lock:  # so a delete can't fall between the look and the write
+            if self.deleted:  # its turn ended after the delete: the file must not come back
+                return
+            sess.save(self.sid, self.agent.messages, self.ctx.cwd,
+                      {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
+                       "permission_mode": self.agent.permissions.mode,
+                       "workspace_used": self.ctx.state.get("workspace_used")}, account=self.account)
 
     def bring_notes(self) -> None:
         """With the first message after the chat was opened, the model gets what ALICE remembers of the person."""
@@ -913,6 +917,8 @@ class Chats:
         for files in given:  # what a message that never ran left waiting
             _drop(_files(files))
         if chat is not None:
+            with sess._save_lock:
+                chat.deleted = True
             chat.close()
         f = sess.sessions_dir() / f"{sid}.json"
         if f.parent == sess.sessions_dir():

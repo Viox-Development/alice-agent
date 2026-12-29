@@ -1132,3 +1132,20 @@ def test_the_persons_time_zone_is_kept_and_taken_on_again(app, monkeypatch):
     assert (chats.home / cloud_chat.ZONE_NAME).read_text(encoding="utf-8") == "Europe/Istanbul"
     app.start(phone)  # a new core for the same account
     assert taken == ["Europe/Istanbul"] * 2
+
+
+def test_a_turn_that_ends_after_its_chat_was_deleted_writes_nothing_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+    chats = cloud_chat.Chats("acc", tmp_path, Config({"providers": {}, "roles": {"brain": ["auto"]}}))
+    try:
+        sid = "20261219-210000-ab12"
+        chat = chats._chat(sid)
+        chat.agent.messages.append({"role": "user", "content": "keep this to yourself"})
+        chat.save()
+        path = alice_home() / "sessions" / f"{sid}.json"
+        assert path.is_file()
+        chats.delete(sid)
+        chat.save()  # what the worker does when the stopped turn comes to its end
+        assert not path.exists()
+    finally:
+        chats.close()
