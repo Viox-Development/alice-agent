@@ -159,3 +159,17 @@ def test_a_menu_line_that_was_chosen_is_not_sent_back():
     assert deeds.loose_ends("Sağ tık yap, bir sonraki renk şemasına geçiş yap de.", steps) == ""
     note = deeds.look_over("Oldu.", "ikisini de yap", "kaydet", steps)
     assert "never do one of them again" in note and "Tabloya sağ tıkla" in note and "part by part" in note.replace("part by\n", "part by ")
+
+
+def test_enter_in_a_web_message_form_asks_once(monkeypatch):
+    from alice.safety import gate
+    from alice.tools import browser
+
+    asks = []
+    monkeypatch.setattr(gate, "confirm", lambda *a, **k: asks.append(1) or gate.PillResult(True, "now"))
+    page = SimpleNamespace(title=lambda: "Sohbet")
+    loc = SimpleNamespace(page=page, evaluate=lambda script, timeout=0: (
+        ["Send", "button"] if script == browser.SUBMIT_JS else ["Message", "edit"]))
+    browser._ask_enter(SimpleNamespace(state={}), page, loc)
+    asked.take_sends()
+    assert len(asks) == 1
