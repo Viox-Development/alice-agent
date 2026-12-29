@@ -1506,10 +1506,11 @@ class Agent:
                         and cutoffs < MAX_CUTOFFS):
                     # The answer was cut off mid-text: don't count the partial text as the final answer, have it continue from there.
                     cutoffs += 1
-                    cut_text = final
+                    cut_text += msg.get("content") or ""
                     self.messages.append({"role": "user", "content": NUDGE_PREFIX + CUTOFF_NOTE, "_nudge": True})
                     continue
                 if not msg.get("tool_calls"):
+                    cut_text = ""  # this answer is whole: a later one of the turn starts clean
                     if self._drain_inbox():
                         continue  # the user said something new while the answer was being written: handle it before the turn ends
                     if self._take_answers(wait=True):

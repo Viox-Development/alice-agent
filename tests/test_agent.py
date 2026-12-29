@@ -525,3 +525,14 @@ def test_stop_check_catches_stop_pressed_just_before_turn(workdir):
     assert calls == []
     wanted[0] = False
     assert agent.run_turn("tekrar") == "cevap"
+
+
+@pytest.mark.parametrize("cut_again", [False, True])
+def test_completed_cut_off_answer_is_not_put_before_a_later_one(workdir, monkeypatch, cut_again):
+    later = [{"content": "", "_finish": "length"}] if cut_again else []
+    agent, _, _ = make_agent([{"content": "Birinci yarı, ", "_finish": "length"},
+                              {"content": "ikinci yarı.", "_finish": "stop"},
+                              *later, {"content": "Sonraki cevap.", "_finish": "stop"}], workdir)
+    more = iter(["devam"])
+    monkeypatch.setattr(agent, "_not_over", lambda answer: next(more, ""))
+    assert agent.run_turn("uzun anlat") == "Sonraki cevap."
