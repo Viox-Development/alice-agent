@@ -59,12 +59,16 @@ _ALSO = frozenset("de da bide birde ayrica also and".split())
 _SEARCH = [re.compile(r"^(?P<q>.+?)(?: (?:da|de))? (?:ara|arat)$"), re.compile(r"^search (?:for |up )?(?P<q>.+)$")]
 _WEB = re.compile(r"^(?:internette|internetten|webde|nette) (?P<q>.+) (?:ara|arat)$|^search the (?:web|internet) for (?P<en>.+)$")
 # What is looked for somewhere else than on the page: "notlarımda ... ara", "Spotify'da ... ara"
-_ELSEWHERE = re.compile(r"^\S{3,}[dt][ae]n? |\b(dosya|klasor|bilgisayar|sayfa|sohbet|mesaj|mail|kasa|proje|file|folder|computer|page|chat|message|email)")
+_ELSEWHERE = re.compile(r"^\S{3,}[dt][ae]n? |^\S{3,}'[dt][ae]n?$|\b(dosya|klasor|bilgisayar|sayfa|sohbet|mesaj|mail|kasa|proje|file|folder|computer|page|chat|message|email)")
 _SOMEONE = re.compile(r"^(\S+'[yn]?[iu]|(anne|baba|abi|abla|kardes|dede|teyze|hala|amca|dayi|sevgili|arkadas)\w*|polisi|ambulansi|itfaiyeyi|beni|\d+)$")
 # "Ara" is also "call" and "a break": "doktoru ara", "yarın ara", "kısa bir ara", "yemeğe ara"
 _NOT_LOOKED_FOR = re.compile(
     r"^(taksi|(doktor|mudur|hoca|ogretmen|patron|komsu|avukat|usta|muhasebeci|eczane|hastane|okul|ofis|servis|kuafor|berber|kurye|ev|is)"
     r"(y?[iu]|m[iu]|[iu]m[iu])?|(biraz|yarin|bugun|simdi|sonra|birazdan|aksam|sabah|hemen|tekrar|yemege|derse|ise|oyuna))$|(^| )(bir|bi)$")
+# ... and what says who is to be called, when, or for how long: "beni sonra ara", "işin bitince ara", "10 dakika ara"
+_CALL_OR_BREAK = re.compile(
+    r"(^| )(beni|bizi|seni)( |$)|^(me|us|up)$|(^| )(sonra|once|yarin|birazdan|simdi|istersen|sakin|later|tomorrow|olunca|gelince|"
+    r"bitince|cikinca|donunce)$|(^| )(\d+|bir|iki|uc|dort|bes|on|yirmi|otuz) (dk|dakika|dakikalik|saniye)$")
 _LEVEL = re.compile(r"^(?:yuzde |%)?(?P<n>\d{1,3}) (?:yap|olsun)$|^make it (?P<en>\d{1,3})(?: ?%| percent)?$")
 _AGAIN = re.compile(r"^(?:(?:onu|bunu|sunu) )?(?:tekrar|yeniden|yine|bir daha) ac$|^(?:re)?open (?:it|that)(?: again)?$")
 _IT_TR = re.compile(r"^(?:onu|bunu|sunu) (?P<do>kapat|kucult|buyut|asagi al|(?:sola|saga|sol tarafa|sag tarafa) (?:yasla|al|koy|daya|tasi|cek)|"
@@ -177,7 +181,7 @@ def match(said: list[str], low: list[str], also: bool = False) -> "InstantPlan |
     for rx in _SEARCH:
         if m := rx.match(t):
             q = m["q"]
-            if _ELSEWHERE.search(q) or _SOMEONE.match(q) or _NOT_LOOKED_FOR.search(q) or q.split()[0] in _NO_NAME:
+            if _ELSEWHERE.search(q) or _SOMEONE.match(q) or _NOT_LOOKED_FOR.search(q) or _CALL_OR_BREAK.search(q) or q.split()[0] in _NO_NAME:
                 return None
             return _search(_site(instant.front_window()), said, low, q)
     bare = low[:-1] if len(low) > 1 and low[-1] in ("da", "de") else low if also else []
