@@ -150,6 +150,19 @@ def shifted(data: dict[str, Any], dx: float, dy: float) -> dict[str, Any]:
     return out
 
 
+def scaled(data: dict[str, Any], by: float) -> dict[str, Any]:
+    """An item's data in a unit `by` times as fine: places and sizes, not its colours or its text."""
+    out = dict(data)
+    for name in ("x", "y", "w", "h", "x1", "x2", "y1", "y2"):
+        if _num(out.get(name)) is not None:
+            out[name] = float(out[name]) * by
+    if "beside" in out:
+        out["beside"] = [v * by for v in out["beside"]]
+    if "points" in out:
+        out["points"] = [(x * by, y * by) for x, y in points_of(out["points"])]
+    return out
+
+
 class HudModel:
     def __init__(self, max_items: int = MAX_ITEMS, mode: str = "auto"):
         self.max_items = max_items

@@ -356,6 +356,8 @@ class Screen:
         end = self.point({"point": a.get("to")}, shot) if kind == "drag" else spot
         ask_first(self.ctx, kind, end, str(a.get("keys") or ""), "" if kind == "drag" else str(el.get("name") or ""),
                   "" if kind == "drag" else str(el.get("role") or ""))
+        if kind == "type" and (a.get("enter") or str(a.get("text") or "").endswith("\n")):  # that may send what is written
+            ask_first(self.ctx, "key", keys="enter")
 
     @staticmethod
     def _named(a: dict[str, Any], shot: Shot) -> str:
@@ -370,7 +372,7 @@ class Screen:
 
     def _send(self, kind: str, a: dict[str, Any], shot: Shot, spot: tuple[int, int], interval: float) -> str:
         from alice.safety.killswitch import mouse_button_held
-        from alice.tools.computer import _pyautogui, press_keys, type_text
+        from alice.tools.computer import _pyautogui, notch, press_keys, type_text
 
         if kind == "type":
             type_text(str(a.get("text", "")), interval=interval)
@@ -389,7 +391,7 @@ class Screen:
         if kind == "scroll":
             pg.moveTo(x, y)
             n = max(1, min(int(a.get("amount", 3)), 10))
-            pg.scroll((n if a.get("direction") == "up" else -n) * 120)
+            pg.scroll((n if a.get("direction") == "up" else -n) * notch())
             return f"scrolled {a.get('direction', 'down')} {n}"
         if kind == "drag":
             tx, ty = self.point({"point": a.get("to")}, shot)

@@ -283,7 +283,7 @@ if [ ! -s "$ETC/backup.identity" ]; then
 fi
 chown root:root "$ETC/backup.identity"; chmod 0400 "$ETC/backup.identity"
 # The owner's secrets for mail and Google sign-in: the account server reads them as group alice, nobody else.
-for f in mail.password google.secret; do
+for f in mail.password google.secret google-tools.secret; do
   if [ -e "$ETC/$f" ]; then chown root:alice "$ETC/$f"; chmod 0640 "$ETC/$f"; fi
 done
 

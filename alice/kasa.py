@@ -483,12 +483,6 @@ def attach(agent: Any, channel: str) -> bool:
     return True
 
 
-def prepare_soon() -> None:
-    """Install or update the vault in the background (the first install takes a few seconds)."""
-    if supported():
-        threading.Thread(target=ensure, name="kasa-install", daemon=True).start()
-
-
 # ------------------------------------------------------------------------------------------- the Memory page
 # Read-side helpers for the app's Obsidian-like Memory page. Reading goes straight to the Markdown files; writing goes
 # through beyin's note-edit (its writer lock, the sha256 check against a parallel edit, the index update).

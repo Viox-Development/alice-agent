@@ -13,11 +13,15 @@ import pytest
 from alice.app.server import AppUI
 from alice.safety import asked
 from alice.safety.gate import SafetyGate, confirm, stopped_text
+from alice.reflex.close_up import Region
 from alice.tools import hands, pointed, typed
 from alice.voice import deeds
 from alice.voice.live import LiveError
 from alice.voice.one_model_bar import Step, own_step
 from tests.test_one_model import app, bar, heard  # noqa: F401
+
+
+SCREEN = Region(0, 0, 1000, 1000)
 
 
 def click(label, role=""):
@@ -103,14 +107,14 @@ def test_ctrl_and_a_are_one_combination():
 
 def test_a_key_held_for_a_press_is_a_combination(monkeypatch):
     monkeypatch.setattr("alice.tools.computer._pyautogui", lambda: SimpleNamespace(KEYBOARD_KEYS=["ctrl", "a", "w"]))
-    screen = hands.the_screen()[0]
+    screen = SCREEN
     step = hands.read_step({"do": "press", "hold": "ctrl", "keys": "a"}, 1, screen, down := [])
     assert step.do == "key" and step.hold == ["ctrl"] and step.keys == ["a"] and not down
     assert hands.read_step({"do": "press", "keys": "w"}, 1, screen, down).do == "press" and down == ["w"]
 
 
 def test_a_scroll_may_say_here():
-    assert hands.read_step({"do": "scroll", "here": True, "amount": -3}, 1, hands.the_screen()[0]).here
+    assert hands.read_step({"do": "scroll", "here": True, "amount": -3}, 1, SCREEN).here
 
 
 @pytest.mark.parametrize("before, after, says", [

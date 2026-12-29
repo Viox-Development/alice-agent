@@ -316,6 +316,11 @@ def send_unicode(text: str, pace: float = 0.01) -> bool:
     return True
 
 
+def notch() -> int:
+    """What pyautogui's scroll takes for one notch of the wheel: 120 on Windows, a click on X11, some lines on macOS."""
+    return {"win32": 120, "darwin": 5}.get(sys.platform, 1)
+
+
 def type_text(text: str, interval: float = 0.01) -> None:
     """interval: seconds between typed characters (the Drive speed, #1375)."""
     from alice.modes import own
@@ -767,10 +772,8 @@ class Computer(Tool):
                             pg.dragTo(tx, ty, duration=0.4, button="left")
                 elif action == "scroll":
                     pg.moveTo(rx, ry)
-                    # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.
-                    unit = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
                     # Down is positive for the model, as in hands and browser; for the wheel it is negative.
-                    pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * unit)
+                    pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * notch())
                 msg = f"{action} ({x:.0f},{y:.0f})"
         # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so

@@ -73,8 +73,8 @@ any time, and a failure never takes the running server with it:
 3. It stops the services, copies the account database, points `/opt/alice` to the new version and starts them again. That
    takes some seconds.
 4. It asks the new version whether it is well. If not, the version before it comes back with its settings and its account
-   database, and the script says so and ends with an error. What the failed version had written is kept for 14 days as
-   `server/accounts.sqlite3.failed-<time>`.
+   database, and the script says so and ends with an error. What the failed version had written is kept as
+   `server/accounts.sqlite3.failed-<time>`; the first update that works after 14 days deletes it.
 
 A run that was cut off, by a restart for example, is put right by the next one. Until then the server runs, or starts with
 the machine.

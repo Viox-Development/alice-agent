@@ -567,13 +567,6 @@ def ends_with_hush(text: str, max_words: int = 6) -> bool:
     return False
 
 
-def about_sound(text: str) -> bool:
-    """"Sesini kıs", with nobody named: of a longer request ("Şarkıyı aç, sesini kıs") it is a part, not a hush."""
-    said: list[tuple[str, ...]] = []
-    _kind, named = _hush_parse(text, said)
-    return bool(said) and not named and all(p in _SOUND_PHRASES for p in said)
-
-
 def is_goodbye(text: str) -> bool:
     """Of a sentence that ends the talk: does it only end the talk ("tamam, teşekkürler", "iyi geceler"), and not what
     ALICE is doing, as "dur" does?"""

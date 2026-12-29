@@ -999,7 +999,7 @@ class DesktopObserver:
     def _send(self, action: str, item: Item | None, text: str, keys: str, drop: Item | None) -> None:
         from alice.modes.drive import clear_of_bar
         from alice.safety.killswitch import abortable_sleep, mouse_button_held
-        from alice.tools.computer import _pyautogui, press_keys_game, type_text
+        from alice.tools.computer import _pyautogui, notch, press_keys_game, type_text
         from alice.tools.desktop import ui_act
 
         pg = _pyautogui()
@@ -1051,7 +1051,7 @@ class DesktopObserver:
             if self._rect is not None:
                 left, top, w, h = self._rect
                 pg.moveTo(left + w // 2, top + h // 2)
-            pg.scroll(-600 if action == "scroll_down" else 600)
+            pg.scroll((-5 if action == "scroll_down" else 5) * notch())
         elif action == "wait":
             abortable_sleep(WAIT_SECONDS, time.sleep, time.monotonic)
         else:
@@ -1243,9 +1243,9 @@ class DesktopObserver:
             press_keys("enter")
 
     def scroll(self, down: bool) -> None:
-        from alice.tools.computer import _pyautogui
+        from alice.tools.computer import _pyautogui, notch
 
-        _pyautogui().scroll(-600 if down else 600)  # DPI awareness and the corner failsafe, like every other action
+        _pyautogui().scroll((-5 if down else 5) * notch())  # DPI awareness and the corner failsafe, like every other action
 
     def back(self) -> None:
         from alice.tools.computer import press_keys

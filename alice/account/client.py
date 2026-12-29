@@ -817,6 +817,9 @@ class AccountClient:
                 recovery, new_code = crypto.parse_recovery_code(recovery_code), ""
             except ValueError:
                 raise AccountClientError("That isn't a recovery code (check the letters).") from None
+            now = self.log_state().recovery
+            if now is not None and now.to_dict() != crypto.recovery_signer(recovery).public.to_dict():
+                raise AccountClientError("The recovery code doesn't belong to this account.")  # an older one: with it no code would open the vaults
         else:
             recovery = crypto.new_key()
             new_code = crypto.recovery_code(recovery)
@@ -897,7 +900,8 @@ class AccountClient:
         pinned = (self._vault_pins or {}).get(name)
         if pinned is not None and generation == pinned[0]:
             if _key_digest(key) != pinned[1]:
-                raise AccountClientError("The server sent another key for a vault than before. Don't trust this server.")
+                raise AccountClientError("The server sent another key for a vault than before. Did somebody start the account over? Then remove "
+                                         "this device on another one and sign in here again. If nobody did, don't trust this server.")
             return key
         if pinned is not None and generation < pinned[0]:
             raise AccountClientError("The server went back to an old vault key. Don't trust this server.")

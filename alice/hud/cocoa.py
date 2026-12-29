@@ -212,6 +212,19 @@ class Cocoa:
     def monitor_rect(self, index: int = 0) -> tuple[int, int, int, int]:
         return self.rect
 
+    in_points = True  # places from outside: as the Mac's mouse counts
+
+    def monitor_rects(self) -> list[tuple[int, int, int, int]]:
+        """Every screen, in the pixels of the one the HUD is on: what is drawn on another one is shown there too."""
+        o, s, out = self.objc, self.scale, []
+        with o.pool():
+            screens = o.msg(o.cls("NSScreen"), "screens")
+            for i in range(o.msg(screens, "count", res=NSUInteger) if screens else 0):
+                f = o.msg(o.msg(screens, "objectAtIndex:", i, types=(NSUInteger,)), "frame", res=NSRect)
+                top = self.main_h - f.origin.y - f.size.height
+                out.append((round(f.origin.x * s), round(top * s), round(f.size.width * s), round(f.size.height * s)))
+        return out
+
     def frame(self, x: int, y: int, w: int, h: int) -> NSRect:
         """AppKit frame (points, origin bottom left) of a w x h pixel image whose top left is at pixel (x, y)."""
         s = self.scale

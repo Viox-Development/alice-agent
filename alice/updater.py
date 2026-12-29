@@ -809,7 +809,8 @@ def _apply_packaged(info: UpdateInfo, root: Path, say: Callable[[str], None]) ->
     outcome, msg = pkgupdate.apply(root, release, work, smoke_test, say)
     if outcome == "setup":
         info.handoff = True
-        write_state(update_from=info.local, update_to=info.tag, last_update=time.time())
+        write_state(update_from=info.local, update_to=info.tag, last_update=time.time(), changes=info.commits, announced_app=False,
+                    announced_core=False)
         return True, msg
     if outcome == "rolled":
         bads = [b for b in (read_state().get("bad") or []) if b != info.tag][-20:] + [info.tag]
@@ -978,7 +979,20 @@ def boot_check(repo: Path | None = None) -> str:
         ok = rollback(repo, str(st["update_from"]), pending, _("{n} starts in a row crashed", n=boots))
         return "rolled" if ok else ""
     write_state(bad_boots=boots + 1)
+    global _counted
+    _counted = True
     return ""
+
+
+_counted = False  # this process is one of the starts that are counted
+
+
+def ended_well() -> None:
+    """ALICE was closed by the user, in order: no crash, however soon after the start. Two such starts took a good version back."""
+    global _counted
+    if _counted:
+        _counted = False
+        write_state(bad_boots=max(0, int(_number(read_state().get("bad_boots"), 0.0)) - 1))
 
 
 def boot_healthy() -> None:

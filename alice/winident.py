@@ -32,10 +32,6 @@ def icon_png() -> Path:
     return STATIC / "alice.png"
 
 
-def icon_ico() -> Path:
-    return STATIC / "alice.ico"
-
-
 def register(icon: Path | None = None) -> bool:
     """Register ALICE's AUMID for the current user (name + icon the toasts show). Writes only what differs, so it is
     cheap to call on every start. False off Windows or if the registry can't be written."""

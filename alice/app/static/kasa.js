@@ -227,6 +227,7 @@ function kasaSaveFolded() { try { localStorage.setItem("kasa.folded", JSON.strin
 
 async function kasaSearch() {
   const q = KASA.query.trim();
+  const stale = () => KASA.query.trim() !== q;  // they typed on: a slow answer to the older words must not cover the newer
   if (!q) { KASA.hits = null; kasaDrawTree(); return; }
   const tag = q.match(/^tag:#?(\S+)$/i) || q.match(/^#(\S+)$/);
   const path = q.match(/^path:(\S+)$/i);
@@ -234,11 +235,13 @@ async function kasaSearch() {
     const want = (tag ? tag[1] : path[1]).toLowerCase();
     if (tag) {
       const g = await kasaGraphData();
+      if (stale()) return;
       KASA.hits = g.nodes.filter((n) => (n.tags || []).some((t) => t.toLowerCase() === want || t.toLowerCase().startsWith(want + "/")))
         .map((n) => ({ path: n.id, line: "#" + (n.tags || []).join(" #") }));
     } else KASA.hits = KASA.notes.filter((n) => n.path.toLowerCase().includes(want)).map((n) => ({ path: n.path, line: "" }));
   } else {
     const r = await api("/api/kasa/search?q=" + encodeURIComponent(q));
+    if (stale()) return;
     KASA.hits = (r && r.hits) || [];
   }
   kasaDrawTree();

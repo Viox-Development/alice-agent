@@ -289,6 +289,9 @@ def go(args: argparse.Namespace) -> int:
         (out / "results.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
         (out / "report.md").write_text(text, encoding="utf-8")
         print("\n" + text + f"\n{out / 'report.md'}")
+    if not any(r["counts"] for result in results.values() for r in result["runs"]):
+        print("nothing was measured: not one job counts")
+        return 1
     return 1 if args.against and lost else 0
 
 

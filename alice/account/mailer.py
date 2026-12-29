@@ -26,11 +26,11 @@ _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
 TEXT = {
     "en": ("Your ALICE Lumière code: {code}",
-           "Your code for signing in to ALICE Lumière is\n\n    {code}\n\nIt works for 10 minutes, once, on the page that asked for"
+           "Your code for signing in to ALICE Lumière is\n\n    {code}\n\nIt works for {minutes} min, once, on the page that asked for"
            " it. Don't give it to anyone: nobody from ALICE will ever ask you for it.\n\nIf you didn't ask for a code, you"
            " can ignore this mail. Nobody can sign in without the code.\n"),
     "tr": ("ALICE Lumière kodun: {code}",
-           "ALICE Lumière giriş kodun\n\n    {code}\n\n10 dakika geçerli, bir kez ve yalnız kodu isteyen sayfada çalışır. Kimseye"
+           "ALICE Lumière giriş kodun\n\n    {code}\n\n{minutes} dakika geçerli, bir kez ve yalnız kodu isteyen sayfada çalışır. Kimseye"
            " verme: ALICE'ten kimse senden bu kodu istemez.\n\nKod istemediysen bu maili yok sayabilirsin. Kod olmadan kimse"
            " giriş yapamaz.\n"),
 }
@@ -120,7 +120,7 @@ class Mailer:
             server.login(s.user, s.password)
         return server
 
-    def message(self, address: str, code: str, lang: str) -> EmailMessage:
+    def message(self, address: str, code: str, lang: str, minutes: int = 10) -> EmailMessage:
         """A mail with a code; without one, the news that Google was added, or that a backup code was used ("backup")."""
         text = {"": LINKED, "backup": BACKUP}.get(code, TEXT)
         subject, body = text.get(lang, text["en"])
@@ -131,14 +131,14 @@ class Mailer:
         m["Date"] = formatdate(localtime=False)
         m["Message-ID"] = make_msgid(domain=self.settings.sender.rpartition("@")[2])
         m["Auto-Submitted"] = "auto-generated"
-        m.set_content(body.format(code=code))
+        m.set_content(body.format(code=code, minutes=minutes))
         return m
 
-    def send(self, address: str, code: str, lang: str, really: bool = True) -> bool:
+    def send(self, address: str, code: str, lang: str, really: bool = True, minutes: int = 10) -> bool:
         """Queue the mail. False when too many already wait (the mail server is down). really: False for one that is
         only made and then dropped, so that the time the answer takes doesn't say so."""
         try:
-            self._queue.put_nowait((address, self.message(address, code, lang), really))
+            self._queue.put_nowait((address, self.message(address, code, lang, minutes), really))
         except queue.Full:
             return False
         with self._lock:

@@ -140,26 +140,30 @@ class X11:
     # -- screen ------------------------------------------------------------------------------------------------------
     def monitor_rect(self, index: int = 0) -> tuple[int, int, int, int]:
         """(x, y, width, height) of monitor #index from Xinerama; without it, the whole X screen."""
+        screens = self.monitor_rects()
+        return screens[index] if 0 <= index < len(screens) else screens[0]
+
+    def monitor_rects(self) -> list[tuple[int, int, int, int]]:
         whole = (0, 0, self.x.XDisplayWidth(self.dpy, self.screen), self.x.XDisplayHeight(self.dpy, self.screen))
         path = self._find("Xinerama")
         if not path:
-            return whole
+            return [whole]
         try:
             xin = ctypes.CDLL(path)
             xin.XineramaIsActive.argtypes, xin.XineramaIsActive.restype = [ctypes.c_void_p], ctypes.c_int
             xin.XineramaQueryScreens.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
             xin.XineramaQueryScreens.restype = ctypes.POINTER(XineramaScreenInfo)
             if not xin.XineramaIsActive(self.dpy):
-                return whole
+                return [whole]
             n = ctypes.c_int()
             info = xin.XineramaQueryScreens(self.dpy, ctypes.byref(n))
             if not info or n.value <= 0:
-                return whole
+                return [whole]
             screens = [(info[k].x_org, info[k].y_org, info[k].width, info[k].height) for k in range(n.value)]
             self.x.XFree(info)
         except (OSError, AttributeError):
-            return whole
-        return screens[index] if 0 <= index < len(screens) else screens[0]
+            return [whole]
+        return screens
 
     def new_window(self) -> int:
         """A hidden 1x1 ARGB window that never takes input or focus."""

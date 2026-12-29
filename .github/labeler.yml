@@ -30,7 +30,7 @@ providers:
       - any-glob-to-any-file: [alice/providers/**]
 memory:
   - changed-files:
-      - any-glob-to-any-file: [alice/memory.py, alice/memdir.py, alice/memvec.py]
+      - any-glob-to-any-file: ["alice/kasa*.py", alice/beyin/**]
 team:
   - changed-files:
       - any-glob-to-any-file: [alice/team*.py, alice/council.py]

@@ -9,7 +9,7 @@ working folder (on the PC that's the user's folder, in the cloud the chat's work
 or the devices around it: screen, mouse and keyboard, windows, the user's browser and apps, games, home network.
 A cloud chat leaves PC tools out.
 
-Nothing reads this yet. A tool can override its row with `where = ...` (alice/tools/base.py). Tools that aren't built
+alice/account/cloud_chat.py builds a cloud chat's tools from it. A tool can override its row with `where = ...` (alice/tools/base.py). Tools that aren't built
 in (plugins, self-written tools, MCP) default to PC: they may need the machine, and leaving them out of a cloud chat is
 the safe side. tests/test_placement.py checks that every built-in tool is listed here once.
 """
