@@ -61,4 +61,4 @@ def test_a_carriage_return_is_pasted_like_a_new_line_never_typed(monkeypatch):
     monkeypatch.setattr(computer, "send_unicode", lambda _t: pytest.fail("typed: Enter"))
     monkeypatch.setattr(computer.time, "sleep", lambda _s: None)
     computer.type_text("selam\r")
-    assert pasted == ["selam\n"]
+    assert pasted == ["selam\n", ""]  # and the clipboard is as empty as before
