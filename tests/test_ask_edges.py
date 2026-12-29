@@ -49,6 +49,14 @@ def test_reading_and_ordinary_pushes_do_not(args):
     assert risk(**args) == EXEC
 
 
+@pytest.mark.parametrize("name, sends", [
+    ("Message Ara Güler", True), ("Message #search", True), ("#ara kanalına mesaj gönder", True),
+    ("Search messages", False), ("Mesaj ara", False), ("Message search", False),
+])
+def test_a_message_field_stays_one_whoever_it_is_to(name, sends):
+    assert sends_on_enter(name, "edit") is sends
+
+
 def test_a_long_button_label_is_cut_not_dropped():
     from alice.tools import browser
 

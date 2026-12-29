@@ -99,6 +99,8 @@ _MESSAGE_FIELD = re.compile(
     r"(?<![\w])(?:mesaj|ileti\b|yanıt|cevap|yorum|istem|prompt|message|reply|comment|chat with|ask (?!before)|write to|talk to|send a|"
     r"sohbet|(?:bir )?şey(?:ler)? sor|soru sor)|göndereceğiniz|(?:'|’)[ae] (?:yaz|sor)\b", re.I)
 _LOOKS_FOR = re.compile(r"(?<![\w])(?:ara(?:ma|yın|t)?\b|bul\b|search|find\b|filter|filtre)", re.I)
+# Says outright that a message is written there, whatever the name of who gets it: "Message Ara Güler", "Message #search"
+_TO_SOMEONE = re.compile(r"^\s*(?i:message|reply to|chat with|write to|talk to)\s+[#@A-ZÇĞİÖŞÜ]|(?i:mesaj (?:yaz|gönder)\W*$)")
 _ASKS_SOMEONE = re.compile(r"(?<![\w])(?:ask\b|sor\b)", re.I)  # "Ask or search anything"
 _NO_MESSAGE = re.compile(r"(?<![\w])(?:adres|address|url|konu\b|subject|kime\b|to\b|rename|dosya adı|file name)", re.I)
 _CHAT_WINDOW = re.compile(r"(?<![\w])(?:whatsapp|telegram|discord|slack|messenger|signal|claude|chatgpt|gemini|copilot|microsoft teams)(?![\w])"
@@ -213,6 +215,8 @@ def _word_end(text: str, at: int) -> int:
 def sends_on_enter(name: str, role: str = "", window: str = "") -> bool:
     """Is this the field a message is written in, so that Enter there does what its Send button does? `window`: the title of its
     window, for an app that gives the field no name."""
+    if _TO_SOMEONE.search(name):
+        return True
     if _LOOKS_FOR.search(name) and not _ASKS_SOMEONE.search(name):
         return False
     if _MESSAGE_FIELD.search(name):
