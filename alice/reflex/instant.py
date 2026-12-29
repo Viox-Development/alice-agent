@@ -184,6 +184,7 @@ _SCROLL = [
     re.compile(rf"^{_IT}{_WAY} kaydir$"),
     re.compile(rf"^{_IT}kaydir( {_WAY})?$"),
     re.compile(r"^(?P<way>asagi|yukari)(ya)?( dogru)? (in|cik|git)$"),
+    re.compile(r"^go (?P<way>down|up)$"),  # the whole request: "go down the list and click X" is the screen's
 ]
 # "Biraz aşağı", "a bit down": without a verb only an amount makes it a scroll.
 _SCROLL_BARE = re.compile(rf"^({_WAY}|(go )?(?P<way_en>down|up))$")
