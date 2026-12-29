@@ -1028,7 +1028,8 @@ async function drawQueued() {
   const items = await OB.list();
   $$("[data-queued]", msgs).forEach((n) => n.remove());
   for (const it of items) {
-    if (it.sid && it.sid !== S.sid) continue;
+    // one without a chat yet belongs to the empty screen; refused, it is shown anywhere so it can be resent or cancelled
+    if (it.sid ? it.sid !== S.sid : S.sid && !it.failed) continue;
     addUser(it.text);
     const row = msgs.lastElementChild;
     if (!row) continue;
