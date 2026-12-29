@@ -171,6 +171,13 @@ def list_suggestions() -> list[dict[str, Any]]:
     return _load("suggested.json")
 
 
+def put_back(row: dict[str, Any]) -> None:
+    """A taken suggestion that could not be started stands again, with the id its card has."""
+    with _lock:
+        rows = [r for r in _load("suggested.json", to_change=True) if r.get("id") != row.get("id")]
+        _save("suggested.json", [row, *rows][:MAX_SUGGESTED])
+
+
 def take_suggestion(sid: str) -> dict[str, Any] | None:
     """Remove the suggestion and return it (accepted or dismissed)."""
     with _lock:

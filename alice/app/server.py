@@ -2744,7 +2744,7 @@ class AppState:
         computer's front chat. A list for the callers' loops; empty when it can't be opened."""
         if not sid or sid == self.chat.sid:
             return [self.chat]
-        chat = self.chat_for(sid)
+        chat = self.chat_for(sid, room=False)  # only set: a pick needs no room to work
         return [chat] if chat is not None else []
 
     def keep_pick(self, chat: Chat) -> None:
@@ -4220,6 +4220,8 @@ class AppState:
 
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
+        if background and sid in self.deleted_sids:  # a late report would bring the chat back
+            return False, _("this chat was deleted")
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         aside = text.split(" ", 1)[0].lower() == "/btw"  # a side question is no turn: the waiting work still goes on by itself
         if chat is not None and not background and not aside:
@@ -6207,13 +6209,16 @@ def make_handler(state: AppState):
                         if row is None:
                             return self._json({"ok": False, "error": _("no such suggestion")}, 404)
                         if act == "accept":
-                            with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
-                                api = SessionsAPI(state, chat)
-                                api.words = ACCEPTED_NOTE.format(title=row["title"])
-                                new, err = api.start(row["prompt"], row["title"], False)
+                            new, err = "", "not started"
+                            try:
+                                with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
+                                    api = SessionsAPI(state, chat)
+                                    api.words = ACCEPTED_NOTE.format(title=row["title"])
+                                    new, err = api.start(row["prompt"], row["title"], False)
+                            finally:
+                                if err:  # refused or failed: the card stays as it was
+                                    work.put_back(row)
                             if err:
-                                work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""),
-                                                    row.get("source_id", ""))
                                 return self._json({"ok": False, "error": err}, 409)
                             state.bus.publish({"type": "work"})
                             return self._json({"ok": True, "id": new})
@@ -6863,7 +6868,7 @@ def make_handler(state: AppState):
 
                     try:
                         with state.at(sid) as chat:
-                            cwd, busy = chat.ctx.cwd, chat.busy
+                            cwd, busy, of = chat.ctx.cwd, chat.busy, chat.sid
                         if p == "/api/git/branches":
                             return self._json({"ok": True, "branches": list_branches(
                                 cwd, fetch=True, token=github_token(state.cfg))[:60]})
@@ -6871,6 +6876,8 @@ def make_handler(state: AppState):
                             # Background chats might read/write the same repo: don't switch branch under them.
                             return self._json({"ok": False, "error": _("the branch can't be switched while ALICE is working; "
                                                  "let jobs finish, background ones included, or stop them")}, 409)
+                        if closed := state.read_only(of):
+                            return self._json({"ok": False, "error": closed}, 409)
                         note = switch_branch(cwd, str(d.get("branch", "")), bool(d.get("create")),
                                              github_token(state.cfg))
                     except ToolError as e:
