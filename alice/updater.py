@@ -31,6 +31,8 @@ Rollback (a broken version must not leave ALICE unable to start):
 
 * Smoke test: the main modules of the pulled version are imported in a separate Python process. If it fails
   (syntax error, missing package), the working tree returns to the previous commit and it is marked "bozuk" (broken).
+* Packages that can't be installed (no network, a locked file) also roll back, but the commit is tried again after a
+  growing pause (DEPS_RETRY); only when every retry failed is it marked broken.
 * Boot health: boots after an update are counted. The new version is healthy once it stays up for HEALTHY_AFTER
   seconds. If MAX_BAD_BOOTS boots in a row end before that (open and crash), it rolls back to the previous commit.
 * A commit marked broken is not pulled again automatically (it is tried when a new commit arrives); `alice update
@@ -82,6 +84,8 @@ SMOKE_MODULES = ("alice.cli", "alice.agent", "alice.kasa", "alice.app.server", "
                  "alice.voice.live", "alice.tools")
 HEALTHY_AFTER = 90.0  # seconds: the new version counts as healthy once it stays up this long
 MAX_BAD_BOOTS = 2     # if this many boots end without counting as healthy, roll back
+# Seconds to wait before trying again a version whose packages could not be installed; after the last, it is broken.
+DEPS_RETRY = (900.0, 3600.0, 14400.0, 43200.0, 86400.0)
 EXTRA_PROBE = {"computer": "mss", "browser": "playwright", "app": "webview", "core": "pystray",
                "voice": "sounddevice", "home": "websockets", "timeline": "keyring"}
 
@@ -510,6 +514,7 @@ class UpdateInfo:
     on: str = ""            # the branch checked out here; not pulled automatically if it differs from the configured one
     tag: str = ""           # target release tag on the stable channel (vX.Y.Z)
     handoff: bool = False   # a packaged install's full installer is running: exit, it reopens ALICE itself
+    retry_after: float = 0.0  # its packages could not be installed: no automatic try before this time
 
     @property
     def available(self) -> bool:
@@ -538,6 +543,9 @@ class UpdateInfo:
             return ""
         if self.bad:
             return _("this version failed to start before and was rolled back; waiting for a new fix")
+        wait = self.retry_after - time.time()
+        if 0 < wait <= DEPS_RETRY[-1]:  # a longer wait means the clock was moved back: don't hold the update for it
+            return _("its packages could not be installed; ALICE tries again in {n} minutes", n=math.ceil(wait / 60))
         if self.on and self.on not in ("HEAD", self.branch):
             return _("the repo is on the '{on}' branch; automatic updates only run on {branch}", on=self.on,
                      branch=self.branch)
@@ -762,6 +770,8 @@ def check(cfg: Any = None, timeout: float | None = None, details: bool = True) -
     else:
         info.remote, info.tag, info.error = latest_release(repo, wait)
     info.bad = bool(info.remote) and info.remote in (read_state().get("bad") or [])
+    retry = _deps_retry(info.remote)
+    info.retry_after = _number(retry.get("after"), 0.0)
     # If the local branch is ahead of the remote (e.g. a feature branch cut from main), the SHAs differ but there is
     # nothing to pull. Without this check, every startup said "new version available" and did an empty pull and restart.
     info.ahead = info.local != info.remote and bool(info.remote) and contains(repo, info.remote)
@@ -843,6 +853,12 @@ def _pip_needed(repo: Path, local: str, remote: str) -> bool:
     return bool(names & {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"})
 
 
+def _deps_retry(sha: str) -> dict[str, Any]:
+    """The record of failed package installs for this commit; empty if there is none."""
+    retry = read_state().get("deps_retry")
+    return retry if isinstance(retry, dict) and sha and retry.get("sha") == sha else {}
+
+
 def install_deps(repo: Path, emit: Callable[[str], None] | None = None) -> bool:
     extras = installed_extras()
     target = f".[{','.join(extras)}]" if extras else "."
@@ -903,8 +919,15 @@ def _apply_locked(info: UpdateInfo, repo: Path, say: Callable[[str], None]) -> t
         return False, _("you're already on the latest version")
     if _pip_needed(repo, info.local, new):
         if not install_deps(repo, say):  # the code may still start and miss a package later: that is no update
-            rolled = rollback(repo, info.local, new, _("its packages could not be installed"))
-            return False, _("the new version's packages could not be installed; went back to the previous version") if rolled else \
+            tries = int(_number(_deps_retry(new).get("tries"), 0.0)) + 1
+            later = tries <= len(DEPS_RETRY)  # no network or a locked file passes; the version itself may be fine
+            rolled = rollback(repo, info.local, new, _("its packages could not be installed"), mark_bad=not later)
+            write_state(deps_retry={"sha": new, "tries": tries, "after": time.time() + DEPS_RETRY[tries - 1]}
+                        if rolled and later else {})
+            back = (_("the new version's packages could not be installed; went back to the previous version") + " "
+                    + _("ALICE tries this version again by itself")) if later else \
+                _("the new version's packages could not be installed; went back to the previous version")
+            return False, back if rolled else \
                 _("the new version's packages could not be installed, and it could not be rolled back")
     problem = smoke_test(repo)
     if problem:
@@ -914,7 +937,8 @@ def _apply_locked(info: UpdateInfo, repo: Path, say: Callable[[str], None]) -> t
                        _("the new version could not start and could not be rolled back")) + f": {problem}"
     changes = local_log(repo, info.local, new) or info.commits
     write_state(last_update=time.time(), local=new, remote=new, update_from=info.local, update_to=new,
-                changes=changes, announced_app=False, announced_core=False, pending_health=new, bad_boots=0)
+                changes=changes, announced_app=False, announced_core=False, pending_health=new, bad_boots=0,
+                deps_retry={})
     n = len(changes)
     return True, _("updated: {old} → {new}", old=info.local[:7], new=new[:7]) + (_(" ({n} commits)", n=n) if n else "")
 
@@ -937,8 +961,9 @@ def smoke_test(repo: Path, timeout: float = 180.0) -> str:
     return (lines[-1] if lines else _("exit code {code}", code=r.returncode))[:300]
 
 
-def rollback(repo: Path, good: str, bad: str, reason: str) -> bool:
-    """Reset the working tree to the good commit, and mark the bad one so it is not pulled again automatically.
+def rollback(repo: Path, good: str, bad: str, reason: str, mark_bad: bool = True) -> bool:
+    """Reset the working tree to the good commit, and mark the bad one so it is not pulled again automatically
+    (mark_bad=False leaves it unmarked, unless going back failed too).
 
     --keep: when `alice update --force` pulled into a dirty tree and the smoke test failed, --hard deleted the user's
     unsaved changes. --keep preserves them (the fast-forward had not touched conflicting files anyway).
@@ -953,10 +978,16 @@ def rollback(repo: Path, good: str, bad: str, reason: str) -> bool:
         if code != 0 and not is_dirty(repo):
             code, _out = _git(["reset", "--hard", good], repo, timeout=60)
     st = read_state()
-    bads = [b for b in (st.get("bad") or []) if b != bad][-20:] + [bad]
+    bads = list(st.get("bad") or [])
+    if mark_bad or code != 0:
+        bads = [b for b in bads if b != bad][-20:] + [bad]
+    last = st.get("rollback") if isinstance(st.get("rollback"), dict) else {}
+    # A retry that fails the same way again is not reported again.
+    again = code == 0 and last.get("from") == bad and last.get("ok") is True and last.get("reason") == reason
     write_state(bad=bads, local=good, pending_health="", bad_boots=0,
                 rollback={"from": bad, "to": good, "reason": reason, "ts": time.time(), "ok": code == 0,
-                          "announced_app": False, "announced_core": False})
+                          "announced_app": bool(again and last.get("announced_app")),
+                          "announced_core": bool(again and last.get("announced_core"))})
     return code == 0
 
 
