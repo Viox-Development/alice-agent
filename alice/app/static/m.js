@@ -990,7 +990,18 @@ async function loadHistory(again) {
   // brief: tool calls come without their results, which the phone never shows
   const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(sid));
   if (stale()) return false;
-  if (again && (!h || h.ok === false)) return false;  // no answer: what is on screen stays
+  if (!h || h.ok === false || (h.error && !h.messages)) {  // no answer: what is on screen stays
+    const msgs = $("#msgs");
+    if (again || (historyShown.startsWith(sid + "[") && msgs.children.length)) return false;
+    // another chat is on screen, or none: say so, an empty chat would read as a lost one
+    allHistoryItems = [];
+    historyShown = "";
+    S.steps = null;
+    msgs.replaceChildren(el("div", "note warn", (h && h.error) || _("could not reach the computer")));
+    echoAgain();
+    await drawQueued();
+    return false;
+  }
   allHistoryItems = Array.isArray(h) ? h : ((h && h.messages) || []);
   const shown = sid + JSON.stringify(allHistoryItems);
   if (again && shown === historyShown) return true;
