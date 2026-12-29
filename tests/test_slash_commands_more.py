@@ -267,6 +267,7 @@ def test_claude_code_names_run_the_same_command(env, out, monkeypatch):
     assert used == ["usage", "usage", "rewind", "rewind"]
     assert router.thinking_overrides["*"] == "high"
     (ctx.cwd / "alt").mkdir()
+    agent.refresh_memory = lambda force=False: None
     _slash(env, "/cd alt")
     assert ctx.cwd.name == "alt"
     assert _slash(env, "/quit") == "exit"

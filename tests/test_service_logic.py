@@ -305,7 +305,7 @@ def test_make_agent_runner_uses_unattended_agent(monkeypatch, tmp_path):
     made, cleaned = [], []
 
     class FakeAgent:
-        def __init__(self, cfg, router, tools, ctx, perms, ui, decider):
+        def __init__(self, cfg, router, tools, ctx, perms, ui, decider, place=""):
             self.ctx, self.perms, self.ui, self.halt_reason = ctx, perms, ui, ""
             made.append(self)
 

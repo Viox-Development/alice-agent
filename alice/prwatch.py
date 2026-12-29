@@ -35,6 +35,7 @@ from alice.i18n import _
 
 from alice.config import alice_home
 
+RETRY_AFTER = 900.0        # sec: a fix has this long to reach GitHub before the same commit is tried again
 MAX_ATTEMPTS = 2           # at most this many fix attempts on the same commit
 WATCH_EVERY = 120.0        # sec: default check interval
 MAX_HISTORY = 30
@@ -55,6 +56,7 @@ class Watch:
     added: float = 0.0
     sha: str = ""              # last seen PR head
     attempts: int = 0          # fix attempts made at this head
+    tried: float = 0.0         # when the last one ended
     handled: list[str] = field(default_factory=list)  # "ci:<sha>", "conflict:<sha>": handled once
     seen: list[int] = field(default_factory=list)     # IDs of comments already handled
     reviewed: list[str] = field(default_factory=list)  # commits that have already been independently reviewed
@@ -481,6 +483,8 @@ def check_one(cfg: Any, w: Watch, api: Any, notify: Callable[[str, str], Any],
                                                           "that branch."))
             _mark(w, sha, fixable, _("fork: can't fix"))
             return out + [f"{w.key}: fork"]
+        if w.attempts and not fixable.comments and time.time() - w.tried < RETRY_AFTER:
+            return out  # what was done may still be on its way
         if w.attempts >= MAX_ATTEMPTS:
             notify(_("{pr}: fixing stopped", pr=w.key), _("Tried {n} times on this commit and the problem remains. You need to "
                                                          "take a look.", n=MAX_ATTEMPTS))
@@ -544,6 +548,7 @@ def _mark(w: Watch, sha: str, p: Problems, text: str, over: bool = True) -> None
     ids = [c["id"] for c in p.comments]
 
     def fn(x: Watch) -> None:
+        x.tried = time.time()
         if p.ci and over:
             x.handled.append(f"ci:{sha}")
         if p.conflict and over:

@@ -123,6 +123,17 @@ def threads_left_behind():
 
 
 @pytest.fixture(autouse=True)
+def no_real_esc_listener(request, monkeypatch):
+    """Tests run commands that listen for Esc twice on the real keyboard. Where that can't be had (no pynput), the reason
+    stayed in the process's one kill switch, and every later test that acts was refused."""
+    from alice.safety import killswitch
+
+    monkeypatch.setattr(killswitch.global_kill_switch, "problem", "")
+    if "kill" not in request.path.name and request.path.name != "test_her_own_limits.py":
+        monkeypatch.setattr(killswitch, "listen", lambda cfg: None)
+
+
+@pytest.fixture(autouse=True)
 def nothing_left_said():
     """What one test has ALICE say beside the pointer is over with it: the next "stop" would take words off the screen
     that nobody said (#1682)."""
