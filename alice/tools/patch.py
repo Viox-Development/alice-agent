@@ -181,7 +181,7 @@ class ApplyPatch(Tool):
         # each block read the on-disk version and the last one silently wiped out the earlier ones.
         pending: dict[Path, str | None] = {}  # path -> new content, or None=delete
         whole: dict[Path, bool] = {}  # whether the model knows all of the new content, or only parts of it
-        encodings: dict[Path, str] = {}  # the file's original encoding (UTF-16/BOM/cp1254 are preserved)
+        encodings: dict[Path, str | None] = {}  # the file's original encoding (UTF-16/BOM/cp1254 are preserved)
         # Delete File goes to the trash (like file_ops delete, recoverable); the source of Move to is
         # removed directly, since its content was written to the target.
         to_trash: set[Path] = set()
@@ -193,9 +193,9 @@ class ApplyPatch(Tool):
                 return pending[p]
             return _read_text(p) if p.is_file() else None
 
-        def encoding_of(p: Path) -> str:
+        def encoding_of(p: Path) -> str | None:
             if p not in encodings:
-                encodings[p] = file_encoding(p) if p.is_file() else "utf-8"
+                encodings[p] = file_encoding(p) if p.is_file() else None
             return encodings[p]
 
         for op in ops:
@@ -204,7 +204,6 @@ class ApplyPatch(Tool):
                 if (pending[p] is not None) if p in pending else p.exists():
                     raise ToolError(f"{op.path} already exists; use '*** Update File:' to change it")
                 body = "\n".join(op.content) + ("\n" if op.content else "")
-                encodings.setdefault(p, "utf-8")
                 pending[p], whole[p] = body, True
                 diffs.append(make_diff(op.path, "", body))
                 report.append(f"A {op.path}")
@@ -256,7 +255,7 @@ class ApplyPatch(Tool):
                     # goes to the trash first. It used to be overwritten, although the patch reported it as deleted.
                     trashed.append(f"{p.name} -> {FileOps._trash(ctx, p)}")  # noqa: SLF001
                 p.parent.mkdir(parents=True, exist_ok=True)
-                write_encoded(p, body, encodings.get(p, "utf-8"))
+                write_encoded(p, body, encodings.get(p) or "utf-8")
                 mark_edited(ctx, p, whole[p])  # it knows what it wrote, so edit_file won't then say "changed on disk"
         text = "patch applied:\n" + "\n".join(report)
         if trashed:

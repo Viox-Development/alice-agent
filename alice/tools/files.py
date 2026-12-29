@@ -85,6 +85,8 @@ def _with_note(body: str, note: str) -> ToolResult:
 
 
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+_UTF8_BOM = b"\xef\xbb\xbf"
+_PS_SUFFIXES = (".ps1", ".psm1", ".psd1")
 
 
 def _is_binary(path: Path) -> bool:
@@ -104,6 +106,8 @@ def _read_text(path: Path) -> str:
     raw = path.read_bytes()
     if raw.startswith(_UTF16_BOMS):
         return raw.decode("utf-16", errors="replace")
+    if raw.startswith(_UTF8_BOM):  # says it is UTF-8: one bad byte must not turn all of it into cp1254
+        return raw.decode("utf-8-sig", errors="replace")
     for enc in ("utf-8-sig", "cp1254"):
         try:
             return raw.decode(enc)
@@ -120,7 +124,12 @@ def file_encoding(path: Path) -> str:
         return "utf-8"
     if raw.startswith(_UTF16_BOMS):
         return "utf-16"
-    if raw.startswith(b"\xef\xbb\xbf"):
+    if raw.startswith(_UTF8_BOM):
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError as e:  # every caller is about to write the file back
+            raise ToolError(f"'{path.name}' starts with a UTF-8 mark but has a byte that isn't UTF-8 (at byte {e.start}), so "
+                            "writing it back would garble it: nothing was changed. Repair that byte with run_command first.") from e
         return "utf-8-sig"
     for enc in ("utf-8", "cp1254"):
         try:
@@ -133,6 +142,11 @@ def file_encoding(path: Path) -> str:
 
 def write_encoded(path: Path, text: str, encoding: str) -> None:
     """Write text in the given encoding; use UTF-8 if it has characters the old single-byte encoding can't hold."""
+    # Windows PowerShell reads a script without the mark as ANSI, and its Turkish letters come out broken. A new script,
+    # or one that was plain ASCII until now, gets the mark.
+    if (encoding == "utf-8" and path.suffix.lower() in _PS_SUFFIXES and not text.isascii()
+            and (not path.is_file() or path.read_bytes().isascii())):
+        encoding = "utf-8-sig"
     try:
         data = text.encode(encoding)
     except UnicodeEncodeError:
@@ -182,7 +196,7 @@ def _page_range(pages: str | None, total: int) -> list[int]:
     return out
 
 
-def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
+def read_pdf(p: Path, pages: str | None, max_chars: int, more: str = "ask for a smaller range with pages") -> str:
     """Extract text from a PDF: with pypdf if available, otherwise with pdftotext (poppler)."""
     try:
         from pypdf import PdfReader
@@ -214,7 +228,7 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
     if not text.strip() or not re.sub(r"--- page \d+/\d+ ---", "", text).strip():
         return f"{p}: the PDF has no text (it may be a scanned image; use the screen/vision tools to see the pages)"
     if len(text) > max_chars:
-        text = text[:max_chars] + "\n... [cut; ask for a smaller range with pages]"
+        text = text[:max_chars] + f"\n... [cut; {more}]"
     return text
 
 
@@ -646,9 +660,8 @@ class WriteFile(Tool):
             if "\r\n" in old and old.count("\r\n") == old.count("\n") and "\r\n" not in content:
                 content = content.replace("\n", "\r\n")
             _write_like(p, content)
-        else:  # Windows PowerShell reads a script without the mark as ANSI, and its Turkish letters come out broken
-            write_encoded(p, content, "utf-8-sig" if p.suffix.lower() in (".ps1", ".psm1", ".psd1") and not content.isascii()
-                          else "utf-8")
+        else:
+            write_encoded(p, content, "utf-8")
         mark_read(ctx, p)  # it knows the state it just wrote, so it can edit right after
         return ToolResult(f"{'updated' if existed else 'created'}: {p} ({len(content.splitlines())} lines)",
                           diff=make_diff(path, before.replace("\r\n", "\n"), content.replace("\r\n", "\n")))
