@@ -143,6 +143,10 @@ class Cron:
                 t = t.replace(minute=0) + timedelta(hours=1)
                 continue
             if t.minute in self.fields[0]:
+                # dt is in the hour that comes a second time when summer time ends: the same clock time without fold is the
+                # first pass, an hour before dt, and the job would be due at every look
+                if dt.fold and t.timestamp() <= dt.timestamp():
+                    t = t.replace(fold=1)
                 return t
             t += timedelta(minutes=1)
         raise ValueError(_("the cron never matches: {expr}", expr=self.expr))
@@ -364,6 +368,14 @@ class TaskStore:
         self.gone: list[ScheduledTask] = []  # the same, for the core to tell of
         missed: list[str] = []  # missed one-time tasks that won't be caught up: deleted
         for t in self.tasks:
+            # A time written while the clock was ahead: counted from "now" at every look, the job would never be due
+            ahead = max(now, time.time()) + 86400
+            if (t.last_run or t.created) > ahead:
+                if t.last_run:
+                    t.last_run = now
+                else:
+                    t.created = now
+                changed = True
             if t.pending:
                 out.append((t, False))
                 continue
