@@ -1512,7 +1512,7 @@ async function kasaLinkMention(other, target) {
   const r = await kasaFetch(other, true);
   if (!r || !r.ok) return;
   const stem = kasaStem(target);
-  const re = new RegExp("(?<![\\w\\[|/])(" + stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")(?![\\w\\]])", "i");
+  const re = new RegExp("(?<![\\p{L}\\p{N}_\\[|/])(" + stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")(?![\\p{L}\\p{N}_\\]])", "iu");
   // only outside existing [[links]]: split on them and change the first plain hit
   const parts = r.content.split(/(\[\[[^\]]*\]\])/);
   let done = false;

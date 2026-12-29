@@ -152,6 +152,7 @@ class CallManager:
         self.publish = publish or app.bus.publish
         self._tts_factory = tts_factory
         self._tts: Any = None
+        self._tts_for: Any = None  # the language and voice it was made for
         self._live_factory = live_factory
         self.call: Call | None = None
         self._lock = threading.Lock()
@@ -209,7 +210,12 @@ class CallManager:
         self._has_floor(c)
 
     def _speech_engine(self) -> Any:
-        if self._tts is None:
+        from alice.i18n import language
+
+        voice = (getattr(self.app.cfg, "data", None) or {}).get("voice", {})
+        made_for = (language(), repr(sorted((k, str(v)) for k, v in voice.items() if k.startswith(("tts", "live_voice", "language")))))
+        if self._tts is None or self._tts_for != made_for:
+            self._tts_for = made_for
             if self._tts_factory is not None:
                 self._tts = self._tts_factory()
             else:

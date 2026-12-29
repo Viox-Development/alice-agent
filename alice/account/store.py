@@ -561,13 +561,17 @@ class AccountStore:
             "identities": [{"kind": k, "id": crypto.b64(s), "hint": h, "added": a} for k, s, h, a in self._rows(
                 "SELECT kind, subject, hint, added FROM identities WHERE account = ? ORDER BY added", (account,))],
             "passkeys": [{"id": i, "created": c, "last_used": u, "synced": bool(m)} for i, c, u, m in self._rows(
-                "SELECT id, created, last_used, multi_device FROM passkeys WHERE account = ? ORDER BY created", (account,))],
+                "SELECT id, created, last_used, multi_device FROM passkeys WHERE account = ? AND ? IN ('', rp) ORDER BY created",
+                (account, self.passkeys_of))],
         }
+
+    passkeys_of = ""  # the server's name now (passkeys.py): one made under another name opens nothing here
 
     def _count_ways(self, db, account: str) -> int:
         return db.execute(
             "SELECT (SELECT COUNT(*) FROM identities WHERE account = a.id) + (SELECT COUNT(*) FROM passkeys WHERE"
-            " account = a.id) + (a.password != ?) FROM accounts a WHERE a.id = ?", (NO_PASSWORD, account)).fetchone()[0]
+            " account = a.id AND ? IN ('', rp)) + (a.password != ?) FROM accounts a WHERE a.id = ?",
+            (self.passkeys_of, NO_PASSWORD, account)).fetchone()[0]
 
     def remove_identity(self, account: str, device: str, kind: str, subject: bytes, address: str) -> None:
         now = self._clock()
@@ -1216,8 +1220,8 @@ class AccountStore:
         if self._count_ways(db, account) < 1:
             raise AccountError("Add another way to sign in first: this is the only one.")
         if who.startswith("web:") and not db.execute(
-                "SELECT (SELECT COUNT(*) FROM passkeys WHERE account = a.id) + (a.password != ?) FROM accounts a WHERE a.id = ?",
-                (NO_PASSWORD, account)).fetchone()[0]:
+                "SELECT (SELECT COUNT(*) FROM passkeys WHERE account = a.id AND ? IN ('', rp)) + (a.password != ?) FROM accounts a WHERE a.id = ?",
+                (self.passkeys_of, NO_PASSWORD, account)).fetchone()[0]:
             raise AccountError("Add another fingerprint or a password first: without one you can't sign in to a browser.")
 
     def _approved(self, account: str, device: str) -> Device:

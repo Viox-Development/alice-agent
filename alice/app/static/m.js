@@ -1651,9 +1651,15 @@ $("#audioPick").addEventListener("change", (e) => {
 });
 async function transcribeAndSend(blob, put) {
   toast(_("Transcribing…"));
+  const sid = S.sid;
   const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
   const r = await api("/api/transcribe", { audio: b64, mime: blob.type || "audio/webm" });
   if (!r || !r.ok || !r.text) return toast((r && r.error) || _("Couldn't make out the audio"));
+  if (!put && S.sid !== sid) {  // said to the chat before: written down here, but not sent to this one
+    const ta = $("#q");
+    if (ta) { ta.value = (ta.value ? ta.value + " " : "") + r.text; autosize(ta); updateComposer(); }
+    return toast(_("You opened another chat meanwhile, so it wasn't sent"));
+  }
   (put || putAndSend)(r.text);
 }
 function putAndSend(text) {

@@ -54,7 +54,7 @@ EXIT_UNSUPPORTED = 4    # no window backend on this desktop: the supervisor stop
 ISLAND_KEY = "__ada__"  # the Island's window
 POINTER_KEY = "__imlec__"  # ALICE's cursor window
 BUBBLE_KEY = "__say__"  # what she says, beside it
-PLACED = (*DRAWN, "cursor")  # items with a place on the desktop
+PLACED = (*DRAWN, "cursor", "frame")  # items with a place on the desktop
 OWN = (ISLAND_KEY, POINTER_KEY, BUBBLE_KEY)
 REST = (34, 30)  # px at k=1: where her pointer stands from yours when she only has something to say
 FAR = 460  # px at k=1: yours is this far away and still, so hers comes over

@@ -5158,7 +5158,9 @@ class AppState:
         from alice.voice.stt import make_stt, nothing_said
 
         # In a browser the keys come after the start: a new one counts at once.
-        keys = hash(tuple(sorted(os.environ.items()))) if hosts.place() == hosts.WEB else 0
+        # Another language counts at once too: English was written down as Turkish until ALICE was started again.
+        keys = hash((*(sorted(os.environ.items()) if hosts.place() == hosts.WEB else ()), ui_language(),
+                     str(self.cfg.data.get("voice", {}).get("language", "auto"))))
         if self._stt is None or keys != self._stt_keys:
             self._stt, self._stt_keys = make_stt(self.cfg), keys
 
@@ -6383,7 +6385,10 @@ def make_handler(state: AppState):
                 if p == "/api/stop":
                     # ok: the request was taken (stopping a chat that already ended is no error); stopped: whether
                     # anything was running or waiting, so a Stop that did nothing is no longer silent (#1272)
-                    return self._json({"ok": True, "stopped": state.stop(str(d.get("sid") or ""))})
+                    sid = str(d.get("sid") or "")
+                    if sid == sess.LIVE_SID and state._live_voice is not None:
+                        state._live_voice.jobs.clear()  # the button ends what waits as well, as a spoken "stop" does
+                    return self._json({"ok": True, "stopped": state.stop(sid)})
                 if p in ("/api/procs/background", "/api/procs/kill", "/api/procs/output"):
                     return self._json(state.procs_action(p.rsplit("/", 1)[1], d))
                 if p == "/api/permission":

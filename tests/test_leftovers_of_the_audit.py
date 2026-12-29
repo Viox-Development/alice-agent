@@ -16,6 +16,7 @@ from alice.hud import cocoa, window
 from alice.hud.model import scaled
 from alice.tools import computer
 from tests.test_hud_cocoa import MAIN, FakeObjC
+from tests.test_slash_commands_pages import _run, needs_node
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -46,6 +47,49 @@ def test_the_mac_tells_of_every_screen():
     second = cocoa.rect(-1920, 900, 1920, 1080)
     mac = cocoa.Cocoa(0, objc=FakeObjC(screens=(MAIN, second), scales=(2.0, 1.0)))
     assert mac.monitor_rects() == [mac.rect, (-3840, -2160, 3840, 2160)]
+
+
+def test_the_frame_stands_on_the_monitor_it_was_asked_for():
+    from dataclasses import fields
+
+    from alice.hud.model import Item
+
+    item = Item(**{**{f.name: None for f in fields(Item)}, "kind": "frame", "data": {"x": 1920, "y": 0, "w": 1920, "h": 1080}})
+    hud = SimpleNamespace(win32=None, ox=1920, oy=0)
+    assert window.HudWindow._here(hud, [item])[0].data["x"] == 0, "painting adds the monitor's corner again"
+
+
+def test_a_question_lights_the_monitor_the_work_is_on(monkeypatch):
+    from alice.hud import client, views
+    from alice.tools import screens
+
+    lit = []
+    monkeypatch.setattr(client, "active", True)
+    monkeypatch.setattr(client, "send", lambda msg: True)
+    monkeypatch.setattr(views, "live_frame", lambda tint, ttl=6.0, on=None: lit.append((tint, on)))
+    monkeypatch.setattr(screens, "place", lambda: (1920, 0, 1920, 1080))
+    views.confirm_pill("click 'Send'", 5)
+    assert lit == [("orange", (1920, 0, 1920, 1080))]
+
+
+# ------------------------------------------------------------------ the voice follows the settings
+def test_a_call_speaks_with_the_voice_chosen_last():
+    from alice.app.call import CallManager
+
+    made = []
+    calls = SimpleNamespace(_tts=None, _tts_for=None, _tts_factory=lambda: made.append(1) or len(made),
+                            app=SimpleNamespace(cfg=SimpleNamespace(data={"voice": {"tts_cloud": "gemini:Kore"}})))
+    assert CallManager._speech_engine(calls) == CallManager._speech_engine(calls) == 1
+    calls.app.cfg.data["voice"]["tts_cloud"] = "gemini:Puck"
+    assert CallManager._speech_engine(calls) == 2
+
+
+@needs_node
+def test_a_mention_inside_a_word_is_not_linked(tmp_path):
+    js = (ROOT / "alice/app/static/kasa.js").read_text(encoding="utf-8")
+    line = next(x for x in js.splitlines() if "const re = new RegExp(" in x and "p{L}" in x)
+    texts = 'for (const t of ["çAda geldi", "Adaşım", "bugün ada, geldi", "ıAda"]) calls.push(re.test(t));'
+    assert _run(tmp_path, "", f'const stem = "Ada";\n{line}\n{texts}') == [False, False, True, False]
 
 
 # ------------------------------------------------------------------ updates

@@ -241,6 +241,29 @@ out.after = rest();
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_what_was_dictated_goes_to_the_chat_it_was_said_to(server):  # noqa: F811
+    out = page(server, DOM + """
+const input = p.$("#input"), S = p.get("S");
+let rec, answered;
+p.win.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [] }) };
+p.win.MediaRecorder = function () { rec = this; this.start = () => {}; this.stop = () => this.onstop(); };
+p.win.Blob = function () { this.size = 3; this.type = "audio/webm"; };
+p.win.FileReader = function () { this.readAsDataURL = () => { this.result = "data:x,AAAA"; this.onload(); }; };
+answers["/api/transcribe"] = () => new Promise((res) => { answered = () => res({ ok: true, text: "hello" }); });
+S.status.session = "one";
+await p.get("luDictate")(p.$("#micBtn"), input, () => {});
+const end = rec.onstop();
+await p.settle(20);
+S.status.session = "two"; input.value = "";
+answered(); await end;
+out.other = input.value;
+S.status.session = "one"; p.get("takeDraft")();
+out.back = input.value; input.value = "";
+""", place="pc")
+    assert out["other"] == "" and out["back"] == "hello"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_page_tells_its_window_and_a_browser_has_none_to_tell(server):  # noqa: F811
     out = page(server, """
 const H = p.get("handlers");

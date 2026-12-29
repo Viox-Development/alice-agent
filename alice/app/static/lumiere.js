@@ -400,6 +400,7 @@ const DICT = { rec: null, chunks: [], writing: 0 };  // writing: recordings that
 // what is said goes into the box the pressed microphone belongs to
 async function luDictate(mic, box, grown) {
   if (DICT.rec) { DICT.rec.stop(); return; }
+  const whose = () => (box.id === "tpReply" ? "reply " + LUM.replyTo : box.id === "input" ? "chat " + chatKey() : ""), began = whose();
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (e) { toast(_("The microphone can't be used: {error}", { error: e.message || e.name })); return; }
@@ -424,6 +425,14 @@ async function luDictate(mic, box, grown) {
       r = await api("/api/transcribe", { audio: b64, mime: blob.type });
     } finally { DICT.writing--; }
     if (!r || !r.ok || !r.text) { toast((r && r.error) || _("Couldn't make out the audio")); return; }
+    if (whose() !== began) {  // another chat or task is open by now: the words wait in the one they were said to
+      const [kind, key] = [began.slice(0, began.indexOf(" ")), began.slice(began.indexOf(" ") + 1)];
+      const d = kind === "reply" ? (LUM.drafts[key] = LUM.drafts[key] || { text: "", files: [] })
+        : (DRAFTS[key] = DRAFTS[key] || { text: "", images: [], files: [], pasted: [], queue: [] });
+      d.text = (d.text ? d.text.replace(/\s*$/, " ") : "") + r.text;
+      toast(_("What you said is waiting where you began to say it"));
+      return;
+    }
     box.value = (box.value ? box.value.replace(/\s*$/, " ") : "") + r.text;
     grown();
     box.focus();
