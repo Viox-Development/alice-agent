@@ -211,7 +211,7 @@ def test_the_page_sends_a_pass_to_the_paired_computer_and_never_the_key(tmp_path
     out = _page(tmp_path, "mine")
     assert out["sent"] == 200 and out["proofs"] == 1  # one answer counts for a minute
     assert {k for o, p, k in out["seen"] if not p.endswith("/proof")} == {PASS}
-    assert out["stream"] == [f"{LAN}/api/v1/events?t={PASS}", True] and out["said"] == ["open", "error 2"]
+    assert out["stream"] == [f"{LAN}/api/v1/events?beat=1&t={PASS}", True] and out["said"] == ["open", "error 2"]
     assert out["audio"].endswith("&t=" + PASS)
     assert KEY not in json.dumps(out)
 
@@ -236,7 +236,7 @@ def test_the_relay_takes_over_from_a_stranger(tmp_path):
 @needs_node
 def test_an_older_alice_gets_the_key_once_the_user_said_it_is_theirs(tmp_path):
     out = _page(tmp_path, "old", trusted=True)
-    assert out["sent"] == 200 and out["stream"][0].endswith("?t=" + KEY)
+    assert out["sent"] == 200 and out["stream"][0].endswith("?beat=1&t=" + KEY)
 
 
 def test_the_app_puts_the_key_into_a_request_in_one_place_only():

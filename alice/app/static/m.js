@@ -168,9 +168,10 @@ function setStream(v) {
 // The line takes its own room at the top: the page moves down under it, or it would cover the header's buttons.
 function showOffline(on) {
   const bar = $("#offline");
+  if (showOffline.own === undefined) showOffline.own = bar.textContent;  // whose place this is: the computer, or the cloud
   if (S.online && !S.stream && waking !== -1) bar.textContent = _("Live updates stopped, connecting again…");
   else if (ALICE_WEB) bar.textContent = waking === -1 ? _("Starting your ALICE…") : AliceBackend.trouble || _("Can't reach ALICE, retrying…");
-  else bar.textContent = _("Can't reach the computer, retrying…");
+  else bar.textContent = showOffline.own;
   bar.hidden = !on;
   document.body.classList.toggle("is-offline", on);
   if (on) document.body.style.setProperty("--offline-h", Math.ceil(bar.getBoundingClientRect().bottom + 4) + "px");
