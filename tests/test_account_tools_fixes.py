@@ -20,6 +20,8 @@ def test_mail_still_matching_is_not_announced_twice_after_the_seen_list_fills(mo
     rounds = [[{"id": i} for i in [f"new{n}", *stays]] for n in range(2)]
     monkeypatch.setattr(gmail, "search", lambda *a, **k: rounds.pop(0))
     assert len(gmail.new_important()) == 1
+    kept = json.loads(gmail.seen_path().read_text(encoding="utf-8"))["a"]
+    assert kept[-10:] == ["new0", *stays] and kept[0] == "x1"  # the oldest goes, never one that still matches
     assert len(gmail.new_important()) == 1
 
 
