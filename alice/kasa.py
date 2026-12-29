@@ -702,7 +702,12 @@ def rename_note(old: str, new: str) -> dict[str, Any]:
     if not src.is_file():
         raise FileNotFoundError(old)
     if dst.exists():
-        raise ValueError("a note with this name already exists")
+        # Windows and macOS find "plan.md" under "Plan.md" too: only the capitals change, and that is a rename.
+        name = new.replace("\\", "/").strip().rsplit("/", 1)[-1]
+        name = name if name.lower().endswith(".md") else name + ".md"
+        if not (dst.samefile(src) and name != src.name and name.lower() == src.name.lower()):
+            raise ValueError("a note with this name already exists")
+        dst = dst.with_name(name)
     names = _resolver()
     me = _rel(src)
     linked = []
