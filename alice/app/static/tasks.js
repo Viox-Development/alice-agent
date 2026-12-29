@@ -99,7 +99,9 @@ function taskDialog(x) {
     save.addEventListener("click", async () => {
       const body = { name: v.name, responsibility: v.responsibility, trigger: v.trigger, tools: v.tools, permission: v.permission, role: v.role, notify: v.notify };
       if (v.template) body.template = v.template;
+      save.disabled = true;  // a second click would make the task twice
       const r = await taskCall(editing ? "update" : "create", editing ? Object.assign(body, { id: x.id }) : body);
+      save.disabled = !!taskNeeds(v);
       if (taskAfter(editing ? _("saved") : _("task created"))(r)) closeDialog();
     });
     row.append(cancel, save);
