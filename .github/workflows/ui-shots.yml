@@ -100,10 +100,7 @@ jobs:
       # Without the web version's own starter: two ordinary apps, so the pictures should come out alike.
       - name: Start the app and its web version
         run: |
-          start="scripts/web_app/run.py"
-          [ -f "$start" ] || start="scripts/ui_compare_demo.py --serve"
-          echo "$start"
-          python $start > start.json 2> server.log &
+          python scripts/web_app/run.py > start.json 2> server.log &
           for i in $(seq 1 180); do grep -q '"desktop_url"' start.json && exit 0; sleep 1; done
           tail -50 server.log
           exit 1

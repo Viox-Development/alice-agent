@@ -124,17 +124,6 @@ def test_client_swallows_socket_errors(monkeypatch):
 
 
 # ------------------------------------------------------------------ drawing
-class FakeCanvas:
-    def __init__(self):
-        self.ops: list[tuple[str, tuple, dict]] = []
-
-    def __getattr__(self, name):
-        def rec(*a, **kw):
-            self.ops.append((name, a, kw))
-
-        return rec
-
-
 ALL_KINDS = ({"kind": "arrow", "clock": 3, "text": "SAM", "severity": "warn"},
              {"kind": "edge", "clock": 6, "severity": "critical"},
              {"kind": "label", "text": "merhaba"}, {"kind": "card", "title": "ALICE", "text": "deneme"},
