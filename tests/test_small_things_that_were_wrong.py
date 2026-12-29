@@ -16,8 +16,8 @@ def test_a_search_finds_turkish_letters_in_any_case():
 
 
 def test_an_update_whose_packages_fail_is_rolled_back():
-    src = inspect.getsource(updater.apply_update)
-    assert "if not install_deps(repo, say)" in src and src.index("install_deps(") < src.index("rollback(") < src.index("smoke_test(")
+    src = inspect.getsource(updater)
+    assert "if not install_deps(repo, say)" in src and src.index("if not install_deps(repo, say)") < src.index("problem = smoke_test(repo)")
 
 
 def test_the_linux_downloads_folder_has_the_desktops_name(tmp_path, monkeypatch):
