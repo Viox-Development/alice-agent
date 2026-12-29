@@ -1328,6 +1328,7 @@ class Agent:
             self.checkpoints[len(self.messages)] = {}
             self.ctx.state["checkpoint"] = self.checkpoints[len(self.messages)]
         msg: dict[str, Any] = {"role": "user", "content": content}
+        self._turn_msg = msg
         if not self.is_child:
             from alice import selfaware
 
@@ -3307,6 +3308,11 @@ class Agent:
         self.__dict__["_flush_tools"] = True  # the conversation will be rewritten to the cache anyway: let the waiting tools in now
         self._shrink_old_outputs(force=True)  # for the same reason: the remaining old outputs are trimmed now, with no separate cache break
         self.checkpoints.clear()  # message indexes changed; old rewind points are invalid
+        running = self.ctx.state.get("checkpoint")
+        if self.busy and not self.is_child and running is not None:
+            # The running turn keeps recording: under its message's new number, or the summary's if that was folded in.
+            asked = getattr(self, "_turn_msg", None)
+            self.checkpoints[next((i for i, m in enumerate(self.messages) if m is asked), 1)] = running
         if self.on_step is not None:
             # Save right away: if messages written to the archive also stayed in the session file (the turn errors here
             # or ALICE restarts), they were reloaded at startup, compacted once more and written to the archive a second time.
