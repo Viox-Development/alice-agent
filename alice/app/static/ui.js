@@ -1190,7 +1190,15 @@ function pastedIn(text) {
   const p = (S.pasted || []).filter((x) => text.includes(x));
   return p.length ? { pasted: p } : {};
 }
+// Enter pressed again while the box's message is still on its way does nothing: it went out twice.
 async function submit(textArg) {
+  if (textArg !== undefined) return sendMessage(textArg);
+  const key = chatKey(), going = S.going || (S.going = new Set());
+  if (going.has(key)) return;
+  going.add(key);
+  try { await sendMessage(); } finally { going.delete(key); }
+}
+async function sendMessage(textArg) {
   if (textArg === undefined && S.textFiles.length && !(await filesReady())) return;
   const typed = input.value, key = chatKey();  // another chat can be open by the time the server answers
   const sentFiles = textArg === undefined ? S.textFiles.slice() : [];
@@ -1208,7 +1216,7 @@ async function submit(textArg) {
     return;
   }
   if (text.startsWith("/") && !images.length && !files.length && (await runCommand(text))) {
-    if (textArg === undefined) { input.value = ""; autosize(); }
+    if (textArg === undefined && input.value === typed) { input.value = ""; autosize(); }  // not what was typed since
     return;
   }
   if (textArg === undefined) remember(text);

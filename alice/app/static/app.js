@@ -1322,7 +1322,9 @@ function renderHistory(items) {
 async function loadHistory() {
   if (typeof isCloud === "function" && isCloud()) return loadCloudHistory();
   loadWorkflows();  // at the start and after a reconnect: events may have been missed
+  const key = chatKey();
   const items = await api("/api/history");
+  if (key && chatKey() !== key) return;  // another chat was opened meanwhile: it draws its own
   if (!(typeof isCloud === "function" && isCloud())) renderHistory(items);
 }
 
@@ -1565,9 +1567,13 @@ async function clearChat_() {
   const from = chatKey();
   const r = await api("/api/clear", {});
   if (!r.ok) { toast(r.error || _("Could not clear the conversation")); return false; }
+  const waiting = S.queue;  // queued: back into the box, not sent by itself into the emptied chat
+  S.queue = [];
   leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
   clearChat(); applyStatus(r); takeDraft(); loadSessions(); refreshChanges(); input.focus();  // the same chat: what was attached stays
+  S.queue = waiting;
+  queueBack();
   return true;
 }
 // The chat in front was deleted, here or on the phone: what is written on in it would not be kept. Both the answer and the event say so.
@@ -1604,12 +1610,14 @@ async function newChat() {
 async function rewindTo(mi, edit) {
   if (typeof isCloud === "function" && isCloud()) return;  // the computer would rewind its own chat, and its files
   if (S.busy) return toast(_("Stop the current job first"));
+  const key = chatKey();
   const ok = await confirmDialog(edit ? _("Edit the message") : _("Rewind to here"),
     _("The conversation goes back to before this message. Changes ALICE made with the file tools after it are undone (changes made with commands can't be undone)."),
     edit ? _("Edit") : _("Rewind"));
-  if (!ok) return;
+  if (!ok || chatKey() !== key) return;  // the server rewinds the chat in front, which is another one by now
   const r = await api("/api/rewind", { mi });
   if (!r.ok) return toast(r.error || _("Could not rewind"));
+  if (chatKey() !== key) return;  // another chat was opened meanwhile
   renderHistory(r.history);
   applyStatus(r);
   refreshChanges();
@@ -1637,7 +1645,7 @@ function editInline(wrap, text, mi) {
   const close = () => { box.remove(); wrap.classList.remove("editing"); };
   const go = async () => {
     const t = ta.value.trim();
-    if (!t) return;
+    if (!t || send.disabled) return;  // Enter again while the first is on its way
     send.disabled = cancel.disabled = true;
     if (!(await resendFrom(mi, t))) { send.disabled = cancel.disabled = false; return; }
   };
@@ -1655,13 +1663,24 @@ function editInline(wrap, text, mi) {
 // If ALICE is working, stop it first (waits at most ~10 sec for it to finish), then rewind and send the new text.
 async function resendFrom(mi, text) {
   if (typeof isCloud === "function" && isCloud()) return false;
+  const key = chatKey();
+  // Another chat was opened meanwhile: the new words are neither sent into it nor lost.
+  const elsewhere = () => {
+    if (chatKey() === key) return false;
+    const d = DRAFTS[key] || (DRAFTS[key] = { text: "", images: [], files: [], pasted: [], queue: [] });
+    d.text = [d.text, text].filter((t) => t && t.trim()).join("\n\n");
+    toast(_("Your edited message is waiting in that chat, not sent"));
+    return true;
+  };
   if (S.busy) {
     stop();
     for (let i = 0; i < 50 && S.busy; i++) { await new Promise((r) => setTimeout(r, 200)); await refreshStatus(); }
-    if (S.busy) { toast(_("ALICE hasn't stopped yet, try again in a moment")); return false; }
+    if (S.busy && chatKey() === key) { toast(_("ALICE hasn't stopped yet, try again in a moment")); return false; }
   }
+  if (elsewhere()) return false;
   const r = await api("/api/rewind", { mi });
   if (!r.ok) { toast(r.error || _("Could not edit")); return false; }
+  if (elsewhere()) return true;
   renderHistory(r.history);
   applyStatus(r);
   refreshChanges();

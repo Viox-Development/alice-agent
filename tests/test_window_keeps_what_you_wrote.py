@@ -144,7 +144,7 @@ let LEFT = "";
 
 def _switching() -> str:
     box = _box(*((("app.js", n) for n in ("leaveChat", "takeDraft", "resume", "clearChat_", "newChat", "leaveDeleted", "opening"))),
-               ("ui.js", "flushQueue"))
+               ("ui.js", "flushQueue"), ("ui.js", "queueBack"))
     return box.replace("const api = async (path, body) => {", "const api_ = async (path, body) => {") + _SWITCH + (
         "const api = server;\nconst OPENING = { clicks: 0, from: null };\ninput.focus = () => {};\n")
 
@@ -190,7 +190,8 @@ const box = () => [input.value, S.attachments.join(), S.textFiles.length];
 
 
 def _going(tmp_path, main: str) -> list:
-    code = _box(("app.js", "leaveChat"), ("app.js", "takeDraft"), ("app.js", "sentOut"), ("ui.js", "submit"), ("ui.js", "flushQueue"))
+    code = _box(("app.js", "leaveChat"), ("app.js", "takeDraft"), ("app.js", "sentOut"), ("ui.js", "submit"), ("ui.js", "sendMessage"),
+                ("ui.js", "flushQueue"))
     return _run(tmp_path, code.replace("const api =", "let api =") + _GOING, main)
 
 
