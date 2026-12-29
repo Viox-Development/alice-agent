@@ -39,6 +39,12 @@ beri **İzin ver** için telefonun kilidi açık olmalı.
 
 Bilgisayara ulaşılamazken yazdığın telefonda bekler, sonra kendiliğinden gider. Açtığın sohbetler okunur kalır.
 
+## Bir yanıtı bildir
+
+Yanıtın altındaki bayrak **Bu yanıtı bildir** kutusunu açar: bir sebep seç, istersen not ekle, yanıtın metni de gitsin
+istiyorsan kutuyu işaretli bırak. Göndermeden önce neyin gideceğini görürsün. Hesap sunucunu işleten kişiye gider (bulut
+sohbetlerinde ve tarayıcıda da); kimse alamıyorsa ALICE gönderilmediğini söyler.
+
 ## Aramalar
 
 Aramak için üstteki ALICE resmine bas. O da seni arayabilir: "yarım saat sonra beni ara", "bitince ara". Telefon

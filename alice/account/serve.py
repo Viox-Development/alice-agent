@@ -13,6 +13,7 @@ import signal
 import sys
 import threading
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,18 @@ def invitation(root: Path, keys: device.Store | None = None) -> str:
         return accounts.make_invite()
     finally:
         accounts.close()
+
+
+def reports(root: Path, keys: device.Store | None = None) -> str:
+    """The answers people reported (reports.py), for the server's owner to read; "" when there is none."""
+    accounts = store.AccountStore(database(root), server_secret(keys or device.default_store()))
+    try:
+        rows = accounts.reports()
+    finally:
+        accounts.close()
+    # One JSON object a line: what a person wrote can't draw anything on the owner's terminal.
+    return "\n".join(json.dumps({"account": account, "at": datetime.fromtimestamp(at).isoformat(timespec="seconds"),
+                                 "reason": reason, "note": note, "answer": answer}) for account, at, reason, note, answer in rows)
 
 
 def tidy(account_api: api.AccountAPI) -> None:

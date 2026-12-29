@@ -37,7 +37,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from alice.account import crypto, migrations, passwords, vault
+from alice.account import crypto, migrations, passwords, reports, vault
 from alice.account import devicelog as dl
 
 ACCESS_TTL = 15 * 60
@@ -672,6 +672,7 @@ class AccountStore:
         now = self._clock()
         with self._tx() as db:
             db.execute("DELETE FROM attempts WHERE at < ?", (now - 24 * 3600,))
+            db.execute("DELETE FROM reports WHERE at < ?", (now - reports.KEPT_FOR,))
             db.execute("DELETE FROM signins WHERE at < ?", (now - SIGNINS_KEPT,))
             db.execute("DELETE FROM tokens WHERE expires < ?", (now,))
             db.execute("DELETE FROM approvals WHERE expires < ?", (now,))
@@ -684,6 +685,22 @@ class AccountStore:
                     copy.unlink()
             except OSError:
                 pass  # in use or already gone: the next tidy looks again
+
+    def add_report(self, account: str, reason: str, note: str, answer: str) -> None:
+        """An answer the person reported (reports.py): a few an hour, and only the newest of an account are kept."""
+        with self._tx() as db:
+            if not self._attempt(db, "report", account, 10, 3600.0):
+                raise LimitError("Too many reports in a short time; try again later.")
+            db.execute("INSERT INTO reports (account, at, reason, note, answer) VALUES (?, ?, ?, ?, ?)",
+                       (account, self._clock(), reason, note, answer))
+            db.execute("DELETE FROM reports WHERE account = ? AND id NOT IN"
+                       " (SELECT id FROM reports WHERE account = ? ORDER BY id DESC LIMIT ?)",
+                       (account, account, reports.KEPT_EACH))
+
+    def reports(self) -> list[tuple[str, float, str, str, str]]:
+        """(account, at, reason, note, answer) of every report kept, oldest first."""
+        with self._lock:
+            return [tuple(r) for r in self._rows("SELECT account, at, reason, note, answer FROM reports ORDER BY id")]
 
     def account_id(self, name: str) -> str | None:
         row = self._row("SELECT id FROM accounts WHERE name = ?", (name.strip().lower(),))

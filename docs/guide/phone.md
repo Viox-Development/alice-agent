@@ -40,6 +40,12 @@ Android 12 on, **Allow** needs the phone to be unlocked.
 What you write while the computer can't be reached waits on the phone and goes out by itself later. Chats you opened stay
 readable.
 
+## Report an answer
+
+The flag under an answer opens **Report this answer**: choose a reason, add a note if you like, and leave the box ticked
+if the answer's text should go too. You see what will be sent before you send it. It goes to whoever runs your account
+server (in cloud chats and in the browser too); if nobody can get it, ALICE says it wasn't sent.
+
 ## Calls
 
 Press ALICE's picture at the top to call her. She can call you too: "call me in half an hour", "call me when it's done".

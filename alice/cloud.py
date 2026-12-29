@@ -5,6 +5,7 @@ Usage:
   alice server list                   accounts on this server, their size and whether they may run commands
   alice server tools <account> on|off   let an account's cloud chats run commands and code here, or not
   alice server invite                 a code that opens one account without mail or Google sign-in
+  alice server reports                answers people reported, one JSON line each
   alice server add <account>          make the folder of a new account (lower-case letters, digits, - and _)
   alice server remove <account> [--yes]   delete an account for good: its core, folder, rows and workspace
   alice server account <account> [--once]   run one account's core (the server starts this itself)
@@ -728,6 +729,11 @@ def server_cmd(argv: list[str]) -> int:
             marker.touch(mode=0o600)
             marker.write_text(hosts.REFUSED, encoding="utf-8")
             print(_("{account} can chat in the cloud and in the browser, without commands or code", account=argv[1]))
+        return 0
+    if sub == "reports" and len(argv) == 1:
+        from alice.account import serve
+
+        print(serve.reports(alice_home()) or _("Nobody has reported an answer."))
         return 0
     if sub == "invite" and len(argv) == 1:
         from alice.account import serve

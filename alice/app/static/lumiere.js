@@ -94,6 +94,7 @@ function aiActions(root, text, source) {
   const strip = luActions(root, [
     ["copy", _("Copy"), () => copyText(text)],
     [IC.down, _("Didn't like it"), () => luDislike(root, strip, text)],
+    [REPORT_FLAG, _("Report this answer"), () => reportAnswer(text)],
   ]);
   if (source) strip.appendChild(el("span", "lu-source", source));
 }

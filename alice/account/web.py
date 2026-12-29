@@ -521,6 +521,8 @@ class Web:
             return self._cloud(h, browser, asked.removeprefix("/api/cloud/"), query)
         if rule == "push":
             return self._push(h, browser)
+        if rule == "report":
+            return self._report(h, browser)
         if rule == "connect":
             return self._connect(h, browser)
         inline = asked in rules.OPENS and urllib.parse.parse_qs(query).get("inline") == ["1"]
@@ -658,6 +660,18 @@ class Web:
                 except PushError:
                     raise _Refuse(400, "bad_push", _("This browser's notification service isn't one that ALICE can use.")) from None
         self._json(h, 200, {"ok": True, **self.push.about(browser)})
+
+    def _report(self, h: Any, browser: Browser) -> None:
+        """/api/report: an answer the person reported. It stays with the account server, not with their ALICE."""
+        from alice.account.api import _Fail
+
+        try:
+            answer = self.api.take_report(browser.account, self._json_body(h))
+        except _Fail as e:
+            raise _Refuse(e.status, "bad_request", str(e)) from None
+        except store.LimitError as e:
+            raise _Refuse(429, "limit", str(e)) from None
+        self._json(h, 200, answer)
 
     def _connect(self, h: Any, browser: Browser) -> None:
         """/api/connect/auth: the service's page to open, for a trip that only this browser can end."""

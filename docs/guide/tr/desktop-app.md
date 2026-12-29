@@ -55,6 +55,8 @@ Mesajının altında durumunu görürsün: **Sırada**, **İletildi** ya da **Ok
 * Dosya değişiklikleri renkli farklarla, komutlar çıktısıyla görünür.
 * Onayın gerekince bir kart sorar. 1'den 4'e tuşlarla cevap verebilirsin.
 * Cevabın altındaki **Beğenmedim** onu bir [test](coding.md#hataları-teste-çevir) olarak saklar.
+* **Bu yanıtı bildir** (bayrak) rahatsız edici ya da yanlış bir yanıt içindir. Bir sebep seçer, gönderilecek olanı
+  görür ve onaylarsın; hesap sunucunu işleten kişiye gider. Öyle bir sunucu yoksa bu bilgisayarda kalır, ALICE de bunu söyler.
 
 ## Geri al
 

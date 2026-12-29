@@ -191,6 +191,20 @@ workspace. The command asks for the ID again; `--yes` skips that. If a part coul
 that finishes the job. `accounts-removed/<id>` stays, so that nothing brings the account back. Backups keep a deleted
 account until they are 7 days old, the copies an update makes up to 14 days.
 
+### Reported answers
+
+Under every answer there is **Report this answer** (Google Play asks this of an app that shows what a model wrote). The
+person chooses a reason, may add a note, sees what will be sent and confirms; the answer's text goes only with its box
+ticked. The account server keeps the reason, the note, that text, the account and the time: at most 50 per account and
+10 an hour, for 180 days, and they go with the account. Read them with:
+
+```bash
+sudo -u alice env ALICE_HOME=/var/lib/alice ALICE_KEY_FILE=/etc/alice/device.key /opt/alice/venv/bin/alice server reports
+```
+
+If you publish a privacy notice (`notice`), say this in it. A computer that isn't signed in, or whose account server is
+older than this, keeps the report in its own `~/.alice/reports.jsonl` and says that it wasn't sent.
+
 ### Codes by e-mail
 
 Any mailbox or mail service with SMTP over TLS does. This asks for the address and its password, signs in once to see that

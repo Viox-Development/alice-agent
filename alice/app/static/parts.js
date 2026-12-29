@@ -216,3 +216,88 @@ function prettyModel(ref) {
   const named = parts.map((w) => up[w] || w[0].toUpperCase() + w.slice(1));
   return named[0] === "GPT" && named.length > 1 ? "GPT-" + named.slice(1).join(" ") : named.join(" ");
 }
+
+/* ------------------------------------------------------------------ reporting an answer (alice/account/reports.py)
+   Google Play asks for this of an app that shows what a model wrote. Nothing leaves by itself: the box shows what will be
+   sent, and only its Send button sends it. A sheet on the phone, a dialog on the computer. */
+const REPORT_FLAG = '<path d="M5 21V4M5 4h13l-3 4 3 4H5"/>';
+const REPORT_MOST = 16000;  // characters of the answer that go (reports.MAX_ANSWER)
+function reportForm(box, text, close) {
+  const answer = String(text || "").slice(0, REPORT_MOST);
+  const reasons = [["offensive", _("Offensive")], ["sexual", _("Sexual")], ["dangerous", _("Dangerous")],
+    ["wrong", _("Wrong")], ["other", _("Something else")]];
+  const why = el("fieldset", "rp-why");
+  why.appendChild(el("legend", "", _("Why?")));
+  for (const [value, label] of reasons) {
+    const line = el("label", "rp-line"), radio = el("input");
+    radio.type = "radio";
+    radio.name = "rp-reason";
+    radio.value = value;
+    line.append(radio, el("span", "", label));
+    why.appendChild(line);
+  }
+  const noteLabel = el("label", "rp-note"), note = el("textarea", "at-field");
+  note.rows = 2;
+  note.maxLength = 1000;
+  noteLabel.append(el("span", "", _("Note (optional)")), note);
+  const withLine = el("label", "rp-line"), withText = el("input");
+  withText.type = "checkbox";
+  withText.checked = true;
+  withLine.append(withText, el("span", "", _("Send the answer's text too")));
+  const preview = el("div", "rp-preview");
+  preview.tabIndex = 0;
+  preview.setAttribute("role", "group");
+  preview.setAttribute("aria-label", _("This will be sent"));
+  const status = el("p", "at-note");
+  status.setAttribute("role", "status");
+  const cancel = el("button", "at-btn", _("Cancel")), send = el("button", "at-btn is-p", _("Send report"));
+  cancel.type = send.type = "button";
+  cancel.addEventListener("click", close);
+  const picked = () => why.querySelector("input:checked");
+  const draw = () => {
+    const rows = [[_("Reason"), picked() ? picked().parentElement.textContent : "—"]];
+    if (note.value.trim()) rows.push([_("Note"), note.value.trim()]);
+    rows.push([_("Answer text"), withText.checked ? answer : _("not sent")]);
+    preview.replaceChildren(...rows.map(([name, value]) => {
+      const p = el("p");
+      p.append(el("b", "", name + ": "), el("span", "", value));
+      return p;
+    }));
+    send.disabled = !picked();
+  };
+  for (const n of [why, note, withText]) n.addEventListener(n === note ? "input" : "change", draw);
+  send.addEventListener("click", async () => {
+    send.disabled = true;
+    status.textContent = _("Sending…");
+    const r = await api("/api/report", { reason: picked().value, note: note.value.trim(), answer: withText.checked ? answer : "" });
+    if (r && r.ok && r.sent) { close(); toast(_("Report sent. Thank you.")); return; }
+    if (r && r.ok && r.saved) {
+      status.textContent = _("It wasn't sent to anyone: there is no account server that takes reports. It is only saved on the computer, in {path}.", { path: r.saved });
+      cancel.textContent = _("Close");
+      send.hidden = true;
+      return;
+    }
+    status.textContent = r && r.error ? r.error : _("The report wasn't sent.");
+    send.disabled = false;
+  });
+  const acts = el("div", "rp-acts");
+  acts.append(cancel, send);
+  box.append(el("h3", "", _("Report this answer")), why, noteLabel, withLine,
+    el("p", "at-note", _("This will be sent, with your account and the time, to whoever runs your account server:")),
+    preview, status, acts);
+  draw();
+}
+function reportAnswer(text) {
+  if (typeof openSheet === "function") {  // the phone: its own sheet, which Back knows
+    openSheet((c) => { c.classList.add("is-kept", "rp-box"); reportForm(c, text, () => closeSheet(null)); });
+    return;
+  }
+  const dialog = el("dialog", "rp-box rp-dialog");
+  dialog.setAttribute("aria-label", _("Report this answer"));
+  // Escape closes this box only, not also what the page does with it
+  dialog.addEventListener("keydown", (e) => { if (e.key === "Escape") e.stopPropagation(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  reportForm(dialog, text, () => dialog.close());
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}

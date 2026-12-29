@@ -26,6 +26,7 @@ account can't reach another account's core. The answers have the shapes of the P
                                      {ok, id, got, done}; a file of any kind in pieces of at most MAX_PIECE bytes
                                      (base64), as the PC's /api/upload (alice/app/attachments.py)
   POST stop     {sid?}               {ok}
+  POST report   {reason, note?, answer?}  {ok, sent}; an answer the person reported (alice/account/reports.py)
   POST move/in {file}, move/out {sid}, move/done {sid, to, rev}
                                      a chat that moves to or from a PC of the account (alice/account/cloud_moves.py)
 
@@ -62,6 +63,7 @@ POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached
                                  "send": {"sid", "text", "client_message_id", "images", "files"},
                                  "upload": {"id", "name", "size", "offset", "data", "cancel"},
                                  "session/delete": {"id"}, "model": {"sid", "ref"},
+                                 "report": {"reason", "note", "answer"},  # answered by api.py, never the core
                                  "move/in": {"file"}, "move/out": {"sid"}, "move/done": {"sid", "to", "rev"}}
 REF_RX = re.compile(r"[A-Za-z0-9_.-]{1,64}:[^\s\x00-\x1f]{1,200}")  # provider:model
 # Chat ids are alice.session.new_session_id()'s: 20261217-170000-k3f9 (older ones end in -2, -3 or nothing).

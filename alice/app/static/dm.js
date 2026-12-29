@@ -68,7 +68,9 @@ function dmAgent() {
   const sheet = el("div", "lu-hers");
   const prose = el("div", "a dm-a");
   sheet.appendChild(prose);
-  root.appendChild(sheet);
+  const flag = luIconBtn(REPORT_FLAG, _("Report this answer"), () => reportAnswer(prose.innerText));
+  flag.classList.add("rp-flag");
+  root.append(sheet, flag);
   return { root, prose };
 }
 const _dmAddNode = addNode;

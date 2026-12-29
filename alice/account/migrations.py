@@ -245,7 +245,20 @@ def _pushes(db: sqlite3.Connection) -> None:
     _script(db, _V4)
 
 
-STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_first, _strict, _browsers, _pushes)
+# Step 5: answers a person reported (reports.py), for whoever runs the server. They go with the account.
+_V5 = """
+CREATE TABLE reports (
+    id INTEGER PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, at REAL NOT NULL,
+    reason TEXT NOT NULL, note TEXT NOT NULL, answer TEXT NOT NULL
+) STRICT;
+"""
+
+
+def _reports(db: sqlite3.Connection) -> None:
+    _script(db, _V5)
+
+
+STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_first, _strict, _browsers, _pushes, _reports)
 LATEST = len(STEPS)
 
 

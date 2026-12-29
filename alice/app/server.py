@@ -6341,6 +6341,10 @@ def make_handler(state: AppState):
                     new = record_feedback(str(d.get("say", ""))[:4000], str(d.get("reply", ""))[:4000],
                                           str(d.get("note", ""))[:1000], source="uygulama")
                     return self._json({"ok": True, "added": new})
+                if p == "/api/report":
+                    from alice.app import report_answer
+
+                    return self._json(report_answer.take(state.account.client(), d))
                 if p.startswith("/api/call/"):
                     return self._json(state.call_action(p.rsplit("/", 1)[1], d))
                 if p.startswith("/api/cliproxy/"):

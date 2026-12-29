@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from alice.account import crypto, pages, passwords, store, vault
+from alice.account import crypto, pages, passwords, reports, store, vault
 from alice.account import envelope as ev
 from alice.account import gateway as gw
 from alice.account.google_tools import GoogleTools
@@ -211,6 +211,8 @@ class AccountAPI:
                 self.check_size(headers, len(body))
             if path.startswith("/v1/app/"):
                 account, device = self._approved(method, path, headers, body)
+                if method.upper() == "POST" and path == "/v1/app/api/v1/report":  # kept here, not in the core
+                    return Response(200, self.take_report(account, load_json(body)))
                 from alice.account.cloud_app import dispatch
 
                 token = headers["authorization"][7:]
@@ -278,6 +280,7 @@ class AccountAPI:
             ("POST", "/v1/devices/invite"): self._invite,
             ("POST", "/v1/devices/join"): self._join,
             ("POST", "/v1/devices/note"): self._note,
+            ("POST", "/v1/report"): self._report,
             ("POST", "/v1/browsers/end"): self._end_browsers,
             ("GET", "/v1/account"): self._account,
             ("POST", "/v1/account/ways/remove"): self._remove_way,
@@ -544,6 +547,19 @@ class AccountAPI:
         account, device = self._auth(method, path, headers, body)
         self.store.set_note(account, device.id, _blob(data.get("note")))
         return {}
+
+    def _report(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, _device_ = self._approved(method, path, headers, body)
+        return self.take_report(account, data)
+
+    def take_report(self, account: str, data: Any) -> dict[str, Any]:
+        """An answer the person reported, from a device or from ALICE in a browser (web.py)."""
+        try:
+            reason, note, answer = reports.clean(data if isinstance(data, dict) else {})
+        except ValueError as e:
+            raise _Fail(400, str(e)) from None
+        self.store.add_report(account, reason, note, answer)
+        return {"ok": True, "sent": True}
 
     # The account itself ------------------------------------------------------------------------------------------
     def _account(self, method, path, headers, body, data, address) -> dict[str, Any]:
