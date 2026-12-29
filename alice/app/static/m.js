@@ -540,7 +540,10 @@ function stateUrl() { return "/api/state" + (S.sid ? "?sid=" + encodeURIComponen
 let ownStateTimer = 0;
 function refreshOwnState() {
   clearTimeout(ownStateTimer);
-  ownStateTimer = setTimeout(() => api(stateUrl()).then((st) => { if (st && st.session !== undefined) applyStatus(st); }), 120);
+  ownStateTimer = setTimeout(() => {
+    const sid = S.sid;  // an answer that comes after another chat was opened is that other chat's
+    api(stateUrl()).then((st) => { if (st && st.session !== undefined && S.sid === sid) applyStatus(st); });
+  }, 120);
 }
 function applyStatus(st) {
   if (!st) return;
