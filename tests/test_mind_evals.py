@@ -209,3 +209,11 @@ def test_one_command_starts_it_and_a_copy_without_the_list_says_so(monkeypatch, 
     assert ae.eval_cmd(["--live"]) == 0 and asked == [["--gemini"]]
     monkeypatch.setattr(ae, "__file__", str(tmp_path / "alice" / "evals.py"))
     assert ae.eval_cmd(["--live"]) == 1 and "alice update" in capsys.readouterr().out
+
+
+def test_turning_it_down_is_not_a_level_set_blind():
+    case = next(h for h in CASES if h.id == "pause-it-and-turn-it-down").case(1)
+    case.world.do("media", {"action": "play_pause"})
+    case.world.do("media", {"action": "set_volume", "percent": 100})
+    assert not case.done(case.world, "Oldu.")
+
