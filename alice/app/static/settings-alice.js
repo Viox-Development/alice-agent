@@ -34,7 +34,7 @@ SX_DRAW.general = async () => {
   const buddy = sxSection(page, "BUDDY");
   buddy.append(
     sxLine("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
-      sxSwitch(v["buddy.enabled"] !== false, async (on) => {
+      sxSwitch(v["buddy.enabled"] !== false && !(window.buddyHidden && window.buddyHidden()), async (on) => {
         const ok = await sxSet("buddy", "enabled", on, "BUDDY");
         if (!ok) return false;
         if (on && window.buddyShow) window.buddyShow();

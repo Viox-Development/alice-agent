@@ -619,7 +619,7 @@ function renderThread(det, m, d) {
   if (!isLead) {
     const tabs = el("div", "pd-tabs");
     const tabsList = [["chat", _("Conversation")], ["diff", _("Changes{files}", { files: m.files && m.files.length ? " · " + m.files.length : "" })]];
-    if ((m.councils || []).length) tabsList.push(["council", `Kurul · ${m.councils.length}${m.council_running ? " …" : ""}`]);
+    if ((m.councils || []).length) tabsList.push(["council", `${_("Council")} · ${m.councils.length}${m.council_running ? " …" : ""}`]);
     for (const [k, label] of tabsList) {
       const b = el("button", "pd-tab" + ((pr.tab || "chat") === k ? " on" : ""), label);
       b.addEventListener("click", () => { pr.tab = k; refreshProject(); });
@@ -657,7 +657,7 @@ function renderThread(det, m, d) {
   ta.placeholder = isLead ? _("Write to Alice: new work, a change of direction, a question…") :
     ["running", "waiting", "asking"].includes(m.status) ? _("Write to {name} (it sees it on its next step)…", { name: m.name }) : _("Write to {name}: it continues where it left off…", { name: m.name });
   const go = el("button", "btn primary", _("Send"));
-  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; await projectAction("send", m.name, v); };
+  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; if (!(await projectAction("send", m.name, v)) && !ta.value) ta.value = v; };
   go.addEventListener("click", send);
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 160) + "px"; });
@@ -1172,7 +1172,7 @@ function renderTeamLog(det, d) {
   }
   const ta = el("textarea"); ta.rows = 1; ta.placeholder = _("Write to the team…"); ta.dataset.k = "logsay";
   const go = el("button", "btn primary", _("Send"));
-  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; await projectAction("send", sel.value, v); };
+  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; if (!(await projectAction("send", sel.value, v)) && !ta.value) ta.value = v; };
   go.addEventListener("click", send);
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   say.append(sel, ta, go);
@@ -1219,11 +1219,11 @@ function agentCard(spec, n) {
   spec = spec || {};
   const box = el("div", "np-agent");
   const top = el("div", "np-row");
-  const nm = txt(spec.name || "", "ad"); nm.className = "nm";
+  const nm = txt(spec.name || "", _("name")); nm.className = "nm";
   const model = txt(spec.model || "auto", _("auto: the best model for the job"), "npModels");
   const th = sel(THINK_OPTS, spec.thinking || "default");
   const iso = sel(PLACE_OPTS, spec.isolation || "shared");
-  top.append(el("span", "np-n", String(n || "")), field("Ad", nm), field("Model", model), field(_("Thinking level"), th), field(_("Workplace"), iso));
+  top.append(el("span", "np-n", String(n || "")), field(_("Name"), nm), field("Model", model), field(_("Thinking level"), th), field(_("Workplace"), iso));
   const x = el("button", "act"); x.title = _("Remove"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
   x.addEventListener("click", () => box.remove());
   top.appendChild(x);
@@ -1372,7 +1372,12 @@ function projectDialog(project) {
         b.title = `${_("{n} agents", { n: (t.agents || []).length })} · ${(t.goal || "").slice(0, 120)}`;
         b.addEventListener("click", () => fill(t));
         const x = el("button", "x", "×"); x.title = _("Delete the template"); x.setAttribute("aria-label", x.title);
-        x.addEventListener("click", async () => { await api("/api/project/template/delete", { name: t.name }); c.remove(); });
+        x.addEventListener("click", async () => { 
+          if (!(await confirmDialog(_("Delete the template?"), t.name, _("Delete")))) return;
+          const r = await api("/api/project/template/delete", { name: t.name });
+          if (!r || r.ok === false) return toast((r && r.error) || _("Could not delete"));
+          c.remove();
+        });
         c.append(b, x);
         mine.appendChild(c);
       }

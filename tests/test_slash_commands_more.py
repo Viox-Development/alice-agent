@@ -318,6 +318,7 @@ def _run(tmp_path: Path, code: str, main: str) -> list:
 
 
 _DESK = r"""
+const chatKey = () => "s1";
 const S = { busy: BUSY, status: { session: "s1" }, sessions: [{ id: "s1", title: "Eski" }] };
 const PREFS = { theme: "dark" };
 const RECAP = "Testler geçti.";

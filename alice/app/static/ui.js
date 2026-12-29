@@ -374,9 +374,27 @@ async function hideModel(name, hidden, label) {
 }
 // Settings → Models itself lives in settings-alice.js.
 async function pinModel(ref, role = "brain") {
-  await api("/api/model", { role, ref });
+  const r = await api("/api/model", { role, ref });
   await refreshStatus();
+  if (r && r.ok === false) return toast(r.error || _("Could not save"));
   toast(ref === "reset" ? _("Automatic model choice") : _("Model pinned: {model}", { model: shortModel(ref) }));
+}
+
+// "/model opus": the one model with that name; when several or none have it, the list, filtered by what was written.
+async function modelNamed(name) {
+  if (/^(reset|auto|automatic|otomatik)$/i.test(name)) return pinModel("reset");
+  if (name.includes(":")) return pinModel(name);
+  const all = isCloud() ? null : await api("/api/models/all");
+  const want = name.trim().toLowerCase();
+  const refs = ((all && all.providers) || []).filter((p) => p.enabled && !p.hidden)
+    .flatMap((p) => p.models.filter((x) => !x.hidden && !x.twin && x.chat !== false).map((x) => x.ref));
+  const same = refs.filter((r) => r.toLowerCase().split(":").pop() === want);
+  const hits = same.length ? same : refs.filter((r) => r.toLowerCase().includes(want));
+  if (hits.length === 1) return pinModel(hits[0]);
+  await modelMenu(null, true);
+  const find = $(".menu-find");
+  if (find && hits.length) { find.value = name; find.dispatchEvent(new Event("input")); }
+  if (!isCloud() && !hits.length) toast(_("No model is called \"{name}\"", { name }));
 }
 
 /* =================================================================== dialoglar */
@@ -953,7 +971,7 @@ async function runCommand(text) {
       return true;
     case "plan": setMode("plan"); toast(_("Plan mode: only reads and writes a plan")); return true;
     case "model":
-      if (arg) pinModel(arg.includes(":") ? arg : "reset"); else modelMenu();
+      if (arg) await modelNamed(arg); else modelMenu();
       return true;
     case "think": case "effort":
       if (arg === "ultracode") setUltracode(!S.status.ultracode);
@@ -1001,7 +1019,9 @@ async function moreCommand(cmd, arg) {
     case "status": case "context": openPanel("context"); return true;
     case "diff": openPanel("changes"); return true;
     case "recap": {
+      const asked = chatKey();
       const r = await api("/api/recap");
+      if (asked !== chatKey()) return true;  // another chat was opened meanwhile
       if (!r || !r.text) { toast(_("Nothing to sum up yet")); return true; }
       const card = el("div", "btw-card recap");  // the "While you were away" card, asked for
       card.append(el("div", "btw-q", _("Recap")), el("div", "btw-a", r.text));
@@ -1204,7 +1224,7 @@ async function submit(textArg) {
   }
   if (S.busy && (text.startsWith("/") || files.length)) {
     // commands need a new turn, and files don't go into running work: they run when the work is done
-    S.queue.push({ text, images, files, ...pasted });
+    S.queue.push({ text, images, files, chips: S.textFiles, ...pasted });
     drawQueue();
   } else if (S.busy) {
     // Pass it to the running work (steer): ALICE sees it at the next step, without waiting for the work to end. If the turn ended
@@ -1216,7 +1236,7 @@ async function submit(textArg) {
     if (!r.ok) {
       // The voice assistant may have started work at the same moment: don't lose the message, queue it.
       if (/çalışıyor|busy|already running|running right now/i.test(r.error || "")) {
-        S.queue.push({ text, images, files, ...pasted }); drawQueue();
+        S.queue.push({ text, images, files, chips: S.textFiles, ...pasted }); drawQueue();
         await refreshStatus();
         if (!S.busy) flushQueue();
       }
@@ -1258,12 +1278,27 @@ function drawQueue() {
 }
 async function flushQueue() {
   if (S.busy || !S.queue.length || (typeof isCloud === "function" && isCloud())) return;
-  const item = S.queue.shift();
+  const item = S.queue.shift(), queue = S.queue;
   drawQueue();
-  const r = await api("/api/send", item);
-  if (!r.ok) toast(r.error || _("Could not send the queued message"));
+  const r = await api("/api/send", Object.assign({}, item, { chips: undefined }));
+  if (r && r.ok) return;
+  queue.unshift(item);  // it stays in line: the next end of a turn tries again
+  drawQueue();
+  toast((r && r.error) || _("Could not send the queued message"));
 }
-function stop() { if (typeof isCloud === "function" && isCloud()) return cloudStop(); api("/api/stop", {}); S.queue = []; drawQueue(); }
+function stop() { if (typeof isCloud === "function" && isCloud()) return cloudStop(); api("/api/stop", {}); queueBack(); }
+// Stop also stops what waits in line, but it isn't thrown away: it is back in the box.
+function queueBack() {
+  const q = S.queue;
+  S.queue = [];
+  drawQueue();
+  if (!q.length) return;
+  input.value = [...q.map((x) => x.text), input.value].filter((t) => t && t.trim()).join("\n\n");
+  S.attachments = [...q.flatMap((x) => x.images || []), ...S.attachments];
+  S.textFiles = [...q.flatMap((x) => x.chips || []), ...S.textFiles];
+  drawAttachments();
+  autosize();
+}
 
 input.addEventListener("input", () => { autosize(); updatePopup(); });
 input.addEventListener("click", updatePopup);

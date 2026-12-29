@@ -195,7 +195,10 @@ class QuickBar:
 
     def open(self, text: str = "", image: str | None = None, autosend: bool = False, listen: bool = False) -> None:
         now = time.monotonic()
-        if self.last_open and now - self.last_open > IDLE_NEW and not (self.state.agent.busy or self.state._queued):
+        from alice.app import host
+
+        # with ALICE's window open the chat in front is the one being read there: it isn't swapped under the user
+        if self.last_open and now - self.last_open > IDLE_NEW and not (self.state.agent.busy or self.state._queued or host.window_open()):
             self.state.new_session()
         self.last_open = now
         pending = {k: v for k, v in {"text": text, "image": image, "autosend": autosend, "listen": listen}.items() if v}

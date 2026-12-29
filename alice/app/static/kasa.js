@@ -757,14 +757,32 @@ function kasaInlineTitle(tab) {
 }
 
 /* ------------------------------------------------------------------ reading view */
-function kasaRender(text, path) {
+// Runs `change` over the note without its code: a [[link]] or a #tag inside a code block is code.
+function kasaOutsideCode(src, change) {
+  const kept = [];
+  const bare = src.replace(/^(\s*)(```+|~~~+)[^\n]*\n[\s\S]*?(?:^\s*\2[`~]*[ \t]*$|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\3(?!`)/gm, (m) => `\uE000${kept.push(m) - 1}\uE001`);
+  return change(bare).replace(/\uE000(\d+)\uE001/g, (_m, i) => kept[+i]);
+}
+// The part of a note under one heading, up to the next one of its rank.
+function kasaPart(text, heading) {
+  const lines = text.split("\n"), want = heading.trim().toLowerCase();
+  const rank = (l) => { const m = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/); return m ? [m[1].length, m[2].trim().toLowerCase()] : null; };
+  const from = lines.findIndex((l) => { const h = rank(l); return h && h[1] === want; });
+  if (from < 0) return text;
+  const level = rank(lines[from])[0];
+  const to = lines.findIndex((l, i) => { const h = i > from && rank(l); return h && h[0] <= level; });
+  return lines.slice(from, to < 0 ? undefined : to).join("\n");
+}
+// inside: the notes this one is shown in. One that shows itself (![[A]] in A) would go on for ever.
+function kasaRender(text, path, inside = []) {
   let src = String(text || "").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");  // front matter: shown as tags above
   if (path) src = src.replace(/^#\s+(.+)\r?\n/, (m, t) => (t.trim() === kasaStem(path) ? "" : m));  // the inline title shows it
   // Obsidian syntax: ![[embeds]], [[links]], ==highlights==, %%comments%%, - [ ] tasks, #tags, > [!callouts]
   src = src.replace(/%%[\s\S]*?%%/g, "");
-  src = src.replace(/!\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g, (_m, target) => {
+  src = kasaOutsideCode(src, (src) => {
+  src = src.replace(/!\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g, (_m, target, head) => {
     const p = kasaResolve(target);
-    return p ? `\n\n<div class="kasa-embed" data-embed="${encodeURIComponent(p)}"></div>\n\n` : `<span class="kasa-missing">${target.replace(/[<>]/g, "")}</span>`;
+    return p ? `\n\n<div class="kasa-embed" data-embed="${encodeURIComponent(p)}" data-part="${encodeURIComponent((head || "").slice(1))}"></div>\n\n` : `<span class="kasa-missing">${target.replace(/[<>]/g, "")}</span>`;
   });
   src = src.replace(/\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]/g, (_m, target, head, alias) => {
     const p = kasaResolve(target);
@@ -774,7 +792,9 @@ function kasaRender(text, path) {
   });
   src = src.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
   src = src.replace(/^(\s*[-*+]\s+)\[([ xX/-])\]\s+/gm, (_m, lead, s) => lead + (s === " " ? "☐ " : s === "/" ? "◐ " : s === "-" ? "⊘ " : "☑ "));
-  src = src.replace(/(^|[ \t])#([^\W\d_][\w\-/]*)/gmu, (m, pre, t) => `${pre}[#${t}](#kasatag=${encodeURIComponent(t)})`);
+  src = src.replace(/(^|[ \t])#(\p{L}[\p{L}\p{N}_\-/]*)/gmu, (m, pre, t) => `${pre}[#${t}](#kasatag=${encodeURIComponent(t)})`);
+  return src;
+  });
   const box = el("div");
   box.append(renderMd(src));
   for (const a of box.querySelectorAll("a[href]")) {
@@ -820,7 +840,14 @@ function kasaRender(text, path) {
     const head = el("button", "kasa-embed-title", kasaLabel(kasaStem(p)));
     head.addEventListener("click", () => kasaOpen(p));
     e.append(head);
-    kasaFetch(p).then((r) => { if (r && r.ok) { const inner = el("div", "kasa-embed-body"); inner.append(kasaRender(r.content.slice(0, 4000))); e.append(inner); } });
+    const around = path ? [...inside, path] : inside, part = decodeURIComponent(e.dataset.part || "");
+    if (around.includes(p) || around.length > 4) continue;  // its title alone, to open it
+    kasaFetch(p).then((r) => {
+      if (!r || !r.ok) return;
+      const inner = el("div", "kasa-embed-body");
+      inner.append(kasaRender((part ? kasaPart(r.content, part) : r.content).slice(0, 4000), p, around));
+      e.append(inner);
+    });
   }
   return box;
 }

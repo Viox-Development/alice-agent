@@ -1007,7 +1007,7 @@ function onChoice(ev) {
   const picked = new Set();
   (ev.options || []).forEach((o, i) => {
     const [label, desc] = String(o).split(" — ");
-    const b = el("button", "btn" + (i === 0 ? " primary" : ""));
+    const b = el("button", "btn" + (i === 0 && !ev.multi ? " primary" : ""));  // of several, filled means picked
     b.append(document.createTextNode(label), el("kbd", "", String(i + 1)));
     if (desc) b.title = desc;
     b.addEventListener("click", () => {
@@ -1304,7 +1304,7 @@ function renderHistory(items) {
   if (start > 0) add(earlierButton(start), true);
   for (const it of HIST.items.slice(start)) {
     if (it.type === "user") {
-      const row = addUser(it.text, it.mi); remember(it.text); if (it.reactions) showReactions(row, it.reactions);
+      const row = addUser(it.text, it.mi, null, it); remember(it.text); if (it.reactions) showReactions(row, it.reactions);
       if (it.rids && typeof wvMarkReceipt === "function") wvMarkReceipt(it.rids, it.receipt, it.text);
     }
     else if (it.type === "report") addReport(it);
@@ -1479,11 +1479,36 @@ function markSessions() {
 }
 // On a chat switch: the front chat's pending messages must not go to the new one, nor its turn summary be written there.
 // The busy state is dropped quietly; the new chat's state arrives through applyStatus.
+// What was typed, attached or queued stays with the chat it was written in (takeDraft gives it back there): it used to be sent
+// to whatever chat was opened next, or, when it was queued, to be thrown away.
+const DRAFTS = {};
+const chatKey = () => (typeof isCloud === "function" && isCloud() ? "cloud:" + CLOUD.sid : S.status.session || "");
 function leaveChat() {
-  S.queue = [];
-  if (typeof drawQueue === "function") drawQueue();
+  const text = input.value.startsWith("/") ? "" : input.value;  // a command such as /new is what leads away
+  if (text.trim() || S.attachments.length || S.textFiles.length || S.queue.length) {
+    DRAFTS[chatKey()] = { text, images: S.attachments, files: S.textFiles, pasted: S.pasted, queue: S.queue };
+  }
+  if (S.queue.length) toast(_("The queued message waits in that chat until you open it again"));
+  input.value = ""; S.attachments = []; S.textFiles = []; S.pasted = []; S.queue = [];
+  drawAttachments();
+  autosize();
+  drawQueue();
+  if (typeof LD !== "undefined" && LD.peek) { LD.peek.at = 0; LD.peek.subs = null; }  // that chat's subagents
   S.busy = false;
   setBusy(false);
+}
+// After applyStatus of the chat that was opened.
+function takeDraft() {
+  const d = DRAFTS[chatKey()];
+  if (!d) return;
+  delete DRAFTS[chatKey()];
+  if (!input.value) input.value = d.text;
+  S.attachments = d.images.concat(S.attachments); S.textFiles = d.files.concat(S.textFiles); S.pasted = d.pasted;
+  S.queue = d.queue.concat(S.queue);
+  drawAttachments();
+  autosize();
+  drawQueue();
+  if (!S.busy) flushQueue();
 }
 $("#sessSearch").addEventListener("input", drawSessions);
 $("#sessSearch").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; drawSessions(); e.target.blur(); } });
@@ -1495,10 +1520,11 @@ async function resume(id) {
   // A working chat doesn't stop: it goes on in the background and is marked in the sidebar.
   const r = await api("/api/resume", { id });
   if (!r.ok) return toast(r.error || _("Could not load the session"));
-  if (typeof leaveCloud === "function") leaveCloud();
   leaveChat();
+  if (typeof leaveCloud === "function") leaveCloud();
   renderHistory(r.history);
   applyStatus(r);
+  takeDraft();
   refreshChanges();
   closeSideOnMobile();
 }
@@ -1509,8 +1535,8 @@ async function clearChat_() {
   markSection("chat");
   const r = await api("/api/clear", {});
   if (!r.ok) { toast(r.error || _("Could not clear the conversation")); return false; }
-  if (typeof leaveCloud === "function") leaveCloud();
   leaveChat();
+  if (typeof leaveCloud === "function") leaveCloud();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
   return true;
 }
@@ -1519,12 +1545,13 @@ async function newChat() {
   markSection("chat");
   const r = await api("/api/new", {});
   if (!r.ok) { toast(r.error || _("Could not open a new chat")); return false; }
-  if (typeof leaveCloud === "function") leaveCloud();
   leaveChat();
+  if (typeof leaveCloud === "function") leaveCloud();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
   return true;
 }
 async function rewindTo(mi, edit) {
+  if (typeof isCloud === "function" && isCloud()) return;  // the computer would rewind its own chat, and its files
   if (S.busy) return toast(_("Stop the current job first"));
   const ok = await confirmDialog(edit ? _("Edit the message") : _("Rewind to here"),
     _("The conversation goes back to before this message. Changes ALICE made with the file tools after it are undone (changes made with commands can't be undone)."),
@@ -1567,7 +1594,7 @@ function editInline(wrap, text, mi) {
   send.addEventListener("click", go);
   ta.addEventListener("input", fit);
   ta.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); close(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }  // not Stop as well
     else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); }
   });
   fit();
@@ -1576,6 +1603,7 @@ function editInline(wrap, text, mi) {
 }
 // If ALICE is working, stop it first (waits at most ~10 sec for it to finish), then rewind and send the new text.
 async function resendFrom(mi, text) {
+  if (typeof isCloud === "function" && isCloud()) return false;
   if (S.busy) {
     stop();
     for (let i = 0; i < 50 && S.busy; i++) { await new Promise((r) => setTimeout(r, 200)); await refreshStatus(); }

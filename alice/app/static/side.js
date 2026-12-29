@@ -436,6 +436,7 @@ function ldBrowserPage() {
     "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
   view.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;  // shortcuts stay in the app (paste arrives as a paste event)
+    e.stopPropagation();  // else the app moved on to the message box, and the rest of a password was typed there
     if (SPECIAL.has(e.key)) { e.preventDefault(); bbSend({ type: "key", key: e.key }); }
     else if (e.key.length === 1) { e.preventDefault(); bbSend({ type: "text", text: e.key }); }
   });

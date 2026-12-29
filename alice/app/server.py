@@ -545,6 +545,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                 # A message inserted mid-turn while running has no rewind point: no index is assigned.
                 items.append({"type": "user", "text": text, "mi": None if m.get("_steer") else i,
                               "n_images": m.get("_user_images", 0)})
+                if m.get("_sent_at"):
+                    items[-1]["at"] = m["_sent_at"]
                 rids = [str(x) for x in ([m["_mid"]] if m.get("_mid") else m.get("_mids") or []) if x]
                 if rids and m.get("_receipt"):  # sent while ALICE worked: delivered, or read by the model (#1397)
                     items[-1].update(rids=rids, receipt=str(m["_receipt"]))
@@ -5683,10 +5685,12 @@ def make_handler(state: AppState):
 
                 main = work.main_sid()
                 listed = {r["id"] for r in rows}
-                for sid, m in meta.items():  # a channel stays in the rail however old it is
-                    if isinstance(m, dict) and m.get("channel") and sid not in listed \
+                for sid, m in meta.items():  # a channel or a pinned chat stays in the rail however old it is
+                    if isinstance(m, dict) and (m.get("channel") or m.get("pinned")) and sid not in listed \
                             and (sess.sessions_dir() / f"{sid}.json").exists():
-                        rows.append({"id": sid, "cwd": "", "title": "", "updated": (sess.sessions_dir() / f"{sid}.json").stat().st_mtime})
+                        found = sess.list_one(sid) if m.get("pinned") else None
+                        rows.append({"id": sid, "cwd": found[1] if found else "", "title": found[2] if found else "",
+                                     "updated": (sess.sessions_dir() / f"{sid}.json").stat().st_mtime})
                 for r in rows:
                     m = meta.get(r["id"]) or {}
                     if isinstance(m.get("channel"), dict):

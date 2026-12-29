@@ -1333,6 +1333,7 @@ class Agent:
             msg["_kind"] = kind
         if images:
             msg["_user_images"] = len(images)
+        msg["_sent_at"] = int(time.time())
         mids, self.next_turn_ids = [m for m in self.next_turn_ids if m], []
         if mids:  # messages that missed a running turn and start this one: delivered now (#1397)
             msg["_mids"], msg["_receipt"] = mids, "delivered"
@@ -1998,6 +1999,7 @@ class Agent:
                     msg["_pastes"] = pastes
                 if images:
                     msg["_user_images"] = len(images)
+                msg["_sent_at"] = int(time.time())
                 if mid:
                     msg["_mid"], msg["_receipt"] = mid, "delivered"
                     delivered.append(mid)
