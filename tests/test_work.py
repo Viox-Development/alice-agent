@@ -171,3 +171,16 @@ def test_marking_a_task_done_is_not_undone_by_a_field_written_at_the_same_time(m
     work.update_task(sid, goal="ship it")
     other[0].join(5)
     assert session.load_meta()[sid]["task"].get("archived") == 2.0
+
+
+def test_chat_search_finds_letters_written_as_two_characters():
+    import unicodedata
+
+    from alice.tools.base import ToolContext
+    from alice.tools.worktools import Chats
+    from alice import session
+
+    said = unicodedata.normalize("NFD", "İstanbul uçuşu cuma günü")
+    session.save("20261219-210000-nfd1", [{}, {"role": "user", "content": said}], alice_home())
+    out = Chats().run(ToolContext(cwd=alice_home(), config=None), "search", query="istanbul uçuşu")
+    assert "20261219-210000-nfd1" in out.text
