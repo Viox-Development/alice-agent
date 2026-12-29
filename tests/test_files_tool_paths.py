@@ -214,7 +214,7 @@ def test_glob_summary_cancel_and_hit_cap(ctx, workdir, monkeypatch):
         for j in range(1000):
             (d / f"f{j}.py").touch()
     out = Glob().run(ctx, pattern="**/*.py").text.splitlines()
-    assert len(out) == 300  # the walk stops after 2000 hits; 300 are shown
+    assert len(out) == 301 and "at least" in out[-1]  # the walk stops after 2000 hits; 300 are shown
 
 
 # --------------------------------------------------------------------------------------------- grep fallback
