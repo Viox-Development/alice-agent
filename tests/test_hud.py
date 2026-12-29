@@ -927,9 +927,9 @@ def test_long_island_words_are_cut_with_a_sign(monkeypatch):
     drawn = []
     monkeypatch.setattr(style, "text", lambda d, xy, s, f, fill, anchor="lm", tracking=style.TRACKING:
                         drawn.append((xy[0], s, style._tw(s, f, tracking))))
-    for e in (style.Entry("c", "card", "sparkle", "Confirm: " + "send the long quarterly report " * 3,
-                          body="https://example.test/" + "a" * 120),
-              style.Entry("s", "status", "sparkle", "A very long status sentence " * 8, "12 km")):
+    for e in (style.Entry("c", "card", "sparkle", "Confirm: " + "send the long quarterly report " * 12,
+                          body="https://example.test/" + "a" * 600),
+              style.Entry("s", "status", "sparkle", "A very long status sentence " * 24, "12 km")):
         drawn.clear()
         lay = style.island_layout(e, 1.5)
         w = round(lay.w)

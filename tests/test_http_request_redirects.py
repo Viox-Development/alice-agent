@@ -231,7 +231,7 @@ def test_pdf_text_reads_through_a_temp_file(monkeypatch):
 
     got = {}
 
-    def fake_read(p, pages, limit):
+    def fake_read(p, pages, limit, more=""):
         got["data"] = p.read_bytes()
         return "text"
 

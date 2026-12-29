@@ -245,7 +245,9 @@ def test_the_app_puts_the_key_into_a_request_in_one_place_only():
     src = {p.name: p.read_text(encoding="utf-8") for p in java.glob("*.java")}
     assert [n for n, s in src.items() if '"X-Alice-Token"' in s] == ["Prefs.java"]
     used = {n for n, s in src.items() if re.search(r"(?<![\w.])(Prefs\.)?token\((c|this)\)", s)}
-    assert used == {"Prefs.java", "Lan.java", "PhoneUi.java"}
+    assert used == {"Prefs.java", "Lan.java", "PhoneUi.java", "EventService.java"}
+    events = src["EventService.java"]  # it only remembers which key its place in the stream belongs to
+    assert events.count("token(this)") == events.count("token(this).hashCode()") == 1
     main = src["MainActivity.java"]
     hook = main[main.index("shouldInterceptRequest(WebView v"):main.index("shouldOverrideUrlLoading")]
     assert hook.index("Origins.innerPage(") < hook.index("lanGate(r)") < hook.index("tunnelWeb.intercept(")

@@ -1550,7 +1550,7 @@ async function resume(id) {
   if (!r.ok) return toast(r.error || _("Could not load the session"));
   leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
-  S.status.session = r.session || id;  // the history's pictures are asked for by the chat's id
+  if (r.session) S.status.session = r.session;  // the history's pictures are asked for by the chat's id
   renderHistory(r.history);
   applyStatus(r);
   takeDraft();

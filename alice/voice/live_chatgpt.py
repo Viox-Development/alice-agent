@@ -925,7 +925,6 @@ class RealtimeSession(CutIn):
                         info = {"message": str(info)}
                     if info.get("code") == "response_cancel_not_active":
                         continue  # there was no answer to silence (tap/interruption): harmless
-                    state["asked"] = state["open"] = False  # what was refused brings no answer: waiting for one, news would never be told
                     self.log(f"realtime error: {json.dumps(ev.get('error') or ev, ensure_ascii=False)[:300]}")
                     err = str(info.get("code") or info.get("type") or "")
                     msg = str(info.get("message") or "")
@@ -941,6 +940,8 @@ class RealtimeSession(CutIn):
                         raise LiveError(f"realtime quota/rate limit: {err}. {msg[:160]}")
                     if err in ("invalid_model",):
                         raise LiveError(f"realtime model is not supported: {msg[:160]}")
+                    # The session goes on. What was refused brings no answer: waiting for one, news would never be told.
+                    state["asked"] = state["open"] = False
         finally:
             pipe.reset()
             self.agent.ui = old_ui
