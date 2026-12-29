@@ -2708,7 +2708,8 @@ class Agent:
             back = "\n".join(x for x in (feedback(post), verdict.get("additionalContext", "")) if x)
             if back:
                 result = replace(result, text=result.text + "\n\n[hook feedback]\n" + back)
-        if not self._log_outward(tool, args, summary, "failed" if result.is_error else "sent", result.text) \
+        failed = result.is_error or not screen and actionlog.unfinished(tool.name, result.text)
+        if not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
                 and not result.is_error:
             actionlog.log_screen(tool.name, screen)  # a send button or Enter: the call's words didn't say it sends
         self.ui.tool_end(call["id"], tool.name, result)

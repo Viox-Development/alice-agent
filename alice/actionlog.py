@@ -91,6 +91,14 @@ def sends(tool: str, args: dict[str, Any], risk: str) -> bool:
     return False
 
 
+_NOT_MADE = re.compile(r"^(?:reflex: |instant command \(.*?\): )?(needs_\w+|stopped|aborted|refused|interrupted|preview|max_steps|failed|fail|error)\b")
+
+
+def unfinished(tool: str, result: str) -> bool:
+    """A job on the screen whose goal says "send", and that ended before that: it waits for a yes, was stopped, gave up."""
+    return tool in ("reflex", "computer_task") and bool(_NOT_MADE.match(result.lstrip()))
+
+
 def log(tool: str, summary: str, outcome: str, args: dict[str, Any] | None = None, detail: str = "") -> None:
     row = {"ts": time.time(), "tool": tool, "summary": _short(summary, 200), "outcome": outcome,
            "args": _short(args or {}, 600), "detail": _short(detail, 300)}

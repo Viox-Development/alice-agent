@@ -71,3 +71,15 @@ def test_the_screen_agent_notes_its_send_click():
     _note_send("click", SimpleNamespace(label="Gönder", role="button", context=""), "", scr)
     _note_send("click", SimpleNamespace(label="Back", role="button", context=""), "", scr)
     assert asked.take_sends() == ["send: 'Gönder' (Deniz - Chat)"]
+
+
+@pytest.mark.parametrize("tool, text, waits", [
+    ("reflex", "reflex: needs_confirmation (2 steps) - 'Send' sends a message", True),
+    ("reflex", "reflex: stopped (1 steps) - the user stopped it", True),
+    ("reflex", "reflex: done (3 steps) - the message is in the chat", False),
+    ("reflex", "reflex: acted (3 steps) - pressed Send", False),
+    ("computer_task", "fail: the chat isn't there", True),
+    ("browser", "stopped", False),
+])
+def test_a_job_that_ended_before_the_send_is_not_called_sent(tool, text, waits):
+    assert actionlog.unfinished(tool, text) is waits
