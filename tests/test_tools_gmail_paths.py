@@ -448,3 +448,22 @@ def test_a_cloud_chat_does_not_answer_with_send_either(workdir, http, monkeypatc
     with pytest.raises(ToolError, match="a cloud chat never sends mail"):
         tool.run(ctx(workdir), **args)
     assert http.calls == []
+
+
+def test_search_says_when_there_are_more_results(http, workdir):
+    connect_account()
+    http.rules = [("GET", "/messages", Resp({"messages": [{"id": "1"}], "nextPageToken": "p2"})),
+                  ("GET", "/messages/1", Resp(msg("1")))]
+    out = gmail.Gmail().run(ctx(workdir), "search", account="okul").text
+    assert "there are more results than shown (okul)" in out
+    http.rules[0] = ("GET", "/messages", Resp({"messages": [{"id": "1"}]}))
+    assert "more results" not in gmail.Gmail().run(ctx(workdir), "search", account="okul").text
+
+
+def test_read_names_the_attachments(http, workdir):
+    connect_account()
+    full = msg("1")
+    full["payload"]["parts"] = [{"mimeType": "text/plain", "body": {"data": base64.urlsafe_b64encode(b"hello").decode()}},
+                                {"mimeType": "application/pdf", "filename": "plan.pdf", "body": {"attachmentId": "a1"}}]
+    http.rules = [("GET", "/messages/1", Resp(full))]
+    assert "Attachments: plan.pdf" in gmail.Gmail().run(ctx(workdir), "read", account="okul", id="1").text
