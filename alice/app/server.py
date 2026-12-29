@@ -2331,7 +2331,7 @@ class AppState:
         try:
             t = (sess.load_meta().get(sid) or {}).get("task")
             if isinstance(t, dict) and t.get("outcome") == "limit":
-                sess.set_meta(sid, task={**t, "outcome": "stopped"})
+                sess.change_task(sid, lambda now: {**now, "outcome": "stopped"})
                 ended = True
         except OSError:
             pass  # the row reads as stopped anyway (waits_for_limit): only the saved outcome stays behind
@@ -4728,7 +4728,7 @@ class AppState:
                 continue
             held, parent = str(t.get("held") or ""), str(t.get("parent") or "")
             try:
-                sess.set_meta(sid, task={**{k: v for k, v in t.items() if k != "held"}, "outcome": "unfinished"})
+                sess.change_task(sid, lambda now: {**{k: v for k, v in now.items() if k != "held"}, "outcome": "unfinished"})
             except OSError:
                 continue  # it would be told at every start
             if parent and all((sess.sessions_dir() / f"{x}.json").exists() for x in (sid, parent)):  # not deleted
@@ -4899,15 +4899,14 @@ class AppState:
         if chat.held is not None and self._update_stop.is_set():
             return  # closing stopped the turn, not the user: the meta keeps saying what it waited for
         try:
-            t = (sess.load_meta().get(chat.sid) or {}).get("task")
-            if not isinstance(t, dict):
-                return
-            new = {**t, "outcome": chat.outcome or t.get("outcome") or ""}
-            new.pop("held", None)
-            if chat.held is not None:
-                new["held"] = chat.held[:3000]
-            if new != {"outcome": "", **t}:
-                sess.set_meta(chat.sid, task=new)
+            def kept(t: dict[str, Any]) -> dict[str, Any]:
+                new = {**t, "outcome": chat.outcome or t.get("outcome") or ""}
+                new.pop("held", None)
+                if chat.held is not None:
+                    new["held"] = chat.held[:3000]
+                return t if new == {"outcome": "", **t} else new
+
+            sess.change_task(chat.sid, kept)
         except OSError:
             pass  # best effort: the live chat still knows its outcome until it is closed
 
@@ -6147,15 +6146,15 @@ def make_handler(state: AppState):
 
                     act, wid = str(d.get("action") or ""), str(d.get("id") or "")
                     if act in ("archive", "unarchive"):
-                        m = (sess.load_meta().get(wid) or {}).get("task")
-                        if not isinstance(m, dict):
+                        def mark(m: dict) -> dict:
+                            if act == "archive":
+                                m["archived"] = time.time()
+                            else:
+                                m.pop("archived", None)
+                            return m
+
+                        if sess.change_task(wid, mark) is None:
                             return self._json({"ok": False, "error": _("no such task")}, 404)
-                        m = dict(m)
-                        if act == "archive":
-                            m["archived"] = time.time()
-                        else:
-                            m.pop("archived", None)
-                        sess.set_meta(wid, task=m)
                     elif act in ("accept", "dismiss"):
                         row = work.take_suggestion(wid) if act == "accept" else work.dismiss_suggestion(wid)
                         if row is None:

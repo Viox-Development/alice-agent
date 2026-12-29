@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from alice.i18n import _
+from alice.textkit import plain
 from alice.tools.base import READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 
 
@@ -180,10 +181,6 @@ def _text(m: dict[str, Any]) -> str:
     return "" if m.get("role") == "user" and (is_summary(c) or hidden_kind(m)) else c
 
 
-def _fold(text: str) -> str:
-    return text.replace("İ", "i").replace("I", "ı").casefold().replace("ı", "i")
-
-
 def _said(sid: str) -> list[tuple[str, str]]:
     """(who, text) of a saved chat, the part that was summarized away included."""
     from alice import session
@@ -243,7 +240,7 @@ class Chats(Tool):
                 f"#{i} {who}: {truncate(t, 1500)}" for i, (who, t) in enumerate(said[lo:mid + 7], lo)))
         if action != "search":
             raise ToolError(f"unknown action: {action}")
-        words = [_fold(w) for w in query.split()]
+        words = [plain(w) for w in query.split()]
         if not words:
             raise ToolError("query is empty")
         files = [f for f in session.sessions_dir().glob("*.json") if not id or f.stem == id]
@@ -259,9 +256,9 @@ class Chats(Tool):
             if used < since:
                 break
             looked += 1
-            hits = [(i, who, t) for i, (who, t) in enumerate(_said(f.stem)) if all(w in _fold(t) for w in words)]
+            hits = [(i, who, t) for i, (who, t) in enumerate(_said(f.stem)) if all(w in plain(t) for w in words)]
             for i, who, t in hits[-3:]:
-                spot = max(0, _fold(t).find(words[0]) - 120)
+                spot = max(0, plain(t).find(words[0]) - 120)
                 out.append(f"{f.stem} #{i}  {title(f.stem)}  [chat last used {_when(used)}]\n  {who}: "
                            + " ".join(t[spot:spot + 400].split()))
             if len(out) >= 20:
