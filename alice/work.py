@@ -195,21 +195,20 @@ def update_task(sid: str, **fields: Any) -> dict[str, Any] | None:
     """Set the task's own fields ("" removes one). None: no such task."""
     from alice import session
 
-    task = (session.load_meta().get(sid) or {}).get("task")
-    if not isinstance(task, dict):
-        return None
-    new = dict(task)
-    for k, v in fields.items():
+    for k in fields:
         if k not in TASK_FIELDS:
             raise ValueError(f"unknown field: {k}")
-        text = " ".join(str(v or "").split())[:TASK_FIELDS[k]]
-        if text:
-            new[k] = text
-        else:
-            new.pop(k, None)
-    if new != task:
-        session.set_meta(sid, task=new)
-    return new
+
+    def change(task: dict[str, Any]) -> dict[str, Any]:
+        for k, v in fields.items():
+            text = " ".join(str(v or "").split())[:TASK_FIELDS[k]]
+            if text:
+                task[k] = text
+            else:
+                task.pop(k, None)
+        return task
+
+    return session.change_task(sid, change)
 
 
 def _words(text: str) -> set[str]:
