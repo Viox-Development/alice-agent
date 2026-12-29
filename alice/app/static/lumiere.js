@@ -309,6 +309,12 @@ function taskPage(r) {
   $("#tasksPane").inert = !app.classList.contains("tasks-max");
   $("#tpPageTitle").textContent = r.title || _("(untitled)");
   LUM.replyOf(r.key);
+  // A scheduled task has nobody to answer: what is written here goes into what it does (answer()), and the box says so.
+  const adds = !!r.task && !r.approval && !r.suggestion, box = $("#tpReply"), go = $("#tpSend");
+  box.placeholder = adds ? _("Add to the task's instructions") : _("Reply to the task");
+  box.setAttribute("aria-label", box.placeholder);
+  go.title = adds ? _("Add to the instructions and review") : _("Send");
+  go.setAttribute("aria-label", go.title);
   $("#tpAttach").hidden = !r.work;  // a scheduled task and a suggestion take only words
   const says = r.work ? (r.done ? _("Mark as not done") : _("Mark as done")) : r.suggestion ? _("Start") : _("Run now");
   $("#tpDone").hidden = !(r.work || r.suggestion || r.task);
