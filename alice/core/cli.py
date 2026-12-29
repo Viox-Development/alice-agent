@@ -82,6 +82,9 @@ def core_cmd(argv: list[str]) -> int:
         if config.load_problem:
             tell(core, _("Settings"), _("config.toml can't be read, so ALICE runs with the default settings: {error}",
                                         error=config.load_problem))
+        if config.wrong_sections:
+            tell(core, _("Settings"), _("These settings in config.toml are not written as a section, so ALICE uses the defaults for them: {names}",
+                                        names=", ".join(config.wrong_sections)))
         voice = _start_voice(cfg, core) if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv else None
         core.greeter.voice = voice  # allow answering after greeting without saying "Hey Alice"
         if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv:
