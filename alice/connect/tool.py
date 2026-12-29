@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from alice.connect import verify
-from alice.connect.manifest import Manifest
+from alice.connect.manifest import BUILTIN_DIR, Manifest
 from alice.connect.runner import ConnectError, call, ready, render
 from alice.i18n import _
 from alice.tools.base import ANYWHERE, NETWORK, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult
@@ -101,4 +102,7 @@ def connector_tools(cfg: Any = None, emit: Any = None, reserved: set[str] | None
             continue
         out.append(ConnectTool(m))
     groups.register_connect(t.name for t in out)  # collect them under the "connect" group
+    # The user's own services open at their own words; the ones that come with ALICE have theirs in groups.py, narrower.
+    groups.connect_words([m.keywords for m in manifests.values()
+                          if m.keywords and Path(m.source or BUILTIN_DIR / "x").parent != BUILTIN_DIR])
     return out

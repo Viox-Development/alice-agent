@@ -249,7 +249,7 @@ def test_search_collects_errors_per_account(workdir, http, monkeypatch):
 
     monkeypatch.setattr(httpx, "request", request)
     out = gmail.Gmail().run(ctx(workdir), "search").text
-    assert "[okul] id=1" in out and "HATALAR: is: Gmail HTTP 500: quota" in out
+    assert "[okul] id=1" in out and "ERRORS: is: Gmail HTTP 500: quota" in out
     assert http.calls[0]["params"]["q"] == "in:inbox"
 
 

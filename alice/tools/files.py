@@ -31,6 +31,12 @@ def _skip_dir(name: str) -> bool:
     return name in SKIP_DIRS or name.startswith(".")
 
 
+def _not_looked_in(skipped: set[str]) -> str:
+    """Said under "no matches": ".github/*.yml" was answered with a plain no while the file was there."""
+    return (f"\n[not looked in: {', '.join(sorted(skipped)[:8])}. To search one of them, name it in the pattern or give it as path.]"
+            if skipped else "")
+
+
 def glob_regex(pattern: str) -> "re.Pattern[str]":
     """Convert a glob pattern (e.g. '**/*.py', 'src/**/*.cs', '*.txt') into a regex matching relative paths.
     '**/' matches zero or more folders, '*' and '?' match within a single folder name. Case-insensitive on Windows."""
@@ -555,9 +561,11 @@ class ReadFile(Tool):
                 from alice import docread
 
                 doc = docread.read(p, DOCUMENT_CHARS, pages=pages or "")
-                if not doc.text:
+                if not doc.text and not doc.images:
                     raise ToolError(doc.note or "could not read the PDF")
-                lines = doc.text.splitlines()
+                lines, images = doc.text.splitlines(), doc.images  # a scan has pictures of its pages and no text
+                if doc.note or doc.cut:
+                    header = f"[{doc.note or 'there is more in the file than is here'}]\n"
             else:
                 lines = read_pdf(p, pages, DOCUMENT_CHARS).splitlines()
         elif document:
@@ -893,7 +901,8 @@ class Glob(Tool):
     description = (
         "Fast file name matching. Supports patterns like '**/*.py' or 'src/**/*.ts'. Returns matching"
         " paths, most recently changed first, at most 300. For text inside files use grep, for "
-        "installed programs windows action=find. '**' in the user folder or a drive root is slow: "
+        "installed programs windows action=find. Dot folders, build output and installed packages (.github, "
+        "dist, node_modules...) are searched only when the pattern or path names them. '**' in the user folder or a drive root is slow: "
         "give a narrow path."
     )
     parameters = obj({
@@ -914,6 +923,8 @@ class Glob(Tool):
         max_depth = None if "**" in pattern else pattern.replace("\\", "/").strip("/").count("/")
         hits: list[Path] = []
         note = ""
+        named = {part for part in pattern.replace("\\", "/").split("/")[:-1] if part not in ("", ".", "**", "*")}  # asked for by name
+        skipped: set[str] = set()
         deadline = time.monotonic() + SEARCH_SECONDS
         # Path.glob only yields matches: with few matches, the time/stop checks never ran and it still descended
         # into folders to skip (AppData, node_modules). We walk ourselves and check per folder.
@@ -927,7 +938,11 @@ class Glob(Tool):
             rel_root = os.path.relpath(root, base).replace("\\", "/")
             rel_root = "" if rel_root == "." else rel_root + "/"
             depth = rel_root.count("/")
-            dirs[:] = [d for d in dirs if not _skip_dir(d)] if max_depth is None or depth < max_depth else []
+            if max_depth is not None and depth >= max_depth:
+                dirs[:] = []
+            left_out = {d for d in dirs if _skip_dir(d) and d not in named}
+            skipped |= left_out
+            dirs[:] = [d for d in dirs if d not in left_out]
             for name in [*files, *dirs]:
                 if rx.match(rel_root + name):
                     hits.append(Path(root) / name)
@@ -935,7 +950,7 @@ class Glob(Tool):
                 break
         hits.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True)
         out = [str(h.relative_to(base)) for h in hits[:300]]
-        return _with_note("\n".join(out) if out else "no matches", note)
+        return _with_note("\n".join(out) if out else "no matches" + _not_looked_in(skipped), note)
 
 
 class Grep(Tool):
@@ -1009,7 +1024,8 @@ class Grep(Tool):
                 body = f"no matches (pattern={pattern!r}"
                 if glob:
                     body += f", glob={glob!r}"
-                body += f", searched in: {scanned})"
+                body += (f", searched in: {scanned}; hidden folders, build output, installed packages and what git ignores "
+                         "are searched only when path points into them)")
                 if glob:
                     body += ("\n[HINT: the glob filter may be too narrow; first see the files with files_with_matches, "
                              "then look at a single file with path.]")
@@ -1228,7 +1244,7 @@ class FileOps(Tool):
         if missing:
             raise ToolError(f"not found: {', '.join(missing)}")
         if action == "delete":
-            return ToolResult("moved to the recycle bin (move it back from there to undo):\n" +
+            return ToolResult("moved to ALICE's own trash folder, not the system's recycle bin (move it back from there to undo):\n" +
                               "\n".join(f"{s} -> {self._trash(ctx, s)}" for s in sources))
         if not destination:
             raise ToolError(f"{action} needs a destination")

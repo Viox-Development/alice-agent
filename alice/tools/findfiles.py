@@ -63,8 +63,9 @@ def kind_of(path: Path) -> str:
 
 def _fold(text: str) -> str:
     """Lower case for name matching. NFC first: macOS keeps names decomposed ("s" + cedilla), so "şablon" never
-    matched; then the dot that lower() leaves on a capital İ ("İstanbul" -> "i" + U+0307) is dropped."""
-    return unicodedata.normalize("NFC", text).lower().replace("i\u0307", "i")
+    matched; then the dot that lower() leaves on a capital İ ("İstanbul" -> "i" + U+0307) is dropped, and ı counts as i: "IŞIK" in
+    lower case is "işik" here."""
+    return unicodedata.normalize("NFC", text).lower().replace("i\u0307", "i").replace("ı", "i")
 
 
 def _match(path: Path, query: str, kind: str) -> bool:
@@ -160,7 +161,9 @@ def downloads(query: str = "", kind: str = "", days: float | None = None, limit:
 
 
 def search(query: str = "", kind: str = "", days: float | None = None, limit: int = 20,
-           roots: list[Path] | None = None, max_depth: int = 5, budget: float = 6.0) -> list[tuple[Path, float]]:
+           roots: list[Path] | None = None, max_depth: int = 5, budget: float = 6.0,
+           cut: list[str] | None = None) -> list[tuple[Path, float]]:
+    """cut: gets a word about it when the search ended before everything was looked at."""
     cutoff = _since(days)
     end = time.monotonic() + budget
     out = []
@@ -168,6 +171,9 @@ def search(query: str = "", kind: str = "", days: float | None = None, limit: in
         base = len(root.parts)
         for dirpath, dirnames, filenames in os.walk(root):
             if time.monotonic() > end:
+                if cut is not None and not cut:
+                    cut.append(f"[SEARCH CUT SHORT after {budget:.0f} s: not every folder was looked at, so \"not found\" does not mean it "
+                               "isn't there. Try another word of its name, or glob in the folder it may be in.]")
                 break
             depth = len(Path(dirpath).parts) - base
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".") and depth < max_depth]
@@ -275,10 +281,11 @@ class FindFiles(Tool):
         fn = {"recent": recent, "downloads": downloads, "search": search}.get(action)
         if fn is None:
             raise ToolError(f"unknown action: {action}")
-        hits = fn(query, kind, days)
+        cut: list[str] = []
+        hits = fn(query, kind, days, cut=cut) if fn is search else fn(query, kind, days)
         if not hits and action == "recent":  # not among recent files: search the disk
-            hits = search(query, kind, days)
-        return ToolResult("\n".join(_fmt(p, ts) for p, ts in hits) or "not found")
+            hits = search(query, kind, days, cut=cut)
+        return ToolResult("\n".join(([_fmt(p, ts) for p, ts in hits] or ["not found"]) + cut))
 
 
 TOOLS = [FindFiles()]

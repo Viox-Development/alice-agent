@@ -165,7 +165,7 @@ class AppTool(Tool):
     name = "app"
     description = (
         "Opens an app or site the right way and runs its defined flows (such as sending a WhatsApp message, an "
-        "Instagram DM, opening a YouTube video or starting a Steam game).\n"
+        "Instagram DM or starting a Steam game). For a YouTube video use youtube.\n"
         "- list: which apps are defined, and which flows and fields they have.\n"
         "- open: open the app/site (a site opens in the user's own browser, where they are logged in).\n"
         "- flow: run a defined flow, e.g. app(action='flow', name='whatsapp', flow='send', "

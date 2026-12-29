@@ -297,7 +297,7 @@ def test_loop_once_delivers_the_first_match_and_stops(fast_wait):
     w = watcher(note="fix it")
     _loop(w, feed(["info\nERR one\n"]), mon.re.compile("err", mon.re.I), got.append)
     assert w.state == "matched" and w.stop.is_set() and w.hits == 1
-    assert got == ["[Watch #1] file app.log: /err/ seen.\nERR one\nNot: fix it"]
+    assert got == ["[Watch #1] file app.log: /err/ seen.\nERR one\nNote: fix it"]
 
 
 def test_loop_match_split_across_chunks(fast_wait):
@@ -330,7 +330,7 @@ def test_loop_time_runs_out(fast_wait):
     w = watcher(deadline=time.time() - 1, note="n")
     _loop(w, feed([]), mon.re.compile("err"), got.append)
     assert w.state == "time ran out" and w.stop.is_set()
-    assert got == ["[Watch #1] file app.log: time ran out, /err/ not seen.\nNot: n"]
+    assert got == ["[Watch #1] file app.log: time ran out, /err/ not seen.\nNote: n"]
 
 
 def test_loop_stops_when_asked(fast_wait):

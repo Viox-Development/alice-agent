@@ -892,7 +892,7 @@ jev_images = true
 openrouter_jev_url = "https://openrouter.ai/api/v1/systemone"
 openrouter_jev_model = "~typesafe/jev-latest"
 openrouter_jev_api_key_env = "OPENROUTER_API_KEY"
-# Decisions below this confidence are handed to the brain (System 2) in the reflex loop.
+# In the flows of the app tool (WhatsApp, Instagram...) a decision below this confidence goes to the chat model.
 min_confidence = 0.55
 ```
 

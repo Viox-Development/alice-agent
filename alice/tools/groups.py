@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 
 from alice import plugins
 from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
@@ -314,12 +314,27 @@ def mcp_servers(tool_names) -> set[str]:
     return {n.split("__")[1] for n in tool_names if n.startswith("mcp__") and n.count("__") >= 2}
 
 
+_CONNECT_WORDS: list[re.Pattern[str]] = []
+
+
+def connect_words(patterns: Iterable[str]) -> None:
+    """The `keywords` of the services the user added (~/.alice/connect/*.toml): regular expressions that open the group."""
+    _CONNECT_WORDS.clear()
+    for text in patterns:
+        try:
+            _CONNECT_WORDS.append(re.compile(text, re.I))
+        except re.error:
+            _CONNECT_WORDS.append(re.compile(re.escape(text), re.I))
+
+
 def groups_for_text(text: str, tool_names=()) -> set[str]:
     """What to open based on the user's words: group names and, for large groups with hints, individual tool names."""
     text = text or ""
     out = {g for g, rx in _RX.items() if g not in _HINTED_GROUPS and rx.search(text)}
     out |= {name for name, rx in _HINT_RX.items() if rx.search(text)}
     out |= {g for g, (_, _, rx) in plugins.groups().items() if rx and re.search(rx, text, re.I)}
+    if any(rx.search(text) for rx in _CONNECT_WORDS):
+        out.add("connect")
     for srv in mcp_servers(tool_names):
         rx = re.escape(srv) + ("|" + MCP_KEYWORDS[srv] if srv in MCP_KEYWORDS else "")
         if re.search(rx, text, re.I):

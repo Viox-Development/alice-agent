@@ -321,6 +321,10 @@ class BgProc:
     git: dict[str, str] | None = None  # sandboxed: the repository's hooks and settings before it ran (alice/gitsafe.py)
     folder: Path | None = None
 
+    def pieces(self) -> list[str]:
+        """The output and, of a command that was moved here, what it wrote to stderr."""
+        return [p.read_bytes().decode("utf-8", errors="replace") if p.exists() else "" for p in (self.log, self.err) if p]
+
     def text(self) -> str:
         parts = [p.read_bytes().decode("utf-8", errors="replace") for p in (self.log, self.err) if p and p.exists()]
         out = parts[0] if parts else ""
@@ -956,14 +960,16 @@ class ProcessWait(Tool):
 
         p.waiting += 1
         try:
-            return self._wait(ctx, p, rx, read, timeout)
+            return self._wait(ctx, p, rx, read, timeout, p.pieces)
         finally:
             p.waiting -= 1
 
     @staticmethod
-    def _wait(ctx: ToolContext, p: BgProc, rx: re.Pattern | None, read: Callable[[], str], timeout: int) -> ToolResult:
+    def _wait(ctx: ToolContext, p: BgProc, rx: re.Pattern | None, read: Callable[[], str], timeout: int,
+              pieces: Callable[[], list[str]] | None = None) -> ToolResult:
         pid = p.pid
-        start = len(read())
+        parts = pieces or (lambda: [read()])
+        start = [len(part) for part in parts()]  # each on its own: stderr stands after the output, which grows before it
         end = time.monotonic() + max(1, min(int(timeout or 60), 600))
         while True:
             # Check whether it has finished first, then read. In the reverse order, a process that writes its
@@ -971,7 +977,7 @@ class ProcessWait(Tool):
             # would be reported as "desen görünmedi" without ever being seen.
             code = p.popen.poll()
             data = read()
-            new = data[start:]
+            new = "\n".join(part[n:] for part, n in zip(parts(), start, strict=True))
             if rx is not None:
                 hits = [ln for ln in new.splitlines() if rx.search(ln)]
                 if hits:

@@ -1020,7 +1020,8 @@ class Browser(Tool):
                 raise ToolError("goto needs url")
             _may_open(ctx, url)
             if "://" not in url:
-                url = "https://" + url
+                local = re.match(r"(localhost|127\.\d+\.\d+\.\d+|\[::1\])([:/]|$)", url, re.I)  # a server on this computer
+                url = ("http://" if local else "https://") + url
             if b.attached:  # the user's own browser: use the open site tab, do not open a new one every time
                 b.page = page = b.tab_for(url)
                 page.bring_to_front()

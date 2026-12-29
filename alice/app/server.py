@@ -2832,7 +2832,7 @@ class AppState:
             if path == "/api/workflows/stop":
                 if entry is None:
                     return {"ok": False, "error": pick("no such workflow run", "böyle bir iş akışı çalışması yok")}, 404
-                entry.by_user = entry.run is not None and entry.run.status == "running"
+                entry.by_user = getattr(getattr(entry, "run", None), "status", "") == "running"
                 if workflow.stop(entry):
                     return {"ok": True}, 200
                 return {"ok": False, "error": pick("it is not running any more", "artık çalışmıyor")}, 200

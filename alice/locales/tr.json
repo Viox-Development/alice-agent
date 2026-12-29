@@ -5416,7 +5416,6 @@
  "the app isn't ready": "uygulama hazır değil",
  "the arguments can't be read: {error}": "argümanlar okunamadı: {error}",
  "the arguments must be words": "argümanlar kelime olmalı",
- "the attached files are too large together (at most {kb} KB)": "eklenen dosyalar toplamda çok büyük (en fazla {kb} KB)",
  "the attached files could not be read": "eklenen dosyalar okunamadı",
  "the automatic choice": "otomatik seçim",
  "the branch can't be switched while ALICE is working; let jobs finish, background ones included, or stop them": "ALICE çalışırken dal değiştirilmez; arkadakiler dahil işler bitsin ya da durdur",

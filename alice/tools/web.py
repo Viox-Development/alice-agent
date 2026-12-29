@@ -177,7 +177,16 @@ def _headers(url: str) -> dict[str, str]:
     host = (urlparse(url).hostname or "").lower()
     ua = BOT_UA if host.endswith(HONEST_UA_HOSTS) else UA
     return {"User-Agent": ua, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"}
+            "Accept-Language": accept_language()}
+
+
+def accept_language() -> str:
+    """The user's language first, then English: every site used to be asked for its Turkish page."""
+    from alice.i18n import locale
+
+    tag = locale()
+    short = tag.split("-")[0]
+    return "en-US,en;q=0.9" if short == "en" else f"{tag},{short};q=0.9,en-US;q=0.8,en;q=0.7"
 
 
 def fetch_page(url: str, allow_browser: bool = True, timeout: float = 30) -> Fetched:
@@ -266,7 +275,7 @@ class WebFetch(Tool):
             elif not f.text and not _looks_textual(ctype, f.body):
                 # Images, zip, exe...: r.text used to return a pile of meaningless characters and flood the context.
                 body = (f"[binary content: {ctype or 'type not given'}, {len(f.body)} bytes - can't be shown "
-                        "as text. To download it use run_command (e.g. Invoke-WebRequest -OutFile).]")
+                        "as text. To download it use http_request with save_to.]")
             else:
                 body = f.text
                 if not raw and "html" in ctype:
@@ -381,7 +390,9 @@ def _strip_tags(s: str) -> str:
 
 def bing_search(query: str, max_results: int = 8) -> list[dict[str, str]]:
     """Fallback when DuckDuckGo shows a bot page or fails: Bing's HTML results page."""
-    r = httpx.get("https://www.bing.com/search", params={"q": query, "setlang": "tr"}, headers={"User-Agent": UA},
+    from alice.i18n import language
+
+    r = httpx.get("https://www.bing.com/search", params={"q": query, "setlang": language()}, headers={"User-Agent": UA},
                   timeout=20, follow_redirects=True)
     r.raise_for_status()
     results = []
@@ -746,6 +757,7 @@ class HttpRequest(Tool):
         "body": {"type": "string", "description": "Raw text request body (used instead of json)."},
         "save_to": {"type": "string", "description": "Save the response body to this file path (absolute or relative to the "
                     "working directory), e.g. 'downloads/setup.exe'."},
+        "overwrite": {"type": "boolean", "description": "save_to: replace a file that is already there. Default false."},
         "timeout": {"type": "integer", "description": "Timeout in seconds. Default 30."},
     }, ["url"])
 
@@ -773,7 +785,8 @@ class HttpRequest(Tool):
         return f"{str(args.get('method') or 'GET').upper()} {args.get('url', '')}{to}"[:160]
 
     def run(self, ctx: ToolContext, url: str, method: str = "GET", headers: Any = None, params: Any = None,
-            json: Any = None, body: str | None = None, save_to: str | None = None, timeout: int = 30) -> ToolResult:
+            json: Any = None, body: str | None = None, save_to: str | None = None, timeout: int = 30,
+            overwrite: bool = False) -> ToolResult:
         import json as jsonlib
 
         headers, params, json = (_json_arg(n, v) for n, v in (("headers", headers), ("params", params), ("json", json)))
@@ -801,6 +814,8 @@ class HttpRequest(Tool):
         try:
             if save_to:
                 dest = ctx.resolve(save_to)
+                if dest.exists() and not overwrite:
+                    raise ToolError(f"{dest} is already there: save under another name, or pass overwrite=true if the user wants it replaced")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 for _ in range(MAX_REDIRECTS + 1):
                     with httpx.stream(method, target, **kw) as r:

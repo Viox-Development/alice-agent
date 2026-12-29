@@ -1317,6 +1317,10 @@ class UIElements(Tool):
         # its connection could send it again.
         return COMPUTER if args.get("action") else self.risk
 
+    @staticmethod
+    def clicks(args: dict[str, Any]) -> bool:
+        return bool(args.get("action"))
+
     @traced_tool("desktop")
     def run(self, ctx: ToolContext, title: str | None = None, limit: int = 150,
             action: str | None = None, element_id: int | None = None, text: str | None = None) -> ToolResult:

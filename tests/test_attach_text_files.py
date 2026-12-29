@@ -115,7 +115,8 @@ def test_clean_files_checks_names_and_limits():
     many = [{"name": f"{i}.txt", "text": "x"} for i in range(attachments.MAX_FILES + 1)]
     assert attachments.clean_files(many)[1]
     half = attachments.MAX_CHARS - 1
-    assert attachments.clean_files([{"name": f"{i}.txt", "text": "x" * half} for i in range(3)])[1]
+    files, bad = attachments.clean_files([{"name": f"{i}.txt", "text": "x" * half} for i in range(3)])
+    assert bad is None and "path" in files[2]  # too much together: kept, and read from there
     assert attachments.clean_files(None) == ([], None)
 
 

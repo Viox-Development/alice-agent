@@ -181,12 +181,12 @@ def test_a_page_is_rendered_with_the_hidden_automation_and_the_real_user_agent(e
     sent = dict(ws.sent)
     ua = sent["Network.setUserAgentOverride"]
     assert "HeadlessChrome" not in ua["userAgent"] and ua["platform"] == "Win32"
-    assert ua["acceptLanguage"] == "tr-TR,tr,en-US,en"
+    assert ua["acceptLanguage"] == "en-US,en"  # the user's language
     meta = ua["userAgentMetadata"]
     assert [b["brand"] for b in meta["brands"]] == ["Chromium", "Microsoft Edge", "Not.A/Brand"]
     assert meta["brands"][0]["version"] == "133" and meta["platform"] == "Windows" and not meta["mobile"]
     script = sent["Page.addScriptToEvaluateOnNewDocument"]["source"]
-    assert "__LANGS__" not in script and "__PLATFORM__" not in script and '["tr-TR", "tr", "en-US", "en"]' in script
+    assert "__LANGS__" not in script and "__PLATFORM__" not in script and '["en-US", "en"]' in script
     assert '"Win32"' in script
     assert sent["Emulation.setDeviceMetricsOverride"]["width"] == stealth.VIEWPORT[0]
     assert sent["Page.navigate"] == {"url": "https://x.test/a"}

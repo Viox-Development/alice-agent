@@ -152,8 +152,8 @@ def _headers(msg: dict[str, Any]) -> dict[str, str]:
 
 
 def _short_from(value: str) -> str:
-    m = re.match(r'\s*"?([^"<]+?)"?\s*<', value)
-    return (m.group(1) if m else value).strip()[:40]
+    name, sign, _rest = value.partition("<")  # no pattern: thousands of spaces in a made-up name held it for seconds
+    return ((name.strip().strip('"').strip() if sign else "") or value.strip())[:40]
 
 
 def _when(msg: dict[str, Any]) -> str:
@@ -387,7 +387,7 @@ class Gmail(Tool):
     parameters = obj({
         "action": {"type": "string", "enum": ["accounts", "search", "read", "draft", "send", "mark_read", "archive"],
                    "description": "accounts: connected accounts | search: search with query (Gmail search syntax) | "
-                                  "read: the full email with id | draft: create a draft (not sent) | send: send "
+                                  "read: the email with id, 8000 characters at a time (offset) | draft: create a draft (not sent) | send: send "
                                   "(draft_id, id + body to answer, or to/subject/body; always asks for approval) | "
                                   "mark_read: mark as read | archive: remove from the inbox."},
         "account": {"type": "string", "description": "Account name (from the accounts output). Empty in search = all "
@@ -404,6 +404,7 @@ class Gmail(Tool):
         "body": {"type": "string", "description": "draft/send: plain text body."},
         "draft_id": {"type": "string", "description": "send: id of the draft to send (from the draft output)."},
         "limit": {"type": "integer", "description": "search: at most this many results per account. Default 10."},
+        "offset": {"type": "integer", "description": "read: the character to go on from in a long email. Default 0."},
     }, ["action"])
     risk = READ
 
@@ -470,7 +471,7 @@ class Gmail(Tool):
                         f"none ({way('alice connect gmail --account <name>')})"))
 
     def run(self, ctx: ToolContext, action: str, account: str = "", query: str = "", id: str = "", to: str = "",
-            cc: str = "", subject: str = "", body: str = "", draft_id: str = "", limit: int = 10) -> ToolResult:
+            cc: str = "", subject: str = "", body: str = "", draft_id: str = "", limit: int = 10, offset: int = 0) -> ToolResult:
         if action == "accounts":
             from alice.connect import store
 
@@ -489,14 +490,17 @@ class Gmail(Tool):
                 except ToolError as e:
                     errors.append(str(e))
             text = "\n".join(lines) or "no results"
-            return ToolResult(text + ("\n\nHATALAR: " + "; ".join(errors) if errors else ""))
+            return ToolResult(text + ("\n\nERRORS: " + "; ".join(errors) if errors else ""))
         acc = self._account(account)
         if action == "read":
             if not id:
                 raise ToolError("read needs id")
             h, text = read(acc, id)
+            at = max(0, int(offset or 0))
+            end = at + 8000
+            more = f"\n\n[characters {at}-{end} of {len(text)}; go on with offset={end}]" if len(text) > end else ""
             return ToolResult(f"[{acc}] {h.get('subject', '')}\nFrom: {h.get('from', '')}\nTo: {h.get('to', '')}\n"
-                              f"Date: {h.get('date', '')}\n\n{text[:8000]}")
+                              f"Date: {h.get('date', '')}\n\n{text[at:end]}{more}")
         if action in ("mark_read", "archive"):
             if not id:
                 raise ToolError(f"{action} needs id")
@@ -509,6 +513,9 @@ class Gmail(Tool):
         if action == "send":
             if self.cloud_only:  # nobody is there to approve it
                 raise ToolError("a cloud chat never sends mail: leave it as a draft and tell the user it is in their Gmail drafts")
+            if draft_id and body:
+                raise ToolError("a draft goes out as it is: to change it, make a new draft with the whole text, or send the text "
+                                "itself without draft_id")
             from alice.mcp_http import asker
 
             return ToolResult(f"sent [{acc}] id={send(acc, asker(ctx), draft_id, id, to, cc, subject, body)}")

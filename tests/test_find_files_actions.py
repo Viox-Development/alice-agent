@@ -21,7 +21,7 @@ def test_search_returns_formatted_hits_with_the_requested_arguments(monkeypatch,
     path.write_text("hello", encoding="utf-8")
     stamp = time.time()
 
-    def fake_search(query="", kind="", days=None, limit=20):
+    def fake_search(query="", kind="", days=None, limit=20, cut=None):
         seen.update(query=query, kind=kind, days=days)
         return [(path, stamp)]
 
@@ -34,7 +34,7 @@ def test_search_returns_formatted_hits_with_the_requested_arguments(monkeypatch,
 def test_recent_falls_back_to_search_when_there_are_no_recent_files(monkeypatch, tmp_path):
     called = []
 
-    def fake_search(query="", kind="", days=None, limit=20):
+    def fake_search(query="", kind="", days=None, limit=20, cut=None):
         called.append(query)
         return []
 

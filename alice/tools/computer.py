@@ -891,7 +891,7 @@ class ComputerTask(Tool):
             agent = ComputerAgent(Screen(ctx, monitor=max(0, as_number(monitor or 0, "monitor", int))),
                                   router_asker(ctx.router, role),
                                   emit=emit, stop=ctx.cancelled, hear=lambda: drive.hear_out(ctx))
-            res = agent.run(goal, max_steps=steps)
+            res = agent.run(goal, max_steps=steps, max_seconds=max(180.0, steps * 6.0))  # a step takes about five seconds
             log_line(f"finished: {res.status}: {res.summary}")
         finally:
             views.task_end()

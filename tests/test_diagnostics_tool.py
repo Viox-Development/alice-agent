@@ -297,9 +297,11 @@ def test_test_run_pytest_uses_this_python_with_the_path(ctx, fake_proc, monkeypa
 
 
 def test_test_run_custom_command_goes_through_bash(ctx, fake_proc, monkeypatch):
+    from alice.tools import shell
+
     monkeypatch.setattr(diagnostics, "IS_WIN", False)
     TestRun().run(ctx, command="npm test --", path="src")
-    assert fake_proc.calls[0]["argv"] == ["/bin/bash", "-c", "npm test -- src"]
+    assert fake_proc.calls[0]["argv"] == shell.shell_argv("npm test -- src")  # the same shell as run_command
 
 
 def test_test_run_custom_command_goes_through_powershell_on_windows(ctx, fake_proc, monkeypatch):
@@ -307,7 +309,9 @@ def test_test_run_custom_command_goes_through_powershell_on_windows(ctx, fake_pr
     monkeypatch.setattr(diagnostics, "NO_WINDOW", 0x08000000)
     TestRun().run(ctx, command="dotnet test")
     call = fake_proc.calls[0]
-    assert call["argv"] == ["powershell", "-NoProfile", "-Command", "dotnet test"]
+    from alice.tools import shell
+
+    assert call["argv"] == shell.shell_argv("dotnet test")
     assert call["creationflags"] == 0x08000000
 
 

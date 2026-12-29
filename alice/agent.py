@@ -2915,7 +2915,8 @@ class Agent:
         no lock (CLI, voice, core). Raises LockCycle when waiting would deadlock."""
         lock = self.ctx.state.get("desktop_lock")
         owner = self.ctx.state.get("lock_owner") or self.ctx  # a subagent holds it on behalf of the main chat
-        if lock is None or getattr(tool, "risk", "") != COMPUTER:
+        clicks = getattr(type(tool), "clicks", None)  # a tool that reads, and with some arguments clicks (ui_elements)
+        if lock is None or getattr(tool, "risk", "") != COMPUTER and not (clicks and clicks(args or {})):
             return True
         keys = tool.desktop_keys(self.ctx, args or {}) if hasattr(tool, "desktop_keys") else EVERYTHING
         if lock.held_by(owner, keys):
