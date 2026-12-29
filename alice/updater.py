@@ -719,7 +719,7 @@ def app_running() -> bool:
     # The pid may have been reassigned to another program. "core": the app served inside the core.
     # Whole words and our launchers' names: "app" is also part of every path under AppData.
     return "alice" in " ".join(words) and any(
-        w in ("app", "core") or os.path.basename(w).startswith(("alice-app", "alice-core")) for w in words)
+        w in ("app", "core") or re.split(r"[\\/]", w)[-1].startswith(("alice-app", "alice-core")) for w in words)
 
 
 STARTUP_DELAY = 30.0  # seconds: the core's update-on-start check waits this long, so it doesn't slow the start down
