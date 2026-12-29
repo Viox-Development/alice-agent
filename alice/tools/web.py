@@ -399,7 +399,21 @@ def ddg_search(query: str, max_results: int = 8) -> list[dict[str, str]]:
         results.append({"title": _strip_tags(title), "url": href, "snippet": _strip_tags(snip.group(1)) if snip else ""})
         if len(results) >= max_results:
             break
+    _check_bot_page(r, results)
     return results
+
+
+# What a page that asks "are you a robot?" holds in place of results
+_BOT_PAGE = ('anomaly-modal', 'id="challenge-form"', 'class="b_captcha', 'class="captcha', '/challenge/verify')
+
+
+class BotPage(ValueError):
+    """The engine didn't search: it showed a check for robots. Not the same as finding nothing, and not to be cached."""
+
+
+def _check_bot_page(r: httpx.Response, results: list) -> None:
+    if not results and (r.status_code == 202 or any(m in r.text for m in _BOT_PAGE)):
+        raise BotPage("blocked: it showed a robot check instead of results")
 
 
 def _strip_tags(s: str) -> str:
@@ -423,6 +437,7 @@ def bing_search(query: str, max_results: int = 8) -> list[dict[str, str]]:
                         "snippet": _strip_tags(snip.group(1)) if snip else ""})
         if len(results) >= max_results:
             break
+    _check_bot_page(r, results)
     return results
 
 
@@ -493,6 +508,7 @@ class WebSearch(Tool):
             ("duckduckgo", lambda: ddg_search(q, want)), ("bing", lambda: bing_search(q, want))]
         res: list[dict[str, str]] = []
         errors = []
+        dropped: set[str] = set()  # found, but outside the domains asked for
         for name, fn in engines:
             ckey = ("search", name, q, want)  # note: `key` above is the Brave key
             try:
@@ -501,6 +517,7 @@ class WebSearch(Tool):
                     raw_res = fn()
                     cache_put(ckey, raw_res)
                 res = [x for x in raw_res if _domain_ok(x["url"], allowed, blocked)][:max_results]
+                dropped.update(x["url"] for x in raw_res if not _domain_ok(x["url"], allowed, blocked))
             except (httpx.HTTPError, ValueError) as e:
                 errors.append(f"{name}: {e}")
                 continue
@@ -509,7 +526,13 @@ class WebSearch(Tool):
         if not res:
             if len(errors) == len(engines):
                 raise ToolError("search failed: " + "; ".join(errors))
-            return ToolResult("no results")
+            said = "no results"
+            if dropped:
+                said = (f"no results left: all {len(dropped)} found were removed by allowed_domains / blocked_domains; "
+                        "search again without the filter or with other words")
+            if errors:  # an engine that didn't answer may have had it
+                said += " (not every engine answered: " + "; ".join(errors) + ")"
+            return ToolResult(said)
         return ToolResult("\n\n".join(f"{i}. {r['title']}\n{r['url']}\n{r['snippet']}" for i, r in enumerate(res, 1)))
 
 

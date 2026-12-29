@@ -391,3 +391,33 @@ def test_whatever_the_reader_meets_it_answers(tmp_path, monkeypatch, capfdbinary
     monkeypatch.setattr(docread, "MEMORY", -1)  # no limit for the test's own process
     assert docread.main([str(tmp_path / "a.zip"), "10"]) == 0
     assert json.loads(capfdbinary.readouterr().out)["note"] == "it could not be read (MemoryError)"
+
+
+def test_word_notes_headers_and_comments_are_read_and_marked(tmp_path):
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    part = lambda tag, text: f"<w:{tag} {w}><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:{tag}>"  # noqa: E731
+    p = _zip(tmp_path / "a.docx", {
+        "word/document.xml": f"<w:document {w}><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>",
+        "word/header1.xml": part("hdr", "Draft"), "word/header2.xml": part("hdr", "Draft"),
+        "word/footer1.xml": part("ftr", "Foot line"), "word/footnotes.xml": part("footnotes", "A source"),
+        "word/comments.xml": part("comments", "Check this figure")})
+    text = _x(p).text
+    assert text.startswith("Body") and text.count("Draft") == 1
+    for mark, said in (("header", "Draft"), ("footer", "Foot line"), ("footnotes", "A source"), ("comments", "Check this figure")):
+        assert f"--- {mark} ---\n{said}" in text
+
+
+def test_powerpoint_speaker_notes_are_read_with_their_slide(tmp_path):
+    ns = ('xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"')
+    sp = lambda ph, t: (f'<p:sp><p:nvSpPr><p:nvPr><p:ph type="{ph}"/></p:nvPr></p:nvSpPr>'  # noqa: E731
+                        f"<p:txBody><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:txBody></p:sp>")
+    p = _zip(tmp_path / "a.pptx", {
+        "ppt/presentation.xml": f"<p:presentation {ns}/>",
+        "ppt/slides/slide1.xml": f"<p:sld {ns}>{sp('title', 'Plan')}</p:sld>",
+        "ppt/slides/_rels/slide1.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" '
+        'Target="../notesSlides/notesSlide1.xml"/></Relationships>',
+        "ppt/notesSlides/notesSlide1.xml": f"<p:notes {ns}>{sp('body', 'Say the date')}{sp('sldNum', '77')}</p:notes>"})
+    text = _x(p).text
+    assert "--- speaker notes, slide 1 ---\nSay the date" in text and "77" not in text

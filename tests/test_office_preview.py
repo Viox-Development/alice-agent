@@ -82,3 +82,14 @@ def test_broken_or_foreign_files_raise(tmp_path):
         office_html(bad)
     with pytest.raises(OfficeError):
         office_html(_zip(tmp_path / "y.docx", {"other.xml": "<a/>"}))
+
+
+def test_a_cut_preview_says_so(tmp_path, monkeypatch):
+    from alice.app import office_preview
+
+    body = f"<w:document {W}><w:body>" + "<w:p><w:r><w:t>line</w:t></w:r></w:p>" * 50 + "</w:body></w:document>"
+    p = _zip(tmp_path / "long.docx", {"word/document.xml": body})
+    assert "too long" not in office_html(p)
+    monkeypatch.setattr(office_preview, "MAX_HTML", 100)
+    out = office_html(p)
+    assert out.startswith("<p><em>This file is too long") and out.endswith(">")

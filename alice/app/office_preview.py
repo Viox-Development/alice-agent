@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from alice.i18n import _
+
 OFFICE_EXT = {".docx", ".xlsx", ".pptx"}
 MAX_PART = 30_000_000  # uncompressed bytes of one XML part: a zip bomb stops here
 MAX_ROWS, MAX_COLS = 300, 40  # per sheet
@@ -325,4 +327,8 @@ def office_html(path: Path, slide_label: str = "Slide") -> str:
                 raise OfficeError("not an Office file")
     except (zipfile.BadZipFile, OSError, KeyError, ValueError) as e:
         raise OfficeError(str(e)) from None
-    return out[:MAX_HTML]
+    if len(out) <= MAX_HTML:
+        return out
+    # cut after a whole tag, and said at the top, where an unclosed table can't swallow it
+    note = _("This file is too long to show whole: only its beginning is here. Use Open to see the rest.")
+    return f"<p><em>{_esc(note)}</em></p>\n" + out[:out.rfind(">", 0, MAX_HTML) + 1]
