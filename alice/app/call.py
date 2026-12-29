@@ -127,6 +127,7 @@ class Call:
     seg: int = 0
     audio: dict[int, bytes] = field(default_factory=dict)
     lines: list[dict[str, str]] = field(default_factory=list)
+    live_said: list[tuple[str, str]] = field(default_factory=list)  # (role, words) of the live voice that the chat hasn't got yet
     chat: Any = None
     hang_after_turn: bool = False
     live: bool = False
@@ -408,6 +409,7 @@ class CallManager:
         if chat is not None:
             if chat.busy:
                 chat.agent.stop()
+            self._keep_live(c)
             try:
                 chat.save()
             except OSError:
@@ -416,6 +418,24 @@ class CallManager:
         self.publish({"type": "call_end", "id": c.id, "reason": why, "outbound": c.outbound,
                       "text": c.reason or c.opening})
         self._state(c)
+
+    @staticmethod
+    def _keep_live(c: Call) -> None:
+        """What the live voice heard and said goes into the call's chat: the model behind it kept that to itself, so the chat stayed
+        empty, and the voice that takes over when the connection is lost knew none of it."""
+        chat = c.chat
+        end = time.monotonic() + 2.0
+        while chat.busy and time.monotonic() < end:  # not into the middle of a turn
+            time.sleep(0.05)
+        if chat.busy or not c.live_said:
+            return
+        said, c.live_said = c.live_said, []
+        for role, text in said:
+            last = chat.agent.messages[-1] if chat.agent.messages else {}
+            if last.get("role") == role and isinstance(last.get("content"), str) and last.get("_call"):
+                last["content"] += " " + text
+            else:
+                chat.agent.messages.append({"role": role, "content": text, "_call": True})
 
     # ------------------------------------------------------------------------------------- live path
     def _live_ok(self) -> bool:
@@ -496,6 +516,7 @@ class CallManager:
 
         def heard(text: str) -> None:
             c.lines.append({"who": "user", "text": text})
+            c.live_said.append(("user", text))
             self.publish({"type": "call_text", "id": c.id, "who": "user", "text": text})
             self._tell_stop(text)
             if _BYE.match(text):
@@ -503,6 +524,7 @@ class CallManager:
 
         def said(text: str) -> None:
             c.lines.append({"who": "alice", "text": text})
+            c.live_said.append(("assistant", text))
             self.publish({"type": "call_text", "id": c.id, "who": "alice", "text": text})
             if c.hang_after_turn:  # farewell exchanged: hang up once ALICE's reply finishes playing
                 out = rt._out
@@ -617,6 +639,7 @@ class CallManager:
         if c.state != "active":
             return
         c.live, c.rt = False, None
+        self._keep_live(c)
         msg = c.chat.agent.messages[0]
         msg["content"] = str(msg["content"]).replace(call_prompt(True), call_prompt(False))
         self._state(c)

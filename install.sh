@@ -220,6 +220,7 @@ fi
 
 if [ "$SHORTCUT" = 1 ] && [ "$(uname -s)" = "Linux" ]; then
     if out="$("$SRC/.venv/bin/alice" shortcut 2>&1)"; then
+        in_menu=1
         say "Added ALICE to the application menu."
     else
         warn "Could not add the menu shortcut: $(printf '%s' "$out" | tail -n 1)"
@@ -228,10 +229,12 @@ fi
 
 say ""
 say "${GREEN}${BOLD}ALICE is installed.${RESET}"
+how="Open it with"  # only on Linux is there a menu entry, and only when it could be made
+[ "${in_menu:-0}" = 1 ] && how="Open it from the application menu, or run"
 if [ "$on_path" = 1 ]; then
-    say "Open it from the application menu, or run:  ${BOLD}alice app${RESET}"
+    say "$how:  ${BOLD}alice app${RESET}"
 else
-    say "Open it from the application menu, or run:  ${BOLD}$BIN/alice app${RESET}"
+    say "$how:  ${BOLD}$BIN/alice app${RESET}"
     say "(In a new terminal plain ${BOLD}alice app${RESET} works too.)"
 fi
 if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 &&

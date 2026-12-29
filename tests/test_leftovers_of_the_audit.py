@@ -84,6 +84,18 @@ def test_a_call_speaks_with_the_voice_chosen_last():
     assert CallManager._speech_engine(calls) == 2
 
 
+def test_what_was_said_in_a_live_call_is_in_its_chat():
+    from alice.app.call import Call, CallManager
+
+    agent = SimpleNamespace(messages=[{"role": "system", "content": "s"}, {"role": "user", "content": "[call]"}])
+    c = Call("c1", False, chat=SimpleNamespace(busy=False, agent=agent))
+    c.live_said = [("user", "yarın"), ("user", "hava nasıl"), ("assistant", "Yağmurlu."), ("user", "sağ ol")]
+    CallManager._keep_live(c)
+    CallManager._keep_live(c)  # at the end of the call once more: nothing twice
+    assert [(m["role"], m["content"]) for m in agent.messages[1:]] == [
+        ("user", "[call]"), ("user", "yarın hava nasıl"), ("assistant", "Yağmurlu."), ("user", "sağ ol")]
+
+
 @needs_node
 def test_a_mention_inside_a_word_is_not_linked(tmp_path):
     js = (ROOT / "alice/app/static/kasa.js").read_text(encoding="utf-8")
