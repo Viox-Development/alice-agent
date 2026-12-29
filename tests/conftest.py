@@ -74,6 +74,7 @@ from alice.providers.openai_compat import ChatResult, ProviderError, normalize_m
 # stood in the test's list, their looks at the clock moved it on, their saved file was the one that had to fail, and the
 # test failed now and then on a busy machine (#1682). Those threads keep the real function.
 import functools  # noqa: E402
+import importlib.machinery  # noqa: E402
 import inspect  # noqa: E402
 import sys  # noqa: E402
 import types  # noqa: E402
@@ -258,6 +259,22 @@ def pytest_collection_finish(session):
 
     winident.toast = lambda title, body="", on_click=None: True
     winident.register = lambda icon=None: False
+    # Nor the media keys or the volume of this computer; here for the same reason, a sleep timer's thread waits for minutes.
+    # tests/test_media_paths.py imported the real _press before this.
+    from alice.extras import media
+
+    media._press = lambda vk, times=1: None
+    media._mac_key = lambda code: False
+    media._set_level = lambda percent: None
+    # The real clipboard: the core's clipboard history read it in tests that ran the core. One in memory instead, and no
+    # Windows media session (nowplaying then says nothing is known). A test that needs either puts in its own.
+    board = [""]
+    clip = types.ModuleType("pyperclip")
+    clip.__spec__ = importlib.machinery.ModuleSpec("pyperclip", None)
+    clip.paste = lambda: board[0]  # type: ignore[attr-defined]
+    clip.copy = lambda text: board.__setitem__(0, str(text))  # type: ignore[attr-defined]
+    sys.modules["pyperclip"] = clip
+    sys.modules["winrt.windows.media.control"] = None  # type: ignore[assignment]
 
 
 def pytest_collection_modifyitems(config, items):
