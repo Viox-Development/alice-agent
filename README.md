@@ -64,7 +64,7 @@ each system can do: [Install](docs/guide/install.md) and [Platforms](docs/guide/
 
 - ALICE asks before dangerous commands and, unless you give her full access, before a message goes to another person. You
   can make her ask about everything, or let her only read. [Permissions](docs/guide/permissions.md)
-- Press Esc twice and she stops, whatever she is doing. Your own mouse stays yours while she works.
+- Press Esc twice and she stops, whatever she is doing. Your own mouse stays yours while she works; only in Drive mode may she have to use it, and moving it makes her let go.
 - What she reads on a web page or in a mail is treated as text, not as instructions.
 - Your chats, memory and keys are files on your own computer. What you ask, and the screen while she works on it, goes to
   the model service you chose.

@@ -541,3 +541,46 @@ def test_stable_kanal_yalniz_surum_etiketine_gunceller(repos, monkeypatch, offli
     assert ok, msg
     assert git(clone, "rev-parse", "HEAD") == v1  # the annotated tag's commit, not main's tip
     assert not updater.check(make_config({"brain": ["a:m"]})).available
+
+
+def test_packages_that_fail_once_are_tried_again_later(repos, monkeypatch, offline):
+    clone, origin = repos
+    point_at(monkeypatch, clone)
+    good = git(clone, "rev-parse", "HEAD")
+    sha = push(origin, "new dependency", "pyproject.toml")
+    cfg = make_config({"brain": ["a:m"]})
+    monkeypatch.setattr(updater, "install_deps", lambda repo, emit=None: False)
+
+    ok, msg = updater.apply_update(updater.check(cfg), cfg)
+    assert not ok and "tries this version again" in msg
+    assert git(clone, "rev-parse", "HEAD") == good
+    assert sha not in (updater.read_state().get("bad") or [])
+    info = updater.check(cfg)
+    assert not info.bad and not info.can_auto and "15 minutes" in info.blocked
+
+    now = updater.time.time()
+    monkeypatch.setattr(updater.time, "time", lambda: now + updater.DEPS_RETRY[0] + 1)
+    assert updater.check(cfg).can_auto
+    monkeypatch.setattr(updater, "install_deps", lambda repo, emit=None: True)
+    monkeypatch.setattr(updater, "smoke_test", lambda repo: "")
+    ok, msg = updater.apply_update(updater.check(cfg), cfg)
+    assert ok, msg
+    assert git(clone, "rev-parse", "HEAD") == sha and not updater.read_state().get("deps_retry")
+
+
+def test_packages_that_never_install_mark_the_version_broken(repos, monkeypatch, offline):
+    clone, origin = repos
+    point_at(monkeypatch, clone)
+    sha = push(origin, "unsatisfiable dependency", "pyproject.toml")
+    cfg = make_config({"brain": ["a:m"]})
+    monkeypatch.setattr(updater, "install_deps", lambda repo, emit=None: False)
+
+    for n in range(len(updater.DEPS_RETRY) + 1):
+        assert sha not in (updater.read_state().get("bad") or [])
+        updater.apply_update(updater.check(cfg), cfg, force=True)
+        if n == 0:
+            assert updater.consume_rollback("core")
+        else:
+            assert n == len(updater.DEPS_RETRY) or updater.consume_rollback("core") is None  # reported once
+    assert sha in updater.read_state()["bad"]
+    assert updater.check(cfg).bad

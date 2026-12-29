@@ -982,21 +982,35 @@ class Core:
 
 
 # ----------------------------------------------------------- single-instance lock
-def acquire_lock() -> bool:
-    """Only one core runs at a time. Returns False if another live core is running."""
-    lock = alice_home() / "core.pid"
-    lock.parent.mkdir(parents=True, exist_ok=True)
+def lock_holder() -> int | None:
+    """The pid of another live core that holds core.pid, else None."""
     try:
-        pid = int(lock.read_text().strip())
+        pid = int((alice_home() / "core.pid").read_text().strip())
         if pid != os.getpid() and psutil.pid_exists(pid):
             try:
                 cmd = " ".join(psutil.Process(pid).cmdline()).lower()
             except psutil.Error:
                 cmd = ""
             if "alice" in cmd and "core" in cmd:
-                return False
+                return pid
     except (OSError, ValueError):
         pass  # unreadable process: treat it as not ours
+    return None
+
+
+def acquire_lock() -> bool:
+    """Only one core runs at a time. Returns False if another live core is running."""
+    lock = alice_home() / "core.pid"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    pid = lock_holder()
+    if pid is not None:
+        # A core started in the background has no stdout: without this line in core.log it ends without a trace.
+        try:
+            print(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} core not started (pid {os.getpid()}): "
+                  f"another core (pid {pid}) is still running", file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001 - no stderr, so it doesn't matter
+            pass
+        return False
     lock.write_text(str(os.getpid()))
     return True
 
