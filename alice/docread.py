@@ -378,7 +378,7 @@ def _zipped(p: Path, limit: int) -> Doc:
                 return Doc(kind, note=f"it could not be read ({e})")
             note = "" if text else "there is no text in it"
             if left:
-                note = f"only the first {SHEET_ROWS} rows and {SHEET_COLS} columns of a sheet are read; more in: " + ", ".join(left)
+                note = f"only the first {SHEET_ROWS} rows and {SHEET_COLS} columns of a sheet are read; {len(left)} sheet(s) have more"
             return Doc(kind, text, cut=bool(left), note=note)
         files = [i for i in infos if not i.is_dir()]
         locked = any(i.flag_bits & 1 for i in files)
