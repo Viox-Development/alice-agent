@@ -845,6 +845,15 @@ def test_restart_exits_even_if_child_cannot_start(monkeypatch, no_exit):
         updater.restart(["x"])
 
 
+def test_restart_that_cannot_start_leaves_a_line_in_core_log(monkeypatch, no_exit):
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(OSError("yok")))
+    updater.alice_home().mkdir(parents=True, exist_ok=True)
+    with pytest.raises(Exited):
+        updater.restart(["missing-python"])
+    log = (updater.alice_home() / "core.log").read_text(encoding="utf-8")
+    assert "restart failed" in log and "missing-python" in log and "yok" in log
+
+
 def test_before_exit_never_raises(monkeypatch):
     import alice.tools.browser as browser
 

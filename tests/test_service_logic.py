@@ -360,6 +360,17 @@ def test_lock_blocked_by_live_alice_core(monkeypatch):
     assert acquire_lock() is True
 
 
+def test_a_refused_core_says_so_on_stderr(monkeypatch, capsys):
+    lock = alice_home() / "core.pid"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("99999", encoding="utf-8")
+    monkeypatch.setattr(service.psutil, "pid_exists", lambda pid: True)
+    monkeypatch.setattr(service.psutil, "Process",
+                        lambda pid: SimpleNamespace(cmdline=lambda: ["python", "-m", "alice", "core", "run"]))
+    assert acquire_lock() is False
+    assert "core not started" in capsys.readouterr().err
+
+
 def test_lock_stale_or_garbage(monkeypatch):
     lock = alice_home() / "core.pid"
     lock.parent.mkdir(parents=True, exist_ok=True)

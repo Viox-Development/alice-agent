@@ -75,7 +75,13 @@ def stop_core(wait: float = STOP_WAIT, sleep: Callable[[float], None] = time.sle
 
     st = service.read_state()
     if not st.get("running"):
-        return True
+        # A core that is closing has already deleted its state file but still holds the lock: a core started now
+        # would see it and end, and ALICE stayed closed.
+        holder = service.lock_holder()
+        if holder is None:
+            return True
+        _wait_lock_released(holder, sleep)
+        return service.lock_holder() is None
     service.request_stop()
     end = time.monotonic() + wait
     while time.monotonic() < end:

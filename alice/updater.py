@@ -1063,10 +1063,20 @@ def restart(argv: list[str] | None = None, delay: float = 0.3, env: dict[str, st
         else:
             kw["start_new_session"] = True
         subprocess.Popen(args, cwd=str(Path.cwd()), **kw)
-    except (OSError, subprocess.SubprocessError):
-        pass  # could not start the new process; this one still exits as asked
+    except (OSError, subprocess.SubprocessError) as e:
+        _note_failed_restart(args, e)  # this one still exits as asked
     _before_exit()
     leave.at_once()
+
+
+def _note_failed_restart(args: list[str], error: Exception) -> None:
+    """Say in core.log why ALICE did not come back: a console-less process has nowhere else to say it."""
+    try:
+        with open(alice_home() / "core.log", "a", encoding="utf-8") as f:
+            f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} restart failed, ALICE is now closed: "
+                    f"could not start {args[0]}: {error}\n")
+    except (OSError, IndexError):
+        pass  # nowhere to write it
 
 
 def _before_exit() -> None:
