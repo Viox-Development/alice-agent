@@ -169,13 +169,19 @@ def int_field(d: dict[str, Any], key: str, default: int = 0) -> int:
 
 
 # ----------------------------------------------------------------------- events
+class Subscriber(queue.Queue):
+    """One listener's events. `behind`: it did not keep up and gets no more; whoever reads it ends its stream."""
+
+    behind = False
+
+
 class EventBus:
     def __init__(self) -> None:
-        self._subs: list[queue.Queue] = []
+        self._subs: list[Subscriber] = []
         self._lock = threading.Lock()
 
-    def subscribe(self) -> queue.Queue:
-        q: queue.Queue = queue.Queue(maxsize=5000)
+    def subscribe(self) -> Subscriber:
+        q = Subscriber(maxsize=5000)
         with self._lock:
             self._subs.append(q)
         return q
@@ -191,8 +197,9 @@ class EventBus:
         for q in subs:
             try:
                 q.put_nowait(event)
-            except queue.Full:
-                pass  # a slow subscriber misses this event; it gets the next state
+            except queue.Full:  # a gap would leave a chat with missing text: the page reconnects and reads it again
+                q.behind = True
+                self.unsubscribe(q)
 
 
 class RestingWindow:
@@ -6033,13 +6040,14 @@ def make_handler(state: AppState):
             try:
                 self.wfile.write(f"data: {json.dumps({'type': 'status', **state.status(sid)})}\n\n".encode())
                 self.wfile.flush()
-                while True:
+                while not getattr(q, "behind", False):
                     try:
                         ev = q.get(timeout=15)
                         self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
                     except queue.Empty:
                         self.wfile.write(b'data: {"type": "beat"}\n\n' if beat else b": ping\n\n")
                     self.wfile.flush()
+                self.close_connection = True  # fallen behind: the end of the stream is what makes the page read again
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass  # the client closed the event stream
 
