@@ -248,6 +248,8 @@ class ScheduledTask:
         if self.retry_at is not None:
             return datetime.fromtimestamp(self.retry_at)
         base = after if after is not None else (self.last_run or self.created)
+        if after is None and base > (now := time.time()) + 86400:
+            base = now  # the clock was ahead when it ran last; it would wait until that day comes
         return Cron(self.cron).next_after(datetime.fromtimestamp(base))
 
     def passed(self, now: datetime | None = None) -> datetime | None:

@@ -199,7 +199,8 @@ def live_status(api: Any, repo: str, number: int, cache: bool = True) -> dict[st
     row = {"title": pr.get("title", ""), "url": pr.get("html_url", ""), "state": "merged" if pr.get("merged")
            else pr.get("state", ""), "draft": bool(pr.get("draft")), "head": pr["head"]["ref"],
            "base": pr["base"]["ref"], "sha": pr["head"]["sha"][:7], "mergeable": pr.get("mergeable"),
-           "ci": ch["state"], "failed": ch["failed"][:8], "pending": ch["pending"][:8], "checks": ch["total"],
+           # one that was cancelled stands with the red ones here: "run again" is what it needs
+           "ci": "failure" if ch["state"] == "cancelled" else ch["state"], "failed": (ch["failed"] or ch.get("cancelled") or [])[:8], "pending": ch["pending"][:8], "checks": ch["total"],
            "open_threads": open_threads}
     _live_cache[key] = (time.monotonic(), row)
     return row

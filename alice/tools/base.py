@@ -4,6 +4,9 @@ import inspect
 import json
 import os
 import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import wraps
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -104,6 +107,23 @@ def _call_args(run: Any, args: tuple, kw: dict[str, Any]) -> dict[str, Any]:
             raise ToolError(f"argument {k} given twice")
         out[k] = v
     return out
+
+
+@contextmanager
+def stopping(ctx: ToolContext, stop: Callable[[], Any]) -> Iterator[None]:
+    """While the block runs, Stop calls `stop` too: for a tool whose work is done by agents of its own, which knew nothing of it."""
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(0.25):
+            if ctx.cancelled():
+                stop()  # again and again: one that is only starting takes the first for an old one
+
+    threading.Thread(target=watch, daemon=True, name="alice-stop-reaches").start()
+    try:
+        yield
+    finally:
+        done.set()
 
 
 class Tool:

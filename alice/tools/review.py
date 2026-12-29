@@ -7,7 +7,7 @@ from typing import Any
 
 from alice.i18n import _
 from alice.tools import elsewhere
-from alice.tools.base import READ, SEND, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import READ, SEND, Tool, ToolContext, ToolError, ToolResult, obj, stopping
 
 
 class CodeReview(Tool):
@@ -68,8 +68,14 @@ class CodeReview(Tool):
             folder, title, diff = self._local_diff(ctx, repo, base)
         ctx.emit(_("independent review started: {title}", title=title))
         try:
-            findings = review.review(ctx.config, ctx.router, folder, title, diff, focus, verify)
+            live: list[Any] = []  # the reviewers at work
+            with stopping(ctx, lambda: [a.stop() for a in list(live)]):
+                findings = review.review(ctx.config, ctx.router, folder, title, diff, focus, verify, live)
+            if ctx.cancelled():
+                raise ToolError("the user stopped the review: it says nothing about the change, and nothing was posted")
         except review.NoAnswer as e:
+            if ctx.cancelled():
+                raise ToolError("the user stopped the review") from None
             raise ToolError(f"NOT reviewed: no model answered ({e}). This says nothing about the change; try again later.") from None
         text = review.report(findings)
         if post and undercover.active(ctx.config, repo, ctx.state.get("github_api")):

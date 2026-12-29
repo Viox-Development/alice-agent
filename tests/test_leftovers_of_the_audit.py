@@ -200,3 +200,102 @@ def test_the_styles_have_whole_brackets_and_every_translation_is_a_text():
 def test_no_films_and_no_private_names_in_the_repository():
     assert not list((ROOT / "docs").rglob("*.mp4"))
     assert sys.version_info >= (3, 11)
+
+
+# ------------------------------------------------------------------ what a closer look still found open
+def test_stop_reaches_the_agents_of_a_tool(monkeypatch):
+    import threading
+    import time
+
+    from alice.tools.base import ToolContext, stopping
+
+    agent = SimpleNamespace(cancel=threading.Event())
+    ctx = ToolContext(cwd=ROOT, config=None, state={"agent": agent})
+    stopped = threading.Event()
+    with stopping(ctx, stopped.set):
+        assert not stopped.wait(0.4)
+        agent.cancel.set()
+        assert stopped.wait(3)
+    count = []
+    with stopping(ctx, lambda: count.append(1)):
+        pass
+    time.sleep(0.4)
+    assert not count, "nobody is stopped once the work is done"
+
+
+def test_a_cancelled_check_is_no_failed_one():
+    from alice.tools.github import GitHubAPI, _fmt_checks
+
+    def get(path, **_kw):
+        return {"check_runs": [{"name": "a", "conclusion": "success"}, {"name": "b", "conclusion": "cancelled"}]} if "check-runs" in path else {}
+
+    ch = GitHubAPI.checks(SimpleNamespace(get=get), "o/r", "sha")
+    assert ch["state"] == "cancelled" and not ch["failed"] and "cancelled: b" in _fmt_checks(ch)
+
+
+def test_a_repository_is_looked_for_beyond_the_newest_hundred():
+    from alice.tools.github import GitHubAPI
+
+    pages = [[{"full_name": f"o/new{i}"} for i in range(100)], [{"full_name": "o/old"}]]
+    api = SimpleNamespace(get=lambda path, page=1, **_kw: pages[page - 1])
+    assert [r["full_name"] for r in GitHubAPI.user_repos(api, "old")] == ["o/old"]
+    assert len(GitHubAPI.user_repos(api)) == 100
+
+
+def test_the_morning_says_a_thing_once(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from alice import night
+
+    state, sent = {}, []
+    monkeypatch.setattr(night, "_state", lambda: dict(state))
+    monkeypatch.setattr(night, "_save_state", lambda **kw: state.update(kw))
+    monkeypatch.setattr(night, "reports_dir", lambda: tmp_path)
+
+    def morning(day, titles, insights):
+        state["ran"] = f"2026-12-{day}"
+        (tmp_path / f"2026-12-{day}.json").write_text(json.dumps({"findings": [{"title": t} for t in titles], "insights": insights}), encoding="utf-8")
+        return night.maybe_tell(lambda _t, text: sent.append(text) or True, datetime(2026, 12, day, 9).timestamp())
+
+    assert morning(10, ["tool x is off"], ["flights last 12.3 minutes"])
+    assert not morning(11, ["tool x is off"], ["flights last 12.4 minutes"])
+    assert not morning(12, ["tool x is off"], [])
+    assert morning(13, ["tool x is off", "tool y is off"], []) and "tool x" not in sent[-1]
+
+
+def test_two_keys_saved_at_once_are_both_there(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from alice import config
+
+    monkeypatch.setattr(config, "alice_home", lambda: tmp_path)
+    names = [f"ALICE_TRY_{i}_KEY" for i in range(12)]
+    for n in names:
+        monkeypatch.setenv(n, "x")
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(lambda n: config.set_env_value(n, "1", tmp_path / ".env"), names))
+    text = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert all(f"{n}=1" in text for n in names)
+    config.LOADED_ENV_KEYS.difference_update(names)
+
+
+def test_a_clock_that_was_ahead_holds_no_job_back():
+    import time
+
+    from alice.core.schedule import ScheduledTask
+
+    task = ScheduledTask(cron="0 9 * * *", prompt="x", last_run=time.time() + 300 * 86400)
+    assert task.next_run().timestamp() < time.time() + 2 * 86400
+
+
+def test_a_tv_nobody_set_up_is_not_said_to_be_off(tmp_path, monkeypatch):
+    import pytest
+
+    from alice.tools import home
+    from alice.tools.base import ToolContext, ToolError
+
+    tool = next(t for t in home.TOOLS if t.name == "tv")
+    monkeypatch.setattr(type(tool), "_load", lambda *a, **k: {}, raising=False)
+    monkeypatch.setenv("ALICE_HOME", str(tmp_path))
+    with pytest.raises(ToolError, match="no TV is set up"):
+        tool.run(ToolContext(cwd=tmp_path, config=SimpleNamespace(data={}, home=tmp_path)), action="status")

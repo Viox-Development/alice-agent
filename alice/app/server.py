@@ -6137,7 +6137,8 @@ def make_handler(state: AppState):
                         if not text:
                             return self._json({"ok": False, "error": _("empty message")}, 400)
                         title = str(d.get("title") or "").strip() or text.splitlines()[0][:80]
-                        with state.at(sid, keep=True) as chat:
+                        main = work.main_sid()  # without one named: not whatever chat is in front just now
+                        with state.at(sid or (main if main and state._SID_RX.fullmatch(main) else ""), keep=True) as chat:
                             new, err = SessionsAPI(state, chat).start(text, title, False)
                         if err:
                             return self._json({"ok": False, "error": err}, 409)

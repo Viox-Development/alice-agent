@@ -398,7 +398,7 @@ class FeedMonitor:
     # ------------------------------------------------------------------ round
     def due(self, feed: Feed, now: float) -> bool:
         last = float((self.state.get(feed.name) or {}).get("last") or 0)
-        return now - last >= feed.interval
+        return now - last >= feed.interval or last > now + 60  # written while the clock was ahead
 
     def collect(self) -> list[tuple[str, float | None, str | None]]:
         self.reload_if_changed()

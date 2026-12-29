@@ -463,12 +463,11 @@ def test_kneeboard_without_dcs_folder(ctx, dcs_env):
 
 
 def test_kneeboard_note_saved_even_when_dcs_missing(ctx, dcs_env):
-    """Current behavior: the note is saved when the DCS folder is missing, but the tool returns an error."""
+    """The note is saved, and the tool says so: told as an error, it was written once more."""
     import alice.sims.kneeboard as kb
 
     dcs_env["dirs"] = []
-    with pytest.raises(ToolError):
-        flight_mod.Flight().run(ctx, action="kneeboard_note", text="kayıp mı?")
+    assert "note saved" in flight_mod.Flight().run(ctx, action="kneeboard_note", text="kayıp mı?").text
     assert [n["text"] for n in kb.load_notes()] == ["kayıp mı?"]
 
 

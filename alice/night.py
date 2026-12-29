@@ -415,14 +415,21 @@ def render(r: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _gist(insight: str) -> str:
+    """The sentence without its numbers: the same one with 12.4 instead of 12.3 minutes is no news."""
+    return re.sub(r"\d+(?:[.,]\d+)?", "#", insight)
+
+
 def morning_text(r: dict[str, Any]) -> str:
     parts = []
-    fs = r.get("findings") or []
+    told = set(r.get("told_before") or [])  # what an earlier morning said already, whatever the answer was
+    fs = [f for f in r.get("findings") or [] if f["title"] not in told]
     if fs:
         names = "; ".join(f["title"] for f in fs[:3])
         parts.append(_("I found {n} things overnight: {names}. Shall I try to fix what I can?", n=len(fs), names=names))
-    if r.get("insights"):
-        parts.append(r["insights"][0])
+    fresh = [i for i in r.get("insights") or [] if _gist(i) not in told]
+    if fresh:
+        parts.append(fresh[0])
     return " ".join(parts)
 
 
@@ -458,12 +465,15 @@ def maybe_tell(send: Callable[[str, str], bool], now: float | None = None) -> bo
         r = json.loads((reports_dir() / f"{day}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    text = morning_text(r)
+    before = [str(x) for x in st.get("said") or []]
+    text = morning_text({**r, "told_before": before})
     if not text:
         _save_state(told=day)
         return False
     if send(_("Night report"), text):
-        _save_state(told=day)
+        # all of tonight's: what is no longer found is forgotten, and is news again when it comes back
+        _save_state(told=day, said=[f["title"] for f in r.get("findings") or []] + [_gist(i) for i in r.get("insights") or []
+                                    if _gist(i) in before or i in text])
         return True
     return False
 

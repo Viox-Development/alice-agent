@@ -151,6 +151,9 @@ class Flight(Tool):
             kb.clear_notes()
         dirs = saved_games_dirs()
         if not dirs:
+            if action in ("note", "clear"):  # that part is done: said as an error, the note was written once more
+                return ToolResult(("note saved" if action == "note" else "notes cleared")
+                                  + "; there is no DCS Saved Games folder here, so no kneeboard pages were made")
             raise ToolError("DCS Saved Games folder not found")
         info = None
         path = Path(mission).expanduser() if mission else latest_mission(dirs)

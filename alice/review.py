@@ -147,7 +147,8 @@ def shorten(diff: str, limit: int = MAX_DIFF) -> str:
 
 
 # ----------------------------------------------------------------------------------------------- agents
-def _agent(cfg: Any, router: Any, cwd: Path, system: str) -> Any:
+def _agent(cfg: Any, router: Any, cwd: Path, system: str, live: list[Any] | None = None) -> Any:
+    """live: gets the agent, so that whoever asked for the review can stop it."""
     from alice.agent import Agent, NullUI
     from alice.permissions import Permissions
     from alice.tools import ToolContext, all_tools
@@ -157,6 +158,8 @@ def _agent(cfg: Any, router: Any, cwd: Path, system: str) -> Any:
     ctx = ToolContext(cwd=cwd, config=cfg, router=router)
     agent = Agent(cfg, router, tools, ctx, Permissions("auto"), NullUI(approve="n"), system_prompt=system, is_child=True)
     agent.tool_specs = lambda: [full_spec(t) for t in tools]  # independent of the group filter: read-only tools only
+    if live is not None:
+        live.append(agent)
     return agent
 
 
@@ -208,8 +211,8 @@ def _answered(agent: Any, out: str) -> str:
     return out
 
 
-def _review_one(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str) -> list[Finding]:
-    reviewer = _agent(cfg, router, cwd, REVIEWER.format(focus=FOCUS.get(focus, FOCUS["bugs"])))
+def _review_one(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str, live: list[Any] | None = None) -> list[Finding]:
+    reviewer = _agent(cfg, router, cwd, REVIEWER.format(focus=FOCUS.get(focus, FOCUS["bugs"])), live)
     out = reviewer.run_turn(f"Change to review: {title}\n\n```diff\n{shorten(diff)}\n```", max_steps=30)
     out = _answered(reviewer, out)
     return [f for f in (_finding(d) for d in parse_json(out, "findings")) if f]
@@ -229,25 +232,25 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
 
 
 def review(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str = "bugs",
-           verify: bool = True) -> list[Finding]:
+           verify: bool = True, live: list[Any] | None = None) -> list[Finding]:
     missing: tuple[str, ...] = ()
     if focus == "deep":
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=len(DEEP)) as pool:
-            parts = list(pool.map(lambda fo: _safe_review(cfg, router, cwd, title, diff, fo), DEEP))
+            parts = list(pool.map(lambda fo: _safe_review(cfg, router, cwd, title, diff, fo, live), DEEP))
         missing = tuple(fo for fo, part in zip(DEEP, parts, strict=True) if part is None)
         if len(missing) == len(DEEP):
             raise NoAnswer("none of the reviewers answered")
         findings = _dedupe([f for part in parts for f in part or []])
     else:
-        findings = _review_one(cfg, router, cwd, title, diff, focus)
+        findings = _review_one(cfg, router, cwd, title, diff, focus, live)
     # Rule-based workflow findings are certain: they skip the verifier (a model must not dismiss them as "false alarms").
     static = workflow_findings(cwd, diff)
     if not findings or not verify:
         return _with(static + findings, missing)
     listing = "\n\n".join(f"id={i}\n{f.text()}" for i, f in enumerate(findings))
-    verifier = _agent(cfg, router, cwd, VERIFIER)
+    verifier = _agent(cfg, router, cwd, VERIFIER, live)
     res = verifier.run_turn(f"Change: {title}\n\n```diff\n{shorten(diff, MAX_DIFF // 2)}\n```\n\nFindings:\n{listing}",
                             max_steps=30)
     verdicts = {int(v["id"]): v for v in parse_json(res, "verdicts") if str(v.get("id", "")).isdigit()}
@@ -269,12 +272,12 @@ def _with(findings: list[Finding], missing: tuple[str, ...]) -> Findings:
     return out
 
 
-def _safe_review(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str) -> list[Finding] | None:
+def _safe_review(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str, live: list[Any] | None = None) -> list[Finding] | None:
     """An error in one reviewer in deep mode (no model, timeout) must not wipe out the others' findings: None then."""
     import logging
 
     try:
-        return _review_one(cfg, router, cwd, title, diff, focus)
+        return _review_one(cfg, router, cwd, title, diff, focus, live)
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).warning("inceleyici (%s) hata verdi", focus, exc_info=True)
         return None

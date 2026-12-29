@@ -1775,21 +1775,22 @@ def set_env_value(key: str, value: str, path: Path | None = None) -> Path:
         raise ValueError("the value must be a single line")
     path = path or env_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        text = ENV_TEMPLATE
-    rx = re.compile(rf"(?m)^[ \t]*(?:export[ \t]+)?{re.escape(key)}[ \t]*=.*$")
-    line = f"{key}={value}"
-    if rx.search(text):
-        text = rx.sub(lambda _m: line, text, count=1)
-    else:
-        text = text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
-    tmp = path.with_suffix(".env.tmp")
     from alice.keyfile import write_private
 
-    write_private(tmp, text)
-    tmp.replace(path)
+    rx = re.compile(rf"(?m)^[ \t]*(?:export[ \t]+)?{re.escape(key)}[ \t]*=.*$")
+    line = f"{key}={value}"
+    with _config_lock():  # two keys saved at once: one of them was gone
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            text = ENV_TEMPLATE
+        if rx.search(text):
+            text = rx.sub(lambda _m: line, text, count=1)
+        else:
+            text = text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
+        tmp = path.with_suffix(".env.tmp")
+        write_private(tmp, text)
+        tmp.replace(path)
     if value:
         os.environ[key] = value
         LOADED_ENV_KEYS.add(key)
