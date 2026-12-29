@@ -21,7 +21,7 @@ const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const S = {
   sid: (() => { try { return localStorage.getItem(AliceBackend.sidKey || "alice.sid") || ""; } catch (e) { return ""; } })(),
   tab: "chat", status: {}, sessions: [], busy: false, pending: new Map(), online: true,
-  remote: null, projects: [], images: [], files: [], cur: null, steps: null, notifTab: "pending", lastSeenEvent: 0,
+  remote: null, projects: [], images: [], files: [], cur: null, steps: null, lastSeenEvent: 0,
   taskAsks: [], stream: true, echoes: [],
 };
 
@@ -1711,30 +1711,6 @@ function askBox(pid, q) {
   box.append(p, row);
   return box;
 }
-function newProject() {
-  let ta;
-  openSheet((c) => {
-    c.append(el("h3", "", _("New project")), el("p", "sub", _("What needs doing? Also write what counts as done. ALICE splits the work between agents and follows it.")));
-    ta = el("textarea", "field");
-    ta.placeholder = _("e.g. Build a sign-up page: sign up by email, a verification mail. Tests must pass.");
-    const row = el("div", "btns");
-    const go = btn("btn acc", _("Start"), async () => {
-      const goal = ta.value.trim();
-      if (!goal) return ta.focus();
-      go.disabled = true;
-      const r = await api("/api/project/create", { goal, review: true });
-      closeSheet();
-      if (!r || !r.ok) return toast((r && r.error) || _("could not start"));
-      toast(_("Project started"));
-      await loadProjects();
-      const p = S.projects.find((x) => x.id === r.id);
-      if (p) openProject(p);
-    });
-    row.append(btn("btn", _("Cancel"), () => closeSheet()), go);
-    c.append(ta, row);
-    setTimeout(() => ta.focus(), 60);
-  });
-}
 function openProject(p) {
   push("proj", p.title || _("Project"), (body, entry) => {
     entry.at = "scenes\n" + p.id;  // its address on the web (web-address.js)
@@ -2179,7 +2155,7 @@ async function loadTaskAsks() {
     try { NATIVE.notify(_("Waiting for approval · {task}", { task: fresh[0].task || _("Task") }), fresh[0].title, "task-" + fresh[0].id); } catch (e) { /* yok */ }
   }
   updateBellBadge();
-  if (S.tab === "bell" && S.notifTab === "pending" && !STACK.bell.length && (fresh.length || known.size !== S.taskAsks.length)) renderBell();
+  if (S.tab === "bell" && !STACK.bell.length && (fresh.length || known.size !== S.taskAsks.length)) renderBell();
 }
 function drawTaskAsks(body) {
   for (const a of S.taskAsks) {
@@ -2213,24 +2189,7 @@ function drawTaskAsks(body) {
   }
 }
 function updateBellBadge() {}  // dm.js has it
-function renderBell() {
-  const v = $("#v-bell");
-  if (STACK.bell.length) return;
-  v.replaceChildren();
-  const hd = el("div", "hd");
-  hd.appendChild(el("h1", "", _("Notifications")));
-  const seg = el("div", "seg2");
-  const n = S.pending.size + S.taskAsks.length + S.projects.filter((p) => p.questions).length;
-  for (const [k, label] of [["pending", _("Waiting")], ["all", _("All")], ["warn", _("Warnings")]]) {
-    const b = btn(S.notifTab === k ? "on" : "", label, () => { S.notifTab = k; renderBell(); });
-    if (k === "pending" && n) b.appendChild(el("i", "", String(n)));
-    seg.appendChild(b);
-  }
-  const body = el("div", "scroll");
-  v.append(hd, seg, body);
-  if (S.notifTab === "pending") drawPending(body);
-  else drawEvents(body, S.notifTab === "warn");
-}
+function renderBell() {}  // dm.js has it
 function who(text, ts) {
   const w = el("div", "who");
   const img = el("img");

@@ -231,7 +231,7 @@ renderBell = function () {
     DM.tasksTab, (k) => { DM.tasksTab = k; renderBell(); }));
   const body = el("div", "scroll dm-scroll");
   v.appendChild(body);
-  if (DM.tasksTab === "pending") { S.notifTab = "pending"; drawPending(body); return; }
+  if (DM.tasksTab === "pending") { drawPending(body); return; }
   const ul = el("ul", "lu-jobs dm-list");
   body.appendChild(ul);
   const none = (t) => body.appendChild(el("p", "dm-none", t));
