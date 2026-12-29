@@ -227,3 +227,16 @@ def test_the_pages_cloud_limits_are_the_servers():
     for name, value in (("MAX", attachments.CLOUD_BYTES), ("PIECE", cloud_app.MAX_PIECE), ("IMAGES", cloud_app.MAX_IMAGES)):
         assert f"const ATTACH_CLOUD_{name} = {value};" in js
     assert cloud_app.MAX_FILES == attachments.MAX_FILES
+
+
+def test_every_cloud_call_of_the_window_is_one_this_computer_sends_on():
+    """The time zone was asked for by the page and turned away here, so the cloud never got it."""
+    import re
+    from pathlib import Path
+
+    from alice.app import cloud_chats
+
+    static = Path(cloud_chats.__file__).parent / "static"
+    asked = {op for f in static.glob("*.js") for op in re.findall(r"""["'`]/api/cloud/([a-z/]+)""", f.read_text(encoding="utf-8"))}
+    assert "here" in asked
+    assert asked <= {"status", *cloud_chats.GET_OPS, *cloud_chats.POST_OPS}

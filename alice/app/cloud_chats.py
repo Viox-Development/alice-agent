@@ -26,7 +26,7 @@ GET_OPS: dict[str, set[str]] = {"sessions": set(), "state": {"sid"}, "history": 
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
                                  "send": {"sid", "text", "client_message_id", "images", "files"},
                                  "upload": {"id", "name", "size", "offset", "data", "cancel"}, "session/delete": {"id"},
-                                "model": {"sid", "ref"}}
+                                "model": {"sid", "ref"}, "here": {"time_zone"}}
 STREAM_TIMEOUT = 90.0  # seconds without a byte before the stream counts as gone; the cloud sends ": ping" far sooner
 MAX_LINE = 4 * 1024 * 1024  # one event of the stream (a whole answer in a stream_end)
 

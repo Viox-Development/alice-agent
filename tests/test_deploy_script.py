@@ -662,7 +662,7 @@ def test_a_failed_deploy_takes_the_cloud_workspaces_back_too():
     assert '"$images/$was"' in SETUP  # the image folder to go back to isn't removed
 
 
-@needs_bash
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="the server is Linux: mv -T is GNU's")
 def test_the_workspace_helper_and_images_come_back(tmp_path):
     part = "WSKEEP=" + SH.split("\nWSKEEP=")[1].split("\n# Back to what ran")[0]
     at = tmp_path.as_posix()
