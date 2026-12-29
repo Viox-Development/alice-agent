@@ -1476,6 +1476,8 @@ class ConfigBroken(OSError):
 
 # Why the last load of config.toml gave the default settings ("" = it was read). The core tells the user.
 load_problem = ""
+# Sections of config.toml that were written as a plain value in the last load, so the defaults are used for them.
+wrong_sections: list[str] = []
 
 
 @contextmanager
@@ -1519,6 +1521,7 @@ def _write_config(path: Path, text: str) -> None:
 
 def set_config_value(section: str, key: str, value: Any) -> Path:
     """Write key under [section] in ~/.alice/config.toml (add if missing). value is converted to TOML."""
+    init_home()  # before the lock: it takes it itself, and file_lock can't be taken twice
     with _config_lock():
         return _set_config_value(section, key, value)
 
@@ -1534,7 +1537,6 @@ def _toml(value: Any) -> str:
 
 
 def _set_config_value(section: str, key: str, value: Any) -> Path:
-    init_home()
     path = alice_home() / "config.toml"
     text = _read_config(path)
     line = f"{key} = {_toml(value)}"
@@ -1617,6 +1619,7 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
     global load_problem
     if path is None:
         load_problem = ""
+        wrong_sections.clear()
     if cfg_path.is_file():
         try:
             # utf-8-sig: tomllib rejects BOM added by Notepad.
@@ -1632,6 +1635,8 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
             print(f"WARNING: {name} in {cfg_path} is not a [{name}] section, using the default settings for it",
                   file=sys.stderr)
             del user[name]
+            if path is None:
+                wrong_sections.append(name)
         _drop_legacy_defaults(user)
         _drop_shipped_roles(user, data)
         # Role lists are not merged; the user's list takes precedence entirely.
@@ -1870,7 +1875,8 @@ def init_home(force: bool = False) -> list[Path]:
         hide(env)
         written.append(env)
     else:
-        added = _add_missing_env_keys(env)
+        with _config_lock():  # a key another process saves at this moment must not be written over
+            added = _add_missing_env_keys(env)
         if added:
             _LAST_ADDED.extend(added)
             written.append(env)

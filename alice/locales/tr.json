@@ -83,6 +83,7 @@
  " · every tool": " · her araç",
  " · fixed: ": " · düzelenler: ",
  " · from your computer": " · bilgisayarından",
+ "These settings in config.toml are not written as a section, so ALICE uses the defaults for them: {names}": "config.toml içindeki şu ayarlar bölüm olarak yazılmamış, ALICE bunlar için varsayılanları kullanıyor: {names}",
  " · in config.toml": " · config.toml'da",
  " · in use": " · kullanılıyor",
  " · last mission: ": " · son görev: ",
