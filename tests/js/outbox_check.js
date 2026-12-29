@@ -57,6 +57,22 @@ const tests = {
     await box.kick();
     assert.deepEqual(sent, ["a", "b"]);
   },
+  async "a message written after its new chat was made goes to that chat too"() {
+    const sent = [];
+    let release;
+    const box = B.makeOutbox({ store: memory(), timers: clock(), send: async (i) => {
+      if (!i.sid) await box.bindDraft(i.draftId, "chat" + sent.length);  // as deliver() does: /api/new, then /api/send
+      sent.push([i.id, i.sid]);
+      if (i.id === "a") await new Promise((r) => { release = r; });
+      return { ok: true };
+    } });
+    await box.add({ id: "a", text: "1", draftId: "d" });
+    const done = box.kick();
+    await settle(); await settle();
+    await box.add({ id: "b", text: "2", draftId: "d" });
+    release(); await done;
+    assert.deepEqual(sent, [["a", "chat0"], ["b", "chat0"]]);
+  },
   async "sends in the order written, once each"() {
     const sent = [], t = clock();
     const box = B.makeOutbox({ store: memory(), timers: t, send: async (i) => { sent.push(i.id); return { ok: true }; } });
