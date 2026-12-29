@@ -15,7 +15,7 @@ const chat = async (more, native) => {
   await p.wait(200);
   return p;
 };
-const queue = (p, items) => p.eval(`AliceBackend.outbox.list = async () => (${JSON.stringify(items)})`);
+const queue = (p, items) => { p.win.testQueued = items; p.eval("AliceBackend.outbox.list = async () => window.testQueued"); };
 
 async function microphone(p) {
   const mic = { stopped: 0, started: 0, sent: [] };
@@ -42,7 +42,8 @@ async function call(state) {
     createBufferSource() { return { connect() {}, start() {}, stop() {} }; }
     close() {}
   };
-  p.eval(`newCall("c1", ${JSON.stringify(state)})`);
+  p.win.testState = state;
+  p.eval('newCall("c1", window.testState)');
   return { p, ears };
 }
 
