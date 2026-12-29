@@ -838,9 +838,8 @@ class AccountStore:
         return [tuple(r) for r in self._rows("SELECT account, device, started FROM resets WHERE started > 0")]
 
     def start_over(self, account: str, device: str) -> None:
-        """Empty the account for the device that asked (after begin_start_over): its vaults, device log, recovery key
-        sign-in history, reports
-        and every other device go; how its owner signs in stays."""
+        """Empty the account for the device that asked (after begin_start_over): its vaults, device log, recovery
+        key, sign-in history, reports and every other device go; how its owner signs in stays."""
         now = self._clock()
         with self._tx() as db:
             if not db.execute("SELECT 1 FROM resets r JOIN devices d ON d.id = r.device WHERE r.account = ? AND r.device = ?"
