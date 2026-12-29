@@ -31,6 +31,7 @@ def test_report_says_new_problems_once_then_fixed(tmp_path):
     assert "nvidia:glm" in body and "gemini:ok" not in body
 
     assert hr.report(None, store, send, now=now + 3600, **kw) is None  # not checked before the day is over
+    store.add("pc.disk.c.percent", 40.0, ts=now + 86400 - 60)  # space was freed
     body = hr.report(None, store, send, now=now + 86400, **kw)  # the ongoing problem (Gmail) is not repeated
     assert body == "Fixed: takvim takibi hata verdi, C"  # errors older than 24 hours and disk space that was freed
     checks.clear()
