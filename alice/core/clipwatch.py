@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import Callable
 
 from alice.config import alice_home
+from alice.keyshapes import PREFIX_RX, SECRET_RX
 
 KEEP = 25
 TTL = 12 * 3600
 MAX_LEN = 5000
 
-_TOKEN = re.compile(r"^(sk-|ghp_|gho_|github_pat_|xox[bap]-|AIza|ya29\.|eyJ)[\w\-.]{10,}$")
+_TOKEN_REST = re.compile(r"[\w\-.]{10,}$")  # what follows a key's first letters: one long word
 
 
 def history_path() -> Path:
@@ -29,9 +30,8 @@ def history_path() -> Path:
 
 def looks_secret(text: str) -> bool:
     t = text.strip()
-    from alice.tools.github import SECRET_RX
-
-    if _TOKEN.match(t) or SECRET_RX.search(t):
+    start = PREFIX_RX.match(t)
+    if (start and _TOKEN_REST.match(t, start.end())) or SECRET_RX.search(t):
         return True
     if " " in t or not (8 <= len(t) <= 64) or t.startswith(("http://", "https://", "www.")):
         return False

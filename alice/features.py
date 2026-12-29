@@ -33,7 +33,6 @@ class Feature:
     title: dict[str, str] = field(default_factory=dict)
     text: dict[str, str] = field(default_factory=dict)
     needs: tuple[str, ...] = ()    # other features this one builds on
-    windows_only: bool = False
     recommended: bool = False
     flag: tuple[str, str] | None = None  # config switch that must also be on, e.g. ("phone", "enabled")
     # Removing: a feature with a switch is just turned off; one without has these pip packages uninstalled.
@@ -360,8 +359,6 @@ def catalog(lang: str = "en", cfg: Any = None) -> list[dict[str, Any]]:
     lang = lang if lang in ("en", "tr") else "en"
     out = []
     for f in FEATURES:
-        if f.windows_only and not WIN:
-            continue
         out.append({"id": f.id, "title": f.title.get(lang, f.id), "text": f.text.get(lang, ""), "size_mb": f.size_mb,
                     "needs": list(f.needs), "recommended": f.recommended, "installed": installed(f, cfg)})
     return out

@@ -337,8 +337,8 @@ def _check_specs(t: Team, specs: list[dict[str, Any]], names: list[str]) -> None
         unknown = [str(x).strip().lower() for x in a.get("after") or [] if str(x).strip().lower() not in known]
         if unknown:
             raise ToolError(f"{name}: unknown agent in after: {', '.join(unknown)}")
-        if names.index(name) < len(names) and any(names.index(str(x).strip().lower()) > names.index(name)
-                                                  for x in a.get("after") or [] if str(x).strip().lower() in names):
+        if any(names.index(str(x).strip().lower()) > names.index(name)
+               for x in a.get("after") or [] if str(x).strip().lower() in names):
             raise ToolError(f"{name}: the agents in after must come before it in the list")
 
 

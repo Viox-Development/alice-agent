@@ -208,10 +208,6 @@ def report(hits: list[Hit], limit: int = 8) -> str:
     return "\n".join(rows)
 
 
-def as_dicts(hits: list[Hit]) -> list[dict[str, Any]]:
-    return [{"rule": h.rule, "title": h.title, "count": h.count, "examples": h.examples, "fix": h.fix} for h in hits]
-
-
 CRITIC_PROMPT = """You are an experienced art director. Attached are screenshots of a website ({views}).
 Project: {goal}
 {design}

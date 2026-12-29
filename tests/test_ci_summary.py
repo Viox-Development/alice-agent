@@ -56,7 +56,7 @@ def red_ci(logs=None):
 
 
 def summary(r):
-    return gh.ci_summary(api_with(r), "o/r", "abc1234def")
+    return gh._ci_report(api_with(r), "o/r", "abc1234def")[0]
 
 
 def test_red_ci_names_each_failing_job_its_key_lines_and_link():

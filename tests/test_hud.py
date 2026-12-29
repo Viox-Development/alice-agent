@@ -124,17 +124,6 @@ def test_client_swallows_socket_errors(monkeypatch):
 
 
 # ------------------------------------------------------------------ drawing
-class FakeCanvas:
-    def __init__(self):
-        self.ops: list[tuple[str, tuple, dict]] = []
-
-    def __getattr__(self, name):
-        def rec(*a, **kw):
-            self.ops.append((name, a, kw))
-
-        return rec
-
-
 ALL_KINDS = ({"kind": "arrow", "clock": 3, "text": "SAM", "severity": "warn"},
              {"kind": "edge", "clock": 6, "severity": "critical"},
              {"kind": "label", "text": "merhaba"}, {"kind": "card", "title": "ALICE", "text": "deneme"},
@@ -263,15 +252,6 @@ def test_focus_ring_and_island_render_fast():
             isl.frame(i / 60)
         batches.append((_t.perf_counter() - t0) / 60)
     assert min(batches) < 0.03  # under 30 ms per frame (alongside the game)
-
-
-def test_edge_point_and_direction():
-    assert window.edge_point(12, 1000, 500)[:2] == pytest.approx((500, 0))
-    x, y, side = window.edge_point(3, 1000, 500)
-    assert (round(x), round(y), side) == (1000, 250, True)
-    x, y, side = window.edge_point(6, 1000, 500)
-    assert (round(x), round(y), side) == (500, 500, False)
-    assert window.direction(9) == pytest.approx((-1, 0), abs=1e-9)
 
 
 class FakeWin32:

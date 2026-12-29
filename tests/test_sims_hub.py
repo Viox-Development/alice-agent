@@ -10,7 +10,6 @@ from alice.sims import dcs, hub, warthunder
 from alice.sims.flight import KT, Debrief, FlightState
 from alice.sims.hub import SimHub
 
-FT = 0.3048
 
 
 class FakeStore:

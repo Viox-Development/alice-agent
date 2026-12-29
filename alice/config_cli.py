@@ -17,14 +17,13 @@ from typing import Any
 
 from alice.config import load_config, set_config_value, tomllib
 from alice.i18n import _
+from alice.keyshapes import PREFIX_RX
 
 ACTIONS = ("get", "set", "list")
 
 # A key with one of these words (split on _ - . and the like) holds a secret: its value is never printed.
 _SECRET_PARTS = {"token", "key", "apikey", "secret", "password", "passwd", "pass", "pat",
                  "credential", "credentials", "cookie", "cookies", "authorization", "bearer", "pin"}
-# Values that look like a key whatever their name says.
-_SECRET_VALUE = re.compile(r"^(gh[pousr]_|github_pat_|sk-|xox[abprs]-|AIza|glpat-|hf_)")
 # A key combination (ptt_key = "<scroll_lock>", game_mute_key = "ctrl+shift+m") is no secret, though its name ends in
 # "key".
 _HOTKEY = re.compile(r"^(<\w+>|\w+(\s*\+\s*\w+)+|\w)$")
@@ -49,7 +48,7 @@ def mask(value: Any, key: str = "") -> Any:
     if isinstance(value, list):
         return [mask(v, key) for v in value]
     if isinstance(value, str) and value:
-        if _SECRET_VALUE.match(value) or (is_secret_key(key) and not _HOTKEY.match(value)):
+        if PREFIX_RX.match(value) or (is_secret_key(key) and not _HOTKEY.match(value)):
             return "***"
     return value
 

@@ -21,7 +21,6 @@ from alice import cloud, cloud_proxy, hosts
 from alice.app import cliproxy, cliproxy_setup
 from alice.config import Config, default_config_dict
 
-posix = pytest.mark.skipif(sys.platform == "win32", reason="a shebang program and file modes")
 # The account proxy runs on the Linux server; these tests read /proc to see the child end.
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the account proxy runs on the Linux server")
 

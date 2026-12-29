@@ -846,10 +846,6 @@ class Agent:
                                               and p.get("type") == "text"), ""))
             msg["content"] = content + [{"type": "text", "text": note}]
 
-    def spawn_child(self) -> "Agent":
-        return Agent(self.config, self.router, list(self.tools.values()), self.ctx, self.permissions, self.ui,
-                     self.decider, system_prompt=self.messages[0]["content"], is_child=True)
-
     def _kasa_sid(self) -> str:
         from alice import kasa
 

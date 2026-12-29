@@ -119,27 +119,7 @@ async function loadProjects() {
   S.projects = Array.isArray(rows) ? rows : [];
   drawProjects();
 }
-function drawProjects() {
-  const nav = $("#projects");
-  nav.replaceChildren();
-  const rows = S.projects || [];
-  // A dot on the rail's Projects icon: a project is waiting for an answer or an approval.
-  const dot = $("#projDot");
-  if (dot) dot.hidden = !rows.some((p) => p.questions || (p.members || []).some((m) => m.status === "review"));
-  if (app.dataset.sec === "projects" && !S.proj && typeof showProjects === "function") showProjects();
-  if (!rows.length) { nav.appendChild(el("div", "side-empty small", _("No projects yet"))); return; }
-  for (const p of rows.slice(0, 30)) {
-    const b = el("button", "proj-row" + (S.proj && S.proj.id === p.id ? " active" : ""));
-    b.title = `${p.goal || p.title}\n${PROJ_ST[p.status] || p.status} · ${wvTeamLine(p.members) || _("no agents yet")}`;
-    b.append(el("i", "dot st-" + p.status), el("span", "pt", p.title || _("(untitled)")));
-    const rev = (p.members || []).filter((m) => m.status === "review").length;
-    if (p.questions) b.appendChild(el("span", "badge ask", "?"));
-    else if (rev) b.appendChild(el("span", "badge rev", String(rev)));
-    b.appendChild(el("small", "", relTime(p.updated || p.created)));
-    b.addEventListener("click", () => openProject(p.id));
-    nav.appendChild(b);
-  }
-}
+function drawProjects() {}  // lumiere.js has it
 async function openProject(id, sel) {
   const same = S.proj && S.proj.id === id;
   S.proj = { id, sel: sel || (same ? S.proj.sel : null), tab: same ? S.proj.tab : "chat", data: null };

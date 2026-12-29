@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from alice import hosts, places
+from alice.keyshapes import SECRET_RX
 from alice.tools.base import DANGER, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.tools.shell import hidden_startupinfo
 
@@ -38,12 +39,8 @@ NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 DEFAULTS: dict[str, Any] = {"protected_branches": ["main", "master"], "merge_method": "squash",
                             "require_checks": True, "clone_dir": ""}
 
-# Key patterns that must not end up in a commit (searched in added lines).
 REPO_RX = re.compile(r"[\w-][\w.-]*/[\w-][\w.-]*")  # "owner/repo"; ".." cannot escape the folder
-SECRET_RX = re.compile(
-    r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9_-]{32,}|AIza[0-9A-Za-z_-]{35}|"
-    r"gsk_[A-Za-z0-9]{40,}|nvapi-[A-Za-z0-9_-]{40,}|xai-[A-Za-z0-9]{40,}|hf_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,}|"
-    r"npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|_authToken\s*=\s*[A-Za-z0-9._-]{20,}|https?://[^\s/:@]+:[^\s/@]{16,}@|xox[baprs]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+# Files that must not end up in a commit; keys in added lines are found with keyshapes.SECRET_RX.
 SECRET_FILES = re.compile(r"(^|/)(\.env(\.[^/]*)?|id_rsa|id_ed25519|id_ecdsa|\.netrc|_netrc|\.git-credentials|\.pypirc|[^/]*\.(pem|key))$", re.I)
 
 
@@ -564,7 +561,8 @@ def check_items(api: GitHubAPI, repo: str, sha: str) -> list[dict[str, Any]]:
 
 
 def _ci_report(api: GitHubAPI, repo: str, sha: str) -> tuple[str, list[dict[str, Any]], str]:
-    """(summary text, the failed Actions jobs with their logs, red|running|cancelled|green|none)."""
+    """(summary text, the failed Actions jobs with their logs, red|running|cancelled|green|none). The text is short and
+    actionable: failing jobs with their key log lines and links, then cancelled, running and passed checks, told apart."""
     items = check_items(api, repo, sha)
     n = len(items)
     if not n:
@@ -625,12 +623,6 @@ def _ci_report(api: GitHubAPI, repo: str, sha: str) -> tuple[str, list[dict[str,
         lines.append("The lines above are quoted from the logs; the cause is not verified. Full logs: the links.")
     failing = {(j["job_id"]) for c in failed if (j := by_id.get(c["id"]) or by_name.get(c["name"]))}
     return "\n".join(lines), [j for j in jobs if j["job_id"] in failing], label
-
-
-def ci_summary(api: GitHubAPI, repo: str, sha: str) -> str:
-    """Short, actionable CI state of a commit: failing jobs with their key log lines and links, then cancelled,
-    running and passed checks, told apart."""
-    return _ci_report(api, repo, sha)[0]
 
 
 def rerun_failed(api: GitHubAPI, repo: str, sha: str) -> list[str]:

@@ -77,13 +77,6 @@ def test_a_definition_that_is_a_link_to_another_place_is_not_opened(tmp_path, mo
     assert (tmp_path / "other.toml").read_text(encoding="utf-8") == "x = 1"
 
 
-class _State:
-    """Just what the endpoint uses."""
-
-    def __init__(self):
-        self.opened = []
-
-
 def test_the_services_page_adds_a_service_with_a_form_and_opens_it(tmp_path, monkeypatch):
     from alice.app import server
 

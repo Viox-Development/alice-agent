@@ -132,8 +132,6 @@ railResize();
   try { saved = localStorage.getItem("alice.pane"); } catch { /* yok */ }
   if (saved === "1" || (saved === null && window.innerWidth >= 1280)) paneOpen(true);
 })();
-// Keep the pane in step with the Tasks page's data.
-const _drawTasks = drawTasks;
-drawTasks = function () { _drawTasks(); paneDraw(); };  // eslint-disable-line no-func-assign
+// Keep the pane in step with the tasks' data.
 const _taskBadge = taskBadge;
 taskBadge = function () { _taskBadge(); paneDraw(); };  // eslint-disable-line no-func-assign

@@ -35,6 +35,7 @@ from typing import Any
 
 from alice.config import Config, alice_home
 from alice.i18n import _
+from alice.sandbox import hide_secret as _hide
 
 
 def lan_ip() -> str:
@@ -45,17 +46,6 @@ def lan_ip() -> str:
             return s.getsockname()[0]
     except OSError:
         return "127.0.0.1"
-
-
-def _hide(p: Path) -> None:
-    """Prevent sandboxed (low-integrity) commands from reading the token: otherwise they could control the computer
-    with full privileges via the phone server on 127.0.0.1."""
-    try:
-        from alice.sandbox import hide_from_sandbox
-
-        hide_from_sandbox(p)
-    except Exception:  # noqa: BLE001 - if labeling fails, token still works
-        pass
 
 
 def token(new: bool = False) -> str:

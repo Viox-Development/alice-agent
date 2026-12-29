@@ -204,19 +204,6 @@ def browser_exe() -> str:
     return ""
 
 
-def cli_screenshots(root: Path, entry: str = "", timeout: float = 20.0) -> dict[str, str]:
-    """Without Playwright: serve the local site and capture it with the command-line browser."""
-    entry = entry or find_entry(root)
-    if not entry or not browser_exe():
-        return {}
-    httpd, base = serve(root)
-    try:
-        return _cli_capture(base + entry, timeout)
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-
-
 def _cli_capture(url: str, timeout: float = 20.0, settle: int = 600,
                  viewports: dict[str, tuple[int, int]] | None = None) -> dict[str, str]:
     """Run the browser invisibly (headless) from the command line and take a screenshot; no extra setup needed."""

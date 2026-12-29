@@ -509,7 +509,8 @@ def _mail(raw: bytes) -> Doc:
     return Doc("e-mail", "\n".join(head) + "\n\n" + text.strip())
 
 
-def notebook_text(raw: bytes) -> str:
+def notebook_text(raw: bytes | str) -> str:
+    """A notebook cell by cell: the source and the text of its outputs."""
     try:
         nb = json.loads(raw)
         cells = nb.get("cells") or []
@@ -517,12 +518,16 @@ def notebook_text(raw: bytes) -> str:
         raise Unreadable("it is not a notebook") from None
     flat = lambda x: "".join(map(str, x)) if isinstance(x, list) else str(x or "")  # noqa: E731
     out: list[str] = []
-    for i, c in enumerate(c for c in cells if isinstance(c, dict)):  # from 0, as notebook_edit counts them
-        out.append(f"# %% cell {i} [{c.get('cell_type', '?')}]\n{flat(c.get('source'))}")
+    for i, c in enumerate(cells):  # from 0, as notebook_edit counts them
+        if not isinstance(c, dict):
+            continue
+        out.append(f"# %% cell {i} [{c.get('cell_type', '?')}]")
+        out += flat(c.get("source")).splitlines()
         for o in (o for o in c.get("outputs") or [] if isinstance(o, dict)):
             said = flat(o.get("text") or (o.get("data") or {}).get("text/plain") or o.get("evalue"))
             if said.strip():
-                out.append("# output:\n" + "\n".join("# " + ln for ln in said.splitlines()[:30]))
+                out.append("# output:")
+                out += [f"# {ln}" for ln in said.splitlines()[:30]]
     return "\n".join(out)
 
 

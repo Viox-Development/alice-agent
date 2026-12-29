@@ -37,10 +37,6 @@ def outage(minutes, title=watchdogs.OUTAGE):
     return SimpleNamespace(title=title, body=f"{minutes} min")
 
 
-def fup(text, done=True, kind="remind", due=SUNDAY_EVENING - 3600):
-    return SimpleNamespace(text=text, done=done, kind=kind, due=due)
-
-
 class FakeRouter:
     def __init__(self, content="Güzel bir haftaydı.", error=None):
         self.content = content
