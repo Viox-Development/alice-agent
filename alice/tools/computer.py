@@ -602,11 +602,12 @@ def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -
             held_tracker.track_key_up(k)
 
 
-def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", name: str = "", role: str = "") -> None:
+def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", name: str = "", role: str = "",
+              text: str = "") -> None:
     """Quit and permanent-delete keys (#1379), a button that sends, pays or deletes, a password field: the user's yes
     first, or a ToolError. at: the point on the real screen (of a drag, where it ends). name, role: of the element, where
     the caller knows them; else what the system says is at the point. Where it says nothing (a canvas, a game) nothing is
-    asked, as with hands."""
+    asked, as with hands. text: of a type, whose new lines ALICE's own hand presses as Enter."""
     from alice.safety import asked
     from alice.safety.gate import SafetyGate
     from alice.tools import hands
@@ -619,15 +620,21 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
         if not name and not role:
             name, role = hands.typing_into()
         verdict = SafetyGate().check("type", label=name, role=role)
+        from alice.modes import own
+
+        # Her own hand presses Enter for a new line (the other way pastes it): that may send what is written
+        if verdict.allowed and "\n" in text and own.hand_for(ctx) is not None:
+            verdict = hands.check_key(ctx, "enter")
     elif action in ("click", "double_click", "right_click", "middle_click", "drag"):
         if not name and at is not None:
             name, role = hands.under(*at)
         verdict = SafetyGate().check(action, label=name, role=role)
     else:
         return
+    from alice.modes import own
     from alice.reflex.observers import foreground_title
 
-    asked.must_pass(ctx, verdict, foreground_title())
+    asked.must_pass(ctx, verdict, "" if own.hand_for(ctx) is not None else foreground_title())
 
 
 class Computer(Tool):
@@ -709,7 +716,7 @@ class Computer(Tool):
         if action == "drag" and to_x is not None and to_y is not None:
             end = tuple(round(v) for v in to_real(ctx, to_x, to_y))
         try:
-            ask_first(ctx, action, end or point, str(keys or ""))
+            ask_first(ctx, action, end or point, str(keys or ""), text=str(text or ""))
         except ToolError as e:
             return ToolResult(str(e), is_error=True)
         gated = needs_gate(action)  # only a mutating action needs proof that it did something
