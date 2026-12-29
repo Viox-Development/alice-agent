@@ -1616,6 +1616,7 @@ class AppState:
         self.resting = give_back.track(RestingWindow(self.bus))
         self.tools = all_tools(cfg, lambda s: self.bus.publish({"type": "info", "text": str(s), "level": level_of(s)}))
         self.teams: dict[str, Any] = {}
+        self.core_busy: Callable[[], bool] | None = None  # does the core carry out a scheduled job (set by the core)
         self.desktop_lock = DesktopLock()
         from alice.safety.killswitch import global_kill_switch
 
@@ -2091,6 +2092,13 @@ class AppState:
 
         workflow.stop_session(sid)
         self.deleted_sids.add(sid)
+        self.resumer.cancel(sid)  # else the chat came back when its usage limit was over
+        live = self.find_chat(sid)
+        if live is not None:  # its helpers went on, unseen, and their report started a turn in a chat that is gone
+            from alice import subagents
+
+            for s in list(subagents.registry(live.ctx).values()):
+                subagents.stop(s)
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
@@ -2133,7 +2141,8 @@ class AppState:
             chat.save()
             chat._titled = False
         elif (sess.sessions_dir() / f"{sid}.json").exists():  # a saved chat that isn't open: its file is emptied
-            sess.save(sid, [{}], sess.saved_cwd(sid) or self.ctx.cwd)
+            kept = {k: v for k, v in sess.load_extra(sid).items() if k in ("settings", "permission_mode")}
+            sess.save(sid, [{}], sess.saved_cwd(sid) or self.ctx.cwd, kept)
         self.bus.publish({"type": "cleared", "sid": sid})  # every page showing this chat empties it
         return {"ok": True, "sid": sid}
 
@@ -3866,7 +3875,9 @@ class AppState:
         """Pull the update. On success, application restarts (a new window opens)."""
         from alice import updater
 
-        if self.agent.busy or self._queued or self.chat.working or self.running():
+        from alice.app.host import working
+
+        if working(self) or (self.core_busy is not None and self.core_busy()):
             return {"ok": False, "error": _("stop the current job first")}
         with self._update_lock:
             info = self.update if self._update_shown() else updater.check(self.cfg)

@@ -127,14 +127,26 @@ def list_settings(data: dict[str, Any], section: str = "") -> str:
     return "\n".join(table_lines(mask(value), section))
 
 
+# Sections and keys that the app writes when they are chosen; config.toml doesn't start with them.
+WITHOUT_DEFAULTS = {"ui": ("language", "name", "time_zone"), "voice": ("speaker_threshold",), "app": ("in_core",),
+                    "agent": ("tool_groups",), "notify": ("ntfy",)}
+# Settings whose comment in config.toml names a value of another kind than the default.
+ALSO_TAKES = {"agent.compact_at_tokens": ("number",), "agent.preload_tools": ("list",)}
+
+
 def set_value(data: dict[str, Any], path: str, raw: str, new: bool = False) -> str:
     """Write the value with set_config_value. Returns the line to show (the value masked if it's a secret)."""
     if "." not in path:
         raise ConfigError(_("give the setting as <section>.<key>, e.g. agent.permission_mode"))
     section, key = path.rsplit(".", 1)
+    if new or section in WITHOUT_DEFAULTS:
+        node = data
+        for part in section.split("."):
+            node = node.setdefault(part, {}) if isinstance(node, dict) else node
     table = _walk(data, section)
     if not isinstance(table, dict):
         raise ConfigError(_("{path} is a setting, not a section", path=section))
+    new = new or key in WITHOUT_DEFAULTS.get(section, ())
     value = parse_value(raw)
     if key not in table:
         if not new:
@@ -142,7 +154,7 @@ def set_value(data: dict[str, Any], path: str, raw: str, new: bool = False) -> s
                                 path=path))
     elif isinstance(table[key], dict):
         raise ConfigError(_("{path} is a section: set its keys one by one", path=path))
-    elif table[key] is not None and _kind(table[key]) != _kind(value):
+    elif table[key] is not None and _kind(table[key]) != _kind(value) and _kind(value) not in ALSO_TAKES.get(path, ()):
         kinds = {"bool": _("true or false"), "number": _("a number, like 30"), "list": _("a list"), "text": _("text")}
         kind = _kind(table[key])
         raise ConfigError(_("{path} expects {kind}, not {value}", path=path, kind=kinds.get(kind, kind), value=raw))

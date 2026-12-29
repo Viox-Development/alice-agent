@@ -200,6 +200,7 @@ class FakeState:
         self.watched = []
         self.agent = types.SimpleNamespace(busy=False)
         self._queued = []
+        self.teams = {}
         self.chat = types.SimpleNamespace(working=False)
         self.run = False
 

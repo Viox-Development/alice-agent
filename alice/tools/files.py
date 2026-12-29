@@ -7,6 +7,7 @@ import re
 import difflib
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -129,6 +130,9 @@ def write_encoded(path: Path, text: str, encoding: str) -> None:
     except UnicodeEncodeError:
         data = text.encode("utf-8")
     path.write_bytes(data)
+
+
+_HIT = re.compile(r"((?:[A-Za-z]:)?[^:]+?)(?::\d+:|-\d+-)")  # "path:12:text" of a match, "path-12-text" of a line around it
 
 
 def _write_like(path: Path, text: str) -> None:
@@ -634,7 +638,11 @@ class WriteFile(Tool):
         p.parent.mkdir(parents=True, exist_ok=True)
         existed = p.exists()
         before = _read_text(p) if existed and not _is_binary(p) else ""
-        p.write_text(content, encoding="utf-8", newline="")
+        if existed and p.stat().st_size:
+            _write_like(p, content)
+        else:  # Windows PowerShell reads a script without the mark as ANSI, and its Turkish letters come out broken
+            write_encoded(p, content, "utf-8-sig" if p.suffix.lower() in (".ps1", ".psm1", ".psd1") and not content.isascii()
+                          else "utf-8")
         mark_read(ctx, p)  # it knows the state it just wrote, so it can edit right after
         return ToolResult(f"{'updated' if existed else 'created'}: {p} ({len(content.splitlines())} lines)",
                           diff=make_diff(path, before, content))
@@ -1016,10 +1024,15 @@ class Grep(Tool):
         # so the model can edit the matched lines without an extra read_file step if the file is unchanged.
         # Only in content mode: a count line ("file:3") shows none of the file, and counting it as read let edit_file
         # change lines the model had never seen.
-        if output_mode == "content":
-            for f in {ctx.resolve(ln.split(":", 1)[0]) for ln in page if ":" in ln}:
-                if f.is_file():
-                    mark_read(ctx, f)
+        # Only those lines were seen, so write_file, which replaces the whole file, still asks for the rest of it.
+        if output_mode == "content" and page:
+            if base.is_file():
+                shown = {base}
+            else:
+                root = base if rg else ctx.cwd  # rg names files from the searched folder, the other way from the working one
+                shown = {f for ln in page if (m := _HIT.match(ln)) for f in (root / m[1], base / m[1]) if f.is_file()}
+            for f in shown:
+                mark_read(ctx, ctx.resolve(str(f)), (0, 0), sys.maxsize)
         return _with_note(body, note)
 
     @staticmethod

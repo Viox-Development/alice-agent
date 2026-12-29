@@ -159,6 +159,8 @@ def plan_decision(res: dict[str, Any], findings: list["Finding"]) -> dict[str, A
     # Score uses only counted votes; if none counted (model error, reasonless reject) the plan is not rejected.
     if blocking or (res.get("weight", 1) and res.get("score", 1) < REJECT_BELOW):
         decision = "revise"
+    elif not res.get("voted", True):
+        decision = "contested"  # nobody voted: that is no approval, the lead or the user decides
     else:
         notes = [f for f in findings if f.status != "refuted"]
         decision = "approve_conditions" if notes or res.get("conditions") else "approve"
@@ -335,7 +337,8 @@ def tally(votes: list[Vote], findings: list[Finding], user: dict[str, Any] | Non
         decision = "revise"
     else:
         decision = "contested"
-    return {"score": round(score, 3), "decision": decision, "veto": veto, "conditions": conds, "weight": total}
+    return {"score": round(score, 3), "decision": decision, "veto": veto, "conditions": conds, "weight": total,
+            "voted": any(v.last for v in votes) or bool(user and user.get("vote"))}
 
 
 class Council:

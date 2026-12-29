@@ -67,7 +67,10 @@ class CodeReview(Tool):
                 raise ToolError("post only with target=pr")
             folder, title, diff = self._local_diff(ctx, repo, base)
         ctx.emit(_("independent review started: {title}", title=title))
-        findings = review.review(ctx.config, ctx.router, folder, title, diff, focus, verify)
+        try:
+            findings = review.review(ctx.config, ctx.router, folder, title, diff, focus, verify)
+        except review.NoAnswer as e:
+            raise ToolError(f"NOT reviewed: no model answered ({e}). This says nothing about the change; try again later.") from None
         text = review.report(findings)
         if post:
             url = review.post(_api(ctx), repo, int(number), sha, findings, diff)

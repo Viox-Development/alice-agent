@@ -505,7 +505,8 @@ class Triggers:
         names = sorted(p.name for p in folder.glob(pattern) if not p.name.startswith((".", "~$"))
                        and not p.name.endswith((".crdownload", ".part", ".tmp")))
         seen = st.get("seen")
-        self.book.set_state(task.id, seen=names[-1000:])
+        if names != seen:  # every name: with only the last 1000, a fuller folder had "new" files every minute
+            self.book.set_state(task.id, seen=names)
         if seen is None:
             return None
         new = [n for n in names if n not in set(seen)]

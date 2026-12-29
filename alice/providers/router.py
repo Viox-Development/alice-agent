@@ -21,6 +21,7 @@ The order itself is in order.py.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -378,8 +379,20 @@ class UsageTracker:
         if not isinstance(self.data, dict):  # JSON but not an object: record() would fail on every request
             self.data = {}
 
+    def _reread(self) -> None:
+        """The core and the app write the same file: each used to put its own count over the other's."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return  # not there or broken: what is known here
+        if isinstance(data, dict):
+            self.data = data
+
     def record(self, ref: str, usage: dict[str, Any], ok: bool) -> None:
-        with self._lock:
+        from alice.filelock import file_lock
+
+        with self._lock, file_lock(self.path.with_suffix(".lock")):
+            self._reread()
             day = self.data.setdefault(date.today().isoformat(), {})
             if not isinstance(day, dict):
                 day = self.data[date.today().isoformat()] = {}
@@ -398,7 +411,9 @@ class UsageTracker:
                 del self.data[k]
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                self.path.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
+                tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
+                tmp.replace(self.path)
             except OSError:
                 pass  # usage is kept in memory and saved on the next call
 

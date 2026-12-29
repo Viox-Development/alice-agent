@@ -235,14 +235,16 @@ class Rules:
         from alice import standing
 
         self.rows: list[tuple[str, str]] = standing.live_rows()[-self.MOST:]
+        self._kept = list(self.rows)  # what stands in the file: "dur" rests them, it doesn't take them back
 
     def add(self, when: str, do: str) -> None:
         when, do = " ".join(when.split())[:160], " ".join(do.split())[:200]
-        self.rows = [r for r in self.rows if r[0].lower() != when.lower()][-self.MOST + 1:] + [(when, do)]
+        self.rows, self._kept = ([r for r in rows if r[0].lower() != when.lower()][-self.MOST + 1:] + [(when, do)]
+                                 for rows in (self.rows, self._kept))
         self._keep()
 
     def forget(self) -> None:
-        self.rows = []
+        self.rows, self._kept = [], []
         self._keep()
 
     def rest(self) -> None:
@@ -253,7 +255,7 @@ class Rules:
         from alice import standing
 
         try:
-            standing.save_live(self.rows)
+            standing.save_live(self._kept)
         except OSError:
             pass  # it holds until ALICE is closed, as before
 

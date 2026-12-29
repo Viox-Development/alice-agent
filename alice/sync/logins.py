@@ -614,6 +614,13 @@ class LoginSync:
         sent: dict[str, str] = {k: v for k, v in st["env"].items() if env_name_ok(k) and isinstance(v, str)}
         names = marked(prefs, have, self.every_key)
         gone = set(sent) - set(names)  # unmarked here: out of the cloud
+        there = items.read_json(io, [ENV + n for n in names if n in sent], limit=16 * 1024) if set(names) & set(sent) else {}
+
+        def taken_out(name: str) -> bool:
+            """Another computer dropped its own copy of a key that is still marked here."""
+            v = there.get(ENV + name)
+            return isinstance(v, dict) and bool(v.get("deleted")) and v.get("by") != self.side
+
         for name in names:
             value = have.get(name, "")
             if not value or any(c in value for c in "\r\n\0") or len(value) > 4096:
@@ -621,12 +628,17 @@ class LoginSync:
                     gone.add(name)  # no longer in this PC's .env
                 continue
             sha = _sha(value.encode())
-            if sent.get(name) != sha:
+            if sent.get(name) != sha or taken_out(name):
                 items.write_json(io, ENV + name, {"v": VERSION, "name": name, "value": value, "at": now,
                                                   "by": self.side})
                 sent[name] = sha
                 report.env_sent.append(name)
+        cloud = items.read_json(io, [ENV + n for n in sorted(gone)], limit=16 * 1024) if gone else {}
         for name in sorted(gone):
+            there = cloud.get(ENV + name)
+            if isinstance(there, dict) and there.get("by") not in (None, self.side) and not there.get("deleted"):
+                del sent[name]  # another computer of theirs put it there and still has it
+                continue
             items.write_json(io, ENV + name, {"v": VERSION, "name": name, "deleted": True, "at": now,
                                               "by": self.side})
             del sent[name]

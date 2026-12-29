@@ -142,14 +142,25 @@ def push(io: items.VaultIO, home: Path, account: str, side: str, have: dict[str,
     sent = {n: s for n, s in old.items() if name_ok(n) and isinstance(s, str)} if isinstance(old, dict) else {}
     on = chosen(home, account)
     report: dict[str, list[str]] = {"sent": [], "removed": []}
+    there = items.read_json(io, [_item(n) for n in sorted(sent)], limit=MAX_ITEM) if sent else {}
+
+    def theirs(name: str, deleted: bool) -> bool:
+        """Did another computer write (or take out) what the vault has now?"""
+        v = there.get(_item(name))
+        return isinstance(v, dict) and v.get("by") not in (None, side) and bool(v.get("deleted")) == deleted
+
     try:
         for name in sorted(on & set(have)):
             sha = _sha(have[name])
-            if sent.get(name) != sha:
+            if sent.get(name) != sha or theirs(name, deleted=True):
                 items.write_json(io, _item(name), {"v": VERSION, "name": name, **have[name], "at": clock(), "by": side})
                 sent[name] = sha
                 report["sent"].append(name)
         for name in sorted(set(sent) - (on & set(have))):
+            if theirs(name, deleted=False):  # that computer still has it on
+                del sent[name]
+                report["removed"].append(name)
+                continue
             items.write_json(io, _item(name), {"v": VERSION, "name": name, "deleted": True, "at": clock(), "by": side})
             del sent[name]
             report["removed"].append(name)

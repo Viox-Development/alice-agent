@@ -544,6 +544,7 @@ def test_main_json_output_goes_to_stdout_only(monkeypatch, workdir, capsys, out)
 
     class Agent:
         ui = None
+        halt_reason = ""
 
         def run_turn(self, prompt):
             self.ui.stream_end("done: " + prompt, "a:m1")

@@ -1124,6 +1124,10 @@ class Team:
             raise ToolError(_("there is no '{name}' in the project", name=name))
         if m.status in ACTIVE:
             raise ToolError(_("{name} is running; stop it first", name=name))
+        # Approved work of an agent with a copy of its own is in the user's folder by a merge: putting its copy back would
+        # change nothing there, and "reverted" was said all the same.
+        if m.branch and m.status == "done":
+            raise ToolError(_("{name}'s work is already merged into your folder. Undo it there with git revert.", name=name))
         done = []
         for path, before in m.originals.items():
             p = Path(path)

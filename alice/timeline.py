@@ -382,6 +382,15 @@ def timeline_cmd(argv: list[str]) -> int:
             print(fmt(tl.search(" ".join(argv[1:]))))
             return 0
         if sub == "wipe":
+            n = tl.count()
+            if n and "--yes" not in argv:
+                try:
+                    said = input(_("Delete all {n} records of what was on the screen? This can't be undone. Type yes:", n=n) + " ")
+                except EOFError:
+                    said = ""
+                if said.strip().lower() not in ("yes", "evet"):
+                    print(_("Nothing was deleted."))
+                    return 1
             print(_("{n} records deleted.", n=tl.wipe()))
             return 0
         if sub == "status":

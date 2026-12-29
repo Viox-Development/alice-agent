@@ -179,7 +179,8 @@ def working(state: Any) -> bool:
     """Whether a chat is currently running in the app."""
     from alice.tools import workflow
 
-    return bool(state.agent.busy or state._queued or state.chat.working or state.running() or workflow.any_running())
+    return bool(state.agent.busy or state._queued or state.chat.working or state.running() or workflow.any_running()
+                or any(t.active() and t.status() in ("planning", "running") for t in list(state.teams.values())))
 
 
 class AppHost:
