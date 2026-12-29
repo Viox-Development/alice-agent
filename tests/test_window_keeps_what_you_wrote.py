@@ -190,7 +190,8 @@ const box = () => [input.value, S.attachments.join(), S.textFiles.length];
 
 
 def _going(tmp_path, main: str) -> list:
-    code = _box(("app.js", "leaveChat"), ("app.js", "takeDraft"), ("app.js", "sentOut"), ("ui.js", "submit"), ("ui.js", "flushQueue"))
+    code = _box(("app.js", "leaveChat"), ("app.js", "takeDraft"), ("app.js", "sentOut"), ("ui.js", "submit"), ("ui.js", "sendMessage"),
+                ("ui.js", "flushQueue"))
     return _run(tmp_path, code.replace("const api =", "let api =") + _GOING, main)
 
 
