@@ -113,7 +113,8 @@ class Tasks(Tool):
                 raise ToolError("nothing to update: give goal, due, waiting_on or source")
         else:
             raise ToolError(f"unknown action: {action}")
-        work.update_task(id, **fields)
+        if work.update_task(id, **fields) is None:
+            raise ToolError(f"nothing was changed: task {id!r} has no row in Focus any more")
         _changed(ctx)
         return ToolResult("Shown as ready to mark as done; the user closes it." if action == "propose_done" else "Updated.")
 
@@ -247,7 +248,8 @@ class Chats(Tool):
         files.sort(key=lambda f: f.stat().st_mtime if f.exists() else 0, reverse=True)
         since = time.time() - days * 86400 if days > 0 else 0
         out: list[str] = []
-        looked = 0
+        looked = found = 0
+        full = False
         for f in files[:MAX_FILES]:
             try:
                 used = f.stat().st_mtime
@@ -257,14 +259,22 @@ class Chats(Tool):
                 break
             looked += 1
             hits = [(i, who, t) for i, (who, t) in enumerate(_said(f.stem)) if all(w in plain(t) for w in words)]
-            for i, who, t in hits[-3:]:
+            keep = 20 if id else 3
+            for i, who, t in hits[-keep:]:
                 spot = max(0, plain(t).find(words[0]) - 120)
                 out.append(f"{f.stem} #{i}  {title(f.stem)}  [chat last used {_when(used)}]\n  {who}: "
                            + " ".join(t[spot:spot + 400].split()))
-            if len(out) >= 20:
+            if len(hits) > keep:
+                out.append(f"  [{len(hits) - keep} earlier matches in this chat are not listed: read it, or search with its id]")
+            found += len(hits[-keep:])
+            if found >= 20:
+                full = True
                 break
         if not out:
-            return ToolResult(f"nothing with all of these words in {looked} chats")
+            return ToolResult(f"nothing with all of these words in {looked} chats"
+                              + (f" (only the newest {MAX_FILES} are searched)" if len(files) > MAX_FILES else ""))
+        if (full and looked < len(files)) or len(files) > MAX_FILES:
+            out.append(f"[only the newest {looked} chats were searched; more chats were not looked at: add words or days]")
         return ToolResult("\n".join(out))
 
 
