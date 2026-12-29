@@ -74,3 +74,11 @@ def test_grep_says_when_rg_stops_at_its_per_file_limit(ctx, workdir, monkeypatch
     monkeypatch.setattr(files.subprocess, "run", fake)
     assert "first 100" in Grep().run(ctx, "hit").text
     assert ":150:hit" in Grep().run(ctx, "hit", path="a.log").text
+
+
+def test_a_cut_document_is_not_shown_as_whole(ctx, workdir, monkeypatch):
+    from alice import docread
+
+    (workdir / "r.rtf").write_bytes(b"{\\rtf1 one}")
+    monkeypatch.setattr(docread, "read", lambda p, limit, **kw: docread.Doc("RTF document", "one", cut=True))
+    assert "more in the file" in ReadFile().run(ctx, "r.rtf").text

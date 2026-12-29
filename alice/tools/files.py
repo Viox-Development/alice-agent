@@ -462,7 +462,8 @@ def _document(p: Path) -> tuple[str, str, list[str]]:
     doc = docread.read(p, DOCUMENT_CHARS)
     if not doc.text and not doc.images:
         raise ToolError(f"{p} is a binary file ({doc.kind}, {p.stat().st_size} bytes)" + (f": {doc.note}" if doc.note else ""))
-    return doc.text, f"{doc.kind}{': ' + doc.note if doc.note else ''}", doc.images
+    more = "; there is more in the file than is here" if doc.cut else ""
+    return doc.text, f"{doc.kind}{': ' + doc.note if doc.note else ''}{more}", doc.images
 
 
 PAGE_NOTE = 200  # characters kept free in a page for the note that says where to go on
