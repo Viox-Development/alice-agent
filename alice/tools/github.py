@@ -368,6 +368,7 @@ class GitHubAPI:
             raise ToolError("No GitHub key found: add GITHUB_TOKEN=... to ~/.alice/.env (a token with repo access) "
                             "or run `gh auth login`.")
         self.token = token
+        self.refused = False  # GitHub answered 401: the next chat call looks for the key again
         self._client = client
 
     @property
@@ -386,6 +387,7 @@ class GitHubAPI:
         except Exception as e:  # noqa: BLE001
             raise ToolError(f"could not reach GitHub: {e}") from e
         if r.status_code >= 400:
+            self.refused = r.status_code == 401
             try:
                 body = r.json()
                 msg = body.get("message", "")
@@ -438,7 +440,7 @@ class GitHubAPI:
 
     def checks(self, repo: str, ref: str) -> dict[str, Any]:
         """CI summary: state = success | failure | pending | none."""
-        runs = self.get(f"/repos/{repo}/commits/{ref}/check-runs", per_page=100).get("check_runs", [])
+        runs = _check_runs(self, repo, ref)
         status = self.get(f"/repos/{repo}/commits/{ref}/status")
         items = [(c["name"], c.get("conclusion") or c.get("status")) for c in runs]
         items += [(s["context"], s["state"]) for s in status.get("statuses", [])]
@@ -447,6 +449,18 @@ class GitHubAPI:
         cancelled = [n for n, s in items if s == "cancelled"]  # by somebody, or by a newer push: no test failed
         state = "none" if not items else "failure" if bad else "pending" if waiting else "cancelled" if cancelled else "success"
         return {"cancelled": cancelled, "state": state, "failed": bad, "pending": waiting, "total": len(items)}
+
+
+def _check_runs(api: Any, repo: str, ref: str) -> list[dict[str, Any]]:
+    """All of them: a failed one on the second page must not read as green."""
+    runs: list[dict[str, Any]] = []
+    for page in range(1, 11):
+        got = api.get(f"/repos/{repo}/commits/{ref}/check-runs", per_page=100, **({"page": page} if page > 1 else {}))
+        part = got.get("check_runs", [])
+        runs += part
+        if len(part) < 100 or len(runs) >= got.get("total_count", 0):
+            break
+    return runs
 
 
 # ----------------------------------------------------------------------------------- CI and review helpers
@@ -551,7 +565,7 @@ def key_errors(log: str, limit: int = SUMMARY_LINES) -> tuple[list[str], int]:
 
 def check_items(api: GitHubAPI, repo: str, sha: str) -> list[dict[str, Any]]:
     """Every check on the commit (check runs and commit statuses) with its state and link."""
-    runs = api.get(f"/repos/{repo}/commits/{sha}/check-runs", per_page=100).get("check_runs", [])
+    runs = _check_runs(api, repo, sha)
     status = api.get(f"/repos/{repo}/commits/{sha}/status")
     items = [{"id": c.get("id"), "name": c.get("name", ""), "state": c.get("conclusion") or c.get("status") or "",
               "url": c.get("html_url") or c.get("details_url") or ""} for c in runs]
@@ -638,10 +652,10 @@ def rerun_failed(api: GitHubAPI, repo: str, sha: str) -> list[str]:
 
 THREADS_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalLine
+    reviewThreads(last: 100) { nodes { id isResolved isOutdated path line originalLine
       comments(first: 30) { nodes { databaseId body createdAt authorAssociation author { __typename login } } } } }
-    reviews(first: 50) { nodes { databaseId state body submittedAt authorAssociation author { __typename login } } }
-    comments(first: 50) { nodes { databaseId body createdAt authorAssociation author { __typename login } } } } } }"""
+    reviews(last: 50) { nodes { databaseId state body submittedAt authorAssociation author { __typename login } } }
+    comments(last: 50) { nodes { databaseId body createdAt authorAssociation author { __typename login } } } } } }"""
 
 
 def by_alice(body: str, cid: Any = None) -> bool:
@@ -762,7 +776,7 @@ def resolve_thread(api: GitHubAPI, thread_id: str) -> bool:
 
 def _api(ctx: ToolContext) -> GitHubAPI:
     api = ctx.state.get("github_api")
-    if api is None:
+    if api is None or getattr(api, "refused", False):  # a key renewed since is picked up without a new chat
         api = GitHubAPI(github_token(ctx.config))
         ctx.state["github_api"] = api
     return api
@@ -770,7 +784,7 @@ def _api(ctx: ToolContext) -> GitHubAPI:
 
 def _token(ctx: ToolContext) -> str | None:
     api = ctx.state.get("github_api")
-    return api.token if api is not None else github_token(ctx.config)
+    return api.token if api is not None and not getattr(api, "refused", False) else github_token(ctx.config)
 
 
 # --------------------------------------------------------------------------------------------- git tool

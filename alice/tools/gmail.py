@@ -556,7 +556,8 @@ def new_important(cfg=None, client: Any = None) -> list[str]:
             if not first and m.get("id") not in known:
                 h = _headers(m)
                 fresh.append(f"{acc}: {_short_from(h.get('from', ''))} — {(h.get('subject') or _('(no subject)'))[:80]}")
-        seen[acc] = (list(known) + [m["id"] for m in msgs if m.get("id") not in known])[-200:]
+        now = [m["id"] for m in msgs if m.get("id")]  # last: cutting the list must never drop one still matching
+        seen[acc] = ([i for i in seen.get(acc) or [] if i not in now] + now)[-200:]
     try:
         seen_path().parent.mkdir(parents=True, exist_ok=True)
         seen_path().write_text(json.dumps(seen), encoding="utf-8")

@@ -163,9 +163,14 @@ def _append_rows(a: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     return "sheets", "append_values", {k: a[k] for k in ("spreadsheetId", "range", "values")}
 
 
+def _page(d: Any, key: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    more = _get(d, "nextPageToken")
+    return {key: rows, **({"nextPageToken": more} if more else {})}
+
+
 def _files(d: Any) -> dict[str, Any]:
-    return {"files": [{"name": f.get("title"), "id": f.get("id"), "mimeType": f.get("mimeType"), "modifiedTime": f.get("modifiedTime"),
-                       "webViewLink": f.get("viewUrl")} for f in _rows(d, "files")]}
+    return _page(d, "files", [{"name": f.get("title"), "id": f.get("id"), "mimeType": f.get("mimeType"), "modifiedTime": f.get("modifiedTime"),
+                       "webViewLink": f.get("viewUrl")} for f in _rows(d, "files")])
 
 
 def _rows(d: Any, key: str) -> list[dict[str, Any]]:
@@ -179,7 +184,7 @@ def _get(d: Any, key: str) -> Any:
 
 # (connection, action) -> (how it is asked, how its answer reads as the API's)
 ACTIONS: dict[tuple[str, str], tuple[Callable[[dict[str, Any]], tuple[str, str, dict[str, Any]]], Callable[[Any], Any]]] = {
-    ("google_calendar", "upcoming"): (_upcoming, lambda d: {"items": _rows(d, "events")}),
+    ("google_calendar", "upcoming"): (_upcoming, lambda d: _page(d, "items", _rows(d, "events"))),
     ("google_calendar", "add"): (_add, lambda d: d),
     ("google_calendar", "delete"): (_delete, lambda d: "deleted"),
     ("google_calendar", "calendars"): (lambda a: ("calendar", "list_calendars", {}), lambda d: {"items": _rows(d, "calendars")}),
