@@ -343,7 +343,10 @@ async function sxWebHome(page) {
   }
   const [cloud, about] = await Promise.all([api("/api/cloud/state"), acctRead("about")]);
   const info = (about.ok && about.info) || {};
-  if (info.reset) page.appendChild(sxNote(_("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.", { date: sxDay(info.reset.at) }), "bad"));
+  if (info.reset) {
+    page.appendChild(sxNote(_("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it.", { date: sxDay(info.reset.at) }), "bad"));
+    page.appendChild(sxActions(sxBtn(_("Stop it"), async () => { if ((await acctAct("reset_stop")).ok) sxRedraw(); }, "p")));
+  }
   const here = sxSection(page, _("ALICE in the cloud"));
   here.appendChild(sxLine(_("Your ALICE runs on the server"), _("Her chats, memory, files and tasks on this page are there. Work you started goes on after you close the browser."),
     sxBtn(_("Restart"), webRestart)));

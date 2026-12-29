@@ -100,6 +100,7 @@ Yeni bir cihaz için her zaman kullandığın cihazlardan birinin onayı gerekir
 diye. Yeni bilgisayar bir kare gösterir: telefonda hesabını aç, **Cihaz ekle**'ye bas ve onu okut. Kodu elle yazdıysan iki
 ekranda da hesabın parmak izi çıkar, aynı olduğuna bak. Yanında başka cihaz yoksa kurtarma kodu içeri alır. İkisi
 de yoksa bir hafta sonra hesabı boşaltıp baştan başlayabilirsin. Aynı sayfadaki **Hesabı sil** içindeki her şeyi siler.
+Başkası hesabının boşaltılmasını istediyse sayfa bunu tarayıcıda da söyler; **Durdur** isteği sona erdirir.
 
 **Kendi aktarma sunucun.** Hesap olmadan, kendi ücretsiz Cloudflare hesabındaki küçük bir program mesajları aktarabilir.
 Node.js gerekir:

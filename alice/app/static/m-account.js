@@ -93,7 +93,10 @@ function openWebAccount() {
       const info = about.info || {}, ways = info.ways || {};
       body.appendChild(el("p", "mx-lead", webWho() ? _("You are signed in as {who}.", { who: webWho() }) : _("You are signed in.")));
 
-      if (info.reset) mxNote(body, _("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.", { date: webDay(info.reset.at) }));
+      if (info.reset) mxNote(body, _("Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it.", { date: webDay(info.reset.at) }), btn("mx-btn", _("Stop it"), async () => {
+        const r = await webAccount("reset_stop");
+        if (r.ok) draw(); else toast(r.error || _("didn't work"));
+      }));
 
       mxGo(mxSec(body, ""), _("Browsers and devices"), "", openWebDevices);
 

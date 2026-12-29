@@ -1301,6 +1301,22 @@ def test_using_a_browser_puts_off_starting_over(site, tmp_path):
     assert site.store.reset_asked(pc.account)[1] >= at + 5 * 24 * 3600 - 60 and at == site.clock.now - 5 * 24 * 3600 + RESET_WAIT
 
 
+@unix
+def test_a_signed_in_browser_stops_a_request_to_start_over(site, tmp_path):
+    pc = signed_up(site, tmp_path)
+    b = Browser(site).sign_in()
+    asker = device(site.server, tmp_path, "new", "pc")
+    with site.store._tx() as db:
+        site.store._insert_device(db, pc.account, asker.keys.public, "new", "pc", "pending", None, site.clock())
+    site.store.ask_reset(pc.account, asker.keys.device_id)
+    stop = {"action": "reset_stop"}
+    assert b.post("/lumiere/api/account/action", stop, X_Alice_Token="wrong")[0] == 403
+    assert site.store.reset_asked(pc.account)
+    assert b.post("/lumiere/api/account/action", stop)[0] == 200
+    assert site.store.reset_asked(pc.account) is None
+    assert b.post("/lumiere/api/account/action", stop)[0] == 400
+
+
 # -------------------------------------------------------------------------------------------------------------- the real
 @unix
 def test_the_real_app_answers_on_its_socket_and_on_no_port(tmp_path):

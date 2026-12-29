@@ -777,6 +777,15 @@ class AccountStore:
                 raise AccountError("There is nothing to stop.")
             self._log(db, now, account, device, "start-over-stopped", True, "")
 
+    def stop_resets(self, account: str, browser: str) -> None:
+        """A signed-in browser stops every request to start over, as an approved device does: its owner is there."""
+        now = self._clock()
+        with self._tx() as db:
+            if db.execute("SELECT 1 FROM resets WHERE account = ? AND started > 0", (account,)).fetchone() \
+                    or not db.execute("DELETE FROM resets WHERE account = ?", (account,)).rowcount:
+                raise AccountError("There is nothing to stop.")
+            self._log(db, now, account, browser, "start-over-stopped", True, "")
+
     def begin_start_over(self, account: str, device: str) -> None:
         """The first half of starting over, once the wait is over: from here it can't be stopped any more and every other
         device is signed out. The caller then deletes what the account keeps outside this database, and only after that

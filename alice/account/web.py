@@ -551,6 +551,12 @@ class Web:
                 "space": {"bytes": space[0], "most_bytes": space[1]} if space else None, "fresh": accounts.fresh(browser.id, FRESH),
                 "limited": self.api.is_limited(browser.account), "codes": self.browsers.access.left(browser.account), "notice": self.api.settings.notice,
                 "reset": {"at": asked[1]} if asked else None}})
+        if action == "reset_stop":
+            try:
+                accounts.stop_resets(browser.account, browser.id)
+            except store.AccountError as e:
+                raise _Refuse(400, "refused", str(e)) from None
+            return self._json(h, 200, {"ok": True})
         if action == "restart":
             return self._restart(h, browser, data.get("sure") is True)
         if action in ("delete_account", "new_codes", "add_way", "remove_way") and not accounts.fresh(browser.id, FRESH):

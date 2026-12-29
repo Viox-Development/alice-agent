@@ -2799,7 +2799,6 @@
  "Small letters, digits, - and _; it becomes the file's name": "Küçük harf, rakam, - ve _; dosyanın adı olur",
  "Smarter": "Daha akıllı",
  "So that nobody who gets into your mailbox gets into your account. Your face, Windows Hello or your phone's lock works as well.": "Mailini ele geçiren biri hesabına giremesin. Yüzün, Windows Hello ya da telefonunun kilidi de olur.",
- "Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it in ALICE on your computer or phone.": "Hesabına giren biri, {date} tarihinde hesabın boşaltılmasını istedi. Bu sen değilsen bilgisayarındaki ya da telefonundaki ALICE'ten durdur.",
  "Someone who signed in to your account asked to empty it on {date}. If that wasn't you, stop it.": "Hesabına giriş yapan biri, {date} günü hesabı boşaltmak istedi. Sen değilsen durdur.",
  "Something changed meanwhile. Look again.": "Bu arada bir şey değişti. Yeniden bak.",
  "Something new was said in this chat while it moved, so it stays where it was. Try again.": "Taşınırken bu sohbete yeni bir şey yazıldı, o yüzden sohbet olduğu yerde kaldı. Yeniden dene.",

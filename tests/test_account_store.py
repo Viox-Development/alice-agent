@@ -483,3 +483,21 @@ def test_reads_from_other_threads_wait_for_a_write_to_finish(tmp_path):
         t.join()
     s.close()
     assert errors == []
+
+
+def test_a_browser_stops_a_request_to_start_over(store, clock):
+    account, _, _ = sign_up(store, clock)
+    laptop = crypto.DeviceKeys.generate()
+    sign_in(store, clock, laptop)
+    with pytest.raises(st.AccountError):
+        store.stop_resets(account, "web:1")  # nothing was asked
+    store.ask_reset(account, laptop.device_id)
+    store.stop_resets(account, "web:1")
+    assert store.reset_asked(account) is None
+    store.ask_reset(account, laptop.device_id)
+    clock.now += st.RESET_WAIT + 60
+    with store._tx() as db:  # the devices weren't used for the whole wait
+        db.execute("UPDATE devices SET last_seen = 0")
+    store.begin_start_over(account, laptop.device_id)
+    with pytest.raises(st.AccountError):
+        store.stop_resets(account, "web:1")  # begun: too late

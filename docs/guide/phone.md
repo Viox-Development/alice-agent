@@ -101,6 +101,7 @@ A new device always needs a yes from one you already use, so that whoever gets i
 chats. A new computer shows a square: on the phone open your account, press **Add a device** and scan it. If you typed
 the code instead, both screens show the account's fingerprint: check that it is the same. Without a device at hand, the recovery code lets it in. Without either, you
 can empty the account and start over after a week. **Delete the account** on the same page deletes everything in it.
+If someone else asked to empty your account, the page says so, also in a browser, and **Stop it** ends the request.
 
 **Your own relay.** Without an account, a small program on your own free Cloudflare account can pass the messages on. You
 need Node.js:
