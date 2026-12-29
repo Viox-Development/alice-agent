@@ -48,6 +48,15 @@ def _esc(text: str) -> str:
 
 
 # ----------------------------------------------------------------------- Word
+def _inside(e: ET.Element):
+    """The children of e, with those of a content control (a form field, a contents list) in its place."""
+    for c in e:
+        if c.tag in (W + "sdt", W + "sdtContent", W + "customXml"):
+            yield from _inside(c)
+        else:
+            yield c
+
+
 def _run_html(r: ET.Element) -> str:
     out = []
     for c in r:
@@ -78,7 +87,7 @@ def _run_html(r: ET.Element) -> str:
 
 def _para_html(p: ET.Element) -> str:
     parts = []
-    for c in p:
+    for c in _inside(p):
         if c.tag == W + "r":
             parts.append(_run_html(c))
         elif c.tag in (W + "hyperlink", W + "ins", W + "smartTag", W + "fldSimple"):
@@ -109,9 +118,9 @@ def _para_kind(p: ET.Element) -> tuple[str, int]:
 
 def _table_html(t: ET.Element) -> str:
     rows = []
-    for tr in t.findall(W + "tr"):
+    for tr in (x for x in _inside(t) if x.tag == W + "tr"):
         cells = []
-        for tc in tr.findall(W + "tc"):
+        for tc in (x for x in _inside(tr) if x.tag == W + "tc"):
             inner = "<br>".join(x for x in (_para_html(p) for p in tc.iter(W + "p")) if x)
             cells.append(f"<td>{inner}</td>")
         rows.append("<tr>" + "".join(cells) + "</tr>")
@@ -125,7 +134,7 @@ def docx_html(z: zipfile.ZipFile) -> str:
         raise OfficeError("no document body")
     out: list[str] = []
     in_list = False
-    for block in body:
+    for block in _inside(body):
         if block.tag == W + "p":
             kind, level = _para_kind(block)
             inner = _para_html(block)
@@ -197,7 +206,13 @@ def as_date(value: str, epoch: datetime) -> str:
     return f"{at:%Y-%m-%d}" if n == int(n) else f"{at:%Y-%m-%d %H:%M}"
 
 
-def xlsx_html(z: zipfile.ZipFile, max_rows: int = MAX_ROWS, max_cols: int = MAX_COLS) -> str:
+def _filled(e: ET.Element) -> bool:
+    return any(x.tag in (S + "v", S + "t") and x.text for x in e.iter())
+
+
+def xlsx_html(z: zipfile.ZipFile, max_rows: int = MAX_ROWS, max_cols: int = MAX_COLS,
+              left: list[str] | None = None) -> str:
+    """left: gets the name of each sheet that has more than is shown."""
     shared: list[str] = []
     sst = _part(z, "xl/sharedStrings.xml")
     if sst is not None:
@@ -219,9 +234,13 @@ def xlsx_html(z: zipfile.ZipFile, max_rows: int = MAX_ROWS, max_cols: int = MAX_
         if root is None:
             continue
         rows = []
+        more = False
         for row in root.iter(S + "row"):
             if len(rows) >= max_rows:
-                break
+                if _filled(row):
+                    more = True
+                    break
+                continue
             cells: dict[int, str] = {}
             col = -1
             for c in row.findall(S + "c"):
@@ -229,6 +248,7 @@ def xlsx_html(z: zipfile.ZipFile, max_rows: int = MAX_ROWS, max_cols: int = MAX_
                 ref = c.get("r")
                 col = _col_index(ref) if ref else col + 1
                 if col >= max_cols:
+                    more = more or _filled(c)
                     continue
                 t, v = c.get("t"), c.find(S + "v")
                 if t == "s" and v is not None and (v.text or "").isdigit() and int(v.text) < len(shared):
@@ -246,6 +266,10 @@ def xlsx_html(z: zipfile.ZipFile, max_rows: int = MAX_ROWS, max_cols: int = MAX_
                 width = max(cells) + 1
                 rows.append("<tr>" + "".join(f"<td>{_esc(cells.get(i, ''))}</td>" for i in range(width)) + "</tr>")
         out.append(f"<h3>{_esc(name)}</h3>" + ("<table>" + "".join(rows) + "</table>" if rows else "<p>—</p>"))
+        if more:
+            out.append("<p>…</p>")
+            if left is not None:
+                left.append(name)
     if not out:
         raise OfficeError("no sheets")
     return "\n".join(out)
