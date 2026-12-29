@@ -81,6 +81,7 @@ class Task:
     max_steps: int = 40
     timeout: float = 600.0
     prompt: str = ""  # "live": ALICE Live's own prompt and tool core, and the goal exactly as a user would say it
+    approve: list[str] = field(default_factory=list)  # tools whose permission question this task expects a yes to
 
 
 def load_tasks(root: Path = TASKS_DIR, only: list[str] | None = None) -> list[Task]:
@@ -90,7 +91,7 @@ def load_tasks(root: Path = TASKS_DIR, only: list[str] | None = None) -> list[Ta
         t = Task(id=d.name, category=str(data.get("category", "other")), goal=str(data["goal"]).strip(),
                  checks=list(data.get("check", [])), root=d, needs=list(data.get("needs", [])),
                  max_steps=int(data.get("max_steps", 40)), timeout=float(data.get("timeout", 600)),
-                 prompt=str(data.get("prompt", "")))
+                 prompt=str(data.get("prompt", "")), approve=list(data.get("approve", [])))
         if not t.checks:
             raise ValueError(f"{d.name}: task.toml has no [[check]]")
         if only and not any(o.lower() in f"{t.id} {t.category}".lower() for o in only):
@@ -280,9 +281,12 @@ class Meter:
 
 
 class RecUI:
-    """Headless UI: records tool calls and answers permission questions (yes, except sending messages)."""
+    """Headless UI: records tool calls and answers permission questions: yes only to what the task expects (`approve`).
+    In auto and yolo mode ordinary work asks nothing, so what does ask is risky (deleting, paying, security, settings);
+    sending a message is never approved."""
 
-    def __init__(self) -> None:
+    def __init__(self, approve: tuple[str, ...] | list[str] = ()) -> None:
+        self.approve = frozenset(approve)
         self.tools: list[str] = []
         self.asked: list[str] = []
         self.denied: list[str] = []
@@ -295,10 +299,10 @@ class RecUI:
 
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
         self.asked.append(name)
-        if risk == "send":
-            self.denied.append(name)
-            return "n"
-        return "y"
+        if risk != "send" and name in self.approve:
+            return "y"
+        self.denied.append(name)
+        return "n"
 
 
 def restrict_models(router: Any, chains: dict[str, list[str]]) -> None:
@@ -396,7 +400,7 @@ def run_task(task: Task, cfg: Any, router: Any, meter: Meter, s: Settings, log: 
     shutil.copytree(task.root / "repo", work, dirs_exist_ok=True)
     before = snapshot(work)
     meter.reset()
-    ui = RecUI()
+    ui = RecUI(task.approve)
     agent, ctx = make_agent(cfg, router, work, s.mode, ui, task.prompt)
     steps = s.max_steps or task.max_steps
     limit = s.timeout or task.timeout

@@ -49,7 +49,8 @@ Useful options:
 
 1. Copies `tasks/<id>/repo/` to a fresh temporary folder.
 2. Builds an ALICE agent there: no long-term memory, no MCP servers, your permission rules ignored, permission mode
-   `auto` (or the `--mode` you pass). Permission questions are answered "yes", except for sending messages. Tools
+   `auto` (or the `--mode` you pass). Permission questions are answered "no" (in these modes only risky steps ask: deleting,
+   paying, security, settings, sending), except for the tools a task lists in `approve` (never a message). Tools
    that reach outside the folder or need a person are removed: desktop control, the browser window, mail, phone,
    memory, GitHub, schedules, asking the user, teams, and the council tool itself. File, shell, search, web and
    planning tools stay.
