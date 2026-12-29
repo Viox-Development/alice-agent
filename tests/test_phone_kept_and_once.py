@@ -88,3 +88,19 @@ def test_the_waiting_screen_sends_an_answer_once():
       await p.tap("Send", box);
       eq(sent("/api/project/action").length, 2, "refused: it can be sent again");
     """)
+
+
+def test_an_agents_page_that_did_not_load_says_so_and_can_be_tried_again():
+    page(r"""
+      await open();
+      routes["/api/project?id=p1&member=bob"] = { ok: false, error: "no way through" };
+      p.eval('show("proj"); openMember({ id: "p1", title: "T" }, { name: "bob" })'); await p.settle();
+      const text = () => p.$("#v-proj").textContent;
+      eq(text().includes("no way through"), true, "the error");
+      routes["/api/project?id=p1&member=bob"] = { id: "p1", member: { name: "bob", task: "count them", history: [] } };
+      await p.tap("Try again", p.$("#v-proj"));
+      eq([text().includes("count them"), text().includes("no way through")], [true, false]);
+      routes["/api/project?id=p1&member=bob"] = { ok: false, error: "gone again" };
+      p.eval("STACK.proj[STACK.proj.length - 1].refresh()"); await p.settle();
+      eq([text().includes("count them"), text().includes("gone again")], [true, false], "what was read stays");
+    """)

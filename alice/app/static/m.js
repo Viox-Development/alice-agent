@@ -1834,11 +1834,15 @@ function openMember(p, m) {
       say.append(inp, go);
       return say;
     })());
+    let read = false;
     const draw = async () => {
       const d = await api(`/api/project?id=${encodeURIComponent(p.id)}&member=${encodeURIComponent(m.name)}`);
-      if (!d || !d.id) return;
+      if (!d || !d.id) {  // what was read stays; a page that never loaded says why
+        if (!read) body.replaceChildren(el("div", "empty", (d && d.error) || _("Could not open the project")), btn("btn", _("Try again"), draw));
+        return;
+      }
       // At the end it follows what comes; further up something is being read, and it stays there.
-      const at = body.childElementCount && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
+      const at = read && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
       body.replaceChildren();
       const mem = d.member || (d.members || []).find((x) => x.name === m.name) || m;
       if (mem.task) body.appendChild(el("p", "goal", mem.task));
@@ -1867,6 +1871,7 @@ function openMember(p, m) {
         body.appendChild(f);
       }
       body.scrollTop = at < 0 ? body.scrollHeight : at;
+      read = true;
     };
     entry.refresh = draw;
     draw();
