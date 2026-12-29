@@ -598,7 +598,7 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
     began = time.monotonic()
     with driving(ctx) if plan.kind in ("scroll", "key", "type", "again") else nullcontext():
         res = instant.run_instant(plan, title=title or None, allow_irreversible=allowed, goal=goal, mode=mode,
-                                  stopped=ctx.cancelled)
+                                  stopped=getattr(ctx, "cancelled", None))
     if getattr(res, "first_action_ms", None) is not None:
         request.acted(ctx, began + res.first_action_ms / 1000)
     if res.status in ("done", "acted") and isinstance(getattr(ctx, "state", None), dict):
