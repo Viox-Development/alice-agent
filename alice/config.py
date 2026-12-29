@@ -1627,6 +1627,11 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
             if path is None:
                 load_problem = str(e)
             user = {}
+        for name in [k for k, v in user.items() if isinstance(data.get(k), dict) and not isinstance(v, dict)]:
+            # `voice = "off"` where [voice] belongs: every reader of the section would fail on it.
+            print(f"WARNING: {name} in {cfg_path} is not a [{name}] section, using the default settings for it",
+                  file=sys.stderr)
+            del user[name]
         _drop_legacy_defaults(user)
         _drop_shipped_roles(user, data)
         # Role lists are not merged; the user's list takes precedence entirely.
