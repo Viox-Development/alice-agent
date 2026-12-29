@@ -36,7 +36,7 @@ jobs:
           python-version: "3.12"
       - run: pip install "ruff>=0.6"
       - name: Ruff (error rules)
-        run: ruff check alice tests evals examples
+        run: ruff check alice tests evals examples scripts installer
       - name: Build (SyntaxWarning counts as an error)
         run: python -W error -m compileall -q alice tests evals examples
 
