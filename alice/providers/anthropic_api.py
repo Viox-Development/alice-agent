@@ -54,6 +54,13 @@ def server_fallback(model: str) -> bool:
     return bool(m and since and (int(m.group(2)), int(m.group(3) or 0)) >= since)
 
 
+def switched_model(asked: str, served: str) -> str:
+    """The model that answered if it is not the one asked for (server-side fallback), else "". A dated or
+    "-latest" name of the same model is not another one."""
+    base = asked.removesuffix("-latest").removesuffix("-0")
+    return "" if not served or served == asked or re.fullmatch(re.escape(base) + r"(-\d{8})?", served) else served
+
+
 def _sdk() -> Any:
     try:
         import anthropic
@@ -564,7 +571,8 @@ class AnthropicProvider:
         reported = getattr(msg, "model", None)
         return ChatResult(out, self.name, reported or model, usage, time.monotonic() - t0,
                           finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "",
-                          reported_model=reported if isinstance(reported, str) else "")
+                          reported_model=reported if isinstance(reported, str) else "",
+                          switched=switched_model(model, reported) if isinstance(reported, str) else "")
 
     def chat_stream(self, model: str, messages: list[dict[str, Any]], on_delta: Callable[[str], None],
                     tools: list[dict[str, Any]] | None = None, temperature: float | None = None,
@@ -625,7 +633,8 @@ class AnthropicProvider:
         reported = getattr(msg, "model", None)
         return ChatResult(out, self.name, reported or model, usage, time.monotonic() - t0,
                           finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "",
-                          reported_model=reported if isinstance(reported, str) else "")
+                          reported_model=reported if isinstance(reported, str) else "",
+                          switched=switched_model(model, reported) if isinstance(reported, str) else "")
 
     def list_models(self) -> list[dict[str, Any]]:
         try:

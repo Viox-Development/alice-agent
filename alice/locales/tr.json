@@ -6039,6 +6039,7 @@
  "{ready} of {total} ready.": "{total} taneden {ready} tanesi hazır.",
  "{ready} of {total} ready. Open one to choose which of its models ALICE may use.": "{total} taneden {ready} tanesi hazır. Birini açıp ALICE'in hangi modellerini kullanabileceğini seç.",
  "{ref} is not offered by your accounts; switched to Automatic": "{ref} hesaplarında yok; Otomatik'e geçtim",
+ "{ref} was asked, but the service answered with {served}": "{ref} istendi ama servis {served} ile yanıtladı",
  "{ref}: {bad} of {total} requests failed in the last two days (skipped in the chain)": "{ref}: son iki günde {total} istekten {bad} tanesi hata verdi (zincirde atlanıyor)",
  "{requests} requests · {errors} errors · {k}k input": "{requests} istek · {errors} hata · {k}k girdi",
  "{role}: effort": "{role}: çaba",
