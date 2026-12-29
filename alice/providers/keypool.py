@@ -8,7 +8,8 @@ When a key returns an error:
   quota            -> if it is a daily quota, that key is closed on that model until the reset (also written to
                       disk), otherwise 1 hour
   auth             -> the key is closed for this session (wrong or revoked), and work continues with the others
-When all keys are used up, the last error goes to the router; the router puts that model in cooldown as usual.
+When all keys are used up, the router gets an error that says when the soonest key opens; it puts that model in
+cooldown as usual.
 Once the stream has started (the user has started seeing the text), the key is not changed;
 the error goes to the router.
 """
@@ -167,7 +168,22 @@ class KeyPool:
             ks.uses += 1
             return res
         assert last is not None
-        raise last
+        raise self._all_failed(model, last)
+
+    def _all_failed(self, model: str, last: ProviderError) -> ProviderError:
+        """The router rests the model by this error: it must say when the soonest key opens, not the last one."""
+        from alice.providers.router import seconds_until_reset
+
+        live = [k for k in self.keys if not k.dead]
+        if not live:
+            return last
+        now = time.monotonic()
+        wait = max(1.0, min(self._waiting(k, model, now) for k in live))
+        kind = "quota" if {self.kind.get((k.fp, model)) for k in live} == {"quota"} else "rate_limit"
+        daily = kind == "quota" and last.daily and wait >= seconds_until_reset(self.name, self.pc.base_url) - 60
+        err = ProviderError(kind, str(last).removeprefix(f"[{last.kind}] "), last.status, retry_after=wait, daily=daily)
+        err.usage_limit = getattr(last, "usage_limit", False)
+        return err
 
     # ----------------------------------------------------------------------- provider interface
     def chat(self, model: str, messages: list[dict[str, Any]], **kw: Any) -> Any:
