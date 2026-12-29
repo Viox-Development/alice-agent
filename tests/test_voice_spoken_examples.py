@@ -67,6 +67,18 @@ EXAMPLES = [
     ('3 cats at 5 km', 'üç cats at beş kilometre'),
     ('The total is 42.', 'The total is kırk iki.'),
     ('-5', 'eksi beş'),
+    ('3. Cadde', 'üçüncü Cadde'),
+    ('2. Sokak No: 5', 'ikinci Sokak No: beş'),
+    ('log-2024.txt', 'log-2024.txt'),
+    ('dosya (v1.2/notlar-3.md)', 'dosya (v1.2/notlar-3.md)'),
+    ('https://example.com/2024/05?id=7 adresi', 'https://example.com/2024/05?id=7 adresi'),
+    ('www.example.com/page/3.', 'www.example.com/page/3.'),
+    ('12:30:45', 'on iki otuz kırk beş'),
+    ('09:05:07', 'dokuz sıfır beş sıfır yedi'),
+    ('24:00', 'yirmi dört'),
+    ('1/2', 'bir bölü iki'),
+    ('7/24 açık', 'yedi yirmi dört açık'),
+    ('+90 532', 'artı doksan beş yüz otuz iki'),
 ]
 
 
