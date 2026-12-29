@@ -239,6 +239,7 @@ class AppUI:
         self.pending: dict[str, dict[str, Any]] = {}
         self._answers: dict[str, str] = {}
         self._events: dict[str, threading.Event] = {}
+        self._answer_lock = threading.Lock()
         self.agent: Agent | None = None
         # A task ALICE started (session tool): the agent of the chat that started it, looked up when asked, and what
         # the parent reads about the task. Its permission questions go to that parent first (#1059).
@@ -359,12 +360,17 @@ class AppUI:
         return result
 
     def answer(self, pid: str, ans: str) -> bool:
-        ev = self._events.get(pid)
-        if ev is None:
-            return False
-        self._answers[pid] = ans if ans in ("y", "n", "a", "p") else "n"
-        ev.set()
-        return True
+        return self._take_answer(pid, ans if ans in ("y", "n", "a", "p") else "n")
+
+    def _take_answer(self, pid: str, ans: str) -> bool:
+        """The first answer counts: the same question is on the computer and on the phone."""
+        with self._answer_lock:
+            ev = self._events.get(pid)
+            if ev is None or ev.is_set():
+                return False
+            self._answers[pid] = ans
+            ev.set()
+            return True
 
     def ask_choice(self, question: str, options: list[str], multi: bool = False, later: "OpenQuestion | None" = None) -> str:
         """Multiple choice question card; answer arrives via /api/choice (empty = cancelled)."""
@@ -399,12 +405,7 @@ class AppUI:
         return q
 
     def answer_choice(self, pid: str, ans: str) -> bool:
-        ev = self._events.get(pid)
-        if ev is None:
-            return False
-        self._answers[pid] = str(ans)[:2000]
-        ev.set()
-        return True
+        return self._take_answer(pid, str(ans)[:2000])
 
     def info(self, msg: str, level: str = "") -> None:
         self.publish({"type": "info", "text": str(msg), "level": level_of(msg, level)})
