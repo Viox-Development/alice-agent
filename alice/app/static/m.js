@@ -1708,7 +1708,8 @@ const MST = { running: _("working"), planning: _("planning"), review: _("awaitin
   failed: _("failed"), stopped: _("stopped"), idle: _("idle") };
 async function loadProjects() {
   const rows = await api("/api/projects");
-  S.projects = Array.isArray(rows) ? rows : [];
+  if (!Array.isArray(rows)) return;  // no list (the computer can't be reached): the badge and the questions stay
+  S.projects = rows;
   const waiting = S.projects.filter((p) => p.questions || (p.members || []).some((m) => m.status === "review")).length;
   const b = $("#projBadge");
   b.hidden = !waiting;
