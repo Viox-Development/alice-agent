@@ -56,3 +56,11 @@ def test_two_key_pools_keep_each_others_waits(tmp_path, monkeypatch):
     app._penalize(app.keys[0], "m", spent)
     core._penalize(core.keys[1], "m", spent)
     assert KeyPool(pc, lambda p: None, path=tmp_path / "keys.json").order("m") == []
+
+
+def test_a_short_rest_here_does_not_erase_the_quota_wait_another_process_saved(tmp_path):
+    app, core = _router(tmp_path / "usage.json"), _router(tmp_path / "usage.json")
+    core._rest("a:m", 7200, "quota")
+    app._rest("a:m", 10, "rate_limit")  # the app only met a short limit on it
+    app._rest("a:other", 7200, "quota")  # and saves for another model
+    assert not _router(tmp_path / "usage.json").available("a:m")[0]

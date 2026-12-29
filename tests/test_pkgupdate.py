@@ -234,3 +234,37 @@ def test_release_workflows_accept_pre_release_tags():
             assert re.fullmatch(rx, tag), (name, tag)
         for tag in ("0.5.1", "v0.5.1-dev.1", "v0.5.1-beta", "windows"):
             assert not re.fullmatch(rx, tag), (name, tag)
+
+
+def test_a_quit_during_the_smoke_test_leaves_the_way_back(tmp_path, monkeypatch, fake_net):
+    root = make_install(tmp_path / "ALICE")
+    fake_net()
+    state: dict = {}
+    monkeypatch.setattr(updater, "write_state", lambda **k: state.update(k))
+    monkeypatch.setattr(updater, "read_state", lambda: dict(state))
+    monkeypatch.setitem(updater._RELEASES, "v0.6.0", release())
+
+    def quit_here(_root):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(updater, "smoke_test", quit_here)
+    info = updater.UpdateInfo(repo=root, branch="release", local="v0.5.0", remote="v0.6.0", tag="v0.6.0")
+    with pytest.raises(KeyboardInterrupt):
+        updater._apply_packaged(info, root, lambda _m: None)
+    # the new source is in place: the next start must know it, count its boots and be able to go back
+    assert updater.local_commit(root) == "v0.6.0"
+    assert (state["pending_health"], state["update_from"]) == ("v0.6.0", "v0.5.0")
+
+
+def test_a_failed_smoke_test_leaves_the_old_stamp_and_nothing_pending(tmp_path, monkeypatch, fake_net):
+    root = make_install(tmp_path / "ALICE")
+    fake_net()
+    state: dict = {}
+    monkeypatch.setattr(updater, "write_state", lambda **k: state.update(k))
+    monkeypatch.setattr(updater, "read_state", lambda: dict(state))
+    monkeypatch.setitem(updater._RELEASES, "v0.6.0", release())
+    monkeypatch.setattr(updater, "smoke_test", lambda _r: "SyntaxError: boom")
+    info = updater.UpdateInfo(repo=root, branch="release", local="v0.5.0", remote="v0.6.0", tag="v0.6.0")
+    assert not updater._apply_packaged(info, root, lambda _m: None)[0]
+    assert updater.local_commit(root) == "v0.5.0"
+    assert state["pending_health"] == "" and state["bad"] == ["v0.6.0"]

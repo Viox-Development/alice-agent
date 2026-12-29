@@ -564,9 +564,10 @@ class Router:
                 now = {ref: (u, self.cooldown_kind.get(ref, "")) for ref, u in list(self.cooldown_until.items())}
                 for ref in set(now) | set(self._synced):
                     if now.get(ref) != self._synced.get(ref):
-                        disk.pop(ref, None)
                         if ref in data:
                             disk[ref] = data[ref]
+                        elif self._synced.get(ref, (0, ""))[1] in ("quota", "gone"):
+                            disk.pop(ref, None)  # a saved wait that is over here; a short rest says nothing about it
                 for ref in [r for r, v in disk.items() if r.startswith(lifted) and not isinstance(v, dict)]:
                     del disk[ref]
                 self.cooldown_path.write_text(json.dumps(disk, indent=1), encoding="utf-8")
