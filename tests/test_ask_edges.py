@@ -74,6 +74,14 @@ def test_opening_a_reply_box_is_no_send(args, yes):
     assert actionlog.sends("ui_act", args, "computer") is yes
 
 
+@pytest.mark.parametrize("label, role, asks", [
+    ("Format", "menu", False), ("Format", "MenuItem", False), ("Format", "button", True), ("Format disk", "menuitem", True),
+    ("Format...", "menuitem", True),
+])
+def test_a_format_menu_is_not_asked_about(label, role, asks):
+    assert SafetyGate().check("click", label=label, role=role).needs_confirmation is asks
+
+
 def test_a_send_is_recorded_as_soon_as_the_input_is_in():
     from alice.tools import browser
 

@@ -805,7 +805,8 @@ BUTTON_JS = """el => {
   if (b.tagName === 'INPUT' && !['submit', 'button', 'image'].includes(b.type)) return ['', ''];
   const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || b.alt || '').trim();
   // a long label is cut, not dropped; a long text that is no button at all says nothing about the click
-  return [t.length > 80 && !b.matches('button,[role=button],[role=menuitem],input,a') ? '' : t.slice(0, 200), 'button'];
+  const menu = (b.getAttribute('aria-haspopup') || 'false') !== 'false';
+  return [t.length > 80 && !b.matches('button,[role=button],[role=menuitem],input,a') ? '' : t.slice(0, 200), menu ? 'menu' : 'button'];
 }"""
 FIELD_JS = """el => [(el.getAttribute('aria-label') || el.placeholder || el.name || '').slice(0, 80),
   (el.type || '').toLowerCase() === 'password' ? 'password' : 'edit']"""

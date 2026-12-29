@@ -227,6 +227,14 @@ def sends_on_enter(name: str, role: str = "", window: str = "") -> bool:
     return bool(_CHAT_WINDOW.search(window)) and kind in (*FIELD_ROLES, "", "document", "group", "pane")
 
 
+_MENUS = frozenset({"menu", "menuitem", "menubar", "menubaritem", "axmenuitem", "axmenubaritem", "axmenubutton"})
+
+
+def formats_text(label: str, role: str) -> bool:
+    """A menu called just "Format" holds text styles. "Format…", "Format disk" and a dialog's Format button still ask."""
+    return label.strip().lower() == "format" and role.strip().lower().replace(" ", "") in _MENUS
+
+
 def commits_nothing(label: str, category: str) -> bool:
     """A cookie banner, a filter or an order of a list, by the button's own words. Nothing else on it may commit something."""
     if len(label) > 60:
@@ -291,7 +299,7 @@ class SafetyGate:
             if a.role.strip().lower().replace(" ", "") in FIELD_ROLES and verb != "submit":
                 return GateVerdict(ALLOW, "it puts the caret in a field", 1)
             category = irreversible_category(a.label)
-            if category and commits_nothing(a.label, category):
+            if category and (commits_nothing(a.label, category) or formats_text(a.label, a.role)):
                 return GateVerdict(ALLOW, "it changes only what is shown, or answers a cookie banner", 1)
             if category:
                 return GateVerdict(CONFIRM, f"'{a.label[:60]}' may {_VERB_TEXT[category]}", 1, category)
