@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from alice.i18n import speech_language
 from alice.voice.spoken_numbers import normalize as normalize_numbers
 from alice.voice.spoken_numbers import say_ordinal
 
@@ -71,12 +72,14 @@ def for_speech(text: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)
     text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.M)
+    turkish = speech_language() == "tr"  # the words for numbers are Turkish; other voices read digits themselves
     # Numbered list "1. Elma" -> "birinci, Elma" (earlier it became "bir. Elma": the digit was read like a sentence end)
-    text = re.sub(r"^\s*(\d{1,3})[.)]\s+", lambda m: f"{say_ordinal(int(m.group(1)))}, ", text, flags=re.M)
+    text = re.sub(r"^\s*(\d{1,3})[.)]\s+", lambda m: f"{say_ordinal(int(m.group(1))) if turkish else m.group(1)}, ", text, flags=re.M)
     text = re.sub(r"^\s*\|.*\|\s*$", "", text, flags=re.M)  # tables are not read aloud
     text = re.sub(r"(\*\*|__|\*|_|~~)(.+?)\1", r"\2", text)
-    text = re.sub(r"https?://\S+", "bağlantı", text)
-    text = normalize_numbers(text)  # expressions like "3.5", "%40" and "78°C" confuse the voice models
+    text = re.sub(r"https?://\S+", "bağlantı" if turkish else "link", text)
+    if turkish:
+        text = normalize_numbers(text)  # expressions like "3.5", "%40" and "78°C" confuse the voice models
     return re.sub(r"[ \t]+", " ", re.sub(r"\n{2,}", "\n", text)).strip()
 
 

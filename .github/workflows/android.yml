@@ -75,6 +75,18 @@ jobs:
           fi
       - name: Test and build the APK
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      # The app's account code against the real server's code: signing in, approval, recovery and the tunnel to a PC.
+      - uses: actions/setup-python@v7
+        if: env.TAG == ''
+        with:
+          python-version: "3.13"
+      - name: The account code against the server
+        if: env.TAG == ''
+        run: |
+          ./gradlew --no-daemon accountClasspath
+          pip install -q -e "..[dev]"
+          cd .. && ALICE_ANDROID_TEST_CLASSPATH="$(cat android/app/build/account-classpath.txt)" \
+            python -m pytest -q -rs tests/test_android_account.py tests/test_account_java.py
       - run: cp app/build/outputs/apk/release/app-release.apk ALICE.apk
       - name: The bundle for Google Play
         # The same app without its own updater (app/src/play), signed with the same key; uploaded to Play Console by hand.

@@ -96,6 +96,65 @@ def test_what_was_said_in_a_live_call_is_in_its_chat():
         ("user", "[call]"), ("user", "yarın hava nasıl"), ("assistant", "Yağmurlu."), ("user", "sağ ol")]
 
 
+def test_a_night_asleep_is_no_outage():
+    from alice.core.watchdogs import NetWatch
+
+    said, events, now = [], [], [1000.0]
+    net = NetWatch(SimpleNamespace(add_event=lambda *a, **k: events.append(a)), said.append, probe=lambda: None,
+                     clock=lambda: now[0], background=False)
+    net.collect()
+    now[0] += 8 * 3600
+    net.collect()
+    assert not said, "one failed try before sleep and one after it"
+    for _n in range(2):
+        now[0] += net.EVERY
+        net.collect()
+    net.probe = lambda: 20.0
+    now[0] += net.EVERY
+    net.collect()
+    assert len(said) == 2 and float(events[0][2].split()[0]) < 5
+
+
+def test_numbers_are_turkish_words_only_for_a_turkish_voice(monkeypatch):
+    from alice.voice import tone
+
+    clean = next(f for f in vars(tone).values() if callable(f) and getattr(f, "__module__", "") == tone.__name__
+                 and "normalize_numbers" in f.__code__.co_names)
+    monkeypatch.setattr(tone, "speech_language", lambda: "en")
+    assert clean("You have 3 tasks") == "You have 3 tasks"
+    monkeypatch.setattr(tone, "speech_language", lambda: "tr")
+    assert "yüzde" in clean("Pil %40")
+
+
+def test_the_usual_efforts_are_there_when_only_the_special_ones_are_listed(monkeypatch):
+    from alice.providers import model_db
+
+    monkeypatch.setattr(model_db, "lookup", lambda m: {"efforts": ["xhigh"]})
+    assert model_db.meta("x")["efforts"] == ("low", "medium", "high", "xhigh")
+    monkeypatch.setattr(model_db, "lookup", lambda m: {"efforts": ["high"]})
+    assert model_db.meta("x")["efforts"] == ("high",)
+
+
+def test_a_removed_device_leaves_no_chat_list(monkeypatch):
+    from alice.sync import chats
+
+    gone = []
+    monkeypatch.setattr(chats, "read_all", lambda io: [{"host": "a", "device": "d1"}, {"host": "b", "device": "d2"}, {"host": "c", "device": ""}])
+    monkeypatch.setattr(chats.items, "remove", lambda io, name: gone.append(name))
+    assert chats.forget_device(None, "d1") == 1 and gone == ["chats.a"]
+    assert chats.forget_device(None, "") == 0
+
+
+def test_an_evaluation_reaches_neither_the_mouse_nor_accounts():
+    from alice.config import load_config
+    from alice.tools import all_tools
+    from alice.tools.base import COMPUTER
+    from evals.runner import EXCLUDED_TOOLS
+
+    left = {t.name for t in all_tools(load_config()) if t.name not in EXCLUDED_TOOLS and t.risk == COMPUTER}
+    assert not left
+
+
 @needs_node
 def test_a_mention_inside_a_word_is_not_linked(tmp_path):
     js = (ROOT / "alice/app/static/kasa.js").read_text(encoding="utf-8")

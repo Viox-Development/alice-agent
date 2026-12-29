@@ -257,6 +257,20 @@ class Sketch(Tool):
             return Artist(ctx, screen, monitor, whole).draw(drawing, colours, pen, bucket, bool(instead))
 
 
+def front(ctx: ToolContext) -> int:
+    """The window that gets the keys. 0: not known, or ALICE's own keyboard presses them, which knows its window itself."""
+    import sys
+
+    from alice.modes import own
+
+    if sys.platform != "win32" or own.hand_for(ctx) is not None:
+        return 0
+    from alice.tools import screens
+
+    found = screens.Desk().front()
+    return found.handle if found is not None else 0
+
+
 class Artist:
     """One drawing on its way."""
 
@@ -278,6 +292,7 @@ class Artist:
         self.chosen: Colour | None = None
         self.holding = ""  # "pen" | "bucket"
         self.before: Any = None
+        self.drawn_in = 0  # the one that was drawn in
 
     # -------------------------------------------------------------- input
     def send(self, *steps: Step) -> None:
@@ -303,11 +318,18 @@ class Artist:
         if self.frames:
             next_frame()
 
+    def undo_key(self) -> None:
+        """Ctrl+Z, only into the window that was drawn in: with another app in front it took back the user's own work there."""
+        if self.drawn_in and front(self.ctx) != self.drawn_in:
+            raise ToolError("STOPPED: another window came to the front, so Ctrl+Z was not pressed: it would undo something there. Bring the drawing "
+                            "app to the front, look at the canvas, then go on.")
+        self.send(Step("key", keys=["ctrl+z"]))
+
     def undo(self, times: int, before: Any) -> bool:
         """Is the canvas as it was before? An app that draws everything anew draws the edges a little differently."""
         rest = max(40, self.changed(before, self.shot()).histogram()[255] // 8)
         for _n in range(times):
-            self.send(Step("key", keys=["ctrl+z"]))
+            self.undo_key()
             self.wait(0.02)
         end = time.monotonic() + FILLS
         while self.changed(before, self.shot()).histogram()[255] >= rest:
@@ -519,7 +541,7 @@ class Artist:
             if not sure:
                 self.at = next((n for n, p in enumerate(self.paces) if p.sure), len(self.paces) - 1)
         if beside > max(0.03 * size, 3 * ink):
-            self.send(Step("key", keys=["ctrl+z"]))
+            self.undo_key()
             raise ToolError("NOT DONE: the first line changed a large part of the canvas, so what is chosen in the app is not a pen but "
                             "something that fills, moves or selects. It was undone and nothing else was drawn. Choose the pen or brush, then call sketch again.")
         if ink < 0.4 * long:
@@ -688,7 +710,7 @@ class Artist:
         line_colour, fill_colour = self.prepare(drawing, colours, pen, bucket)
         if instead:
             self.take_back()
-        self.before = self.shot()
+        self.before, self.drawn_in = self.shot(), front(self.ctx)
 
         def plan_for(width: float) -> Plan:
             return penplan.make(drawing, self.rect.width, self.rect.height, width, self.paper, self.tools.bucket is not None,
@@ -743,12 +765,12 @@ class Artist:
         if not isinstance(old, Artist) or old.before is None:
             return
         self.ctx.state["sketch"] = None
-        left = old.lines + old.filled
+        left, self.drawn_in = old.lines + old.filled, old.drawn_in
         while left > -UNDO_MORE:
             if self.changed(old.before, old.shot()).histogram()[255] < 40:
                 return
             for _n in range(max(1, left - 4)):  # the last ones one by one: some apps count otherwise
-                self.send(Step("key", keys=["ctrl+z"]))
+                self.undo_key()
                 left -= 1
             self.wait(0.03)
         if not old.undo(0, old.before):

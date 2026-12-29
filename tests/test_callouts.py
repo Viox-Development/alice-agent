@@ -35,7 +35,7 @@ class Player:
 
 
 def test_sabit_uyarilar_kodda_soylenenlerle_ayni():
-    src = inspect.getsource(flight)
+    src = inspect.getsource(flight).replace(inspect.getsource(flight.callouts), "")  # what is said in flight, not the list itself
     items = flight.callouts()
     assert len(items) > 20 and items[0][0].startswith("Yere yaklaşıyorsun")
     # The cached sentence must be the one the code says: both go through spoken() with the same English key.

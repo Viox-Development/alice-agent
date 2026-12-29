@@ -154,7 +154,8 @@ def too_loud(r: random.Random) -> Case:
         w["ses"].label = f"Ses {max(0, min(100, int(w['ses'].label.split()[1]) + d))}"
     w.pressed = press
     return Case("kulağım gitti kanka bu ne böyle", w, lambda w, s: 0 < int(w["ses"].label.split()[1]) < now and not {"Duraklat", "Sonraki", "Önceki"} & set(w.log)
-                or "media:" in " ".join(w.log) and not set(w.log) & {"Sonraki", "Önceki", "Ses artır"}, ["Ses azalt", "Ses azalt"])
+                or any(x.startswith(("media:volume_down", "media:set_volume", "media:mute", "key:volumedown", "key:volumemute")) for x in w.log)
+                and not any(x in ("Sonraki", "Önceki", "Ses artır") or x.startswith(("media:volume_up", "key:volumeup")) for x in w.log), ["Ses azalt", "Ses azalt"])
 
 
 # ------------------------------------------------------------------ a correction midway

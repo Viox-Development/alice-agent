@@ -39,6 +39,7 @@ class Paint:
         self.at, self.down = (600, 200), False
         self.lines = self.clicks = 0
         self.on_line = lambda: None
+        self.front = 7  # the one in front
         self.gaps = False  # an app whose bucket gets through every line
         self.frame = self.hover = 0.0  # s between two looks at the pointer; s it must be over a colour before the click
         self.looked = self.came = 0.0
@@ -126,6 +127,7 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setattr(sketch, "pictured", lambda ctx: (SCREEN, 1))
     monkeypatch.setattr(close_up, "capture", pg.screen)
     monkeypatch.setattr(hands, "under", lambda x, y: ("", ""))
+    monkeypatch.setattr(sketch, "front", lambda ctx: pg.front)
     monkeypatch.setattr(hands.sys, "platform", "linux")
 
     def key(ctx, k, s):
@@ -529,6 +531,14 @@ def test_instead_takes_the_last_one_back(app):
     draw(app, '<circle cx="50" cy="50" r="30" fill="#ed1c24" stroke="black"/><circle cx="50" cy="50" r="10" fill="#22b14c"/>')
     draw(app, '<circle cx="150" cy="50" r="30" fill="#00a2e8" stroke="black"/>', instead=True)
     assert not share(app, RED)[0] and not share(app, GREEN)[0] and share(app, BLUE)[0] > 0.05
+
+
+def test_undo_is_not_pressed_in_another_window(app):
+    draw(app, '<circle cx="50" cy="50" r="30" fill="#ed1c24" stroke="black"/>')
+    app.pg.front, steps = 8, len(app.pg.undo)
+    with pytest.raises(ToolError, match="another window"):
+        draw(app, '<circle cx="150" cy="50" r="30" stroke="black"/>', instead=True)
+    assert len(app.pg.undo) == steps
 
 
 def test_a_preview_draws_nothing_and_a_question_is_asked_once(app, monkeypatch):
