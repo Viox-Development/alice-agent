@@ -16,7 +16,7 @@
    A chat can move between the two (#1055, moveChat): the PC's server does it (/api/session/move, alice/app/chat_move.py),
    and the chat it left can only be read. */
 
-const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true, zoneSaid: false };
+const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true, zoneSaid: false, sending: false };
 const CLOUD_IMAGE = 700 * 1024;  // bytes of one picture the cloud takes (alice/account/cloud_app.py MAX_IMAGE)
 const CLOUD_IMAGES = 4;  // pictures with one message (MAX_IMAGES)
 const CLOUD_LIST_EVERY = 20000;  // ms between two reads of the cloud's chat list, unless a turn just ended
@@ -320,6 +320,12 @@ async function fitCloudImage(b64) {
 }
 // Sends what the composer holds to the open cloud chat. true: sent (the composer is emptied); false: it said why.
 async function cloudSubmit(text, images, files) {
+  if (CLOUD.sending) return false;  // a second Enter while the first is on its way
+  CLOUD.sending = true;
+  try { return await cloudSend(CLOUD.sid, text, images, files); } finally { CLOUD.sending = false; }
+}
+// sid: the chat that was open when Send was pressed; shrinking a picture takes long enough to open another.
+async function cloudSend(sid, text, images, files) {
   if (text.startsWith("/")) { toast(ALICE_WEB ? _("Commands work in the other chats, not in a cloud chat") : _("Commands work in this PC's chats, not in a cloud chat")); return false; }
   if (images.length > CLOUD_IMAGES) { toast(_("At most {n} pictures in one cloud message", { n: CLOUD_IMAGES })); return false; }
   const pictures = [];
@@ -328,12 +334,12 @@ async function cloudSubmit(text, images, files) {
     if (!fit) { toast(_("A picture is too large for the cloud")); return false; }
     pictures.push(fit);
   }
-  const body = { sid: CLOUD.sid, text, client_message_id: cloudMessageId() };
+  const body = { sid, text, client_message_id: cloudMessageId() };
   if (pictures.length) body.images = pictures;
   if (files.length) body.files = files;
   const r = await api("/api/cloud/send", body);
   if (!r || !r.ok) { toast((r && r.error) || _("Could not send")); return false; }
-  return true;
+  return CLOUD.sid === sid;  // another chat's composer is not to be emptied
 }
 function cloudStop() { api("/api/cloud/stop", { sid: CLOUD.sid }); }
 drawCloudButton();

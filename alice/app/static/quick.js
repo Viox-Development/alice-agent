@@ -11,6 +11,7 @@ let files = [];     // other attached files (attach.js)
 let waiting = false;
 let cur = null;     // akan cevap: {el, text}
 let busy = false;
+let sending = false;  // a message is on its way: a second Enter doesn't send it again
 let session = "";   // the chat in front: the event stream carries events of every chat (background ones, the phone)
 
 async function api(path, body) {
@@ -83,7 +84,7 @@ function keepSaid(text) {
 async function send(said) {
   const text = (said ?? q.value).trim(), typed = q.value;
   if (!text && !image && !files.length) return;
-  if (waiting) return keepSaid(text);
+  if (waiting || sending) return keepSaid(text);
   if (busy) { keepSaid(text); setStatus(_("the previous job is still running (Esc stops it)")); return; }
   // The ALICE window's own commands (/clear, /mode...) work there; sent from here they came back "unknown command".
   const cmd = (text.match(/^\/([\w-]+)/) || [])[1];
@@ -106,12 +107,14 @@ async function send(said) {
     setStatus("");
     if (!all || attachBusy(files)) return;
   }
+  sending = true;
   // The message goes to the chat in front; it may have changed on the desktop (not every change arrives as an event).
   const st = await api("/api/state");
   if (st && st.session) session = st.session;
   const sent = files;
   const r = await api("/api/send", { text: text || (sent.length ? "" : _("What is in this screenshot? If there is an error, explain it and say how to fix it.")),
                                      images: image ? [image] : [], files: sent.length ? attachPayload(sent) : [] });
+  sending = false;
   if (!r.ok) { keepSaid(text); addErr(r.error || _("could not send")); return; }
   if (said === undefined && q.value === typed) q.value = "";  // what is typed isn't lost to a spoken message
   setImage(null);
