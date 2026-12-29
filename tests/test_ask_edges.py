@@ -20,3 +20,30 @@ from alice.tools.shell import RunCommand
 ])
 def test_a_mention_of_sending_is_no_order(words, yes):
     assert asked.ordered(words, "send") is yes
+
+
+def risk(**args):
+    return RunCommand().risk_for(args)
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr comment 12 --body hi", "gh issue create -t a -b b", "gh release create v1", "gh repo delete deniz/notes --yes",
+    "gh release delete v1", "gh -R deniz/notes pr comment 1 -b x", 'gh.cmd pr comment 1', '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr comment 1',
+    "git push --delete origin old", "git push origin -d old", "git push origin :old",
+    "python -c \"import shutil; shutil.rmtree('x')\"",
+])
+def test_publishing_and_deleting_commands_ask(command):
+    assert risk(command=command) == DANGER
+
+
+@pytest.mark.parametrize("code", ["import shutil\nshutil.rmtree('x')", "import os\nos.remove('a')", "Path('a').unlink()"])
+def test_python_that_deletes_asks(code):
+    assert risk(python=code) == DANGER
+
+
+@pytest.mark.parametrize("args", [
+    {"command": "gh pr list"}, {"command": "gh issue view 3"}, {"command": "git push origin HEAD:main"}, {"command": "git push -u origin feat"},
+    {"command": "grep -rn 'os.remove(' src"}, {"python": "items.remove(3)\nprint(1)"},
+])
+def test_reading_and_ordinary_pushes_do_not(args):
+    assert risk(**args) == EXEC

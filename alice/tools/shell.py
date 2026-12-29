@@ -65,6 +65,11 @@ DANGEROUS = [
     # Force push in every spelling: --force, -f (alone or with other short flags), a "+" refspec.
     r"git\s+push\s+.*--force", r"git\s+push\b[^\n|;&]*\s(-[a-z]*f[a-z]*|\+\S+)(?=\s|$)",
     r"git\s+reset\s+--hard", r"git\s+clean\b[^\n|;&]*\s(-[a-z]*f[a-z]*|--force)(?=\s|$)",
+    # A branch or tag taken off the remote: --delete, -d, ":name"
+    r"git\s+push\b[^\n|;&]*\s(--delete|--mirror|-[a-z]*d[a-z]*|:[^\s;&|]+)(?=\s|$)",
+    # The GitHub CLI putting something in front of other people, or deleting it there
+    (r"(?:" + _CMD_POS + r"gh|[/\\]gh)(?:\.exe|\.cmd)?[\"']?\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)?"
+     r"(?:pr\s+(?:comment|review)|issue\s+(?:comment|create|delete)|release\s+(?:create|delete)|repo\s+delete|gist\s+(?:create|delete))\b"),
     r":\(\)\s*\{\s*:\|:&\s*\};:",  # fork bomb
     r"Set-ExecutionPolicy\s+Unrestricted", r"netsh\s+advfirewall\s+set\s+.*off",
     # Running a script straight from the internet: "curl ... | sudo bash", "irm ... | iex",
@@ -75,6 +80,8 @@ DANGEROUS = [
     r"\b(sh|bash|zsh|dash|ksh)\b[^\n]*(<\(|\$\()\s*(curl|wget)\b",
 ]
 _DANGER_RX = [re.compile(p, re.I) for p in DANGEROUS]
+# Deleting from Python code (python=, or -c on the command line)
+_PY_DELETES = re.compile(r"\brmtree\s*\(|\bos\.(remove|unlink|rmdir|removedirs)\s*\(|\.(unlink|rmdir)\s*\(")
 # Programs that lock a file or leave an install half-done when two copies run at once: in parallel
 # runs, these wait for each other (see RunCommand.exclusive_key).
 _GIT_RX = re.compile(r"(?:^|[;&|({]|\s)git(?:\.exe)?\s", re.I)
@@ -391,7 +398,8 @@ class RunCommand(Tool):
         if args.get("unsandboxed"):
             return DANGER  # leaving the sandbox always requires approval
         text = str(args.get("command") or "") + "\n" + str(args.get("python") or "")
-        return DANGER if is_dangerous(text) else EXEC
+        code = text if _INLINE_CODE_RX.search(text) else str(args.get("python") or "")
+        return DANGER if is_dangerous(text) or _PY_DELETES.search(code) else EXEC
 
     def summary(self, args: dict[str, Any]) -> str:
         if args.get("python") and not args.get("command"):
