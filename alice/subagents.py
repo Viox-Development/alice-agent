@@ -145,13 +145,21 @@ def child_context(parent_ctx: ToolContext) -> ToolContext:
     # Own records: foreground commands (killed on Stop, 'Durdur') and browser busy state are kept separate.
     for k in ("subagents", "subagent_ids", "fg_procs", "fg_jobs", "browser_busy"):
         state.pop(k, None)
+    state["tool_groups"] = set(state.get("tool_groups") or ())  # what it opens isn't added to the chat's own list
     return ToolContext(cwd=parent_ctx.cwd, config=parent_ctx.config, router=parent_ctx.router,
                        decider=parent_ctx.decider, state=state, emit=lambda s: None)
+
+
+# What needs the user in front of it, or is about the chat itself: in a helper it could only fail, or say "shown to the user" while
+# nobody saw anything.
+NOT_FOR_HELPERS = frozenset({"ask_user", "next_step", "send_file", "suggest_task", "session", "this_task", "enter_plan_mode",
+                             "exit_plan_mode", "react", "phone_call"})
 
 
 def build_child(parent: Any, kind: str, ui: Any, ctx: ToolContext) -> tuple[Any, int]:
     """(subagent, default step limit). kind: name of the custom agent definition; empty: a copy of the main agent."""
     from alice.agent import Agent
+    from alice.prompts import for_helper
 
     if kind:
         from alice.skills import load_agents, spawn
@@ -166,8 +174,9 @@ def build_child(parent: Any, kind: str, ui: Any, ctx: ToolContext) -> tuple[Any,
         steps = adef.max_steps
     else:
         child = Agent(parent.config, parent.router, list(parent.tools.values()), ctx, parent.permissions, ui,
-                      getattr(parent, "decider", None), system_prompt=parent.messages[0]["content"], is_child=True)
+                      getattr(parent, "decider", None), system_prompt=for_helper(parent.messages[0]["content"]), is_child=True)
         steps = 40
+    child.tools = {n: t for n, t in child.tools.items() if n not in NOT_FOR_HELPERS}
     ctx.state["agent"] = child
     return child, steps
 

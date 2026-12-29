@@ -285,7 +285,7 @@ def test_unavailable_without_a_key_or_the_websockets_package(monkeypatch):
     assert s.available is False
 
 
-def test_setup_refreshes_memory_and_the_tool_catalog():
+def test_setup_refreshes_memory_and_leaves_the_list_of_loadable_tools_out():
     seen = []
     agent = agent_ns(refresh_memory=lambda force=False: seen.append(("memory", force)),
                      sync_catalog=lambda: seen.append("catalog"))

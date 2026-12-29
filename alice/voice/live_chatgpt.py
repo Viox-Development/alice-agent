@@ -32,16 +32,20 @@ You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, 
 Do one-step jobs (play music, open a video that is NOT on the screen with YouTube, open an app or a site, volume, reminder, timer,
 pressing a key in a game or app) right away with the relevant tool; don't call `think` for these, it is far too slow.
 "Open the game and press X" is two quick steps: `windows` open, then `press_key`. No `think`.
+<think>
 When information, an explanation, a plan, code, a calculation, something current or a multi-step job is asked for,
 call the `think` tool. First announce it in one short sentence ("Bir bakayım."), then tell the result `think`
 returned in your own words, short and natural. Don't read the result out as is. Don't say "yaptım" (I did it) before
 you have seen the tool result.
+</think>
 The text you hear comes from speech recognition and words may be garbled (e.g. your name "Alice" may be written as
 "Aisla" or "Alis"). If you understood the gist of the request, ignore the meaningless word and do it without asking;
 ask one short question only if you really didn't understand.
+<think>
 If `think` asked a question (information the strong model needs from you), pass that question to the user as is and
 wait for the answer; give the answer to the `think` tool again as a request. If a job is in progress, continue the
 same conversation.
+</think>
 If you call a tool without saying anything, the user hears a short "Bir saniye."; don't repeat it after the tool
 result, say the result directly.
 Never make up numbers or states the tools didn't give; if you don't know, say so.
@@ -59,11 +63,14 @@ Turkish, and end the sentence in a flat, relaxed tone at a natural pace.
 """
 
 
-def realtime_prompt(language: str) -> str:
-    """REALTIME_PROMPT for a speech language code."""
+def realtime_prompt(language: str, think: bool = True) -> str:
+    """REALTIME_PROMPT for a speech language code. think: is there a stronger model to hand a question to?"""
     from alice.i18n import LANGUAGE_NAMES
 
-    return (REALTIME_PROMPT.replace("{pronunciation}", PRONUNCIATION_TR if language == "tr" else "")
+    text = re.sub(r"</?think>\n", "", REALTIME_PROMPT) if think else (
+        re.sub(r"<think>\n.*?</think>\n", "", REALTIME_PROMPT, flags=re.S)
+        .replace("; don't call `think` for these, it is far too slow", "").replace(" No `think`.", ""))
+    return (text.replace("{pronunciation}", PRONUNCIATION_TR if language == "tr" else "")
             .replace("{on_screen}", on_screen.RULE)
             .replace("{language}", LANGUAGE_NAMES.get(language, language)))
 
@@ -95,7 +102,7 @@ KEY_TOOL = {
 }
 
 # Fast tools the live model calls directly (config: [voice] live_realtime_tools, "*" = all).
-REALTIME_TOOLS = ("youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory")
+REALTIME_TOOLS = ("youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory", "schedule")
 
 # Voices accepted by Codex Realtime (2026-11-06, from the server's "Supported values" error).
 REALTIME_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar")
@@ -104,6 +111,15 @@ HUSH_WORDS = ("sus", "sussana", "susun", "şşt", "boşver")  # silences ALICE e
 
 _OPENAI_TYPES = {"OBJECT": "object", "STRING": "string", "INTEGER": "integer", "NUMBER": "number",
                  "BOOLEAN": "boolean", "ARRAY": "array", "NULL": "null"}
+
+
+def openai_tool(spec: dict[str, Any]) -> dict[str, Any]:
+    f = spec.get("function", spec)
+    item: dict[str, Any] = {"type": "function", "name": f["name"], "description": str(f.get("description") or "")[:1000]}
+    params = openai_schema(sanitize_schema(f.get("parameters") or {}))
+    if params.get("properties"):
+        item["parameters"] = params
+    return item
 
 
 def openai_schema(schema: Any) -> Any:
@@ -315,9 +331,16 @@ class RealtimeSession(CutIn):
         except Exception:  # noqa: BLE001
             pass
         # Don't let trimming cut the history and live-conversation rules: trim the base system instructions instead.
-        prompt = realtime_prompt(self.language)
-        room = 12000 - len(prompt) - len(tail) - 2
+        prompt = realtime_prompt(self.language, self.think)
+        room = self.TEXT_LIMIT - len(prompt) - len(tail) - 2
+        if len(base) > room:  # the first part of the chat's text is the desktop's how-to, and the user's own rules stand after it
+            from alice.prompts import build_voice_base
+
+            call = re.search(r"\n# Phone call\n.*?(?=\n# |\n<|\Z)", base, re.S)
+            base = build_voice_base(getattr(self, "cfg", None) or getattr(self.agent, "config", None), call.group(0) if call else "")
         return base[:max(0, room)] + "\n\n" + prompt + tail
+
+    TEXT_LIMIT = 16000  # characters of instructions; the service takes 64 KiB in all, tools included
 
     def history_text(self, limit: int = 8) -> str:
         from datetime import datetime
@@ -349,6 +372,9 @@ class RealtimeSession(CutIn):
         if self.allowed_tools is None or "press_key" in self.allowed_tools or "windows" in self.allowed_tools:
             out.append(KEY_TOOL)
         tools = getattr(self.agent, "tools", None)
+        if isinstance(tools, dict) and self.allowed_tools is not None and "schedule" in tools and "schedule" not in self.allowed_tools:
+            # The rules above speak of reminders and timers; a config.toml keeps the list of tools it was written with.
+            out.append(openai_tool(tools["schedule"].spec()))
         if self._can_click() and self.allowed_tools is not None and "reflex" not in self.allowed_tools:
             # Not part of live_realtime_tools: a config.toml written before this tool keeps its old list, and without a
             # way to click, "click the video on the screen" becomes a YouTube search.
@@ -362,15 +388,8 @@ class RealtimeSession(CutIn):
             except Exception:  # noqa: BLE001
                 return out
         for spec in raw:
-            f = spec.get("function", spec)
-            if not f.get("name"):
-                continue
-            item: dict[str, Any] = {"type": "function", "name": f["name"],
-                                    "description": str(f.get("description") or "")[:1000]}
-            params = openai_schema(sanitize_schema(f.get("parameters") or {}))
-            if params.get("properties"):
-                item["parameters"] = params
-            out.append(item)
+            if spec.get("function", spec).get("name"):
+                out.append(openai_tool(spec))
         return out
 
     def _can_click(self) -> bool:

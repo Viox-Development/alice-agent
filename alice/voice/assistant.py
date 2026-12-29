@@ -52,8 +52,9 @@ You are speaking out loud through text-to-speech. The user hears you, they may n
   on their side; no lecturing ("sakin ol").
 - If the message was clearly not meant for you (talking to friends, game/video audio, another language), reply with
   an empty answer.
-- Checklists (checklist tool): read only the current step, then wait; on "tamam", "devam" or "sonraki" call next.
-- "Not al" during a flight goes to the kneeboard (kneeboard tool, action note); otherwise to the notes tool."""
+- Checklists (flight action=checklist_start): read only the current step, then wait; on "tamam", "devam" or "sonraki" call
+  flight action=checklist_next.
+- "Not al" during a flight goes to the kneeboard (flight action=kneeboard_note); otherwise to the notes tool."""
 
 # Questions that need thought go to the brain model, not the voice path's fastest model (first word soonest).
 # Commands ("YouTube'u aç", "sesi kıs") stay on the fast path.

@@ -26,9 +26,7 @@ class ConnectTool(Tool):
         self.name = m.name
         acts = m.actions
         lines = [f"- {a.name}: {a.summary or a.path}" for a in acts.values()]
-        hazır, sebep = ready(m)
-        self.description = (f"{m.description or m.label}\nActions:\n" + "\n".join(lines)
-                            + ("" if hazır else f"\n(not available right now: {sebep})"))
+        self._says = f"{m.description or m.label}\nActions:\n" + "\n".join(lines)
         props: dict[str, Any] = {"action": {"type": "string", "enum": sorted(acts),
                                             "description": "The action to run."}}
         for a in acts.values():
@@ -45,6 +43,12 @@ class ConnectTool(Tool):
                     spec["items"] = {"type": "string"}
                 props[p.name] = spec
         self.parameters = {"type": "object", "properties": props, "required": ["action"]}
+
+    @property
+    def description(self) -> str:  # type: ignore[override]
+        """Looked up each time: a service connected after the start was "not available" to the model until the next one."""
+        hazır, sebep = ready(self.m)
+        return self._says + ("" if hazır else f"\n(not available right now: {sebep})")
 
     def risk_for(self, args: dict[str, Any]) -> str:
         act = self.m.actions.get(str(args.get("action", "")))

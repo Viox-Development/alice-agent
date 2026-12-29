@@ -1202,7 +1202,7 @@ class Team:
     def _make_agent(self, m: Member):
         from alice.agent import Agent
         from alice.subagents import ChildPermissions
-        from alice.prompts import build_system_prompt
+        from alice.prompts import build_helper_prompt
         from alice.team_tools import DesignCheck, SiteStudy, TeamSend, TeamWait
 
         parent = self.parent_ctx.state.get("agent")
@@ -1218,7 +1218,7 @@ class Team:
         # At most what the chat may do now: when the user makes it stricter, the agents already at work follow
         perms = ChildPermissions(parent.permissions, "plan" if m.isolation == "readonly" else "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, m), parent.decider,
-                      system_prompt=build_system_prompt(m.cwd, personality=False) + "\n\n" + self.brief(m),
+                      system_prompt=build_helper_prompt(m.cwd, parent.config) + "\n\n" + self.brief(m),
                       is_child=True)
         agent.stream = bool(parent.config.agent.get("stream", True))  # the answer streams live while it is written
         agent.compact_cap = team_compact_cap(parent.config)
@@ -1434,7 +1434,7 @@ Rules:
     def _make_lead(self):
         from alice.agent import Agent
         from alice.subagents import ChildPermissions
-        from alice.prompts import build_system_prompt
+        from alice.prompts import build_helper_prompt
         from alice.team_tools import (
             LeadAskUser,
             LeadAssign,
@@ -1456,7 +1456,7 @@ Rules:
         perms = ChildPermissions(parent.permissions, "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, Member(name=LEAD, task="")),
                       parent.decider,
-                      system_prompt=build_system_prompt(self.cwd, personality=False) + "\n\n" + self.lead_brief(),
+                      system_prompt=build_helper_prompt(self.cwd, parent.config) + "\n\n" + self.lead_brief(),
                       is_child=True)
         agent.stream = bool(parent.config.agent.get("stream", True))  # the answer streams live while it is written
         agent.compact_cap = team_compact_cap(parent.config)

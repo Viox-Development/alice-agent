@@ -506,6 +506,7 @@ class Agent:
         decider: Decider | None = None,
         system_prompt: str | None = None,
         is_child: bool = False,
+        place: str = "session",
     ):
         from alice import workspace
 
@@ -531,7 +532,7 @@ class Agent:
         # definitions, so a spoken command doesn't carry the main chat's whole tool list.
         self.profile = ""
         self.messages: list[dict[str, Any]] = [{"role": "system",
-                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config, place="session")}]
+                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config, place=place)}]
         # Texts the page saw being pasted into a message, by the message (tag_pastes): only the model sees the marks.
         self.pastes: dict[str, list[str]] = {}
         self.open_questions: list[Any] = []  # ask_user wait=false: answers still to come (_take_answers)
@@ -1008,6 +1009,9 @@ class Agent:
         from alice.tools.groups import catalog
 
         system = self.messages[0]["content"]
+        if "tool_specs" in self.__dict__:  # an agent with a fixed list: every definition is sent, there is nothing to load
+            self.messages[0]["content"] = _CATALOG_RX.sub("", system)
+            return
         if _CATALOG_RX.search(system) and self._defer_new_tools():
             return  # the system prompt is cached: the list (e.g. a newly connected MCP server) is updated once the cache goes cold
         text = catalog(self.tools, self.preloaded(), core=self._core())

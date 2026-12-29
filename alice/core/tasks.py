@@ -633,7 +633,7 @@ def make_task_agent(cfg: Any, router_factory: Callable[[], Any] | None = None) -
         tools = [t for t in tools if t.name not in ("enter_plan_mode", "ask_user")] + [TaskAsk(), TaskNote()]
         permissions = Permissions(mode)
         permissions.read_only = task.permission == "read" and mode == LEVELS["read"][0]  # an approved step may do its job
-        agent = Agent(cfg, router, tools, ctx, permissions, NullUI(approve=approve), decider)
+        agent = Agent(cfg, router, tools, ctx, permissions, NullUI(approve=approve), decider, place="job")
         agent.role = task.role if task.role in ROLES else "brain"
         try:
             text = agent.run_turn(prompt)

@@ -121,7 +121,7 @@ resort.
 Take a multi-step job (download, install, set up) to the end: after each step, check the state with a tool (what the
 page says, whether the file downloaded); don't say "done/started" before it is finished; between steps say at most a
 short "devam ediyorum" (carrying on).
-The computer runs Windows: when downloading and installing, pick the Windows version (not macOS/Linux).
+The computer runs {system}: when downloading and installing, pick the version for it.
 Monitors: {monitors}. When the user talks about what is on the screen, you get an image of the monitor with the front
 window; if no image came and you need to see the screen, look with computer action=screenshot. To see another monitor
 or all of them, computer action=screenshot monitor=<number> (0 = all side by side); you can give computer_task a
@@ -177,6 +177,8 @@ habit, how they want you to behave), keep it yourself with the memory tool as th
 writes it for you), then say in a few words that you will remember.
 Don't make up what you don't know.
 Now: {now}.{history}"""
+
+_WHEN_THINK = re.compile(r"# When to think\n.*?(?=# How you talk\n)", re.S)  # left out when [voice] live_think is off
 
 _CANNED = re.compile(
     r"(yardımcı olabil|nasıl yardım|buradayım|dinliyorum|rica ederim|anlayamadım|tekrar eder mi|"
@@ -796,18 +798,19 @@ class LiveSession(CutIn):
         refresh = getattr(self.mind, "refresh_memory", None)
         if callable(refresh):
             refresh(force=True)  # let recent conversations and newly learned things into this session too
-        sync = getattr(self.mind, "sync_catalog", None)
-        if callable(sync):
-            sync()  # the list of loadable tools
         history = self.history_text()
         from alice.now import voice_line
 
         state = voice_line()  # mode, game, today's flights, heart rate
-        system = self.mind.messages[0]["content"] + "\n\n" + LIVE_PROMPT.format(
+        from alice.agent import _CATALOG_RX
+
+        # The list of tools to call by their name is for a chat: here only what is declared can be called
+        rules = LIVE_PROMPT if self.think else _WHEN_THINK.sub("", LIVE_PROMPT)
+        system = _CATALOG_RX.sub("", self.mind.messages[0]["content"]) + "\n\n" + rules.format(
             now=f"{now:%d.%m.%Y %H:%M} ({spoken_time(now.hour, now.minute)})" + (f"; status: {state}" if state else ""),
             names=", ".join(self.names()),
             language=speech_language_name(self.cfg.data.get("voice", {}).get("language", "auto")),
-            monitors=monitor_layout(),
+            monitors=monitor_layout(), system={"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),
             history=("\n# Recent conversation (the same chat, continued)\n" + history) if history else "")
         if self.think and self.allowed_tools is not None:
             system += "\n" + ELSEWHERE_PROMPT

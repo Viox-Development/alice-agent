@@ -142,9 +142,15 @@ class Skill:
         return out
 
 
+NOT_HERS = frozenset({"beyin-guncelle"})  # ALICE brings the vault's new versions herself (alice/kasa.py refuses its commands)
+
+
 def load_skills(cwd: Path | None = None, include_off: bool = False) -> dict[str, Skill]:
     """Skills by name, later folders winning. include_off: also the ones turned off (marked off), for Settings."""
+    from alice import kasa
+
     out: dict[str, Skill] = {}
+    vault = kasa.skills_dir()
     for d in _dirs(cwd, "skills"):
         if not d.is_dir():
             continue
@@ -155,6 +161,8 @@ def load_skills(cwd: Path | None = None, include_off: bool = False) -> dict[str,
                 continue
             name = (meta.get("name") or md.parent.name).strip().lower()
             desc = meta.get("description") or (body.splitlines()[0][:120] if body else "")
+            if d == vault and name in NOT_HERS:
+                continue
             out[name] = Skill(name, desc, md)
     off = off_names("skills")
     for s in out.values():
@@ -296,7 +304,7 @@ def agents_note(cwd: Path | None = None) -> str:
 def spawn(parent, adef: AgentDef, ctx=None, ui=None):
     """From the parent agent, spawn a subagent with the prompt/tools/model from the definition. ctx/ui: the subagent's
     own context and interface (alice/subagents.py); if not given, the parent agent's are used."""
-    from alice.agent import Agent
+    from alice.agent import Agent, tool_is_off
     from alice.tools.base import full_spec
 
     tools = list(parent.tools.values())
@@ -326,7 +334,8 @@ def spawn(parent, adef: AgentDef, ctx=None, ui=None):
     child = Agent(parent.config, router, tools, ctx or parent.ctx, parent.permissions, ui or parent.ui,
                   getattr(parent, "decider", None), system_prompt=system, is_child=True)
     if adef.tools:
-        child.tool_specs = lambda: [full_spec(t) for t in tools]  # chosen tools stay visible regardless of group filter
+        # chosen tools stay visible regardless of group filter; one the user switched off is not sent here either
+        child.tool_specs = lambda: [full_spec(t) for t in child.tools.values() if not tool_is_off(t.name, child.tools_off())]
     if role:
         child.role = role
     elif model:

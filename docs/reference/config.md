@@ -432,7 +432,7 @@ live_realtime_voice = "marin"
 live_realtime_echo_guard = true
 # Fast tools the live model calls directly; the rest go to the strong model through think ("*" = all, slow: the schema
 # of 69 tools added ~2 s to every session).
-live_realtime_tools = ["youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory"]
+live_realtime_tools = ["youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory", "schedule"]
 # ChatGPT's own transcription model: logs what it hears and also catches "Alice stop" on the voice path ("" = off).
 live_realtime_transcribe = "gpt-4o-mini-transcribe"
 # When an answer ends and "Alice" is heard, the next session is prepared in the background (connection + setup ≈ 2 s).

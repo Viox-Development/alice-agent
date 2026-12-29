@@ -405,7 +405,7 @@ class Council:
         from alice.agent import Agent, NullUI
         from alice.modes.policy import hand_on
         from alice.permissions import Permissions
-        from alice.prompts import build_system_prompt
+        from alice.prompts import build_helper_prompt
 
         parent = self.ctx.state.get("agent")
         router = self.ctx.router
@@ -422,7 +422,7 @@ class Council:
         perms.always_allow = set(parent.permissions.always_allow)
         ui = parent.ui if role == "verifier" and hasattr(parent.ui, "ask_permission") else NullUI("n")
         agent = Agent(parent.config, router, tools, cctx, perms, ui, parent.decider,
-                      system_prompt=build_system_prompt(self.cwd, personality=False) + "\n\n" + self.brief(role),
+                      system_prompt=build_helper_prompt(self.cwd, parent.config) + "\n\n" + self.brief(role),
                       is_child=True)
         agent.stream = False
         from alice.team import team_compact_cap

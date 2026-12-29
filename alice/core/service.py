@@ -103,7 +103,7 @@ def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], s
         folder = workspace.chat_cwd(f"job-{uuid4().hex}") if workspace.active() else cwd or Path.home()
         ctx = ToolContext(cwd=folder, config=cfg, router=router, decider=decider)
         mode = cfg.data.get("core", {}).get("task_permission_mode", "auto")
-        agent = Agent(cfg, router, all_tools(cfg), ctx, Permissions(mode), NullUI(approve="n"), decider)
+        agent = Agent(cfg, router, all_tools(cfg), ctx, Permissions(mode), NullUI(approve="n"), decider, place="job")
         try:
             text = agent.run_turn(
                 prompt + "\n\n(This task runs in the background while the user is away. Don't ask questions; when "
