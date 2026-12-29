@@ -1512,16 +1512,41 @@ function takeDraft() {
   drawQueue();
   if (!S.busy) flushQueue();
 }
+// A message went out: exactly it leaves the box it was written in, or that chat's saved draft when another chat was opened
+// meanwhile. What was written or attached since stays. key, typed: the chat and the box's words as it was sent.
+function sentOut(key, typed, images, files) {
+  const rest = (text) => (typed && text.startsWith(typed) ? text.slice(typed.length).trimStart() : text);
+  const unsent = (list) => list.filter((x) => !images.includes(x) && !files.includes(x));
+  const still = (list, text) => (list || []).filter((p) => text.includes(p));
+  const d = DRAFTS[key];
+  if (d) {
+    d.text = rest(d.text); d.images = unsent(d.images); d.files = unsent(d.files); d.pasted = still(d.pasted, d.text);
+  } else if (chatKey() === key || input.value === typed) {
+    input.value = rest(input.value); S.attachments = unsent(S.attachments); S.textFiles = unsent(S.textFiles);
+    S.pasted = still(S.pasted, input.value);
+    drawAttachments();
+    autosize();
+  }
+}
 $("#sessSearch").addEventListener("input", drawSessions);
 $("#sessSearch").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; drawSessions(); e.target.blur(); } });
+// The last chat clicked wins: the answer of an earlier click, when it comes after, is dropped. from: the chat on screen while
+// an answer is awaited (a status event can name the new chat before that).
+const OPENING = { clicks: 0, from: null };
+function opening() {
+  const click = ++OPENING.clicks, from = OPENING.from ?? (OPENING.from = chatKey());
+  return { from, late: () => { if (click !== OPENING.clicks) return true; OPENING.from = null; return false; } };
+}
 async function resume(id) {
   if (app.dataset.sec !== "chat") markSection("chat");
   // Clicking a chat while the project screen is open closes the project first; for the same chat it just returns to it.
-  if (S.proj) { closeProject(); drawSessions(); if (id === S.status.session) { closeSideOnMobile(); return; } }
-  if (id === S.status.session) { closeSideOnMobile(); return; }
+  if (S.proj) { closeProject(); drawSessions(); }
+  // While another chat is on its way, the one on screen is asked for again: the computer may have switched already.
+  if (id === S.status.session && OPENING.from === null) { closeSideOnMobile(); return; }
   // A working chat doesn't stop: it goes on in the background and is marked in the sidebar.
-  const from = chatKey();
+  const mine = opening(), from = mine.from;
   const r = await api("/api/resume", { id });
+  if (mine.late()) return;
   if (!r.ok) return toast(r.error || _("Could not load the session"));
   leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
@@ -1567,8 +1592,9 @@ async function leaveDeleted(id) {
 async function newChat() {
   if (S.proj) closeProject();
   markSection("chat");
-  const from = chatKey();
+  const mine = opening(), from = mine.from;
   const r = await api("/api/new", {});
+  if (mine.late()) return false;
   if (!r.ok) { toast(r.error || _("Could not open a new chat")); return false; }
   leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();

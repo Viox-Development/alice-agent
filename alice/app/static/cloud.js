@@ -206,23 +206,27 @@ function cloudMenu(anchor, s) {
 async function openCloud(id) {
   if (app.dataset.sec !== "chat") markSection("chat");
   if (S.proj) { closeProject(); drawSessions(); }
-  if (id === CLOUD.sid) { closeSideOnMobile(); return; }
+  const mine = opening();
+  if (id === CLOUD.sid) { mine.late(); closeSideOnMobile(); return; }  // still a click: an earlier one is dropped
   const r = await api("/api/cloud/resume", { id, detached: true });
+  if (mine.late()) return;
   if (!r || !r.ok) return toast((r && r.error) || _("Could not open the cloud chat"));
-  enterCloud(r.sid || id, Array.isArray(r.history) ? r.history : null, r);
+  enterCloud(r.sid || id, Array.isArray(r.history) ? r.history : null, r, mine.from);
   closeSideOnMobile();
 }
 async function newCloudChat() {
   if (CLOUD.state !== "approved") { await refreshCloudSessions(true); if (CLOUD.state !== "approved") return showSettings("account"); }
   if (S.proj) closeProject();
   markSection("chat");
+  const mine = opening();
   const r = await api("/api/cloud/new", { detached: true });
+  if (mine.late()) return;
   if (!r || !r.ok) return toast((r && r.error) || _("Could not open a new cloud chat"));
-  enterCloud(r.sid, [], r);
+  enterCloud(r.sid, [], r, mine.from);
   input.focus();
 }
-function enterCloud(sid, history, state) {
-  leaveChat();
+function enterCloud(sid, history, state, from) {
+  leaveChat(from);
   leaveCloud();
   CLOUD.sid = sid;
   app.classList.add("cloud-chat");
@@ -318,7 +322,7 @@ async function fitCloudImage(b64) {
   }
   return "";
 }
-// Sends what the composer holds to the open cloud chat. true: sent (the composer is emptied); false: it said why.
+// Sends what the composer holds to the open cloud chat. true: sent; false: it said why.
 async function cloudSubmit(text, images, files) {
   if (CLOUD.sending) return false;  // a second Enter while the first is on its way
   CLOUD.sending = true;
@@ -339,7 +343,7 @@ async function cloudSend(sid, text, images, files) {
   if (files.length) body.files = files;
   const r = await api("/api/cloud/send", body);
   if (!r || !r.ok) { toast((r && r.error) || _("Could not send")); return false; }
-  return CLOUD.sid === sid;  // another chat's composer is not to be emptied
+  return true;
 }
 function cloudStop() { api("/api/cloud/stop", { sid: CLOUD.sid }); }
 drawCloudButton();

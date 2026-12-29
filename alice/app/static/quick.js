@@ -256,7 +256,11 @@ document.addEventListener("keydown", (e) => {
     window.close();
   } else if (e.ctrlKey && e.key.toLowerCase() === "n") {
     e.preventDefault();
-    api("/api/new", {}).then((r) => { if (r && r.session) session = r.session; out.innerHTML = ""; out.hidden = true; });
+    api("/api/new", {}).then((r) => {
+      if (!r || !r.ok) return addErr((r && r.error) || _("Could not open a new chat"));  // the chat shown is still the one in front
+      if (r.session) session = r.session;
+      out.innerHTML = ""; out.hidden = true;
+    });
   } else if (e.ctrlKey && e.code === "Space" && !spaceHeld) {
     e.preventDefault();
     spaceHeld = true;

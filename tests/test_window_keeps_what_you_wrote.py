@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from tests.test_slash_commands_pages import _function, _run, _src, needs_node
 
 _BOX = r"""
@@ -141,10 +143,10 @@ let LEFT = "";
 
 
 def _switching() -> str:
-    box = _box(*((("app.js", n) for n in ("leaveChat", "takeDraft", "resume", "clearChat_", "newChat", "leaveDeleted"))),
+    box = _box(*((("app.js", n) for n in ("leaveChat", "takeDraft", "resume", "clearChat_", "newChat", "leaveDeleted", "opening"))),
                ("ui.js", "flushQueue"))
     return box.replace("const api = async (path, body) => {", "const api_ = async (path, body) => {") + _SWITCH + (
-        "const api = server;\ninput.focus = () => {};\n")
+        "const api = server;\nconst OPENING = { clicks: 0, from: null };\ninput.focus = () => {};\n")
 
 
 @needs_node
@@ -171,3 +173,123 @@ await leaveDeleted("a");
 calls.push(["new", S.status.session, input.value, S.attachments.length, S.queue.length]);
 """)
     assert ["cleared", 1] in out and ["new", "b", "next\n\nhalf", 2, 0] in out
+
+
+# a message on its way: the server answers when the case says so
+_GOING = r"""
+let answer;
+const wait = () => new Promise((ok) => { answer = ok; });
+api = wait;
+const cloudSubmit = async () => (await wait()).ok;
+const filesReady = async () => true, tick = () => new Promise((ok) => setImmediate(ok));
+const hidePopup = () => {}, remember = () => {}, pastedIn = () => ({}), attachPayload = (f) => f.slice(), runCommand = async () => false;
+const chat = (id) => { if (id.startsWith("c")) CLOUD.sid = id; else { CLOUD.sid = ""; S.status.session = id; } };
+const open = (id) => { leaveChat(); chat(id); takeDraft(); };
+const box = () => [input.value, S.attachments.join(), S.textFiles.length];
+"""
+
+
+def _going(tmp_path, main: str) -> list:
+    code = _box(("app.js", "leaveChat"), ("app.js", "takeDraft"), ("app.js", "sentOut"), ("ui.js", "submit"), ("ui.js", "flushQueue"))
+    return _run(tmp_path, code.replace("const api =", "let api =") + _GOING, main)
+
+
+@needs_node
+def test_what_went_out_leaves_the_draft_of_the_chat_it_was_sent_from(tmp_path):
+    out = _going(tmp_path, """
+for (const [from, to] of [["a", "b"], ["c1", "c2"]]) {
+  for (const more of ["", " and more"]) {
+    open(from); input.value = "hello"; S.attachments = ["pic"]; S.textFiles = [{ name: "f" }];
+    const going = submit(); await tick();
+    input.value += more;
+    open(to); input.value = "other chat";
+    answer({ ok: true }); await going;
+    calls.push([to, ...box()]);
+    open(from); calls.push([from, ...box()]);
+    input.value = "";
+    open(to); input.value = ""; open(from);
+  }
+}
+""")
+    for came, to in (("a", "b"), ("c1", "c2")):
+        assert [r for r in out if r[0] == came] == [[came, "", "", 0], [came, "and more", "", 0]]
+        assert [r for r in out if r[0] == to] == [[to, "other chat", "", 0]] * 2
+
+
+@needs_node
+def test_what_was_written_while_it_went_out_stays_and_what_failed_stays_whole(tmp_path):
+    out = _going(tmp_path, """
+for (const id of ["a", "c1"]) {
+  open(id); input.value = "hello"; S.attachments = ["pic"];
+  let going = submit(); await tick();
+  input.value = "hello, and then"; S.attachments.push("new");
+  answer({ ok: true }); await going;
+  calls.push([id + " sent", ...box()]);
+  input.value = "kept"; S.attachments = ["pic"];
+  going = submit(); await tick();
+  open(id + "x");
+  answer({ ok: false, error: "no" }); await going;
+  calls.push([id + " other", ...box(), S.queue.length]);
+  open(id); calls.push([id + " failed", ...box(), S.queue.length]);
+  input.value = ""; S.attachments = [];
+}
+open("a"); S.busy = true; input.value = "steer";
+let going = submit(); await tick();
+open("b"); answer({ ok: false, error: "no" }); await going;
+calls.push(["steer", S.queue.length]); open("a"); calls.push(["steered", input.value]);
+""")
+    for i in ("a", "c1"):
+        assert [i + " sent", ", and then", "new", 0] in out
+        assert [i + " other", "", "", 0, 0] in out and [i + " failed", "kept", "pic", 0, 0] in out
+    assert ["steer", 0] in out and ["steered", "steer"] in out
+
+
+# the server answers each request when the case says so, in any order
+_CLICKS = r"""
+const app = { dataset: { sec: "chat" } };
+S.proj = null;
+const OPENING = { clicks: 0, from: null };
+const waiting = [];
+const api = (path, body) => new Promise((ok) => waiting.push({ path, id: body && body.id, ok }));
+const answer = (i) => waiting[i].ok({ ok: true, session: waiting[i].id, sid: waiting[i].id, history: [] });
+const applyStatus = () => {}, renderHistory = () => {}, markSection = () => {}, refreshChanges = () => {}, closeSideOnMobile = () => {};
+const leaveCloud = () => { CLOUD.sid = ""; };
+const enterCloud = (sid, history, state, from) => { leaveChat(from); CLOUD.sid = sid; S.status.session = sid; takeDraft(); };
+const shown = () => calls.push(["shown", S.status.session, input.value]);
+"""
+
+
+def _clicking(tmp_path, main: str) -> list:
+    code = _box(("app.js", "leaveChat"), ("app.js", "takeDraft"), ("app.js", "opening"), ("app.js", "resume"),
+                ("cloud.js", "openCloud"), ("ui.js", "flushQueue"))
+    return _run(tmp_path, code.replace("const api =", "const unused =") + _CLICKS, main)
+
+
+@needs_node
+@pytest.mark.parametrize("first,second", [("openCloud", "openCloud"), ("resume", "resume"), ("resume", "openCloud"),
+                                          ("openCloud", "resume")])
+def test_the_last_chat_clicked_wins(tmp_path, first, second):
+    out = _clicking(tmp_path, f"""
+input.value = "for a";
+const one = {first}("b"), two = {second}("c");
+answer(1); await two; answer(0); await one;
+shown();
+const back = resume("a"); answer(2); await back; shown();
+""")
+    assert [r for r in out if r[0] == "shown"] == [["shown", "c", ""], ["shown", "a", "for a"]]
+
+
+@needs_node
+def test_clicking_back_to_the_chat_on_screen_wins_too(tmp_path):
+    out = _clicking(tmp_path, """
+input.value = "for a";
+const one = resume("b");
+S.status.session = "b";  // the computer's status event, before its answer
+const two = resume("a");
+S.status.session = "a"; const three = resume("a");
+calls.push(["asked", waiting.map((w) => w.id)]);
+for (let i = waiting.length - 1; i >= 0; i--) answer(i);
+await one; await two; await three;
+shown();
+""")
+    assert ["asked", ["b", "a", "a"]] in out and ["shown", "a", "for a"] in out

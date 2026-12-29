@@ -72,3 +72,24 @@ def test_two_clicks_on_create_make_one_task():
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(save.disabled, false);  // after an error it can be pressed again
     """)
+
+
+def test_a_new_chat_that_could_not_be_opened_keeps_what_is_shown():
+    run("""
+    let key, ok = false;
+    ctx.document.addEventListener = (t, f) => { if (t === "keydown") key = f; };
+    ctx.fetch = async (path) => ({ json: async () => (path === "/api/new" ? { ok, error: "busy" } : {}) });
+    load("quick.js");
+    await flush();
+    const out = found["#out"], press = async () => {
+      key({ key: "n", ctrlKey: true, preventDefault() {} });
+      for (let i = 0; i < 5; i++) await flush();
+    };
+    out.innerHTML = "the answer"; out.hidden = false;
+    await press();
+    assert.strictEqual(out.innerHTML, "the answer");
+    assert.strictEqual(made.filter((n) => n.textContent === "busy").length, 1);
+    ok = true;
+    await press();
+    assert.strictEqual(out.innerHTML, "");
+    """)

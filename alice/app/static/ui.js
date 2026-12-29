@@ -1192,7 +1192,9 @@ function pastedIn(text) {
 }
 async function submit(textArg) {
   if (textArg === undefined && S.textFiles.length && !(await filesReady())) return;
-  const text = (textArg ?? input.value).trim();
+  const typed = input.value, key = chatKey();  // another chat can be open by the time the server answers
+  const sentFiles = textArg === undefined ? S.textFiles.slice() : [];
+  const text = (textArg ?? typed).trim();
   const images = textArg === undefined ? S.attachments.slice() : [];
   const files = textArg === undefined && S.textFiles.length ? attachPayload(S.textFiles) : [];
   if (!text && !images.length && !files.length) return;
@@ -1201,7 +1203,7 @@ async function submit(textArg) {
   if (typeof isCloud === "function" && isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
     if (await cloudSubmit(text, images, files) && textArg === undefined) {
       remember(text);
-      input.value = ""; S.attachments = []; S.textFiles = []; drawAttachments(); autosize();
+      sentOut(key, typed, images, sentFiles);
     }
     return;
   }
@@ -1225,22 +1227,23 @@ async function submit(textArg) {
     // Pass it to the running work (steer): ALICE sees it at the next step, without waiting for the work to end. If the turn ended
     // right then, the server says _("working") or starts a new turn; otherwise it is queued as before.
     const r = await api("/api/send", { text, images, ...pasted });
-    if (!r || !r.ok) { S.queue.push({ text, images, ...pasted }); drawQueue(); }
+    if (!r || !r.ok) {
+      if (chatKey() !== key) return toast((r && r.error) || _("Could not send"));  // it stays in that chat's draft
+      S.queue.push({ text, images, ...pasted }); drawQueue();
+    }
   } else {
     const r = await api("/api/send", { text, images, files, ...pasted });
     if (!r.ok) {
       // The voice assistant may have started work at the same moment: don't lose the message, queue it.
-      if (/çalışıyor|busy|already running|running right now/i.test(r.error || "")) {
-        S.queue.push({ text, images, files, chips: S.textFiles, ...pasted }); drawQueue();
+      if (chatKey() === key && /çalışıyor|busy|already running|running right now/i.test(r.error || "")) {
+        S.queue.push({ text, images, files, chips: sentFiles, ...pasted }); drawQueue();
         await refreshStatus();
         if (!S.busy) flushQueue();
       }
       else { toast(r.error || _("Could not send")); return; }
     }
   }
-  if (textArg === undefined) {
-    input.value = ""; S.attachments = []; S.textFiles = []; S.pasted = []; drawAttachments(); autosize();
-  }
+  if (textArg === undefined) sentOut(key, typed, images, sentFiles);
 }
 // While the box is empty (or a recalled message is unchanged), the arrows move through earlier messages.
 function recallSent(dir) {
