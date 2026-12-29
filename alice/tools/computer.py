@@ -354,7 +354,7 @@ def type_text(text: str, interval: float = 0.01) -> None:
     # The target app may handle the paste late (a busy tab, WhatsApp): if the clipboard is restored too early, the
     # user's old clipboard (possibly a password) gets pasted.
     time.sleep(0.5)
-    if old:  # "": a picture or files were there, which this can't put back; an empty text would not be better
+    if old is not None:  # "": it was empty, or had a picture or files, which are gone: the typed text must not stay either
         try:
             pyperclip.copy(old)
         except Exception:  # noqa: BLE001
@@ -442,6 +442,7 @@ SCANCODES = sys.platform == "win32"
 _EXTENDED_VK = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5}
 
 
+LONGEST_HOLD = 60.0  # s: as long as a step of `hands` may ask (hands.MAX_SECONDS)
 LATE, AGAIN = 0.5, 0.033  # s until a held key repeats itself, and between two repeats, as on a keyboard
 
 
@@ -556,7 +557,7 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
         raise ToolError("no key given")
     vks, send = _scan_codes(names)
 
-    hold = 0.06 if seconds is None else max(0.03, min(float(seconds), 10.0))
+    hold = 0.06 if seconds is None else max(0.03, min(float(seconds), LONGEST_HOLD))
 
     def release() -> None:  # the kill switch can lift scan-code keys itself: pyautogui's keyUp would not reach a game
         for vk in reversed(vks):
@@ -597,7 +598,7 @@ def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -
     try:
         for k in parts:
             pg.keyDown(k)
-        rest(max(0.05, min(float(seconds), 10.0)))
+        rest(max(0.05, min(float(seconds), LONGEST_HOLD)))
     finally:
         for k in reversed(parts):
             pg.keyUp(k)

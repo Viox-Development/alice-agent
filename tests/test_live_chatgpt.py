@@ -1139,3 +1139,12 @@ def test_an_error_on_the_only_request_does_not_hold_back_news():
     s.tell("the file is ready")
     s.converse("what time is it", queue.Queue(), threading.Event())
     assert "the file is ready" in json.dumps(ws.sent)
+
+
+def test_a_hold_that_is_cut_short_is_not_said_to_be_whole(monkeypatch):
+    from alice.tools import computer
+
+    held = []
+    monkeypatch.setattr(computer, "press_keys_game", lambda keys, hold: held.append(hold))
+    res = make_session()._press_key(json.dumps({"keys": "w", "hold_seconds": 30}))  # noqa: SLF001
+    assert held == [10.0] and "10 s" in res.text

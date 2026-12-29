@@ -583,3 +583,20 @@ def test_computer_task_uses_configured_role(workdir, fake_agent_mod):
     ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}, computer_role="eyes"), router=object())
     computer.ComputerTask().run(ctx, goal="g")
     assert fake_agent_mod["ask"] == ("asker", "eyes")
+
+
+def test_a_long_hold_is_as_long_as_a_hands_step_may_ask(pg, monkeypatch):
+    from alice.tools.hands import MAX_SECONDS
+
+    monkeypatch.setattr(computer, "SCANCODES", False)
+    pg.keyDown = pg.keyUp = lambda k: None
+    held: list[float] = []
+    computer.press_keys_game("w", MAX_SECONDS, rest=held.append)
+    assert held == [MAX_SECONDS]
+
+
+def test_type_text_leaves_nothing_on_a_clipboard_that_was_empty(pg, monkeypatch, sleeps):
+    clip = FakeClipboard("")
+    monkeypatch.setitem(sys.modules, "pyperclip", clip)
+    computer.type_text("şifre\nsatır")
+    assert clip.content == ""

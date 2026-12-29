@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import sys
 import time
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Iterator
@@ -811,7 +811,7 @@ def _visit(ctx: ToolContext, pg: Any, step: Step, pace: Pace) -> None:
 
 
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
-    from alice.safety.killswitch import lift, mouse_button_held
+    from alice.safety.killswitch import held_tracker, lift, mouse_button_held
 
     seconds, carried = DRAG if step.seconds is None else step.seconds, False
     pg.moveTo(*step.points[0], _pause=False)
@@ -831,6 +831,11 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
                     x - px, y, button=step.button, mouseDownUp=False, _pause=False), was, (x, y))
             else:
                 _rest(ctx, time.monotonic() + step.grip)
+        except (_Stopped, _TakenOver):  # let go here it would drop wherever the pointer is: Esc takes the drag back first
+            if step.button in held_tracker.held_mouse_buttons:  # double Esc has lifted it already
+                with suppress(Exception):  # the button comes up whatever Esc does
+                    _key(ctx, "escape", None)
+            raise
         finally:
             lift(pg, step.button, _pause=False)
     if carried and step.carry is not None:
@@ -1080,7 +1085,7 @@ def follow(ctx: ToolContext, pg: Any, screen: Region, x: int, y: int, seconds: f
            named: tuple[int, ...] | None = None) -> str:
     """Keep the pointer on the thing at (x, y) while it moves, by its colour. The model sees one picture a second, far too
     few for this, so it only says which one. Ends early when it is gone, or when the user moves the mouse."""
-    from alice.modes.drive import UserTakeover
+    from alice.modes import drive
     from alice.tools.computer import mouse_position
 
     known = _has_gone_to(ctx, screen, x, y, named) if named is not None else None
@@ -1098,7 +1103,8 @@ def follow(ctx: ToolContext, pg: Any, screen: Region, x: int, y: int, seconds: f
     while (now := time.monotonic()) - start < seconds:
         at = mouse_position()
         if at is not None and max(abs(at[0] - put[0]), abs(at[1] - put[1])) > slack:
-            raise UserTakeover("user_takeover: the user moved the mouse while ALICE followed something with it")
+            drive.monitor._take("the mouse moved", moved=True)  # as any takeover: paused or stopped, as they set it
+            raise _TakenOver
         img, left, top = _patch(screen, x + dx, y + dy, REACH)
         blob = _blob(img, colour, x + dx - left, y + dy - top)
         if blob is None or blob[2] < size * 0.25:
