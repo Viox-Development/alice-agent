@@ -64,3 +64,50 @@ press(); press();
 await new Promise((r) => setImmediate(r));
 """)
     assert len([c for c in out if c[0] == "resend"]) == 1
+
+
+# the server answers when the case says so, and another chat is opened meanwhile
+_LATE = r"""
+let answer, CONFIRM = () => {};
+const api = (path, body) => { calls.push([path, body && body.mi]); return new Promise((ok) => { answer = ok; }); };
+const confirmDialog = async () => { CONFIRM(); return true; };
+const renderHistory = () => calls.push(["drawn over", S.status.session]);
+const applyStatus = () => {}, refreshChanges = () => {}, stop = () => {}, loadWorkflows = () => {};
+const loadCloudHistory = () => {}, submit = async (t) => calls.push(["sent", t, S.status.session]);
+const refreshStatus = async () => {};
+const tick = () => new Promise((ok) => setImmediate(ok));
+"""
+
+
+def _late(tmp_path, main: str) -> list:
+    code = _BOX.replace("const calls = [];\n", "").replace("const api =", "const unused =") + _LATE
+    code += "\n".join(_function(_src("app.js"), n) for n in ("rewindTo", "resendFrom", "loadHistory"))
+    return _run(tmp_path, code, main)
+
+
+def test_a_late_history_or_rewind_is_not_drawn_over_another_chat(tmp_path):
+    out = _late(tmp_path, """
+const ok = { ok: true, history: [], restored: [] };
+for (const [ask, reply] of [[() => loadHistory(), []], [() => rewindTo(1, false), ok]]) {
+  S.status.session = "a";
+  const going = ask(); await tick();
+  S.status.session = "b"; answer(reply); await going;
+  S.status.session = "a";
+  const again = ask(); await tick(); answer(reply); await again;
+}
+S.status.session = "a"; CONFIRM = () => { S.status.session = "b"; };
+await rewindTo(7, false);
+""")
+    assert [c for c in out if c[0] == "drawn over"] == [["drawn over", "a"]] * 2
+    assert ["/api/rewind", 7] not in out  # the other chat is in front by then: it is not the one to rewind
+
+
+def test_an_edited_message_is_not_sent_into_another_chat(tmp_path):
+    out = _late(tmp_path, """
+S.status.session = "a";
+const going = resendFrom(1, "edited words"); await tick();
+S.status.session = "b"; answer({ ok: true, history: [] }); await going;
+calls.push(["waits", DRAFTS.a && DRAFTS.a.text, input.value]);
+""")
+    assert not [c for c in out if c[0] in ("sent", "drawn over")]
+    assert ["waits", "edited words", ""] in out
