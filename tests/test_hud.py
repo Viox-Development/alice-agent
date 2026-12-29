@@ -912,3 +912,31 @@ def test_demo_and_help_follow_the_interface_language(capsys):
         assert "denemeyi pencere açmadan PNG olarak kaydet" in capsys.readouterr().out
     finally:
         i18n.set_language(None)
+
+
+@pytest.mark.parametrize("mode", ["quiet", "game"])
+def test_the_history_card_asked_for_shows_in_every_density(mode):
+    m = HudModel(mode=mode)
+    m.apply({"kind": "history"}, 0.0)
+    assert [i.id for i in m.visible()] == ["__history__"]
+
+
+def test_long_island_words_are_cut_with_a_sign(monkeypatch):
+    from alice.hud import style
+
+    drawn = []
+    monkeypatch.setattr(style, "text", lambda d, xy, s, f, fill, anchor="lm", tracking=style.TRACKING:
+                        drawn.append((xy[0], s, style._tw(s, f, tracking))))
+    for e in (style.Entry("c", "card", "sparkle", "Confirm: " + "send the long quarterly report " * 3,
+                          body="https://example.test/" + "a" * 120),
+              style.Entry("s", "status", "sparkle", "A very long status sentence " * 8, "12 km")):
+        drawn.clear()
+        lay = style.island_layout(e, 1.5)
+        w = round(lay.w)
+        style._content.cache_clear()
+        style._content(style._sig(e), w, round(lay.h), 1.5)
+        assert w <= style.Island.MAX_W * 1.5
+        left = [(x, s, width) for x, s, width in drawn if s != "12 km"]
+        assert left and all(x + width <= w for x, _s, width in left)
+        assert all(s.endswith("…") for _x, s, _w in left)
+    style._content.cache_clear()
