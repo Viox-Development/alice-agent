@@ -1101,3 +1101,11 @@ def test_chat_router_task_fallback_continues_even_after_begin_turn_override():
     note = task_r.begin_turn()
     assert "a:m3" in note
     assert task_r.chat("brain", [{"role": "user", "content": "hi"}]).text == "from role chain"
+
+
+def test_a_refusal_or_bad_request_does_not_rest_a_healthy_model_for_long(monkeypatch):
+    r, clock = _clocked_router(monkeypatch)
+    r._penalize("a:m1", "a", ProviderError("bad_request", "Claude refused the request (cyber)"), False, False)
+    assert "a:m1" not in r.cooldown_until and not r.strikes.get("a:m1")
+    assert _fails(r, clock, kind="bad_request", text="unsupported parameter", times=4) == [10.0] * 4
+    assert _fails(r, clock) == [10.0]  # a real failure afterwards starts from the beginning

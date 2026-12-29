@@ -1720,6 +1720,8 @@ class Router:
             return
         if e.kind == "bad_request" and had_format and not had_tools:
             return
+        if e.kind == "bad_request" and "refused the request" in low:
+            return  # about the words
         if e.kind == "too_large" and "max_tokens" not in low:
             # e.g. Groq's free tier allows 8K tokens per minute: don't send requests this size to this model again.
             if est:
@@ -1738,6 +1740,9 @@ class Router:
                 self._rest(ref, GONE_SECONDS, "gone")
             return
         # ---- resting
+        if e.kind == "bad_request" and not e.retry_after:
+            self._rest(ref, REST, e.kind)  # likely this request's fault: a moment, and no strike
+            return
         n = self.strikes[ref] = self.strikes.get(ref, 0) + 1
         long = (e.kind in ("unreachable", "garbled", "too_large") or "timed out" in low or "zaman aşımı" in low
                 or (e.kind == "quota" and not _proxied(provider)))
