@@ -618,14 +618,19 @@ async function thinkSheet() {
   opts.push(["detect", _("Detect again"), _("Look at this model's thinking setting again")],
     ["byhand", _("Set by hand"), _("When ALICE got this model wrong")]);
   const v = await pickSheet(_("Effort"), note, opts, S.status.thinking_effective || S.status.thinking);
-  if (v === "ultracode") { applyStatus(await api("/api/ultracode", { on: !S.status.ultracode, sid: S.sid })); return; }
+  const set = async (path, body) => {  // false: the old setting still holds, and the phone says why
+    const r = await api(path, body);
+    if (!r || r.ok === false) { toast((r && r.error) || _("Could not save")); return false; }
+    applyStatus(r);
+    return true;
+  };
+  if (v === "ultracode") { await set("/api/ultracode", { on: !S.status.ultracode, sid: S.sid }); return; }
   if (v === "detect") {
-    applyStatus(await api("/api/thinking/detect", { sid: S.sid }));
-    toast(_("Checking what this model supports…"));
+    if (await set("/api/thinking/detect", { sid: S.sid })) toast(_("Checking what this model supports…"));
     return;
   }
   if (v === "byhand") return modelSettingsSheet();
-  if (v) applyStatus(await api("/api/thinking", { level: v, sid: S.sid }));
+  if (v) await set("/api/thinking", { level: v, sid: S.sid });
 }
 // "Set by hand" (#1227): the chat's model's thinking style, context window, tools and vision, for when ALICE got
 // them wrong. Automatic goes back to what is detected; what is set is written as [models."provider:model"].
@@ -2404,7 +2409,10 @@ function callPermission(p) {
     return box;
   }
   const say = async (answer) => {  // it stays until the answer has arrived
+    if (p.answering) return;  // one answer per question; kept on the question, as a redraw makes new buttons
+    p.answering = true;
     const r = await api("/api/permission", { id: p.id, answer });
+    p.answering = false;
     if (!r || r.ok === false) return toast((r && r.error) || _("failed"));
     dropPending(p.id);
   };
