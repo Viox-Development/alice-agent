@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.service.notification.StatusBarNotification;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -174,6 +175,16 @@ public class EventService extends Service {
     static void cancel(Context c, String tag) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm != null && tag != null) nm.cancel((tag.hashCode() & 0x7fffffff) | 0x100);
+    }
+
+    /** The account or the paired PC is gone: its replies, questions and calls leave the shade, with their buttons. Not
+     *  the status line (the running service's own, it goes when that stops) nor the app's update notice. */
+    static void cancelAlerts(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        for (StatusBarNotification n : nm.getActiveNotifications()) {
+            if (n.getId() != ID_STATUS && n.getId() != Updater.ID_UPDATE) nm.cancel(n.getTag(), n.getId());
+        }
     }
 
     /* ---------------------------------------------------------------- event stream */
