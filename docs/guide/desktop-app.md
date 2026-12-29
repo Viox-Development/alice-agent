@@ -55,6 +55,8 @@ Under your message you see whether it is **Queued**, **Delivered** or **Read**.
 - File changes appear as colored differences, commands with their output.
 - When she needs your approval, a card asks. The keys 1 to 4 answer it.
 - **Didn't like it** under an answer saves it as a [test case](coding.md#turn-mistakes-into-tests).
+- **Report this answer** (the flag) is for an answer that is offensive or wrong. You choose a reason, see what will be
+  sent and confirm; it goes to whoever runs your account server. Without one it stays on this computer, and ALICE says so.
 
 ## Go back
 

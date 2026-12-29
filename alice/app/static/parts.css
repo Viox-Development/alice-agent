@@ -135,3 +135,21 @@ button.lu-tile:hover { background: color-mix(in srgb, var(--k) calc(var(--at-ink
 .lu-swatches { display: flex; flex-wrap: wrap; gap: 10px; padding: 4px 2px; }
 .lu-swatch { width: 28px; height: 28px; border-radius: 9px; background: color-mix(in srgb, var(--k) 70%, var(--at-raised)); }
 .lu-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--at-raised), 0 0 0 4px var(--at-text-2); }
+
+/* reporting an answer (parts.js reportForm) */
+.rp-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 20px; overflow: auto;
+  border: 1px solid var(--at-line); border-radius: 14px; background: var(--at-card); color: var(--at-text); }
+.rp-dialog::backdrop { background: rgba(0, 0, 0, .4); }
+.rp-box h3 { margin: 0 0 10px; }
+.rp-why { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px; padding: 0; border: 0; }
+.rp-why legend { padding: 0; margin-bottom: 4px; font-size: var(--at-fs-small); color: var(--at-text-2); }
+.rp-line { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.rp-note { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; font-size: var(--at-fs-small); color: var(--at-text-2); }
+.rp-note textarea { width: 100%; box-sizing: border-box; resize: vertical; color: var(--at-text); font: inherit; }
+.rp-preview { max-height: 24vh; overflow: auto; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--at-line);
+  border-radius: 8px; font-size: var(--at-fs-small); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp-preview p { margin: 0 0 4px; }
+.rp-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.dm-turn > .rp-flag { align-self: flex-start; margin-top: 2px; color: var(--at-text-3); }
+.dm-turn:has(.cursor) > .rp-flag, .dm-turn:has(.dm-a:empty) > .rp-flag, .dm-turn:not(:has(.dm-a)) > .rp-flag { display: none; }
+.dm-turn .lu-mine-pics { display: block; margin-top: 2px; font-size: var(--at-fs-tiny); opacity: .7; }

@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from alice.app import system
 from alice.connect import cli as ccli
 from alice.connect import manifest as mf
 
@@ -100,12 +99,6 @@ def test_the_services_page_adds_a_service_with_a_form_and_opens_it(tmp_path, mon
     assert r["ok"] is False and r["error"] and len(opened) == 2
     src = SETTINGS["settings-connect.js"]
     assert '"/api/connect/new"' in src and '_("Add a service")' in src
-
-
-def test_the_qr_package_installs_from_the_phone_page_like_the_others():
-    assert "qrcode" in system.PIP_NAMES and "qrcode" in {m for m, _why in system.OPTIONAL}
-    src = SETTINGS["settings-connect.js"]
-    assert re.search(r'api\("/api/system/action", \{ action: "install", name: "qrcode" \}\)', src)
 
 
 def test_cores_process_id_is_only_in_the_tooltip():

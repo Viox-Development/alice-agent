@@ -668,24 +668,6 @@ async function sxPhoneBridge(box) {
     sxText("p", "", _("With the ALICE app: scan the QR code in the app. Without it: scan it with the phone's camera; the page opens in the browser and offers to install the app.")),
     sxCode(ph.url || ""),
     sxText("p", "", _("The Android app comes from GitHub Releases ({url}) and updates itself from there, also with this computer off.", { url: ph.app_download || "" })));
-  // the QR code's package installs here, as on Core, not with a pip command (#1158, item 7)
-  if (!ph.qr_lib) {
-    const get = sxBtn(_("Install the QR code package"), async () => {
-      const r = await api("/api/system/action", { action: "install", name: "qrcode" });
-      if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
-      toast(_("installing {name}", { name: "qrcode" }));
-      // the install runs in the background: the page redraws once Core isn't busy any more
-      sxPoll(get, async () => {
-        const st = await api("/api/system");
-        if (st && st.core && st.core.busy) return true;
-        const last = (st && st.installed) || {};
-        toast(last.ok ? _("{name} installed", { name: "qrcode" }) : _("Could not install {name}: {error}", { name: "qrcode", error: last.error || _("unknown error") }));
-        again();
-        return false;
-      }, 2000);
-    });
-    info.appendChild(sxLine(_("No QR code yet"), _("The QR code needs a small package; until then, type the address above on the phone."), get, { stack: true }));
-  }
   info.appendChild(sxActions(sxBtn(_("New key"), () => sxSetup("phone_new_token").then(sxDone(_("the old address no longer works"))).then(again))));
   q0.appendChild(info);
   ps.appendChild(q0);

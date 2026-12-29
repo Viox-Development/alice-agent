@@ -876,7 +876,7 @@ function renderHistoryBatch(items) {
   const slice = items.slice(-historyRenderCount);
   for (const it of slice) {
     if (it.type === "user") {
-      closeSteps(); addUser(it.text, it.images); if (it.reactions) showReactions($("#msgs").lastElementChild, it.reactions);
+      closeSteps(); addUser(it.text, it.images, it); if (it.reactions) showReactions($("#msgs").lastElementChild, it.reactions);
       if (it.rids) wvMarkReceipt(it.rids, it.receipt, it.text);
     }
     else if (it.type === "assistant") { closeSteps(); if (it.text) addNode(el("div", "a")).innerHTML = md(it.text); }

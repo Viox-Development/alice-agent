@@ -540,6 +540,10 @@ class AccountClient:
         """Let browsers sign in to this account, or not (which signs them out)."""
         self._request("POST", "/v1/account/web", {"on": on})
 
+    def report(self, reason: str, note: str, answer: str) -> None:
+        """An answer the person reported; a server from before the route says 404."""
+        self._request("POST", "/v1/report", {"reason": reason, "note": note, "answer": answer})
+
     def delete_account(self) -> None:
         """Delete the account with everything it keeps on the server, for good."""
         self._request("POST", "/v1/account/delete", {"sure": True})

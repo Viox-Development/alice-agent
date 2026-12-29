@@ -68,7 +68,9 @@ function dmAgent() {
   const sheet = el("div", "lu-hers");
   const prose = el("div", "a dm-a");
   sheet.appendChild(prose);
-  root.appendChild(sheet);
+  const flag = luIconBtn(REPORT_FLAG, _("Report this answer"), () => reportAnswer(prose.innerText));
+  flag.classList.add("rp-flag");
+  root.append(sheet, flag);
   return { root, prose };
 }
 const _dmAddNode = addNode;
@@ -84,7 +86,7 @@ addNode = function (n) {
   return _dmAddNode(n);
 };
 // eslint-disable-next-line no-func-assign
-addUser = function (text, images) {
+addUser = function (text, images, past) {
   const root = el("article", "lu-turn turn-user dm-turn");
   root.dataset.say = text || "";  // ALICE's reactions find their bubble by it
   const bubble = el("div", "lu-mine");
@@ -97,6 +99,13 @@ addUser = function (text, images) {
       th.appendChild(i);
     }
     bubble.appendChild(th);
+  }
+  if (past && past.n_images) {  // a message of an opened chat: the picture where it is still kept, else how many
+    let gone = 0, line = null;
+    const count = (n) => { if (n <= 0) return; if (line) line.remove(); line = luPictureCount(n); bubble.appendChild(line); };
+    const shown = past.pictures ? past.pictures.n : 0;
+    if (shown) bubble.appendChild(luPictures(S.sid, past.pictures, () => count(past.n_images - shown + ++gone)));
+    count(past.n_images - shown);
   }
   if (text) bubble.appendChild(el("span", "lu-mine-t", text));
   root.appendChild(bubble);

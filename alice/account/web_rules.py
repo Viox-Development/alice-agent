@@ -57,6 +57,7 @@ POST: dict[str, Rule] = {
     "/api/account/action": "account",
     "/api/cloud/": "cloud",
     "/api/push": "push",
+    "/api/report": "report",  # an answer the person reported is for whoever runs this server
     "/api/update/": SERVER,
     "/api/update/check": {"available": False},
     "/api/remote/": OWN_COMPUTER,
