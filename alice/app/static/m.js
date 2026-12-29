@@ -2893,10 +2893,8 @@ async function startLiveMic(c) {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   } catch (e) {
     if (CALL !== c) return;
-    toast(_("Couldn't open the microphone; going on with the phone's speech recognition"));
-    c.mode = "listening";
-    drawCall();
-    return startCallListening();  // what is said turns into text and still goes to the live session
+    // what is said turns into text and still goes to the live session
+    return liveNativeMic(c, _("Couldn't open the microphone; going on with the phone's speech recognition"));
   }
   if (CALL !== c) { stream.getTracks().forEach((t) => t.stop()); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
