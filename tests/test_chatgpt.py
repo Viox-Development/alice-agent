@@ -723,3 +723,11 @@ def test_cancel_and_first_data_limit_do_not_wait_for_the_read(monkeypatch, case)
         assert time.monotonic() - t < 3
     finally:
         srv.close()
+
+
+def test_a_stream_that_ends_without_completed_is_marked_cut():
+    chatgpt.save_auth(tokens())
+    p = ChatGPTProvider(pc(), client=httpx.Client(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, content=sse({"type": "response.output_text.delta", "delta": "half"})))))
+    r = p.chat("gpt-5.5", [{"role": "user", "content": "x"}])
+    assert r.text == "half" and r.finish == "cut"

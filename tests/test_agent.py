@@ -525,3 +525,9 @@ def test_stop_check_catches_stop_pressed_just_before_turn(workdir):
     assert calls == []
     wanted[0] = False
     assert agent.run_turn("tekrar") == "cevap"
+
+
+def test_a_reply_whose_stream_broke_off_is_continued(workdir):
+    agent, provs, _ = make_agent([{"content": "first half, ", "_finish": "cut"},
+                                  {"content": "second half.", "_finish": "stop"}], workdir)
+    assert agent.run_turn("tell me") == "first half, second half."

@@ -1016,6 +1016,8 @@ class ChatGPTProvider(OpenAICompatProvider):
             msg["tool_calls"] = list(calls.values())
         if not msg["content"] and not calls:
             raise ProviderError("server", "ChatGPT returned an empty answer")
+        if not completed:
+            finish = "cut"  # the text stops where the stream did: the agent has the model go on
         return ChatResult(normalize_message(msg), self.name, served, usage, time.monotonic() - t0, finish=finish,
                           reported_model=reported)
 
