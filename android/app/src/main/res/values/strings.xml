@@ -32,12 +32,15 @@
     <string name="action_failed">That didn\'t work</string>
     <string name="call_declined">Call declined</string>
     <string name="unreachable">Couldn\'t reach the computer</string>
-    <string name="update_ready_title">ALICE update ready</string>
-    <string name="update_ready_body">Tap to install.</string>
+    <string name="update_waiting_title">ALICE update: waiting for your approval</string>
+    <string name="update_waiting_body">Android asks whether to install it. Tap to see its question.</string>
+    <string name="update_under_way">The update is already under way.</string>
+    <string name="update_blocked_title">The phone blocked the ALICE update</string>
+    <string name="update_check_refused">The phone\'s app check (such as Play Protect) didn\'t let this version in. Nothing was changed: your ALICE goes on as it is. Try again later, or look at what the check says.</string>
     <string name="update_failed_title">ALICE couldn\'t update</string>
     <string name="update_conflict_body">The new version is signed with a different key. Uninstall the app once and install ALICE.apk from the latest GitHub release.</string>
     <string name="update_cancelled_title">ALICE update cancelled</string>
-    <string name="update_cancelled_body">You can start it again from Settings → App.</string>
+    <string name="update_cancelled_body">You pressed Cancel on Android\'s question, so nothing was changed. You can start it again from Settings → App.</string>
     <string name="update_install_failed" formatted="true">Android didn\'t finish the install (%1$s).</string>
     <string name="update_failed" formatted="true">Couldn\'t update. %1$s</string>
     <string name="update_current" formatted="true">The app is up to date (%1$s)</string>

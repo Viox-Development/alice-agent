@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -33,7 +34,17 @@ from alice.i18n import _
 
 CHUNK = 192 * 1024
 PING_EVERY = 25.0
-STREAM_PATHS = ("/api/events",)  # long-running responses: no timeout
+# Long-running answers: no timeout, and each piece goes on as it comes. The phone app asks through the versioned API
+# (/api/v1/<x> is /api/<x>): while only the first was here, what ALICE said waited until 192 KB had gathered.
+STREAM_PATHS = ("/api/events", "/api/v1/events")
+
+
+def is_stream(path: str, headers: Mapping[str, str] | None = None) -> bool:
+    """Is this answer an event stream? By its address, and once the answer has begun, by what it says it is."""
+    if path.split("?", 1)[0] in STREAM_PATHS:
+        return True
+    kind = next((v for k, v in (headers or {}).items() if k.lower() == "content-type"), "")
+    return kind.lower().startswith("text/event-stream")
 
 
 def settings_path() -> Path:
@@ -224,7 +235,7 @@ class RelayClient:
                 pass
 
     def _forward(self, r: _Req) -> None:
-        stream = r.path.split("?", 1)[0] in STREAM_PATHS
+        stream = is_stream(r.path)
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=None if stream else 120)
         r.conn = conn
         head_sent = False
@@ -235,6 +246,7 @@ class RelayClient:
             self._send({"t": "head", "rid": r.rid, "s": resp.status,
                         "h": {k: v for k, v in resp.getheaders() if k.lower() not in ("content-length", "connection")}})
             head_sent = True
+            stream = stream or is_stream(r.path, dict(resp.getheaders()))
             while not r.cancelled:
                 data = resp.read1(CHUNK) if stream else resp.read(CHUNK)
                 if not data:

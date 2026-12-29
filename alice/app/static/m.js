@@ -22,7 +22,7 @@ const S = {
   sid: (() => { try { return localStorage.getItem(AliceBackend.sidKey || "alice.sid") || ""; } catch (e) { return ""; } })(),
   tab: "chat", status: {}, sessions: [], busy: false, pending: new Map(), online: true,
   remote: null, projects: [], images: [], files: [], cur: null, steps: null, notifTab: "pending", lastSeenEvent: 0,
-  taskAsks: [],
+  taskAsks: [], stream: true, echoes: [],
 };
 
 /* ================================================================== helpers */
@@ -152,13 +152,25 @@ function setOnline(v) {
   if (S.online === v) return;
   S.online = v;
   clearTimeout(setOnline._t);
-  if (v) { showOffline(false); return; }
+  if (v) { showOffline(!S.stream && !!setStream.shown); return; }
   setOnline._t = setTimeout(() => { if (!S.online) showOffline(true); }, 1500);
+}
+/* Whether the event stream brings anything is a question of its own: every request that was answered used to say
+   "online" over a stream that had been dead for minutes. */
+function setStream(v) {
+  if (S.stream === v) return;
+  S.stream = v;
+  clearTimeout(setStream._t);
+  setStream.shown = false;
+  if (v) { showOffline(!S.online); return; }
+  setStream._t = setTimeout(() => { setStream.shown = true; if (!S.stream) showOffline(true); }, 4000);
 }
 // The line takes its own room at the top: the page moves down under it, or it would cover the header's buttons.
 function showOffline(on) {
   const bar = $("#offline");
-  if (ALICE_WEB) bar.textContent = waking === -1 ? _("Starting your ALICE…") : AliceBackend.trouble || _("Can't reach ALICE, retrying…");
+  if (S.online && !S.stream && waking !== -1) bar.textContent = _("Live updates stopped, connecting again…");
+  else if (ALICE_WEB) bar.textContent = waking === -1 ? _("Starting your ALICE…") : AliceBackend.trouble || _("Can't reach ALICE, retrying…");
+  else bar.textContent = _("Can't reach the computer, retrying…");
   bar.hidden = !on;
   document.body.classList.toggle("is-offline", on);
   if (on) document.body.style.setProperty("--offline-h", Math.ceil(bar.getBoundingClientRect().bottom + 4) + "px");
@@ -334,7 +346,7 @@ const handlers = {
   status: (ev) => (S.sid && ev.session && ev.session !== S.sid ? refreshOwnState() : applyStatus(ev)),
   // /clear on another page (the computer) emptied the chat open here: empty it too.
   cleared: (ev) => { if (ev.sid && ev.sid === S.sid) showCleared(); loadSessions(); },
-  user: (ev) => { if (S.chatBuilt) { addUser(ev.text, ev.images); if (ev.rid) wvMarkReceipt(ev.rid, ev.receipt, ev.text); } },
+  user: (ev) => { if (S.chatBuilt) { if (!echoIsHere(ev)) addUser(ev.text, ev.images); if (ev.rid) wvMarkReceipt(ev.rid, ev.receipt, ev.text); } },
   // a message sent while ALICE works: queued, delivered, read or not delivered (#1397)
   receipt: (ev) => { if (S.chatBuilt) wvMarkReceipt(ev.mid, ev.state); },
   busy: (ev) => { S.busy = !!ev.value; updateComposer(); if (!S.busy) { finishSteps(); loadSessions(); } else showTyping(true); },
@@ -406,27 +418,67 @@ async function reconcile() {
   if (S.sid !== sid) return;  // another chat was opened meanwhile: it was read when it opened
   if (st && st.session !== undefined) {
     applyStatus(st);
-    if (!S.busy) finishSteps();  // the turn ended while the stream was cut: no "working" dots left behind
+    if (!S.busy) { finishSteps(); S.cur = null; }  // the turn ended while the stream was cut: no "working" dots left behind
   }
-  await loadHistory();
+  await loadHistory(true);
 }
+/* Is anybody still speaking on the stream? The server says something every 10 to 15 seconds: "beat" on a PC's stream, a
+   comment that the app's own stream passes on as a beat (events.js). An older ALICE sends the page no beat; what it does
+   always send is its status as the first thing, and events while it works. A stream that is "open" and silent is opened
+   again, and until one speaks the chat is read from its history every few seconds. */
+const STREAM = { heard: 0, made: 0, any: false, beats: false, deaf: 0, tick: 0 };
+function streamHeard(beat) {
+  STREAM.heard = Date.now();
+  STREAM.any = true;
+  STREAM.deaf = 0;
+  if (beat) STREAM.beats = true;
+  setStream(true);
+}
+function reopenStream(deaf) {
+  if (deaf) { STREAM.deaf++; setStream(false); }
+  esCut = true;
+  if (es) es.close();
+  clearTimeout(STREAM.again);
+  connect();
+}
+function watchStream() {
+  if (document.hidden || !es) return;
+  const now = Date.now(), quiet = now - STREAM.heard;
+  if (es.readyState === EventSource.OPEN) {
+    const limit = !STREAM.any ? Math.min(60000, 8000 * 2 ** STREAM.deaf) : STREAM.beats ? 40000 : S.busy ? 30000 : Infinity;
+    if (quiet > limit) return reopenStream(true);
+  } else if (es.readyState !== EventSource.CLOSED && now - STREAM.made > (ALICE_WEB ? 90000 : 20000)) return reopenStream(true);
+  if (!S.stream && S.online && (S.busy || S.echoes.length || STREAM.tick++ % 4 === 0)) reconcile();
+}
+setInterval(watchStream, 5000);
 function connect() {
   // The key is not in the address: requests are verified with the HttpOnly cookie set when the page opens (alice/app/phone.py phone_handler).
   es = AliceBackend.events();
+  const mine = es;
+  STREAM.made = STREAM.heard = Date.now();
+  STREAM.any = STREAM.beats = false;
+  if (es.addEventListener) es.addEventListener("beat", () => { if (es === mine) streamHeard(true); });
   es.onopen = () => {
     setOnline(true);
+    STREAM.heard = Date.now();
     if (esCut) { esCut = false; reconcile(); }
     loadWorkflows();
     if (AliceBackend.outbox && AliceBackend.outbox.pending) AliceBackend.outbox.kick();
   };
   es.onerror = () => {
+    if (es !== mine) return;  // another one took its place
     esCut = true;
-    setOnline(false);
-    if (es.readyState === EventSource.CLOSED) { es.close(); if (ALICE_WEB) api("/api/hello"); setTimeout(connect, 2500); }
+    STREAM.any = STREAM.beats = false;
+    STREAM.made = Date.now();
+    setStream(false);
+    api("/api/hello");  // is ALICE out of reach, or only the stream? The answer says so (setOnline)
+    if (es.readyState === EventSource.CLOSED) { es.close(); clearTimeout(STREAM.again); STREAM.again = setTimeout(connect, 2500); }
   };
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch (e) { return; }
+    if (es !== mine) return;
+    streamHeard(ev.type === "beat");
     // Another chat's stream (a background chat, a phone call) must not be written into the open chat.
     if (CHAT_EVENTS.has(ev.type) && ev.sid && S.sid && ev.sid !== S.sid) return;
     const h = handlers[ev.type];
@@ -434,13 +486,14 @@ function connect() {
   };
 }
 // home address or relay: when the app's backend moves, the event stream follows it
-AliceBackend.onChange(() => { if (es) es.close(); connect(); });
+AliceBackend.onChange(() => reopenStream());
 /* The phone keeps its own open chat (S.sid). It used to follow the computer's front chat: starting a new chat on the phone
    switched the computer to it too, and switching chats on the computer sent the phone's message there. */
 function setSid(sid) {
   const changed = S.sid !== (sid || "");
   S.sid = sid || "";
   if (S.sid) S.draftId = "";
+  if (changed) S.cur = null;  // the half-written reply was the other chat's
   if (changed) wfReset();  // another chat has other workflows
   if (changed && S.sid) refreshOwnState();  // and its own model and mode
   try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
@@ -815,19 +868,86 @@ function renderHistoryBatch(items) {
 /* Each read of a chat's messages gets a number. An answer that comes back after a newer read was started, or after
    another chat was opened, is thrown away before it touches anything: a slow answer for chat A arriving after B was
    opened used to replace B's messages under B's name (#1291). */
-let historyGen = 0;
-async function loadHistory() {
+let historyGen = 0, historyShown = "";
+/* What was sent shows at once, and is one bubble also when the stream, or the history, brings it as well. An ALICE of this
+   version names the message (mid); of an older one it is known by its words. */
+const echoHere = (e) => !e.sid || e.sid === S.sid;
+const echoRows = (e) => $$(".turn-user", $("#msgs")).filter((r) => !r.dataset.queued && (r.dataset.say === e.say || (e.files && String(r.dataset.say || "").startsWith(e.say))));
+function echoShow(e) {
+  addUser(e.say, e.images);
+  e.row = $$(".turn-user", $("#msgs")).pop();
+}
+function echoSend(mid, sid, text, images, files) {
+  if (!S.chatBuilt || !mid || text.startsWith("/")) return;
+  const e = { mid, sid, say: text || files.map((f) => f.name || _("File")).join(", "), images, files: files.length, sent: 0 };
+  e.seen = echoRows(e).length;
+  echoShow(e);
+  if (e.row) e.row.classList.add("at-in");
+  S.echoes.push(e);
+}
+function echoForget(mid) {
+  const e = S.echoes.find((x) => x.mid === mid);
+  if (e) S.echoes = S.echoes.filter((x) => x !== e);
+  return e;
+}
+function echoRefused(mid) {
+  const e = echoForget(mid);
+  if (e && e.row) e.row.remove();
+}
+// The server has it. Its event comes within a moment; when it doesn't, the stream is dead, whatever it says it is.
+function echoTaken(mid, sid) {
+  const e = S.echoes.find((x) => x.mid === mid), at = Date.now(), on = es;
+  if (e) { e.sent = at; if (!e.sid) e.sid = sid || S.sid; }
+  setTimeout(() => { if (es === on && STREAM.heard < at && !document.hidden) reopenStream(true); }, 5000);
+}
+const echoDone = [];
+function echoIsHere(ev) {
+  const mid = ev.mid || ev.client_message_id || ev.rid;
+  if (mid && echoDone.includes(mid)) return true;  // the history brought it already
+  const e = S.echoes.find((x) => (mid ? x.mid === mid : echoHere(x) && (x.say === ev.text || (x.files && String(ev.text || "").startsWith(x.say)))));
+  if (!e) return false;
+  echoForget(e.mid);
+  if (!e.row || e.row.isConnected === false) return false;
+  if (e.row.dataset.say === (ev.text || "")) return true;
+  e.row.remove();  // with files its words are the server's
+  return false;
+}
+// After the chat was drawn from its history: what the history doesn't have yet goes back under it.
+function echoAgain() {
+  for (const e of S.echoes.slice()) {
+    if (!echoHere(e)) continue;
+    if (echoRows(e).length > e.seen || (e.sent && Date.now() - e.sent > 60000)) {
+      echoForget(e.mid);
+      echoDone.push(e.mid);
+      if (echoDone.length > 50) echoDone.shift();
+    } else echoShow(e);
+  }
+}
+/* again: the chat is on screen and is only brought up to date. Nothing new: nothing is drawn. Somebody who reads further
+   up stays where they are. */
+async function loadHistory(again) {
   const sid = S.sid || "", gen = ++historyGen;
   const stale = () => gen !== historyGen || (S.sid || "") !== sid;
   // brief: tool calls come without their results, which the phone never shows
   const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(sid));
   if (stale()) return false;
+  if (again && (!h || h.ok === false)) return false;  // no answer: what is on screen stays
   allHistoryItems = Array.isArray(h) ? h : ((h && h.messages) || []);
-  historyRenderCount = 80;
+  const shown = sid + JSON.stringify(allHistoryItems);
+  if (again && shown === historyShown) return true;
+  historyShown = shown;
+  const sc = $("#chatScroll"), top = again && sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > 160 ? sc.scrollTop : null;
+  if (!again) historyRenderCount = 80;
   renderHistoryBatch(allHistoryItems);
+  echoAgain();
+  const last = allHistoryItems.length ? allHistoryItems[allHistoryItems.length - 1] : null;
+  if (S.cur && S.cur.text) {  // a reply half written: it is in the history by now, or goes on under it
+    if (last && last.type === "assistant" && String(last.text || "").startsWith(S.cur.text.trim())) S.cur = null;
+    else { S.cur.el = addNode(el("div", "a cursor")); renderCur(S.cur); }
+  }
   await drawQueued();
   if (stale()) return false;
-  stick(true);
+  if (top === null) stick(true); else sc.scrollTop = top;
   return true;
 }
 /* The outbox (backend.js): messages written while the backend couldn't be reached wait on the phone, under the open
@@ -1152,15 +1272,37 @@ async function send() {
       } else if (!n || !n.unreachable) { toast((n && n.error) || _("Could not open a new chat")); return; } else r = n;
     }
     // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
+    // It shows at once, and the box is free for the next one; what wasn't taken goes back into it.
+    const early = !r && !text.startsWith("/");
+    if (early) {
+      echoSend(mid, sid, text, images, held);
+      if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
+      S.images = S.images.filter((x) => !images.includes(x));
+      S.files = S.files.filter((x) => !held.includes(x));
+      drawAttachments();
+      updateComposer();
+    }
+    const giveBack = () => {
+      if (!early) return;
+      echoRefused(mid);
+      if (S.sid === sid || !sid) {
+        ta.value = ta.value ? draft + "\n" + ta.value : draft;
+        S.images = images.concat(S.images);
+        S.files = held.concat(S.files);
+        autosize(ta); drawAttachments(); updateComposer();
+      } else { try { navigator.clipboard.writeText(draft); } catch (e) { /* no clipboard */ } }
+    };
     if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
     if (r && r.unreachable && OB && mid) {
       try { await OB.add({ id: mid, sid, draftId, text, seq }); }
-      catch (e) { toast(_("Could not save this message on the phone; the draft was kept")); return; }
+      catch (e) { giveBack(); toast(_("Could not save this message on the phone; the draft was kept")); return; }
+      if (early) echoRefused(mid);  // it stands among the queued ones now
       if (waiting) OB.kick();
       else toast(_("Queued: it goes out when the connection is back"));
-    } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
+    } else if (!r || !r.ok) { giveBack(); toast((r && r.error) || _("could not send")); return; }
+    else if (early) echoTaken(mid, r.sid);
     // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
-    if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
+    if (!early && ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
     S.images = S.images.filter((x) => !images.includes(x));
     S.files = S.files.filter((x) => !held.includes(x));
     drawAttachments();
@@ -2907,12 +3049,15 @@ const RENDER = {
   bell: renderBell,
   more: () => renderMore(),  // dm-more.js
 };
+let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) return;
+  if (document.hidden) { hiddenAt = Date.now(); return; }
   webStarting();
+  // Android stops the page's timers and may drop its connections while another app is in front, without a word.
+  if (Date.now() - hiddenAt > 30000 || !S.stream) reopenStream();
   if (CALL && CALL.state === "ringing" && CALL.outbound) { try { NATIVE && NATIVE.ring && NATIVE.ring(true); } catch (e) { /* yok */ } }
   if (S.tab === "pc") { refreshPc(); grabShot(); }
-  api(stateUrl()).then(applyStatus);
+  if (S.chatBuilt && S.sid) reconcile(); else api(stateUrl()).then(applyStatus);
   loadProjects();
   loadTaskAsks();
   loadWorkflows();

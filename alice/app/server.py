@@ -4146,7 +4146,7 @@ class AppState:
             # A steered message carries no files, and the chat would show their whole content: the page queues it.
             return False, _("ALICE is running right now; send the file when the work is done")
         if chat.busy and chat.live and stop_words(text):  # "dur": no model is asked, and nothing waits for a step (#1582)
-            chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
+            chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True, **({"mid": mid} if mid else {})})
             chat.agent.interjection.took_effect("stop")
             floor.stop_all(floor.BAR)
             self.stop(chat.sid)
@@ -4167,7 +4167,7 @@ class AppState:
             choice = next((p for p in list(chat.ui.pending.values())
                            if p.get("type") == "ask_choice" and not p.get("later")), None)
             if choice and not text.startswith("/") and chat.ui.answer_choice(choice["id"], text):
-                chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
+                chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True, **({"mid": mid} if mid else {})})
                 return True, None
             rid = mid or "m" + secrets.token_hex(6)
             if not text.startswith("/") and chat.agent.steer(text, images, note=note, mid=rid):
@@ -4237,7 +4237,7 @@ class AppState:
         if chat.live and not background and current_mode(chat.ctx) == "guide":
             note = f"{note}\n{live_bar.GUIDE_NOTE}" if note else live_bar.GUIDE_NOTE
         chat.ctx.state["msg_client"] = "" if background else client
-        self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files)
+        self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files, mid=mid)
         return True, None
 
     @staticmethod
@@ -4869,7 +4869,7 @@ class AppState:
             pass  # only the row in Focus
 
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False,
-                    note: str = "", files: list[dict[str, Any]] | None = None) -> None:
+                    note: str = "", files: list[dict[str, Any]] | None = None, mid: str = "") -> None:
         agent, pub = chat.agent, chat.ui.publish
         # Background work's text is a task's result or a system note, never the user's message (#1219)
         kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else sess.SYSTEM_NOTE if text.startswith(sess.OWN_STEP) else ""
@@ -4912,7 +4912,7 @@ class AppState:
                 elif kind:  # only ALICE's reply shows; the page may hang the task's label on it (lumiere.js addReport)
                     pub({"type": "report", "kind": kind, "text": text})
                 else:
-                    pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
+                    pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6], **({"mid": mid} if mid else {})})
                 chat.ctx.state["msg_kind"] = kind
                 if lead:
                     chat.ctx.state["msg_note"] = lead
@@ -5938,11 +5938,13 @@ def make_handler(state: AppState):
                     return self._stream(q, "")
             q = state.bus.subscribe()
             try:
-                self._stream(q, (asked.get("sid") or [""])[0])
+                self._stream(q, (asked.get("sid") or [""])[0], beat=bool(asked.get("beat")))
             finally:
                 state.bus.unsubscribe(q)
 
-        def _stream(self, q: queue.Queue, sid: str) -> None:
+        def _stream(self, q: queue.Queue, sid: str, beat: bool = False) -> None:
+            """beat: the sign of life comes as an event. A page never hears of a comment, so to it a stream that a dead
+            connection keeps "open" looked the same as one with nothing to say."""
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
@@ -5958,7 +5960,7 @@ def make_handler(state: AppState):
                         ev = q.get(timeout=15)
                         self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
                     except queue.Empty:
-                        self.wfile.write(b": ping\n\n")
+                        self.wfile.write(b'data: {"type": "beat"}\n\n' if beat else b": ping\n\n")
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass  # the client closed the event stream

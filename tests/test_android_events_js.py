@@ -39,6 +39,10 @@ def test_an_event_reaches_the_page_as_it_comes_also_in_pieces():
         eq(got, ["open", "one"]);
         tell(id, "data", "da"); tell(id, "data", "ta: t"); tell(id, "data", "wo\r"); tell(id, "data", "\ndata:lines\r\n"); tell(id, "data", "\r\n: ping\n\n");
         eq(got, ["open", "one", "two\nlines"]);
+        let beats = 0;                                    // the server's sign of life: the page can tell quiet from dead
+        es.addEventListener("beat", () => beats++);
+        tell(id, "data", ": ping\n\n"); tell(id, "data", ": ping\n\n");
+        eq([beats, got.length], [2, 3]);
         let named = 0;
         es.addEventListener("note", (e) => { named++; eq([e.data, e.lastEventId], ["3", "7"]); });
         tell(id, "data", "event: note\nid: 7\ndata: 3\n\ndata: after\n\n");
