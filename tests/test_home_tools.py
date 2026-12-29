@@ -617,7 +617,7 @@ def test_tv_status(monkeypatch, tmp_path):
     def off(host, timeout=3):
         raise samsung.TVError("asleep")
     monkeypatch.setattr(samsung, "info", off)
-    assert "the TV is off" in SamsungTV().run(_ctx(tmp_path), "status").text
+    assert "the TV is off" in SamsungTV().run(_ctx(tmp_path, samsung_tv={"host": "h"}), "status").text
 
 
 def test_tv_remote_actions(monkeypatch, tmp_path, saved, fake_tv):

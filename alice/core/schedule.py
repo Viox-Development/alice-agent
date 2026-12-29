@@ -248,6 +248,8 @@ class ScheduledTask:
         if self.retry_at is not None:
             return datetime.fromtimestamp(self.retry_at)
         base = after if after is not None else (self.last_run or self.created)
+        if after is None and base > (now := time.time()) + 86400:
+            base = now  # the clock was ahead when it ran last; it would wait until that day comes
         return Cron(self.cron).next_after(datetime.fromtimestamp(base))
 
     def passed(self, now: datetime | None = None) -> datetime | None:
@@ -359,6 +361,7 @@ class TaskStore:
         now = time.time() if now is None else now
         out = []
         changed = False
+        self.gone: list[ScheduledTask] = []  # the same, for the core to tell of
         missed: list[str] = []  # missed one-time tasks that won't be caught up: deleted
         for t in self.tasks:
             if t.pending:
@@ -377,6 +380,7 @@ class TaskStore:
                 if t.once:
                     # If it stays in the list, cron regenerates the same day next year and the one-time task runs then.
                     missed.append(t.id)
+                    self.gone.append(t)
                 else:
                     t.last_run = now
                 changed = True

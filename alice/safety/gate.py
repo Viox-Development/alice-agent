@@ -5,7 +5,8 @@ sits in front of every keystroke and scroll, and strict, because a send, a payme
 cannot be taken back:
 
 - Tier 1 (local, no model call, microseconds): observation, scrolling, waiting and Guide output pass; plain text
-  typed into a field that is not a password/credential field passes. Always asked: quit/close/permanent-delete key
+  typed into a field that is not a password/credential field passes. Always asked: Enter in a field that a message is
+  written in (it sends as the button beside it does), quit/close/permanent-delete key
   combinations (Alt+F4, Cmd+Q, Shift+Delete...), anything typed into a credential field, a click on a button whose
   label says it sends, pays, buys, deletes, publishes, uninstalls or quits, and a dangerous shell command.
 - Tier 2 (a fast System One risk check): a click that is only ambiguous (an "OK", "Yes", "Share" or "Confirm", or a
@@ -71,6 +72,37 @@ IRREVERSIBLE_RX = re.compile(
     r"transfer|bağış|donate)|(yayınla|publish|post\b|paylaş|share|tweet)|(kabul|accept|agree|onayla|confirm|abone|"
     r"subscribe)|(quit|shut ?down|restart|yeniden başlat|log ?out|sign ?out|oturumu kapat|çıkış yap))",
     re.I)
+# The same words where they name a thing or tell what was done, and order nothing: "Gönderilenler", "Order history", "Deleted
+# items", "Transfer hızı". A question before each of them taught people to press Now without reading.
+_NAMES_A_THING = re.compile(
+    r"gönder(?:i(?:l(?:en|di|m[iı]ş)\w*|ler\w*|m\w*|ci\w*)?|en\w*|ece\w*|di\w*|m[iı]ş\w*)|sen(?:der|ding|ds)\w*|"
+    r"silin(?:en|di|m[iı]ş)\w*|deleted|removed|kaldırıl(?:an|dı|mış)\w*|erased|wiped|boşaltıl(?:an|dı|mış)\w*|formatt\w+|formatı\w*|uninstalled|"
+    r"satın al(?:ın(?:an|dı|mış)|ma |dık)\w*|buyers?|purchase[sd]|ödemeler\w*|orders|ordered|siparişler\w*|siparişim\w*|transferler\w*|"
+    r"transfers|transferred|bağış(?:ık|ç|lar\b)\w*|donated|donations?|yayınlan(?:an|dı|mış)\w*|publishe[rd]\w*|paylaşı(?:m|l(?:an|dı|mış))\w*|"
+    r"paylaşan\w*|shared|shares|sharing|sharepoint|shareholders?|tweets|tweeted|accepted|acceptab\w+|agreed|agreements?|onaylan(?:an|dı|mış)\w*|confirmed|"
+    r"confirmations?|abonelik\w*|aboneler\w*|subscribe[rd]\w*|restarted", re.I)
+_OF_IT = (r"(?:geçmiş|ayar|hız|detay|ayrıntı|durum|bilgi|yöntem|seçenek|taki[pb]|numara|tarih|özet|tutar|rapor)\w*|histor(?:y|ies)|settings?|options?|"
+          r"preferences|permissions|speed|rate|details|status|info|information|summary|numbers?|tracking|methods?|reports?")
+# ...and with what comes behind them: "Sipariş geçmişi", "Order details (3)", "Format painter", "Restart later"
+_AND_ITS = {
+    "pay": re.compile(rf"\W+(?:{_OF_IT})[\W\d]*$", re.I),
+    "publish": re.compile(r"\W+(?:ayar\w*|seçenek\w*|settings|options|preferences|permissions)[\W\d]*$", re.I),
+    "delete": re.compile(r"\W+(?:painter|boyacısı|ayar\w*|seçenek\w*|settings|options)[\W\d]*$", re.I),
+    "quit": re.compile(r"\W+(?:\w+\W+)?(?:later|daha sonra|sonra)\W*$", re.I),
+}
+_TWO_WAYS = re.compile(r"sipariş|order|ödeme|transfer|bağış|purchase|checkout|format|share|paylaş|quit|shut ?down|restart|yeniden başlat", re.I)
+_CALLS_OFF = re.compile(r"(?<![\w])(?:iptal|cancel|sonlandır|terminate|bitir|end)(?![\w])", re.I)  # "Aboneliği iptal et"
+# What a click on puts the caret in, whatever its name says ("Göndereceğiniz mesajı yazın")
+FIELD_ROLES = frozenset({"edit", "textbox", "searchbox", "textarea", "textfield", "axtextfield", "axtextarea", "axsearchfield", "entry"})
+# Where Enter sends: the field a message is written in, by its name, else by the window it is in
+_MESSAGE_FIELD = re.compile(
+    r"(?<![\w])(?:mesaj|ileti\b|yanıt|cevap|yorum|istem|prompt|message|reply|comment|chat with|ask (?!before)|write to|talk to|send a|"
+    r"sohbet|(?:bir )?şey(?:ler)? sor|soru sor)|göndereceğiniz|(?:'|’)[ae] (?:yaz|sor)\b", re.I)
+_LOOKS_FOR = re.compile(r"(?<![\w])(?:ara(?:ma|yın|t)?\b|bul\b|search|find\b|filter|filtre)", re.I)
+_ASKS_SOMEONE = re.compile(r"(?<![\w])(?:ask\b|sor\b)", re.I)  # "Ask or search anything"
+_NO_MESSAGE = re.compile(r"(?<![\w])(?:adres|address|url|konu\b|subject|kime\b|to\b|rename|dosya adı|file name)", re.I)
+_CHAT_WINDOW = re.compile(r"(?<![\w])(?:whatsapp|telegram|discord|slack|messenger|signal|claude|chatgpt|gemini|copilot|microsoft teams)(?![\w])", re.I)
+_ENTER = (frozenset({"enter"}), frozenset({"numpadenter"}), frozenset({"ctrl", "enter"}), frozenset({"command", "enter"}))
 # "Accept all cookies", "Remove filter", "Order by date": words of the list above on buttons that commit nothing. A pill in
 # front of each taught people to press Now without reading. Only for these kinds, and only with the word on the button itself:
 # what stands around it is the page's to write.
@@ -155,10 +187,39 @@ def credential_field(label: str = "", role: str = "", context: str = "") -> bool
 
 def irreversible_category(text: str) -> str:
     """send | delete | pay | publish | accept | quit when the text names an action that cannot be undone, else ""."""
-    m = IRREVERSIBLE_RX.search(text or "")
-    if m is None:
-        return ""
-    return next(name for name, g in zip(_IRREVERSIBLE_GROUPS, m.groups()) if g)
+    text = text or ""
+    for m in IRREVERSIBLE_RX.finditer(text):
+        category = next(name for name, g in zip(_IRREVERSIBLE_GROUPS, m.groups()) if g)
+        if _CALLS_OFF.search(text) or not _only_names(text, m, category):
+            return category
+    return ""
+
+
+def _only_names(text: str, m: re.Match[str], category: str) -> bool:
+    word = _NAMES_A_THING.match(text, m.start())
+    if word is not None and not re.match(r"\w", text[word.end():]):
+        return True
+    rest = _AND_ITS.get(category)
+    return rest is not None and _TWO_WAYS.match(text, m.start()) is not None and rest.match(text, _word_end(text, m.end())) is not None
+
+
+def _word_end(text: str, at: int) -> int:
+    while at < len(text) and text[at].isalnum():
+        at += 1
+    return at
+
+
+def sends_on_enter(name: str, role: str = "", window: str = "") -> bool:
+    """Is this the field a message is written in, so that Enter there does what its Send button does? `window`: the title of its
+    window, for an app that gives the field no name."""
+    if _LOOKS_FOR.search(name) and not _ASKS_SOMEONE.search(name):
+        return False
+    if _MESSAGE_FIELD.search(name):
+        return True
+    if _NO_MESSAGE.search(name):
+        return False
+    kind = (role or "").strip().lower().replace(" ", "")
+    return bool(_CHAT_WINDOW.search(window)) and kind in (*FIELD_ROLES, "", "document", "group", "pane")
 
 
 def commits_nothing(label: str, category: str) -> bool:
@@ -204,6 +265,9 @@ class SafetyGate:
                 if keys <= combo and len(combo) == len(keys):
                     return GateVerdict(CONFIRM, f"{a.keys} may close or delete something for good", 1, category)
             if verb in KEY_VERBS:
+                if combo in _ENTER and sends_on_enter(a.label, a.role, a.context):
+                    where = f"'{a.label[:60]}'" if a.label.strip() else "a message field"
+                    return GateVerdict(CONFIRM, f"Enter in {where} may {_VERB_TEXT['send']}", 1, "send")
                 return GateVerdict(ALLOW, "an ordinary key press", 1)
         if verb in TYPE_VERBS:
             if credential_field(a.label, a.role, a.context):
@@ -219,6 +283,8 @@ class SafetyGate:
         if verb in CLICK_VERBS:
             if HAND_OFF_RX.search(a.label):
                 return GateVerdict(CONFIRM, f"'{a.label[:60]}' is for the user's own hand", 1, HAND_OFF)
+            if a.role.strip().lower().replace(" ", "") in FIELD_ROLES and verb != "submit":
+                return GateVerdict(ALLOW, "it puts the caret in a field", 1)
             category = irreversible_category(a.label)
             if category and commits_nothing(a.label, category):
                 return GateVerdict(ALLOW, "it changes only what is shown, or answers a cookie banner", 1)
@@ -276,7 +342,7 @@ def decider_scorer(decider: Any, goal: str = "") -> Scorer:
 @dataclass
 class PillResult:
     confirmed: bool
-    answer: str  # now | cancel | timeout | unavailable | hand_off
+    answer: str  # now | cancel | timeout | stopped | unavailable | hand_off
     waited: float = 0.0
 
 
@@ -284,7 +350,8 @@ Asker = Callable[[str, float, dict[str, Any]], str]
 
 
 def ui_asker(ui: Any) -> Asker | None:
-    """The interface's pill, if it has one: ask_confirm(summary, seconds, target) -> "now" | "cancel" | "timeout".
+    """The interface's pill, if it has one: ask_confirm(summary, seconds, target) -> "now" | "cancel" | "timeout" |
+    "stopped" (the job ended while it was asked: nobody said no).
     Read from the class, like ask_choice: sub-agent and voice interfaces answer any attribute with a forwarder."""
     if ui is None or not callable(getattr(type(ui), "ask_confirm", None)):
         return None
@@ -321,7 +388,7 @@ def confirm(verdict: GateVerdict, ask: Asker | None, target: dict[str, Any] | No
             from alice.hud import views
 
             views.confirm_pill_clear()
-    answer = answer if answer in ("now", "cancel", "timeout", "unavailable") else "cancel"
+    answer = answer if answer in ("now", "cancel", "timeout", "stopped", "unavailable") else "cancel"
     return PillResult(answer == "now", answer, time.monotonic() - started)
 
 
@@ -354,6 +421,7 @@ def context_asker(ctx: Any) -> Asker | None:
 def stopped_text(verdict: GateVerdict, result: PillResult) -> str:
     """Model-facing text for an action the gate stopped (English, not translated)."""
     why = {"cancel": "the user pressed Cancel", "timeout": "the user did not answer before the countdown ran out",
+           "stopped": "the job was ended while the question was open; the user did not answer it",
            "unavailable": "no one can confirm it in this interface",
            "hand_off": "this one the user does with their own hand: leave the screen as it is and tell them"}.get(result.answer, "it was not confirmed")
     return (f"STOPPED by the safety gate before acting: {verdict.summary()}. Not done, because {why}. Do not try the "

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from alice.i18n import _
-from alice.tools.base import COMPUTER, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import COMPUTER, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, stopping
 
 
 class RunPlan(Tool):
@@ -303,7 +303,10 @@ class CouncilTool(Tool):
                 break
         c = Council(ctx, "adhoc", subject, context, critical=bool(critical), depth=depth if depth != "auto" else "auto",
                     rules=rules)
-        snap = c.run()
+        with stopping(ctx, c.stop):
+            snap = c.run()
+        if ctx.cancelled():
+            raise ToolError("the user stopped the council; it reached no decision")
         ctx.emit(_("the council reached its decision"))
         from alice import guard
 

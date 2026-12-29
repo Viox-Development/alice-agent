@@ -6,7 +6,7 @@ import base64
 import io
 import json
 import sys
-import threading
+import time
 import types
 from types import SimpleNamespace
 
@@ -16,6 +16,12 @@ from PIL import Image
 from alice import computer_agent as ca
 from alice.computer_agent import ComputerAgent, Screen, Shot, TaskResult, parse_action, router_asker
 from alice.config import alice_home
+
+
+@pytest.fixture(autouse=True)
+def windows_notch(monkeypatch):
+    """One notch of the wheel is 120 on Windows and 1 elsewhere; these tests say it the same on every system."""
+    monkeypatch.setattr("alice.tools.computer.notch", lambda: 120)
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +101,7 @@ def test_prompt_lists_elements_values_and_placeholders():
     ComputerAgent(s, ask, settle=0).run("hedef")
     text = ask.seen[0][1]["content"][0]["text"]
     assert "GOAL: hedef" in text and "FOREGROUND WINDOW: ?" in text and "(nothing yet)" in text
-    assert "[2] Edit 'Ara' value='abc'" in text and ask.seen[0][0]["content"] == ca.SYSTEM
+    assert "[2] Edit 'Ara' value='abc'" in text and ask.seen[0][0]["content"] == ca.SYSTEM.replace("USER_LANGUAGE", "English")
     s.elements = []
     ask2 = scripted('{"action": "fail", "summary": "giriş gerekli"}')
     res = ComputerAgent(s, ask2, settle=0).run("x")
@@ -230,8 +236,9 @@ SHOT = Shot("", 100, 50, 2000, 1000, [{"id": 3, "center": (500, 400)}])
 
 def test_act_keyboard_open_wait(io_fakes, monkeypatch):
     pg, log = io_fakes
-    sleeps, me, real = [], threading.get_ident(), ca.time.sleep  # time.sleep is everybody's: a thread an earlier test left behind sleeps too (#1682)
-    monkeypatch.setattr(ca.time, "sleep", lambda s: sleeps.append(s) if threading.get_ident() == me else real(s))
+    sleeps = []
+    # Its own `time`, not everybody's: a program started on the way is waited for with time.sleep as well, in this very thread
+    monkeypatch.setattr(ca, "time", SimpleNamespace(sleep=sleeps.append, monotonic=time.monotonic, time=time.time))
     sc = Screen(None)
     assert sc.act({"action": "type", "text": "merhaba", "enter": True}, SHOT) == "typed: merhaba"
     assert sc.act({"action": "key", "keys": "ctrl+s"}, SHOT) == "key: ctrl+s"

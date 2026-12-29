@@ -261,8 +261,10 @@ def test_slash_sessions_and_resume(env, out):
 def test_slash_cwd(env, out):
     cfg, router, ctx, agent = env
     (ctx.cwd / "alt").mkdir()
+    (ctx.cwd / "alt" / "ALICE.md").write_text("Rules of alt.", encoding="utf-8")
+    agent.refresh_memory = lambda force=False: None
     cli.handle_slash("/cwd alt", agent, router, ctx, cfg)
-    assert ctx.cwd.name == "alt"
+    assert ctx.cwd.name == "alt" and "Rules of alt." in agent.messages[0]["content"]
     cli.handle_slash("/cwd yok-boyle", agent, router, ctx, cfg)
     assert ctx.cwd.name == "alt" and "No such folder" in out()
     cli.handle_slash("/cwd", agent, router, ctx, cfg)
@@ -446,6 +448,7 @@ class _FakeAgent:
         self.turns: list[str] = []
         self.result = result
         self.permissions = Permissions("auto")
+        self.checkpoints, self.halt_reason = {}, ""
 
     def run_turn(self, text):
         self.turns.append(text)
@@ -494,9 +497,9 @@ def test_main_repl_path(monkeypatch, workdir):
     agent = _FakeAgent()
     built, _ = _patch_build(monkeypatch, agent)
     seen = {}
-    monkeypatch.setattr(cli, "repl", lambda a, r, c, cfg, resume: seen.update(resume=resume))
+    monkeypatch.setattr(cli, "repl", lambda a, r, c, cfg, resume, first: seen.update(resume=resume, first=first))
     assert cli.main(["ilk", "--resume", "--cwd", str(workdir)]) == 0
-    assert agent.turns == ["ilk"] and seen == {"resume": ""} and built["mode"] == "auto"
+    assert agent.turns == [] and seen == {"resume": "", "first": "ilk"} and built["mode"] == "auto"
 
 
 def test_main_rejects_bad_mode():

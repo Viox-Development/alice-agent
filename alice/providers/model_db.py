@@ -67,7 +67,10 @@ def meta(model: str) -> dict[str, Any]:
         if isinstance(row.get(k), bool):
             out[k] = row[k]
     if row.get("efforts"):
-        out["efforts"] = tuple(str(e) for e in row["efforts"])
+        efforts = {str(e) for e in row["efforts"]}
+        if not efforts & {"medium", "high"}:  # the list marks only what goes beyond the usual three, which it takes for granted
+            efforts |= {"low", "medium", "high"}
+        out["efforts"] = tuple(e for e in ("low", "medium", "high", "xhigh", "max") if e in efforts)
     if row.get("always"):
         out["off"] = False
     elif isinstance(row.get("none"), bool):

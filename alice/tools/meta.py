@@ -129,6 +129,17 @@ class Memory(Tool):
                     return DANGER
         return READ
 
+    # What only looks. Everything else writes a note, a task or a record.
+    READS = frozenset({"note-read", "context", "doctor", "recap", "journey", "triage", "audit", "lint", "history", "session-writes",
+                       "receipt-forget-preview", "scheduled-check", "jev-review", "jev-audit", "--help", "-h", "--version"})
+
+    def changes(self, args: dict[str, Any]) -> bool:
+        argv = args.get("args") or []
+        words = argv.split() if isinstance(argv, str) else [str(a) for a in argv if str(a) != ""]
+        if words and words[0] in ("beyin.py", "beyin"):
+            words = words[1:]
+        return bool(words) and words[0] not in self.READS
+
     def summary(self, args: dict[str, Any]) -> str:
         argv = args.get("args") or []
         return " ".join(str(a) for a in argv[:3]) if isinstance(argv, list) else str(argv)
@@ -442,6 +453,7 @@ class Reflex(Tool):
 
         keys = [keys] if isinstance(keys, str) else keys
         press_first = [press_first] if isinstance(press_first, str) else press_first
+        keys, press_first = (pointed.combined(k) if isinstance(k, list) else k for k in (keys, press_first))
         sees = isinstance((getattr(ctx, "state", None) or {}).get("close_looks"), list)  # a live model that is shown the screen
         if sees and not url:
             target = "desktop"  # the screen the user and the model look at

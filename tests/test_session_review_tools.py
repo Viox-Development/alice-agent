@@ -174,7 +174,7 @@ class FakeReview:
             self.calls.append(("pr_diff", (api, repo, number)))
             return f"PR #{number}: Fix it", "PR DIFF", "abc123"
 
-        def run_review(cfg, router, cwd, title, diff, focus="bugs", verify=True):
+        def run_review(cfg, router, cwd, title, diff, focus="bugs", verify=True, live=None):
             self.calls.append(("review", (title, diff, focus, verify)))
             return self.findings
 

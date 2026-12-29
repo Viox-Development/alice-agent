@@ -19,6 +19,12 @@ from alice.tools import browser, computer, desktop
 from alice.tools.base import ToolError
 
 
+@pytest.fixture(autouse=True)
+def windows_notch(monkeypatch):
+    """One notch of the wheel is 120 on Windows and 1 elsewhere; these tests say it the same on every system."""
+    monkeypatch.setattr("alice.tools.computer.notch", lambda: 120)
+
+
 def test_a_phantom_tab_without_a_position_is_kept():
     assert is_phantom_tab("Button", "New tab", None, [(0, 0, 800, 600)]) is False
 

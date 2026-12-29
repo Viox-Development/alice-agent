@@ -418,7 +418,8 @@ class MacHand(OwnHand):
         if len(plain) != 1:
             raise NotOwn(f"ALICE's own keyboard on macOS presses one key at a time, with Shift, Option, Control or Command; {said} is not that")
         window, key = self._field(), plain[0]
-        if len(key) == 1 and not flags & (CTRL | ALT | CMD):
+        held = seconds is not None and key.lower() in LETTERS  # a letter that is held is a key that is down, not a text
+        if len(key) == 1 and not flags & (CTRL | ALT | CMD) and not held:
             self.api.text(window.pid, key.upper() if flags & SHIFT else key)
             return
         if len(key) == 1 and key.lower() not in LETTERS:

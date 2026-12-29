@@ -14,6 +14,7 @@ holds the app token can't sign this PC out, read a recovery code or approve devi
 
 from __future__ import annotations
 
+import logging
 import platform
 import threading
 import webbrowser
@@ -24,6 +25,8 @@ from typing import Any
 from alice.account import client as cl
 from alice.account import device
 from alice.i18n import _
+
+log = logging.getLogger(__name__)
 
 KIND = "pc"  # this PC runs PC chats: the "hands" of #1050
 INVITE_TTL = 300  # seconds a QR code for a new phone is good (alice/account/api.py)
@@ -560,7 +563,14 @@ class AccountPanel:
             return {"account_fingerprint": c.account_fingerprint()}
         if action == "revoke":
             c = self._need()
-            return {"recovery_code": self._made(c.revoke(text("device"), text("recovery_code")))}
+            out = {"recovery_code": self._made(c.revoke(text("device"), text("recovery_code")))}
+            try:
+                from alice.sync import chats, items
+
+                chats.forget_device(items.ClientIO(c, "devices"), text("device"))
+            except Exception:  # noqa: BLE001 - the device is out; its list of chats is only what it left behind
+                log.warning("the removed device's chat list could not be removed", exc_info=True)
+            return out
         if action == "rotate":  # what a removal that stopped halfway still owes
             return {"recovery_code": self._made(self._need().rotate(text("recovery_code")))}
         if action == "new_recovery":

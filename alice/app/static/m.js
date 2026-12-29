@@ -22,7 +22,7 @@ const S = {
   sid: (() => { try { return localStorage.getItem(AliceBackend.sidKey || "alice.sid") || ""; } catch (e) { return ""; } })(),
   tab: "chat", status: {}, sessions: [], busy: false, pending: new Map(), online: true,
   remote: null, projects: [], images: [], files: [], cur: null, steps: null, notifTab: "pending", lastSeenEvent: 0,
-  taskAsks: [],
+  taskAsks: [], stream: true, echoes: [],
 };
 
 /* ================================================================== helpers */
@@ -152,13 +152,26 @@ function setOnline(v) {
   if (S.online === v) return;
   S.online = v;
   clearTimeout(setOnline._t);
-  if (v) { showOffline(false); return; }
+  if (v) { showOffline(!S.stream && !!setStream.shown); return; }
   setOnline._t = setTimeout(() => { if (!S.online) showOffline(true); }, 1500);
+}
+/* Whether the event stream brings anything is a question of its own: every request that was answered used to say
+   "online" over a stream that had been dead for minutes. */
+function setStream(v) {
+  if (S.stream === v) return;
+  S.stream = v;
+  clearTimeout(setStream._t);
+  setStream.shown = false;
+  if (v) { showOffline(!S.online); return; }
+  setStream._t = setTimeout(() => { setStream.shown = true; if (!S.stream) showOffline(true); }, 4000);
 }
 // The line takes its own room at the top: the page moves down under it, or it would cover the header's buttons.
 function showOffline(on) {
   const bar = $("#offline");
-  if (ALICE_WEB) bar.textContent = waking === -1 ? _("Starting your ALICE…") : AliceBackend.trouble || _("Can't reach ALICE, retrying…");
+  if (showOffline.own === undefined) showOffline.own = bar.textContent;  // whose place this is: the computer, or the cloud
+  if (S.online && !S.stream && waking !== -1) bar.textContent = _("Live updates stopped, connecting again…");
+  else if (ALICE_WEB) bar.textContent = waking === -1 ? _("Starting your ALICE…") : AliceBackend.trouble || _("Can't reach ALICE, retrying…");
+  else bar.textContent = showOffline.own;
   bar.hidden = !on;
   document.body.classList.toggle("is-offline", on);
   if (on) document.body.style.setProperty("--offline-h", Math.ceil(bar.getBoundingClientRect().bottom + 4) + "px");
@@ -175,10 +188,21 @@ function openSheet(build) {
   const sh = $("#sheet"), card = $(".sheet-card", sh);
   atStay(sh);  // opened again while the last one was still on its way out
   card.replaceChildren();
+  card.classList.remove("is-kept");
   build(card);
   sh.hidden = false;
   return new Promise((resolve) => { sheetClose = resolve; });
 }
+/* What is typed into a page that is drawn again by itself (a team, an agent, what waits) is still there afterwards. */
+const TYPED = {};
+function keepTyped(inp, key) {
+  if (TYPED[key]) inp.value = TYPED[key];
+  inp.addEventListener("input", () => { TYPED[key] = inp.value; });
+  return inp;
+}
+const typingIn = (box) => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && box.contains(a); };
+// A sheet with a form of its own (is-kept, web-files.js) is closed by its buttons: a tap beside it or Back would lose the text.
+const sheetKept = () => $("#sheet .sheet-card").classList.contains("is-kept");
 function closeSheet(v) {
   const sh = $("#sheet");
   // the answer goes back at once; only the picture lingers for its way out (unless another sheet opened meanwhile)
@@ -189,7 +213,7 @@ function closeSheet(v) {
   if (f) f(v);
 }
 let onSheetClosed = null;
-$("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(null); });
+$("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet" && !sheetKept()) closeSheet(null); });
 function confirmSheet(title, text, okLabel, danger) {
   return openSheet((c) => {
     c.append(el("h3", "", title));
@@ -261,7 +285,11 @@ function pop(tab) {
 }
 function popAll(tab) { while (STACK[tab].length) pop(tab); }
 window.addEventListener("popstate", () => {
-  if (isShown($("#sheet"))) { closeSheet(null); history.pushState({}, ""); return; }
+  if (isShown($("#sheet"))) {
+    if (!sheetKept()) closeSheet(null);
+    history.pushState({}, "");
+    return;
+  }
   if (isShown($("#viewer"))) { closeViewer(); return; }
   if (overPage) { overPage(); return; }
   if (STACK[S.tab].length) pop(S.tab);
@@ -282,7 +310,7 @@ window.aliceBack = () => {
     if (isShown($("#sheet"))) closeSheet(null); else toast(_("Press Hang up to end the call"));
     return true;
   }
-  if (isShown($("#sheet"))) { closeSheet(null); return true; }
+  if (isShown($("#sheet"))) { if (!sheetKept()) closeSheet(null); return true; }
   if (isShown($("#viewer"))) { closeViewer(); return true; }
   if (STACK[S.tab].length) { pop(S.tab); return true; }
   if (S.tab !== "chat") { show("chat"); return true; }
@@ -334,7 +362,7 @@ const handlers = {
   status: (ev) => (S.sid && ev.session && ev.session !== S.sid ? refreshOwnState() : applyStatus(ev)),
   // /clear on another page (the computer) emptied the chat open here: empty it too.
   cleared: (ev) => { if (ev.sid && ev.sid === S.sid) showCleared(); loadSessions(); },
-  user: (ev) => { if (S.chatBuilt) { addUser(ev.text, ev.images); if (ev.rid) wvMarkReceipt(ev.rid, ev.receipt, ev.text); } },
+  user: (ev) => { if (S.chatBuilt) { if (!echoIsHere(ev)) addUser(ev.text, ev.images); if (ev.rid) wvMarkReceipt(ev.rid, ev.receipt, ev.text); } },
   // a message sent while ALICE works: queued, delivered, read or not delivered (#1397)
   receipt: (ev) => { if (S.chatBuilt) wvMarkReceipt(ev.mid, ev.state); },
   busy: (ev) => { S.busy = !!ev.value; updateComposer(); if (!S.busy) { finishSteps(); loadSessions(); } else showTyping(true); },
@@ -374,6 +402,13 @@ const handlers = {
   ask_choice_done: (ev) => dropPending(ev.id),
   // The server says how a note reads (#1120): the phone keeps the ones that failed or stopped, whatever the language.
   info: (ev) => { if (S.chatBuilt && (ev.level === "err" || ev.level === "warn")) addNode(el("div", "note " + ev.level, ev.text)); },
+  btw: (ev) => {  // a side question: its answer comes beside the work
+    if (!S.chatBuilt) return;
+    if (!ev.pending) for (const n of $$("#msgs .note.btw")) if (n.dataset.q === ev.q) n.remove();
+    const n = el("div", "note btw", ev.pending ? ev.q + " …" : ev.q + "\n" + (ev.a || ""));
+    n.dataset.q = ev.q;
+    addNode(n);
+  },
   project_note: () => loadProjects(),
   team: () => loadProjects(),
   workflow: (ev) => onWorkflow(ev),
@@ -392,7 +427,7 @@ const handlers = {
   call_text: (ev) => callText(ev),
 };
 const CHAT_EVENTS = new Set(["user", "busy", "stream_start", "delta", "stream_reset", "stream_end", "tool_start", "tool_end",
-  "reply", "reaction"]);
+  "reply", "reaction", "thinking", "info", "btw"]);
 let es = null;
 /* The event stream only carries what happens while it is open: a reply that finished while the phone was offline never
    reaches the open chat as events. So when the stream opens again after it was cut, the open chat is read again from its
@@ -406,27 +441,67 @@ async function reconcile() {
   if (S.sid !== sid) return;  // another chat was opened meanwhile: it was read when it opened
   if (st && st.session !== undefined) {
     applyStatus(st);
-    if (!S.busy) finishSteps();  // the turn ended while the stream was cut: no "working" dots left behind
+    if (!S.busy) { finishSteps(); S.cur = null; }  // the turn ended while the stream was cut: no "working" dots left behind
   }
-  await loadHistory();
+  await loadHistory(true);
 }
+/* Is anybody still speaking on the stream? The server says something every 10 to 15 seconds: "beat" on a PC's stream, a
+   comment that the app's own stream passes on as a beat (events.js). An older ALICE sends the page no beat; what it does
+   always send is its status as the first thing, and events while it works. A stream that is "open" and silent is opened
+   again, and until one speaks the chat is read from its history every few seconds. */
+const STREAM = { heard: 0, made: 0, any: false, beats: false, deaf: 0, tick: 0 };
+function streamHeard(beat) {
+  STREAM.heard = Date.now();
+  STREAM.any = true;
+  STREAM.deaf = 0;
+  if (beat) STREAM.beats = true;
+  setStream(true);
+}
+function reopenStream(deaf) {
+  if (deaf) { STREAM.deaf++; setStream(false); }
+  esCut = true;
+  if (es) es.close();
+  clearTimeout(STREAM.again);
+  connect();
+}
+function watchStream() {
+  if (document.hidden || !es) return;
+  const now = Date.now(), quiet = now - STREAM.heard;
+  if (es.readyState === EventSource.OPEN) {
+    const limit = !STREAM.any ? Math.min(60000, 8000 * 2 ** STREAM.deaf) : STREAM.beats ? 40000 : S.busy ? 30000 : Infinity;
+    if (quiet > limit) return reopenStream(true);
+  } else if (es.readyState !== EventSource.CLOSED && now - STREAM.made > (ALICE_WEB ? 90000 : 20000)) return reopenStream(true);
+  if (!S.stream && S.online && (S.busy || S.echoes.length || STREAM.tick++ % 4 === 0)) reconcile();
+}
+setInterval(watchStream, 5000);
 function connect() {
   // The key is not in the address: requests are verified with the HttpOnly cookie set when the page opens (alice/app/phone.py phone_handler).
   es = AliceBackend.events();
+  const mine = es;
+  STREAM.made = STREAM.heard = Date.now();
+  STREAM.any = STREAM.beats = false;
+  if (es.addEventListener) es.addEventListener("beat", () => { if (es === mine) streamHeard(true); });
   es.onopen = () => {
     setOnline(true);
+    STREAM.heard = Date.now();
     if (esCut) { esCut = false; reconcile(); }
     loadWorkflows();
     if (AliceBackend.outbox && AliceBackend.outbox.pending) AliceBackend.outbox.kick();
   };
   es.onerror = () => {
+    if (es !== mine) return;  // another one took its place
     esCut = true;
-    setOnline(false);
-    if (es.readyState === EventSource.CLOSED) { es.close(); if (ALICE_WEB) api("/api/hello"); setTimeout(connect, 2500); }
+    STREAM.any = STREAM.beats = false;
+    STREAM.made = Date.now();
+    setStream(false);
+    api("/api/hello");  // is ALICE out of reach, or only the stream? The answer says so (setOnline)
+    if (es.readyState === EventSource.CLOSED) { es.close(); clearTimeout(STREAM.again); STREAM.again = setTimeout(connect, 2500); }
   };
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch (e) { return; }
+    if (es !== mine) return;
+    streamHeard(ev.type === "beat");
     // Another chat's stream (a background chat, a phone call) must not be written into the open chat.
     if (CHAT_EVENTS.has(ev.type) && ev.sid && S.sid && ev.sid !== S.sid) return;
     const h = handlers[ev.type];
@@ -434,13 +509,14 @@ function connect() {
   };
 }
 // home address or relay: when the app's backend moves, the event stream follows it
-AliceBackend.onChange(() => { if (es) es.close(); connect(); });
+AliceBackend.onChange(() => reopenStream());
 /* The phone keeps its own open chat (S.sid). It used to follow the computer's front chat: starting a new chat on the phone
    switched the computer to it too, and switching chats on the computer sent the phone's message there. */
 function setSid(sid) {
   const changed = S.sid !== (sid || "");
   S.sid = sid || "";
   if (S.sid) S.draftId = "";
+  if (changed) S.cur = null;  // the half-written reply was the other chat's
   if (changed) wfReset();  // another chat has other workflows
   if (changed && S.sid) refreshOwnState();  // and its own model and mode
   try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
@@ -640,7 +716,8 @@ async function modelSheet(full) {
   const v = await pickSheet("Model", "", opts, all && all.pinned ? all.pinned : "reset");
   if (!v) return;
   if (v === "more") return modelSheet(true);
-  await api("/api/model", { role: "brain", ref: v, sid: S.sid });
+  const r = await api("/api/model", { role: "brain", ref: v, sid: S.sid });
+  if (!r || r.ok === false) return toast((r && r.error) || _("Could not save"));
   applyStatus(await api(stateUrl()));
   toast(v === "reset" ? _("Automatic choice") : _("Model: {name}", { name: shortModel(v) }));
 }
@@ -815,19 +892,86 @@ function renderHistoryBatch(items) {
 /* Each read of a chat's messages gets a number. An answer that comes back after a newer read was started, or after
    another chat was opened, is thrown away before it touches anything: a slow answer for chat A arriving after B was
    opened used to replace B's messages under B's name (#1291). */
-let historyGen = 0;
-async function loadHistory() {
+let historyGen = 0, historyShown = "";
+/* What was sent shows at once, and is one bubble also when the stream, or the history, brings it as well. An ALICE of this
+   version names the message (mid); of an older one it is known by its words. */
+const echoHere = (e) => !e.sid || e.sid === S.sid;
+const echoRows = (e) => $$(".turn-user", $("#msgs")).filter((r) => !r.dataset.queued && (r.dataset.say === e.say || (e.files && String(r.dataset.say || "").startsWith(e.say))));
+function echoShow(e) {
+  addUser(e.say, e.images);
+  e.row = $$(".turn-user", $("#msgs")).pop();
+}
+function echoSend(mid, sid, text, images, files) {
+  if (!S.chatBuilt || !mid || text.startsWith("/")) return;
+  const e = { mid, sid, say: text || files.map((f) => f.name || _("File")).join(", "), images, files: files.length, sent: 0 };
+  e.seen = echoRows(e).length;
+  echoShow(e);
+  if (e.row) e.row.classList.add("at-in");
+  S.echoes.push(e);
+}
+function echoForget(mid) {
+  const e = S.echoes.find((x) => x.mid === mid);
+  if (e) S.echoes = S.echoes.filter((x) => x !== e);
+  return e;
+}
+function echoRefused(mid) {
+  const e = echoForget(mid);
+  if (e && e.row) e.row.remove();
+}
+// The server has it. Its event comes within a moment; when it doesn't, the stream is dead, whatever it says it is.
+function echoTaken(mid, sid) {
+  const e = S.echoes.find((x) => x.mid === mid), at = Date.now(), on = es;
+  if (e) { e.sent = at; if (!e.sid) e.sid = sid || S.sid; }
+  setTimeout(() => { if (es === on && STREAM.heard < at && !document.hidden) reopenStream(true); }, 5000);
+}
+const echoDone = [];
+function echoIsHere(ev) {
+  const mid = ev.mid || ev.client_message_id || ev.rid;
+  if (mid && echoDone.includes(mid)) return true;  // the history brought it already
+  const e = S.echoes.find((x) => (mid ? x.mid === mid : echoHere(x) && (x.say === ev.text || (x.files && String(ev.text || "").startsWith(x.say)))));
+  if (!e) return false;
+  echoForget(e.mid);
+  if (!e.row || e.row.isConnected === false) return false;
+  if (e.row.dataset.say === (ev.text || "")) return true;
+  e.row.remove();  // with files its words are the server's
+  return false;
+}
+// After the chat was drawn from its history: what the history doesn't have yet goes back under it.
+function echoAgain() {
+  for (const e of S.echoes.slice()) {
+    if (!echoHere(e)) continue;
+    if (echoRows(e).length > e.seen || (e.sent && Date.now() - e.sent > 60000)) {
+      echoForget(e.mid);
+      echoDone.push(e.mid);
+      if (echoDone.length > 50) echoDone.shift();
+    } else echoShow(e);
+  }
+}
+/* again: the chat is on screen and is only brought up to date. Nothing new: nothing is drawn. Somebody who reads further
+   up stays where they are. */
+async function loadHistory(again) {
   const sid = S.sid || "", gen = ++historyGen;
   const stale = () => gen !== historyGen || (S.sid || "") !== sid;
   // brief: tool calls come without their results, which the phone never shows
   const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(sid));
   if (stale()) return false;
+  if (again && (!h || h.ok === false)) return false;  // no answer: what is on screen stays
   allHistoryItems = Array.isArray(h) ? h : ((h && h.messages) || []);
-  historyRenderCount = 80;
+  const shown = sid + JSON.stringify(allHistoryItems);
+  if (again && shown === historyShown) return true;
+  historyShown = shown;
+  const sc = $("#chatScroll"), top = again && sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > 160 ? sc.scrollTop : null;
+  if (!again) historyRenderCount = 80;
   renderHistoryBatch(allHistoryItems);
+  echoAgain();
+  const last = allHistoryItems.length ? allHistoryItems[allHistoryItems.length - 1] : null;
+  if (S.cur && S.cur.text) {  // a reply half written: it is in the history by now, or goes on under it
+    if (last && last.type === "assistant" && String(last.text || "").startsWith(S.cur.text.trim())) S.cur = null;
+    else { S.cur.el = addNode(el("div", "a cursor")); renderCur(S.cur); }
+  }
   await drawQueued();
   if (stale()) return false;
-  stick(true);
+  if (top === null) stick(true); else sc.scrollTop = top;
   return true;
 }
 /* The outbox (backend.js): messages written while the backend couldn't be reached wait on the phone, under the open
@@ -1152,15 +1296,37 @@ async function send() {
       } else if (!n || !n.unreachable) { toast((n && n.error) || _("Could not open a new chat")); return; } else r = n;
     }
     // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
+    // It shows at once, and the box is free for the next one; what wasn't taken goes back into it.
+    const early = !r && !text.startsWith("/");
+    if (early) {
+      echoSend(mid, sid, text, images, held);
+      if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
+      S.images = S.images.filter((x) => !images.includes(x));
+      S.files = S.files.filter((x) => !held.includes(x));
+      drawAttachments();
+      updateComposer();
+    }
+    const giveBack = () => {
+      if (!early) return;
+      echoRefused(mid);
+      if (S.sid === sid || !sid) {
+        ta.value = ta.value ? draft + "\n" + ta.value : draft;
+        S.images = images.concat(S.images);
+        S.files = held.concat(S.files);
+        autosize(ta); drawAttachments(); updateComposer();
+      } else { try { navigator.clipboard.writeText(draft); } catch (e) { /* no clipboard */ } }
+    };
     if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
     if (r && r.unreachable && OB && mid) {
       try { await OB.add({ id: mid, sid, draftId, text, seq }); }
-      catch (e) { toast(_("Could not save this message on the phone; the draft was kept")); return; }
+      catch (e) { giveBack(); toast(_("Could not save this message on the phone; the draft was kept")); return; }
+      if (early) echoRefused(mid);  // it stands among the queued ones now
       if (waiting) OB.kick();
       else toast(_("Queued: it goes out when the connection is back"));
-    } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
+    } else if (!r || !r.ok) { giveBack(); toast((r && r.error) || _("could not send")); return; }
+    else if (early) echoTaken(mid, r.sid);
     // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
-    if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
+    if (!early && ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
     S.images = S.images.filter((x) => !images.includes(x));
     S.files = S.files.filter((x) => !held.includes(x));
     drawAttachments();
@@ -1485,9 +1651,15 @@ $("#audioPick").addEventListener("change", (e) => {
 });
 async function transcribeAndSend(blob, put) {
   toast(_("Transcribing…"));
+  const sid = S.sid;
   const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
   const r = await api("/api/transcribe", { audio: b64, mime: blob.type || "audio/webm" });
   if (!r || !r.ok || !r.text) return toast((r && r.error) || _("Couldn't make out the audio"));
+  if (!put && S.sid !== sid) {  // said to the chat before: written down here, but not sent to this one
+    const ta = $("#q");
+    if (ta) { ta.value = (ta.value ? ta.value + " " : "") + r.text; autosize(ta); updateComposer(); }
+    return toast(_("You opened another chat meanwhile, so it wasn't sent"));
+  }
   (put || putAndSend)(r.text);
 }
 function putAndSend(text) {
@@ -1512,7 +1684,7 @@ async function loadProjects() {
   b.textContent = waiting;
   if (S.tab === "proj" && !STACK.proj.length) drawProjects();
   const top = STACK.proj[STACK.proj.length - 1];
-  if (S.tab === "proj" && top && top.refresh) top.refresh();
+  if (S.tab === "proj" && top && top.refresh && !typingIn(document.body)) top.refresh();
   updateBellBadge();
 }
 function renderProjects() {}  // dm-create.js has it
@@ -1522,7 +1694,7 @@ function askBox(pid, q) {
   const p = el("div");
   p.append(el("b", "", _("{name} asks: ", { name: q.member || "Alice" })), document.createTextNode(q.text));
   const row = el("div", "ans");
-  const inp = el("input");
+  const inp = keepTyped(el("input"), "project:" + pid + ":" + q.id);
   inp.placeholder = _("Your answer…");
   const go = el("button", "", _("Send"));
   const sendIt = async () => {
@@ -1614,7 +1786,7 @@ function openProject(p) {
     };
     entry.refresh = draw;
     draw();
-    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden) draw(); }, 6000);
+    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden && !typingIn(body)) draw(); }, 6000);
     entry.onClose = () => clearInterval(t);
   }, _("Projects"));
 }
@@ -1637,7 +1809,7 @@ function openMember(p, m) {
         const t = inp.value.trim();
         if (!t) return;
         inp.value = "";
-        await projAct(p.id, "send", m.name, t);
+        if (!(await projAct(p.id, "send", m.name, t)) && !inp.value) inp.value = t;
       }, "up");
       go.setAttribute("aria-label", _("Send"));
       inp.setAttribute("aria-label", inp.placeholder);
@@ -1648,16 +1820,18 @@ function openMember(p, m) {
     const draw = async () => {
       const d = await api(`/api/project?id=${encodeURIComponent(p.id)}&member=${encodeURIComponent(m.name)}`);
       if (!d || !d.id) return;
+      // At the end it follows what comes; further up something is being read, and it stays there.
+      const at = body.childElementCount && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
       body.replaceChildren();
       const mem = d.member || (d.members || []).find((x) => x.name === m.name) || m;
       if (mem.task) body.appendChild(el("p", "goal", mem.task));
       if (mem.status === "review") {
         const rv = el("div", "review");
         rv.appendChild(el("p", "", _("The work is done and awaiting review. Alice is reviewing too; you can make the call if you like.")));
-        const fb = el("textarea");
+        const fb = keepTyped(el("textarea"), "review:" + p.id + ":" + m.name);
         fb.placeholder = _("If you want changes, what's missing?");
         const row = el("div", "btns");
-        row.append(btn("btn", _("Request changes"), async () => { const t = fb.value.trim(); if (!t) { fb.focus(); return toast(_("Write what's missing first")); } projAct(p.id, "revise", m.name, t); }),
+        row.append(btn("btn", _("Request changes"), async () => { const t = fb.value.trim(); if (!t) { fb.focus(); return toast(_("Write what's missing first")); } if (await projAct(p.id, "revise", m.name, t)) delete TYPED["review:" + p.id + ":" + m.name]; }),
           btn("btn acc", _("Approve"), () => projAct(p.id, "approve", m.name)));
         rv.append(fb, row);
         body.appendChild(rv);
@@ -1675,11 +1849,11 @@ function openMember(p, m) {
         }
         body.appendChild(f);
       }
-      body.scrollTop = body.scrollHeight;
+      body.scrollTop = at < 0 ? body.scrollHeight : at;
     };
     entry.refresh = draw;
     draw();
-    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden) draw(); }, 5000);
+    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden && !typingIn(body)) draw(); }, 5000);
     entry.onClose = () => clearInterval(t);
   }, p.title && p.title.length < 18 ? p.title : _("Project"));
 }
@@ -1751,8 +1925,8 @@ function renderPc() {
     btn("", _("Lock"), () => remote("lock")),
     btn("", _("Sleep"), async () => { if (await confirmSheet(_("Put it to sleep?"), _("The computer sleeps, and so does ALICE."), _("Sleep"))) remote("sleep"); }),
     btn("", "HUD", () => remote("hud")),
-    btn("d", _("Close"), async () => {
-      if (await confirmSheet(_("Shut down the computer?"), _("It shuts down after 60 seconds; you can cancel in that time."), _("Close"), true) && await remote("shutdown")) banner.hidden = false;
+    btn("d", _("Shut down"), async () => {
+      if (await confirmSheet(_("Shut down the computer?"), _("It shuts down after 60 seconds; you can cancel in that time."), _("Shut down"), true) && await remote("shutdown")) banner.hidden = false;
     }),
   );
   body.append(hero, tele, np, wins, cmd, cacts, banner, power);
@@ -2030,7 +2204,7 @@ function drawTaskAsks(body) {
     const acts = el("div", "acts");
     acts.append(btn("go", _("Approve"), () => answer("approve")), btn("no", _("Deny"), () => answer("reject")));
     const ans = el("div", "ans");
-    const inp = el("input");
+    const inp = keepTyped(el("input"), "task:" + a.id);
     inp.placeholder = _("Write an answer or a change");
     const go = btn("", _("Send"), () => { const t = inp.value.trim(); if (t) answer("reply", t); });
     ans.append(inp, go);
@@ -2066,6 +2240,28 @@ function who(text, ts) {
   if (ts) w.appendChild(el("span", "t", rel(ts)));
   return w;
 }
+// The answers to a question of hers: one tap, or several picks and Send when it takes several.
+function choiceOpts(p, done) {
+  const opts = el("div", "opts" + (p.multi ? " many" : ""));  // of several, filled means picked
+  const picked = p.picked || (p.picked = new Set());
+  const say = async (answer) => {
+    if (done) done(true);
+    const r = await api("/api/choice", { id: p.id, answer });
+    if (!r || r.ok === false) { if (done) done(false); return toast((r && r.error) || _("Could not send")); }  // still to be answered
+    dropPending(p.id);
+  };
+  for (const o of p.options || []) {
+    const b = btn(picked.has(o) ? "on" : "", String(o).split(" — ")[0], () => {
+      if (!p.multi) return say(o);
+      picked.has(o) ? picked.delete(o) : picked.add(o);
+      b.classList.toggle("on", picked.has(o));
+      b.setAttribute("aria-pressed", String(picked.has(o)));
+    });
+    if (p.multi) b.setAttribute("aria-pressed", String(picked.has(o)));
+    opts.appendChild(b);
+  }
+  return { opts, send: (more) => { const t = [...picked, more || ""].filter(Boolean).join(", "); if (t) say(t); } };
+}
 async function drawPending(body) {
   drawTaskAsks(body);
   const items = [...S.pending.values()].sort((a, b) => b.at - a.at);
@@ -2073,15 +2269,11 @@ async function drawPending(body) {
     const box = el("div", "ask2");
     if (p.kind === "choice") {
       box.append(who(_("ALICE asks"), p.at), el("p", "", p.question));
-      const opts = el("div", "opts");
-      for (const o of p.options || []) {
-        const label = String(o).split(" — ")[0];
-        opts.appendChild(btn("", label, async () => { box.classList.add("done"); await api("/api/choice", { id: p.id, answer: o }); dropPending(p.id); }));
-      }
+      const { opts, send } = choiceOpts(p, (on) => box.classList.toggle("done", on));
       const ans = el("div", "ans");
-      const inp = el("input");
+      const inp = keepTyped(el("input"), "choice:" + p.id);
       inp.placeholder = _("Write another answer");
-      const go = btn("", _("Send"), async () => { const t = inp.value.trim(); if (!t) return; await api("/api/choice", { id: p.id, answer: t }); dropPending(p.id); });
+      const go = btn("", _("Send"), () => send(inp.value.trim()));
       ans.append(inp, go);
       box.append(opts, ans);
     } else {
@@ -2091,9 +2283,9 @@ async function drawPending(body) {
       txt.textContent = send ? _("I'll send this:") : (PERM_TEXT[p.name] || _("I want to do this:"));
       box.append(txt, el("code", "", p.summary || p.name));
       const acts = el("div", "acts");
-      const answer = async (a) => { box.classList.add("done"); const r = await api("/api/permission", { id: p.id, answer: a }); if (!r || r.ok === false) toast((r && r.error) || _("failed")); dropPending(p.id); };
+      const answer = async (a) => { box.classList.add("done"); const r = await api("/api/permission", { id: p.id, answer: a }); if (!r || r.ok === false) { box.classList.remove("done"); return toast((r && r.error) || _("failed")); } dropPending(p.id); };
       acts.append(btn("go", send ? _("Send") : _("Allow"), () => answer("y")), btn("no", _("Deny"), () => answer("n")));
-      if (!send && p.risk !== "danger") acts.appendChild(btn("more", _("Always in this session ›"), () => answer("a")));
+      if (!send && p.risk !== "danger" && !p.pill) acts.appendChild(btn("more", _("Always in this session ›"), () => answer("a")));
       box.appendChild(acts);
     }
     body.appendChild(box);
@@ -2105,7 +2297,7 @@ async function drawPending(body) {
       const box = el("div", "ask2");
       box.append(who(_("Project · {title}", { title: p.title || "" }), p.updated), el("p", "", (q.member ? _("{name} asks: ", { name: q.member }) : "") + q.text));
       const ans = el("div", "ans");
-      const inp = el("input");
+      const inp = keepTyped(el("input"), "project:" + p.id + ":" + q.id);
       inp.placeholder = _("Your answer…");
       const go = btn("", _("Send"), async () => {
         const t = inp.value.trim();
@@ -2190,7 +2382,7 @@ function drawCall() {
   orb.append(el("i", "r1"), el("i", "r2"), img);
   orb.addEventListener("click", () => { if (c.state === "active") { haptic(14); bargeIn(); } });
   const perm = [...S.pending.values()].find((p) => p.sid && p.sid === c.sid);
-  const mode = el("div", "c-mode", c.state === "ringing" ? "" : perm ? _("Waiting for your approval") : { listening: c.muted ? _("Microphone off") : _("Listening"), thinking: _("Thinking…"),
+  const mode = el("div", "c-mode", c.state === "ringing" ? "" : perm ? (perm.kind === "choice" ? _("ALICE asks") : _("Waiting for your approval")) : { listening: c.muted ? _("Microphone off") : _("Listening"), thinking: _("Thinking…"),
     speaking: _("Speaking · tap to interrupt"), idle: "" }[c.mode || "idle"] || "");
   const said = el("div", "c-said", c.caption || "");
   const heard = el("div", "c-heard", c.heard ? "“" + c.heard + "”" : "");
@@ -2220,9 +2412,20 @@ function callBtn(icon, label, cls, fn) {
 function callPermission(p) {
   const box = el("div", "c-perm");
   box.append(el("small", "", PERM_TEXT[p.name] || _("Asks for permission")), el("code", "", p.summary || p.question || ""));
+  if (p.kind === "choice") {  // a question, not a permission: "y" was sent as its answer
+    const { opts, send } = choiceOpts(p);
+    box.appendChild(opts);
+    if (p.multi) box.appendChild(btn("btn p", _("Send"), () => send()));
+    return box;
+  }
+  const say = async (answer) => {  // it stays until the answer has arrived
+    const r = await api("/api/permission", { id: p.id, answer });
+    if (!r || r.ok === false) return toast((r && r.error) || _("failed"));
+    dropPending(p.id);
+  };
   const row = el("div", "btns");
-  row.append(btn("btn", _("Deny"), () => api("/api/permission", { id: p.id, answer: "n" }).then(() => dropPending(p.id))),
-    btn("btn p", _("Allow"), () => api("/api/permission", { id: p.id, answer: "y" }).then(() => dropPending(p.id))));
+  row.append(btn("btn", _("Deny"), () => say("n")),
+    btn("btn p", _("Allow"), () => say("y")));
   box.appendChild(row);
   return box;
 }
@@ -2347,7 +2550,11 @@ function playNext() {
 function speakText(text, done) {
   if (NATIVE && NATIVE.speak) {
     window.aliceSpoke = () => { window.aliceSpoke = null; done(); };
-    try { NATIVE.speak(text); return; } catch (e) { /* yok */ }
+    try {
+      if (NATIVE.voiceLanguage) NATIVE.voiceLanguage(S.status.speech_tag || ALICE_LOCALE);
+      NATIVE.speak(text);
+      return;
+    } catch (e) { /* yok */ }
   }
   if (ALICE_WEB && webSpeak(text, done)) return;
   setTimeout(done, Math.min(8000, 600 + text.length * 55));
@@ -2907,12 +3114,15 @@ const RENDER = {
   bell: renderBell,
   more: () => renderMore(),  // dm-more.js
 };
+let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) return;
+  if (document.hidden) { hiddenAt = Date.now(); return; }
   webStarting();
+  // Android stops the page's timers and may drop its connections while another app is in front, without a word.
+  if (Date.now() - hiddenAt > 30000 || !S.stream) reopenStream();
   if (CALL && CALL.state === "ringing" && CALL.outbound) { try { NATIVE && NATIVE.ring && NATIVE.ring(true); } catch (e) { /* yok */ } }
   if (S.tab === "pc") { refreshPc(); grabShot(); }
-  api(stateUrl()).then(applyStatus);
+  if (S.chatBuilt && S.sid) reconcile(); else api(stateUrl()).then(applyStatus);
   loadProjects();
   loadTaskAsks();
   loadWorkflows();

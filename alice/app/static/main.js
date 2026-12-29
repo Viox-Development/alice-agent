@@ -131,6 +131,10 @@ function connect() {
       if (ev.sid) onBackground(ev);
       return;
     }
+    if (ev.type === "chat_deleted") {  // what is written on in it would not be kept
+      if (ev.id !== S.status.session) return void loadSessions();
+      return void leaveDeleted(ev.id).then((ok) => { if (ok) toast(_("That chat was deleted, so this is a new one")); });
+    }
     // Events of a chat running in the background aren't drawn into the chat in front; it is only notified.
     if (ev.sid && S.status.session && ev.sid !== S.status.session) return onBackground(ev);
     // On the web another tab may have opened another chat: what comes without a chat is about that one, not this tab's.
@@ -211,8 +215,10 @@ function onBackground(ev) {
     if (document.hidden) { hiddenAt = Date.now(); return; }
     if (!hiddenAt || Date.now() - hiddenAt < 20 * 60 * 1000 || S.busy) return;
     hiddenAt = 0;
+    if (isCloud()) return;  // the computer would sum up its own chat
+    const asked = chatKey();
     const r = await api("/api/recap").catch(() => null);
-    if (!r || !r.text) return;
+    if (!r || !r.text || asked !== chatKey()) return;
     const card = el("div", "btw-card recap");
     card.append(el("div", "btw-q", _("While you were away")), el("div", "btw-a", r.text));
     add(card);

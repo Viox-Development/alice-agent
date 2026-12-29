@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from alice import hosts
+from alice.modes import policy
 from alice.tools.base import COMPUTER, DANGER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -139,7 +140,7 @@ class Media(Tool):
     risk = COMPUTER
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        return DANGER if args.get("action") == "shutdown_in" else COMPUTER
+        return {"shutdown_in": DANGER, "now": READ}.get(str(args.get("action")), COMPUTER)
 
     def run(self, ctx: ToolContext, action: str, times: int = 5, percent: int | None = None,
             minutes: float | None = None) -> ToolResult:
@@ -148,11 +149,11 @@ class Media(Tool):
         if action == "set_volume":
             if percent is None:
                 raise ToolError("percent is required")
-            return ToolResult(media.set_volume(percent))
+            return _said(media.set_volume(percent))
         if action in ("pause_in", "shutdown_in"):
             if not minutes or minutes <= 0:
                 raise ToolError("minutes is required")
-            return ToolResult(media.pause_in(minutes) if action == "pause_in" else media.shutdown_in(minutes))
+            return _said(media.pause_in(minutes) if action == "pause_in" else media.shutdown_in(minutes))
         if action == "cancel_shutdown":
             return ToolResult(media.cancel_shutdown())
         from alice.extras import nowplaying
@@ -165,7 +166,15 @@ class Media(Tool):
 
             time.sleep(0.7)
             return ToolResult(f"done; now: {nowplaying.describe(nowplaying.now())}")
-        return ToolResult(media.key(action, times if action.startswith("volume") else 1))
+        return _said(media.key(action, times if action.startswith("volume") else 1))
+
+
+def _said(text: str) -> ToolResult:
+    """What media.py answers, with "didn't work" as the error it is."""
+    from alice.i18n import _
+
+    failed = {_("didn't work"), _("playerctl is missing"), _("pactl is missing"), _("could not set the shutdown timer")}
+    return ToolResult(text, is_error=text in failed)
 
 
 YT_VIDEO = re.compile(r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"', re.S)
@@ -199,7 +208,7 @@ def youtube_search(query: str, limit: int = 5, client: httpx.Client | None = Non
             c.close()
     out: list[tuple[str, str]] = []
     for vid, title in YT_VIDEO.findall(r.text):
-        if vid not in (v for _, v in out):
+        if vid not in (v for _n, v in out):
             try:
                 title = json.loads(f'"{title}"')
             except ValueError:
@@ -244,8 +253,12 @@ class YouTube(Tool):
 
     def run(self, ctx: ToolContext, action: str, query: str | None = None, url: str | None = None,
             index: int = 1, at: int | None = None) -> ToolResult:
+        from alice.modes.background import quiet
         from alice.tools.desktop import current_tab_url, navigate_tab
 
+        behind = policy.current_mode(ctx) == "background"  # no window comes to the front then
+        if action == "seek" and behind:
+            raise policy.BackgroundRefusalError("youtube", "seek")
         if action == "seek":
             if at is None:
                 raise ToolError("seek needs at (seconds)")
@@ -271,7 +284,8 @@ class YouTube(Tool):
             title = url
         if at:
             url = with_time(url, at)
-        return ToolResult(f"playing: {title}. {navigate_tab(url)}")
+        said = quiet.windows(ctx, "navigate", None, url) if behind else navigate_tab(url)
+        return ToolResult(f"playing: {title}. {said}")
 
 
 TOOLS = [Notes(), Report(), Weather(), Media(), YouTube()]

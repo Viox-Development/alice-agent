@@ -118,6 +118,7 @@
     document.addEventListener("visibilitychange", refresh);
   }
 
+  window.buddyHidden = hidden;
   window.buddyShow = () => { setHidden(false); refresh(); };
   window.buddyRefresh = refresh;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);

@@ -35,10 +35,17 @@ function sameSecret(a, b) {
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 }
-const OFFLINE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const OFFLINE = {
+  en: ["The computer is offline", "The computer ALICE runs on isn't connected to the relay right now.<br>It may be off or without internet.", "Try again"],
+  tr: ["Bilgisayar çevrimdışı", "ALICE'in çalıştığı bilgisayar şu an aktarma sunucusuna bağlı değil.<br>Kapalı ya da internetsiz olabilir.", "Yeniden dene"],
+};
+function offline(req) {
+  const lang = /^tr\b/i.test(req.headers.get("Accept-Language") || "") ? "tr" : "en", [title, text, again] = OFFLINE[lang];
+  return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ALICE</title><body style="font:16px system-ui;background:#0d0f14;color:#e8e8ea;display:grid;place-items:center;height:90vh;text-align:center">
-<div><h2>Bilgisayar çevrimdışı</h2><p>ALICE'in çalıştığı bilgisayar şu an aktarma sunucusuna bağlı değil.<br>Kapalı ya da internetsiz olabilir.</p>
-<button onclick="location.reload()" style="font:inherit;padding:10px 18px;border-radius:10px;border:0">Yeniden dene</button></div>`;
+<div><h2>${title}</h2><p>${text}</p>
+<button onclick="location.reload()" style="font:inherit;padding:10px 18px;border-radius:10px;border:0">${again}</button></div>`;
+}
 
 export class Hub {
   constructor(state, env) {
@@ -62,13 +69,13 @@ export class Hub {
     const pc = this.pc();
     if (!pc) {
       const wantsHtml = (req.headers.get("Accept") || "").includes("text/html");
-      return wantsHtml ? new Response(OFFLINE, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } })
-        : json({ ok: false, error: "bilgisayar çevrimdışı", offline: true }, 503);
+      return wantsHtml ? new Response(offline(req), { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } })
+        : json({ ok: false, error: "the computer is offline", offline: true }, 503);
     }
     let body = null;
     if (req.method !== "GET" && req.method !== "HEAD") {
       body = new Uint8Array(await req.arrayBuffer());
-      if (body.length > MAX_BODY) return json({ ok: false, error: "gövde çok büyük" }, 413);
+      if (body.length > MAX_BODY) return json({ ok: false, error: "the request is too large" }, 413);
     }
     const headers = {};
     for (const [k, v] of req.headers) if (!DROP_REQ.has(k.toLowerCase())) headers[k] = v;
@@ -84,7 +91,7 @@ export class Hub {
       pc.send(JSON.stringify({ t: "bend", rid }));
     } catch (e) {
       this.pending.delete(rid);
-      return json({ ok: false, error: "bilgisayara iletilemedi" }, 502);
+      return json({ ok: false, error: "could not be passed on to the computer" }, 502);
     }
     const timer = setTimeout(() => gotHead({ s: 504, h: {}, timeout: true }), HEAD_TIMEOUT);
     const h = await head;
@@ -92,7 +99,7 @@ export class Hub {
     if (h.timeout || h.gone) {
       this.pending.delete(rid);
       try { pc.send(JSON.stringify({ t: "cancel", rid })); } catch (e) { /* closed */ }
-      return json({ ok: false, error: h.gone ? "bilgisayar bağlantısı koptu" : "bilgisayar cevap vermedi" }, h.gone ? 502 : 504);
+      return json({ ok: false, error: h.gone ? "the connection to the computer was lost" : "the computer did not answer" }, h.gone ? 502 : 504);
     }
     const out = new Headers();
     for (const [k, v] of Object.entries(h.h || {})) if (!DROP_RES.has(k.toLowerCase())) out.append(k, v);
@@ -105,9 +112,9 @@ export class Hub {
   }
 
   connectPc(req) {
-    if ((req.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return json({ ok: false, error: "WebSocket gerekli" }, 426);
-    if (!sameSecret(req.headers.get("X-Relay-Key"), this.env.PC_KEY)) return json({ ok: false, error: "yetkisiz" }, 401);
-    for (const old of this.state.getWebSockets("pc")) { try { old.close(4000, "yeni bağlantı"); } catch (e) { /* gone */ } }
+    if ((req.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return json({ ok: false, error: "WebSocket required" }, 426);
+    if (!sameSecret(req.headers.get("X-Relay-Key"), this.env.PC_KEY)) return json({ ok: false, error: "not allowed" }, 401);
+    for (const old of this.state.getWebSockets("pc")) { try { old.close(4000, "new connection"); } catch (e) { /* gone */ } }
     this.failAll();
     const [client, server] = Object.values(new WebSocketPair());
     this.state.acceptWebSocket(server, ["pc"]);

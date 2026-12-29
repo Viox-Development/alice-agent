@@ -5,13 +5,28 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import time
+from pathlib import Path
 from typing import Any
 
 from alice.tools.base import DANGER, EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.tools.shell import IS_WIN, NO_WINDOW, is_dangerous, kill_tree
 from alice import runtime
+
+
+def _project_python(folder: Path) -> str:
+    """The Python the project's tests run with: its own environment, else ALICE's when that has pytest, else the one on
+    the PATH. ALICE's own environment doesn't have the project's packages."""
+    import importlib.util
+
+    for name in (".venv", "venv"):
+        for exe in ("Scripts/python.exe", "bin/python"):
+            if (folder / name / exe).is_file():
+                return str(folder / name / exe)
+    other = None if importlib.util.find_spec("pytest") else shutil.which("python3" if not IS_WIN else "python")
+    return other or str(runtime.console_python())
 
 
 class AppState(Tool):
@@ -70,14 +85,10 @@ class AppState(Tool):
         if section in ("all", "config"):
             out.append("### Configuration summary")
             cfg = ctx.config
-            brain_val = getattr(cfg, "brain", None)
-            if brain_val and isinstance(brain_val, (list, tuple)):
-                model_str = brain_val[0] if brain_val else "default"
-            else:
-                roles = getattr(cfg, "roles", None)
-                chain = (roles.get("brain") if roles else None) or "default"
-                # roles.brain is a fallback chain (a list); show it as names, not a Python list.
-                model_str = ", ".join(map(str, chain)) if isinstance(chain, (list, tuple)) else str(chain)
+            roles = getattr(cfg, "roles", None)
+            chain = (roles.get("brain") if roles else None) or "default"
+            # roles.brain is a fallback chain (a list); show it as names, not a Python list.
+            model_str = ", ".join(map(str, chain)) if isinstance(chain, (list, tuple)) else str(chain)
             out.append(f"Model: {model_str}")
             out.append(f"Working folder: {ctx.cwd}")
             out.append(f"ALICE Home: {os.environ.get('ALICE_HOME', '~/.alice')}")
@@ -213,15 +224,14 @@ class TestRun(Tool):
         env["PYTHONIOENCODING"] = "utf-8"
         
         # Windows PowerShell / forced UTF-8 (similar to the logic in shell.py)
-        argv = [str(runtime.console_python()), "-m", "pytest"] if command == "pytest" else [command]
+        argv = [_project_python(Path(wd)), "-m", "pytest"] if command == "pytest" else [command]
         if command == "pytest" and path:
             argv.append(path)
         elif command != "pytest":
             # Custom command: run it through the shell (like shell_argv)
-            if IS_WIN:
-                argv = ["powershell", "-NoProfile", "-Command", full_command]
-            else:
-                argv = ["/bin/bash", "-c", full_command]
+            from alice.tools.shell import shell_argv
+
+            argv = shell_argv(full_command)  # the same shell as run_command
 
         from alice import sandbox
 
@@ -230,13 +240,19 @@ class TestRun(Tool):
         try:
             pop = subprocess.Popen(argv, cwd=wd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    env=env, creationflags=NO_WINDOW if IS_WIN else 0)
+            from alice.tools.shell import track_foreground
+
             try:
-                stdout, stderr = pop.communicate(timeout=timeout)
+                with track_foreground(ctx, pop):  # Stop ends it
+                    stdout, stderr = pop.communicate(timeout=timeout)
                 returncode = pop.returncode
             except subprocess.TimeoutExpired:
                 kill_tree(pop.pid)
-                pop.communicate()
-                return ToolResult(f"TEST TIMEOUT ({timeout} s): {full_command}", is_error=True)
+                stdout, stderr = pop.communicate()
+                seen = (stdout + stderr).decode("utf-8", errors="replace").strip()
+                return ToolResult(f"TEST TIMEOUT ({timeout} s): {full_command}" + (f"\n{seen[-4000:]}" if seen else ""), is_error=True)
+            if ctx.cancelled():
+                return ToolResult("stopped by the user", is_error=True)
             
             out = stdout.decode("utf-8", errors="replace")
             err = stderr.decode("utf-8", errors="replace")

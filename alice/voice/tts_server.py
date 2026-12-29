@@ -188,7 +188,7 @@ def assess(words: list, text: str) -> tuple:
     return max(0.0, quality), end_at
 
 
-def transcribe_words(samples, rate: int, name: str, device: str):
+def transcribe_words(samples, rate: int, name: str, device: str, language: str = "tr"):
     import numpy as np
 
     model = load_whisper(name, device)
@@ -196,7 +196,7 @@ def transcribe_words(samples, rate: int, name: str, device: str):
         return None
     n16 = int(len(samples) * 16000 / rate)
     audio16 = np.interp(np.linspace(0, len(samples) - 1, n16), np.arange(len(samples)), samples).astype("float32")
-    res = model.transcribe(audio16, language="tr", word_timestamps=True, fp16=(device == "cuda"), temperature=0.0,
+    res = model.transcribe(audio16, language=language, word_timestamps=True, fp16=(device == "cuda"), temperature=0.0,
                            condition_on_previous_text=False)
     return [(w.get("word", ""), float(w.get("start", 0)), float(w.get("end", 0)))
             for seg in res.get("segments", []) for w in seg.get("words", []) or []]
@@ -272,7 +272,7 @@ def synth_one(d: dict) -> tuple:
                 best = (samples, None, None)
                 break
             try:
-                words = transcribe_words(samples, rate, d.get("whisper_model") or "small", device)
+                words = transcribe_words(samples, rate, d.get("whisper_model") or "small", device, d.get("language") or "tr")
             except Exception:  # noqa: BLE001 - verification should not block the audio
                 traceback.print_exc()
                 words = None

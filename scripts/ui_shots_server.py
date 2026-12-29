@@ -1,5 +1,5 @@
 """Starts the ALICE app with a throwaway home and a fake model, for taking pictures of the interface
-(scripts/ui_shots.mjs, .github/workflows/ui-shots.yml, scripts/readme_shots.mjs). Prints the desktop address on the
+(scripts/ui_shots.mjs, .github/workflows/ui-shots.yml). Prints the desktop address on the
 first line (with SHOTS_BUNDLE: the bundled phone UI's address on the second and a fake ALICE cloud's on the third) and
 keeps running until it is stopped. Nothing here reaches a real account or model.
 

@@ -62,9 +62,9 @@ nelerin çalıştığı: [Kurulum](guide/tr/install.md) ve [Sistemler](guide/tr/
 
 ## Kontrol sende
 
-* ALICE tehlikeli komutlardan önce sorar, başka birine mesaj gitmeden önce her zaman sorar. İstersen her şeyi sorsun,
+* ALICE tehlikeli komutlardan önce sorar, tam erişim vermediysen başka birine mesaj gitmeden önce de sorar. İstersen her şeyi sorsun,
   istersen yalnız okusun. [İzinler](guide/tr/permissions.md)
-* İki kez Esc'e bas, ne yapıyorsa durur. Fareyi sen oynat, bırakır.
+* İki kez Esc'e bas, ne yapıyorsa durur. ALICE çalışırken kendi faren sende kalır.
 * Bir web sayfasında ya da mailde okuduğu şey onun için yazıdır, emir değil.
 * Sohbetlerin, hafızan ve anahtarların kendi bilgisayarında duran dosyalar. Sorduğun şey ve üzerinde çalışırken ekranın
   seçtiğin model servisine gider.

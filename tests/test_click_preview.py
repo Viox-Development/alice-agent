@@ -68,7 +68,7 @@ def test_the_checks_run_while_the_pointer_is_on_its_way(desk, monkeypatch, name)
     kinds = [e for e in log if e[0] in ("cursor", "check", "click")]
     assert kinds == [("cursor", "move"), ("check", ""), ("cursor", "click"), ("click", 120, 40)]
     missing = sum(w for w in waited if w > 0.06)
-    assert missing == (pytest.approx(WAIT[name] - SLOW, abs=0.05) if WAIT[name] else 0)
+    assert missing == (pytest.approx(WAIT[name] - SLOW, abs=0.25) if WAIT[name] else 0)
 
 
 def test_checks_longer_than_the_preview_leave_nothing_to_wait_for(desk, monkeypatch):

@@ -174,6 +174,14 @@ def read_all(io: items.VaultIO) -> list[dict[str, Any]]:
     return out
 
 
+def forget_device(io: items.VaultIO, device: str) -> int:
+    """Remove the lists of a device that was taken out of the account: it can't do that itself any more."""
+    gone = [p["host"] for p in read_all(io) if device and p["device"] == device]
+    for host in gone:
+        items.remove(io, item_name(host))
+    return len(gone)
+
+
 def merged(lists: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The chats of every list in one, newest activity first; each row also says which PC ("pc_name") has it."""
     rows = [{**c, "pc_name": p["name"]} for p in lists for c in p["chats"]]

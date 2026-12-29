@@ -60,14 +60,14 @@ def core_cmd(argv: list[str]) -> int:
         from alice.config import refresh_home
 
         refresh_home()  # write new key lines from the update into .env
-        from alice.safety.killswitch import global_kill_switch
+        from alice.safety.killswitch import global_kill_switch, listen
         from alice.tools.computer import _dpi_aware
 
         _dpi_aware()  # before the tray and the shortcuts open a window: later on Windows no longer takes it
         # Global double-Esc kill switch (#1378): registered before any UI/voice exists so a runaway action loop can
         # always be aborted. A failure is kept in global_kill_switch.problem; live/drive mode refuses to start then.
-        if "--once" not in argv and not global_kill_switch.start_global_listener():
-            print(f"[safety] {global_kill_switch.problem}", flush=True)
+        if "--once" not in argv:
+            listen(cfg)
         if "--once" not in argv:
             import threading
 
@@ -238,6 +238,8 @@ def _start_app(cfg, core):
     # without waiting; startup time is the same).
     host = AppHost(cfg, restart=core.restart).start(background=False)
     core.busy_hook = lambda: host.busy  # do not restart for updates while a chat is in progress
+    if host.state is not None:
+        host.state.core_busy = lambda: bool(core.running_tasks or getattr(core.standing, "running", None))
     core.chat_delivery = lambda sid, text: deliver(host.state, sid, text)
     core.project_starter = lambda d: host.state.create_project(d) if host.state is not None else None
     core.tell_phone = lambda title, text: host.state.tell_phone(title, text) if host.state is not None else None
@@ -568,8 +570,11 @@ def announce_update(core, updater) -> None:
 
     rb = updater.consume_rollback("core")
     if rb:
-        core.notifier.send(Notification(_("ALICE update rolled back"),
-                                        _("The new version could not start; went back to the previous version ({reason}).", reason=rb.get("reason")),
+        back = _("The new version could not start; went back to the previous version ({reason}).", reason=rb.get("reason")) \
+            if rb.get("ok") is not False else \
+            _("The new version could not start, and going back didn't work completely ({reason}). Install ALICE again over this one.",
+              reason=rb.get("reason"))
+        core.notifier.send(Notification(_("ALICE update rolled back") if rb.get("ok") is not False else _("ALICE needs your help"), back,
                                         "warn", "core", kind="info"))
     ann = updater.consume_announcement("core")
     if not ann:

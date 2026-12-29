@@ -506,6 +506,7 @@ class Agent:
         decider: Decider | None = None,
         system_prompt: str | None = None,
         is_child: bool = False,
+        place: str = "session",
     ):
         from alice import workspace
 
@@ -531,7 +532,7 @@ class Agent:
         # definitions, so a spoken command doesn't carry the main chat's whole tool list.
         self.profile = ""
         self.messages: list[dict[str, Any]] = [{"role": "system",
-                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config, place="session")}]
+                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config, place=place)}]
         # Texts the page saw being pasted into a message, by the message (tag_pastes): only the model sees the marks.
         self.pastes: dict[str, list[str]] = {}
         self.open_questions: list[Any] = []  # ask_user wait=false: answers still to come (_take_answers)
@@ -1008,6 +1009,9 @@ class Agent:
         from alice.tools.groups import catalog
 
         system = self.messages[0]["content"]
+        if "tool_specs" in self.__dict__:  # an agent with a fixed list: every definition is sent, there is nothing to load
+            self.messages[0]["content"] = _CATALOG_RX.sub("", system)
+            return
         if _CATALOG_RX.search(system) and self._defer_new_tools():
             return  # the system prompt is cached: the list (e.g. a newly connected MCP server) is updated once the cache goes cold
         text = catalog(self.tools, self.preloaded(), core=self._core())
@@ -1049,7 +1053,9 @@ class Agent:
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
             if not self.is_child:
-                from alice.modes import drive
+                from alice.modes import drive, policy
+
+                self.ctx.state.pop(policy.TURN_KEY, None)  # "Run live" was for this turn
 
                 drive.turn_over(self.ctx)  # ALICE needs the mouse no more: the user's next move is not a takeover
         if not self._turn_blocked and not self._turn_error:
@@ -1058,6 +1064,20 @@ class Agent:
             # A provider error text is not ALICE's answer: memory keeps only what the user said.
             self._remember_turn(user_text, "" if self._turn_error else final)
         return final
+
+    def _no_key_yet(self, e: Any) -> bool:
+        """Nothing but a local model that isn't there was asked: "the job is half done, wait a bit" helps nobody then."""
+        from alice.providers.router import parse_ref
+
+        if getattr(e, "pinned", False) or not e.errors:
+            return False
+        try:
+            local = all("connect" in line.lower() and parse_ref(line.split(": ", 1)[0])[0] in ("ollama", "llamacpp", "lmstudio")
+                        for line in e.errors)
+            cfgs = self.router.providers_cfg.items()
+            return local and not any(pc.enabled for name, pc in cfgs if pc.api_key_env or name in ("cliproxy", "chatgpt"))
+        except Exception:  # noqa: BLE001 - the usual text says enough
+            return False
 
     @staticmethod
     def _page_card_answer(final: str, since: float) -> None:
@@ -1313,6 +1333,7 @@ class Agent:
             msg["_kind"] = kind
         if images:
             msg["_user_images"] = len(images)
+        msg["_sent_at"] = int(time.time())
         mids, self.next_turn_ids = [m for m in self.next_turn_ids if m], []
         if mids:  # messages that missed a running turn and start this one: delivered now (#1397)
             msg["_mids"], msg["_receipt"] = mids, "delivered"
@@ -1585,6 +1606,9 @@ class Agent:
                 log.info("turn stopped: %s", e)
             # Each model's failure as a sentence with what to do, the raw lines whole in a folded block. They used to
             # be cut at 140 characters each: a CLIProxy error ended mid-word, "no auth available (provide" (#1034).
+            if self._no_key_yet(e):
+                self._turn_error, self.halt_reason = True, "error"
+                return self._halt(_("No model is available. Enter an API key in Connections → Model keys and accounts (e.g. Gemini, free); no restart is needed."), error=True) or final
             why, raw = explain.reasons_text(list(e.errors)), explain.details(list(e.errors))
             head = (_("The model you chose couldn't answer and the job is half done (I didn't switch to another model "
                       "because you picked it by hand).")
@@ -1975,6 +1999,7 @@ class Agent:
                     msg["_pastes"] = pastes
                 if images:
                     msg["_user_images"] = len(images)
+                msg["_sent_at"] = int(time.time())
                 if mid:
                     msg["_mid"], msg["_receipt"] = mid, "delivered"
                     delivered.append(mid)
@@ -2612,7 +2637,9 @@ class Agent:
                                   "needed and why.", is_error=True)
             if ans == "a":
                 self.permissions.always_allow.add(name)
-            elif ans == "p" and (self.cloud or risk in (DANGER, SEND)):
+            elif ans == "p" and self.cloud and risk not in (DANGER, SEND):
+                self.ui.info(_("a cloud chat keeps no permanent permission; allowed just this once"))
+            elif ans == "p" and (risk in (DANGER, SEND)):
                 # No permanent permission is written for irreversible or outward actions: it counts as yes for this time only.
                 self.ui.info(_("permanent permission is not given for dangerous or outgoing actions; allowed just this once"))
             elif ans == "p":  # always in this project: written as a permanent rule, not asked again in later sessions
@@ -2693,9 +2720,10 @@ class Agent:
             # Dry run (#1374): the computer-use tools record their own steps at the input boundary; any other call
             # that would change the computer, its files or the outside world is recorded here and not run.
             from alice.modes.dry_run import SELF_PREVIEWING, DryRunExecutor, plan_of
-            from alice.modes.policy import GUIDE_ALLOWED_TOOLS, MUTATING_RISKS
+            from alice.modes.policy import GUIDE_ALLOWED_TOOLS, MUTATING_RISKS, WRITES_FILES
 
-            if tool.name in SELF_PREVIEWING or tool.name in GUIDE_ALLOWED_TOOLS or str(risk) not in MUTATING_RISKS:
+            if tool.name in SELF_PREVIEWING or tool.name in GUIDE_ALLOWED_TOOLS or (
+                    str(risk) not in MUTATING_RISKS and tool.name not in WRITES_FILES):
                 return None
             step = DryRunExecutor(plan_of(self.ctx), hud=False).record(tool.name, str(args.get("action") or "run"),
                                                                        target=tool.summary(args)[:120])
@@ -2776,14 +2804,15 @@ class Agent:
 
     @staticmethod
     def _log_outward(tool: Tool, args: dict[str, Any], summary: str, outcome: str, detail: str = "") -> None:
-        """Write an outward action (send risk) to the action log: sent, refused and blocked ones alike."""
+        """Write an outward action to the action log: sent, refused and blocked ones alike."""
+        from alice import actionlog
+        from alice.actionlog import sends
+
         try:
-            if tool.risk_for(args) != SEND:
+            if not sends(tool.name, args, tool.risk_for(args)):
                 return
         except Exception:  # noqa: BLE001 - if the risk can't be computed, logging must not break the turn
             return
-        from alice import actionlog
-
         actionlog.log(tool.name, summary, outcome, args, detail)
 
     def _run_tool(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
@@ -2888,7 +2917,8 @@ class Agent:
         no lock (CLI, voice, core). Raises LockCycle when waiting would deadlock."""
         lock = self.ctx.state.get("desktop_lock")
         owner = self.ctx.state.get("lock_owner") or self.ctx  # a subagent holds it on behalf of the main chat
-        if lock is None or getattr(tool, "risk", "") != COMPUTER:
+        clicks = getattr(type(tool), "clicks", None)  # a tool that reads, and with some arguments clicks (ui_elements)
+        if lock is None or getattr(tool, "risk", "") != COMPUTER and not (clicks and clicks(args or {})):
             return True
         keys = tool.desktop_keys(self.ctx, args or {}) if hasattr(tool, "desktop_keys") else EVERYTHING
         if lock.held_by(owner, keys):

@@ -40,7 +40,7 @@ _FINE = (r"(?:alice|tamam|tamamd[ıi]r|ok|okay|olur|evet|aynen|he|h[ıi] h[ıi]|
 _GO_ON = re.compile(f"{_FINE}(?: {_FINE}){{0,4}}", re.I)
 _LATER = re.compile(r"(bir de|ayr[ıi]ca|sonra|sonras[ıi]nda|ondan sonra|bittikten sonra|bitince|also|then|after that|afterwards|"
                     r"and then|when you'?re done|when it'?s done)\b", re.I)
-_QUESTION = re.compile(r"^(ne(?!yse)|neden|niye|nas[ıi]l|nerede\w*|ka[cç]\w*|kim|hangi|what|why|how|where|when|which|who|is|are|did|does|do)\b|"
+_QUESTION = re.compile(r"^(ne(?!yse)|neden|niye|nas[ıi]l|nerede\w*|ka[cç]\w*|kim|hangi|what|why|how|where|when|which|who|is|are|did|does|do (?:you|i|we|they|these|those))\b|"
                        r"\bm[ıiuü]$|\b(ne kadar|ne zaman|ka[cç]ta|ne yap[ıi]yorsun)\b", re.I)
 # A wish in the form of a question ("şuna tıklar mısın", "can you open the other one"), or a correction inside one.
 _WISH = re.compile(r"\bm[ıiuü]s[ıiuü]n\w*|\b(can|could|would|will) you\b|\bhow about\b|"

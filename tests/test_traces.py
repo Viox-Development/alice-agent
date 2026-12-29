@@ -424,7 +424,9 @@ def test_deleting_a_chat_in_the_app_deletes_its_trace():
     traces.Tracer(SID).begin_turn("hi")
     from alice.app.server import AppState
 
-    AppState.delete_session(type("Fake", (), {"deleted_sids": set()})(), SID)
+    AppState.delete_session(type("Fake", (), {"deleted_sids": set(), "find_chat": lambda self, sid: None,
+                                             "bus": type("B", (), {"publish": lambda self, ev: None})(),
+                                             "resumer": type("R", (), {"cancel": lambda self, sid: None})()})(), SID)
     assert not traces.trace_path(SID).exists()
 
 

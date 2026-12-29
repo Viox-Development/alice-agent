@@ -92,9 +92,6 @@ final class Prefs {
     static boolean proved(Context c) { return !token(c).isEmpty() && token(c).equals(sp(c).getString("proved", "")); }
     static void setProved(Context c) { if (!proved(c)) sp(c).edit().putString("proved", token(c)).apply(); }
 
-    static boolean notifications(Context c) { return sp(c).getBoolean("notify", true); }
-    static void setNotifications(Context c, boolean on) { sp(c).edit().putBoolean("notify", on).apply(); }
-
     static double lastEventTs(Context c) { return Double.longBitsToDouble(sp(c).getLong("last_event", 0)); }
     static void setLastEventTs(Context c, double ts) { sp(c).edit().putLong("last_event", Double.doubleToLongBits(ts)).apply(); }
 

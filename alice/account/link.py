@@ -547,8 +547,10 @@ class Links:
         with self._lock:
             self._still(link)
             link.mail, link.mail_to, link.mail_code = who, address, _hash(link.id + code)
-            link.mail_ends = self.api._clock() + CODE_TTL
-        if not self.mail.send(address, code, lang, goes):
+            now = self.api._clock()
+            link.mail_ends = now + CODE_TTL
+            minutes = max(1, int((min(link.mail_ends, link.ends) - now) // 60))  # the page may end before the code does
+        if not self.mail.send(address, code, lang, goes, minutes):
             raise self.fail(503, "Mail can't be sent right now. Sign in another way, or try again in a few minutes.")
         return {"next": "code", "address": address, **({"note": MAIL_FEW} if few else {})}
 

@@ -388,7 +388,9 @@ def _render(url: str, timeout: float, scroll: bool) -> dict[str, Any]:
                            {"brand": "Not.A/Brand", "version": "99"}],
                 "fullVersionList": [], "platform": {"Win32": "Windows", "MacIntel": "macOS"}.get(_platform(_ua), "Linux"),
                 "platformVersion": "", "architecture": "x86", "model": "", "mobile": False}
-        langs = ["tr-TR", "tr", "en-US", "en"]
+        from alice.tools.web import accept_language
+
+        langs = [part.split(";")[0] for part in accept_language().split(",")]
         tab.send("Network.enable")
         tab.send("Network.setUserAgentOverride", {"userAgent": _ua, "acceptLanguage": ",".join(langs),
                                                   "platform": _platform(_ua), "userAgentMetadata": meta})

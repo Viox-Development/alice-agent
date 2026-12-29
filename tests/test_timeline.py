@@ -316,7 +316,7 @@ def test_timeline_cmd_status_says_on_when_enabled(fake_keyring, capsys, monkeypa
 def test_timeline_cmd_wipe_deletes_everything(fake_keyring, capsys):
     fake_keyring()
     seed([("a", "t", "one", 1.0), ("a", "t", "two", 2.0), ("a", "t", "three", 3.0)])
-    assert timeline.timeline_cmd(["wipe"]) == 0
+    assert timeline.timeline_cmd(["wipe", "--yes"]) == 0
     assert "3" in capsys.readouterr().out
     t = Timeline()
     try:

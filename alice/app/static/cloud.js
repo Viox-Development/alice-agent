@@ -224,6 +224,7 @@ function enterCloud(sid, history, state) {
   drawCloudLine();
   renderHistory(history || []);
   applyStatus(cloudStatus(state));
+  takeDraft();
   if (!history) loadCloudHistory();  // an open that brought no history
   cloudEvents();
 }

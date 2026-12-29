@@ -127,7 +127,7 @@ def test_social_watch_reads_mic_users_and_games():
     from alice.voice.social import SocialWatch
 
     logs = []
-    mics = [r"C:#Users#kresu#AppData#Local#Discord#app-1.0.9#Discord.exe", r"C:#Python311#python.exe"]
+    mics = [r"C:#Users#ada#AppData#Local#Discord#app-1.0.9#Discord.exe", r"C:#Python311#python.exe"]
     w = SocialWatch(None, mics=lambda: mics, procs=set, every=0, log=logs.append)
     assert w.reason() == "in a Discord voice call" and "selective wake" in logs[-1]
     mics = []

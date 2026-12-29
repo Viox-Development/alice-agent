@@ -59,6 +59,6 @@ def _whole(said: str, low: list[str]) -> bool:
     if len([w for w in low if w not in ("please", "lutfen", "alice", "hey", "hadi")]) < 2:
         return False
     plan = match_instant_command(said)
-    if plan is None or plan.kind == "again":
+    if plan is None or plan.kind == "again" or plan.grows:  # "search youtube for lofi" ... "hip hop", "volume 4" ... "0"
         return False
     return not (plan.kind in ("open", "focus") and low[-1] in _GOES_ON)  # "open the" ... "calculator"

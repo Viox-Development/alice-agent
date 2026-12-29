@@ -240,11 +240,12 @@ async function refreshProject() {
     if (!d0 || d0.ok === false || !d0.id) { toast((d0 && d0.error) || _("Could not open the project")); closeProject(); loadProjects(); return; }
     pr.sel = pickThread(d0);
   }
+  const mine = pr.asked = (pr.asked || 0) + 1;
   const sel = pr.sel !== "__log" ? pr.sel : "";  // "__council": project councils, "__preview": site preview
   const q = `/api/project?id=${encodeURIComponent(pr.id)}` + (sel ? `&member=${encodeURIComponent(sel)}` : "");
   const [d, df] = await Promise.all([api(q),
     pr.tab === "diff" && sel && !["alice", "__council", "__timeline", "__preview"].includes(sel) ? api(`/api/project/diff?id=${encodeURIComponent(pr.id)}&member=${encodeURIComponent(sel)}`) : null]);
-  if (S.proj !== pr) return;
+  if (S.proj !== pr || mine !== pr.asked) return;  // a newer one is on its way, for the thread that is open now
   if (!d || d.ok === false || !d.id) { toast((d && d.error) || _("Could not open the project")); closeProject(); loadProjects(); return; }
   pr.data = d;
   pr.diff = df ? df.diff || "" : null;
@@ -619,7 +620,7 @@ function renderThread(det, m, d) {
   if (!isLead) {
     const tabs = el("div", "pd-tabs");
     const tabsList = [["chat", _("Conversation")], ["diff", _("Changes{files}", { files: m.files && m.files.length ? " · " + m.files.length : "" })]];
-    if ((m.councils || []).length) tabsList.push(["council", `Kurul · ${m.councils.length}${m.council_running ? " …" : ""}`]);
+    if ((m.councils || []).length) tabsList.push(["council", `${_("Council")} · ${m.councils.length}${m.council_running ? " …" : ""}`]);
     for (const [k, label] of tabsList) {
       const b = el("button", "pd-tab" + ((pr.tab || "chat") === k ? " on" : ""), label);
       b.addEventListener("click", () => { pr.tab = k; refreshProject(); });
@@ -657,7 +658,7 @@ function renderThread(det, m, d) {
   ta.placeholder = isLead ? _("Write to Alice: new work, a change of direction, a question…") :
     ["running", "waiting", "asking"].includes(m.status) ? _("Write to {name} (it sees it on its next step)…", { name: m.name }) : _("Write to {name}: it continues where it left off…", { name: m.name });
   const go = el("button", "btn primary", _("Send"));
-  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; await projectAction("send", m.name, v); };
+  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; if (!(await projectAction("send", m.name, v)) && !ta.value) ta.value = v; };
   go.addEventListener("click", send);
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 160) + "px"; });
@@ -906,7 +907,7 @@ function councilCard(c, target, latest) {
     if (changed) box.querySelector(".vote").textContent = `${VOTE_TR2[v.first]} → ${VOTE_TR2[v.last]}`;
     votes.appendChild(box);
   }
-  if (c.user_vote) votes.appendChild(voteBox("sen", "", c.user_vote.vote, 3, c.user_vote.note, ""));
+  if (c.user_vote) votes.appendChild(voteBox(_("you"), "", c.user_vote.vote, 3, c.user_vote.note, ""));
   if (votes.childNodes.length) card.appendChild(votes);
 
   // findings: verified and uncertain ones are shown, refuted ones closed; details on click
@@ -916,7 +917,7 @@ function councilCard(c, target, latest) {
   const live = fs.filter((f) => f.status !== "refuted"), dead = fs.filter((f) => f.status === "refuted");
   if (fs.length) {
     const n = (st) => fs.filter((f) => f.status === st).length;
-    card.appendChild(el("div", "cc-sub", [_("Findings"), n("confirmed") ? _("{n} verified", { n: n("confirmed") }) : "", n("unclear") ? `${n("unclear")} belirsiz` : "",
+    card.appendChild(el("div", "cc-sub", [_("Findings"), n("confirmed") ? _("{n} verified", { n: n("confirmed") }) : "", n("unclear") ? _("{n} unclear", { n: n("unclear") }) : "",
       dead.length ? _("{n} refuted", { n: dead.length }) : ""].filter(Boolean).join(" · ")));
     const box = el("div", "cc-findings");
     for (const f of live) box.appendChild(findingRow(f));
@@ -1172,7 +1173,7 @@ function renderTeamLog(det, d) {
   }
   const ta = el("textarea"); ta.rows = 1; ta.placeholder = _("Write to the team…"); ta.dataset.k = "logsay";
   const go = el("button", "btn primary", _("Send"));
-  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; await projectAction("send", sel.value, v); };
+  const send = async () => { const v = ta.value.trim(); if (!v) return; ta.value = ""; if (!(await projectAction("send", sel.value, v)) && !ta.value) ta.value = v; };
   go.addEventListener("click", send);
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   say.append(sel, ta, go);
@@ -1219,11 +1220,11 @@ function agentCard(spec, n) {
   spec = spec || {};
   const box = el("div", "np-agent");
   const top = el("div", "np-row");
-  const nm = txt(spec.name || "", "ad"); nm.className = "nm";
+  const nm = txt(spec.name || "", _("name")); nm.className = "nm";
   const model = txt(spec.model || "auto", _("auto: the best model for the job"), "npModels");
   const th = sel(THINK_OPTS, spec.thinking || "default");
   const iso = sel(PLACE_OPTS, spec.isolation || "shared");
-  top.append(el("span", "np-n", String(n || "")), field("Ad", nm), field("Model", model), field(_("Thinking level"), th), field(_("Workplace"), iso));
+  top.append(el("span", "np-n", String(n || "")), field(_("Name"), nm), field("Model", model), field(_("Thinking level"), th), field(_("Workplace"), iso));
   const x = el("button", "act"); x.title = _("Remove"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
   x.addEventListener("click", () => box.remove());
   top.appendChild(x);
@@ -1372,7 +1373,12 @@ function projectDialog(project) {
         b.title = `${_("{n} agents", { n: (t.agents || []).length })} · ${(t.goal || "").slice(0, 120)}`;
         b.addEventListener("click", () => fill(t));
         const x = el("button", "x", "×"); x.title = _("Delete the template"); x.setAttribute("aria-label", x.title);
-        x.addEventListener("click", async () => { await api("/api/project/template/delete", { name: t.name }); c.remove(); });
+        x.addEventListener("click", async () => { 
+          if (!(await confirmDialog(_("Delete the template?"), t.name, _("Delete")))) return;
+          const r = await api("/api/project/template/delete", { name: t.name });
+          if (!r || r.ok === false) return toast((r && r.error) || _("Could not delete"));
+          c.remove();
+        });
         c.append(b, x);
         mine.appendChild(c);
       }

@@ -26,7 +26,7 @@ const ATTACH_MAX = 512000000;
 const ATTACH_FILES_MAX = 20;
 const ATTACH_IMAGES_MAX = 6;
 // One piece: with base64 twice over it still fits an envelope of the ALICE account (4 MB), the narrowest way to the PC.
-const ATTACH_PIECE = 1500000;
+const ATTACH_PIECE = 700000;  // through the ALICE account it is wrapped twice, and an envelope there takes about 840 KB
 const ATTACH_TRIES = 5;
 // A cloud chat (#1725): the account's server takes smaller files and pieces, and fewer pictures (alice/account/cloud_app.py).
 const ATTACH_CLOUD_MAX = 100000000;

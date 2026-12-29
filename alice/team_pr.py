@@ -16,8 +16,6 @@ from typing import Any
 from alice.config import alice_home
 from alice.tools.base import ToolError
 
-IDENT = ["-c", "user.name=ALICE", "-c", "user.email=alice@localhost"]
-
 
 def _git(cwd: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess:
     from alice.gitsafe import harden
@@ -59,17 +57,20 @@ def prepare(team: Any) -> str:
 
 def open_pr(team: Any) -> str:
     """Commit the project's branch, push it, open a PR and track it. Returns a result line (errors as text too)."""
-    from alice import prwatch
+    from alice import prwatch, undercover
     from alice.tools.github import GitHubAPI, diff_secrets, github_token, repo_root, run_git
 
     try:
         wt = repo_root(Path(team.cwd))
+        cfg = team.parent_ctx.config
+        hidden = undercover.active(cfg, team.pr_repo)
         if _git(wt, "status", "--porcelain").stdout.strip():
             _git(wt, "add", "-A", "--", ".", ":(exclude).alice-team")  # keep agents' worktrees out of the PR
             # Only agents' worktrees in .alice-team may be dirty: then nothing is staged and the commits the agents
             # already made still go into the PR.
             if _git(wt, "diff", "--cached", "--quiet").returncode != 0:
-                r = _git(wt, *IDENT, "commit", "-q", "-m", f"ALICE projesi: {team.title[:60]}")
+                r = _git(wt, *undercover.ident(cfg, team.pr_repo, wt), "commit", "-q", "-m",
+                         team.title[:60] if hidden else f"ALICE projesi: {team.title[:60]}")
                 if r.returncode != 0:
                     return f"could not open the PR: commit failed ({(r.stderr or r.stdout).strip()[:200]})"
         ahead = _git(wt, "rev-list", "--count", f"{team.pr_sha}..HEAD").stdout.strip()
@@ -86,6 +87,10 @@ def open_pr(team: Any) -> str:
         api = GitHubAPI(token)
         body = ((f"{team.summary or team.goal}\n\n---\nALICE project `{team.id}` ({len(team.members)} agents). "
                 "This PR is being watched: red CI and review comments go to the chat that started the project."))
+        if hidden:  # a text that still names ALICE or an AI is not sent: the title alone is
+            body = undercover.scrub(str(team.summary or team.goal))
+            if undercover.tells(body, undercover.settings(cfg).get("undercover_words") or []):
+                body = ""
         data = {"title": team.title[:200], "head": team.pr_branch, "body": body[:60000]}
         try:
             p = api.post(f"/repos/{team.pr_repo}/pulls", {**data, "base": team.pr_base or "main"})

@@ -74,11 +74,17 @@ function addFiles(list) {
 
 const PAGE_COMMANDS = ["help", "new", "compact", "mode", "plan", "model", "think", "rewind", "usage", "cwd",
   "tools", "mcp", "memory"];
-async function send(text) {
-  text = (text ?? q.value).trim();
+// Spoken words that can't be sent now go into the box, behind what is typed there.
+function keepSaid(text) {
+  if (!text || q.value.includes(text)) return;
+  q.value = (q.value.trim() ? q.value.trim() + " " : "") + text;
+  autosize();
+}
+async function send(said) {
+  const text = (said ?? q.value).trim(), typed = q.value;
   if (!text && !image && !files.length) return;
-  if (waiting) return;
-  if (busy) { setStatus(_("the previous job is still running (Esc stops it)")); return; }
+  if (waiting) return keepSaid(text);
+  if (busy) { keepSaid(text); setStatus(_("the previous job is still running (Esc stops it)")); return; }
   // The ALICE window's own commands (/clear, /mode...) work there; sent from here they came back "unknown command".
   const cmd = (text.match(/^\/([\w-]+)/) || [])[1];
   if (cmd && cmd.toLowerCase() === "clear") {  // the chat in front is emptied in place, as /clear does in the window
@@ -106,8 +112,8 @@ async function send(text) {
   const sent = files;
   const r = await api("/api/send", { text: text || (sent.length ? "" : _("What is in this screenshot? If there is an error, explain it and say how to fix it.")),
                                      images: image ? [image] : [], files: sent.length ? attachPayload(sent) : [] });
-  if (!r.ok) { addErr(r.error || _("could not send")); return; }
-  q.value = "";
+  if (!r.ok) { keepSaid(text); addErr(r.error || _("could not send")); return; }
+  if (said === undefined && q.value === typed) q.value = "";  // what is typed isn't lost to a spoken message
   setImage(null);
   if (sent.length) { files = files.filter((f) => !sent.includes(f)); drawFiles(); }
   autosize();
@@ -235,10 +241,16 @@ q.addEventListener("input", autosize);
 q.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
 });
-let spaceHeld = false;
+let spaceHeld = false, leaving = false;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (busy) api("/api/stop", {}); else window.close();
+    if (busy) return api("/api/stop", {});
+    if ((q.value.trim() || image || files.length) && !leaving) {  // once more, when something would be lost
+      leaving = true;
+      setTimeout(() => { leaving = false; }, 3000);
+      return setStatus(_("Esc again closes it; what you wrote is lost"));
+    }
+    window.close();
   } else if (e.ctrlKey && e.key.toLowerCase() === "n") {
     e.preventDefault();
     api("/api/new", {}).then((r) => { if (r && r.session) session = r.session; out.innerHTML = ""; out.hidden = true; });

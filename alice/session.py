@@ -332,8 +332,17 @@ def _newest_first(files: Any) -> list[Path]:
 
 
 def list_sessions(limit: int = 15) -> list[tuple[str, str, str]]:
+    return _listed([f for f in _newest_first(sessions_dir().glob("*.json")) if f.stem != LIVE_SID][:limit])
+
+
+def list_one(session_id: str) -> tuple[str, str, str] | None:
+    """The line of one chat, however old it is (a pinned one)."""
+    return next(iter(_listed([sessions_dir() / f"{session_id}.json"])), None)
+
+
+def _listed(files: list[Path]) -> list[tuple[str, str, str]]:
     out = []
-    for p in [f for f in _newest_first(sessions_dir().glob("*.json")) if f.stem != LIVE_SID][:limit]:
+    for p in files:
         sig = _file_sig(p) + _file_sig(archive_path(p.stem))
         with _list_lock:
             hit = _list_cache.get(str(p))

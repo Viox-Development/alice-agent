@@ -424,7 +424,7 @@ def test_os_focus_needs_windows_a_visible_window_and_a_working_tab(monkeypatch):
 def test_keys_go_into_the_page_when_the_window_is_not_in_front(no_os):
     p, hub = page()
     p.keyboard.press("Control+Enter")
-    assert hub.runs("key") == [{"tabId": 4, "fn": "key", "args": ["Enter"]}]
+    assert hub.runs("key") == [{"tabId": 4, "fn": "key", "args": ["Enter", ["control"]]}]
     with pytest.raises(ToolError, match="use the type action"):
         p.keyboard.type("hello")
 

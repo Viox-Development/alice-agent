@@ -26,7 +26,7 @@ from dataclasses import replace
 from typing import Any, Callable
 
 from alice.hud import PORT, backend, ink, style, writing
-from alice.hud.model import DRAWN, HudModel, parse, shifted
+from alice.hud.model import DRAWN, HudModel, parse, scaled, shifted
 from alice.i18n import _
 
 IS_WIN = sys.platform == "win32"
@@ -54,7 +54,7 @@ EXIT_UNSUPPORTED = 4    # no window backend on this desktop: the supervisor stop
 ISLAND_KEY = "__ada__"  # the Island's window
 POINTER_KEY = "__imlec__"  # ALICE's cursor window
 BUBBLE_KEY = "__say__"  # what she says, beside it
-PLACED = (*DRAWN, "cursor")  # items with a place on the desktop
+PLACED = (*DRAWN, "cursor", "frame")  # items with a place on the desktop
 OWN = (ISLAND_KEY, POINTER_KEY, BUBBLE_KEY)
 REST = (34, 30)  # px at k=1: where her pointer stands from yours when she only has something to say
 FAR = 460  # px at k=1: yours is this far away and still, so hers comes over
@@ -321,7 +321,7 @@ class HudWindow:
         self.ox, self.oy, self.w, self.h = rect
         self.win32 = win32 if win32 is not None else (Win32() if IS_WIN else None)
         self.make_slot = make_slot
-        around = [] if native else monitor_rects()
+        around = list(getattr(self.win32, "monitor_rects", list)()) if native else monitor_rects()
         self.screens: list[ink.Screen] = [(x - self.ox, y - self.oy, w, h) for x, y, w, h in around] or [(0, 0, self.w, self.h)]
         self.island = style.Island(self.w, self.h)
         self.pointer = style.Pointer(self.h)
@@ -553,7 +553,11 @@ class HudWindow:
         slot.visible = True
 
     def _here(self, items: list) -> list:
-        """Places come in pixels of the whole desktop; the windows are placed from this monitor's corner."""
+        """Places come in pixels of the whole desktop; the windows are placed from this monitor's corner. On a Mac they come in
+        points, as its mouse and its pictures count, and a Retina screen has two pixels for each."""
+        fine = float(self.win32.scale) if getattr(self.win32, "in_points", False) else 1.0
+        if fine != 1.0:
+            items = [replace(i, data=scaled(i.data, fine)) if i.kind in PLACED else i for i in items]
         if not (self.ox or self.oy):
             return items
         return [replace(i, data=shifted(i.data, -self.ox, -self.oy)) if i.kind in PLACED else i for i in items]

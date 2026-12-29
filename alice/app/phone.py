@@ -327,7 +327,9 @@ def print_qr(console, text: str) -> None:
         for row in qr.get_matrix():
             console.print("".join("██" if c else "  " for c in row))
     except ImportError:
-        pass  # no qrcode package: the link printed above is enough
+        from alice.deps import install_line
+
+        console.print(_("(no QR code here: the qrcode package is missing. Open the link above on the phone, or: {how})", how=install_line("app")))
 
 
 def phone_cmd(argv: list[str]) -> int:
@@ -340,7 +342,7 @@ def phone_cmd(argv: list[str]) -> int:
     ps = PhoneServer(cfg, new_token="--new-token" in argv)
     console.print(_("[bold magenta]ALICE phone bridge[/] is on.\n"
                     "Scan the QR with the phone's camera (same Wi-Fi): [bold]{url}[/]\n"
-                    "If the app is installed, choose \"Open with ALICE\"; otherwise the page opens in the browser, install it from there.\n"
+                    "In the ALICE app, scan it with the app itself; the camera opens the page in the browser, and the app can be installed from there.\n"
                     "Android app (direct): {app_url}\n"
                     "Projects (watch, reply, approve): {projects_url}\n"
                     "Live watch data: POST {watch_url}  header X-Alice-Token: {token}  ",

@@ -100,7 +100,7 @@ def test_review_reports_only_added_lines_that_match_local_file(tmp_path):
 def test_deep_review_runs_each_focus_merges_and_survives_a_failing_reviewer(monkeypatch, tmp_path):
     seen = []
 
-    def fake_one(cfg, router, cwd, title, diff, focus):
+    def fake_one(cfg, router, cwd, title, diff, focus, live=None):
         seen.append(focus)
         if focus == "performance":
             raise RuntimeError("model yok")

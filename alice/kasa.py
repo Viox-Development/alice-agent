@@ -483,12 +483,6 @@ def attach(agent: Any, channel: str) -> bool:
     return True
 
 
-def prepare_soon() -> None:
-    """Install or update the vault in the background (the first install takes a few seconds)."""
-    if supported():
-        threading.Thread(target=ensure, name="kasa-install", daemon=True).start()
-
-
 # ------------------------------------------------------------------------------------------- the Memory page
 # Read-side helpers for the app's Obsidian-like Memory page. Reading goes straight to the Markdown files; writing goes
 # through beyin's note-edit (its writer lock, the sha256 check against a parallel edit, the index update).
@@ -669,15 +663,17 @@ def save_note(rel: str, content: str, expected_sha256: str | None) -> dict[str, 
 
 def search(query: str, limit: int = 60) -> list[dict[str, Any]]:
     """Plain text search over the notes: names first, then lines that contain every word."""
-    words = [w for w in query.lower().split() if w]
+    from alice.textkit import plain
+
+    words = [w for w in plain(query).split() if w]
     if not words:
         return []
     hits: list[tuple[int, dict[str, Any]]] = []
     for p in _notes():
         rel = _rel(p)
-        name = rel.lower()
+        name = plain(rel)
         text = _read(p)
-        low = text.lower()
+        low = plain(text)
         if not all(w in name or w in low for w in words):
             continue
         line = ""
@@ -685,10 +681,10 @@ def search(query: str, limit: int = 60) -> list[dict[str, Any]]:
         for ln in body.splitlines():
             if ln.lstrip().startswith(('"', "{", "}", "[", "]")):  # JSON blocks: not a readable line to show
                 continue
-            if any(w in ln.lower() for w in words):
+            if any(w in plain(ln) for w in words):
                 line = ln.strip()[:200]
                 break
-        score = sum(3 for w in words if w in p.stem.lower()) + sum(low.count(w) for w in words)
+        score = sum(3 for w in words if w in plain(p.stem)) + sum(low.count(w) for w in words)
         hits.append((score, {"path": rel, "line": line}))
     hits.sort(key=lambda h: -h[0])
     return [h for _s, h in hits[:limit]]

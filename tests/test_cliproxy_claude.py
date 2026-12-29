@@ -7,8 +7,8 @@ from alice.providers.router import Router
 from tests.conftest import FakeProvider, make_config
 
 
-def _router(level="high"):
-    cfg = make_config({"brain": ["cliproxy-claude:claude-opus-5-5"]},
+def _router(level="high", model="claude-opus-5-5"):
+    cfg = make_config({"brain": [f"cliproxy-claude:{model}"]},
                       providers={"cliproxy-claude": {"base_url": "http://127.0.0.1:8317", "api_key_env": "",
                                                      "kind": "anthropic", "max_input_tokens": 1000000}})
     cfg.data["thinking"] = {"brain": level}
@@ -17,7 +17,7 @@ def _router(level="high"):
 
 
 def test_thinking_follows_api_format_not_provider_name():
-    router, prov = _router("off")
+    router, prov = _router("off", "claude-haiku-5-5")  # Opus 5.5 always thinks
     router.chat("brain", [{"role": "user", "content": "a"}], cache={"ttl": "1h", "mode": "write"})
     extra = prov.calls[-1]["extra"]
     # Claude API rule: "off" is thinking {"type": "disabled"}, not reasoning_effort "none" (what cliproxy's OpenAI

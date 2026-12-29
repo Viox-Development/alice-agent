@@ -66,7 +66,7 @@ def test_good_code_passes_manifest_check():
     ("import subprocess\nsubprocess.run(['notepad'])\nPLUGIN = 1", NO_NET, "apps is empty"),
     ("from pathlib import Path\nPath('x.txt').write_text('a')\nPLUGIN = 1", NO_NET, "folders is empty"),
     ("open('x.txt', 'w')\nPLUGIN = 1", NO_NET, "folders is empty"),
-    ("p = 'C:/Users/kresu/Documents/gizli.txt'\nPLUGIN = 1", {**NO_NET, "folders": ["C:/Users/kresu/Music"]},
+    ("p = 'C:/Users/ada/Documents/gizli.txt'\nPLUGIN = 1", {**NO_NET, "folders": ["C:/Users/ada/Music"]},
      "folder not in the manifest"),
     ("eval('1+1')\nPLUGIN = 1", NO_NET, "eval() can't be used"),
     ("import ctypes\nPLUGIN = 1", NO_NET, "the ctypes module can't be used"),
@@ -81,10 +81,10 @@ def test_manifest_violations_are_rejected(code, manifest, problem):
 
 def test_declared_access_is_allowed():
     code = ("import httpx\nfrom pathlib import Path\nr = httpx.get('https://store.steampowered.com/a')\n"
-            "Path('C:/Users/kresu/Music/a.txt').write_text('x')\nPLUGIN = 1")
-    m = selftools.normalize_manifest({"network": ["steampowered.com"], "folders": ["C:/Users/kresu/Music"]})
+            "Path('C:/Users/ada/Music/a.txt').write_text('x')\nPLUGIN = 1")
+    m = selftools.normalize_manifest({"network": ["steampowered.com"], "folders": ["C:/Users/ada/Music"]})
     assert selftools.check_code(code, "steam_recent", m) == []
-    assert selftools.describe_access(m) == "internet: steampowered.com; folder: C:/Users/kresu/Music"
+    assert selftools.describe_access(m) == "internet: steampowered.com; folder: C:/Users/ada/Music"
     assert selftools.describe_access(selftools.normalize_manifest({})) == "accesses nothing (only computes)"
 
 

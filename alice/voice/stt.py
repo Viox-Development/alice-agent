@@ -766,6 +766,8 @@ def is_hallucination(text: str) -> bool:
         return True
     if "alice" in t:
         return False
+    if re.fullmatch(r"(tamam|tamamdır|peki|oldu|süper|harika|yok|hayır|alice)\W+(çok )?teşekkür(ler| ederim)(\W+alice)?", t):
+        return False  # how a talk is ended; Whisper's own "teşekkürler" stands alone
     return len(t) < 60 and any(h in t for h in HALLUCINATIONS)
 
 

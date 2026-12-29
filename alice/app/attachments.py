@@ -307,8 +307,10 @@ def clean_files(raw: Any) -> tuple[list[dict[str, Any]], str | None]:
         if len(text) > MAX_CHARS:
             return [], _("{name} is too large to attach (at most {kb} KB)", name=name, kb=MAX_CHARS // 1000)
         total += len(text)
-        if total > MAX_TOTAL:
-            return [], _("the attached files are too large together (at most {kb} KB)", kb=MAX_TOTAL // 1000)
+        if total > MAX_TOTAL:  # kept like a large file: a part goes with the message and the rest is read from there
+            p = keep(name, text.encode("utf-8"))
+            out.append({"name": p.name, "path": str(p), "size": p.stat().st_size})
+            continue
         out.append({"name": name, "text": text})
     return out, None
 

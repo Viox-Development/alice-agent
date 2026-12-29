@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from alice.i18n import _
+from alice.i18n import _, language_name, speech_language_name
 from alice.tools.base import DANGER, Tool, ToolContext, ToolResult
 
 PLANNER = """You are a task planner. Split the user's request into 2-{max_steps} concrete steps to be done one after
@@ -29,7 +29,7 @@ another on the computer. Each step must be doable on its own and its result chec
 runs Windows; their browser is open and can be connected to. Tools available: {tools}.
 
 Return only JSON, nothing else:
-{{"steps": [{{"goal": "<the step, in Turkish (the user reads it), clear and complete: which app/site, what to type>",
+{{"steps": [{{"goal": "<the step, in {lang} (the user reads it), clear and complete: which app/site, what to type>",
              "check": "<what should be visible on screen/page/in a file when the step is done; empty if no check is
 needed>",
              "risky": <true|false>, "risk": "<if risky, why: what goes to whom, what gets deleted>"}}],
@@ -253,6 +253,7 @@ class TaskRunner:
     def _agent(self, verify: bool = False):
         from alice.agent import Agent
         from alice.permissions import Permissions
+        from alice.prompts import for_helper
 
         parent = self.ctx.state.get("agent")
         if parent is None or self.ctx.router is None:
@@ -260,7 +261,7 @@ class TaskRunner:
         tools = [t for n, t in parent.tools.items() if n not in HIDDEN]
         perms = Permissions("plan") if verify else parent.permissions
         child = Agent(parent.config, parent.router, tools, self.ctx, perms, _TaskUI(self), parent.decider,
-                      system_prompt=parent.messages[0]["content"], is_child=True)
+                      system_prompt=for_helper(parent.messages[0]["content"]), is_child=True)
         child.stream = False
         child.role = "brain"
         run_tool = self.hooks.get("run_tool")
@@ -283,7 +284,7 @@ class TaskRunner:
     def make_plan(self) -> Plan:
         parent = self.ctx.state.get("agent")
         names = sorted(n for n in getattr(parent, "tools", {}) if n not in HIDDEN and not n.startswith("mcp__"))
-        prompt = PLANNER.format(max_steps=self.max_steps, tools=", ".join(names) or "(unknown)")
+        prompt = PLANNER.format(lang=language_name(), max_steps=self.max_steps, tools=", ".join(names) or "(unknown)")
         last: Exception | None = None
         for _try in range(2):
             res = self.ctx.router.chat("brain", [{"role": "system", "content": prompt},
@@ -338,7 +339,7 @@ class TaskRunner:
                     "with the clarified goal.")
         self.log("plan:\n" + self._plan_text(0))
         if len(plan.steps) > 1:
-            self.say(f"[task plan: tell the user in one sentence, in Turkish; don't read the list] {len(plan.steps)} steps: "
+            self.say(f"[task plan: tell the user in one sentence, in {speech_language_name()}; don't read the list] {len(plan.steps)} steps: "
                      + "; ".join(s.goal for s in plan.steps))
         for n, step in enumerate(plan.steps, 1):
             if self.stopped.is_set():

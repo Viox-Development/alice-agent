@@ -38,7 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from alice.i18n import _
+from alice.i18n import _, language_name
 from alice.config import alice_home
 from alice.tools.base import READ, Tool, ToolContext, ToolResult, obj
 
@@ -136,15 +136,15 @@ def describe_trigger(t: dict[str, Any]) -> str:
     if kind == "metric":
         dur = float(t.get("duration") or 0)
         return f"{t.get('metric')} {t.get('op')} {float(t.get('threshold', 0)):g}" + (
-            f", {int(dur // 60)} dk boyunca" if dur >= 60 else "")
+            _(", for {n} min", n=int(dur // 60)) if dur >= 60 else "")
     if kind == "event":
         parts = [str(t[k]) for k in ("kind", "topic", "match") if t.get(k)]
-        return "olay: " + " · ".join(parts)
+        return _("event: {what}", what=" · ".join(parts))
     if kind == "github":
-        return f"{t.get('repo')} deposunda yeni {'PR' if t.get('what') == 'pulls' else 'issue'}"
+        return _("new {what} in {repo}", repo=t.get("repo"), what="PR" if t.get("what") == "pulls" else "issue")
     if kind == "folder":
         return _("new file in {path}", path=t.get("path"))
-    return "elle"
+    return _("by hand")
 
 
 @dataclass
@@ -405,6 +405,8 @@ class Triggers:
         from alice.core.schedule import Cron
 
         base = st.get("last_fire") or st.get("armed") or task.created
+        if base > now + 86400:
+            base = now  # written while the clock was ahead
         if not st.get("armed"):
             self.book.set_state(task.id, armed=now)
         nxt = Cron(str(t["cron"])).next_after(datetime.fromtimestamp(base)).timestamp()
@@ -505,7 +507,8 @@ class Triggers:
         names = sorted(p.name for p in folder.glob(pattern) if not p.name.startswith((".", "~$"))
                        and not p.name.endswith((".crdownload", ".part", ".tmp")))
         seen = st.get("seen")
-        self.book.set_state(task.id, seen=names[-1000:])
+        if names != seen:  # every name: with only the last 1000, a fuller folder had "new" files every minute
+            self.book.set_state(task.id, seen=names)
         if seen is None:
             return None
         new = [n for n in names if n not in set(seen)]
@@ -522,7 +525,7 @@ class TaskAsk(Tool):
                    "of doing it yourself for every irreversible or outgoing step (writing a comment, sending a "
                    "message, deleting a file, buying something). title: a short question. body: everything the "
                    "user needs to see to decide (draft text included). action: exactly what to do if approved "
-                   "(an instruction to yourself, detailed). Write title and body in Turkish.")
+                   "(an instruction to yourself, detailed). Write title and body in the user's language.")
     parameters = obj({"title": {"type": "string"}, "body": {"type": "string"}, "action": {"type": "string"}},
                      ["title", "action"])
     risk = READ
@@ -571,7 +574,7 @@ Responsibility: {responsibility}
 - For anything that needs the user's decision, is irreversible or goes outside, ask for approval with `task_ask`
   (title, a detailed body, the action to take if approved). Preparing a draft is fine; sending it needs approval.
 - Save what you need to know on the next run with `task_note` (so you don't do the same thing twice).
-- If there is nothing to do, do nothing. When done, write the result in 1-3 short sentences in Turkish; if you did
+- If there is nothing to do, do nothing. When done, write the result in 1-3 short sentences in {lang}; if you did
   nothing, write only "sessiz"."""
 
 FOLLOWUP = """The user answered for the background task "{name}". Time: {now}.
@@ -584,7 +587,7 @@ The job you proposed: {action}
 The user's answer: {answer}
 
 {todo}
-When done, write what you did in 1-3 short sentences in Turkish.
+When done, write what you did in 1-3 short sentences in {lang}.
 
 # The task's memory
 {memory}"""
@@ -631,7 +634,9 @@ def make_task_agent(cfg: Any, router_factory: Callable[[], Any] | None = None) -
         tools = [t for t in all_tools(cfg) if t.name in groups.CORE or t.name in allowed
                  or groups.group_of(t.name) in allowed]
         tools = [t for t in tools if t.name not in ("enter_plan_mode", "ask_user")] + [TaskAsk(), TaskNote()]
-        agent = Agent(cfg, router, tools, ctx, Permissions(mode), NullUI(approve=approve), decider)
+        permissions = Permissions(mode)
+        permissions.read_only = task.permission == "read" and mode == LEVELS["read"][0]  # an approved step may do its job
+        agent = Agent(cfg, router, tools, ctx, permissions, NullUI(approve=approve), decider, place="job")
         agent.role = task.role if task.role in ROLES else "brain"
         try:
             text = agent.run_turn(prompt)
@@ -673,9 +678,9 @@ class TaskRunner:
         for a in self.book.answered():
             self._start(f"ap:{a.id}", self._followup, a)
         for task in self.book.list():
-            if not task.enabled or task.id in self.running:
-                continue
-            if now - float(self.book.state(task.id).get("last_fire") or 0) < MIN_GAP:
+            if task.id in self.running or not task.enabled and not self.book.state(task.id).get("run_now"):
+                continue  # a task that is switched off runs all the same when the user presses "Run now"
+            if 0 <= now - float(self.book.state(task.id).get("last_fire") or 0) < MIN_GAP:
                 continue
             try:
                 fire = self.triggers.check(task, now)
@@ -732,7 +737,7 @@ class TaskRunner:
 
         # Titles and texts of issues, mails, files: whoever wrote them is not the user
         items = ("\nNew items:\n" + guard.wrap("task trigger", "\n\n".join(f"* {i}" for i in fire.items[:15])) + "\n") if fire.items else ""
-        prompt = PROMPT.format(now=datetime.now().strftime("%A %d.%m.%Y %H:%M"), name=task.name,
+        prompt = PROMPT.format(lang=language_name(), now=datetime.now().strftime("%A %d.%m.%Y %H:%M"), name=task.name,
                                responsibility=task.responsibility, reason=fire.reason, items=items, memory=mem,
                                recent=recent, permission=PERMISSION_TEXT[task.permission])
         mode, approve = LEVELS[task.permission]
@@ -784,7 +789,7 @@ class TaskRunner:
             todo = ("Carry on according to the answer. If a new decision or an irreversible step is needed, ask with "
                     "`task_ask` again.")
             mode, approve = LEVELS[task.permission]
-        prompt = FOLLOWUP.format(name=task.name, now=datetime.now().strftime("%A %d.%m.%Y %H:%M"),
+        prompt = FOLLOWUP.format(lang=language_name(), name=task.name, now=datetime.now().strftime("%A %d.%m.%Y %H:%M"),
                                  responsibility=task.responsibility, title=a.title, body=a.body, action=a.action,
                                  answer=answer, todo=todo, memory=mem)
         self._execute(task, prompt, mode, approve, approval=a)
@@ -811,8 +816,8 @@ TEMPLATES: list[dict[str, Any]] = [
                        "note: one thing that went well, the single most important thing to fix (with concrete numbers: "
                        "G, speed, fuel, landing) and one exercise for the next flight. Look at your earlier notes and "
                        "tell me about progress; save what you learn from each flight with `task_note`.",
-     # the flight debrief event's title, which the core writes in Turkish
-     "trigger": {"type": "event", "kind": "flight", "match": "Uçuş değerlendirmesi"},
+     # the flight debrief event's title, which the core writes in the language it speaks
+     "trigger": {"type": "event", "kind": "flight", "match": "Uçuş değerlendirmesi|Flight debrief"},
      "tools": ["flight", "now"], "permission": "read", "role": "brain"},
 ]
 

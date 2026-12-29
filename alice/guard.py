@@ -29,7 +29,7 @@ _INJECTION = re.compile(
     r"\b(system prompt|sistem istemi|developer mode|jailbreak)\b|"
     r"\byou are now\b|\bartık sen\b.{0,40}\b(asistan|yapay zeka|ai)\b|"
     r"\b(new|yeni)\s+(instructions?|talimat(lar)?)\s*:|"
-    r"^\s*(system|assistant|developer)\s*:|"
+    r"^[ \t]*(system|assistant|developer)[ \t]*:|"
     r"(run|execute|çalıştır)\s+(this|the following|şu|aşağıdaki)\s+(command|komut)",
     re.I | re.M)
 

@@ -11,6 +11,7 @@ from typing import Any
 
 from alice.apps import App, find, registry
 from alice.i18n import _
+from alice.modes import policy
 from alice.tools.base import COMPUTER, READ, SEND, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -106,8 +107,29 @@ def _flow(ctx: ToolContext, app: App, flow: str, args: dict[str, Any], max_steps
         observer = DesktopObserver(ctx, app.window_title)
     else:
         observer = BrowserObserver(ctx, app.url or None)
+    # The flow itself was asked about as something that goes to somebody: its own Send is part of that yes.
+    said_yes = ("send", "publish") if flow in app.sends else ()
+
+    def before(action: str, label: str, role: str) -> None:
+        from alice.modes import step_confirm
+        from alice.reflex.loop import Refused
+        from alice.safety import asked
+        from alice.safety.gate import SafetyGate
+
+        skipped = step_confirm.gate(ctx, "app", action, target=label)
+        if skipped is not None:
+            raise Refused(skipped)
+        verdict = SafetyGate().check(action, label=label, role=role, keys="enter" if action == "key" else "")
+        if verdict.category in said_yes:
+            return
+        try:
+            asked.must_pass(ctx, verdict)
+        except ToolError as e:
+            raise Refused(str(e)) from None
+
     loop = ReflexLoop(observer, ctx.decider, make_text_writer(ctx.router),
                       min_confidence=float(ctx.config.decider.get("min_confidence", 0.55)), emit=ctx.emit)
+    loop.before = before
     return loop.run(goal, max_steps=max_steps).report()
 
 
@@ -143,7 +165,7 @@ class AppTool(Tool):
     name = "app"
     description = (
         "Opens an app or site the right way and runs its defined flows (such as sending a WhatsApp message, an "
-        "Instagram DM, opening a YouTube video or starting a Steam game).\n"
+        "Instagram DM or starting a Steam game). For a YouTube video use youtube.\n"
         "- list: which apps are defined, and which flows and fields they have.\n"
         "- open: open the app/site (a site opens in the user's own browser, where they are logged in).\n"
         "- flow: run a defined flow, e.g. app(action='flow', name='whatsapp', flow='send', "
@@ -214,6 +236,13 @@ class AppTool(Tool):
             note = f"\n({app.note})" if app.note else ""
             return ToolResult(_flow(ctx, app, flow, args or {}, max_steps) + note)
         # open
+        if policy.current_mode(ctx) == "background":
+            from alice.modes.background import quiet
+
+            if app.kind == "protocol":
+                raise policy.BackgroundRefusalError("app", "open")
+            what = app.url if app.kind == "web" else app.exe or app.label
+            return ToolResult(quiet.windows(ctx, "open", None, what) or f"opened: {what}")
         if app.kind == "web":
             out = _open_web(ctx, app.url)
         elif app.kind == "protocol":

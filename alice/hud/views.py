@@ -276,7 +276,10 @@ def confirm_pill(summary: str, seconds_left: float, target: dict | None = None) 
     if not client.active:
         return False
     left = max(0, round(seconds_left))
-    live_frame("orange", max(1.5, seconds_left + 1.0))  # a question waits for the user: ALICE Live's orange (#1538)
+    from alice.tools import screens
+
+    # on the monitor she works on: without a place it went to the main one, away from what it is about
+    live_frame("orange", max(1.5, seconds_left + 1.0), **({"on": there} if (there := screens.place()) else {}))  # a question waits for the user: ALICE Live's orange (#1538)
     ok = client.show("card", title=_("Confirm: {action}", action=" ".join((summary or "").split())[:80]),
                      text=_("Cancels in {n} s unless you press Now in ALICE", n=left), severity="warn",
                      ttl=max(1.5, seconds_left + 1.0), id=PILL_ID)
@@ -288,7 +291,11 @@ def confirm_pill(summary: str, seconds_left: float, target: dict | None = None) 
 
 
 def confirm_pill_clear() -> bool:
-    return client.clear(PILL_ID) if client.active else False
+    if not client.active:
+        return False
+    client.clear("browser")  # the box round what it was about, and the orange light: they stayed up to 11 s after the answer
+    client.clear(FRAME_ID)
+    return client.clear(PILL_ID)
 
 
 # ALICE Live (#1538): a soft light of the mode's tint round the screen's edge while ALICE works on it. Drive blue while

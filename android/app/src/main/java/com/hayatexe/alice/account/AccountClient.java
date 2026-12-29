@@ -702,7 +702,8 @@ public final class AccountClient {
             JSONArray pinned = pins == null ? null : pins.optJSONArray(n);
             if (pinned != null && generation == pinned.optInt(0)) {
                 if (!k.digest().equals(pinned.optString(1))) {
-                    throw new AccountError("The server sent another key for a vault than before. Don't trust this server.");
+                    throw new AccountError("The server sent another key for a vault than before. Did somebody start the account over? Then remove "
+                            + "this device on another one and sign in here again. If nobody did, don't trust this server.");
                 }
             } else if (pinned != null && generation < pinned.optInt(0)) {
                 throw new AccountError("The server went back to an old vault key. Don't trust this server.");

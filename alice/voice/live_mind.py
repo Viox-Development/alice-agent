@@ -103,6 +103,15 @@ def clock(now: datetime | None = None) -> str:
     return f"{now:%H:%M}, {now:%A} {now.day} {now:%B %Y}, UTC{zone[:3]}:{zone[3:5]}"
 
 
+_ABOUT_THINK = re.compile(r"^`think` is for .*?before you tried it this way\.\n|\sSomething\nlasting about themselves that they want kept: "
+                          r"think with job=true\.", re.S | re.M)
+
+
+def voice_part(think: bool) -> str:
+    """VOICE, without the tool `think` where [voice] live_think is off: it isn't there then."""
+    return VOICE if think else _ABOUT_THINK.sub("", VOICE)
+
+
 def instructions(cfg: Any, parts: list[str], think: bool = True, before: str = "", now: datetime | None = None) -> str:
     """All that the model is told. `parts`: what belongs to the place it works in (the screen, the modes, the bar or the voice)."""
     from alice.prompts import own_words

@@ -465,6 +465,7 @@ class Permissions:
         self.before_plan: str | None = None  # the mode before plan mode: exit_plan_mode returns to it after approval
         self._mode = mode
         self.always_allow: set[str] = set()
+        self.read_only = False  # a background task that may only read: like plan mode, nothing at all is written
         self.rules = rules  # None: config.toml [permissions] + the project's .alice/permissions.toml
 
     @property
@@ -577,7 +578,7 @@ class Permissions:
         if risk == READ and guard.tainted(ctx) and (_on_far_server(args) or _reads_secret(args, ctx)):
             return "ask"  # a key file read after external content is the first half of sending it away
         if risk == READ:
-            return "allow"
+            return "deny" if (self.mode == "plan" or self.read_only) and _changes(tool, args) else "allow"
         if self.mode == "plan":
             return "allow" if risk == NETWORK else "deny"
 
@@ -594,6 +595,8 @@ class Permissions:
         # "hep izin ver" (always_allow) does not override this: the user did not give that approval with injection in
         # mind (pattern allow rules above stay valid).
         if guard.tainted(ctx) and self._risky_after_untrusted(tool, args, risk, ctx):
+            return "ask"
+        if _own_safety(tool, args, ctx):  # her own settings are the user's: a narrow rule of theirs opens them, nothing else
             return "ask"
         if tool.name in self.always_allow and risk != DANGER:
             return "allow"
@@ -632,6 +635,40 @@ def _sends_from_sandbox(text: str, ctx: Any) -> bool:
     if sys.platform != "win32" and not sandbox.network(ctx):
         return False
     return bool(_COPIES_OUT.search(text) or _FETCHES.search(text) and _WITH_DATA.search(text))
+
+
+def _changes(tool: Any, args: dict[str, Any]) -> bool:
+    changes = getattr(tool, "changes", None)
+    try:
+        return bool(changes(args)) if callable(changes) else False
+    except Exception:  # noqa: BLE001 - arguments that make no sense: the tool itself says so
+        return True
+
+
+# What decides what ALICE may do: her settings and keys, her hooks, a project's rules.
+_SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json"})
+_SETS_SETTING = re.compile(r"(?i)\bconfig\s+(?:set|unset|reset)\s+[\"']?([\w.-]+)")
+
+
+def _own_safety(tool: Any, args: dict[str, Any], ctx: ToolContext) -> bool:
+    """Does the call change a setting that keeps the user safe (`alice config set agent.confirm_outward false`), or the
+    file such settings are in? In auto mode a model could switch its own questions off without one."""
+    from alice.config import alice_home
+    from alice.config_scope import HOST, scope
+
+    command = args.get("command")
+    if isinstance(command, str) and command:
+        text = command.replace("\\", "/")
+        if m := _SETS_SETTING.search(text):
+            return "alice" in text.lower() and scope(m.group(1)) == HOST
+        names = "|".join(re.escape(n) for n in _SAFETY_FILES)
+        return bool(re.search(rf"(?i)\.alice/({names})\b", text)) and not _read_only_run({"command": command}, ctx)
+    try:
+        own = alice_home().resolve()
+        return any(Path(ctx.resolve(p)).name.lower() in _SAFETY_FILES and (
+            _inside(Path(ctx.resolve(p)), own) or Path(ctx.resolve(p)).parent.name == ".alice") for p in _write_targets(args))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
 
 
 _ENV_TEMPLATE = re.compile(r"\$\{env:[A-Za-z_][A-Za-z0-9_]*\}")

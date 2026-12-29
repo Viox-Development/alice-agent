@@ -197,7 +197,7 @@ def test_shutdown_failure(env):
 
 
 @pytest.mark.parametrize("plat, cmd", [("win32", ["shutdown", "/a"]), ("linux", ["shutdown", "-c"]),
-                                       ("darwin", ["shutdown", "-c"])])
+                                       ("darwin", ["pkill", "-f", media.MAC_TIMER])])
 def test_cancel_shutdown(env, plat, cmd):
     env.platform(plat)
     assert media.cancel_shutdown() == "shutdown cancelled"

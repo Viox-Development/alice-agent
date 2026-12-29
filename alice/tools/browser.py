@@ -790,6 +790,26 @@ SUBMIT_JS = """el => {
 }"""
 
 
+# ...and in a field without a form it may send what is written in it
+WRITTEN_JS = """el => [(el.getAttribute('aria-label') || el.placeholder || el.getAttribute('data-placeholder') || el.getAttribute('aria-placeholder')
+  || (el.querySelector && el.querySelector('[data-placeholder]') || {dataset: {}}).dataset.placeholder || el.name || '').slice(0, 120),
+  el.tagName === 'TEXTAREA' || el.isContentEditable || el.tagName === 'INPUT' ? 'edit' : 'other']"""
+
+
+def _ask_enter(ctx: ToolContext, page: Any, loc: Any) -> None:
+    """Enter presses the form's button, or sends the message that is written there: the same question as before a click on it."""
+    from alice.safety import asked
+    from alice.safety.gate import SafetyGate
+
+    _ask_first(ctx, "click", loc, SUBMIT_JS)
+    try:
+        name, role = loc.evaluate(WRITTEN_JS, timeout=2000)
+        title = str(page.title() or "")
+    except Exception:  # noqa: BLE001 - nothing has the focus
+        return
+    asked.must_pass(ctx, SafetyGate().check("key", keys="enter", label=str(name), role=str(role), context=title))
+
+
 def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> None:
     """A button that sends, pays or deletes and a password field: the user's yes first, as before a click with the mouse
     (alice/tools/hands.py). Where the page doesn't say what it is, nothing is asked."""
@@ -1020,7 +1040,8 @@ class Browser(Tool):
                 raise ToolError("goto needs url")
             _may_open(ctx, url)
             if "://" not in url:
-                url = "https://" + url
+                local = re.match(r"(localhost|127\.\d+\.\d+\.\d+|\[::1\])([:/]|$)", url, re.I)  # a server on this computer
+                url = ("http://" if local else "https://") + url
             if b.attached:  # the user's own browser: use the open site tab, do not open a new one every time
                 b.page = page = b.tab_for(url)
                 page.bring_to_front()
@@ -1074,7 +1095,7 @@ class Browser(Tool):
 
             loc = b.locator(element_id)
             loc.scroll_into_view_if_needed(timeout=5000)
-            label = str(text or "burada").strip()[:40] or "burada"
+            label = str(text or "").strip()[:40] or _("here")
             if mark_on_hud(b, loc, label, ttl=views.SHOW_TTL):
                 return ToolResult(f"shown: [{element_id}] framed on screen")
             if getattr(b, "headless", False):
@@ -1087,7 +1108,7 @@ class Browser(Tool):
             loc = b.locator(element_id)
             _ask_first(ctx, "type", loc, FIELD_JS)
             if submit:
-                _ask_first(ctx, "click", loc, SUBMIT_JS)
+                _ask_enter(ctx, page, loc)
             mark_on_hud(b, loc, _("typing"))
             typed = "" if text is None else str(text)
             loc.fill(typed, timeout=8000)
@@ -1119,8 +1140,10 @@ class Browser(Tool):
             from alice.reflex.verify import verify_change
 
             keys = str(keys or "Enter")
-            if keys.strip().lower() in ("enter", "return", "numpadenter", "space", " "):
-                _ask_first(ctx, "click", page.locator(":focus").first, SUBMIT_JS if "nter" in keys.lower() else BUTTON_JS)
+            if keys.strip().lower() in ("enter", "return", "numpadenter", "control+enter", "meta+enter"):
+                _ask_enter(ctx, page, page.locator(":focus").first)
+            elif keys.strip().lower() in ("space", " "):
+                _ask_first(ctx, "click", page.locator(":focus").first, BUTTON_JS)
             before = _dom_signature(b)
             page.keyboard.press(keys)
             page.wait_for_timeout(500)

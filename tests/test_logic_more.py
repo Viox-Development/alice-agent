@@ -20,6 +20,12 @@ from alice.config import Config, alice_home, default_config_dict
 from alice.tools.base import ToolContext, ToolError
 
 
+@pytest.fixture(autouse=True)
+def windows_notch(monkeypatch):
+    """One notch of the wheel is 120 on Windows and 1 elsewhere; these tests say it the same on every system."""
+    monkeypatch.setattr("alice.tools.computer.notch", lambda: 120)
+
+
 # ===================================================================== session
 def test_session_save_strips_system_and_images_and_lists(tmp_path):
     msgs = [{"role": "system", "content": "sys"},
@@ -635,6 +641,9 @@ def test_council_tool_reads_paths_and_review_rules(monkeypatch, tmp_path):
 
         def run(self):
             return {"karar": "kabul"}
+
+        def stop(self):
+            pass
 
     monkeypatch.setattr(council, "Council", FakeCouncil)
     monkeypatch.setattr(council, "report", lambda snap: f"rapor: {snap['karar']}")

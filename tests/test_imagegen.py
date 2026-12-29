@@ -334,7 +334,8 @@ def test_the_answering_models_family_goes_first(account):
 
     cfg = Cfg({"cliproxy": ["local"], "cloudflare": ["t"]})
     assert imagegen.generate(cfg, "boat", client=client(handler), model_ref="cliproxy:gpt-6-luna").provider == "chatgpt"
-    pic = imagegen.generate(cfg, "boat", client=client(handler), model_ref="cliproxy:grok-4.7")
+    ticked = Cfg({"cliproxy": ["local"], "cloudflare": ["t"]}, {"providers": ["chatgpt", "grok"]})  # without the tick it is not used
+    pic = imagegen.generate(ticked, "boat", client=client(handler), model_ref="cliproxy:grok-4.7")
     assert (pic.provider, pic.model) == ("grok", "grok-imagine-image")
     assert calls == ["generations", "generations"]
     # Claude has no picture maker of its own: the usual order, Antigravity first

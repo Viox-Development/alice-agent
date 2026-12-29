@@ -71,7 +71,8 @@ Gemini ile başla, bir iki tane daha ekle ki o bitince gidecek yeri olsun.
 | [Anthropic](https://console.anthropic.com/settings/keys) | `ANTHROPIC_API_KEY` | ücretli, yalnız sen seçersen |
 | [Vercel AI Gateway](https://vercel.com/ai-gateway) | `AI_GATEWAY_API_KEY` | krediyle, yalnız sen seçersen |
 
-Anahtarı `~/.alice/.env` dosyasına elle de yazabilirsin, her satıra bir `AD=değer`. Bu dosya bilgisayarından çıkmaz.
+Anahtarı `~/.alice/.env` dosyasına elle de yazabilirsin, her satıra bir `AD=değer`. Dosya
+bilgisayarında kalır; anahtarlar [ALICE hesabına](phone.md#evden-uzakta) yalnız orada işaretlersen gider.
 
 Şunlar model için değil ama yerleri aynı: `ELEVENLABS_API_KEY` (bir ses), `GITHUB_TOKEN` (GitHub),
 `BRAVE_SEARCH_API_KEY` (web araması) ve `TYPESAFE_API_KEY` (hızlı bir [karar modeli](architecture.md#anında-kararlar)).

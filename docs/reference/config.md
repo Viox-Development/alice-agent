@@ -256,7 +256,7 @@ Feature: [Welcome back](../FEATURES.md#welcome-back)
 enabled = true
 away_minutes = 90
 min_gap_hours = 3
-quiet_hours = "00:30-07:00"
+quiet_hours = "00:30-08:00"  # as for the notifications: a greeting made before that was never shown
 ```
 
 ## permissions
@@ -432,7 +432,7 @@ live_realtime_voice = "marin"
 live_realtime_echo_guard = true
 # Fast tools the live model calls directly; the rest go to the strong model through think ("*" = all, slow: the schema
 # of 69 tools added ~2 s to every session).
-live_realtime_tools = ["youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory"]
+live_realtime_tools = ["youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory", "schedule"]
 # ChatGPT's own transcription model: logs what it hears and also catches "Alice stop" on the voice path ("" = off).
 live_realtime_transcribe = "gpt-4o-mini-transcribe"
 # When an answer ends and "Alice" is heard, the next session is prepared in the background (connection + setup ≈ 2 s).
@@ -878,10 +878,11 @@ Feature: [Models, router and providers](../FEATURES.md#models-router-and-provide
 # System One (fast decision) engine, tried from left to right:
 #   "jev"            = TypeSafe Jev API (TYPESAFE_API_KEY)
 #   "jev-openrouter" = the same Jev through OpenRouter (OPENROUTER_API_KEY + credit on the account is needed,
-#                      without credit it gets 402 and is skipped for 1 hour)
+#                      without credit it gets 402 and is skipped for 1 hour). It costs money, so it is only used when
+#                      you add it to the chain yourself.
 #   "llm:<role>"     = a fallback that imitates the Jev format with that role's free models
 [decider]
-chain = ["jev", "jev-openrouter", "llm:fast"]
+chain = ["jev", "llm:fast"]
 jev_url = "https://api.typesafe.ai/v1/systemone"
 jev_model = "jev-latest"
 jev_api_key_env = "TYPESAFE_API_KEY"
@@ -892,7 +893,7 @@ jev_images = true
 openrouter_jev_url = "https://openrouter.ai/api/v1/systemone"
 openrouter_jev_model = "~typesafe/jev-latest"
 openrouter_jev_api_key_env = "OPENROUTER_API_KEY"
-# Decisions below this confidence are handed to the brain (System 2) in the reflex loop.
+# In the flows of the app tool (WhatsApp, Instagram...) a decision below this confidence goes to the chat model.
 min_confidence = 0.55
 ```
 

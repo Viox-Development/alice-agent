@@ -124,20 +124,34 @@ function dmwNav(w) {
 function dmWorkPage(w) {
   dmwPage(async (body, entry) => {
     entry.at = "focus\nw:" + w.id;  // its address on the web (web-address.js)
+    // the task as it stands now: the page was drawn from the row it was opened with
+    const again = async () => {
+      await dmLoadTasks();
+      w = (DM.work.tasks || []).find((x) => x.id === w.id) || w;
+      if (body.isConnected) draw(last);
+    };
+    let last = null;
     const draw = (items) => {
+      last = items;
       body.replaceChildren();
       const state = wvTaskState(w);
       const said = wvFromHistory(items || []);
       const nav = dmwNav(w);
       if (nav) body.appendChild(dmwIn(nav, 0));
       const acts = [dmwBtn(_("Open the chat"), "is-sm", "chat", () => { pop("bell"); dmResume(w.id); })];
-      if (w.state === "running") acts.push(dmwBtn(_("Stop"), "is-sm", "x", async () => { await api("/api/stop", { sid: w.id }); dmLoadTasks(); }));
+      if (w.state === "running") acts.push(dmwBtn(_("Stop"), "is-sm", "x", async () => {
+        const x = await api("/api/stop", { sid: w.id });
+        if (!x || x.ok === false) return toast((x && x.error) || _("failed"));
+        toast(_("Stopped"));
+        again();
+      }));
       // stopped on an error or waiting for the usage limit: the task goes on from here (#1219)
       else if (state === "stopped" || state === "wait") {
         acts.push(dmwBtn(_("Continue"), "is-p is-sm", null, async () => {
           const x = await api("/api/send", { text: _("Continue"), sid: w.id });
           if (!x || !x.ok) return toast((x && x.error) || _("Could not send"));
-          dmLoadTasks();
+          toast(_("Continuing"));
+          again();
         }));
         // the same task on another model, when the one it stopped on can't go on (#1225)
         const other = dmwBtn(_("Another model"), "is-sm", null, () => wvResumeWithModel(other, w.id, dmLoadTasks));
@@ -662,8 +676,21 @@ function dmwBrowserPage() {
       dmwBSend({ type: "click", x: ((e.clientX - r.left) / r.width) * f.w, y: ((e.clientY - r.top) / r.height) * f.h });
     });
     view.appendChild(img);
+    // tap a field in the picture, then write here: it goes into the page
+    const say = el("div", "dmw-reply"), words = el("input", "at-field dmw-reply-f");
+    words.placeholder = _("Type into the page");
+    words.setAttribute("aria-label", words.placeholder);
+    words.autocapitalize = "off";
+    words.autocomplete = "off";
+    const type = async (enter) => {
+      if (words.value) await dmwBSend({ type: "text", text: words.value });
+      words.value = "";
+      if (enter) await dmwBSend({ type: "key", key: "Enter" });
+    };
+    words.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); type(true); } });
+    say.append(words, dmwBtn(_("Type"), "is-p", null, () => type(false)), dmwBtn(_("Delete"), "", null, () => dmwBSend({ type: "key", key: "Backspace" })));
     const foot = el("p", "dmw-bb-foot");
-    body.append(dmwIn(bar, 1), dmwIn(view, 2), foot);
+    body.append(dmwIn(bar, 1), dmwIn(view, 2), dmwIn(say, 3), foot);
     Object.assign(DMWB, { img, url, foot });
     clearInterval(DMWB.timer);
     DMWB.timer = setInterval(dmwBTick, 1000);

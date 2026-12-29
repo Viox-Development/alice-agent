@@ -1,0 +1,14 @@
+{
+  "about": {
+    "message": "ALICE'in tarayıcıyı senin sekmelerinde kullanması için (uzaktan hata ayıklama ve izin penceresi olmadan)."
+  },
+  "status": {
+    "message": "Durum:"
+  },
+  "on": {
+    "message": "bağlı"
+  },
+  "off": {
+    "message": "bağlı değil (ALICE çalışıyor mu?)"
+  }
+}

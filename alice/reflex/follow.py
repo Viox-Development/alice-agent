@@ -22,12 +22,15 @@ KEEP = 180.0  # s: how long what was opened is what they are busy with
 SOON = 60.0  # s: how long "70 yap" is about the volume, and "bir de X" about the request before it
 LOADING = 10.0  # s: a page that was just opened has no title yet
 
+_turned = False  # has a request gone to the model since something was opened?
 _last: dict[str, tuple[float, "InstantPlan", str]] = {}  # "open" | "volume" -> when, what, and the path or address it was
 
 
 def note(plan: "InstantPlan", target: str = "") -> None:
     """This was done just now."""
+    global _turned
     if plan.kind == "open":
+        _turned = False
         _last["open"] = (time.monotonic(), plan, target)
     elif plan.kind == "volume" or plan.kind == "key" and plan.arg.startswith("volume"):
         _last["volume"] = (time.monotonic(), plan, target)
@@ -35,6 +38,14 @@ def note(plan: "InstantPlan", target: str = "") -> None:
 
 def forget() -> None:
     _last.clear()
+
+
+def turned() -> None:
+    """Another request came in between, for the model: "70 yap" is about that one now, not about the volume, and "bir de X"
+    is not one more app to open. What is in front still decides "onu" and "lofi ara"."""
+    global _turned
+    _turned = True
+    _last.pop("volume", None)
 
 
 def _before(kind: str, within: float) -> tuple["InstantPlan", str] | None:
@@ -50,6 +61,10 @@ _WEB = re.compile(r"^(?:internette|internetten|webde|nette) (?P<q>.+) (?:ara|ara
 # What is looked for somewhere else than on the page: "notlarımda ... ara", "Spotify'da ... ara"
 _ELSEWHERE = re.compile(r"^\S{3,}[dt][ae]n? |\b(dosya|klasor|bilgisayar|sayfa|sohbet|mesaj|mail|kasa|proje|file|folder|computer|page|chat|message|email)")
 _SOMEONE = re.compile(r"^(\S+'[yn]?[iu]|(anne|baba|abi|abla|kardes|dede|teyze|hala|amca|dayi|sevgili|arkadas)\w*|polisi|ambulansi|itfaiyeyi|beni|\d+)$")
+# "Ara" is also "call" and "a break": "doktoru ara", "yarın ara", "kısa bir ara", "yemeğe ara"
+_NOT_LOOKED_FOR = re.compile(
+    r"^(taksi|(doktor|mudur|hoca|ogretmen|patron|komsu|avukat|usta|muhasebeci|eczane|hastane|okul|ofis|servis|kuafor|berber|kurye|ev|is)"
+    r"(y?[iu]|m[iu]|[iu]m[iu])?|(biraz|yarin|bugun|simdi|sonra|birazdan|aksam|sabah|hemen|tekrar|yemege|derse|ise|oyuna))$|(^| )(bir|bi)$")
 _LEVEL = re.compile(r"^(?:yuzde |%)?(?P<n>\d{1,3}) (?:yap|olsun)$|^make it (?P<en>\d{1,3})(?: ?%| percent)?$")
 _AGAIN = re.compile(r"^(?:(?:onu|bunu|sunu) )?(?:tekrar|yeniden|yine|bir daha) ac$|^(?:re)?open (?:it|that)(?: again)?$")
 _IT_TR = re.compile(r"^(?:onu|bunu|sunu) (?P<do>kapat|kucult|buyut|asagi al|(?:sola|saga|sol tarafa|sag tarafa) (?:yasla|al|koy|daya|tasi|cek)|"
@@ -162,11 +177,11 @@ def match(said: list[str], low: list[str], also: bool = False) -> "InstantPlan |
     for rx in _SEARCH:
         if m := rx.match(t):
             q = m["q"]
-            if _ELSEWHERE.search(q) or _SOMEONE.match(q) or q.split()[0] in _NO_NAME:
+            if _ELSEWHERE.search(q) or _SOMEONE.match(q) or _NOT_LOOKED_FOR.search(q) or q.split()[0] in _NO_NAME:
                 return None
             return _search(_site(instant.front_window()), said, low, q)
     bare = low[:-1] if len(low) > 1 and low[-1] in ("da", "de") else low if also else []
-    if bare and _name_only(bare) and (last := _before("open", SOON)) is not None:
+    if bare and _name_only(bare) and (last := _before("open", SOON)) is not None and not _turned:
         words = said[:len(bare)]
         if last[0].place.startswith("search:"):
             return _search(_site(instant.front_window()), words, bare, " ".join(bare), grows=True) if also else None

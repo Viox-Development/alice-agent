@@ -285,13 +285,14 @@ def test_unavailable_without_a_key_or_the_websockets_package(monkeypatch):
     assert s.available is False
 
 
-def test_setup_refreshes_memory_and_the_tool_catalog():
+def test_setup_refreshes_memory_and_leaves_the_list_of_loadable_tools_out():
     seen = []
-    agent = agent_ns(refresh_memory=lambda force=False: seen.append(("memory", force)),
-                     sync_catalog=lambda: seen.append("catalog"))
+    agent = agent_ns(refresh_memory=lambda force=False: seen.append(("memory", force)))
+    agent.messages[0]["content"] += "\n\n# Loadable tools\n- github (git)"
     s, _logs = session(agent=agent)
-    assert s._setup("m1")["setup"]["model"] == "models/m1"
-    assert seen == [("memory", True), "catalog"]
+    setup = s._setup("m1")["setup"]
+    assert setup["model"] == "models/m1" and seen == [("memory", True)]
+    assert "# Loadable tools" not in setup["systemInstruction"]["parts"][0]["text"]
 
 
 def test_a_broken_config_file_keeps_the_voice():

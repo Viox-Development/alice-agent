@@ -206,7 +206,7 @@ _KEYS: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(r"^(prev|previous|last) tab$|^(switch|go) to the previous tab$|^onceki sekme(ye (gec|don|git))?$"),
      "ctrl+shift+tab", "previous tab"),
     (re.compile(r"^(open )?(a )?new tab$|^yeni (bir |bi )?sekme( ac)?$"), f"{_MOD}+t", "new tab"),
-    (re.compile(r"^(mute|unmute|sesi kapat)$"), "volumemute", "mute"),
+    (re.compile(r"^(mute|unmute|sesi? kapat)$"), "volumemute", "mute"),
     (re.compile(r"^(bunu |son (islemi|yaptigimi|yaptigini) )?geri al$|^undo( (that|it|this))?$"), f"{_MOD}+z", "undo"),
     (re.compile(r"^(secili (olani|metni|yaziyi) |secileni )?kopyala$|^copy( the selection| the selected text)?$"), f"{_MOD}+c", "copy"),
     (re.compile(r"^(buraya |bunu buraya )?yapistir$|^paste( (it|that))?( here)?$"), f"{_MOD}+v", "paste"),
@@ -235,7 +235,7 @@ _BROWSER_KEYS: list[tuple[re.Pattern[str], str, str]] = [
                 r"^(go |make it |enter |exit )?full ?screen$"), "command+ctrl+f" if _IS_MAC else "f11", "full screen"),
 ]
 _WINDOW: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"^(bu )?pencereyi kapat$|^close (this |the )?window$"), "close"),
+    (re.compile(r"^(bu )?pencereyi kapat$|^close (this |that |the )?window$"), "close"),
     (re.compile(r"^(bu )?pencereyi (kucult|asagi al)$|^minimi[sz]e( (it|this|the window|this window))?$"), "minimize"),
     (re.compile(r"^(bu )?pencereyi buyut$|^maximi[sz]e( (it|this|the window|this window))?$"), "maximize"),
 ]
@@ -262,7 +262,7 @@ _CHORDS = frozenset("ctrl+a ctrl+c ctrl+v ctrl+z ctrl+y ctrl+f ctrl+s ctrl+t ctr
                     "win win+d win+e win+i win+v win+tab f5 f11".split())
 _CHORD = r"(?P<{0}>(?:(?:ctrl|control|kontrol|alt|shift|win|windows)(?: ?\+ ?| |$))*(?:f\d\d?|tab|win|windows|[a-z])?)"
 _PRESS_CHORD = [re.compile(rf"^(?:press|hit) (?:the )?{_CHORD.format('keys')}(?: keys?)?$"),
-                re.compile(rf"^{_CHORD.format('keys')}(?:'?y?[ae]| tusuna| tuslarina)? bas$")]
+                re.compile(rf"^{_CHORD.format('keys')}(?:'?y?[ae]| y[ae]| tusuna| tuslarina)? bas$")]
 _LOCK = re.compile(r"^(bilgisayari|pc'?yi|ekrani) kilitle$|^lock (the |my )?(computer|pc|screen)$")
 
 # "Sesi yüzde 30 yap", "set the volume to 40": the level, not a step.
@@ -282,6 +282,8 @@ def _level(t: str) -> int | None:
             return None  # "sesi 10 artır" is a step, not a level
         if t.startswith("sesini"):
             return None  # an app's or a video's
+        if m["n"] == "bir" and m["to"] is None and not re.search(r"%|yuzde", t):
+            return None  # "sesi bir ayarla": "bir" only softens the request there, and the volume went to 1 %
     elif (m := _LEVEL_EN.match(t)) is None:
         return None
     words = m["n"].split()
@@ -464,6 +466,7 @@ def forget() -> None:
     """Something else was asked for: "tekrar" no longer means the scroll before it."""
     global _last
     _last = None
+    follow.turned()
 
 
 def _remember(plan: InstantPlan) -> None:
@@ -483,7 +486,10 @@ def _open_windows() -> list[str]:
 
 # Everyday words that also begin an app's name: "ses aç" is not Ses Kaydedicisi, "film aç" not Filmler ve TV.
 _NOT_AN_APP = frozenset("ses film filmler muzik video videolar sarki oyun kitap resim foto fotograf not hava saat takvim yeni "
-                        "sound volume music movie game book picture photo new news".split())
+                        "sound volume music movie game book picture photo new news "
+                        "hesap gorev karakter hizli disk dosya task account character quick disk file".split())
+# ... and words of everyday sentences that end like "go to X": "çok geç", "özet geç", "işe dön", "focus on work".
+_NOT_A_TITLE = frozenset("cok saat ozet is ise isi hizli erken bos vaz bunu work task job time focus".split())
 
 
 _MAKERS = frozenset("google microsoft mozilla adobe apple".split())  # nobody says "Google" before "Chrome"
@@ -543,7 +549,11 @@ def _start_apps() -> list[tuple[str, str]]:
 
 
 def _window_named(name: str, windows: list[str] | None = None) -> bool:
-    return any(name.lower() in w.lower() for w in (_open_windows() if windows is None else windows))
+    """Whole words of a title: "work" is not in "Homework - Notepad"."""
+    if norm(name).strip() in _NOT_A_TITLE:
+        return False
+    rx = re.compile(rf"(?<!\w){re.escape(norm(name).strip())}(?!\w)")
+    return any(rx.search(norm(w)) for w in (_open_windows() if windows is None else windows))
 
 
 def known_app(name: str) -> bool:

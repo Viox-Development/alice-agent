@@ -117,6 +117,11 @@ If you want to run the account server yourself, see [Server](../SERVER.md).
 
 The app updates itself from GitHub, also when the computer is off. Look by hand under More → **App**.
 
+Android decides whether an app may be installed and asks you itself, sometimes twice: once whether to check the file, once
+whether to install it. Until you answer, the app says **Waiting for Android's approval** and starts no second update; **Show
+again** brings the question back. If you press Cancel, or the phone's own check (such as Play Protect) refuses the version,
+nothing changes and the app says which of the two it was.
+
 ## Smartwatch
 
 ALICE can use your heart rate, steps, stress and blood oxygen, for questions such as "how much did I walk today?" and in

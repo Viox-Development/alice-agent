@@ -32,7 +32,8 @@
     el("status").textContent = "";
     try { await action(); }
     catch (e) {
-      el("status").textContent = _("Passkey request failed or cancelled. Try again.");
+      const gone = e && (e.name === "NotAllowedError" || e.name === "AbortError");
+      el("status").textContent = gone || !(e && e.message) ? _("Passkey request failed or cancelled. Try again.") : e.message;
     } finally {
       busy = false;
       el("out").hidden = !client.signedIn;

@@ -5,11 +5,11 @@
 
 const URL = "ws://127.0.0.1:9340/alice-ext";
 let ws = null;
-let state = "bağlı değil";
+let state = "off";
 
 function setState(s) {
   state = s;
-  chrome.action.setBadgeText({text: s === "bağlı" ? "" : "!"}).catch(() => {});
+  chrome.action.setBadgeText({text: s === "on" ? "" : "!"}).catch(() => {});
   chrome.action.setBadgeBackgroundColor({color: "#86868B"}).catch(() => {});
 }
 
@@ -18,15 +18,15 @@ function connect() {
   try {
     ws = new WebSocket(URL);
   } catch (e) {
-    setState("bağlı değil");
+    setState("off");
     return;
   }
   ws.onopen = () => {
-    setState("bağlı");
+    setState("on");
     ws.send(JSON.stringify({hello: {version: chrome.runtime.getManifest().version, ua: navigator.userAgent}}));
   };
   ws.onclose = () => {
-    setState("bağlı değil");
+    setState("off");
     ws = null;
     setTimeout(connect, 3000);
   };
@@ -38,7 +38,7 @@ function connect() {
     let reply;
     try {
       const fn = METHODS[msg.method];
-      if (!fn) throw new Error("bilinmeyen komut: " + msg.method);
+      if (!fn) throw new Error("unknown command: " + msg.method);
       reply = {id: msg.id, result: await fn(msg.params || {})};
     } catch (e) {
       reply = {id: msg.id, error: String((e && e.message) || e)};
@@ -123,7 +123,7 @@ const METHODS = {
   // Download the file directly: no "where to save" dialog opens (with that setting on in Opera, ALICE got stuck in
   // Save As), it lands in Downloads. Waits until it finishes (or the time runs out) and returns the last state.
   async download({url, timeout}) {
-    const name = decodeURIComponent(url.split("?")[0].split("/").pop() || "").replace(/[^\w.\- ]/g, "_");
+    const name = decodeURIComponent(url.split("?")[0].split("/").pop() || "").replace(/[\\/:*?"<>|~\x00-\x1f]/g, "_").replace(/^[. ]+|[. ]+$/g, "");  // letters of any language stay
     const opts = {url, saveAs: false, conflictAction: "uniquify"};
     if (name) opts.filename = name;
     const id = await chrome.downloads.download(opts);
@@ -134,7 +134,7 @@ const METHODS = {
       if (!d || d.state !== "in_progress") break;
       await new Promise((r) => setTimeout(r, 500));
     }
-    if (!d) throw new Error("indirme kayboldu");
+    if (!d) throw new Error("the download is gone");
     return {file: d.filename, url: d.finalUrl || d.url, state: d.state, error: d.error || "",
             bytes: d.bytesReceived, total: d.totalBytes, started: d.startTime};
   },
@@ -145,7 +145,7 @@ const METHODS = {
   },
   async run({tabId, fn, args}) {
     const func = PAGE[fn];
-    if (!func) throw new Error("bilinmeyen sayfa işlevi: " + fn);
+    if (!func) throw new Error("unknown page function: " + fn);
     const [r] = await chrome.scripting.executeScript({target: {tabId}, func, args: args || []});
     if (r && r.result && r.result.__error) throw new Error(r.result.__error);
     return r ? r.result : null;
@@ -153,10 +153,10 @@ const METHODS = {
   async eval({tabId, code}) {
     const [r] = await chrome.scripting.executeScript({
       target: {tabId}, world: "MAIN",
-      func: (c) => { try { return {v: JSON.parse(JSON.stringify((0, eval)(c) ?? null))}; } catch (e) { return {e: String(e)}; } },
+      func: async (c) => { try { let v = (0, eval)(c); if (typeof v === "function") v = v(); return {v: JSON.parse(JSON.stringify((await v) ?? null))}; } catch (e) { return {e: String(e)}; } },
       args: [code]});
     if (!r || !r.result) return null;
-    if (r.result.e) throw new Error("sayfa eval'e izin vermedi ya da hata verdi: " + r.result.e);
+    if (r.result.e) throw new Error("the page did not allow eval, or it failed: " + r.result.e);
     return r.result.v;
   },
 };
@@ -206,7 +206,7 @@ const PAGE = {
     let r = {left: 0, top: 0, width: 0, height: 0};
     if (id !== null && id !== undefined) {
       const el = document.querySelector('[data-alice-id="' + id + '"]');
-      if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
+      if (!el) return {__error: "element [" + id + "] is gone; the page may have changed, take a new snapshot"};
       r = el.getBoundingClientRect();
     }
     return {left: r.left, top: r.top, width: r.width, height: r.height, sx: window.screenX, sy: window.screenY,
@@ -215,13 +215,13 @@ const PAGE = {
   },
   reveal: function (id) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
-    if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
+    if (!el) return {__error: "element [" + id + "] is gone; the page may have changed, take a new snapshot"};
     el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
     return true;
   },
   outline: function (id) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
-    if (!el) return {__error: "öğe [" + id + "] yok"};
+    if (!el) return {__error: "element [" + id + "] is gone"};
     const o = el.style.outline, f = el.style.outlineOffset;
     el.style.outline = '3px solid #0066CC'; el.style.outlineOffset = '2px';
     setTimeout(() => { el.style.outline = o; el.style.outlineOffset = f; }, 3000);
@@ -230,7 +230,7 @@ const PAGE = {
   // When the window is in the background or minimized: click with page events instead of the real mouse
   click: function (id, button, count) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
-    if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
+    if (!el) return {__error: "element [" + id + "] is gone; the page may have changed, take a new snapshot"};
     el.scrollIntoView({block: 'center', behavior: 'instant'});
     const r = el.getBoundingClientRect();
     const o = {bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2,
@@ -248,7 +248,7 @@ const PAGE = {
   // Like Playwright's fill: clears the field and types; frameworks like React/Vue see the change
   fill: function (id, text) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
-    if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
+    if (!el) return {__error: "element [" + id + "] is gone; the page may have changed, take a new snapshot"};
     el.scrollIntoView({block: 'center', behavior: 'instant'});
     el.focus();
     if (el.isContentEditable) {
@@ -267,30 +267,33 @@ const PAGE = {
   },
   focus: function (id) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
-    if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
+    if (!el) return {__error: "element [" + id + "] is gone; the page may have changed, take a new snapshot"};
     el.focus();
     return true;
   },
   select: function (id, label) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
-    if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
+    if (!el) return {__error: "element [" + id + "] is gone; the page may have changed, take a new snapshot"};
     const want = String(label).trim().toLowerCase();
     const opt = [...(el.options || [])].find(o => o.text.trim().toLowerCase() === want) ||
                 [...(el.options || [])].find(o => o.text.trim().toLowerCase().includes(want));
-    if (!opt) return {__error: "seçenek yok: " + label};
+    if (!opt) return {__error: "no such option: " + label};
     el.value = opt.value;
     el.dispatchEvent(new Event('input', {bubbles: true}));
     el.dispatchEvent(new Event('change', {bubbles: true}));
     return opt.text;
   },
   // Key while the window is in the background: keyboard events to the focused element; Enter submits the form if in one
-  key: function (key) {
+  key: function (key, held) {
+    const has = (...n) => (held || []).some((h) => n.includes(h));
     const el = document.activeElement || document.body;
-    const o = {key, code: key, bubbles: true, cancelable: true, composed: true};
+    const o = {key, code: key, bubbles: true, cancelable: true, composed: true, shiftKey: has("shift"),
+               ctrlKey: has("ctrl", "control", "controlormeta"), altKey: has("alt"), metaKey: has("meta", "cmd")};
     const go = el.dispatchEvent(new KeyboardEvent('keydown', o));
     el.dispatchEvent(new KeyboardEvent('keypress', o));
     el.dispatchEvent(new KeyboardEvent('keyup', o));
-    if (go && key === 'Enter' && el.form) {
+    if (go && key === 'Enter' && (held || []).length && has("shift") && (el.isContentEditable || el.tagName === 'TEXTAREA')) document.execCommand('insertLineBreak');
+    else if (go && key === 'Enter' && !(held || []).length && el.form) {
       if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit();
     }
     return true;

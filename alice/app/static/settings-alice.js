@@ -31,10 +31,9 @@ SX_DRAW.general = async () => {
         sxSwitch(!!PREFS.panel, (on) => (on ? openPanel() : closePanel()))));
   }
   // the little companion beside the chat box: it is how ALICE looks, so it is here and not with the safety settings
-  const buddy = sxSection(page, "BUDDY");
-  buddy.append(
+  if (!SX_PHONE) sxSection(page, "BUDDY").append(
     sxLine("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
-      sxSwitch(v["buddy.enabled"] !== false, async (on) => {
+      sxSwitch(v["buddy.enabled"] !== false && !(window.buddyHidden && window.buddyHidden()), async (on) => {
         const ok = await sxSet("buddy", "enabled", on, "BUDDY");
         if (!ok) return false;
         if (on && window.buddyShow) window.buddyShow();
@@ -818,7 +817,7 @@ SX_DRAW.computer = async () => {
 
   const stop = sxSection(page, _("Emergency stop"));
   stop.append(
-    sxLine(_("Esc twice stops everything"), _("Pressing Esc twice within a second stops whatever ALICE is doing and lets go of every key and button. Off: Drive mode won't start"),
+    sxLine(_("Esc twice stops everything"), _("Pressing Esc twice within a second stops what ALICE does on the screen, with the chat that does it, and lets go of every key and button. Off: Drive mode won't start"),
       sxOnOff(v, "safety", "kill_switch", _("Esc twice stops everything"))));
 
   const privacy = sxSection(page, _("Apps ALICE doesn't see"));

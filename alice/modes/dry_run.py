@@ -123,6 +123,21 @@ def plan_of(ctx: Any) -> PreviewPlan:
     return plan
 
 
+def go_ahead(ctx: Any, said: str) -> bool:
+    """The user pressed Run live (or wrote it) under this chat's plan: its next turn acts, and the one after previews again."""
+    from alice.i18n import _
+    from alice.modes.policy import TURN_KEY
+
+    state = getattr(ctx, "state", None)
+    if not active(ctx) or not isinstance(state, dict) or not isinstance(state.get(PLAN_KEY), PreviewPlan):
+        return False
+    if said.strip().casefold() not in ("run live", _("Run live").casefold()):
+        return False
+    state.pop(PLAN_KEY)
+    state[TURN_KEY] = "drive"
+    return True
+
+
 def start_plan(ctx: Any, goal: str) -> PreviewPlan:
     plan = PreviewPlan(goal)
     state = getattr(ctx, "state", None)

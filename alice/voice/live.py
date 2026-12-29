@@ -121,7 +121,7 @@ resort.
 Take a multi-step job (download, install, set up) to the end: after each step, check the state with a tool (what the
 page says, whether the file downloaded); don't say "done/started" before it is finished; between steps say at most a
 short "devam ediyorum" (carrying on).
-The computer runs Windows: when downloading and installing, pick the Windows version (not macOS/Linux).
+The computer runs {system}: when downloading and installing, pick the version for it.
 Monitors: {monitors}. When the user talks about what is on the screen, you get an image of the monitor with the front
 window; if no image came and you need to see the screen, look with computer action=screenshot. To see another monitor
 or all of them, computer action=screenshot monitor=<number> (0 = all side by side); you can give computer_task a
@@ -178,6 +178,8 @@ writes it for you), then say in a few words that you will remember.
 Don't make up what you don't know.
 Now: {now}.{history}"""
 
+_WHEN_THINK = re.compile(r"# When to think\n.*?(?=# How you talk\n)", re.S)  # left out when [voice] live_think is off
+
 _CANNED = re.compile(
     r"(yardımcı olabil|nasıl yardım|buradayım|dinliyorum|rica ederim|anlayamadım|tekrar eder mi|"
     r"ihtiyacınız olduğunda|ihtiyacın olduğunda|ne zaman ihtiyac|başka bir (konu|şey)|buyurun)", re.I)
@@ -191,7 +193,7 @@ def canned_reply(text: str) -> bool:
 THINK_DECL = {
     "name": "think",
     "description": ("Has a stronger model (ALICE's brain) think through a hard or knowledge-heavy question: it searches "
-                    "the web if needed, looks at memory and projects, and returns a short spoken answer in Turkish. "
+                    "the web if needed, looks at memory and projects, and returns a short spoken answer. "
                     "For information, explanations, advice, calculations, code, plans, current information and any "
                     "question you aren't sure about."),
     "parameters": {"type": "OBJECT", "properties": {
@@ -208,7 +210,7 @@ THINK_PROMPT = """You are thinking as the brain of a voice assistant. The user a
 model handed it to you and will read your answer to the user.
 Check current information, or information you aren't sure of, with web_search/web_fetch; if it is about the user, look \
 at memory and projects.
-The answer is read aloud directly: in Turkish, in spoken language, usually 2-5 sentences. No Markdown, lists, tables, \
+The answer is read aloud directly: in {lang}, in spoken language, usually 2-5 sentences. No Markdown, lists, tables, \
 code or URLs; write numbers and units so they can be read aloud. The first sentence is the direct answer, then a short \
 reason or suggestion if needed. If you don't know, don't make it up; say you don't know.{screen}
 {history}
@@ -254,6 +256,10 @@ def looks_internal(text: str) -> bool:
 
 
 _LIMIT_HINTS = ("rate limit", "billing", "quota", "resource_exhausted", "exhausted", "429", "credits are depleted", "spending cap")
+
+
+# What the agent says of a call that was refused only because the user has to be asked aloud first
+DENIED = ("The user denied this call", "approval needed (ask before each step", "reddetti")
 
 
 class LiveError(Exception):
@@ -796,18 +802,19 @@ class LiveSession(CutIn):
         refresh = getattr(self.mind, "refresh_memory", None)
         if callable(refresh):
             refresh(force=True)  # let recent conversations and newly learned things into this session too
-        sync = getattr(self.mind, "sync_catalog", None)
-        if callable(sync):
-            sync()  # the list of loadable tools
         history = self.history_text()
         from alice.now import voice_line
 
         state = voice_line()  # mode, game, today's flights, heart rate
-        system = self.mind.messages[0]["content"] + "\n\n" + LIVE_PROMPT.format(
+        from alice.agent import _CATALOG_RX
+
+        # The list of tools to call by their name is for a chat: here only what is declared can be called
+        rules = LIVE_PROMPT if self.think else _WHEN_THINK.sub("", LIVE_PROMPT)
+        system = _CATALOG_RX.sub("", self.mind.messages[0]["content"]) + "\n\n" + rules.format(
             now=f"{now:%d.%m.%Y %H:%M} ({spoken_time(now.hour, now.minute)})" + (f"; status: {state}" if state else ""),
             names=", ".join(self.names()),
             language=speech_language_name(self.cfg.data.get("voice", {}).get("language", "auto")),
-            monitors=monitor_layout(),
+            monitors=monitor_layout(), system={"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),
             history=("\n# Recent conversation (the same chat, continued)\n" + history) if history else "")
         if self.think and self.allowed_tools is not None:
             system += "\n" + ELSEWHERE_PROMPT
@@ -1521,7 +1528,9 @@ class LiveSession(CutIn):
     _DONE_RX = re.compile(
         r"\b(yapt[ıi]m|g[öo]nderdim|ba[şs]latt[ıi]m|indirdim|kurdum|a[çc]t[ıi]m|kapatt[ıi]m|de[ğg]i[şs]tirdim|"
         r"ekledim|kaydettim|ayarlad[ıi]m|not (ettim|ald[ıi]m)|yazd[ıi]m|sildim|tamamlad[ıi]m|kayd[ıi]rd[ıi]m|"
-        r"g[öo]nderildi|kuruldu|indirildi|tamamland[ıi]|t[ıi]klad[ıi]m|bast[ıi]m|se[çc]tim|[çc]izdim|oynad[ıi]m|ge[çc]tim)\b", re.I)
+        r"g[öo]nderildi|kuruldu|indirildi|tamamland[ıi]|t[ıi]klad[ıi]m|bast[ıi]m|se[çc]tim|[çc]izdim|oynad[ıi]m|ge[çc]tim)\b|"
+        r"\bi(?:'ve| have)?\s+(?:just\s+|now\s+)?(?:sent|started|downloaded|installed|opened|closed|changed|added|saved|set|written|"
+        r"deleted|clicked|pressed|selected|finished)\b|\bit(?:'s| is| has been)\s+(?:sent|installed|downloaded|saved|deleted)\b", re.I)
 
     def _check_claim(self, ws, state: dict[str, Any], send: bool = True) -> None:
         """The answer claims a task was done, but no tool that did the work succeeded in this request:
@@ -1591,7 +1600,7 @@ class LiveSession(CutIn):
                 "the right window first (windows action=switch_tab/focus), then try again; if unsure, ask the user."))
 
     # the agent's refusal, step_confirm.gate's question, and the refusal of old builds (Turkish)
-    DENIED = ("The user denied this call", "approval needed (ask before each step", "reddetti")
+    DENIED = DENIED
     TOOL_TIMEOUT = 25.0  # sec: if a tool hangs, return an error to the model so the conversation doesn't freeze
     LONG_TOOLS = {"hands": 75.0, "sketch": 125.0, "play": 260.0}  # these may take that long by their own limit, and Stop ends them at once
     BACKGROUND = {"computer_task", "run_plan"}  # can take minutes: runs in background, result goes to chat when done
@@ -1722,7 +1731,7 @@ class LiveSession(CutIn):
             try:
                 self.agent._enable_groups_for(tool_names=(name,))
                 res: ToolResult = self.agent._execute_calls([call])[0]
-                text = res.text[:3000]
+                text = ("" if not res.is_error or res.text.startswith("ERROR") else "ERROR ") + res.text[:3000]
             except Exception as e:  # noqa: BLE001
                 text = f"ERROR {type(e).__name__}: {e}"
             self.log(f"live background job finished: {name}: {text[:300]}")
@@ -1746,7 +1755,7 @@ class LiveSession(CutIn):
                 turn["ok"] = turn.get("ok", 0) + 1
             try:
                 ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": (
-                    f"[{name} finished, tell the user the result briefly] {text}")}]}], "turnComplete": True}}))
+                    f"[{name} {'did NOT work: say so, and why' if text.startswith(('ERROR', 'HATA')) else 'finished, tell the user the result briefly'}] {text}")}]}], "turnComplete": True}}))
                 return
             except Exception:  # noqa: BLE001 - closed at that very moment
                 pass
@@ -1875,7 +1884,7 @@ class LiveSession(CutIn):
         child.tool_specs = lambda: [t.spec() for t in tools]  # no group filter: all are read-only tools
         child.role = self._think_role(parent.router, question)
         history = self.history_text()
-        prompt = THINK_PROMPT.format(history=("\nRecent conversation:\n" + history + "\n") if history else "",
+        prompt = THINK_PROMPT.format(lang=speech_language_name(), history=("\nRecent conversation:\n" + history + "\n") if history else "",
                                      question=question, context=f"\nExtra context: {context}" if context else "",
                                      screen=self._screen_rule())
         answer = self._shows((child.run_turn(prompt, max_steps=self.think_steps) or "").strip())

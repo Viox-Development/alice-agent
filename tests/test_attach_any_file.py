@@ -375,7 +375,7 @@ def test_the_page_uploads_any_file_and_sends_it_by_id(app):
       const busy = attachBusy(list), ok = await attachSettled(list);
       console.log(JSON.stringify({{busy, ok, still: attachBusy(list), fails, steps: list[0].steps, sent: attachPayload(list)}}));""")
     assert out["busy"] and out["ok"] and not out["still"] and not out["fails"]
-    assert out["steps"][:3] == [1500000, 3000000, 3500000]
+    assert out["steps"][:5] == [700000, 1400000, 2100000, 2800000, 3500000]
     assert out["sent"][4] == {"name": "n.txt", "text": "selam"}
     kept = [attachments.find(f["id"]) for f in out["sent"][:4]]
     assert [p.name for p in kept] == ["film.mp4", "a.pdf", "eski.csv", "bos.dat"]
@@ -390,16 +390,16 @@ def test_the_phone_rides_out_a_lost_answer_and_an_old_pc_says_update():
         if (mode === "old") return { status: 404, json: async () => { throw new Error("not json"); } };
         if (mode === "down") throw new Error("offline");
         if (seen.length === 2) return { status: 504, json: async () => ({}) };       // written, but the answer was lost
-        if (seen.length === 3) return { status: 409, json: async () => ({ ok: false, got: 2000000, error: "x" }) };
-        const got = b.id ? 2000000 : 1500000; return { status: 200, json: async () => ({ ok: true, id: "ab", got, done: got === 2000000 }) }; } };
-      const f = () => new File([new Uint8Array(2000000)], "a.zip");
+        if (seen.length === 3) return { status: 409, json: async () => ({ ok: false, got: 1000000, error: "x" }) };
+        const got = b.id ? 1000000 : 700000; return { status: 200, json: async () => ({ ok: true, id: "ab", got, done: got === 1000000 }) }; } };
+      const f = () => new File([new Uint8Array(1000000)], "a.zip");
       await attachFiles([f()], to, {}); const ok = await attachSettled(list), first = seen.slice(), sent = attachPayload(list);
       mode = "old"; await attachFiles([f()], to, {}); const old = await attachSettled(list);
       mode = "down"; seen.length = 0; await attachFiles([f()], to, {}); await attachSettled(list);
       console.log(JSON.stringify({ ok, first, sent, old, left: list.length, fails, tries: seen.length }));""")
     assert out["ok"] and out["sent"] == [{"id": "ab", "name": "a.zip"}]
-    assert out["first"] == [["/api/upload", None, True], ["/api/upload", 1500000, True], ["/api/upload", 1500000, True],
-                            ["/api/upload", 2000000, True]]
+    assert out["first"] == [["/api/upload", None, True], ["/api/upload", 700000, True], ["/api/upload", 700000, True],
+                            ["/api/upload", 1000000, True]]
     assert not out["old"] and out["left"] == 1 and out["tries"] == 5
     assert out["fails"] == ["Update ALICE on the computer to attach this kind of file", "a.zip could not be sent to the computer"]
 
@@ -433,9 +433,10 @@ def test_the_limits_are_the_same_on_both_sides():
         assert f"const {name} = {value};" in js
     assert int(re.search(r"ATTACH_PIECE = (\d+)", js).group(1)) < attachments.MAX_PIECE
     # through the ALICE account a request is base64 inside base64, in an envelope of at most 4 MB
-    from alice.account import envelope
+    from alice.account import crypto, envelope
 
     assert int(re.search(r"ATTACH_PIECE = (\d+)", js).group(1)) * 16 / 9 + 2000 < envelope.MAX_BODY
+    assert int(re.search(r"ATTACH_PIECE = (\d+)", js).group(1)) * 16 / 9 + 12_000 < crypto.MAX_B64  # and what unb64 takes
 
 
 

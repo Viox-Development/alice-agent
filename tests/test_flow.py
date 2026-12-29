@@ -451,7 +451,7 @@ def test_computer_task_streams_only_when_it_is_turned_on(real, monkeypatch):
     monkeypatch.setattr("alice.safety.readiness.preflight", lambda *a, **k: "")
     ran = []
     monkeypatch.setattr(flow.FlowAgent, "run", lambda self, goal, max_steps: ran.append("flow") or computer_agent.TaskResult("done", "ok", []))
-    monkeypatch.setattr(computer_agent.ComputerAgent, "run", lambda self, goal, max_steps: ran.append("old") or computer_agent.TaskResult("done", "ok", []))
+    monkeypatch.setattr(computer_agent.ComputerAgent, "run", lambda self, goal, max_steps, max_seconds: ran.append("old") or computer_agent.TaskResult("done", "ok", []))
     real.ctx.router = object()
     ComputerTask().run(real.ctx, "x")
     real.ctx.config.data["computer_use"] = {"stream_commands": True}

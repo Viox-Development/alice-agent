@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -44,6 +45,14 @@ def downloads_dir() -> Path:
             return out
     except Exception:  # noqa: BLE001 - not Windows, or the API is missing
         pass
+    if sys.platform.startswith("linux"):  # "~/İndirilenler" on a Turkish desktop
+        try:
+            dirs = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "user-dirs.dirs"
+            m = re.search(r'^XDG_DOWNLOAD_DIR="(.+)"', dirs.read_text(encoding="utf-8"), re.M)
+            if m:
+                return Path(m[1].replace("$HOME", str(Path.home())))
+        except OSError:
+            pass
     return Path.home() / "Downloads"
 
 

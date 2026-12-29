@@ -19,8 +19,6 @@ first.
 
 ## Later
 
-- Move a chat between the computer and the cloud.
-  [#1055](https://github.com/Viox-Development/alice-agent/issues/1055)
 - See all monitors at once in ALICE Live.
   [#1744](https://github.com/Viox-Development/alice-agent/issues/1744)
 - Use less memory while idle. [#1175](https://github.com/Viox-Development/alice-agent/issues/1175)

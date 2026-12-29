@@ -633,6 +633,19 @@ class Team:
         rel = base.resolve().relative_to(top.resolve()) if base.resolve() != top.resolve() else Path()
         return path / rel
 
+    def drop_worktrees(self) -> None:
+        """With the project gone, its agents' copies and branches go too, as far as nothing is in them that is nowhere else: git itself
+        refuses to remove a copy with changes in it and a branch that is not merged, and those stay."""
+        for m in self.members.values():
+            if not m.branch or m.isolation != "worktree":
+                continue
+            try:
+                top = self._repo_top()
+                _git(top, "worktree", "remove", str(top / ".alice-team" / f"{self.id}-{m.name}"))
+                _git(top, "branch", "-d", m.branch)
+            except (ToolError, OSError, subprocess.SubprocessError):
+                log.info("the copy of %s stays", m.name, exc_info=True)
+
     def start(self, plan: bool = False) -> None:
         """Start the project: agents start, and the lead starts monitoring (or planning, if there are no agents)."""
         self.mark(USER if self.origin == "user" else LEAD, "start", _("project started: {title}", title=self.title))
@@ -1075,10 +1088,15 @@ class Team:
         """Merge the worktree agent's branch into the main working folder (first commits any remaining changes)."""
         top = self._repo_top()
         wt = m.cwd
-        ident = ["-c", "user.name=ALICE", "-c", "user.email=alice@localhost"]
+        from alice import undercover
+        from alice.tools.github import origin_repo
+
+        repo = origin_repo(top)
+        hidden = undercover.active(self.parent_ctx.config, repo)
+        ident = undercover.ident(self.parent_ctx.config, repo, top)
         if _git(wt, "status", "--porcelain").stdout.strip():
             _git(wt, "add", "-A")
-            r = _git(wt, *ident, "commit", "-q", "-m", f"alice-team {m.name}: {m.task[:60]}")
+            r = _git(wt, *ident, "commit", "-q", "-m", m.task[:60] if hidden else f"alice-team {m.name}: {m.task[:60]}")
             if r.returncode != 0:
                 raise ToolError(f"could not commit on {m.name}'s branch: {(r.stderr or r.stdout).strip()[:300]}")
         if _git(top, "merge-base", "--is-ancestor", m.branch, "HEAD").returncode == 0:
@@ -1124,6 +1142,10 @@ class Team:
             raise ToolError(_("there is no '{name}' in the project", name=name))
         if m.status in ACTIVE:
             raise ToolError(_("{name} is running; stop it first", name=name))
+        # Approved work of an agent with a copy of its own is in the user's folder by a merge: putting its copy back would
+        # change nothing there, and "reverted" was said all the same.
+        if m.branch and m.status == "done":
+            raise ToolError(_("{name}'s work is already merged into your folder. Undo it there with git revert.", name=name))
         done = []
         for path, before in m.originals.items():
             p = Path(path)
@@ -1198,11 +1220,16 @@ class Team:
         """An agent of this project knows whether outside content was read, by whichever of them."""
         if self.outside:
             guard.mark(ctx, self.outside)
+        from alice.modes.policy import PARENT_KEY
+
+        chat = getattr(getattr(self, "parent_ctx", None), "state", None)
+        if isinstance(chat, dict) and ctx is not None:
+            ctx.state[PARENT_KEY] = chat.get(PARENT_KEY) or chat  # and works in the mode the chat is in now
 
     def _make_agent(self, m: Member):
         from alice.agent import Agent
         from alice.subagents import ChildPermissions
-        from alice.prompts import build_system_prompt
+        from alice.prompts import build_helper_prompt
         from alice.team_tools import DesignCheck, SiteStudy, TeamSend, TeamWait
 
         parent = self.parent_ctx.state.get("agent")
@@ -1218,7 +1245,7 @@ class Team:
         # At most what the chat may do now: when the user makes it stricter, the agents already at work follow
         perms = ChildPermissions(parent.permissions, "plan" if m.isolation == "readonly" else "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, m), parent.decider,
-                      system_prompt=build_system_prompt(m.cwd, personality=False) + "\n\n" + self.brief(m),
+                      system_prompt=build_helper_prompt(m.cwd, parent.config) + "\n\n" + self.brief(m),
                       is_child=True)
         agent.stream = bool(parent.config.agent.get("stream", True))  # the answer streams live while it is written
         agent.compact_cap = team_compact_cap(parent.config)
@@ -1434,7 +1461,7 @@ Rules:
     def _make_lead(self):
         from alice.agent import Agent
         from alice.subagents import ChildPermissions
-        from alice.prompts import build_system_prompt
+        from alice.prompts import build_helper_prompt
         from alice.team_tools import (
             LeadAskUser,
             LeadAssign,
@@ -1456,7 +1483,7 @@ Rules:
         perms = ChildPermissions(parent.permissions, "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, Member(name=LEAD, task="")),
                       parent.decider,
-                      system_prompt=build_system_prompt(self.cwd, personality=False) + "\n\n" + self.lead_brief(),
+                      system_prompt=build_helper_prompt(self.cwd, parent.config) + "\n\n" + self.lead_brief(),
                       is_child=True)
         agent.stream = bool(parent.config.agent.get("stream", True))  # the answer streams live while it is written
         agent.compact_cap = team_compact_cap(parent.config)

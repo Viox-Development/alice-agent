@@ -119,7 +119,7 @@ def test_assistant_tab_status_settings_rules_and_gmail(app, workdir, isolated_ho
     # the pages that only show these values read them without /api/assistant's checks (#1154)
     values = client.get("/api/settings/values").json()["settings"]
     assert values["agent.sandbox"] == "on" and values["greeting.enabled"] is False
-    assert set(values) == {f"{s}.{k}" for s, k in state.ASSISTANT_SETTINGS}
+    assert set(values) - {"timeline.supported"} == {f"{s}.{k}" for s, k in state.ASSISTANT_SETTINGS}
     bad = client.post("/api/assistant/set", json={"section": "agent", "key": "permission_mode", "value": "yolo"})
     assert bad.status_code == 400  # only allowed settings
     assert client.post("/api/assistant/set", json={"section": "agent", "key": "sandbox", "value": "yok"}).status_code == 400

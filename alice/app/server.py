@@ -45,7 +45,7 @@ from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answe
 from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
 from alice.decider import Decider
-from alice.i18n import _, pick
+from alice.i18n import _, pick, speech_tag
 from alice.i18n import language as ui_language
 from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
@@ -327,7 +327,7 @@ class AppUI:
         return ans
 
     def ask_confirm(self, summary: str, seconds: float, target: dict[str, Any] | None = None) -> str:
-        """The safety gate's confirmation pill (#1379): "now" | "cancel" | "timeout". Always the user's answer, never a
+        """The safety gate's confirmation pill (#1379): "now" | "cancel" | "timeout" | "stopped" (the job ended first). Always the user's answer, never a
         parent agent's (an irreversible step is not the parent's to approve), and the countdown running out is a
         cancel. The card is a permission card with only Now and Cancel, so every screen that shows permissions can
         answer it; the desktop shows the countdown."""
@@ -346,7 +346,7 @@ class AppUI:
         result = "timeout"
         while not ev.wait(0.25):
             if self.agent is not None and self.agent.cancel.is_set():
-                result = "cancel"
+                result = "stopped"  # not a no of theirs: told so, the model gave up on what they still wanted
                 break
             if time.monotonic() >= end:
                 break
@@ -545,6 +545,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                 # A message inserted mid-turn while running has no rewind point: no index is assigned.
                 items.append({"type": "user", "text": text, "mi": None if m.get("_steer") else i,
                               "n_images": m.get("_user_images", 0)})
+                if m.get("_sent_at"):
+                    items[-1]["at"] = m["_sent_at"]
                 rids = [str(x) for x in ([m["_mid"]] if m.get("_mid") else m.get("_mids") or []) if x]
                 if rids and m.get("_receipt"):  # sent while ALICE worked: delivered, or read by the model (#1397)
                     items[-1].update(rids=rids, receipt=str(m["_receipt"]))
@@ -956,6 +958,7 @@ class Chat:
         self.agent.on_compact = lambda old: sess.archive(self.sid, old)  # keep summarized messages on screen
         self.queued = False
         self.holds = 0  # requests that work with this chat right now (AppState.at)
+        self.passing = False  # opened for such requests only: the last of them closes it
         # Task results and system notes that arrived while a turn worked (#1219): each starts its own turn after this
         # one ends. Steered into the running turn they read as "the user wrote this while you were working" and the
         # chat showed them as the user's pending message.
@@ -1616,7 +1619,11 @@ class AppState:
         self.resting = give_back.track(RestingWindow(self.bus))
         self.tools = all_tools(cfg, lambda s: self.bus.publish({"type": "info", "text": str(s), "level": level_of(s)}))
         self.teams: dict[str, Any] = {}
+        self.core_busy: Callable[[], bool] | None = None  # does the core carry out a scheduled job (set by the core)
         self.desktop_lock = DesktopLock()
+        from alice.safety.killswitch import global_kill_switch
+
+        global_kill_switch.register_callback(self._esc_twice)
         self._mcp_servers: list[Any] = []
         self._key_checks: dict[str, dict[str, str]] = {}  # key name -> the last try of the key saved under it (#1147)
         self._chats_lock = threading.RLock()
@@ -1657,7 +1664,7 @@ class AppState:
                                on_done=self._resume_done)
         self._update_waits = (10.0, 60.0)  # initial check, subsequent rounds (s)
         self._stt = None
-        self._stt_keys = 0
+        self._stt_keys: int | None = None  # what the transcriber was made for; None: nobody made it here
         # MCP servers (npx launched ones can be slow) should not block the UI. Servers belong to the app, not chat:
         # a closing chat should not terminate them; their tools should pass to subsequent chats as well.
         self.run_in_worker(self._attach_mcp)
@@ -2004,12 +2011,16 @@ class AppState:
             if chat is None:
                 raise BadRequest(400, _("no such chat"))
             chat.holds += 1
+            chat.passing = chat.passing or opened
         try:
             yield chat
         finally:
             with self._chats_lock:
                 chat.holds -= 1
-            if opened and not (keep and not (sess.sessions_dir() / f"{sid}.json").exists()):
+                if keep and not (sess.sessions_dir() / f"{sid}.json").exists():
+                    chat.passing = False
+                last = chat.passing and not chat.holds  # not "who opened it": another request may still be at it then
+            if last:
                 self._drop_if_idle(chat)
 
     def _relink_task(self, chat: Chat) -> None:
@@ -2088,11 +2099,19 @@ class AppState:
 
         workflow.stop_session(sid)
         self.deleted_sids.add(sid)
+        self.resumer.cancel(sid)  # else the chat came back when its usage limit was over
+        live = self.find_chat(sid)
+        if live is not None:  # its helpers went on, unseen, and their report started a turn in a chat that is gone
+            from alice import subagents
+
+            for s in list(subagents.registry(live.ctx).values()):
+                subagents.stop(s)
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
+        self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
         return {"ok": True}
 
     def clear_session(self, sid: str = "") -> dict[str, Any]:
@@ -2109,10 +2128,9 @@ class AppState:
             if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
                 return {"ok": False, "error": _("stop the current job first")}
             if chat is not None:
-                if chat.live:
-                    from alice.app import live as live_bar
+                from alice.app import live as live_bar
 
-                    live_bar.guide_control(chat, "stop")
+                live_bar.guide_control(chat, "stop")
                 agent = chat.agent
                 agent.reset()
                 agent.stats = {k: 0 for k in agent.stats}
@@ -2130,7 +2148,8 @@ class AppState:
             chat.save()
             chat._titled = False
         elif (sess.sessions_dir() / f"{sid}.json").exists():  # a saved chat that isn't open: its file is emptied
-            sess.save(sid, [{}], sess.saved_cwd(sid) or self.ctx.cwd)
+            kept = {k: v for k, v in sess.load_extra(sid).items() if k in ("settings", "permission_mode")}
+            sess.save(sid, [{}], sess.saved_cwd(sid) or self.ctx.cwd, kept)
         self.bus.publish({"type": "cleared", "sid": sid})  # every page showing this chat empties it
         return {"ok": True, "sid": sid}
 
@@ -2242,10 +2261,9 @@ class AppState:
             # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
             chat.stopped_turn = chat.turn_no
             chat.agent.stop()
-            if chat.live:
-                from alice.app import live as live_bar
+            from alice.app import live as live_bar
 
-                live_bar.guide_control(chat, "stop")
+            live_bar.guide_control(chat, "stop")  # the guide tool runs in any chat, and its marks came back after Stop
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
@@ -2255,6 +2273,19 @@ class AppState:
         if busy:
             threading.Thread(target=self._unstick, args=(chat, chat.turn_no), daemon=True, name="alice-unstick").start()
         return busy or waited
+
+    def _esc_twice(self) -> None:
+        """The user pressed Esc twice: a chat that works on the screen in this turn stops as with its Stop button. Before,
+        only its click stopped, and the model went on by other means. A chat that writes code somewhere goes on: two
+        Escapes in a game are not about it."""
+        from alice.safety.killswitch import global_kill_switch
+
+        if not global_kill_switch.by_esc:
+            return
+        on_screen = self.desktop_lock.owners()
+        for chat in self._open_chats():
+            if chat.busy and any(chat.ctx is o for o in on_screen):
+                threading.Thread(target=self.stop, args=(chat.sid,), daemon=True, name="alice-esc").start()
 
     def stop_wait(self, sid: str) -> bool:
         """Stop a chat's wait for its usage limit: the planned resume is cancelled (its card says Cancelled and
@@ -2439,6 +2470,7 @@ class AppState:
             "branch": git_branch(self.ctx.cwd),
             "busy": a.busy or self._queued,
             "session": self.sid,
+            "speech_tag": speech_tag(self.cfg.data.get("voice", {}).get("language", "auto")),  # the phone's own voice reads in it
             **moves.marks(sid if sid and self._SID_RX.fullmatch(sid) else self.sid),
             "started": self.chat.started,
             "running": self.running(),
@@ -2603,7 +2635,7 @@ class AppState:
                 sub = subagents.registry(ctx).get(str(d.get("id", "")))
                 if sub is None:
                     return {"ok": False, "error": _("no such subagent")}, 404
-                return {"ok": subagents.stop(sub)}, 200
+                return {"ok": subagents.stop(sub, by_user=True)}, 200
             if path == "/api/subagents/send":
                 text = str(d.get("text", "")).strip()
                 if not text:
@@ -2807,6 +2839,7 @@ class AppState:
             if path == "/api/workflows/stop":
                 if entry is None:
                     return {"ok": False, "error": pick("no such workflow run", "böyle bir iş akışı çalışması yok")}, 404
+                entry.by_user = getattr(getattr(entry, "run", None), "status", "") == "running"
                 if workflow.stop(entry):
                     return {"ok": True}, 200
                 return {"ok": False, "error": pick("it is not running any more", "artık çalışmıyor")}, 200
@@ -3124,7 +3157,10 @@ class AppState:
     def assistant_values(self) -> dict[str, Any]:
         """The config.toml values the Settings window may change, as "section.key": value. Pages that show only these
         read them here, without the health checks and lists /api/assistant also builds."""
-        return {f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS}
+        from alice import timeline
+
+        return {**{f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS},
+                "timeline.supported": timeline.recording_supported()}
 
     def assistant(self) -> dict[str, Any]:
         from alice.connect import oauth, store
@@ -3850,7 +3886,9 @@ class AppState:
         """Pull the update. On success, application restarts (a new window opens)."""
         from alice import updater
 
-        if self.agent.busy or self._queued or self.chat.working or self.running():
+        from alice.app.host import working
+
+        if working(self) or (self.core_busy is not None and self.core_busy()):
             return {"ok": False, "error": _("stop the current job first")}
         with self._update_lock:
             info = self.update if self._update_shown() else updater.check(self.cfg)
@@ -4090,6 +4128,7 @@ class AppState:
                 team.deleted = True
                 team.path().unlink(missing_ok=True)
             team.cleanup()
+            team.drop_worktrees()
             self._teams().pop(team.id, None)
             if self.ctx.state.get("team") is team:
                 self.ctx.state.pop("team", None)
@@ -4113,12 +4152,14 @@ class AppState:
         timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
         alice/telemetry/request.py)."""
         from alice.app import live as live_bar
+        from alice.modes import dry_run as preview
         from alice.modes.policy import current_mode
 
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
-        if chat is not None and not background:
+        aside = text.split(" ", 1)[0].lower() == "/btw"  # a side question is no turn: the waiting work still goes on by itself
+        if chat is not None and not background and not aside:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
             # and mode, the ones both devices show for it: before (#1058), a message from the phone copied the
             # computer's front chat's model and mode into the phone's chat, so a chat in full access dropped to
@@ -4128,6 +4169,8 @@ class AppState:
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
+        if not background and not chat.busy and preview.active(chat.ctx) and live_bar.drive_allowed(self):
+            preview.go_ahead(chat.ctx, text)
         if pasted:
             chat.agent.pastes[text] = pasted
         if text.split(" ", 1)[0].lower() == "/btw":
@@ -4146,7 +4189,7 @@ class AppState:
             # A steered message carries no files, and the chat would show their whole content: the page queues it.
             return False, _("ALICE is running right now; send the file when the work is done")
         if chat.busy and chat.live and stop_words(text):  # "dur": no model is asked, and nothing waits for a step (#1582)
-            chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
+            chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True, **({"mid": mid} if mid else {})})
             chat.agent.interjection.took_effect("stop")
             floor.stop_all(floor.BAR)
             self.stop(chat.sid)
@@ -4167,7 +4210,7 @@ class AppState:
             choice = next((p for p in list(chat.ui.pending.values())
                            if p.get("type") == "ask_choice" and not p.get("later")), None)
             if choice and not text.startswith("/") and chat.ui.answer_choice(choice["id"], text):
-                chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
+                chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True, **({"mid": mid} if mid else {})})
                 return True, None
             rid = mid or "m" + secrets.token_hex(6)
             if not text.startswith("/") and chat.agent.steer(text, images, note=note, mid=rid):
@@ -4237,7 +4280,7 @@ class AppState:
         if chat.live and not background and current_mode(chat.ctx) == "guide":
             note = f"{note}\n{live_bar.GUIDE_NOTE}" if note else live_bar.GUIDE_NOTE
         chat.ctx.state["msg_client"] = "" if background else client
-        self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files)
+        self._start_turn(chat, text, prompt, images or [], background=background, note=note, files=files, mid=mid)
         return True, None
 
     @staticmethod
@@ -4869,7 +4912,7 @@ class AppState:
             pass  # only the row in Focus
 
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False,
-                    note: str = "", files: list[dict[str, Any]] | None = None) -> None:
+                    note: str = "", files: list[dict[str, Any]] | None = None, mid: str = "") -> None:
         agent, pub = chat.agent, chat.ui.publish
         # Background work's text is a task's result or a system note, never the user's message (#1219)
         kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else sess.SYSTEM_NOTE if text.startswith(sess.OWN_STEP) else ""
@@ -4912,7 +4955,7 @@ class AppState:
                 elif kind:  # only ALICE's reply shows; the page may hang the task's label on it (lumiere.js addReport)
                     pub({"type": "report", "kind": kind, "text": text})
                 else:
-                    pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
+                    pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6], **({"mid": mid} if mid else {})})
                 chat.ctx.state["msg_kind"] = kind
                 if lead:
                     chat.ctx.state["msg_note"] = lead
@@ -5125,8 +5168,10 @@ class AppState:
         from alice.voice.stt import make_stt, nothing_said
 
         # In a browser the keys come after the start: a new one counts at once.
-        keys = hash(tuple(sorted(os.environ.items()))) if hosts.place() == hosts.WEB else 0
-        if self._stt is None or keys != self._stt_keys:
+        # Another language counts at once too: English was written down as Turkish until ALICE was started again.
+        keys = hash((*(sorted(os.environ.items()) if hosts.place() == hosts.WEB else ()), ui_language(),
+                     str(self.cfg.data.get("voice", {}).get("language", "auto"))))
+        if self._stt is None or self._stt_keys not in (None, keys):
             self._stt, self._stt_keys = make_stt(self.cfg), keys
 
         text = self._stt.transcribe_file(data, filename)
@@ -5652,10 +5697,12 @@ def make_handler(state: AppState):
 
                 main = work.main_sid()
                 listed = {r["id"] for r in rows}
-                for sid, m in meta.items():  # a channel stays in the rail however old it is
-                    if isinstance(m, dict) and m.get("channel") and sid not in listed \
+                for sid, m in meta.items():  # a channel or a pinned chat stays in the rail however old it is
+                    if isinstance(m, dict) and (m.get("channel") or m.get("pinned")) and sid not in listed \
                             and (sess.sessions_dir() / f"{sid}.json").exists():
-                        rows.append({"id": sid, "cwd": "", "title": "", "updated": (sess.sessions_dir() / f"{sid}.json").stat().st_mtime})
+                        found = sess.list_one(sid) if m.get("pinned") else None
+                        rows.append({"id": sid, "cwd": found[1] if found else "", "title": found[2] if found else "",
+                                     "updated": (sess.sessions_dir() / f"{sid}.json").stat().st_mtime})
                 for r in rows:
                     m = meta.get(r["id"]) or {}
                     if isinstance(m.get("channel"), dict):
@@ -5938,11 +5985,13 @@ def make_handler(state: AppState):
                     return self._stream(q, "")
             q = state.bus.subscribe()
             try:
-                self._stream(q, (asked.get("sid") or [""])[0])
+                self._stream(q, (asked.get("sid") or [""])[0], beat=bool(asked.get("beat")))
             finally:
                 state.bus.unsubscribe(q)
 
-        def _stream(self, q: queue.Queue, sid: str) -> None:
+        def _stream(self, q: queue.Queue, sid: str, beat: bool = False) -> None:
+            """beat: the sign of life comes as an event. A page never hears of a comment, so to it a stream that a dead
+            connection keeps "open" looked the same as one with nothing to say."""
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
@@ -5958,7 +6007,7 @@ def make_handler(state: AppState):
                         ev = q.get(timeout=15)
                         self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
                     except queue.Empty:
-                        self.wfile.write(b": ping\n\n")
+                        self.wfile.write(b'data: {"type": "beat"}\n\n' if beat else b": ping\n\n")
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass  # the client closed the event stream
@@ -6098,7 +6147,8 @@ def make_handler(state: AppState):
                         if not text:
                             return self._json({"ok": False, "error": _("empty message")}, 400)
                         title = str(d.get("title") or "").strip() or text.splitlines()[0][:80]
-                        with state.at(sid, keep=True) as chat:
+                        main = work.main_sid()  # without one named: not whatever chat is in front just now
+                        with state.at(sid or (main if main and state._SID_RX.fullmatch(main) else ""), keep=True) as chat:
                             new, err = SessionsAPI(state, chat).start(text, title, False)
                         if err:
                             return self._json({"ok": False, "error": err}, 409)
@@ -6346,7 +6396,10 @@ def make_handler(state: AppState):
                 if p == "/api/stop":
                     # ok: the request was taken (stopping a chat that already ended is no error); stopped: whether
                     # anything was running or waiting, so a Stop that did nothing is no longer silent (#1272)
-                    return self._json({"ok": True, "stopped": state.stop(str(d.get("sid") or ""))})
+                    sid = str(d.get("sid") or "")
+                    if sid == sess.LIVE_SID and state._live_voice is not None:
+                        state._live_voice.jobs.clear()  # the button ends what waits as well, as a spoken "stop" does
+                    return self._json({"ok": True, "stopped": state.stop(sid)})
                 if p in ("/api/procs/background", "/api/procs/kill", "/api/procs/output"):
                     return self._json(state.procs_action(p.rsplit("/", 1)[1], d))
                 if p == "/api/permission":
@@ -6890,6 +6943,7 @@ def make_handler(state: AppState):
                                 continue
                             if ref == "reset":
                                 c.router.role_overrides.pop(role, None)
+                                c.pending_model = None  # a pick that waited for the turn's end put the model back
                             else:
                                 c.router.role_overrides[role] = [ref]
                             state.keep_pick(c)

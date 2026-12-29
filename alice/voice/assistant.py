@@ -52,8 +52,9 @@ You are speaking out loud through text-to-speech. The user hears you, they may n
   on their side; no lecturing ("sakin ol").
 - If the message was clearly not meant for you (talking to friends, game/video audio, another language), reply with
   an empty answer.
-- Checklists (checklist tool): read only the current step, then wait; on "tamam", "devam" or "sonraki" call next.
-- "Not al" during a flight goes to the kneeboard (kneeboard tool, action note); otherwise to the notes tool."""
+- Checklists (flight action=checklist_start): read only the current step, then wait; on "tamam", "devam" or "sonraki" call
+  flight action=checklist_next.
+- "Not al" during a flight goes to the kneeboard (flight action=kneeboard_note); otherwise to the notes tool."""
 
 # Questions that need thought go to the brain model, not the voice path's fastest model (first word soonest).
 # Commands ("YouTube'u aç", "sesi kıs") stay on the fast path.
@@ -705,6 +706,9 @@ class VoiceAssistant:
             voice_log(f"follow-up: audio straight to the live model ({audio.seconds:.1f} s of audio, not transcribed)")
             if ptt:
                 self._learn_voice(audio, sure=True)
+                if self.muted:  # the key ends "Alice sus" here too, else the answer came and she stayed silent after it
+                    self.muted = False
+                    voice_log("hush lifted")
             self._live_q_at = time.monotonic()
             self._live_q = queue.Queue()
             self._pre_text = (None, True)
@@ -782,6 +786,9 @@ class VoiceAssistant:
                     self._pre_text = (full, armed and strip_wake(head) is None)
                     self._jobs.put(audio)
                     return self._decide("uyandi" if strip_wake(head) is not None else "takip", woke=True)
+        if not direct and not self.wake_phrase and not (self._awaiting_answer or self._busy.is_set() or self._armed(started)):
+            # "Hey Alice" is off, or another ear listens for it: what is said in the room is for nobody here, and no service gets it
+            return self._decide("uyandirma_yok")
         try:
             text = self.stt.transcribe(audio)
         except STTError as e:
@@ -996,7 +1003,10 @@ class VoiceAssistant:
             if e.limited:
                 # Quota exhausted: instead of showing the same English error every 5 minutes, use the normal voice path for an hour.
                 self._live_down = time.monotonic() + LIVE_LIMIT_WAIT
-                self._trouble(_("The Gemini live voice quota is used up; for an hour I'll carry on with the normal voice path (STT + model + TTS)."))
+                chatgpt = "chatgpt" in type(getattr(self.live, "active", self.live)).__module__
+                self._trouble(_("The ChatGPT live voice limit is reached; for an hour I'll carry on with the normal voice path (STT + model + TTS).")
+                              if chatgpt else
+                              _("The Gemini live voice quota is used up; for an hour I'll carry on with the normal voice path (STT + model + TTS)."))
             else:
                 self._live_down = time.monotonic() + 300  # carry on with the normal path for 5 min
                 # the raw error is in the voice_log line above; the screen gets what happened and what to do

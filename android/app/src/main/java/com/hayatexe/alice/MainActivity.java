@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
     private void setupWeb() {
         web = new WebView(this);
         web.setBackgroundColor(getColor(R.color.bg));
-        setContentView(web);
+        setContentView(Views.inside(this, web));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -348,13 +348,15 @@ public class MainActivity extends Activity {
     }
 
     /** If the computer can't produce audio during a call, the phone's own voice reads ALICE's sentence. */
+    private String speechTag;
+
     private void speakNow(String text) {
         if (tts == null) {
             pendingSpeech = text;
             tts = new TextToSpeech(this, st -> {
                 ttsReady = st == TextToSpeech.SUCCESS;
                 if (ttsReady) {
-                    tts.setLanguage(new Locale("tr", "TR"));
+                    if (speechTag != null) tts.setLanguage(Locale.forLanguageTag(speechTag));  // else the phone's own
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String id) { }
                         @Override public void onDone(String id) { spoke(); }
@@ -546,6 +548,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void ring(boolean on) { if (bridgeAllowed()) Calls.ring(MainActivity.this, on); }
         @JavascriptInterface public void speak(String text) { if (!bridgeAllowed()) return; ui.post(() -> speakNow(text)); }
+        /** The language the next sentences are in ("tr-TR"): what ALICE speaks, not what the phone is set to. */
+        @JavascriptInterface public void voiceLanguage(String tag) {
+            if (!bridgeAllowed() || tag == null || tag.isEmpty()) return;
+            ui.post(() -> {
+                if (tag.equals(speechTag)) return;
+                speechTag = tag;
+                if (ttsReady && tts != null) tts.setLanguage(Locale.forLanguageTag(tag));
+            });
+        }
         @JavascriptInterface public void stopSpeaking() { ui.post(() -> { if (tts != null) tts.stop(); }); }
         @JavascriptInterface public void keepScreen(boolean on) {
             if (!bridgeAllowed()) return;

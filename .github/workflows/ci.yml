@@ -36,7 +36,7 @@ jobs:
           python-version: "3.12"
       - run: pip install "ruff>=0.6"
       - name: Ruff (error rules)
-        run: ruff check alice tests evals examples
+        run: ruff check alice tests evals examples scripts installer
       - name: Build (SyntaxWarning counts as an error)
         run: python -W error -m compileall -q alice tests evals examples
 
@@ -107,6 +107,9 @@ jobs:
       - run: uv run --no-sync python -m pytest -q tests/test_whisper_decodes.py
         env:
           ALICE_TEST_VOICE_PACKAGES: "1"
+      # The script DCS runs, in the Lua it uses: without this package the test skipped itself everywhere.
+      - run: uv pip install lupa==2.9
+      - run: uv run --no-sync python -m pytest -q tests/test_sims.py -k luajit
 
   # Windows runs the suite in parallel parts (#1468), and so does macOS (ci-macos.yml): one Windows job took 6 to 7.5 minutes and set the wait
   # time of every PR. tests/conftest.py splits the tests by ALICE_TEST_SHARD so the parts together run each test once.

@@ -69,7 +69,7 @@ const aliceAddress = (() => {
   }
   async function openChat(id) {
     if (app.dataset.sec !== "chat" || S.proj) showChat();
-    if (cloud()) { leaveCloud(); if (id === S.status.session) S.status.session = ""; }
+    if (cloud()) { leaveChat(); leaveCloud(); if (id === S.status.session) S.status.session = ""; }
     return id === S.status.session ? undefined : resume(id);
   }
   async function phoneOpen([, first, ...rest]) {

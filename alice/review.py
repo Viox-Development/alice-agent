@@ -147,7 +147,8 @@ def shorten(diff: str, limit: int = MAX_DIFF) -> str:
 
 
 # ----------------------------------------------------------------------------------------------- agents
-def _agent(cfg: Any, router: Any, cwd: Path, system: str) -> Any:
+def _agent(cfg: Any, router: Any, cwd: Path, system: str, live: list[Any] | None = None) -> Any:
+    """live: gets the agent, so that whoever asked for the review can stop it."""
     from alice.agent import Agent, NullUI
     from alice.permissions import Permissions
     from alice.tools import ToolContext, all_tools
@@ -157,6 +158,8 @@ def _agent(cfg: Any, router: Any, cwd: Path, system: str) -> Any:
     ctx = ToolContext(cwd=cwd, config=cfg, router=router)
     agent = Agent(cfg, router, tools, ctx, Permissions("auto"), NullUI(approve="n"), system_prompt=system, is_child=True)
     agent.tool_specs = lambda: [full_spec(t) for t in tools]  # independent of the group filter: read-only tools only
+    if live is not None:
+        live.append(agent)
     return agent
 
 
@@ -190,9 +193,28 @@ def _finding(d: dict[str, Any]) -> Finding | None:
                    fix=str(d.get("fix") or "")[:600])
 
 
-def _review_one(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str) -> list[Finding]:
-    reviewer = _agent(cfg, router, cwd, REVIEWER.format(focus=FOCUS.get(focus, FOCUS["bugs"])))
+class NoAnswer(RuntimeError):
+    """No reviewer answered: that is no review, and not the same as a review that found nothing."""
+
+
+class Findings(list):  # type: ignore[type-arg]
+    """The findings, and which of the reviewers didn't answer (missing)."""
+
+    missing: tuple[str, ...] = ()
+
+
+def _answered(agent: Any, out: str) -> str:
+    """The agent's answer; NoAnswer when the text is only its notice that no model answered or that it was cut short."""
+    if not (out or "").strip() or getattr(agent, "halt_reason", "") in ("error", "limit", "step_limit", "budget", "denied"):
+        if '"findings"' not in (out or "") and '"verdicts"' not in (out or ""):
+            raise NoAnswer(" ".join((out or "no answer").split())[:300])
+    return out
+
+
+def _review_one(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str, live: list[Any] | None = None) -> list[Finding]:
+    reviewer = _agent(cfg, router, cwd, REVIEWER.format(focus=FOCUS.get(focus, FOCUS["bugs"])), live)
     out = reviewer.run_turn(f"Change to review: {title}\n\n```diff\n{shorten(diff)}\n```", max_steps=30)
+    out = _answered(reviewer, out)
     return [f for f in (_finding(d) for d in parse_json(out, "findings")) if f]
 
 
@@ -210,21 +232,25 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
 
 
 def review(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str = "bugs",
-           verify: bool = True) -> list[Finding]:
+           verify: bool = True, live: list[Any] | None = None) -> list[Finding]:
+    missing: tuple[str, ...] = ()
     if focus == "deep":
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=len(DEEP)) as pool:
-            parts = list(pool.map(lambda fo: _safe_review(cfg, router, cwd, title, diff, fo), DEEP))
-        findings = _dedupe([f for part in parts for f in part])
+            parts = list(pool.map(lambda fo: _safe_review(cfg, router, cwd, title, diff, fo, live), DEEP))
+        missing = tuple(fo for fo, part in zip(DEEP, parts, strict=True) if part is None)
+        if len(missing) == len(DEEP):
+            raise NoAnswer("none of the reviewers answered")
+        findings = _dedupe([f for part in parts for f in part or []])
     else:
-        findings = _review_one(cfg, router, cwd, title, diff, focus)
+        findings = _review_one(cfg, router, cwd, title, diff, focus, live)
     # Rule-based workflow findings are certain: they skip the verifier (a model must not dismiss them as "false alarms").
     static = workflow_findings(cwd, diff)
     if not findings or not verify:
-        return _sorted(static + findings)
+        return _with(static + findings, missing)
     listing = "\n\n".join(f"id={i}\n{f.text()}" for i, f in enumerate(findings))
-    verifier = _agent(cfg, router, cwd, VERIFIER)
+    verifier = _agent(cfg, router, cwd, VERIFIER, live)
     res = verifier.run_turn(f"Change: {title}\n\n```diff\n{shorten(diff, MAX_DIFF // 2)}\n```\n\nFindings:\n{listing}",
                             max_steps=30)
     verdicts = {int(v["id"]): v for v in parse_json(res, "verdicts") if str(v.get("id", "")).isdigit()}
@@ -237,18 +263,24 @@ def review(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str =
         f.verdict, f.reason = str(v.get("verdict") or "").upper(), str(v.get("reason") or "")[:300]
         if f.verdict != "REJECTED":
             kept.append(f)
-    return _sorted(static + kept)
+    return _with(static + kept, missing)
 
 
-def _safe_review(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str) -> list[Finding]:
-    """An error in one reviewer in deep mode (no model, timeout) must not wipe out the others' findings."""
+def _with(findings: list[Finding], missing: tuple[str, ...]) -> Findings:
+    out = Findings(_sorted(findings))
+    out.missing = missing
+    return out
+
+
+def _safe_review(cfg: Any, router: Any, cwd: Path, title: str, diff: str, focus: str, live: list[Any] | None = None) -> list[Finding] | None:
+    """An error in one reviewer in deep mode (no model, timeout) must not wipe out the others' findings: None then."""
     import logging
 
     try:
-        return _review_one(cfg, router, cwd, title, diff, focus)
+        return _review_one(cfg, router, cwd, title, diff, focus, live)
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).warning("inceleyici (%s) hata verdi", focus, exc_info=True)
-        return []
+        return None
 
 
 def workflow_findings(cwd: Path, diff: str) -> list[Finding]:
@@ -280,9 +312,12 @@ def _sorted(findings: list[Finding]) -> list[Finding]:
 
 
 def report(findings: list[Finding]) -> str:
+    missing = getattr(findings, "missing", ())
+    note = (f"\n\nNOT reviewed for: {', '.join(missing)} (that reviewer gave no answer). Say so; run it again for these."
+            if missing else "")
     if not findings:
-        return "Review finished: no verified problems found."
-    return f"{len(findings)} findings (by severity):\n\n" + "\n\n".join(f.text() for f in findings)
+        return "Review finished: no verified problems found." + note
+    return f"{len(findings)} findings (by severity):\n\n" + "\n\n".join(f.text() for f in findings) + note
 
 
 _HUNK_RX = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")

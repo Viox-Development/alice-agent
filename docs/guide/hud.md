@@ -11,8 +11,8 @@ It is off at first. Settings → System → Core → **Show the HUD**, then rest
 ## What it shows
 
 - **ALICE's pointer** on its way to where she clicks, and what she says beside it
-- **Guide marks:** circles, boxes, arrows and notes that show you where to click. They stay on the thing when you scroll
-  or move the window. "Clear the drawings" or Esc twice takes them off.
+- **Guide marks:** circles, boxes, arrows and notes that show you where to click. On Windows they stay on the thing
+  when you scroll or move the window. "Clear the drawings" or Esc twice takes them off.
 - **Notifications** as cards in the corner
 - **Flight threats** at the edge they come from ([DCS and War Thunder](sims.md))
 - **Voice:** whether she listens, thinks or speaks

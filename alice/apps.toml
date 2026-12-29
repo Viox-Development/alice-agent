@@ -57,7 +57,7 @@ kind = "web"
 url = "https://www.youtube.com"
 keywords = "youtube|yutub|video aç"
 api = "youtube_api"
-note = "Arama ve istatistik için youtube_api bağlantısı daha hızlı; video açmak/oynatmak için burası."
+note = "Arama ve istatistik için youtube_api bağlantısı daha hızlı; video açmak/oynatmak için youtube aracı. Burası yalnız sayfadaki başka işler için."
 [youtube.flows]
 play = "Arama kutusuna {ne} yaz, Enter'a bas ve ilk videoyu aç"
 open_video = "Adres satırına https://www.youtube.com/watch?v={id} yaz ve videoyu aç"

@@ -318,6 +318,11 @@ def check_computer_use(cfg, router=None) -> Check:
 
     name = _("Computer use")
     rep = check_computer_use_readiness(cfg, router)
+    from alice.deps import install_line
+
+    lacking = [c for c in rep.missing if c.fix == install_line("computer")]
+    if lacking and len(lacking) == len([c for c in rep.missing if c.name != "kill_switch"]):  # never installed: nothing is broken
+        return Check(name, "off", _("not installed"), install_line("computer"))
     if rep.missing:
         return Check(name, "fail", "; ".join(f"{c.label}: {c.detail}" for c in rep.missing),
                      " · ".join(c.fix for c in rep.missing if c.fix))

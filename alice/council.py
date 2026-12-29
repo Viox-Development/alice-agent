@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from alice.i18n import _
+from alice.i18n import _, language_name
 from alice.tools.base import ToolContext, full_spec
 
 VOTES = ("approve", "conditional", "reject")
@@ -159,6 +159,8 @@ def plan_decision(res: dict[str, Any], findings: list["Finding"]) -> dict[str, A
     # Score uses only counted votes; if none counted (model error, reasonless reject) the plan is not rejected.
     if blocking or (res.get("weight", 1) and res.get("score", 1) < REJECT_BELOW):
         decision = "revise"
+    elif not res.get("voted", True):
+        decision = "contested"  # nobody voted: that is no approval, the lead or the user decides
     else:
         notes = [f for f in findings if f.status != "refuted"]
         decision = "approve_conditions" if notes or res.get("conditions") else "approve"
@@ -335,7 +337,8 @@ def tally(votes: list[Vote], findings: list[Finding], user: dict[str, Any] | Non
         decision = "revise"
     else:
         decision = "contested"
-    return {"score": round(score, 3), "decision": decision, "veto": veto, "conditions": conds, "weight": total}
+    return {"score": round(score, 3), "decision": decision, "veto": veto, "conditions": conds, "weight": total,
+            "voted": any(v.last for v in votes) or bool(user and user.get("vote"))}
 
 
 class Council:
@@ -405,7 +408,7 @@ class Council:
         from alice.agent import Agent, NullUI
         from alice.modes.policy import hand_on
         from alice.permissions import Permissions
-        from alice.prompts import build_system_prompt
+        from alice.prompts import build_helper_prompt
 
         parent = self.ctx.state.get("agent")
         router = self.ctx.router
@@ -422,7 +425,7 @@ class Council:
         perms.always_allow = set(parent.permissions.always_allow)
         ui = parent.ui if role == "verifier" and hasattr(parent.ui, "ask_permission") else NullUI("n")
         agent = Agent(parent.config, router, tools, cctx, perms, ui, parent.decider,
-                      system_prompt=build_system_prompt(self.cwd, personality=False) + "\n\n" + self.brief(role),
+                      system_prompt=build_helper_prompt(self.cwd, parent.config) + "\n\n" + self.brief(role),
                       is_child=True)
         agent.stream = False
         from alice.team import team_compact_cap
@@ -481,7 +484,7 @@ honestly:
 - major: it seriously misses the goal (a missing page/feature, a broken flow, a design that looks like a template).
 - minor: improvements and details (code style, small edge cases, micro-optimizations). A small detail doesn't stop the
   work.
-Write all texts (title, evidence, fix, condition, reason) in Turkish, the user's language, even if the material is in
+Write all texts (title, evidence, fix, condition, reason) in {language_name()}, the user's language, even if the material is in
 English. Don't repeat the same thing in other words; if it is the same as another member's finding, don't open a new
 one.
 Always end your last message with the requested JSON block inside ```json ... ```.""" + (

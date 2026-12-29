@@ -125,6 +125,7 @@ class Passkeys:
         self.host = rp_id(host)
         if not self.host:
             raise ValueError(OFF)
+        self.store.passkeys_of = self.host
         self.android_cert = android_cert
         self.origins = ["https://" + self.host]
         if android_cert:

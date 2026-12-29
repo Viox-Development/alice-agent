@@ -11,6 +11,7 @@ leaves your computer.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -31,6 +32,23 @@ def _short(v: Any, n: int) -> str:
     s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
     s = " ".join(s.split())
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+GITHUB_OUT = {"pr_comment", "issue_create", "review_reply", "pr_create"}
+_SEND_WORDS = re.compile(r"\b(?:send|post|publish|submit|reply|tweet|gönder|paylaş|yayınla|yanıtla)\b", re.I)
+
+
+def sends(tool: str, args: dict[str, Any], risk: str) -> bool:
+    """Does this call put something in front of other people? A message sent by clicking (WhatsApp Web, webmail) and a comment on
+    GitHub count too: "nothing was sent to anyone" was said of them."""
+    if risk == "send":
+        return True
+    if tool == "github":
+        return str(args.get("action")) in GITHUB_OUT
+    if tool in ("browser", "ui_act", "reflex", "computer_task"):
+        said = " ".join(str(args.get(k) or "") for k in ("goal", "task", "name", "label", "target", "text_of", "element"))
+        return bool(_SEND_WORDS.search(said))
+    return False
 
 
 def log(tool: str, summary: str, outcome: str, args: dict[str, Any] | None = None, detail: str = "") -> None:

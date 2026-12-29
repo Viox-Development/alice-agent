@@ -408,6 +408,8 @@ class SamsungTV(Tool):
                 return ToolResult(f"Samsung TV connected ({target})" + ("" if mac else "; could not read the MAC, so turning it on while "
                                   "off may not work"))
             host = conf.get("host", "")
+            if not host and not conf.get("mac"):
+                raise ToolError("no TV is set up yet, so nothing is known about one: action=find looks for it, then connect host=...")
             if action == "power":
                 return ToolResult(self._power(ctx, conf, state))
             if action == "status":

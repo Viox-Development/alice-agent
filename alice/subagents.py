@@ -57,6 +57,7 @@ class Sub:
     options: dict[str, Any] = field(default_factory=dict)  # the picked options, to rebuild it the same way
     workdir: str = ""  # its own working folder (cwd or worktree); empty: the parent's
     telling: bool = False  # in the background: its result is not in the chat yet
+    by_user: bool = False  # stopped from the Agents tab: the chat that waits for it is told
     outside: str = ""  # where it read outside content, if it did: its result is data then (alice/guard.py)
     model: str = ""  # the first model of its chain when it started (subagents list/show, #1389); empty: not known
     asked: threading.Event = field(default_factory=threading.Event)  # stop() was called during this turn
@@ -145,13 +146,23 @@ def child_context(parent_ctx: ToolContext) -> ToolContext:
     # Own records: foreground commands (killed on Stop, 'Durdur') and browser busy state are kept separate.
     for k in ("subagents", "subagent_ids", "fg_procs", "fg_jobs", "browser_busy"):
         state.pop(k, None)
+    above = parent_ctx.state.get("mode_of")
+    state["mode_of"] = above if above is not None else parent_ctx.state  # alice/modes/policy.py: it follows the chat's mode
+    state["tool_groups"] = set(state.get("tool_groups") or ())  # what it opens isn't added to the chat's own list
     return ToolContext(cwd=parent_ctx.cwd, config=parent_ctx.config, router=parent_ctx.router,
                        decider=parent_ctx.decider, state=state, emit=lambda s: None)
+
+
+# What needs the user in front of it, or is about the chat itself: in a helper it could only fail, or say "shown to the user" while
+# nobody saw anything.
+NOT_FOR_HELPERS = frozenset({"ask_user", "next_step", "send_file", "suggest_task", "session", "this_task", "enter_plan_mode",
+                             "exit_plan_mode", "react", "phone_call"})
 
 
 def build_child(parent: Any, kind: str, ui: Any, ctx: ToolContext) -> tuple[Any, int]:
     """(subagent, default step limit). kind: name of the custom agent definition; empty: a copy of the main agent."""
     from alice.agent import Agent
+    from alice.prompts import for_helper
 
     if kind:
         from alice.skills import load_agents, spawn
@@ -166,8 +177,9 @@ def build_child(parent: Any, kind: str, ui: Any, ctx: ToolContext) -> tuple[Any,
         steps = adef.max_steps
     else:
         child = Agent(parent.config, parent.router, list(parent.tools.values()), ctx, parent.permissions, ui,
-                      getattr(parent, "decider", None), system_prompt=parent.messages[0]["content"], is_child=True)
+                      getattr(parent, "decider", None), system_prompt=for_helper(parent.messages[0]["content"]), is_child=True)
         steps = 40
+    child.tools = {n: t for n, t in child.tools.items() if n not in NOT_FOR_HELPERS}
     ctx.state["agent"] = child
     return child, steps
 
@@ -454,9 +466,14 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
         if not sub.background:
             return
         try:
-            if sub.status != "stopped" and callable(deliver):
+            if sub.status == "stopped" and sub.by_user and callable(deliver):
+                deliver(f"[Subagent {sub.id} · {sub.label} was stopped by the user]\nIt won't finish. Don't start it again unless they ask; "
+                        "go on without it, or say what is left.")
+            elif sub.status != "stopped" and callable(deliver):
                 deliver((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
-                        f"{guard.result(sub.outside, sub.result[:6000])}\n\n(To continue it: task id={sub.id} prompt=...)"))
+                        f"{guard.result(sub.outside, sub.result[:6000])}"
+                        + (f"\n[cut: the report has {len(sub.result)} characters. Ask it for the rest]" if len(sub.result) > 6000 else "")
+                        + f"\n\n(To continue it: task id={sub.id} prompt=...)"))
         finally:
             sub.telling = False
             if callable(idle):
@@ -474,9 +491,10 @@ def wait(sub: Sub, cancelled: Callable[[], bool]) -> None:
         sub.thread.join(0.25)
 
 
-def stop(sub: Sub) -> bool:
+def stop(sub: Sub, by_user: bool = False) -> bool:
     if sub.status != "running" or sub.child is None:
         return False
+    sub.by_user = by_user
     sub.asked.set()
     sub.child.stop()
     return True

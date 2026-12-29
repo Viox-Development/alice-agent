@@ -188,7 +188,8 @@ def test_the_focus_note_is_read_by_the_model_only(workdir):
     msg = [m for m in agent.messages if m.get("role") == "user"][-1]
     assert seen[0].startswith("[From the chat that started this task") and "#1378'i de ekle" in seen[0]
     assert msg["_display"] == "#1378'i de ekle"
-    assert display_history(agent.messages)[0] == {"type": "user", "text": "#1378'i de ekle", "mi": 1, "n_images": 0}
+    shown = display_history(agent.messages)[0]
+    assert shown.pop("at") and shown == {"type": "user", "text": "#1378'i de ekle", "mi": 1, "n_images": 0}
 
 
 def test_a_steered_message_from_the_parent_carries_the_note_not_the_users_head(workdir):

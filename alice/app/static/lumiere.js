@@ -33,8 +33,16 @@ function luMineActs(root, acts) {
   strip.classList.add("is-mine");
   if (root.dataset.time) strip.prepend(el("time", "", root.dataset.time));
 }
-function addUser(text, mi, images) {
-  const { root, bubble, words } = luMine(text, new Date().toLocaleTimeString(ALICE_LOCALE, { hour: "2-digit", minute: "2-digit" }));
+// past: the message as the history has it. Its time is when it was sent; one kept before ALICE noted that has none.
+function addUser(text, mi, images, past) {
+  const at = past ? (past.at ? new Date(past.at * 1000) : null) : new Date();
+  const today = at && at.toDateString() === new Date().toDateString();
+  const { root, bubble, words } = luMine(text, !at ? "" : at.toLocaleString(ALICE_LOCALE, Object.assign({ hour: "2-digit", minute: "2-digit" },
+    today ? {} : { day: "numeric", month: "short" })));
+  if (past && past.n_images) {
+    words.after(el("small", "lu-mine-pics", past.n_images === 1 ? _("1 picture") : _("{n} pictures", { n: past.n_images })));
+    words.hidden = !text;
+  }
   root.dataset.mi = mi === undefined || mi === null ? "" : String(mi);  // ALICE's reactions find their bubble by it
   if (images && images.length) {
     const th = el("div", "thumbs");
@@ -49,7 +57,7 @@ function addUser(text, mi, images) {
     words.hidden = !text;
   }
   const acts = [["copy", _("Copy"), () => copyText(text)]];
-  if (mi !== undefined && mi !== null) {
+  if (mi !== undefined && mi !== null && !(typeof isCloud === "function" && isCloud())) {  // a cloud chat can't go back yet
     acts.push([IC.edit, _("Edit"), () => editInline(root, text, mi)]);
     acts.push([IC.rewind, _("Rewind"), () => rewindTo(mi, false)]);
     bubble.addEventListener("dblclick", () => editInline(root, text, mi));
@@ -102,7 +110,7 @@ function luDislike(root, strip, text) {
     note.remove();
     toast(r && r.ok ? _("Saved, we'll work on it") : _("could not save"));
   });
-  note.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); if (e.key === "Escape") note.remove(); });
+  note.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); if (e.key === "Escape") { e.stopPropagation(); note.remove(); } });
   strip.appendChild(note);
   note.focus();
 }
@@ -238,7 +246,8 @@ function luLots(tab) {
     const timed = rows.filter((r) => r.task);
     return [["on", _("Scheduled"), "blue", timed.filter((r) => r.task.enabled)], ["off", _("Not running"), "gray", timed.filter((r) => !r.task.enabled)]];
   }
-  const work = rows.filter((r) => !r.task && !r.suggestion);
+  // a scheduled one only while it needs you or works; the rest have their own tab
+  const work = rows.filter((r) => !r.suggestion && (!r.task || ["needs", "err", "run"].includes(r.kind)));
   const of = (...kinds) => work.filter((r) => kinds.includes(r.kind) && !r.done);
   return [["needs", _("Waiting for you"), "orange", of("needs", "err")], ["run", _("Working"), "blue", of("run", "wait")],
     ["ready", _("Ready for you to look at"), "green", of("ready")], ["rest", _("Finished or stopped"), "gray", work.filter((r) => r.done || r.kind === "off" || r.kind === "idle")]];
@@ -391,6 +400,7 @@ const DICT = { rec: null, chunks: [], writing: 0 };  // writing: recordings that
 // what is said goes into the box the pressed microphone belongs to
 async function luDictate(mic, box, grown) {
   if (DICT.rec) { DICT.rec.stop(); return; }
+  const whose = () => (box.id === "tpReply" ? "reply " + LUM.replyTo : box.id === "input" ? "chat " + chatKey() : ""), began = whose();
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (e) { toast(_("The microphone can't be used: {error}", { error: e.message || e.name })); return; }
@@ -415,6 +425,14 @@ async function luDictate(mic, box, grown) {
       r = await api("/api/transcribe", { audio: b64, mime: blob.type });
     } finally { DICT.writing--; }
     if (!r || !r.ok || !r.text) { toast((r && r.error) || _("Couldn't make out the audio")); return; }
+    if (whose() !== began) {  // another chat or task is open by now: the words wait in the one they were said to
+      const [kind, key] = [began.slice(0, began.indexOf(" ")), began.slice(began.indexOf(" ") + 1)];
+      const d = kind === "reply" ? (LUM.drafts[key] = LUM.drafts[key] || { text: "", files: [] })
+        : (DRAFTS[key] = DRAFTS[key] || { text: "", images: [], files: [], pasted: [], queue: [] });
+      d.text = (d.text ? d.text.replace(/\s*$/, " ") : "") + r.text;
+      toast(_("What you said is waiting where you began to say it"));
+      return;
+    }
     box.value = (box.value ? box.value.replace(/\s*$/, " ") : "") + r.text;
     grown();
     box.focus();
@@ -448,7 +466,7 @@ function luMarkNav(sec) {
     if (!v) return;
     add.value = "";
     syncAdd();
-    luQuickTask(v);
+    luQuickTask(v).then((ok) => { if (!ok && !add.value) { add.value = v; syncAdd(); } });
   });
   $("#paneClose").addEventListener("click", () => luPaneClose());
   $("#tpBack").addEventListener("click", closeTaskPage);
@@ -533,15 +551,20 @@ function luMarkNav(sec) {
     const v = reply.value.trim(), r = open(), files = r && r.work ? LUM.replyFiles : [];
     if ((!v && !files.length) || !r) return;
     if (r.work) return tell(r.work, v, files);
+    // A scheduled task has nobody to answer: the words are added to what it does, in its window, and stay here until then
+    if (!r.approval && !r.suggestion && r.task) return taskDialog(Object.assign({}, r.task, { responsibility: (r.task.responsibility || "") + "\n" + v }));
     reply.value = "";
     fit();
-    if (r.approval) taskCall("answer", { id: r.approval.id, decision: "reply", reply: v }).then(taskAfter(_("answer sent")));
+    const back = () => { if (!reply.value) { reply.value = v; fit(); } };
+    if (r.approval) taskCall("answer", { id: r.approval.id, decision: "reply", reply: v }).then((a) => { if (!taskAfter(_("answer sent"))(a)) back(); });
     else if (r.suggestion) {  // a note on a suggestion starts it with the note added
       const g = r.suggestion;
-      await luWorkAct("dismiss", { id: g.id });
       const s = await luWorkAct("start", { text: g.prompt + "\n\n" + v, title: g.title }, _("Started as a task"));
-      if (s && s.id) { LUM.pageTask = "w:" + s.id; drawPane(); }
-    } else if (r.task) taskDialog(Object.assign({}, r.task, { responsibility: (r.task.responsibility || "") + "\n" + v }));
+      if (!s || !s.id) return back();
+      await luWorkAct("dismiss", { id: g.id });  // only now: when the start failed, the suggestion was gone too
+      LUM.pageTask = "w:" + s.id;
+      drawPane();
+    }
   };
   reply.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); answer(); } });
   send.addEventListener("click", answer);
@@ -733,7 +756,7 @@ function luCreateKind(kind) {
 function luCreateGo() {
   const inp = $("#createInput");
   const v = inp.value.trim();
-  const k = PR_KINDS[LUM.make.kind];
+  const kind = LUM.make.kind, k = PR_KINDS[kind];
   if (!v && !k) { inp.focus(); return; }
   const text = k ? (v ? `${k.ask()}: ${v}` : k.ask()) : v;
   inp.value = "";
@@ -741,7 +764,10 @@ function luCreateGo() {
   inp.dispatchEvent(new Event("input"));
   // what is asked for here starts as a task: you land on its page in Focus and follow it there
   luWorkAct("start", { text, title: text.split("\n")[0].slice(0, 80) }, _("Started as a task")).then((r) => {
-    if (!r || !r.id) return;
+    if (!r || !r.id) {  // it did not start: the words are not lost
+      if (!inp.value) { inp.value = v; luCreateKind(k ? kind : ""); inp.dispatchEvent(new Event("input")); }
+      return;
+    }
     goSection("tasks");
     PANE.tab = "all";
     LUM.pageTask = "w:" + r.id;
@@ -1358,7 +1384,7 @@ function luSceneDialog(c) {
       const r = await api("/api/channel", body);
       if (!r || !r.ok) { ok.disabled = false; return toast((r && r.error) || _("Could not save the scene")); }
       closeDialog();
-      if (!c) { leaveChat(); clearChat(); applyStatus(r); markSection("chat"); }
+      if (!c) { leaveChat(); if (typeof leaveCloud === "function") leaveCloud(); clearChat(); applyStatus(r); markSection("chat"); }
       await loadSessions();
       luMarkScene();
       if (!c) input.focus();
@@ -1439,7 +1465,7 @@ async function luGoMain() {
   markSection("chat");
   if (LUM.main && S.status.session !== LUM.main) {
     const r = await api("/api/resume", { id: LUM.main });
-    if (r.ok) { if (typeof leaveCloud === "function") leaveCloud(); leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
+    if (r.ok) { leaveChat(); if (typeof leaveCloud === "function") leaveCloud(); renderHistory(r.history); applyStatus(r); takeDraft(); refreshChanges(); }
     else { await newChat(); luSetMain(S.status.session, true); }
     if (app.dataset.sec !== "chat") return;  // they went on to another page while she looked it up
   }
@@ -1867,7 +1893,7 @@ luTaskMenu = function (anchor, r) {
 
 // A task from the line over the list: a sentence that names a time ("every morning…") becomes a scheduled task; anything
 // else starts at once.
-async function luQuickTask(text) {
+async function luQuickTask(text) {  // did it work?
   const inp = $("#tpAdd");
   const ph = inp.placeholder;
   inp.disabled = true;
@@ -1878,12 +1904,14 @@ async function luQuickTask(text) {
       const r = await taskCall("parse", { text });
       if (r && r.ok && r.draft && r.draft.trigger && r.draft.trigger.type && r.draft.trigger.type !== "manual") {
         const c = await taskCall("create", Object.assign({}, r.draft, { notify: true }));
-        if (taskAfter(_("scheduled"))(c)) { PANE.tab = "scheduled"; await loadTasks(); drawPane(); }
-        return;
+        const ok = taskAfter(_("scheduled"))(c);
+        if (ok) { PANE.tab = "scheduled"; await loadTasks(); drawPane(); }
+        return ok;
       }
     }
     const s = await luWorkAct("start", { text }, _("Started as a task"));
     if (s && s.id) { PANE.tab = "all"; LUM.pageTask = "w:" + s.id; drawPane(); }
+    return !!(s && s.id);
   } finally {
     inp.disabled = false;
     inp.placeholder = ph;
@@ -2088,12 +2116,15 @@ document.addEventListener("DOMContentLoaded", () => {
 // its tooltip; × hides it.
 const LU_QUOTA = [];
 function luQuotaShort(text) {
-  // "Quota warning: the Claude (Pro / Max) account x@y used 100% of its 5 hours quota, resets 13.12 18:30. Another…"
-  const m = /the (.+?) account \S+ used (\d+)% of its (.+?) quota(?:, resets ([^.]+(?:\.\d+)?[^.]*))?\./i.exec(text || "");
+  // The server's sentences (alice/quota_watch.py) in the interface language: each {name} of theirs is a part of the line.
+  const read = (sentence) => new RegExp(sentence.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\w+)\}/g, (_all, n) => `(?<${n}>${n === "account" ? "\\S+" : n === "pct" ? "\\d+" : ".*?"})`) + "(?=\\s|$)")
+    .exec(text || "");
+  const m = read(_("Quota warning: the {service} account {account} used {pct}% of its {window} quota{when}."));
   if (!m) return (text || "").split(". ")[0];
-  const parts = [m[1].replace(/\s*\(.*?\)/, ""), _("{pct}% of the {window} limit used", { pct: m[2], window: m[3] })];
-  if (m[4]) parts.push(_("resets {when}", { when: m[4].trim() }));
-  if (/Another .* account is ready/i.test(text)) parts.push(_("switched to another account"));
+  const g = m.groups, when = read(_(", resets {when}").replace("{when}", "{when}."));
+  const parts = [g.service.replace(/\s*\(.*?\)/, ""), _("{pct}% of the {window} limit used", { pct: g.pct, window: g.window })];
+  if (g.when && when) parts.push(_("resets {when}", { when: when.groups.when.trim() }));
+  if (read(_(" Another {service} account is ready; requests move to it when this one is full."))) parts.push(_("switched to another account"));
   return parts.join(" · ");
 }
 function luQuotaDraw() {

@@ -41,9 +41,11 @@ def allowed(asked: bool = True) -> Iterator[None]:
 
 
 def active(ctx: Any) -> bool:
-    from alice.modes.policy import current_mode
+    from alice.modes.policy import PARENT_KEY, current_mode
 
     state = getattr(ctx, "state", None)
+    if isinstance(state, dict) and isinstance(state.get(PARENT_KEY), dict):
+        state = state[PARENT_KEY]
     return bool(isinstance(state, dict) and state.get(STATE_KEY)) and current_mode(ctx) in ("drive", "background")
 
 
@@ -88,6 +90,7 @@ def gate(ctx: Any, tool: str, verb: str, **details: Any) -> str | None:
         return (f"approval needed (ask before each step is on): {what}. Ask the user aloud, in one short sentence, whether to do "
                 "it; if they say yes, repeat the same call.")
     why = {"cancel": "the user pressed Skip", "timeout": "the user did not answer in time",
+           "stopped": "the job was ended while the question was open; the user did not answer it",
            "unavailable": "no one can allow it in this interface"}.get(answer, "it was not allowed")
     return (f"SKIPPED (ask before each step is on): {what} was not done, because {why}. Don't repeat the same step; "
             "go on another way if there is one, or tell the user what is left.")

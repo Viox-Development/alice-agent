@@ -258,7 +258,11 @@ def run_all(cases: list[Case], on_case=lambda i, o: None, stop=lambda: False, cf
     from alice.config import load_config
     from alice.tools import cleanup
 
-    agent, _ui, ctx = build(cfg or load_config(), _P.home(), "ask")
+    import copy
+
+    cfg = copy.copy(cfg or load_config())  # without the memory: what is asked here is no talk, and must not be written down as one
+    cfg.data = {**cfg.data, "memory": {**(cfg.data.get("memory") or {}), "enabled": False}}
+    agent, _ui, ctx = build(cfg, _P.home(), "ask")
     base_role = agent.role
 
     def make_agent():

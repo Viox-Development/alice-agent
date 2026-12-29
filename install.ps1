@@ -9,7 +9,7 @@ Set-Location -LiteralPath $PSScriptRoot  # the installer may start it from anoth
 trap {
     Write-Host ""
     Write-Host "Setup could not finish: $_" -ForegroundColor Red
-    if ($FromInstaller) { Read-Host "Press Enter to close" | Out-Null }
+    # No question here: the installer runs this in a hidden window, and it waited for ever. The setup's log has the reason.
     exit 1
 }
 
@@ -95,7 +95,7 @@ if ($LASTEXITCODE -ne 0) {
 
 if ($All) {
     # Everything at once (scripts, developers). Normally the app's setup wizard installs only what you pick.
-    & .\.venv\Scripts\python.exe -m pip install -e ".[computer,browser,core,voice,home,voice-local]"
+    & .\.venv\Scripts\python.exe -m pip install -e ".[computer,browser,core,voice,home,claude,timeline]"  # as [all] in pyproject.toml; app is in already
     if ($LASTEXITCODE -ne 0) { Write-Host "Some optional packages failed; ALICE still runs without them." -ForegroundColor Yellow }
     $chrome = Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
     $edge = Test-Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
@@ -103,7 +103,8 @@ if ($All) {
     if ($Autostart) { & .\.venv\Scripts\alice.exe core install }
 } else {
     # The app opens the setup wizard on first start: language, a model, and the features you want.
-    & .\.venv\Scripts\python.exe -c "from alice.features import set_wizard_state; set_wizard_state(wizard='pending')"
+    # Run again over an ALICE that is set up, it changes nothing about that.
+    & .\.venv\Scripts\python.exe -c "from alice.features import set_wizard_state, wizard_state; wizard_state().get('wizard') == 'done' or set_wizard_state(wizard='pending')"
 }
 
 Write-Host ""

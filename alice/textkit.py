@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import unicodedata
 from typing import Any
 
 _FOLD = str.maketrans({"ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u", "â": "a", "î": "i", "û": "u"})
@@ -23,6 +24,12 @@ _STOP = {w.translate(_FOLD) for w in _STOP}
 
 def fold(text: str) -> str:
     return text.replace("İ", "i").replace("I", "ı").lower().translate(_FOLD)
+
+
+def plain(text: str) -> str:
+    """For finding what was typed: "istanbul" finds "İstanbul" and "ışık" finds "IŞIK", decomposed letters too. Every İ, I and ı
+    counts as i, and the length stays that of the composed text, so a place found in it is the place in the text."""
+    return unicodedata.normalize("NFC", text).replace("İ", "i").replace("ı", "i").lower()
 
 
 def terms(text: str) -> list[str]:

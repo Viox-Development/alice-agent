@@ -127,17 +127,17 @@ def test_app_state_processes_section_says_when_none(ctx, state):
     assert "No active background processes." not in AppState().run(ctx).text
 
 
-def test_app_state_config_prefers_a_brain_list(tmp_path, state, monkeypatch):
+def test_app_state_names_the_models_of_the_brain_chain(tmp_path, state, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(tmp_path / "home"))
-    cfg = SimpleNamespace(brain=["chain-first", "chain-second"], roles={"brain": "ignored"})
+    cfg = SimpleNamespace(roles={"brain": ["chain-first", "chain-second"]})
     text = AppState().run(ToolContext(cwd=tmp_path, config=cfg), section="config").text
-    assert "Model: chain-first" in text
+    assert "Model: chain-first, chain-second" in text
     assert f"Working folder: {tmp_path}" in text
     assert f"ALICE Home: {tmp_path / 'home'}" in text
 
 
-@pytest.mark.parametrize("cfg", [SimpleNamespace(brain=[], roles=None), SimpleNamespace(roles={}),
-                                 SimpleNamespace(brain="not-a-list", roles={"brain": None})])
+@pytest.mark.parametrize("cfg", [SimpleNamespace(roles=None), SimpleNamespace(roles={}),
+                                 SimpleNamespace(roles={"brain": None})])
 def test_app_state_config_falls_back_to_default_model(tmp_path, state, cfg):
     text = AppState().run(ToolContext(cwd=tmp_path, config=cfg), section="config").text
     assert "Model: default" in text
@@ -297,9 +297,11 @@ def test_test_run_pytest_uses_this_python_with_the_path(ctx, fake_proc, monkeypa
 
 
 def test_test_run_custom_command_goes_through_bash(ctx, fake_proc, monkeypatch):
+    from alice.tools import shell
+
     monkeypatch.setattr(diagnostics, "IS_WIN", False)
     TestRun().run(ctx, command="npm test --", path="src")
-    assert fake_proc.calls[0]["argv"] == ["/bin/bash", "-c", "npm test -- src"]
+    assert fake_proc.calls[0]["argv"] == shell.shell_argv("npm test -- src")  # the same shell as run_command
 
 
 def test_test_run_custom_command_goes_through_powershell_on_windows(ctx, fake_proc, monkeypatch):
@@ -307,7 +309,9 @@ def test_test_run_custom_command_goes_through_powershell_on_windows(ctx, fake_pr
     monkeypatch.setattr(diagnostics, "NO_WINDOW", 0x08000000)
     TestRun().run(ctx, command="dotnet test")
     call = fake_proc.calls[0]
-    assert call["argv"] == ["powershell", "-NoProfile", "-Command", "dotnet test"]
+    from alice.tools import shell
+
+    assert call["argv"] == shell.shell_argv("dotnet test")
     assert call["creationflags"] == 0x08000000
 
 

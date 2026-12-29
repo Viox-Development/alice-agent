@@ -56,9 +56,14 @@ def _failing_services(text: str) -> set[str]:
     "cliproxy:<model>" route counts for a service named in the model ("cliproxy:claude-sonnet" -> claude). Other
     providers' routes (openrouter:anthropic/claude-...) don't: their limits are not the proxy accounts'."""
     out: set[str] = set()
+    from alice.app.cliproxy import model_group
+
     for service, model in _ROUTE_RX.findall(text):
-        out.add(service or next((s for s in ("claude", "codex", "gemini", "antigravity", "grok", "qwen")
-                                 if s in model), ""))
+        group = {"gpt": "codex", "openai": "codex", "chatgpt": "codex"}.get(g := model_group(model)[0], g)
+        named = next((s for s in ("claude", "codex", "gemini", "antigravity", "grok", "qwen") if s in model), "")
+        out.add(service or (group if group != "other" else named))
+        if not service and named == "gemini":  # Google's models come from either kind of account
+            out.add("antigravity")
     out.discard("")
     return out
 
@@ -104,8 +109,9 @@ def short_limit_reset(errors: list[str], now: float | None = None,
                       accounts: Callable[[], list[dict[str, Any]]] = _accounts) -> float | None:
     """When the failures are a short (session) usage limit: the time (epoch) it resets. None otherwise."""
     now = time.time() if now is None else now
-    text = "\n".join(str(e) for e in errors).lower()
-    if not text or not any(w in text for w in _LIMIT_WORDS) or any(w in text for w in _LONG_WORDS):
+    # Each model's own error: the daily quota of one is no reason to give up another that is back in an hour
+    text = "\n".join(e for x in errors if not any(w in (e := str(x).lower()) for w in _LONG_WORDS))
+    if not text or not any(w in text for w in _LIMIT_WORDS):
         return None
     reset = _from_accounts(accounts(), text, now)
     if reset is None:

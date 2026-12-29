@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from alice.i18n import _
+from alice.i18n import _, language_name
 from alice.core.tasks import (PERMISSIONS, ROLES, TRIGGERS, Task, TaskBook, approval_view, describe_trigger,
                               inbox, task_view, template, template_list)
 
 PARSE_PROMPT = """Turn the user's request into a standing background task for a desktop assistant (ALICE) running on
 the user's own PC. Reply ONLY with JSON:
-{{"name": "<short Turkish name>",
-  "responsibility": "<complete Turkish instruction: what to watch, what to do, when to ask the user first>",
+{{"name": "<short name, in {lang}>",
+  "responsibility": "<complete instruction, in {lang}: what to watch, what to do, when to ask the user first>",
   "trigger": <one of:
      {{"type": "schedule", "cron": "<5-field cron>"}}
      {{"type": "metric", "metric": "<store key or glob, e.g. pc.disk.*.percent, pc.gpu.temp, watch.hr>", "op": ">",
@@ -137,7 +137,7 @@ class TasksPanel:
             raise ValueError(_("write what you want it to do"))
         if self.router is None:
             raise ValueError("model yok")
-        msgs = [{"role": "user", "content": PARSE_PROMPT.format(groups=", ".join(sorted(groups.GROUPS)), text=text)}]
+        msgs = [{"role": "user", "content": PARSE_PROMPT.format(lang=language_name(), groups=", ".join(sorted(groups.GROUPS)), text=text)}]
         res = self.router.chat("fast", msgs, temperature=0, max_tokens=700)
         data = extract_json(res.text)
         if not isinstance(data, dict):

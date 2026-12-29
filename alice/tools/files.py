@@ -7,6 +7,7 @@ import re
 import difflib
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,12 @@ MAX_SCAN_LINES = 5000
 
 def _skip_dir(name: str) -> bool:
     return name in SKIP_DIRS or name.startswith(".")
+
+
+def _not_looked_in(skipped: set[str]) -> str:
+    """Said under "no matches": ".github/*.yml" was answered with a plain no while the file was there."""
+    return (f"\n[not looked in: {', '.join(sorted(skipped)[:8])}. To search one of them, name it in the pattern or give it as path.]"
+            if skipped else "")
 
 
 def glob_regex(pattern: str) -> "re.Pattern[str]":
@@ -129,6 +136,9 @@ def write_encoded(path: Path, text: str, encoding: str) -> None:
     except UnicodeEncodeError:
         data = text.encode("utf-8")
     path.write_bytes(data)
+
+
+_HIT = re.compile(r"((?:[A-Za-z]:)?[^:]+?)(?::\d+:|-\d+-)")  # "path:12:text" of a match, "path-12-text" of a line around it
 
 
 def _write_like(path: Path, text: str) -> None:
@@ -551,9 +561,11 @@ class ReadFile(Tool):
                 from alice import docread
 
                 doc = docread.read(p, DOCUMENT_CHARS, pages=pages or "")
-                if not doc.text:
+                if not doc.text and not doc.images:
                     raise ToolError(doc.note or "could not read the PDF")
-                lines = doc.text.splitlines()
+                lines, images = doc.text.splitlines(), doc.images  # a scan has pictures of its pages and no text
+                if doc.note or doc.cut:
+                    header = f"[{doc.note or 'there is more in the file than is here'}]\n"
             else:
                 lines = read_pdf(p, pages, DOCUMENT_CHARS).splitlines()
         elif document:
@@ -634,7 +646,11 @@ class WriteFile(Tool):
         p.parent.mkdir(parents=True, exist_ok=True)
         existed = p.exists()
         before = _read_text(p) if existed and not _is_binary(p) else ""
-        p.write_text(content, encoding="utf-8", newline="")
+        if existed and p.stat().st_size:
+            _write_like(p, content)
+        else:  # Windows PowerShell reads a script without the mark as ANSI, and its Turkish letters come out broken
+            write_encoded(p, content, "utf-8-sig" if p.suffix.lower() in (".ps1", ".psm1", ".psd1") and not content.isascii()
+                          else "utf-8")
         mark_read(ctx, p)  # it knows the state it just wrote, so it can edit right after
         return ToolResult(f"{'updated' if existed else 'created'}: {p} ({len(content.splitlines())} lines)",
                           diff=make_diff(path, before, content))
@@ -885,7 +901,8 @@ class Glob(Tool):
     description = (
         "Fast file name matching. Supports patterns like '**/*.py' or 'src/**/*.ts'. Returns matching"
         " paths, most recently changed first, at most 300. For text inside files use grep, for "
-        "installed programs windows action=find. '**' in the user folder or a drive root is slow: "
+        "installed programs windows action=find. Dot folders, build output and installed packages (.github, "
+        "dist, node_modules...) are searched only when the pattern or path names them. '**' in the user folder or a drive root is slow: "
         "give a narrow path."
     )
     parameters = obj({
@@ -906,6 +923,8 @@ class Glob(Tool):
         max_depth = None if "**" in pattern else pattern.replace("\\", "/").strip("/").count("/")
         hits: list[Path] = []
         note = ""
+        named = {part for part in pattern.replace("\\", "/").split("/")[:-1] if part not in ("", ".", "**", "*")}  # asked for by name
+        skipped: set[str] = set()
         deadline = time.monotonic() + SEARCH_SECONDS
         # Path.glob only yields matches: with few matches, the time/stop checks never ran and it still descended
         # into folders to skip (AppData, node_modules). We walk ourselves and check per folder.
@@ -919,7 +938,11 @@ class Glob(Tool):
             rel_root = os.path.relpath(root, base).replace("\\", "/")
             rel_root = "" if rel_root == "." else rel_root + "/"
             depth = rel_root.count("/")
-            dirs[:] = [d for d in dirs if not _skip_dir(d)] if max_depth is None or depth < max_depth else []
+            if max_depth is not None and depth >= max_depth:
+                dirs[:] = []
+            left_out = {d for d in dirs if _skip_dir(d) and d not in named}
+            skipped |= left_out
+            dirs[:] = [d for d in dirs if d not in left_out]
             for name in [*files, *dirs]:
                 if rx.match(rel_root + name):
                     hits.append(Path(root) / name)
@@ -927,7 +950,7 @@ class Glob(Tool):
                 break
         hits.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True)
         out = [str(h.relative_to(base)) for h in hits[:300]]
-        return _with_note("\n".join(out) if out else "no matches", note)
+        return _with_note("\n".join(out) if out else "no matches" + _not_looked_in(skipped), note)
 
 
 class Grep(Tool):
@@ -1001,7 +1024,8 @@ class Grep(Tool):
                 body = f"no matches (pattern={pattern!r}"
                 if glob:
                     body += f", glob={glob!r}"
-                body += f", searched in: {scanned})"
+                body += (f", searched in: {scanned}; hidden folders, build output, installed packages and what git ignores "
+                         "are searched only when path points into them)")
                 if glob:
                     body += ("\n[HINT: the glob filter may be too narrow; first see the files with files_with_matches, "
                              "then look at a single file with path.]")
@@ -1016,10 +1040,15 @@ class Grep(Tool):
         # so the model can edit the matched lines without an extra read_file step if the file is unchanged.
         # Only in content mode: a count line ("file:3") shows none of the file, and counting it as read let edit_file
         # change lines the model had never seen.
-        if output_mode == "content":
-            for f in {ctx.resolve(ln.split(":", 1)[0]) for ln in page if ":" in ln}:
-                if f.is_file():
-                    mark_read(ctx, f)
+        # Only those lines were seen, so write_file, which replaces the whole file, still asks for the rest of it.
+        if output_mode == "content" and page:
+            if base.is_file():
+                shown = {base}
+            else:
+                root = base if rg else ctx.cwd  # rg names files from the searched folder, the other way from the working one
+                shown = {f for ln in page if (m := _HIT.match(ln)) for f in (root / m[1], base / m[1]) if f.is_file()}
+            for f in shown:
+                mark_read(ctx, ctx.resolve(str(f)), (0, 0), sys.maxsize)
         return _with_note(body, note)
 
     @staticmethod
@@ -1162,19 +1191,18 @@ def _same_file(a: Path, b: Path) -> bool:
 
 class FileOps(Tool):
     name = "file_ops"
-    description = ("File and folder management: move/rename (move), copy, delete and create a folder (mkdir). Use "
-                   "this instead of move/copy/del/rm in run_command: it works the same on Windows and Linux, and "
-                   "deleted items are not removed for good but moved to ALICE's trash folder (can be undone).\n"
-                   "- For several files give a paths list; destination must then be a folder.\n"
-                   "- Does not overwrite an existing target; pass overwrite=true.")
+    description = ("Moves or renames (move), copies, deletes files and folders and makes folders (mkdir). Use it instead "
+                   "of move/copy/del/rm in run_command: deleted items go to ALICE's trash folder and can be brought back.\n"
+                   "- Several files: a paths list, with a folder as destination.\n"
+                   "- An existing target is replaced only with overwrite=true.")
     parameters = obj({
         "action": {"type": "string", "enum": ["move", "copy", "delete", "mkdir"], "description": "The operation to "
                                                                                                  "perform."},
-        "path": {"type": "string", "description": "Source file/folder (for mkdir, the folder to create)."},
+        "path": {"type": "string", "description": "Source (mkdir: the folder to create)."},
         "paths": {"type": "array", "items": {"type": "string", "description": "Source path."},
-                  "description": "Several sources at once, instead of path; destination must then be a folder."},
+                  "description": "Several sources, instead of path."},
         "destination": {"type": "string", "description": "move/copy target: a new path, or a folder to put it in."},
-        "overwrite": {"type": "boolean", "description": "Overwrite the target if it exists. Default false."},
+        "overwrite": {"type": "boolean", "description": "Replace an existing target."},
     }, ["action"])
     risk = WRITE
 
@@ -1215,7 +1243,7 @@ class FileOps(Tool):
         if missing:
             raise ToolError(f"not found: {', '.join(missing)}")
         if action == "delete":
-            return ToolResult("moved to the recycle bin (move it back from there to undo):\n" +
+            return ToolResult("moved to ALICE's own trash folder, not the system's recycle bin (move it back from there to undo):\n" +
                               "\n".join(f"{s} -> {self._trash(ctx, s)}" for s in sources))
         if not destination:
             raise ToolError(f"{action} needs a destination")

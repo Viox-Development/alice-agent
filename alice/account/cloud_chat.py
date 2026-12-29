@@ -81,11 +81,10 @@ SENDS_PER_HOUR = 300
 SIZE_AGE = 60.0  # seconds a measured folder size is used again
 MODE = "auto"  # nobody is at the PC to answer a permission card; steps that would ask are refused (CloudUI)
 MAX_LIVE = 8  # chats kept open in memory; others are loaded from their file when they get a message
-MAX_STREAMS = 8  # event streams per account
+MAX_STREAMS = 16  # event streams per account; one more ends the oldest
 MAX_QUEUED = 32  # messages waiting per account
-NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answer this. Your provider sign-ins and "
-            "keys will come over from your PC with the account's settings sync; until then this account's model has "
-            "to be set up on the server. Send the message again once it is.")
+NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answer this. Send it one from your PC: "
+            "Settings, Cloud and phone, and tick the sign-ins and keys it may use. Then send the message again.")
 INTERRUPTED = "This message was cut off when the server restarted; send it again."
 
 
@@ -908,8 +907,10 @@ class Chats:
         """An event stream: want = the one chat it follows, "" for all of the account's chats (as the PC's)."""
         status = {"type": "status", **self.status(sid)}
         with self.lock:
-            if len(self.subs) >= MAX_STREAMS:
-                return 429, {"ok": False, "error": "Too many open event streams.", "code": "too_many_streams"}
+            # A phone that changed networks leaves its stream behind, and the server only learns that when the connection
+            # times out, up to a quarter of an hour later. The new stream is the one somebody listens to.
+            while len(self.subs) >= MAX_STREAMS:
+                del self.subs[next(iter(self.subs))]  # its own thread ends it at its next sign of life
             self.subs[events] = want
             events.put_nowait(status)
         return 200, {"ok": True}

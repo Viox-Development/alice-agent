@@ -410,8 +410,13 @@ class GitHubAPI:
         return self.call("POST", path, json=body)
 
     def user_repos(self, query: str = "", limit: int = 100) -> list[dict[str, Any]]:
-        rows = self.get("/user/repos", per_page=100, sort="updated",
-                        affiliation="owner,collaborator,organization_member")
+        rows: list[dict[str, Any]] = []
+        for page in range(1, 11):
+            part = self.get("/user/repos", per_page=100, page=page, sort="updated",
+                            affiliation="owner,collaborator,organization_member")
+            rows += part
+            if len(part) < 100 or not query.strip():  # the newest hundred do for a list; a name is looked for in all
+                break
         q = query.lower().strip()
         out = [{"full_name": r["full_name"], "private": r.get("private", False), "description": r.get("description") or "",
                 "default_branch": r.get("default_branch", "main"), "updated": r.get("pushed_at") or r.get("updated_at")}
@@ -440,10 +445,11 @@ class GitHubAPI:
         status = self.get(f"/repos/{repo}/commits/{ref}/status")
         items = [(c["name"], c.get("conclusion") or c.get("status")) for c in runs]
         items += [(s["context"], s["state"]) for s in status.get("statuses", [])]
-        bad = [n for n, s in items if s in ("failure", "error", "timed_out", "cancelled", "action_required")]
+        bad = [n for n, s in items if s in ("failure", "error", "timed_out", "action_required")]
         waiting = [n for n, s in items if s in ("queued", "in_progress", "pending", "waiting", "requested")]
-        state = "none" if not items else "failure" if bad else "pending" if waiting else "success"
-        return {"state": state, "failed": bad, "pending": waiting, "total": len(items)}
+        cancelled = [n for n, s in items if s == "cancelled"]  # by somebody, or by a newer push: no test failed
+        state = "none" if not items else "failure" if bad else "pending" if waiting else "cancelled" if cancelled else "success"
+        return {"cancelled": cancelled, "state": state, "failed": bad, "pending": waiting, "total": len(items)}
 
 
 # ----------------------------------------------------------------------------------- CI and review helpers
@@ -1175,13 +1181,16 @@ class GitHub(Tool):
             rows = api.get(f"/repos/{repo}/pulls", state=state or "open", per_page=30)
             if not rows:
                 return ToolResult("no PRs")
-            text = "\n".join(f"#{p['number']} {p['title']}  ({p['head']['ref']} -> {p['base']['ref']}"
+            text = "" if len(rows) < 30 else "(only the newest 30; there may be more)\n"
+            text += "\n".join(f"#{p['number']} {p['title']}  ({p['head']['ref']} -> {p['base']['ref']}"
                              f"{', draft' if p.get('draft') else ''}, {p['user']['login']})" for p in rows)
             return ToolResult(_as_outside(ctx, text, any(_by_stranger(p) for p in rows)))
         if action == "issues":
-            rows = [i for i in api.get(f"/repos/{repo}/issues", state=state or "open", per_page=30)
-                    if "pull_request" not in i]
+            got = api.get(f"/repos/{repo}/issues", state=state or "open", per_page=100)
+            rows, full = [i for i in got if "pull_request" not in i], len(got) == 100
             text = "\n".join(f"#{i['number']} {i['title']}" for i in rows) or "no issues"
+            if full:
+                text += "\n(only the newest are listed; there may be more)"
             return ToolResult(_as_outside(ctx, text, any(_by_stranger(i) for i in rows)))
         if action == "checks":
             ref = branch or (current_branch(ctx.cwd) if not number else "")
@@ -1284,7 +1293,7 @@ class GitHub(Tool):
         grace = time.monotonic() + 60
         ch = api.checks(repo, sha)
         while time.monotonic() < deadline and not ctx.cancelled():
-            if ch["state"] in ("success", "failure") or (ch["state"] == "none" and time.monotonic() > grace):
+            if ch["state"] in ("success", "failure", "cancelled") or (ch["state"] == "none" and time.monotonic() > grace):
                 break
             time.sleep(WAIT_POLL)
             ch = api.checks(repo, sha)
@@ -1378,8 +1387,8 @@ class GitHub(Tool):
         if p.get("mergeable") is False:
             raise ToolError(f"#{number} conflicts with the base branch; resolve the conflict first (git pull origin {p['base']['ref']})")
         ch = api.checks(repo, p["head"]["sha"])
-        if cfg.get("require_checks", True) and ch["state"] in ("failure", "pending") and not force:
-            raise ToolError(f"not merged, CI {('red: ' + ', '.join(ch['failed'])) if ch['failed'] else 'still running'}"
+        if cfg.get("require_checks", True) and ch["state"] in ("failure", "pending", "cancelled") and not force:
+            raise ToolError(f"not merged, CI {('red: ' + ', '.join(ch['failed'])) if ch['failed'] else 'cancelled' if ch['state'] == 'cancelled' else 'still running'}"
                             ". Wait or fix it; force=true if the user asks explicitly.")
         m = method or cfg.get("merge_method", "squash")
         res = api.call("PUT", f"/repos/{repo}/pulls/{number}/merge",
@@ -1390,12 +1399,14 @@ class GitHub(Tool):
 def _fmt_checks(ch: dict[str, Any]) -> str:
     if ch["state"] == "none":
         return "CI: no checks"
-    label = {"success": "green", "failure": "red", "pending": "running"}[ch["state"]]
+    label = {"success": "green", "failure": "red", "pending": "running", "cancelled": "cancelled"}[ch["state"]]
     out = f"CI: {label} ({ch['total']} checks)"
     if ch["failed"]:
         out += " failed: " + ", ".join(ch["failed"][:10])
     if ch["pending"]:
         out += " running: " + ", ".join(ch["pending"][:10])
+    if ch.get("cancelled"):
+        out += " cancelled: " + ", ".join(ch["cancelled"][:10])
     return out
 
 

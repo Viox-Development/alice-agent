@@ -81,4 +81,5 @@ O zaman sohbetin dışında bir şey hatırlamaz. Notların yerinde kalır.
 
 * Altındaki motor ALICE ile gelen [beyin](../../../alice/beyin/README.md). Notlar sıradan dosyalar, Obsidian ve başka
   editörler de açar.
-* [ALICE hesabı](phone.md#evden-uzakta) kullanıyorsan hafıza sunucuya yalnız **Yükle** dediğinde gider.
+* [ALICE hesabı](phone.md#evden-uzakta) kullanıyorsan hafıza sunucuya yalnız **Bulut ve telefon** sayfasında
+  işaretlersen gider.

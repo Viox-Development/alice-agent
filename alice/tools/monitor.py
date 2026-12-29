@@ -41,6 +41,12 @@ class Watcher:
     hits: int = 0
     state: str = "watching"
     problem: str = ""  # why the command gives no output to look at; told to the chat once
+    gives_back: Callable[[], None] | None = None  # a process: from now on it tells the chat itself when it ends
+
+    def give_back(self) -> None:
+        done, self.gives_back = self.gives_back, None
+        if done:
+            done()
 
     def describe(self) -> str:
         left = max(0, int((self.deadline - time.time()) / 60))
@@ -140,6 +146,8 @@ class Monitor(Tool):
                 proc = ctx.state.get("bg_procs", {})[int(w.target)]
             except (KeyError, ValueError) as e:
                 raise ToolError(f"there is no background process {w.target} (start it with run_command background=true)") from e
+            if proc.notify:
+                w.gives_back = lambda: setattr(proc, "notify", True)
             proc.notify = False  # this watch tells the chat when the process ends
             # From the start of the log: a quick process has written, and may have ended, before the watch begins. One
             # that was moved to the background has its stderr in a file of its own.
@@ -169,6 +177,7 @@ class Monitor(Tool):
         argv, env = sandbox.prepared(shell_argv(w.target), Path(cwd), ctx, dict(os.environ))
         last = [0.0]
         timeouts = [0]
+        before: list[set[str]] = [set()]  # the lines of the last run
 
         def run_cmd() -> tuple[str, bool]:
             if time.monotonic() - last[0] < w.every:
@@ -189,7 +198,13 @@ class Monitor(Tool):
             if r.returncode in (126, 127) or b"CommandNotFoundException" in r.stderr:  # the shell didn't find or run it
                 why = r.stderr.decode("utf-8", errors="replace").strip()[-300:]
                 w.problem = f"the command could not be started: {why or f'exit code {r.returncode}'}"
-            return (r.stdout + r.stderr).decode("utf-8", errors="replace"), False
+            text = (r.stdout + r.stderr).decode("utf-8", errors="replace")
+            if w.once:
+                return text, False
+            lines = text.splitlines(keepends=True)  # the same answer in every round is no news
+            fresh = "".join(ln for ln in lines if ln not in before[0])
+            before[0] = set(lines)
+            return fresh, False
 
         return run_cmd
 
@@ -213,7 +228,7 @@ def _tail(path: Path, pos: list[int]) -> str:
 def _loop(w: Watcher, read: Callable[[], tuple[str, bool]], rx: re.Pattern[str] | None,
           deliver: Callable[[str], Any]) -> None:
     head = f"[Watch #{w.id}] {w.kind} {w.target[:80]}"
-    tail = f"\nNot: {w.note}" if w.note else ""
+    tail = f"\nNote: {w.note}" if w.note else ""
     buffer = ""
     last_sent = 0.0
     pending: list[str] = []
@@ -237,6 +252,7 @@ def _loop(w: Watcher, read: Callable[[], tuple[str, bool]], rx: re.Pattern[str] 
             if w.once:
                 w.state = "matched"
                 w.stop.set()
+                w.give_back()
             deliver(f"{head}: /{w.pattern}/ seen.\n" + "\n".join(pending[-10:]) + tail)
             pending, last_sent = [], time.monotonic()
             if w.once:
@@ -254,10 +270,12 @@ def _loop(w: Watcher, read: Callable[[], tuple[str, bool]], rx: re.Pattern[str] 
         if timed_out:
             w.state = "time ran out"
             w.stop.set()
+            w.give_back()
             seen = f"{w.hits} matches" if w.hits else f"/{w.pattern}/ not seen"
             deliver(f"{head}: time ran out, {seen}.{tail}")
             return
         w.stop.wait(1.0)
+    w.give_back()  # stopped by the user or the model
 
 
 TOOLS: list[Tool] = [Monitor()]

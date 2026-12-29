@@ -370,7 +370,7 @@ def test_synth_one_verifies_retries_more_carefully_and_trims(fakes, monkeypatch)
     _, calls = tone_model(fakes, lengths=(2.0, 2.0), accepts_any=True)
     heard = iter([[("tamamen", 0, 0.5), ("başka", 0.5, 1.0)],                      # first take: wrong words
                   [("Merhaba", 0.0, 0.4), ("dünya", 0.4, 0.9), ("bla", 1.2, 1.8)]])  # second: right, then noise
-    monkeypatch.setattr(tts_server, "transcribe_words", lambda samples, rate, name, device: next(heard))
+    monkeypatch.setattr(tts_server, "transcribe_words", lambda samples, rate, name, device, language="tr": next(heard))
     wav, headers = tts_server.synth_one({"text": "Merhaba dünya", "device": "cpu", "temperature": 0.8})
     assert len(calls) == 2 and calls[1][1]["temperature"] == pytest.approx(0.6)
     assert headers["X-Alice-Verified"] == "1" and headers["X-Alice-Trimmed"] == "1"

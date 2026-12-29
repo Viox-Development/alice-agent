@@ -106,6 +106,7 @@ def merge(groups: Iterable[Iterable[str]], limit: int = 80) -> list[str]:
 
 
 _cache: list[str] | None = None
+_cache_off = False  # was the memory switched off when the list was made?
 _lock = threading.Lock()
 
 
@@ -162,10 +163,14 @@ def memory_names(limit: int = 25) -> list[str]:
 
 def known_names(cfg=None, refresh: bool = False) -> list[str]:
     """List of names (calculated on first call, then cached)."""
-    global _cache
+    from alice.kasa import switched_off
+
+    global _cache, _cache_off
     with _lock:
-        if _cache is not None and not refresh:
+        off = switched_off(cfg)  # with the memory off nothing is read from it, names neither
+        if _cache is not None and not refresh and off == _cache_off:
             return _cache
+        _cache_off = off
         data = getattr(cfg, "data", None) if cfg is not None else None
         v = data.get("voice") if isinstance(data, dict) else None
         v = v if isinstance(v, dict) else {}
@@ -175,7 +180,7 @@ def known_names(cfg=None, refresh: bool = False) -> list[str]:
         extra = [str(x) for x in vocab] if isinstance(vocab, (list, tuple)) else []
         groups: list[Iterable[str]] = [extra, COMMON]
         if v.get("vocab_auto", True):
-            for source in (memory_names, lambda: project_names(cfg), bookmark_names, start_menu_apps):
+            for source in (*(() if off else (memory_names,)), lambda: project_names(cfg), bookmark_names, start_menu_apps):
                 try:
                     groups.append(source())
                 except Exception:  # noqa: BLE001 - hint; if unreadable, continue with general list

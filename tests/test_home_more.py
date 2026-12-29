@@ -474,7 +474,8 @@ def test_samsung_info_without_host_and_odd_reply(monkeypatch):
 
 
 def test_samsung_status_before_connect_is_clear(tmp_path):
-    assert SamsungTV().run(_ctx(tmp_path, samsung_tv={}), action="status").text == "the TV is off (not answering on the network)"
+    with pytest.raises(ToolError, match="no TV is set up"):  # "the TV is off" was said of one that isn't there
+        SamsungTV().run(_ctx(tmp_path, samsung_tv={}), action="status")
 
 
 def test_samsung_connect_keeps_token_even_if_rest_info_fails(monkeypatch, tmp_path):

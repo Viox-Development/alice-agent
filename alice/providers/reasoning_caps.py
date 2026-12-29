@@ -329,6 +329,10 @@ def rejected(ref: str, base_url: str) -> dict[str, Any] | None:
 
 
 def _apply_rejection(c: ReasoningCaps, rej: dict[str, Any] | None) -> ReasoningCaps:
+    if rej and c.style == "anthropic" and rej.get("fields") == ["thinking"]:  # only "off" was refused: its effort still counts
+        from dataclasses import replace
+
+        return replace(c, modes=tuple(m for m in c.modes if m != "off"))
     if rej and set(STYLE_FIELDS.get(c.style, ())) & set(rej.get("fields") or []):
         return ReasoningCaps(source="rejected", note=NOTE_REJECTED)
     return c

@@ -502,7 +502,7 @@ def agents(monkeypatch):
     calls = []
     subs = {"s1": SimpleNamespace(id="s1")}
     monkeypatch.setattr(subagents, "registry", lambda ctx: subs)
-    monkeypatch.setattr(subagents, "stop", lambda sub: calls.append(("stop", sub.id)) or True)
+    monkeypatch.setattr(subagents, "stop", lambda sub, **k: calls.append(("stop", sub.id)) or True)
 
     def resume(ctx, sid, text, background=False):
         if sid not in subs:

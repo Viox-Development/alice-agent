@@ -116,6 +116,11 @@ Hesap sunucusunu kendin çalıştırmak istersen [Server](../../SERVER.md) (İng
 
 Uygulama kendini GitHub'dan günceller, bilgisayar kapalıyken de. Elle bakmak için Diğer → **Uygulama**.
 
+Bir uygulamanın kurulup kurulmayacağına Android karar verir ve sana kendisi sorar, bazen iki kez: dosya denetlensin mi,
+kurulsun mu. Sen cevap verene kadar uygulama **Android onayı bekleniyor** der ve ikinci bir güncelleme başlatmaz; **Yeniden
+göster** soruyu geri getirir. İptal'e basarsan ya da telefonun kendi denetimi (Play Protect gibi) sürümü reddederse hiçbir
+şey değişmez; uygulama hangisi olduğunu söyler.
+
 ## Akıllı saat
 
 ALICE nabzını, adımlarını, stresini ve kan oksijenini kullanabilir; "bugün ne kadar yürüdüm?" gibi sorularda ve

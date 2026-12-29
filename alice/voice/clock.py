@@ -29,9 +29,9 @@ _TIME_EN = re.compile(rf"{_BEFORE}(?:what time is it|what time it is|what is the
 _DAY_TR = re.compile(rf"{_BEFORE}(bugun|yarin|dun|bugunun|yarinin|dunun)? ?(?:gunlerden ne(?:ydi)?|"
                      rf"(?:hangi|ne) gun(?:u|deyiz)?(?:ydu)?|ayin kaci(?:ydi)?|tarih ne(?:ydi)?|tarihi ne(?:ydi)?|"
                      rf"ayin kacindayiz){_AFTER_TR}")
-_DAY_EN = re.compile(rf"{_BEFORE}(?:what day is (?:it |the )?(today|tomorrow)?|"
+_DAY_EN = re.compile(rf"{_BEFORE}(?:what day is (?:it(?: (today|tomorrow))?|(today|tomorrow))|"
                      rf"(?:what is|whats) (?:the date|todays date|tomorrows date|the date for)(?: (today|tomorrow))?|"
-                     rf"what date is (?:it )?(today|tomorrow)?){_AFTER_EN}")
+                     rf"what date is (?:it(?: (today|tomorrow))?|(today|tomorrow))){_AFTER_EN}")
 
 
 def _said(words: str) -> str:

@@ -13,7 +13,7 @@ Off until the user turns it on (Settings → Connections → Cloud and phone), a
 Payloads (JSON):
 * request, kind "message": {"rid", "m": method, "p": path, "h": headers, "b": base64 body}
 * answer, kind "reply": {"rid", "n": chunk number, "s": status and "h": headers (chunk 0), "b": base64 data,
-  "end": true on the last chunk}. A long answer, and an event stream (STREAM_PATHS), comes in several chunks.
+  "end": true on the last chunk}. A long answer, and an event stream (relay.is_stream), comes in several chunks.
 * cancel, kind "stop": {"rid"}
 """
 
@@ -32,17 +32,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from alice.app.relay import is_stream
 from alice.config import alice_home
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
-STREAM_PATHS = ("/api/events",)
-CHUNK = 1024 * 1024  # answer bytes per envelope, well under envelope.MAX_BODY once in base64
+CHUNK = 400 * 1024  # answer bytes per envelope: twice in base64 they stay under the phone's limit (AccountCrypto.unb64, 1 MB)
 MAX_ANSWER = 64 * 1024 * 1024  # a plain answer longer than this is cut off
 STREAM_FLUSH = 0.3  # seconds an event stream gathers data before it goes out
 MAX_RUNNING = 16
 POLL_WAIT = 20.0
 IDLE = 15.0  # seconds between checks while off or signed out
-REQUEST_HEADERS = ("accept", "accept-language", "content-type", "if-none-match", "last-event-id", "range")
+REQUEST_HEADERS = ("accept", "accept-language", "content-type", "if-none-match", "last-event-id", "range",
+                   "x-alice-client")  # the phone's page says that it is one
 DROP_ANSWER_HEADERS = ("connection", "content-length", "set-cookie", "transfer-encoding", "keep-alive")
 
 Forward = Callable[[str, str, dict[str, str], bytes, bool], tuple[int, dict[str, str], Iterator[bytes]]]
@@ -139,6 +140,7 @@ def local_forward(port: int, token: Callable[[], str]) -> Forward:
         sent["Host"] = f"127.0.0.1:{port}"
         conn.request(method, path, body=body or None, headers=sent)
         resp = conn.getresponse()
+        stream = stream or is_stream(path, dict(resp.getheaders()))
 
         def chunks() -> Iterator[bytes]:
             try:
@@ -279,7 +281,7 @@ class GatewayBridge:
              body: bytes) -> None:
         with self._lock:
             cancelled = self._running[(to, rid)]
-        stream = path.split("?", 1)[0] in STREAM_PATHS
+        stream = is_stream(path)
         status = 0
         try:
             try:
@@ -289,6 +291,7 @@ class GatewayBridge:
                 self._answer(c, to, rid, 0, 502, {"Content-Type": "application/json"},
                              json.dumps({"ok": False, "error": f"computer: {e}"}).encode(), True)
                 return
+            stream = stream or is_stream(path, got_headers)
             kept = {k: v for k, v in got_headers.items() if k.lower() not in DROP_ANSWER_HEADERS}
             self._send_answer(c, to, rid, status, kept, chunks, stream, cancelled)
         finally:

@@ -126,7 +126,7 @@ class FakeAgent:
 def fake_agents(monkeypatch, reviewer, verifier=None):
     made = []
 
-    def agent(cfg, router, cwd, system):
+    def agent(cfg, router, cwd, system, live=None):
         replies = verifier if system == review.VERIFIER else reviewer
         made.append(FakeAgent(replies, system))
         return made[-1]

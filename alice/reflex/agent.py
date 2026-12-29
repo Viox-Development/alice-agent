@@ -35,7 +35,6 @@ from alice.reflex.seer import SURE_MIN
 from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
 from alice.reflex.verify import needs_gate
-from alice.safety.gate import IRREVERSIBLE_RX
 from alice.modes import step_confirm
 from alice.modes.drive import DriveNotAllowed, JobEnded
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
@@ -94,7 +93,6 @@ MAX_CONSULTS = 2  # at most this many internal consultations in one reflex call
 DRAW_MIN_AREA = 0.04  # draw_across: if the item is smaller than this share of the window it is not an area (a
 # button), so the area Jev saw is used
 CONSULT_STEPS = 6  # max steps for a step that comes from a consultation
-RISKY_RX = IRREVERSIBLE_RX  # buttons that may be irreversible: the safety gate's list (#1379)
 MISSING_MIN = 0.7
 VISIBLE_MIN = 0.7
 ZOOM_MIN = 0.4
@@ -1743,6 +1741,12 @@ def _slid(then: Any, now: Any, at: tuple[float, float], reach: int = 40) -> bool
 _VISUAL_FAILED = ("drag on screen failed:", "draw across failed:", "click on screen failed:")
 
 
+def _has_keyboard(scr: Screen) -> dict[str, str]:
+    """The field and the window a key goes to, for the gate: Enter sends in some. (observers.focused_control: "Edit 'Name' in window 'Title'")"""
+    m = re.match(r"(\w+) '(.*?)'(?: in window '|$)", scr.focused or "")
+    return {"label": m[2], "role": m[1], "context": scr.title} if m else {}
+
+
 def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goal: str, step: int,
                log: list[str], scr: Screen) -> ReflexResult | None:
     """One decided step through the safety gate (#1379): None to go on, else the result that stops the run. With "ask
@@ -1763,7 +1767,7 @@ def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goa
         gate_args = {"label": item.label, "role": item.role, "context": item.context}
     elif choice in ("press_key", "hold_key"):
         try:
-            gate_args = {"keys": str(a["key"].value)}
+            gate_args = {"keys": str(a["key"].value), **_has_keyboard(scr)}
         except (KeyError, TypeError, AttributeError):
             return None
     else:
@@ -1799,8 +1803,14 @@ def _step_confirm(agent: "ScreenAgent", choice: str, item: Item | None, a: Any) 
             text = str(a["text"].value)
         except (KeyError, TypeError, AttributeError):
             text = ""
+    keys = ""
+    if choice in ("press_key", "hold_key"):
+        try:
+            keys = str(a["key"].value)
+        except (KeyError, TypeError, AttributeError):
+            pass
     return step_confirm.gate(ctx, "reflex", choice, target=getattr(item, "label", "") if item is not None else "",
-                             text=text) or ""
+                             text=text, keys=keys) or ""
 
 
 def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = None,

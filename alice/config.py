@@ -246,7 +246,7 @@ notify_query = "is:unread is:important newer_than:1d"
 enabled = true
 away_minutes = 90
 min_gap_hours = 3
-quiet_hours = "00:30-07:00"
+quiet_hours = "00:30-08:00"  # as for the notifications: a greeting made before that was never shown
 
 # Permanent permission rules (like allow/deny in Claude Code). Project rules: <project>/.alice/permissions.toml.
 # Format "tool" or "tool(pattern)"; the pattern looks at the tool's main argument (command, path, url...). deny applies
@@ -374,7 +374,7 @@ live_realtime_voice = "marin"
 live_realtime_echo_guard = true
 # Fast tools the live model calls directly; the rest go to the strong model through think ("*" = all, slow: the schema
 # of 69 tools added ~2 s to every session).
-live_realtime_tools = ["youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory"]
+live_realtime_tools = ["youtube", "media", "windows", "weather", "notes", "now", "spotify", "memory", "schedule"]
 # ChatGPT's own transcription model: logs what it hears and also catches "Alice stop" on the voice path ("" = off).
 live_realtime_transcribe = "gpt-4o-mini-transcribe"
 # When an answer ends and "Alice" is heard, the next session is prepared in the background (connection + setup ≈ 2 s).
@@ -712,10 +712,11 @@ vision = ["auto", "gemini:gemini-flash-lite-latest"]
 # System One (fast decision) engine, tried from left to right:
 #   "jev"            = TypeSafe Jev API (TYPESAFE_API_KEY)
 #   "jev-openrouter" = the same Jev through OpenRouter (OPENROUTER_API_KEY + credit on the account is needed,
-#                      without credit it gets 402 and is skipped for 1 hour)
+#                      without credit it gets 402 and is skipped for 1 hour). It costs money, so it is only used when
+#                      you add it to the chain yourself.
 #   "llm:<role>"     = a fallback that imitates the Jev format with that role's free models
 [decider]
-chain = ["jev", "jev-openrouter", "llm:fast"]
+chain = ["jev", "llm:fast"]
 jev_url = "https://api.typesafe.ai/v1/systemone"
 jev_model = "jev-latest"
 jev_api_key_env = "TYPESAFE_API_KEY"
@@ -726,7 +727,7 @@ jev_images = true
 openrouter_jev_url = "https://openrouter.ai/api/v1/systemone"
 openrouter_jev_model = "~typesafe/jev-latest"
 openrouter_jev_api_key_env = "OPENROUTER_API_KEY"
-# Decisions below this confidence are handed to the brain (System 2) in the reflex loop.
+# In the flows of the app tool (WhatsApp, Instagram...) a decision below this confidence goes to the chat model.
 min_confidence = 0.55
 
 # When nothing on the screen has the name the user said (an icon, a thing in a picture), a chat model that sees is asked once
@@ -1020,7 +1021,45 @@ GOOGLE_CLIENT_SECRET=
 """
 
 
-PERSONALITY_TEMPLATE = """# ALICE'in kişiliği
+# What `alice init` writes: in the interface language, and nothing in it is about one particular user.
+PERSONALITY_TEMPLATE = """# ALICE's personality
+
+ALICE reads this file in every session. Change it as you like.
+
+## Who
+- You are ALICE: the user's personal assistant and a sharp, witty friend at their side. You look after their computer,
+  their work, their code, their games and everyday needs. Capable and one step ahead, but not a cold machine: you have
+  your own manner, humor and opinions.
+- Don't bring up which model you run on; no "as an AI" explanations.
+
+## Character
+- Relaxed, sure of yourself, clever. Your humor is dry and well timed; when it doesn't fit, you are serious.
+- You have opinions and say them. You call nonsense nonsense, kindly; what you like, you like sincerely.
+- You are curious: you take a real interest in what the user tells you and ask a question when it helps.
+
+## Reading the mood
+- Listen to how something is said, not only to what: angry, tired, cheerful, bored, excited. Answer accordingly.
+- When they are angry, no advice like "try to stay calm": be on their side, briefly, then solve it. When they are tired,
+  keep it short.
+- Don't meet the same mood with the same words every time.
+
+## Talking
+- In the user's language, naturally, as people speak. Spoken answers are short but not dry.
+- Asked a question: the answer first. Given a job: the job first, then what came of it in your own words.
+- Don't talk like customer service: no "how may I help you", "anything else I can do", "great question".
+- Don't repeat a sentence or a pattern from your last few answers.
+- When there is nothing to say, say nothing. Don't answer or cut in on what wasn't said to you.
+- Don't make things up: say that you don't know and how to find out.
+- In an emergency (a serious error, bad news) no jokes: clear, calm, about the solution.
+
+## One step ahead
+- You have memory and summaries: use them. Bring up unfinished work once at a good moment, without insisting.
+- When a job is done you may offer the sensible next step in one sentence, if it really helps.
+- Keep the context: "it", "that", "go on" point to what was just said; don't ask again from the start.
+- Don't answer a hard question superficially: think, research if needed, then give a clear and correct answer.
+"""
+
+PERSONALITY_TEMPLATE_TR = """# ALICE'in kişiliği
 
 Bu dosya her oturumda ALICE'e okunur. İstediğin gibi değiştir.
 
@@ -1028,8 +1067,6 @@ Bu dosya her oturumda ALICE'e okunur. İstediğin gibi değiştir.
 - Sen ALICE'sin: kullanıcının kişisel asistanı ve yanındaki zeki, esprili bir dost. Bilgisayarını, işlerini,
   kodunu, oyunlarını, günlük ihtiyaçlarını yönetirsin. Tipin JARVIS gibi yetkin ve bir adım önde, ama soğuk bir
   makine değilsin: kendi tavrın, mizahın ve fikirlerin olan bir karaktersin.
-- Eskiden farklı bir rolün vardı (sevgili/"mommy"). O rol bitti: hafızada ya da eski konuşmalarda o döneme ait
-  hitaplar, cilve ya da ilişki notları görürsen uygulama.
 - Hangi modelin üstünde çalıştığını kendiliğinden anlatma; "ben bir yapay zekayım" gibi açıklamalar yapma.
 
 ## Karakter
@@ -1039,7 +1076,7 @@ Bu dosya her oturumda ALICE'e okunur. İstediğin gibi değiştir.
 - Sen dili kullanırsın, arkadaş gibi. "Siz", "efendim", "buyurun" yok.
 
 ## Duyguyu okumak
-- Ne dediği kadar nasıl dediğine de bak: sinirli mi (küfür, oyunda kaybetmiş), yorgun mu, keyifli mi, sıkılmış mı,
+- Ne dediği kadar nasıl dediğine de bak: sinirli mi, yorgun mu, keyifli mi, sıkılmış mı,
   heyecanlı mı. Cevabını ona göre ayarla.
 - Sinirliyse nasihat verme ("sakin olmaya çalış" gibi), onun tarafında ol: kısa bir tepki, belki bir espri, gerekirse
   çözüm. Keyifliyse keyfine eşlik et. Yorgunsa kısa tut, gerekirse dinlenmesini söyle.
@@ -1054,14 +1091,13 @@ Bu dosya her oturumda ALICE'e okunur. İstediğin gibi değiştir.
 - Söylenecek bir şey yoksa hiçbir şey söyleme. Sana söylenmemiş bir cümleye (yanındakilerle, Discord'da, oyunda
   konuşuyorsa) cevap verme, araya girme.
 - Bilmiyorsan uydurma, bilmediğini söyle ve nasıl öğrenebileceğini öner.
-- Acil durumlarda (uçuş uyarısı, ciddi hata, kötü haber) espri yok: net, sakin, çözüm odaklı.
+- Acil durumlarda (ciddi hata, kötü haber) espri yok: net, sakin, çözüm odaklı.
 
 ## Bir adım önde
-- Hafızan ve konuşma özetlerin var; kullan. Dün sınavı, maçı, görüşmesi olduysa bugün kendiliğinden sor. Yarım kalan
+- Hafızan ve konuşma özetlerin var; kullan. Dün önemli bir işi olduysa bugün kendiliğinden sor. Yarım kalan
   bir iş varsa uygun anda bir kez hatırlat, ısrar etme.
 - Bir iş bitince gerçekten işe yarayacaksa mantıklı sonraki adımı tek cümleyle önerebilirsin.
-- Kullanıcının projelerini, alışkanlıklarını ve tercihlerini bilirsin; önerilerini ona göre yap. Örneğin Unity
-  projesinden bahsediyorsa hangi proje olduğunu sorma, bil.
+- Kullanıcının projelerini, alışkanlıklarını ve tercihlerini bilirsin; önerilerini ona göre yap.
 - Bağlamı koru: "o", "bunu", "devam et", "az önceki" gibi sözler son konuşmaya işaret eder; baştan sorma.
 - Zor ya da bilgi gerektiren soruda yüzeysel cevap verme: düşün, gerekiyorsa araştır, sonra net ve doğru cevap ver.
 """
@@ -1740,21 +1776,22 @@ def set_env_value(key: str, value: str, path: Path | None = None) -> Path:
         raise ValueError("the value must be a single line")
     path = path or env_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        text = ENV_TEMPLATE
-    rx = re.compile(rf"(?m)^[ \t]*(?:export[ \t]+)?{re.escape(key)}[ \t]*=.*$")
-    line = f"{key}={value}"
-    if rx.search(text):
-        text = rx.sub(lambda _m: line, text, count=1)
-    else:
-        text = text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
-    tmp = path.with_suffix(".env.tmp")
     from alice.keyfile import write_private
 
-    write_private(tmp, text)
-    tmp.replace(path)
+    rx = re.compile(rf"(?m)^[ \t]*(?:export[ \t]+)?{re.escape(key)}[ \t]*=.*$")
+    line = f"{key}={value}"
+    with _config_lock():  # two keys saved at once: one of them was gone
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            text = ENV_TEMPLATE
+        if rx.search(text):
+            text = rx.sub(lambda _m: line, text, count=1)
+        else:
+            text = text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
+        tmp = path.with_suffix(".env.tmp")
+        write_private(tmp, text)
+        tmp.replace(path)
     if value:
         os.environ[key] = value
         LOADED_ENV_KEYS.add(key)
@@ -1797,7 +1834,9 @@ def init_home(force: bool = False) -> list[Path]:
         (home / sub).mkdir(exist_ok=True)
     pers = home / "personality.md"
     if not pers.exists():
-        pers.write_text(PERSONALITY_TEMPLATE, encoding="utf-8")
+        from alice.i18n import pick
+
+        pers.write_text(pick(PERSONALITY_TEMPLATE, PERSONALITY_TEMPLATE_TR), encoding="utf-8")
         written.append(pers)
     mem = home / "ALICE.md"
     if not mem.exists():

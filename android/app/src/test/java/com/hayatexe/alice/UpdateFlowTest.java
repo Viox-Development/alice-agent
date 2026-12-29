@@ -166,6 +166,40 @@ public class UpdateFlowTest {
     }
 
     @Test
+    public void onlyOneUpdateAtATime() {
+        long now = 1_000_000_000_000L, min = 60_000L;
+        // nothing is out
+        assertEquals(UpdateFlow.Next.START, UpdateFlow.next(true, false, 0, false, false, now));
+        // looking or downloading: a second tap starts nothing
+        assertEquals(UpdateFlow.Next.WAIT, UpdateFlow.next(true, true, 0, false, false, now));
+        // handed over, Android hasn't answered yet
+        assertEquals(UpdateFlow.Next.WAIT, UpdateFlow.next(true, false, now - min, true, false, now));
+        // its answer never came
+        assertEquals(UpdateFlow.Next.START, UpdateFlow.next(true, false, now - 11 * min, true, false, now));
+        // Android asks the user: a tap brings its question back, the daily look leaves it alone
+        assertEquals(UpdateFlow.Next.SHOW_AGAIN, UpdateFlow.next(true, false, now - 30 * min, true, true, now));
+        assertEquals(UpdateFlow.Next.WAIT, UpdateFlow.next(false, false, now - 30 * min, true, true, now));
+        // a question of yesterday, an install that Android dropped, a clock set back
+        assertEquals(UpdateFlow.Next.START, UpdateFlow.next(false, false, now - UpdateFlow.DAY_MS, true, true, now));
+        assertEquals(UpdateFlow.Next.START, UpdateFlow.next(true, false, now - min, false, true, now));
+        assertEquals(UpdateFlow.Next.START, UpdateFlow.next(true, false, now + min, true, true, now));
+    }
+
+    @Test
+    public void cancelledAndBlockedAreNotTheSame() {
+        assertEquals(UpdateFlow.Outcome.ASKING, UpdateFlow.outcome(-1, null));
+        assertEquals(UpdateFlow.Outcome.DONE, UpdateFlow.outcome(0, null));
+        assertEquals(UpdateFlow.Outcome.CANCELLED, UpdateFlow.outcome(3, "INSTALL_FAILED_ABORTED: User rejected permissions"));
+        assertEquals(UpdateFlow.Outcome.CANCELLED, UpdateFlow.outcome(3, null));
+        assertEquals(UpdateFlow.Outcome.CHECK_REFUSED, UpdateFlow.outcome(3, "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed"));
+        assertEquals(UpdateFlow.Outcome.BLOCKED, UpdateFlow.outcome(2, ""));
+        assertEquals(UpdateFlow.Outcome.CORRUPT, UpdateFlow.outcome(4, ""));
+        assertEquals(UpdateFlow.Outcome.SIGNER, UpdateFlow.outcome(5, ""));
+        assertEquals(UpdateFlow.Outcome.STORAGE, UpdateFlow.outcome(6, ""));
+        assertEquals(UpdateFlow.Outcome.OTHER, UpdateFlow.outcome(1, "?"));
+    }
+
+    @Test
     public void aListedChecksumThatIsGoneIsNoChecksumNotNoRelease() throws Exception {
         // #1284: the release lists ALICE.apk.sha256 but GitHub answers 404 for it
         assertEquals("", UpdateFlow.optional(() -> {

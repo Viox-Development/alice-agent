@@ -98,6 +98,7 @@ class Entry:
     snap: dict[str, Any] = field(default_factory=dict)
     ready: threading.Event = field(default_factory=threading.Event)  # run is set
     telling: bool = False  # in the background: its result is not in the chat yet
+    by_user: bool = False  # stopped from the Agents tab: the chat that waits for it is told
     _last: float = 0.0
     _timer: Any = None
 
@@ -429,10 +430,10 @@ def _deliverer(ctx: ToolContext, sid: str) -> Any:
 def _ended(entry: Entry, publish: Any, deliver: Any, idle: Any = None) -> None:
     entry.ready.wait(10)  # a very short script can end before launch() has returned
     publish(True)
-    if entry.run is not None and entry.run.status != "stopped" and callable(deliver):
+    if entry.run is not None and (entry.run.status != "stopped" or entry.by_user) and callable(deliver):
         def tell() -> None:
             try:
-                deliver(report(entry))
+                deliver(report(entry) + ("\n\nThe user stopped it. Don't start it again unless they ask." if entry.by_user else ""))
             finally:
                 entry.telling = False
                 if callable(idle):

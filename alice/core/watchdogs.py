@@ -154,6 +154,7 @@ class NetWatch:
         self.last_probe = float("-inf")
         self.result: float | None | bool = False  # False: not measured yet
         self.down_since: float | None = None
+        self.tracked = float("-inf")  # when the last answer was looked at
         self.announced = False
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -181,6 +182,9 @@ class NetWatch:
         return rows + ([("net.latency_ms", float(r), None)] if r else [])
 
     def _track(self, latency: float | None, now: float) -> None:
+        gap, self.tracked = now - self.tracked, now
+        if self.down_since is not None and gap > max(self.DOWN_AFTER, 3 * self.EVERY):
+            self.down_since += gap  # the computer slept: nobody measured, so a night asleep is no eight hours without internet
         if latency is None:
             if self.down_since is None:
                 self.down_since = now

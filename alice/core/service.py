@@ -103,7 +103,7 @@ def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], s
         folder = workspace.chat_cwd(f"job-{uuid4().hex}") if workspace.active() else cwd or Path.home()
         ctx = ToolContext(cwd=folder, config=cfg, router=router, decider=decider)
         mode = cfg.data.get("core", {}).get("task_permission_mode", "auto")
-        agent = Agent(cfg, router, all_tools(cfg), ctx, Permissions(mode), NullUI(approve="n"), decider)
+        agent = Agent(cfg, router, all_tools(cfg), ctx, Permissions(mode), NullUI(approve="n"), decider, place="job")
         try:
             text = agent.run_turn(
                 prompt + "\n\n(This task runs in the background while the user is away. Don't ask questions; when "
@@ -318,6 +318,7 @@ class Core:
             self._last_prune = now
             try:
                 self.store.prune(self.retention_days, now)
+                self._prune_screen(now)
             except Exception as e:  # noqa: BLE001 - if the database is locked, it is tried again the next hour
                 self._step_error(_("pruning old data"), e)
         self.write_state(now)
@@ -344,6 +345,20 @@ class Core:
         except OSError as e:  # don't crash at startup; the first tick writes it again
             print(f"could not write the core state: {e!r}", file=sys.stderr)
 
+    def _prune_screen(self, now: float) -> None:
+        """What was read from the screen is deleted after keep_days, also once the recording is off."""
+        from alice import timeline
+
+        section = self.cfg.data.get("timeline")
+        if not timeline.db_path().exists() or (isinstance(section, dict) and section.get("enabled")):
+            return  # nothing kept, or the recorder does it
+        tl = timeline.Timeline()
+        try:
+            tl.prune(timeline._number((section or {}).get("keep_days") if isinstance(section, dict) else None,
+                                      timeline.DEFAULTS["keep_days"]), now)
+        finally:
+            tl.close()
+
     def _update_mode(self, now: float) -> None:
         try:
             forced = force_path().read_text(encoding="utf-8").strip() or None
@@ -368,6 +383,12 @@ class Core:
             views.game_context(mode == "flight")
         except Exception:  # noqa: BLE001
             pass
+        first, self._mode_known = not getattr(self, "_mode_known", False), True
+        if first and not changed:  # a game that ended while ALICE was off: its "do not disturb" is taken back now
+            try:
+                self.quiet_game.mode(mode)
+            except Exception:  # noqa: BLE001
+                pass
         if changed:
             self.store.add_event("mode", _("Mode: {mode}", mode=_(MODE_NAMES.get(mode, mode))), severity="info", topic="mode")
             try:  # Windows notification balloons are muted during a match and restored when it ends
@@ -714,7 +735,7 @@ class Core:
             from alice.app import host
 
             standing = getattr(self, "standing", None)  # None when __init__ was skipped (tests)
-            if (not self.running_tasks and not (standing is not None and standing.running)
+            if (not self.running_tasks and not (standing is not None and standing.running) and self.modes.current != "flight"
                     and not (self.busy_hook is not None and self.busy_hook())
                     and not host.window_open()):
                 self.restart()
@@ -811,7 +832,11 @@ class Core:
     def _run_due(self, now: float) -> None:
         if self.run_agent is None:
             return
-        for task, late in self.tasks.due(now):
+        due = self.tasks.due(now)
+        for t in getattr(self.tasks, "gone", ()):  # it was for one moment, ALICE was off then, and it isn't to be done late
+            self.store.add_event("info", _("Not done: {title}", title=t.description or t.prompt[:60]),
+                                 _("Its time passed while ALICE was off."), "warn", "schedule")
+        for task, late in due:
             if task.id in self.running_tasks:
                 continue
             self.running_tasks.add(task.id)

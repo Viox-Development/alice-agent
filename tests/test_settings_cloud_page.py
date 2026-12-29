@@ -599,7 +599,7 @@ Object.assign(ctx, {
   atIc: (i) => { const n = new Node_("i"); n.dataset.ic = i; return n; },
   luIconBtn: (i, label, f) => { const b = new Node_("button"); b.title = label; b.addEventListener("click", f); return b; },
   S: { sessions: [], pcSessions: [], status: {} }, drawSessions() {}, markSection() {}, closeProject() {},
-  leaveChat() {}, renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
+  leaveChat() {}, takeDraft() {}, renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
   EventSource: class { close() {} }, sessionStorage: { getItem: () => null, removeItem() {} },
 });
 const shown = [];

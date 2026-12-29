@@ -443,7 +443,7 @@ def test_http_request_interrupted_download_keeps_existing_file(ctx, monkeypatch,
     (workdir / "f.bin").write_bytes(b"eski ve saglam")
     monkeypatch.setattr(ctx, "cancelled", lambda: True)
     with pytest.raises(ToolError, match="stopped by the user"):
-        web.HttpRequest().run(ctx, url="https://a/f.bin", save_to="f.bin")
+        web.HttpRequest().run(ctx, url="https://a/f.bin", save_to="f.bin", overwrite=True)
     assert (workdir / "f.bin").read_bytes() == b"eski ve saglam"
     assert [p.name for p in workdir.iterdir()] == ["f.bin"]  # no half-written .part file is left behind
 

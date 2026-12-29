@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from alice.connect import verify
-from alice.connect.manifest import Manifest
+from alice.connect.manifest import BUILTIN_DIR, Manifest
 from alice.connect.runner import ConnectError, call, ready, render
 from alice.i18n import _
 from alice.tools.base import ANYWHERE, NETWORK, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult
@@ -26,9 +27,7 @@ class ConnectTool(Tool):
         self.name = m.name
         acts = m.actions
         lines = [f"- {a.name}: {a.summary or a.path}" for a in acts.values()]
-        hazır, sebep = ready(m)
-        self.description = (f"{m.description or m.label}\nActions:\n" + "\n".join(lines)
-                            + ("" if hazır else f"\n(not available right now: {sebep})"))
+        self._says = f"{m.description or m.label}\nActions:\n" + "\n".join(lines)
         props: dict[str, Any] = {"action": {"type": "string", "enum": sorted(acts),
                                             "description": "The action to run."}}
         for a in acts.values():
@@ -45,6 +44,12 @@ class ConnectTool(Tool):
                     spec["items"] = {"type": "string"}
                 props[p.name] = spec
         self.parameters = {"type": "object", "properties": props, "required": ["action"]}
+
+    @property
+    def description(self) -> str:  # type: ignore[override]
+        """Looked up each time: a service connected after the start was "not available" to the model until the next one."""
+        hazır, sebep = ready(self.m)
+        return self._says + ("" if hazır else f"\n(not available right now: {sebep})")
 
     def risk_for(self, args: dict[str, Any]) -> str:
         act = self.m.actions.get(str(args.get("action", "")))
@@ -97,4 +102,7 @@ def connector_tools(cfg: Any = None, emit: Any = None, reserved: set[str] | None
             continue
         out.append(ConnectTool(m))
     groups.register_connect(t.name for t in out)  # collect them under the "connect" group
+    # The user's own services open at their own words; the ones that come with ALICE have theirs in groups.py, narrower.
+    groups.connect_words([m.keywords for m in manifests.values()
+                          if m.keywords and Path(m.source or BUILTIN_DIR / "x").parent != BUILTIN_DIR])
     return out

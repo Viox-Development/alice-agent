@@ -17,7 +17,7 @@ config.toml:
   enabled = true
   away_minutes = 90      # considered away after this long
   min_gap_hours = 3      # minimum between two greetings
-  quiet_hours = "00:30-07:00"   # no greeting during these hours
+  quiet_hours = "00:30-08:00"   # no greeting during these hours
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from typing import Any, Callable
 
 from alice.i18n import _
 
-DEFAULTS = {"enabled": True, "away_minutes": 90, "min_gap_hours": 3, "quiet_hours": "00:30-07:00",
+DEFAULTS = {"enabled": True, "away_minutes": 90, "min_gap_hours": 3, "quiet_hours": "00:30-08:00",
             "morning_until": 13}  # morning summary if first greeting is before this hour
 
 

@@ -126,6 +126,9 @@ def set_volume(percent: int) -> str:
     return _("volume {n}%", n=percent) if _run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{percent}%"]) else _("pactl is missing")
 
 
+MAC_TIMER = "alice-shutdown-timer"  # how cancel_shutdown finds it
+
+
 def shutdown_in(minutes: float) -> str:
     sec = max(0, int(minutes * 60))
     if sys.platform == "win32":
@@ -133,13 +136,18 @@ def shutdown_in(minutes: float) -> str:
         after: float = sec / 60
     else:
         after = max(1, round(minutes))  # shutdown -h takes whole minutes
-        ok = _run(["shutdown", "-h", f"+{after}"])
+        if sys.platform == "darwin":  # shutdown needs an administrator there: ALICE's own timer asks the Finder for it
+            subprocess.Popen(["sh", "-c", f": {MAC_TIMER}; sleep {int(after) * 60} && osascript -e 'tell application \"System Events\" to shut down'"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            ok = True
+        else:
+            ok = _run(["shutdown", "-h", f"+{after}"])
     # say the delay that was actually set, not the one asked for (0 or 2.6 min become 1 and 3 min on Linux)
     return _("the computer will shut down in {n} min", n=f"{after:g}") if ok else _("could not set the shutdown timer")
 
 
 def cancel_shutdown() -> str:
-    ok = _run(["shutdown", "/a"] if sys.platform == "win32" else ["shutdown", "-c"])
+    ok = _run({"win32": ["shutdown", "/a"], "darwin": ["pkill", "-f", MAC_TIMER]}.get(sys.platform, ["shutdown", "-c"]))
     return _("shutdown cancelled") if ok else _("no shutdown to cancel")
 
 

@@ -527,9 +527,11 @@ def tool_from_work(rows: list[dict[str, Any]], now: float | None = None) -> dict
 
 def next_tool() -> tuple[int, dict[str, str]]:
     """Today's tool: the next one in the list after the ones already shown (it starts again after the last)."""
-    shown = sum(1 for r in _load("feed.json") if r.get("kind") == "tool" and not str(r.get("key") or "").startswith("own_"))
     tools = day_tools()
-    i = shown % len(tools)
+    keys = [t["key"] for t in tools]
+    # by the last one, not by how many: the list keeps its newest entries only, and from then on the count stood still
+    last = next((str(r.get("key")) for r in reversed(_load("feed.json")) if r.get("kind") == "tool" and str(r.get("key")) in keys), "")
+    i = (keys.index(last) + 1) % len(tools) if last else 0
     return i, tools[i]
 
 

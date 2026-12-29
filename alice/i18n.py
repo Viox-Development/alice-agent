@@ -254,6 +254,12 @@ def speech_language_name(value: Any = None) -> str:
     return m["english"] if m else lang
 
 
+def language_name() -> str:
+    """English name of the interface language ("Turkish"), for prompts whose answer the user reads."""
+    m = languages().get(language())
+    return m["english"] if m else "English"
+
+
 def spoken(text: str, /, **values: Any) -> str:
     """`text` in the speech language, with `values` filled in: for what ALICE says aloud (flight callouts), which
     follows [voice] language rather than the interface."""

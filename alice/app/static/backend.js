@@ -358,7 +358,7 @@
         return answer;
       },
       // the HttpOnly cookie set when the page opened carries the key (alice/app/phone.py), or says who asks (alice/account/web.py)
-      events: () => new EventSource(aliceAt("/api/events")),
+      events: () => new EventSource(aliceAt("/api/events?beat=1")),
       hello: async () => null,
       onChange() { /* one address */ },
     };
@@ -490,7 +490,7 @@
         if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
         return r;
       },
-      events: () => stream("/api/events"),
+      events: () => stream("/api/events?beat=1"),
       async hello() {
         let h = await probe(cur);
         if (!h && await repick()) h = await probe(cur);

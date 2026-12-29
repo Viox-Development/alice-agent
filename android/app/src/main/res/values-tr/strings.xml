@@ -32,12 +32,15 @@
     <string name="action_failed">olmadı</string>
     <string name="call_declined">Arama reddedildi</string>
     <string name="unreachable">Bilgisayara ulaşılamadı</string>
-    <string name="update_ready_title">ALICE güncellemesi hazır</string>
-    <string name="update_ready_body">Kurmak için dokun.</string>
+    <string name="update_waiting_title">ALICE güncellemesi onayını bekliyor</string>
+    <string name="update_waiting_body">Android kurulup kurulmayacağını soruyor. Soruyu görmek için dokun.</string>
+    <string name="update_under_way">Güncelleme zaten sürüyor.</string>
+    <string name="update_blocked_title">Telefon ALICE güncellemesini engelledi</string>
+    <string name="update_check_refused">Telefonun uygulama denetimi (Play Protect gibi) bu sürüme izin vermedi. Hiçbir şey değişmedi, ALICE olduğu gibi çalışıyor. Daha sonra yeniden dene ya da denetimin ne dediğine bak.</string>
     <string name="update_failed_title">ALICE güncellenemedi</string>
     <string name="update_conflict_body">Yeni sürüm farklı bir anahtarla imzalanmış. Uygulamayı bir kez silip son GitHub sürümündeki ALICE.apk\'yı kur.</string>
     <string name="update_cancelled_title">ALICE güncellemesi iptal edildi</string>
-    <string name="update_cancelled_body">Ayarlar → Uygulama\'dan yeniden başlatabilirsin.</string>
+    <string name="update_cancelled_body">Android\'in sorusunda İptal\'e bastın, hiçbir şey değişmedi. Ayarlar → Uygulama\'dan yeniden başlatabilirsin.</string>
     <string name="update_install_failed" formatted="true">Android kurulumu tamamlamadı (%1$s).</string>
     <string name="update_failed" formatted="true">Güncellenemedi. %1$s</string>
     <string name="update_current" formatted="true">Uygulama güncel (%1$s)</string>

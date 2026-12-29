@@ -93,6 +93,10 @@ HELP = """[bold]Commands[/]
   /status, /context           this chat's model, mode, folder / how full the context is
   /diff                       the files ALICE changed in this chat
   /recap                      a short summary of where this chat is
+  /review, /security-review   look over the changes for mistakes / for security holes
+  /verify                     check that the last change really works
+  /deep-research <topic>      research on the web with several helpers
+  /writing-style              learn or change how ALICE writes for you
   /simplify [scope]           clean up the changed code (it edits the files; /review only reports)
   /doctor, /config            check the setup / where the settings file is
   /free                       give back the memory ALICE isn't using, before a game or a local model
@@ -505,21 +509,49 @@ def _welcome(agent: Agent, router: Router, ctx: ToolContext) -> termui.Welcome:
                           changes=_uncommitted(ctx.cwd) if branch else None)
 
 
-def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: str | None) -> None:
+def _resume(agent: Agent, ctx: ToolContext, wanted: str | None) -> str | None:
+    """Go on with a saved chat: its messages and the files it can still put back. Its id, or None when there is none."""
     from alice import session as sess
 
-    sid = sess.new_session_id()
-    agent.on_step = lambda: sess.save(sid, agent.messages, ctx.cwd)
+    loaded = sess.load(wanted or None)
+    if not loaded:
+        return None
+    sid, msgs = loaded
+    agent.messages = agent.messages[:1] + msgs
+    agent.checkpoints = sess.load_checkpoints(sid)
+    ctx.state[kasa.SESSION_KEY] = sid
+    return sid
+
+
+def _save(sid: str, agent: Agent, ctx: ToolContext) -> None:
+    from alice import session as sess
+
+    sess.save(sid, agent.messages, ctx.cwd, sess.load_extra(sid))
+    if agent.checkpoints:
+        sess.save_checkpoints(sid, agent.checkpoints)
+
+
+def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: str | None, first: str = "") -> None:
+    """first: what was given on the command line, answered before anything is asked for."""
+    from alice import session as sess
+
+    ctx.state[kasa.SESSION_KEY] = sess.new_session_id()  # the memory vault's session is this chat's (a resumed one continues it)
+
+    def save() -> None:
+        _save(str(ctx.state[kasa.SESSION_KEY]), agent, ctx)
+
+    agent.on_step = save
     if resume is not None:
-        loaded = sess.load(resume or None)
-        if loaded:
-            sid, msgs = loaded
-            agent.messages = agent.messages[:1] + msgs
-            console.print(_("[green]Session loaded:[/] {sid} ({n} messages)", sid=sid, n=len(msgs)))
+        if sid := _resume(agent, ctx, resume):
+            console.print(_("[green]Session loaded:[/] {sid} ({n} messages)", sid=sid, n=len(agent.messages) - 1))
         else:
             console.print(_("[yellow]No session to load[/]"))
-
-    ctx.state[kasa.SESSION_KEY] = sid  # the memory vault's session is this chat's (a resumed one continues it)
+    if first:
+        agent.run_turn(first)
+        try:
+            save()
+        except OSError:
+            pass  # saved again after the next message
     ps = make_prompt_session(agent, router, ctx)
     termui.show_welcome(console, _welcome(agent, router, ctx))
     prefill = ""
@@ -550,7 +582,7 @@ def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: st
         agent.run_turn(text)
         console.print("[dim]  " + _("{s} s", s=f"{time.monotonic() - t0:.1f}") + "[/]")
         try:
-            sess.save(sid, agent.messages, ctx.cwd)
+            save()
         except OSError:
             pass  # the session is saved again after the next message
     cleanup(ctx)
@@ -653,10 +685,8 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
         for sid, cwd, first in sess.list_sessions():
             console.print(f"[bold]{sid}[/] [dim]{cwd}[/]  {first}")
     elif cmd == "/resume":
-        loaded = sess.load(args[0] if args else None)
-        if loaded:
-            agent.messages = agent.messages[:1] + loaded[1]
-            console.print(_("[green]Loaded:[/] {sid}", sid=loaded[0]))
+        if sid := _resume(agent, ctx, args[0] if args else None):
+            console.print(_("[green]Loaded:[/] {sid}", sid=sid))
         else:
             console.print(_("[yellow]No session[/]"))
     elif cmd == "/update":
@@ -682,7 +712,11 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
         if args:
             p = ctx.resolve(" ".join(args))
             if p.is_dir():
-                ctx.cwd = p
+                from alice.prompts import build_system_prompt
+
+                ctx.cwd = p  # the text the model reads names the folder and carries the project's rules
+                agent.messages[0]["content"] = build_system_prompt(p, config=cfg, place="session")
+                agent.refresh_memory(force=True)
             else:
                 console.print(_("[red]No such folder: {path}[/]", path=p))
         console.print(str(ctx.cwd))
@@ -1216,7 +1250,11 @@ def app_cmd(argv: list[str]) -> int:
     if added:
         state.ui.info(_("New key fields arrived: {names}. You can enter them in Connections → Model keys and accounts.", names=", ".join(added)))
     rb = updater.consume_rollback("app")
-    if rb:
+    if rb and rb.get("ok") is False:
+        state.ui.info(_("The last update ({old}) didn't start, and going back to the previous version didn't work completely. "
+                        "Install ALICE again over this one; your chats and settings stay. Reason: {reason}", old=str(rb.get("from"))[:7],
+                        reason=rb.get("reason")))
+    elif rb:
         state.ui.info(_("The last update ({old}) didn't start, so it went back to the previous version ({new}). "
                         "Reason: {reason}. It will update by itself when a fix arrives.", old=str(rb.get("from"))[:7],
                         new=str(rb.get("to"))[:7], reason=rb.get("reason")))
@@ -1226,6 +1264,9 @@ def app_cmd(argv: list[str]) -> int:
         more = len(ann["changes"]) - 8
         state.ui.info(_("ALICE was updated ({old} → {new}). What changed:\n{lines}", old=ann["from"][:7], new=ann["to"][:7], lines=lines)
                       + (_("\n… and {n} more changes", n=more) if more > 0 else ""))
+    from alice.safety.killswitch import listen
+
+    listen(cfg)  # no core here to hear Esc twice
     server = AppServer(state, a.port).start()
     if cfg.data.get("voice", {}).get("enabled"):
         # "Hey Alice" is listened for in core; if core is stopped when app opens, start it too.
@@ -1666,21 +1707,26 @@ def _dispatch(argv: list[str]) -> int:
         return 2
     if a.oneshot:
         t0 = time.monotonic()
+        if a.resume is not None and not _resume(agent, ctx, a.resume):
+            print(_("No session to load"), file=sys.stderr)
+            cleanup(ctx)
+            return 2
         try:
             out = agent.run_turn(prompt)
+            failed = not out or agent.halt_reason in ("error", "limit")  # then the text only says that nobody answered
+            if a.resume is not None:
+                _save(str(ctx.state[kasa.SESSION_KEY]), agent, ctx)
         finally:
             cleanup(ctx)
         if json_out is not None:
             ui = agent.ui
-            json_out.write(json.dumps({"type": "result", "result": out or "", "is_error": not out,
+            json_out.write(json.dumps({"type": "result", "result": out or "", "is_error": failed,
                                        "models": getattr(ui, "models", []), "tools": getattr(ui, "tools", []),
                                        "notes": getattr(ui, "errors", []),
                                        "duration_s": round(time.monotonic() - t0, 2)}, ensure_ascii=False) + "\n")
             json_out.flush()
-        return 0 if out else 1
-    if prompt:
-        agent.run_turn(prompt)
-    repl(agent, router, ctx, cfg, a.resume)
+        return 1 if failed else 0
+    repl(agent, router, ctx, cfg, a.resume, prompt)
     return 0
 
 

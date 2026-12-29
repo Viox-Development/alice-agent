@@ -125,7 +125,8 @@ class KeyPool:
             ks.dead = ks.last_error
             return
         if e.kind == "quota":
-            wait = seconds_until_reset(self.name, self.pc.base_url) if getattr(e, "daily", False) else COOLDOWN["quota"]
+            wait = seconds_until_reset(self.name, self.pc.base_url) if getattr(e, "daily", False) else (
+                e.retry_after or COOLDOWN["quota"])  # what the provider said, as the router does
         else:
             wait = e.retry_after or COOLDOWN["rate_limit"]
         with self._lock:

@@ -372,7 +372,7 @@ def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None
         raise ImageError("describe the picture")
     refs = [load_ref(p) for p in (refs or [])[:4]]
     order = available(cfg)
-    first = [n for n in family(model_ref) if n in order or (n == "grok" and _proxy(cfg))]
+    first = [n for n in family(model_ref) if n in order]  # only a service the user ticked
     order = first + [n for n in order if n not in first]
     if refs:  # FLUX.1 and the like take no pictures
         order = [n for n in order if _takes_pictures(cfg, n)]

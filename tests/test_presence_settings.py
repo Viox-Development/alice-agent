@@ -78,7 +78,7 @@ def test_quoted_false_turns_greeting_off(no_threads):
 
 @pytest.mark.parametrize(
     ("written", "want"),
-    [("", ""), (False, ""), ([], ""), (["00:30-07:00"], "00:30-07:00"), ("22:00-08:00", "22:00-08:00")],
+    [("", ""), (False, ""), ([], ""), (["00:30-07:00"], "00:30-08:00"), ("22:00-08:00", "22:00-08:00")],
 )
 def test_quiet_hours_cleanup(written, want):
     assert presence.settings(cfg({"quiet_hours": written}))["quiet_hours"] == want

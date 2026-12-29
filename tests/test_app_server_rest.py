@@ -356,7 +356,7 @@ def test_workflows_of_a_closed_chat_need_a_valid_id(state):
 def test_workflow_actions_stop_resume_and_their_errors(state, monkeypatch):
     from alice.tools import workflow
 
-    entry = object()
+    entry = SimpleNamespace()
     monkeypatch.setattr(workflow, "registry", lambda ctx: {"r1": entry})
     monkeypatch.setattr(workflow, "stop", lambda e: True)
     assert state.workflows_action("/api/workflows/stop", {"id": "r1"}) == ({"ok": True}, 200)

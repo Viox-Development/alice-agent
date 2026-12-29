@@ -31,7 +31,7 @@ const calls = [];
 const rec = (name) => (...a) => { calls.push([name, ...a.map((x) => (typeof x === "string" ? x : typeof x))]); };
 const q = { value: "" }, go = { classList: { add: rec("pulse"), remove: () => {} } };
 global.$ = (sel) => (sel === "#q" ? q : sel === "#go" ? go : sel === "#micBtn" ? go : sel === "#input" ? { focus: rec("focus") } : null);
-for (const n of ["show", "send", "submit", "toast", "dmChannelSheet", "luSceneDialog", "goSection", "showSettings"]) global[n] = rec(n);
+for (const n of ["show", "send", "submit", "toast", "dmChannelSheet", "dmSay", "luSceneDialog", "goSection", "showSettings"]) global[n] = rec(n);
 global._ = (s) => s;
 global.ALICE_WEB = false;
 global.setTimeout = () => 0;
@@ -72,7 +72,7 @@ def test_show_me_on_the_phone_changes_something_for_every_tool(tmp_path):
     assert out["create"] == [["show", "proj"]]
     assert out["phone"][0][0] == "toast"  # not Settings on the phone itself
     assert ["pulse", "dm-pulse"] in out["voice"] and out["voice"][-1][0] == "toast"
-    assert out["send"] == [["send"]]
+    assert out["send"] == [["dmSay", "What do you remember about me?"]]  # and what is typed stays in the box
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node yok")

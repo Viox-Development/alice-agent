@@ -118,13 +118,14 @@ def test_each_step_has_its_own_gate():
 def test_ask_before_each_step_asks_for_each(monkeypatch):
     asked = []
 
-    def gate(ctx, tool, action, target="", text=""):
-        asked.append((action, target, text))
+    def gate(ctx, tool, action, target="", text="", keys=""):
+        asked.append((action, target, text, keys))
         return "the user said no" if action == "press_key" else ""
 
     monkeypatch.setattr(step_confirm, "gate", gate)
     res, app, _ = run(step_ctx=NS(state={}))
     assert [a for a, *_ in asked] == ["click", "type_text", "press_key"] and asked[1][2] == "lofi"
+    assert asked[2][3], "the question names the key"
     assert res.status == "needs_confirmation" and app.result == ""
 
 

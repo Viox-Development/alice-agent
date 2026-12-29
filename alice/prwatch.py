@@ -35,6 +35,7 @@ from alice.i18n import _
 
 from alice.config import alice_home
 
+RETRY_AFTER = 900.0        # sec: a fix has this long to reach GitHub before the same commit is tried again
 MAX_ATTEMPTS = 2           # at most this many fix attempts on the same commit
 WATCH_EVERY = 120.0        # sec: default check interval
 MAX_HISTORY = 30
@@ -55,9 +56,11 @@ class Watch:
     added: float = 0.0
     sha: str = ""              # last seen PR head
     attempts: int = 0          # fix attempts made at this head
+    tried: float = 0.0         # when the last one ended
     handled: list[str] = field(default_factory=list)  # "ci:<sha>", "conflict:<sha>": handled once
     seen: list[int] = field(default_factory=list)     # IDs of comments already handled
     reviewed: list[str] = field(default_factory=list)  # commits that have already been independently reviewed
+    unreviewed: str = ""  # the commit whose review failed: it is not merged by itself
     status: str = "izleniyor"
     history: list[str] = field(default_factory=list)
     # Merged/closed: the record stays in the panel ("birleşti"/"kapandı") instead of vanishing, but is no longer
@@ -196,7 +199,8 @@ def live_status(api: Any, repo: str, number: int, cache: bool = True) -> dict[st
     row = {"title": pr.get("title", ""), "url": pr.get("html_url", ""), "state": "merged" if pr.get("merged")
            else pr.get("state", ""), "draft": bool(pr.get("draft")), "head": pr["head"]["ref"],
            "base": pr["base"]["ref"], "sha": pr["head"]["sha"][:7], "mergeable": pr.get("mergeable"),
-           "ci": ch["state"], "failed": ch["failed"][:8], "pending": ch["pending"][:8], "checks": ch["total"],
+           # one that was cancelled stands with the red ones here: "run again" is what it needs
+           "ci": "failure" if ch["state"] == "cancelled" else ch["state"], "failed": (ch["failed"] or ch.get("cancelled") or [])[:8], "pending": ch["pending"][:8], "checks": ch["total"],
            "open_threads": open_threads}
     _live_cache[key] = (time.monotonic(), row)
     return row
@@ -480,6 +484,8 @@ def check_one(cfg: Any, w: Watch, api: Any, notify: Callable[[str, str], Any],
                                                           "that branch."))
             _mark(w, sha, fixable, _("fork: can't fix"))
             return out + [f"{w.key}: fork"]
+        if w.attempts and not fixable.comments and time.time() - w.tried < RETRY_AFTER:
+            return out  # what was done may still be on its way
         if w.attempts >= MAX_ATTEMPTS:
             notify(_("{pr}: fixing stopped", pr=w.key), _("Tried {n} times on this commit and the problem remains. You need to "
                                                          "take a look.", n=MAX_ATTEMPTS))
@@ -492,7 +498,7 @@ def check_one(cfg: Any, w: Watch, api: Any, notify: Callable[[str, str], Any],
             why = deliver(w.session, fix_prompt(w, pr, fixable, in_chat=True, hidden=hidden))
             if not why:
                 _update(w.key, lambda x: x.__setattr__("attempts", x.attempts + 1))
-                _mark(w, sha, fixable, _("{what}: sent to the chat that prepared the PR", what=what))
+                _mark(w, sha, fixable, _("{what}: sent to the chat that prepared the PR", what=what), over=False)
                 notify(f"{w.key}: {what}", _("Sent to the chat that prepared the PR; ALICE is fixing it there."))
                 return out + [_("{pr}: sent to the chat ({what})", pr=w.key, what=what)]
             if why == "meşgul":
@@ -502,7 +508,7 @@ def check_one(cfg: Any, w: Watch, api: Any, notify: Callable[[str, str], Any],
         _update(w.key, lambda x: (setattr(x, "attempts", x.attempts + 1), x.log(_("fixing: {what}", what=what))))
         wt = worktree_for(cfg, w, pr["head"]["ref"], token)
         result = run_fix(fix_prompt(w, pr, fixable, hidden=hidden), wt)
-        _mark(w, sha, fixable, _("fix attempted ({what}): {result}", what=what, result=" ".join(result.split())[:200]))
+        _mark(w, sha, fixable, _("fix attempted ({what}): {result}", what=what, result=" ".join(result.split())[:200]), over=False)
         notify(_("{pr}: {what} handled", pr=w.key, what=what), result[:600])
         return out + [_("{pr}: fix ({what})", pr=w.key, what=what)]
     # Nothing to fix (or the user turned self-fixing off).
@@ -513,7 +519,7 @@ def check_one(cfg: Any, w: Watch, api: Any, notify: Callable[[str, str], Any],
         out.append(_("{pr}: reported", pr=w.key))
     if w.auto_review and sha not in w.reviewed and reviewer is not None:
         out += _review(w, pr, api, token, reviewer, notify)
-    if w.auto_merge and not new:
+    if w.auto_merge and not new and not (w.auto_review and w.unreviewed == sha):
         out += _maybe_merge(cfg, w, api, pr, notify)
     return out
 
@@ -530,20 +536,23 @@ def _review(w: Watch, pr: dict[str, Any], api: Any, token: str | None,
     try:
         result = reviewer(w, pr, api, token)
     except Exception as e:  # noqa: BLE001 - so the follow-up does not stop just because the review could not be done
-        _update(w.key, lambda x, e=e: x.log(_("the review failed: {error}", error=str(e)[:140])))
+        _update(w.key, lambda x, e=e: (setattr(x, "unreviewed", sha), x.log(_("the review failed: {error}", error=str(e)[:140]))))
+        w.unreviewed = sha
         return [_("{pr}: review error", pr=w.key)]
     _update(w.key, lambda x: x.log(_("{sha} reviewed: {result}", sha=sha[:7], result=result[:160])))
     notify(_("{pr} reviewed", pr=w.key), _("Independent review ({sha}): {result}", sha=sha[:7], result=result[:400]))
     return [_("{pr}: reviewed ({result})", pr=w.key, result=result[:60])]
 
 
-def _mark(w: Watch, sha: str, p: Problems, text: str) -> None:
+def _mark(w: Watch, sha: str, p: Problems, text: str, over: bool = True) -> None:
+    """over: nothing more is done about this commit. An attempt isn't that: if CI is still red after it, there is another."""
     ids = [c["id"] for c in p.comments]
 
     def fn(x: Watch) -> None:
-        if p.ci:
+        x.tried = time.time()
+        if p.ci and over:
             x.handled.append(f"ci:{sha}")
-        if p.conflict:
+        if p.conflict and over:
             x.handled.append(f"conflict:{sha}")
         x.handled = x.handled[-100:]
         x.seen = (x.seen + ids)[-500:]

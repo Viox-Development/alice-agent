@@ -316,6 +316,11 @@ def send_unicode(text: str, pace: float = 0.01) -> bool:
     return True
 
 
+def notch() -> int:
+    """What pyautogui's scroll takes for one notch of the wheel: 120 on Windows, a click on X11, some lines on macOS."""
+    return {"win32": 120, "darwin": 5}.get(sys.platform, 1)
+
+
 def type_text(text: str, interval: float = 0.01) -> None:
     """interval: seconds between typed characters (the Drive speed, #1375)."""
     from alice.modes import own
@@ -609,7 +614,7 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
     if action not in ("screenshot", "wait", "cursor_position"):  # an app the user keeps from her is black in the picture
         hands.kept_away(ctx, hands.Step(action, [] if at is None or action in ("key", "type") else [tuple(at)]))
     if action == "key":
-        verdict = SafetyGate().check("key", keys=keys)
+        verdict = hands.check_key(ctx, keys)
     elif action == "type":
         if not name and not role:
             name, role = hands.typing_into()
@@ -722,7 +727,9 @@ class Computer(Tool):
             if action == "wait":
                 seconds = as_number(1.0 if seconds is None else seconds, "seconds")
                 seconds = max(0.0, min(seconds, 30.0))
-                time.sleep(seconds)
+                from alice.safety.killswitch import abortable_sleep
+
+                abortable_sleep(seconds, time.sleep, stopped=ctx.cancelled)  # Stop and Esc twice end it
                 msg = f"waited {seconds:g} s"
             elif action == "cursor_position":
                 pg = _pyautogui()
@@ -765,10 +772,8 @@ class Computer(Tool):
                             pg.dragTo(tx, ty, duration=0.4, button="left")
                 elif action == "scroll":
                     pg.moveTo(rx, ry)
-                    # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.
-                    unit = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
                     # Down is positive for the model, as in hands and browser; for the wheel it is negative.
-                    pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * unit)
+                    pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * notch())
                 msg = f"{action} ({x:.0f},{y:.0f})"
         # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
@@ -889,7 +894,7 @@ class ComputerTask(Tool):
             agent = ComputerAgent(Screen(ctx, monitor=max(0, as_number(monitor or 0, "monitor", int))),
                                   router_asker(ctx.router, role),
                                   emit=emit, stop=ctx.cancelled, hear=lambda: drive.hear_out(ctx))
-            res = agent.run(goal, max_steps=steps)
+            res = agent.run(goal, max_steps=steps, max_seconds=max(180.0, steps * 6.0))  # a step takes about five seconds
             log_line(f"finished: {res.status}: {res.summary}")
         finally:
             views.task_end()
