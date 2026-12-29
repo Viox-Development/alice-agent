@@ -532,6 +532,8 @@ class LoginSync:
         move = prefs["moves"].get(name)
         if move is not None and move["at"] <= st["applied"].get(name, 0):
             move = None  # done already
+        if r is None and name in self._unread and not self.server and move is None:
+            return  # which vault and what it says are unknown: writing it now could put it in the wrong one
         if r is None or r.deleted:
             if mine is None:
                 synced.pop(name, None)
@@ -650,7 +652,8 @@ class LoginSync:
         listing = io.list()
         names = sorted(n for n in listing if n.startswith(ENV) and not items.is_part(n))[:200]
         want: dict[str, str] = {}
-        for item, v in items.read_json(io, names, listing, limit=16 * 1024).items():
+        read = items.read_json(io, names, listing, limit=16 * 1024)
+        for item, v in read.items():
             name = item[len(ENV):]
             if not env_name_ok(name) or not isinstance(v, dict) or v.get("name") != name or v.get("deleted"):
                 continue
@@ -658,12 +661,14 @@ class LoginSync:
             if isinstance(value, str) and value and len(value) <= 4096 and not any(c in value for c in "\r\n\0"):
                 want[name] = value
         written: dict[str, str] = {k: v for k, v in st["env"].items() if env_name_ok(k) and isinstance(v, str)}
+        # listed but not readable this pass is not deleted: the .env keeps what it has
+        kept = {n: s for n, s in written.items() if ENV + n in names and ENV + n not in read}
         changes = {n: v for n, v in want.items() if written.get(n) != _sha(v.encode())}
-        changes.update({n: "" for n in written if n not in want})  # unmarked or deleted: out of the .env
+        changes.update({n: "" for n in written if n not in want and n not in kept})  # unmarked or deleted: out of the .env
         if changes:
             write_env(self.env_file, changes)
             report.env_written += sorted(changes)
-        st["env"] = {n: _sha(v.encode()) for n, v in want.items()}
+        st["env"] = {**kept, **{n: _sha(v.encode()) for n, v in want.items()}}
 
 
 def write_env(path: Path, changes: dict[str, str]) -> None:
